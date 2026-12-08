@@ -7,6 +7,7 @@ pub mod engine;
 pub mod frame;
 #[cfg(windows)]
 pub mod job;
+pub mod proto;
 pub mod winpath;
 
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command
