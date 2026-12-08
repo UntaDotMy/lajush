@@ -23,19 +23,22 @@ pub(crate) enum Failure {
     Write(io::Error),
 }
 
-/// The identity of `file` if it is a regular file; `None` for pipes,
-/// consoles and devices.
-pub(crate) fn regular_file_identity(file: Option<OpenFile>) -> Option<same_file::Handle> {
+/// A handle on `file` if it is a regular file; `None` for pipes, consoles
+/// and devices. It shares the file position with `file`.
+pub(crate) fn regular_file(file: Option<OpenFile>) -> Option<File> {
     let file = match file? {
         OpenFile::File(f) => f.try_clone().ok()?,
         OpenFile::Stdin(s) => clone_std(s)?,
         OpenFile::Stdout(s) => clone_std(s)?,
         _ => return None,
     };
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    same_file::Handle::from_file(file).ok()
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
+/// The identity of `file` if it is a regular file; `None` for pipes,
+/// consoles and devices.
+pub(crate) fn regular_file_identity(file: Option<OpenFile>) -> Option<same_file::Handle> {
+    same_file::Handle::from_file(regular_file(file)?).ok()
 }
 
 #[cfg(windows)]
