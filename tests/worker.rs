@@ -274,6 +274,5 @@ fn a_shell_error_is_reported_and_the_worker_goes_on() {
     let r = w.run(1, "echo before; if then");
     assert_ne!(r.exit, 0);
     assert!(!r.err().is_empty(), "the error is on stderr");
-    assert_eq!(w.run(2, "echo next").out(), "next
-");
+    assert_eq!(w.run(2, "echo next").out(), "next\n");
 }
