@@ -99,24 +99,33 @@ impl<SE: ShellExtensions> Builtin<SE> for Shim {
     type Error = brush_core::Error;
 
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        let Ok(exe) = std::env::current_exe() else {
-            let _ = writeln!(context.stderr(), "lajush: cannot find its own executable");
-            return Ok(ExecutionExitCode::CannotExecute.into());
-        };
-        let name = context.command_name.clone();
-        // args[0] is dropped by the external-command path; argv0 below names the child.
-        let mut args = vec![CommandArg::String(String::new()), CommandArg::String(name.clone())];
-        args.extend(self.args);
-        let mut cmd = commands::SimpleCommand::new(
-            commands::ShellForCommand::ParentShell(context.shell),
-            context.params,
-            exe.to_string_lossy().into_owned(),
-            args,
-        );
-        cmd.use_functions = false;
-        cmd.argv0 = Some(name);
-        Ok(cmd.execute().await?.wait().await?.into())
+        relaunch(context, self.args).await
     }
+}
+
+/// Runs the bundled command named `context.command_name` with `args` by
+/// relaunching this binary; returns its status.
+pub async fn relaunch<SE: ShellExtensions>(
+    context: ExecutionContext<'_, SE>,
+    args: Vec<CommandArg>,
+) -> Result<ExecutionResult, brush_core::Error> {
+    let Ok(exe) = std::env::current_exe() else {
+        let _ = writeln!(context.stderr(), "lajush: cannot find its own executable");
+        return Ok(ExecutionExitCode::CannotExecute.into());
+    };
+    let name = context.command_name.clone();
+    // args[0] is dropped by the external-command path; argv0 below names the child.
+    let mut child_args = vec![CommandArg::String(String::new()), CommandArg::String(name.clone())];
+    child_args.extend(args);
+    let mut cmd = commands::SimpleCommand::new(
+        commands::ShellForCommand::ParentShell(context.shell),
+        context.params,
+        exe.to_string_lossy().into_owned(),
+        child_args,
+    );
+    cmd.use_functions = false;
+    cmd.argv0 = Some(name);
+    Ok(cmd.execute().await?.wait().await?.into())
 }
 
 #[cfg(test)]
