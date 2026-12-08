@@ -22,8 +22,12 @@ pub enum Reply {
     Stderr { id: u64, bytes: Vec<u8> },
     /// The command ended. `pipes_closed` is false when something it
     /// started still held its output open after the drain wait; output
-    /// for `id` may then still follow.
-    Done { id: u64, exit: u8, pipes_closed: bool },
+    /// for `id` may then still follow. `background` counts the in-process
+    /// tasks still running in the worker when the command ended: background
+    /// jobs of this or an earlier request, including ones started inside a
+    /// subshell. It is a snapshot; a job that was just finishing may be
+    /// counted. Processes started outside the shell's jobs are not counted.
+    Done { id: u64, exit: u8, pipes_closed: bool, background: u32 },
 }
 
 /// Bytes in front of a chunk's output: tag and id.
@@ -87,11 +91,12 @@ impl Reply {
                 out.extend_from_slice(bytes);
                 out
             }
-            Self::Done { id, exit, pipes_closed } => {
+            Self::Done { id, exit, pipes_closed, background } => {
                 let mut out = vec![b'D'];
                 out.extend_from_slice(&id.to_le_bytes());
                 out.push(*exit);
                 out.push(u8::from(*pipes_closed));
+                out.extend_from_slice(&background.to_le_bytes());
                 out
             }
         }
@@ -111,7 +116,7 @@ impl Reply {
                     1 => true,
                     _ => return Err(DecodeError("bad pipes_closed flag")),
                 };
-                Self::Done { id, exit, pipes_closed }
+                Self::Done { id, exit, pipes_closed, background: c.u32()? }
             }
             _ => return Err(DecodeError("unknown reply tag")),
         };
@@ -174,8 +179,8 @@ mod tests {
             Reply::Ready,
             Reply::Stdout { id: 7, bytes: vec![0, 0xff, b'\n'] },
             Reply::Stderr { id: 8, bytes: Vec::new() },
-            Reply::Done { id: 9, exit: 255, pipes_closed: true },
-            Reply::Done { id: 10, exit: 0, pipes_closed: false },
+            Reply::Done { id: 9, exit: 255, pipes_closed: true, background: 0 },
+            Reply::Done { id: 10, exit: 0, pipes_closed: false, background: u32::MAX },
         ] {
             assert_eq!(Reply::decode(&r.encode()), Ok(r));
         }
@@ -195,7 +200,7 @@ mod tests {
         for cut in 0..run.len() - 1 {
             assert!(Request::decode(&run[..cut]).is_err(), "request cut at {cut}");
         }
-        let done = Reply::Done { id: 1, exit: 0, pipes_closed: true }.encode();
+        let done = Reply::Done { id: 1, exit: 0, pipes_closed: true, background: 2 }.encode();
         for cut in 0..done.len() {
             assert!(Reply::decode(&done[..cut]).is_err(), "done cut at {cut}");
         }

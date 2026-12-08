@@ -137,7 +137,7 @@ async fn run_one(
 ) {
     let fail = |message: String| {
         replies.send(Reply::Stderr { id, bytes: message.into_bytes() });
-        replies.send(Reply::Done { id, exit: 1, pipes_closed: true });
+        replies.send(Reply::Done { id, exit: 1, pipes_closed: true, background: 0 });
     };
     let Prepared { mut shell, out: (out_r, out_w), err: (err_r, err_w), null } = match prepared {
         Ok(p) => p,
@@ -178,7 +178,11 @@ async fn run_one(
     if let Some(note) = note {
         replies.send(Reply::Stderr { id, bytes: note.into_bytes() });
     }
-    replies.send(Reply::Done { id, exit, pipes_closed: pipes_closed == 2 });
+    // In-process work still running anywhere in the worker, read as late as
+    // possible. The shell's job table is not enough: a job started inside a
+    // subshell is in the subshell's table, which is gone by now.
+    let background = u32::try_from(tokio::runtime::Handle::current().metrics().num_alive_tasks()).unwrap_or(u32::MAX);
+    replies.send(Reply::Done { id, exit, pipes_closed: pipes_closed == 2, background });
 }
 
 /// One pipe to read to its end for request `id`.

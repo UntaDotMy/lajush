@@ -26,6 +26,7 @@ struct Run {
     stderr: Vec<u8>,
     exit: u8,
     pipes_closed: bool,
+    background: u32,
     chunk_sizes: Vec<usize>,
     /// Chunks for other request ids seen while waiting.
     others: Vec<Reply>,
@@ -118,9 +119,10 @@ impl Worker {
                     run.chunk_sizes.push(bytes.len());
                     run.stderr.extend(bytes);
                 }
-                Reply::Done { id: i, exit, pipes_closed } if i == id => {
+                Reply::Done { id: i, exit, pipes_closed, background } if i == id => {
                     run.exit = exit;
                     run.pipes_closed = pipes_closed;
+                    run.background = background;
                     return run;
                 }
                 other => run.others.push(other),
@@ -275,4 +277,30 @@ fn a_shell_error_is_reported_and_the_worker_goes_on() {
     assert_ne!(r.exit, 0);
     assert!(!r.err().is_empty(), "the error is on stderr");
     assert_eq!(w.run(2, "echo next").out(), "next\n");
+}
+
+#[test]
+fn running_background_work_is_counted() {
+    let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "100")]);
+    assert_eq!(w.run(1, "echo hi").background, 0);
+    assert_eq!(w.run(2, "echo a | cat | cat; x=$(echo y)").background, 0);
+    assert_eq!(w.run(3, "sleep 0.1 & wait").background, 0);
+    assert_eq!(w.run(4, "while :; do :; done >/dev/null 2>&1 &").background, 1);
+    assert_eq!(w.run(5, "echo after").background, 1, "the count is for the whole worker");
+}
+
+#[test]
+fn background_work_started_any_way_is_counted() {
+    for command in [
+        "(while :; do :; done &) >/dev/null 2>&1",
+        "(while :; do sleep 0.2; done &) >/dev/null 2>&1",
+        // Neither the job table nor the output pipes show this one.
+        "(exec >/dev/null 2>&1; while :; do :; done &)",
+        "{ exec >/dev/null 2>&1; while :; do :; done & }",
+        "ping -n 30 127.0.0.1 >/dev/null &",
+        "sleep 30 >/dev/null 2>&1 &",
+    ] {
+        let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "100")]);
+        assert!(w.run(1, command).background >= 1, "{command}");
+    }
 }
