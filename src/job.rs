@@ -16,9 +16,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
-    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 
@@ -68,34 +68,7 @@ impl Job {
 
     /// The ids of the processes in the job that are still running.
     pub fn process_ids(&self) -> io::Result<Vec<u32>> {
-        // The list is two u32 counts, then one usize per process.
-        let header = 8usize.div_ceil(size_of::<usize>());
-        let mut room = 32usize;
-        loop {
-            let mut buf = vec![0usize; header + room];
-            // SAFETY: `buf` is writable, usize-aligned and as long as stated.
-            let ok = unsafe {
-                QueryInformationJobObject(
-                    self.0,
-                    JobObjectBasicProcessIdList,
-                    buf.as_mut_ptr().cast(),
-                    (buf.len() * size_of::<usize>()) as u32,
-                    std::ptr::null_mut(),
-                )
-            };
-            // SAFETY: the buffer starts with the list's header.
-            let list = unsafe { &*buf.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
-            let (assigned, listed) = (list.NumberOfAssignedProcesses as usize, list.NumberOfProcessIdsInList as usize);
-            if ok == 0 {
-                let err = io::Error::last_os_error();
-                if err.raw_os_error() == Some(ERROR_MORE_DATA as i32) && assigned > room {
-                    room = assigned + 8;
-                    continue;
-                }
-                return Err(err);
-            }
-            return Ok(buf[header..header + listed].iter().map(|&id| id as u32).collect());
-        }
+        ids_in(self.0)
     }
 
     /// The number of processes in the job that are still running.
@@ -114,6 +87,52 @@ impl Job {
         };
         check(ok)?;
         Ok(info.ActiveProcesses)
+    }
+}
+
+/// The ids of the running processes in this process's own job: the innermost
+/// one when jobs are nested. An error when this process is in no job, as the
+/// documentation does not say what the query returns then.
+pub fn own_job_process_ids() -> io::Result<Vec<u32>> {
+    let mut in_job = 0;
+    // SAFETY: the pseudo-handle is always valid; a null job asks about any job.
+    check(unsafe { IsProcessInJob(GetCurrentProcess(), std::ptr::null_mut(), &mut in_job) })?;
+    if in_job == 0 {
+        return Err(io::Error::other("this process is in no job"));
+    }
+    // A null job handle means the calling process's job.
+    ids_in(std::ptr::null_mut())
+}
+
+/// The ids of the running processes in `job`.
+fn ids_in(job: HANDLE) -> io::Result<Vec<u32>> {
+    // The list is two u32 counts, then one usize per process.
+    let header = 8usize.div_ceil(size_of::<usize>());
+    let mut room = 32usize;
+    loop {
+        let mut buf = vec![0usize; header + room];
+        // SAFETY: `buf` is writable, usize-aligned and as long as stated.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job,
+                JobObjectBasicProcessIdList,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * size_of::<usize>()) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        // SAFETY: the buffer starts with the list's header.
+        let list = unsafe { &*buf.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+        let (assigned, listed) = (list.NumberOfAssignedProcesses as usize, list.NumberOfProcessIdsInList as usize);
+        if ok == 0 {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_MORE_DATA as i32) && assigned > room {
+                room = assigned + 8;
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(buf[header..header + listed].iter().map(|&id| id as u32).collect());
     }
 }
 

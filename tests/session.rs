@@ -221,3 +221,12 @@ fn a_call_deadline_inside_worker_start_is_a_timeout() {
     assert_eq!(s.run("echo next", None, None, None).stdout, "next\n");
     assert!(start.elapsed() < Duration::from_secs(2), "the starting worker was kept");
 }
+
+#[test]
+fn a_process_holding_stdout_still_returns_within_the_drain_wait() {
+    let mut s = session(&[("LAJUSH_DRAIN_MS", "0")]);
+    let start = Instant::now();
+    let o = s.run("cmd /c start /b ping -n 4 127.0.0.1", None, None, None);
+    assert!(matches!(o.status, Status::Background { .. }), "{o:?}");
+    assert!(start.elapsed() < Duration::from_secs(2), "waited {:?} for a pipe held by ping", start.elapsed());
+}

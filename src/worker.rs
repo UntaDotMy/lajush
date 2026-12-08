@@ -11,7 +11,8 @@
 //! functions and aliases do not carry over to the next request. Standard
 //! input is the null device. Output goes through two pipes whose bytes are
 //! sent as they come, tagged with the request id; `Done` follows once both
-//! pipes have closed or the drain wait has passed.
+//! pipes have closed, or once the drain wait has passed while something
+//! that could hold them (a task or a new process in the job) still runs.
 //!
 //! Speed: the next request's shell copy, pipes and null file are made while
 //! the worker waits ([`Prepared`]), and the pipes are read by long-lived
@@ -88,6 +89,9 @@ pub fn main() -> u8 {
     let replies = Replies { frames: Arc::new(Mutex::new(frames)), limit };
     let readers = Readers::new(replies.clone(), chunk_capacity(limit).min(64 * 1024));
     let mut next = Prepared::new(&template).ok();
+    // The processes of this worker's job before any command ran. Taken at the
+    // first request, by when the server has put the worker in its job.
+    let mut baseline: Option<Option<Vec<u32>>> = None;
     replies.send(Reply::Ready);
     loop {
         let request = match read_frame(&mut requests, limit) {
@@ -103,7 +107,14 @@ pub fn main() -> u8 {
         };
         let Ok(Request::Run { id, cwd, command }) = request else { return 1 };
         let prepared = next.take().map_or_else(|| Prepared::new(&template), Ok);
-        runtime.block_on(run_one(prepared, &config, &replies, &readers, id, cwd.as_deref(), &command));
+        let baseline = baseline.get_or_insert_with(|| {
+            crate::job::own_job_process_ids().ok().map(|mut ids| {
+                ids.sort_unstable();
+                ids
+            })
+        });
+        let call = Call { id, cwd: cwd.as_deref(), command: &command, baseline: baseline.as_deref() };
+        runtime.block_on(run_one(prepared, &config, &replies, &readers, call));
         next = Prepared::new(&template).ok();
     }
 }
@@ -140,16 +151,29 @@ impl Prepared {
     }
 }
 
-/// Runs one request and sends its output and `Done`.
-async fn run_one(
-    prepared: Result<Prepared, String>,
-    config: &Config,
-    replies: &Replies,
-    readers: &Readers,
+/// Whether anything besides this worker's own idle state is running: an
+/// in-process task, or a process in its job that was not there before any
+/// command ran. Unknown counts as yes.
+fn others_running(baseline: Option<&[u32]>) -> bool {
+    if tokio::runtime::Handle::current().metrics().num_alive_tasks() > 0 {
+        return true;
+    }
+    let (Some(baseline), Ok(ids)) = (baseline, crate::job::own_job_process_ids()) else { return true };
+    ids.iter().any(|id| baseline.binary_search(id).is_err())
+}
+
+/// One request to run.
+struct Call<'a> {
     id: u64,
-    cwd: Option<&str>,
-    command: &str,
-) {
+    cwd: Option<&'a str>,
+    command: &'a str,
+    /// This worker's job before any command ran; `None` when unknown.
+    baseline: Option<&'a [u32]>,
+}
+
+/// Runs one request and sends its output and `Done`.
+async fn run_one(prepared: Result<Prepared, String>, config: &Config, replies: &Replies, readers: &Readers, call: Call<'_>) {
+    let Call { id, cwd, command, baseline } = call;
     let fail = |message: String| {
         replies.send(Reply::Stderr { id, bytes: message.into_bytes() });
         replies.send(Reply::Done { id, exit: 1, pipes_closed: true, background: 0 });
@@ -189,6 +213,15 @@ async fn run_one(
     let mut pipes_closed = 0;
     while pipes_closed < 2 && closed.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_ok() {
         pipes_closed += 1;
+    }
+    // A pipe still open after the drain time with nothing else running that
+    // could hold it only has a late reader: wait for that reader. A handle
+    // held outside this worker's job is not seen here; the server's call
+    // deadline ends that wait.
+    if pipes_closed < 2 && !others_running(baseline) {
+        while pipes_closed < 2 && closed.recv().is_ok() {
+            pipes_closed += 1;
+        }
     }
     if let Some(note) = note {
         replies.send(Reply::Stderr { id, bytes: note.into_bytes() });
