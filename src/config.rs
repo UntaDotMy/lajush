@@ -33,6 +33,12 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// Longest accepted command timeout: one day.
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Longest accepted output drain wait: one minute.
+pub const MAX_DRAIN: Duration = Duration::from_secs(60);
+
 /// Smallest accepted frame limit: one output chunk must fit with room to spare.
 pub const MIN_FRAME_LIMIT: u32 = 64 * 1024;
 
@@ -56,25 +62,33 @@ impl Config {
     /// Reads the settings through `lookup`, which returns a variable's value.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let d = Self::default();
-        let frame_limit = number(&lookup, "LAJUSH_FRAME_LIMIT", u64::from(d.frame_limit), u64::from(MIN_FRAME_LIMIT))?;
+        let frame_limit = number(&lookup, "LAJUSH_FRAME_LIMIT", u64::from(d.frame_limit), u64::from(MIN_FRAME_LIMIT), u64::MAX)?;
         let frame_limit = u32::try_from(frame_limit).map_err(|_| {
             ConfigError(format!("LAJUSH_FRAME_LIMIT={frame_limit} is too large; the most is {}", u32::MAX))
         })?;
+        let ms = |d: Duration| d.as_millis() as u64;
         Ok(Self {
             frame_limit,
-            timeout: Duration::from_millis(number(&lookup, "LAJUSH_TIMEOUT_MS", d.timeout.as_millis() as u64, 1)?),
-            output_cap: number(&lookup, "LAJUSH_OUTPUT_CAP", d.output_cap as u64, 1)? as usize,
-            drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", d.drain.as_millis() as u64, 0)?),
+            timeout: Duration::from_millis(number(&lookup, "LAJUSH_TIMEOUT_MS", ms(d.timeout), 1, ms(MAX_TIMEOUT))?),
+            output_cap: number(&lookup, "LAJUSH_OUTPUT_CAP", d.output_cap as u64, 1, usize::MAX as u64)? as usize,
+            drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
         })
     }
 }
 
-/// The whole number in `name`, `default` when unset; at least `min`.
-fn number(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: u64, min: u64) -> Result<u64, ConfigError> {
+/// The whole number in `name`, `default` when unset; from `min` to `max`.
+fn number(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: u64,
+    min: u64,
+    max: u64,
+) -> Result<u64, ConfigError> {
     let Some(raw) = lookup(name) else { return Ok(default) };
     match raw.trim().parse::<u64>() {
-        Ok(n) if n >= min => Ok(n),
-        Ok(_) => Err(ConfigError(format!("{name}={raw} is too small; the least is {min}"))),
+        Ok(n) if n < min => Err(ConfigError(format!("{name}={raw} is too small; the least is {min}"))),
+        Ok(n) if n > max => Err(ConfigError(format!("{name}={raw} is too large; the most is {max}"))),
+        Ok(n) => Ok(n),
         Err(_) => Err(ConfigError(format!("{name}={raw} is not a whole number"))),
     }
 }
@@ -113,6 +127,13 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_values_are_accepted() {
+        let c = with(&[("LAJUSH_TIMEOUT_MS", "86400000"), ("LAJUSH_DRAIN_MS", "60000")]).unwrap();
+        assert_eq!((c.timeout, c.drain), (MAX_TIMEOUT, MAX_DRAIN));
+        assert!(std::time::Instant::now().checked_add(MAX_TIMEOUT).is_some());
+    }
+
+    #[test]
     fn bad_values_name_the_variable() {
         for (var, value) in [
             ("LAJUSH_TIMEOUT_MS", "soon"),
@@ -122,6 +143,9 @@ mod tests {
             ("LAJUSH_FRAME_LIMIT", "1024"),
             ("LAJUSH_FRAME_LIMIT", "99999999999"),
             ("LAJUSH_DRAIN_MS", ""),
+            ("LAJUSH_TIMEOUT_MS", "86400001"),
+            ("LAJUSH_TIMEOUT_MS", "18446744073709551615"),
+            ("LAJUSH_DRAIN_MS", "60001"),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");
