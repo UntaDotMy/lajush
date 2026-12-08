@@ -54,6 +54,18 @@ pub(crate) fn quote(name: &str) -> String {
     }
 }
 
+/// `name` as GNU tools show it where quotes are optional: bare unless the
+/// shell would read it differently, else as [`quote`] gives it. A backslash
+/// alone does not call for quotes: it is the path separator here.
+pub(crate) fn maybe_quote(name: &str) -> String {
+    let special = |c: char| c.is_whitespace() || "|&;<>()$`\"'*?[]=^{}".contains(c) || c.is_ascii_control();
+    if name.is_empty() || name.starts_with(['~', '#', '!']) || name.contains(special) {
+        quote(name)
+    } else {
+        name.to_string()
+    }
+}
+
 /// A handle on `file` if it is a regular file; `None` for pipes, consoles
 /// and devices. It shares the file position with `file`.
 pub(crate) fn regular_file(file: Option<OpenFile>) -> Option<File> {
@@ -64,12 +76,6 @@ pub(crate) fn regular_file(file: Option<OpenFile>) -> Option<File> {
         _ => return None,
     };
     file.metadata().ok()?.is_file().then_some(file)
-}
-
-/// The identity of `file` if it is a regular file; `None` for pipes,
-/// consoles and devices.
-pub(crate) fn regular_file_identity(file: Option<OpenFile>) -> Option<same_file::Handle> {
-    same_file::Handle::from_file(regular_file(file)?).ok()
 }
 
 #[cfg(windows)]
@@ -98,6 +104,26 @@ mod tests {
             ("it's $x", "'it'\\''s $x'"),
         ] {
             assert_eq!(quote(name), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn names_are_quoted_only_when_needed() {
+        for (name, want) in [
+            ("f", "f"),
+            ("sub/f.txt", "sub/f.txt"),
+            (r"sub\f.txt", r"sub\f.txt"),
+            (r"C:\x\y.rs", r"C:\x\y.rs"),
+            (r"a b\c", r"'a b\c'"),
+            ("a b", "'a b'"),
+            ("a$b", "'a$b'"),
+            ("it's", "\"it's\""),
+            ("~x", "'~x'"),
+            ("x~", "x~"),
+            ("", "''"),
+            ("-n", "-n"),
+        ] {
+            assert_eq!(maybe_quote(name), want, "{name}");
         }
     }
 

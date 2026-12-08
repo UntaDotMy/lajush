@@ -105,7 +105,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Shim {
 
 /// Runs the bundled command named `context.command_name` with `args` by
 /// relaunching this binary; returns its status.
-pub async fn relaunch<SE: ShellExtensions>(
+async fn relaunch<SE: ShellExtensions>(
     context: ExecutionContext<'_, SE>,
     args: Vec<CommandArg>,
 ) -> Result<ExecutionResult, brush_core::Error> {

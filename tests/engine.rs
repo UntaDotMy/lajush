@@ -357,7 +357,8 @@ fn short_descriptions_are_one_line_each() {
     assert_eq!(names, ["ls", "find", "cat", "echo"], "{:?}", o.stdout);
 }
 
-// ---- in-process `cat`: must behave exactly like the bundled `lajush cat` ----
+// ---- in-process `cat`: behaves like the bundled `lajush cat`, except for ----
+// ---- the deliberate differences its tests name                          ----
 
 #[test]
 fn cat_runs_in_process() {
@@ -379,10 +380,34 @@ fn cat_fixture(name: &str) -> TempDir {
         ("a b.txt", b"spaced\n"),
         ("-n", b"dash-n\n"),
         ("sub/f.txt", b"SUB\n"),
+        ("blanks.txt", b"\n\na\n\n\n\nb\n\n"),
+        ("cr.txt", b"x\ry\r"),
+        ("tabs.txt", b"\ta\tb\t\n"),
     ] {
         std::fs::write(d.join(file), bytes).unwrap();
     }
+    std::fs::write(d.join("all.dat"), (0..=255u8).collect::<Vec<_>>()).unwrap();
     d
+}
+
+/// A missing file is reported with the POSIX wording agents expect (the
+/// bundled copy used the Windows text) and skipped; usage errors name the
+/// option and print nothing.
+#[test]
+fn cat_reports_missing_files_and_bad_options() {
+    let d = cat_fixture("cat_errors");
+    let o = lajush_in(&d, &["run", r"cat a.txt nope 'no pe' sub\nope.txt b.txt"]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(1), "alpha\nbeta"), "stderr: {}", o.stderr);
+    assert_eq!(
+        o.stderr,
+        "cat: nope: No such file or directory\ncat: 'no pe': No such file or directory\n\
+         cat: sub\\nope.txt: No such file or directory\n"
+    );
+    for (script, named) in [("cat -x a.txt", "-- 'x'"), ("cat --foo a.txt", "'--foo'"), ("cat --num a.txt", "'--num'")] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(1), ""), "{script}: stderr {}", o.stderr);
+        assert!(o.stderr.starts_with("cat: ") && o.stderr.contains(named), "{script}: {:?}", o.stderr);
+    }
 }
 
 /// Asserts that `lajush run <script>` in `dir` gives the same status, stdout
@@ -415,15 +440,35 @@ fn cat_matches_bundled_cat() {
         ("cat a.txt", &["a.txt"][..]),
         ("cat a.txt b.txt empty.txt crlf.txt bin.dat", &["a.txt", "b.txt", "empty.txt", "crlf.txt", "bin.dat"]),
         ("cat b.txt", &["b.txt"]),
-        ("cat a.txt nope b.txt", &["a.txt", "nope", "b.txt"]),
         ("cat sub", &["sub"]),
+        ("cat a.txt sub b.txt", &["a.txt", "sub", "b.txt"]),
         ("cat -- -n", &["--", "-n"]),
         ("cat 'a b.txt'", &["a b.txt"]),
         (r"cat sub\f.txt", &[r"sub\f.txt"]),
         ("cat -n a.txt b.txt", &["-n", "a.txt", "b.txt"]),
         ("cat -A crlf.txt", &["-A", "crlf.txt"]),
+        ("cat -n a.txt crlf.txt bin.dat b.txt a.txt", &["-n", "a.txt", "crlf.txt", "bin.dat", "b.txt", "a.txt"]),
+        ("cat -b blanks.txt", &["-b", "blanks.txt"]),
+        ("cat -nb blanks.txt", &["-nb", "blanks.txt"]),
+        ("cat -s blanks.txt", &["-s", "blanks.txt"]),
+        ("cat -sn blanks.txt blanks.txt", &["-sn", "blanks.txt", "blanks.txt"]),
+        ("cat -E crlf.txt cr.txt", &["-E", "crlf.txt", "cr.txt"]),
+        ("cat -n cr.txt", &["-n", "cr.txt"]),
+        ("cat cr.txt b.txt", &["cr.txt", "b.txt"]),
+        ("cat -T tabs.txt", &["-T", "tabs.txt"]),
+        ("cat -v bin.dat all.dat", &["-v", "bin.dat", "all.dat"]),
+        ("cat -A all.dat", &["-A", "all.dat"]),
+        ("cat -e tabs.txt crlf.txt", &["-e", "tabs.txt", "crlf.txt"]),
+        ("cat -t tabs.txt crlf.txt", &["-t", "tabs.txt", "crlf.txt"]),
+        ("cat -u a.txt", &["-u", "a.txt"]),
+        ("cat a.txt -n b.txt", &["a.txt", "-n", "b.txt"]),
+        ("cat --number --show-e a.txt", &["--number", "--show-e", "a.txt"]),
+        ("cat -n 'a b.txt' -- -n", &["-n", "a b.txt", "--", "-n"]),
     ] {
         assert_same_as_bundled(&d, script, &d, args, None);
+    }
+    for (script, args) in [("cat -n", &["-n"][..]), ("cat -A - a.txt", &["-A", "-", "a.txt"]), ("cat -s", &["-s"])] {
+        assert_same_as_bundled(&d, script, &d, args, Some(b"x\r\n\n\n\ty\x01\n"));
     }
     let sub = d.join("sub");
     assert_same_as_bundled(&d, "cd sub && cat f.txt", &sub, &["f.txt"], None);
@@ -450,6 +495,11 @@ fn cat_reads_and_feeds_pipes() {
     // The reader leaving early ends `cat` quietly, with the bundled status.
     let o = lajush_in(&d, &["run", "set -o pipefail; cat big.txt | head -n 1; echo status=$?"]);
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), format!("{line}status=13\n").as_str(), ""));
+    // The same through the line-showing path, which buffers its output.
+    let start = Instant::now();
+    let o = lajush_in(&d, &["run", "set -o pipefail; cat -n big.txt | head -n 1; echo status=$?"]);
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), format!("     1\t{line}status=13\n").as_str(), ""));
+    assert!(start.elapsed() < Duration::from_secs(5), "took {:?}", start.elapsed());
 }
 
 #[test]
@@ -486,7 +536,8 @@ fn cat_refuses_to_append_a_file_to_itself() {
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "hello\n"), "stderr: {}", o.stderr);
 }
 
-// ---- in-process `head`: must behave exactly like the bundled `lajush head` ----
+// ---- in-process `head`: behaves like the bundled `lajush head`, except for ----
+// ---- the deliberate differences its tests name                            ----
 
 #[test]
 fn head_runs_in_process() {
