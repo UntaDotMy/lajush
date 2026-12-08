@@ -6,6 +6,7 @@ pub mod cat;
 pub mod config;
 pub mod engine;
 pub mod frame;
+pub mod head;
 #[cfg(windows)]
 pub mod job;
 #[cfg(windows)]

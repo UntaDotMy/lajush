@@ -1929,6 +1929,7 @@ dependencies = [
  "brush-core",
  "brush-coreutils-builtins",
  "brush-parser",
+ "memchr",
  "rmcp",
  "same-file",
  "serde_json",

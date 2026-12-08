@@ -388,8 +388,21 @@ fn cat_fixture(name: &str) -> TempDir {
 /// Asserts that `lajush run <script>` in `dir` gives the same status, stdout
 /// bytes and stderr as the bundled `lajush cat <args>` in `bundled_dir`.
 fn assert_same_as_bundled(dir: &Path, script: &str, bundled_dir: &Path, args: &[&str], stdin: Option<&[u8]>) {
+    assert_same_as_bundled_command(dir, script, bundled_dir, "cat", args, stdin);
+}
+
+/// Asserts that `lajush run <script>` in `dir` gives the same status, stdout
+/// bytes and stderr as the bundled `lajush <command> <args>` in `bundled_dir`.
+fn assert_same_as_bundled_command(
+    dir: &Path,
+    script: &str,
+    bundled_dir: &Path,
+    command: &str,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+) {
     let ours = lajush_raw(dir, &["run", script], &[], stdin);
-    let theirs = lajush_raw(bundled_dir, &[&["cat"], args].concat(), &[], stdin);
+    let theirs = lajush_raw(bundled_dir, &[&[command], args].concat(), &[], stdin);
     assert_eq!(ours.code, theirs.code, "{script}: status");
     assert_eq!(ours.stdout, theirs.stdout, "{script}: stdout");
     assert_eq!(String::from_utf8_lossy(&ours.stderr), String::from_utf8_lossy(&theirs.stderr), "{script}: stderr");
@@ -471,4 +484,182 @@ fn cat_refuses_to_append_a_file_to_itself() {
     }
     let o = lajush_in(&d, &["run", "cat f > g && cat g"]);
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "hello\n"), "stderr: {}", o.stderr);
+}
+
+// ---- in-process `head`: must behave exactly like the bundled `lajush head` ----
+
+#[test]
+fn head_runs_in_process() {
+    let o = run("head_help", "help -d head");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("head - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
+}
+
+/// Files for `head`: more than ten lines, no final line end, CRLF, binary.
+fn head_fixture(name: &str) -> TempDir {
+    let d = fresh_dir(name);
+    std::fs::create_dir(d.join("sub")).unwrap();
+    let lines: Vec<u8> = (1..=25).flat_map(|i| format!("line {i}\n").into_bytes()).collect();
+    for (file, bytes) in [
+        ("lines.txt", &lines[..]),
+        ("nonl.txt", b"one\ntwo\nthree"),
+        ("crlf.txt", b"x\r\ny\r\nz\r\n"),
+        ("bin.dat", b"\0\xff\n\xfe\n\0z"),
+        ("empty.txt", b""),
+        ("a b.txt", b"spaced\n"),
+        ("-5", b"dash-five\n"),
+    ] {
+        std::fs::write(d.join(file), bytes).unwrap();
+    }
+    d
+}
+
+#[test]
+fn head_matches_bundled_head() {
+    let d = head_fixture("head_diff");
+    for (script, args) in [
+        // Forms that run in process.
+        ("head lines.txt", &["lines.txt"][..]),
+        ("head -5 lines.txt", &["-5", "lines.txt"]),
+        ("head -0 lines.txt", &["-0", "lines.txt"]),
+        ("head -05 lines.txt", &["-05", "lines.txt"]),
+        ("head -100 lines.txt", &["-100", "lines.txt"]),
+        ("head -n 3 lines.txt", &["-n", "3", "lines.txt"]),
+        ("head -n3 lines.txt", &["-n3", "lines.txt"]),
+        ("head -c 7 lines.txt", &["-c", "7", "lines.txt"]),
+        ("head -c7 lines.txt", &["-c7", "lines.txt"]),
+        ("head -c 0 lines.txt", &["-c", "0", "lines.txt"]),
+        ("head -c 100000 lines.txt", &["-c", "100000", "lines.txt"]),
+        ("head -2 nonl.txt", &["-2", "nonl.txt"]),
+        ("head -3 nonl.txt", &["-3", "nonl.txt"]),
+        ("head -2 crlf.txt", &["-2", "crlf.txt"]),
+        ("head -2 bin.dat", &["-2", "bin.dat"]),
+        ("head -c 3 bin.dat", &["-c", "3", "bin.dat"]),
+        ("head -3 empty.txt", &["-3", "empty.txt"]),
+        ("head 'a b.txt'", &["a b.txt"]),
+        ("head -- -5", &["--", "-5"]),
+        ("head -2 -- lines.txt", &["-2", "--", "lines.txt"]),
+        // Forms that go to the bundled copy.
+        ("head nope", &["nope"]),
+        ("head sub", &["sub"]),
+        ("head -5 lines.txt -n 1", &["-5", "lines.txt", "-n", "1"]),
+        ("head -n 2 -c 3 lines.txt", &["-n", "2", "-c", "3", "lines.txt"]),
+        ("head -n -2 lines.txt", &["-n", "-2", "lines.txt"]),
+        ("head -n +2 lines.txt", &["-n", "+2", "lines.txt"]),
+        ("head -c 1K lines.txt", &["-c", "1K", "lines.txt"]),
+        ("head -n 99999999999999999999999 lines.txt", &["-n", "99999999999999999999999", "lines.txt"]),
+        ("head -n x lines.txt", &["-n", "x", "lines.txt"]),
+        ("head -q lines.txt", &["-q", "lines.txt"]),
+        ("head -v lines.txt", &["-v", "lines.txt"]),
+        ("head -3 lines.txt nonl.txt", &["-3", "lines.txt", "nonl.txt"]),
+        ("head -n -1 nonl.txt", &["-n", "-1", "nonl.txt"]),
+        ("head -n -3 nonl.txt", &["-n", "-3", "nonl.txt"]),
+        ("head -n -0 lines.txt", &["-n", "-0", "lines.txt"]),
+        ("head -n -24 lines.txt", &["-n", "-24", "lines.txt"]),
+        ("head -c -3 lines.txt", &["-c", "-3", "lines.txt"]),
+        ("head -c -1000 lines.txt", &["-c", "-1000", "lines.txt"]),
+        ("head --bytes=-5 crlf.txt", &["--bytes=-5", "crlf.txt"]),
+        ("head --lines=2 lines.txt", &["--lines=2", "lines.txt"]),
+        ("head --lin 2 lines.txt", &["--lin", "2", "lines.txt"]),
+        ("head -5c lines.txt", &["-5c", "lines.txt"]),
+        ("head -1k lines.txt", &["-1k", "lines.txt"]),
+        ("head -2q lines.txt nonl.txt", &["-2q", "lines.txt", "nonl.txt"]),
+        ("head -2v lines.txt", &["-2v", "lines.txt"]),
+        ("head -n K lines.txt", &["-n", "K", "lines.txt"]),
+        ("head -c 3Q lines.txt", &["-c", "3Q", "lines.txt"]),
+        ("head -c 1kB lines.txt", &["-c", "1kB", "lines.txt"]),
+        ("head -qv lines.txt nonl.txt", &["-qv", "lines.txt", "nonl.txt"]),
+        ("head -vq lines.txt nonl.txt", &["-vq", "lines.txt", "nonl.txt"]),
+        ("head -v lines.txt nope sub empty.txt", &["-v", "lines.txt", "nope", "sub", "empty.txt"]),
+        ("head -0 sub nonl.txt", &["-0", "sub", "nonl.txt"]),
+        ("head -z -n 1 bin.dat", &["-z", "-n", "1", "bin.dat"]),
+        ("head -z -n -1 bin.dat", &["-z", "-n", "-1", "bin.dat"]),
+        ("head -2 lines.txt -", &["-2", "lines.txt", "-"]),
+        // Names in messages, quoted as GNU tools quote them.
+        ("head \"it's\"", &["it's"]),
+        ("head 'no pe'", &["no pe"]),
+        ("head 'a$b'", &["a$b"]),
+        ("head 'say\"hi'", &["say\"hi"]),
+    ] {
+        assert_same_as_bundled_command(&d, script, &d, "head", args, None);
+    }
+    let input = b"in1\r\nin2\nin3\0\xff\nin4";
+    for (script, args) in [
+        ("head", &[][..]),
+        ("head -2", &["-2"]),
+        ("head -n 1 -", &["-n", "1", "-"]),
+        ("head -c 6", &["-c", "6"]),
+        ("head -9", &["-9"]),
+        ("head -n -1", &["-n", "-1"]),
+        ("head -c -4", &["-c", "-4"]),
+        ("head -v -n 1", &["-v", "-n", "1"]),
+        ("head -1 - lines.txt", &["-1", "-", "lines.txt"]),
+    ] {
+        assert_same_as_bundled_command(&d, script, &d, "head", args, Some(input));
+    }
+}
+
+#[test]
+fn head_stops_its_writer_early() {
+    let d = fresh_dir("head_early");
+    let line = format!("{}\n", "a".repeat(99));
+    std::fs::write(d.join("big.txt"), line.repeat(10 * 1024 * 1024 / line.len())).unwrap();
+    for (script, want) in [("yes | head -1", "y\n".to_string()), ("cat big.txt | head -2", line.repeat(2))] {
+        let start = Instant::now();
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(0), want.as_str()), "{script}: stderr {}", o.stderr);
+        assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
+    }
+}
+
+#[test]
+fn head_reports_a_closed_reader_like_the_bundled_head() {
+    let d = fresh_dir("head_closed");
+    let line = format!("{}\n", "a".repeat(99));
+    std::fs::write(d.join("big.txt"), line.repeat(10 * 1024 * 1024 / line.len())).unwrap();
+    let o = lajush_in(&d, &["run", "head -c 100000000 big.txt | true; echo \"st=${PIPESTATUS[0]}\""]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "st=1\n"), "stderr: {}", o.stderr);
+    assert!(o.stderr.starts_with("head: error writing 'standard output': "), "{:?}", o.stderr);
+    assert_eq!(o.stderr.lines().count(), 1, "{:?}", o.stderr);
+}
+
+/// stdin that is a regular file is left just after what `head` printed, as
+/// GNU `head` leaves it, so the next reader goes on from there. (The bundled
+/// copy read it all, leaving nothing.)
+#[test]
+fn head_leaves_regular_file_stdin_after_what_it_printed() {
+    let d = head_fixture("head_stdin_file");
+    for (script, want) in [
+        ("{ head -2; head -2; } < lines.txt", "line 1\nline 2\nline 3\nline 4\n"),
+        ("{ head -c 3; head -1; } < lines.txt", "line 1\n"),
+        ("{ head -1; cat; } < nonl.txt", "one\ntwo\nthree"),
+        ("{ head -n -24; head -1; } < lines.txt", "line 1\nline 2\n"),
+        ("{ head -c -170; head -1; } < lines.txt", "line 1\nline 2\nline 3\nline 4\n"),
+        ("head -1 - < lines.txt", "line 1\n"),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(0), want), "{script}: stderr {}", o.stderr);
+    }
+}
+
+/// Usage errors name the problem, print nothing on standard output and
+/// fail, before any file is read.
+#[test]
+fn head_usage_errors_name_the_problem() {
+    let d = head_fixture("head_usage");
+    for (script, named) in [
+        ("head -n", "-- 'n'"),
+        ("head -x lines.txt", "-- 'x'"),
+        ("head --foo lines.txt", "'--foo'"),
+        ("head -5x lines.txt", "'-5x'"),
+        ("head lines.txt -3", "-- '3'"),
+        ("head --quiet=1 lines.txt", "'--quiet'"),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(1), ""), "{script}: stderr {}", o.stderr);
+        assert!(o.stderr.starts_with("head: ") && o.stderr.contains(named), "{script}: {:?}", o.stderr);
+    }
+    let o = lajush_in(&d, &["run", "head --help"]);
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("Usage: head "), "{:?}", o.stdout);
 }

@@ -23,6 +23,37 @@ pub(crate) enum Failure {
     Write(io::Error),
 }
 
+/// An OS error's text as GNU tools print it: the common kinds by their
+/// POSIX wording, others as the system words them without ` (os error N)`.
+pub(crate) fn os_error_text(e: &io::Error) -> String {
+    use io::ErrorKind::*;
+    if e.raw_os_error().is_none() {
+        return e.to_string();
+    }
+    match e.kind() {
+        NotFound => "No such file or directory",
+        PermissionDenied => "Permission denied",
+        BrokenPipe => "Broken pipe",
+        AlreadyExists => "Already exists",
+        InvalidInput => "Invalid input",
+        InvalidData => "Invalid data",
+        IsADirectory => "Is a directory",
+        _ => return describe(e),
+    }
+    .to_string()
+}
+
+/// `name` quoted for a message, as GNU tools quote file names.
+pub(crate) fn quote(name: &str) -> String {
+    if !name.contains('\'') {
+        format!("'{name}'")
+    } else if !name.contains(['"', '$', '`', '\\']) {
+        format!("\"{name}\"")
+    } else {
+        format!("'{}'", name.replace('\'', "'\\''"))
+    }
+}
+
 /// A handle on `file` if it is a regular file; `None` for pipes, consoles
 /// and devices. It shares the file position with `file`.
 pub(crate) fn regular_file(file: Option<OpenFile>) -> Option<File> {
@@ -49,4 +80,35 @@ fn clone_std(handle: impl std::os::windows::io::AsHandle) -> Option<File> {
 #[cfg(unix)]
 fn clone_std(fd: impl std::os::fd::AsFd) -> Option<File> {
     fd.as_fd().try_clone_to_owned().ok().map(File::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_quoted_as_gnu_quotes_them() {
+        for (name, want) in [
+            ("f", "'f'"),
+            ("a b", "'a b'"),
+            ("a$b", "'a$b'"),
+            ("say\"hi", "'say\"hi'"),
+            ("it's", "\"it's\""),
+            ("it's \"x\"", "'it'\\''s \"x\"'"),
+            ("it's $x", "'it'\\''s $x'"),
+        ] {
+            assert_eq!(quote(name), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn os_errors_use_posix_wording() {
+        let e = io::Error::from_raw_os_error(2);
+        assert_eq!(os_error_text(&e), "No such file or directory");
+        let e = io::Error::from_raw_os_error(5);
+        assert_eq!(os_error_text(&e), "Permission denied");
+        let e = io::Error::from_raw_os_error(123);
+        assert_eq!(os_error_text(&e), describe(&e));
+        assert_eq!(os_error_text(&io::Error::other("custom")), "custom");
+    }
 }
