@@ -12,8 +12,11 @@ brush-builtins = "0.3"
 brush-core = "0.6"
 brush-coreutils-builtins = { version = "0.2", features = ["coreutils.all"] }
 brush-parser = "0.5.0"
+rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-io"] }
 same-file = "1.0.6"
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros"] }
+tokio-util = "0.7"
 uucore = { version = "0.12.0", default-features = false }
 
 [profile.release]

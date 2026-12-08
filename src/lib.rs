@@ -7,6 +7,8 @@ pub mod engine;
 pub mod frame;
 #[cfg(windows)]
 pub mod job;
+#[cfg(windows)]
+pub mod mcp;
 pub mod output;
 pub mod proto;
 #[cfg(windows)]
@@ -18,4 +20,4 @@ pub mod worker;
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command
 /// name must never be one of these (checked by a test in [`bundled`]); the
 /// CLI rejects any other first argument that is not a bundled name.
-pub const SUBCOMMANDS: &[&str] = &["--version", "run", "worker"];
+pub const SUBCOMMANDS: &[&str] = &["--version", "mcp", "run", "worker"];

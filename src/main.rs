@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: lajush --version\n       lajush run <command>";
+const USAGE: &str = "usage: lajush --version\n       lajush mcp\n       lajush run <command>";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -26,6 +26,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["run", command] => ExitCode::from(lajush::engine::run(command)),
+        #[cfg(windows)]
+        ["mcp"] => ExitCode::from(lajush::mcp::main()),
         #[cfg(windows)]
         ["worker"] => ExitCode::from(lajush::worker::main()),
         _ => {
