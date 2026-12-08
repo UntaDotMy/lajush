@@ -12,7 +12,7 @@ pub struct Config {
     /// Largest frame between server and worker, in bytes (`LAJUSH_FRAME_LIMIT`).
     pub frame_limit: u32,
     /// Time a command may run before it is stopped (`LAJUSH_TIMEOUT_MS`).
-    pub timeout: Duration,
+    pub timeout: CallTimeout,
     /// Most bytes of each output stream (stdout, stderr) returned to the
     /// client per call (`LAJUSH_OUTPUT_CAP`).
     pub output_cap: usize,
@@ -23,6 +23,28 @@ pub struct Config {
     /// How long a new worker may take to say it is ready
     /// (`LAJUSH_READY_MS`) before it is given up on.
     pub ready: Duration,
+}
+
+/// A timeout for one call: from 1 ms to [`MAX_TIMEOUT`], so a zero or
+/// overflowing deadline cannot be built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallTimeout(Duration);
+
+impl CallTimeout {
+    /// Checks `ms`, read from the setting or parameter `name`, against the
+    /// accepted range.
+    pub fn from_millis(name: &str, ms: u64) -> Result<Self, ConfigError> {
+        let max = MAX_TIMEOUT.as_millis() as u64;
+        if (1..=max).contains(&ms) {
+            Ok(Self(Duration::from_millis(ms)))
+        } else {
+            Err(ConfigError(format!("{name}={ms} is out of range; it must be 1 to {max}")))
+        }
+    }
+
+    pub fn get(self) -> Duration {
+        self.0
+    }
 }
 
 /// A setting that could not be used.
@@ -53,7 +75,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             frame_limit: 16 * 1024 * 1024,
-            timeout: Duration::from_secs(120),
+            timeout: CallTimeout(Duration::from_secs(120)),
             output_cap: 32 * 1024,
             drain: Duration::from_millis(200),
             ready: Duration::from_secs(10),
@@ -77,7 +99,10 @@ impl Config {
         let ms = |d: Duration| d.as_millis() as u64;
         Ok(Self {
             frame_limit,
-            timeout: Duration::from_millis(number(&lookup, "LAJUSH_TIMEOUT_MS", ms(d.timeout), 1, ms(MAX_TIMEOUT))?),
+            timeout: CallTimeout::from_millis(
+                "LAJUSH_TIMEOUT_MS",
+                number(&lookup, "LAJUSH_TIMEOUT_MS", ms(d.timeout.get()), 0, u64::MAX)?,
+            )?,
             output_cap: number(&lookup, "LAJUSH_OUTPUT_CAP", d.output_cap as u64, 1, usize::MAX as u64)? as usize,
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
@@ -129,7 +154,7 @@ mod tests {
             c,
             Config {
                 frame_limit: 1_048_576,
-                timeout: Duration::from_millis(2500),
+                timeout: CallTimeout(Duration::from_millis(2500)),
                 output_cap: 4096,
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
@@ -141,8 +166,18 @@ mod tests {
     fn the_largest_values_are_accepted() {
         let c = with(&[("LAJUSH_TIMEOUT_MS", "86400000"), ("LAJUSH_DRAIN_MS", "60000"), ("LAJUSH_READY_MS", "600000")])
             .unwrap();
-        assert_eq!((c.timeout, c.drain, c.ready), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY));
+        assert_eq!((c.timeout.get(), c.drain, c.ready), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY));
         assert!(std::time::Instant::now().checked_add(MAX_TIMEOUT).is_some());
+    }
+
+    #[test]
+    fn call_timeouts_are_bounded() {
+        assert_eq!(CallTimeout::from_millis("timeout_ms", 1).map(CallTimeout::get), Ok(Duration::from_millis(1)));
+        assert_eq!(CallTimeout::from_millis("timeout_ms", 86_400_000).map(CallTimeout::get), Ok(MAX_TIMEOUT));
+        for bad in [0, 86_400_001, u64::MAX] {
+            let err = CallTimeout::from_millis("timeout_ms", bad).unwrap_err();
+            assert!(err.0.contains("timeout_ms") && err.0.contains(&bad.to_string()), "{err}");
+        }
     }
 
     #[test]

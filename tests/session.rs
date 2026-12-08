@@ -3,7 +3,7 @@
 
 #![cfg(windows)]
 
-use lajush::config::Config;
+use lajush::config::{CallTimeout, Config};
 use lajush::session::{Session, Status, WorkerProgram};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,7 +58,7 @@ fn a_timeout_returns_the_output_so_far_and_the_next_call_works() {
     ] {
         let first = worker_pid(&mut s);
         let start = Instant::now();
-        let o = s.run(command, None, Some(Duration::from_secs(1)), None);
+        let o = s.run(command, None, Some(CallTimeout::from_millis("timeout_ms", 1000).unwrap()), None);
         assert_eq!((o.stdout.as_str(), &o.status), ("before\n", &Status::Timeout), "{command}");
         assert!(start.elapsed() < Duration::from_secs(3), "{command}: {:?}", start.elapsed());
         assert_ne!(worker_pid(&mut s), first, "{command}: a new worker runs the next call");
@@ -185,7 +185,7 @@ fn steady_output_does_not_hold_off_cancel_or_the_deadline() {
     assert!(start.elapsed() < Duration::from_secs(2), "cancel took {:?}", start.elapsed());
 
     let start = Instant::now();
-    let o = s.run("yes", None, Some(Duration::from_secs(1)), None);
+    let o = s.run("yes", None, Some(CallTimeout::from_millis("timeout_ms", 1000).unwrap()), None);
     assert_eq!(o.status, Status::Timeout);
     assert!(start.elapsed() < Duration::from_secs(2), "timeout took {:?}", start.elapsed());
 }
@@ -215,7 +215,7 @@ fn a_worker_that_died_between_calls_is_replaced() {
 #[test]
 fn a_call_deadline_inside_worker_start_is_a_timeout() {
     let mut s = session(&[]);
-    let o = s.run("echo hi", None, Some(Duration::from_millis(1)), None);
+    let o = s.run("echo hi", None, Some(CallTimeout::from_millis("timeout_ms", 1).unwrap()), None);
     assert_eq!(o.status, Status::Timeout, "{o:?}");
     let start = Instant::now();
     assert_eq!(s.run("echo next", None, None, None).stdout, "next\n");

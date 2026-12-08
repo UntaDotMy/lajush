@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use crate::config::{Config, MAX_TIMEOUT};
+use crate::config::{CallTimeout, Config};
 use crate::frame::{read_frame, write_frame};
 use crate::job::Job;
 use crate::output::Capped;
@@ -98,18 +98,18 @@ impl Session {
     }
 
     /// Runs `command` in `cwd` (the worker's own when `None`), stopping it
-    /// after `timeout` (the configured one when `None`, at most
-    /// [`MAX_TIMEOUT`]) or once `cancel` is set.
+    /// after `timeout` (the configured one when `None`) or once `cancel` is
+    /// set.
     pub fn run(
         &mut self,
         command: &str,
         cwd: Option<&str>,
-        timeout: Option<Duration>,
+        timeout: Option<CallTimeout>,
         cancel: Option<&AtomicBool>,
     ) -> Outcome {
         let start = Instant::now();
         self.reap();
-        let deadline = start + timeout.unwrap_or(self.config.timeout).min(MAX_TIMEOUT);
+        let deadline = start + timeout.unwrap_or(self.config.timeout).get();
         let id = self.next_id;
         self.next_id += 1;
         let request = Request::Run { id, cwd: cwd.map(Into::into), command: command.into() }.encode();
