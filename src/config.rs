@@ -13,7 +13,8 @@ pub struct Config {
     pub frame_limit: u32,
     /// Time a command may run before it is stopped (`LAJUSH_TIMEOUT_MS`).
     pub timeout: Duration,
-    /// Most output bytes returned to the client per call (`LAJUSH_OUTPUT_CAP`).
+    /// Most bytes of each output stream (stdout, stderr) returned to the
+    /// client per call (`LAJUSH_OUTPUT_CAP`).
     pub output_cap: usize,
     /// How long to wait for output pipes to close after a command ends
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is

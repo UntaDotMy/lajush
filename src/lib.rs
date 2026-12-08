@@ -7,6 +7,7 @@ pub mod engine;
 pub mod frame;
 #[cfg(windows)]
 pub mod job;
+pub mod output;
 pub mod proto;
 pub mod winpath;
 
