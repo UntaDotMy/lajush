@@ -57,11 +57,11 @@ impl WorkerProgram {
 /// How a call ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// The command ended and left nothing running.
-    Done,
-    /// The command ended but left work running; that work goes on, and the
-    /// next call runs in a new worker.
-    Background,
+    /// The command ended with status `exit` and left nothing running.
+    Done { exit: u8 },
+    /// The command ended with status `exit` but left work running; that
+    /// work goes on, and the next call runs in a new worker.
+    Background { exit: u8 },
     /// The deadline passed; the command and everything it started were stopped.
     Timeout,
     /// The caller cancelled; the command and everything it started were stopped.
@@ -77,8 +77,6 @@ pub enum Status {
 pub struct Outcome {
     pub stdout: String,
     pub stderr: String,
-    /// The command's exit status, when it ended by itself.
-    pub exit: Option<u8>,
     pub status: Status,
     pub elapsed: Duration,
 }
@@ -158,15 +156,15 @@ impl Session {
 
         let (mut stdout, mut stderr) = (Capped::new(self.config.output_cap), Capped::new(self.config.output_cap));
         let events = worker.events.as_ref().expect("a live worker has its events");
-        let (status, exit) = loop {
+        let status = loop {
             // Checked on every pass: a command that prints steadily never
             // leaves the queue empty long enough for a receive to time out.
             let now = Instant::now();
             if now >= deadline {
-                break (Status::Timeout, None);
+                break Status::Timeout;
             }
             if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-                break (Status::Cancelled, None);
+                break Status::Cancelled;
             }
             let left = deadline - now;
             let wait = if cancel.is_some() { left.min(CANCEL_POLL) } else { left };
@@ -175,22 +173,22 @@ impl Session {
                 Ok(Event::Reply(Reply::Stderr { id: i, bytes })) if i == id => stderr.push(&bytes),
                 Ok(Event::Reply(Reply::Done { id: i, exit, pipes_closed, background })) if i == id => {
                     let clean = pipes_closed && background == 0 && !worker.has_new_processes();
-                    break (if clean { Status::Done } else { Status::Background }, Some(exit));
+                    break if clean { Status::Done { exit } } else { Status::Background { exit } };
                 }
                 // Output of an earlier request, or a stray Ready.
                 Ok(Event::Reply(_)) => {}
-                Ok(Event::Ended) | Err(RecvTimeoutError::Disconnected) => break (Status::WorkerDied, None),
+                Ok(Event::Ended) | Err(RecvTimeoutError::Disconnected) => break Status::WorkerDied,
                 // The deadline and the cancel flag are checked at the top.
                 Err(RecvTimeoutError::Timeout) => {}
             }
         };
         match status {
-            Status::Done => self.current = Some(worker),
-            Status::Background => self.retire(worker),
+            Status::Done { .. } => self.current = Some(worker),
+            Status::Background { .. } => self.retire(worker),
             _ => worker.stop(),
         }
         self.replace();
-        Outcome { stdout: stdout.finish(), stderr: stderr.finish(), exit, status, elapsed: start.elapsed() }
+        Outcome { stdout: stdout.finish(), stderr: stderr.finish(), status, elapsed: start.elapsed() }
     }
 
     /// Retired workers whose work has not ended yet.
@@ -227,7 +225,7 @@ impl Session {
 }
 
 fn failed(status: Status, start: Instant) -> Outcome {
-    Outcome { stdout: String::new(), stderr: String::new(), exit: None, status, elapsed: start.elapsed() }
+    Outcome { stdout: String::new(), stderr: String::new(), status, elapsed: start.elapsed() }
 }
 
 /// Why a worker is not ready.

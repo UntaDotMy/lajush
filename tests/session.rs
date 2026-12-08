@@ -33,7 +33,7 @@ fn session(vars: &[(&str, &str)]) -> Session {
 /// The worker's process id, as the shell sees it.
 fn worker_pid(s: &mut Session) -> String {
     let o = s.run("echo $$", None, None, None);
-    assert_eq!(o.status, Status::Done, "{o:?}");
+    assert!(matches!(o.status, Status::Done { .. }), "{o:?}");
     o.stdout
 }
 
@@ -41,10 +41,10 @@ fn worker_pid(s: &mut Session) -> String {
 fn a_command_round_trips() {
     let mut s = session(&[]);
     let o = s.run("echo hi; echo oops >&2; exit 3", None, None, None);
-    assert_eq!((o.stdout.as_str(), o.stderr.as_str(), o.exit, &o.status), ("hi\n", "oops\n", Some(3), &Status::Done));
+    assert_eq!((o.stdout.as_str(), o.stderr.as_str(), &o.status), ("hi\n", "oops\n", &Status::Done { exit: 3 }));
     let dir = std::env::temp_dir();
     let o = s.run("pwd -W 2>/dev/null || pwd", Some(dir.to_str().unwrap()), None, None);
-    assert_eq!(o.status, Status::Done);
+    assert!(matches!(o.status, Status::Done { .. }), "{o:?}");
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn a_timeout_returns_the_output_so_far_and_the_next_call_works() {
         let first = worker_pid(&mut s);
         let start = Instant::now();
         let o = s.run(command, None, Some(Duration::from_secs(1)), None);
-        assert_eq!((o.stdout.as_str(), &o.status, o.exit), ("before\n", &Status::Timeout, None), "{command}");
+        assert_eq!((o.stdout.as_str(), &o.status), ("before\n", &Status::Timeout), "{command}");
         assert!(start.elapsed() < Duration::from_secs(3), "{command}: {:?}", start.elapsed());
         assert_ne!(worker_pid(&mut s), first, "{command}: a new worker runs the next call");
     }
@@ -96,7 +96,7 @@ fn background_work_retires_the_worker() {
     let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
     let first = worker_pid(&mut s);
     let o = s.run("sleep 30 >/dev/null 2>&1 &", None, None, None);
-    assert_eq!((&o.status, o.exit), (&Status::Background, Some(0)));
+    assert_eq!(o.status, Status::Background { exit: 0 });
     assert_ne!(worker_pid(&mut s), first);
 }
 
@@ -109,7 +109,7 @@ fn bundled_commands_do_not_look_like_leftovers() {
     let first = worker_pid(&mut s);
     for _ in 0..300 {
         let o = s.run("cat -n lajush_session_f.txt", Some(cwd), None, None);
-        assert_eq!(o.status, Status::Done, "{o:?}");
+        assert!(matches!(o.status, Status::Done { .. }), "{o:?}");
     }
     assert_eq!(worker_pid(&mut s), first);
 }
@@ -127,7 +127,7 @@ fn a_command_over_the_frame_limit_is_refused_and_the_worker_kept() {
 fn huge_output_is_cut_and_returns() {
     let mut s = session(&[]);
     let o = s.run("yes | head -c 100000000", None, None, None);
-    assert_eq!(o.status, Status::Done);
+    assert!(matches!(o.status, Status::Done { .. }), "{o:?}");
     let cut: u64 = o.stdout.split("[... ").nth(1).and_then(|r| r.split(' ').next()).unwrap().parse().unwrap();
     assert!(cut > 99_000_000, "{cut}");
     assert!(o.stdout.len() < 40 * 1024);
@@ -158,7 +158,7 @@ fn a_retired_worker_is_reaped_once_its_work_ends() {
     // output pipe (and the job dies before writing the file).
     let command = format!("(sleep 1; for i in $(seq 2000); do echo late output line $i; done; echo x > '{path}') &");
     let o = s.run(&command, None, None, None);
-    assert_eq!(o.status, Status::Background);
+    assert!(matches!(o.status, Status::Background { .. }), "{o:?}");
     assert_eq!(s.retired(), 1);
     let start = Instant::now();
     while s.retired() > 0 {
@@ -196,7 +196,7 @@ fn a_process_outside_the_shell_jobs_retires_the_worker() {
     let first = worker_pid(&mut s);
     // No task and no held pipe: only the job's process list shows ping.
     let o = s.run("cmd /c start /b ping -n 4 127.0.0.1 >/dev/null 2>&1", None, None, None);
-    assert_eq!(o.status, Status::Background, "{o:?}");
+    assert!(matches!(o.status, Status::Background { .. }), "{o:?}");
     assert_ne!(worker_pid(&mut s), first);
 }
 
