@@ -2,6 +2,7 @@
 
 pub mod bundled;
 pub mod cat;
+pub mod config;
 pub mod engine;
 pub mod frame;
 pub mod winpath;
