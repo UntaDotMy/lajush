@@ -243,6 +243,30 @@ fn variable_followed_by_windows_path_works() {
 }
 
 #[test]
+fn windows_paths_inside_command_substitution_work() {
+    let d = fresh_dir("winpath_cmdsub");
+    std::fs::create_dir(d.join("sub")).unwrap();
+    std::fs::write(d.join("sub").join("f.txt"), "SUB\n").unwrap();
+    for (cmd, expected) in [
+        (r"echo $(cat sub\f.txt)", "SUB\n"),
+        (r#"echo "$(cat sub\f.txt)""#, "SUB\n"),
+        (r#"echo "got: $(cat sub\f.txt)""#, "got: SUB\n"),
+        (r"x=$(cat sub\f.txt); echo $x", "SUB\n"),
+        (r"echo $(echo $(cat sub\f.txt))", "SUB\n"),
+    ] {
+        let o = lajush_in(&d, &["run", cmd]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(0), expected), "{cmd}: stderr {}", o.stderr);
+    }
+    // A heredoc body is written exactly as typed.
+    let o = lajush_in(&d, &["run", "cat > s.sh <<'EOF'\necho $(cat sub\\f.txt)\nEOF"]);
+    assert_eq!(o.code, Some(0), "stderr {}", o.stderr);
+    assert_eq!(std::fs::read(d.join("s.sh")).unwrap(), b"echo $(cat sub\\f.txt)\n");
+    // So is a heredoc inside a substitution, as in `git commit -m "$(cat <<'EOF' …)"`.
+    let o = lajush_in(&d, &["run", "printf %s \"$(cat <<'EOF'\nFix sub\\f.txt\nEOF\n)\""]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "Fix sub\\f.txt"), "stderr {}", o.stderr);
+}
+
+#[test]
 fn write_to_unquoted_windows_path_lands_in_the_right_place() {
     let d = fresh_dir("winpath_write");
     let target = d.join("out.txt");

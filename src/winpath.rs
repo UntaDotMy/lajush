@@ -17,18 +17,25 @@
 //! `$` (`C:\$Recycle.Bin`). Words that are not paths keep bash meaning
 //! (`find -name \*.txt`, `echo \$HOME`).
 //!
-//! Left alone: quoted words, already escaped `\\`, comments, heredoc bodies,
-//! regex operands of `=~`, `case` patterns, and words containing `$(`, `${`,
-//! `$'`, `$"` or a backtick.
+//! Inside `$( … )`, quoted or not, the inner command is treated the same
+//! way, so `echo "$(cat sub\f.txt)"` works; the rest of that word stays as
+//! written. A `$( … )` inside an unquoted heredoc body is not rewritten.
+//!
+//! Left alone: quoted words (apart from their `$( … )`), already escaped
+//! `\\`, comments, heredoc bodies and other multi-line words, regex operands
+//! of `=~`, `case` patterns, and words containing `${`, `$'`, `$"` or a
+//! backtick.
 //!
 //! Deliberate differences from bash: unquoted `echo a\nb` prints `a\nb`,
 //! `sed s/\./x/` receives `\.`, and `echo {a,b}\c` prints `a\c b\c`. Known
-//! limits: a path inside `$( … )` is not rewritten; `xcopy C:\a\ C:\b\` reads
-//! as one argument (`\ ` is an escaped space); a bare `\\server`, `\Windows`
-//! or `--root=\Windows` keeps bash meaning; `[[ $f == *\.txt ]]` patterns are
-//! rewritten like paths.
+//! limits: a path inside backticks is not rewritten (they remove one more
+//! level of backslashes); nor is one in a `$( … )` that spans lines;
+//! `xcopy C:\a\ C:\b\` reads as one argument (`\ ` is an escaped space); a
+//! bare `\\server`, `\Windows` or `--root=\Windows` keeps bash meaning;
+//! `[[ $f == *\.txt ]]` patterns are rewritten like paths.
 
 use brush_parser::Token;
+use brush_parser::word::{WordPiece, WordPieceWithSource};
 use std::borrow::Cow;
 
 /// Returns `command` with the backslashes of unquoted Windows paths escaped
@@ -134,7 +141,14 @@ fn starts_path_component(c: char) -> bool {
 
 /// Rewrites one unquoted word if it is a Windows path; `None` otherwise.
 fn rewrite_word(word: &str) -> Option<String> {
-    let expansion = ["$(", "${", "$'", "$\""].iter().any(|e| word.contains(e));
+    // Heredoc bodies (and multi-line words) stay exactly as written.
+    if word.contains('\n') {
+        return None;
+    }
+    if word.contains("$(") {
+        return rewrite_substitutions(word);
+    }
+    let expansion = ["${", "$'", "$\""].iter().any(|e| word.contains(e));
     if expansion || word.contains(['\'', '"', '`', '\n']) {
         return None;
     }
@@ -177,6 +191,52 @@ fn rewrite_word(word: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// Rewrites the Windows paths inside each `$( … )` of `word`, quoted or not,
+/// leaving the rest of the word as written; `None` if nothing changed.
+/// The inner command gets the same treatment as a whole command, so nested
+/// substitutions are handled too.
+fn rewrite_substitutions(word: &str) -> Option<String> {
+    let pieces = brush_parser::word::parse(word, &brush_parser::ParserOptions::default()).ok()?;
+    let mut substitutions = Vec::new();
+    collect_substitutions(&pieces, &mut substitutions);
+    let mut out = String::new();
+    let mut copied_to = 0;
+    for (start, end, inner) in substitutions {
+        if end < start + 3 || word.get(start..start + 2) != Some("$(") {
+            continue;
+        }
+        let inner_range = start + 2..end - 1;
+        // Only splice where the offsets really hold the inner text.
+        if word.get(inner_range.clone()) != Some(inner) {
+            continue;
+        }
+        if let Cow::Owned(rewritten) = normalize(inner) {
+            out.push_str(&word[copied_to..inner_range.start]);
+            out.push_str(&rewritten);
+            copied_to = inner_range.end;
+        }
+    }
+    if copied_to == 0 {
+        return None;
+    }
+    out.push_str(&word[copied_to..]);
+    Some(out)
+}
+
+/// The byte range and inner text of every `$( … )` among `pieces`, also
+/// inside double quotes.
+fn collect_substitutions<'a>(pieces: &'a [WordPieceWithSource], found: &mut Vec<(usize, usize, &'a str)>) {
+    for p in pieces {
+        match &p.piece {
+            WordPiece::CommandSubstitution(inner) => found.push((p.start_index, p.end_index, inner)),
+            WordPiece::DoubleQuotedSequence(inner) | WordPiece::GettextDoubleQuotedSequence(inner) => {
+                collect_substitutions(inner, found);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// True if `word`, or its part after the first `=`, starts with a drive such
@@ -253,6 +313,13 @@ mod tests {
             (r"cd C:\ && pwd", r"cd C:\\ && pwd"),
             (r"ls C:\-x C:\@x", r"ls C:\\-x C:\\@x"),
             (r"dir \Windows\System32", r"dir \\Windows\\System32"),
+            (r"echo $(cat sub\f.txt)", r"echo $(cat sub\\f.txt)"),
+            (r#"echo "$(cat sub\f.txt)""#, r#"echo "$(cat sub\\f.txt)""#),
+            (r#"echo "got: $(cat é\f.txt) ok""#, r#"echo "got: $(cat é\\f.txt) ok""#),
+            (r"x=$(cat sub\f.txt); echo $x", r"x=$(cat sub\\f.txt); echo $x"),
+            (r"echo $(echo $(cat sub\f.txt))", r"echo $(echo $(cat sub\\f.txt))"),
+            (r"echo a$(cat C:\x)b", r"echo a$(cat C:\\x)b"),
+            (r"echo $((1+2)) sub\f.txt", r"echo $((1+2)) sub\\f.txt"),
         ] {
             assert_eq!(n(input), expected, "{input}");
         }
@@ -286,7 +353,14 @@ mod tests {
             r"find . -name \*.txt",
             r"grep a\|b f",
             r"echo \$HOME",
-            r"echo $(cat sub\f.txt)",
+            r"echo '$(cat sub\f.txt)'",
+            r#"echo "$(printf 'a\nb')""#,
+            r"echo $(\echo hi)",
+            r"echo $(grep a\|b f)",
+            "cat > s.sh <<'EOF'\necho $(cat sub\\f.txt)\nEOF",
+            r"echo `cat sub\f.txt`",
+            r#"echo "\$(cat sub\f.txt)""#,
+            "git commit -m \"$(cat <<'EOF'\nFix sub\\f.txt\nEOF\n)\"",
             r"[[ a.b =~ a\.b ]] && echo yes",
             r"case a.b in a\.b) echo yes;; x\y|C:\z) echo 2;; esac",
             r"echo ${x//\//_}",
