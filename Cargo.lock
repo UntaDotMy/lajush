@@ -1868,6 +1868,7 @@ dependencies = [
  "brush-builtins",
  "brush-core",
  "brush-coreutils-builtins",
+ "brush-parser",
  "tokio",
  "uucore",
 ]

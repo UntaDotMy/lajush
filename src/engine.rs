@@ -32,7 +32,8 @@ pub async fn new_shell() -> Result<Shell, brush_core::Error> {
 }
 
 /// Runs `command` with this process's standard streams and working directory;
-/// returns its exit status.
+/// returns its exit status. Unquoted Windows paths are kept as written (see
+/// [`crate::winpath`]).
 ///
 /// No timeout and no cleanup of leftover child processes: this is the plain
 /// CLI path, not the protected agent path.
@@ -53,7 +54,8 @@ pub fn run(command: &str) -> u8 {
             }
         };
         let params = shell.default_exec_params();
-        match shell.run_string(command, &brush_core::SourceInfo::default(), &params).await {
+        let command = crate::winpath::normalize(command);
+        match shell.run_string(command.as_ref(), &brush_core::SourceInfo::default(), &params).await {
             Ok(result) => result.exit_code.into(),
             Err(e) => {
                 eprintln!("lajush: {e}");

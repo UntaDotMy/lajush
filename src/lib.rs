@@ -2,6 +2,7 @@
 
 pub mod bundled;
 pub mod engine;
+pub mod winpath;
 
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command
 /// name must never be one of these (checked by a test in [`bundled`]); the

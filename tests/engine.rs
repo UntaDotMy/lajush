@@ -25,9 +25,15 @@ fn system_path() -> String {
 
 /// Runs the lajush binary with `args` in `dir`, killing it at the deadline.
 fn lajush_in(dir: &Path, args: &[&str]) -> Out {
+    lajush_env(dir, args, &[])
+}
+
+/// Like [`lajush_in`], with extra environment variables.
+fn lajush_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
     let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
         .args(args)
         .current_dir(dir)
+        .envs(env.iter().copied())
         .env("PATH", system_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -151,6 +157,64 @@ fn windows_paths_work_with_forward_slashes_and_quoted_backslashes() {
         let o = lajush_in(&d, &["run", &cmd]);
         assert_eq!((o.code, o.stdout.as_str()), (Some(0), "content\n"), "{cmd}: stderr {}", o.stderr);
     }
+}
+
+#[test]
+fn unquoted_windows_paths_work() {
+    let d = fresh_dir("winpath_unquoted");
+    std::fs::create_dir(d.join("sub")).unwrap();
+    std::fs::create_dir(d.join("dir")).unwrap();
+    std::fs::write(d.join("sub").join("f.txt"), "SUB\n").unwrap();
+    std::fs::write(d.join("dir").join("f.txt"), "DIR\n").unwrap();
+    std::fs::write(d.join("dir").join("g.txt"), "G\n").unwrap();
+    std::fs::write(d.join("build.cmd"), "@echo BUILD-RAN\r\n").unwrap();
+    std::fs::create_dir_all(d.join("node_modules").join("@types")).unwrap();
+    std::fs::write(d.join("node_modules").join("@types").join("x.d.ts"), "TYPES\n").unwrap();
+    let abs = d.to_string_lossy().into_owned();
+    for (cmd, expected) in [
+        (format!(r"cat {abs}\sub\f.txt"), "SUB\n"),
+        (r"cat sub\f.txt".to_string(), "SUB\n"),
+        (r"cmd /c .\build.cmd".to_string(), "BUILD-RAN\r\n"),
+        (format!(r"cmd /c type {abs}\dir\f.txt"), "DIR\n"),
+        (format!(r"cd {abs}\dir\ && cat f.txt"), "DIR\n"),
+        (r"cat node_modules\@types\x.d.ts".to_string(), "TYPES\n"),
+        (r"[[ a.b =~ a\.b ]] && echo yes || echo no".to_string(), "yes\n"),
+        (r"case a.b in a\.b) echo yes;; *) echo no;; esac".to_string(), "yes\n"),
+        (r"case axb in a\.b) echo yes;; *) echo no;; esac".to_string(), "no\n"),
+    ] {
+        let o = lajush_in(&d, &["run", &cmd]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(0), expected), "{cmd}: stderr {}", o.stderr);
+    }
+    let o = lajush_in(&d, &["run", &format!(r"ls {abs}\dir\*.txt")]);
+    assert_eq!(o.code, Some(0), "stderr {}", o.stderr);
+    assert!(o.stdout.contains("f.txt") && o.stdout.contains("g.txt") && o.stdout.lines().count() == 2, "{:?}", o.stdout);
+}
+
+#[test]
+fn escaped_backslashes_keep_bash_meaning() {
+    let o = run("tr_cr", r"printf 'a\r\n' | tr -d \\r | wc -c");
+    assert_eq!((o.code, o.stdout.trim()), (Some(0), "2"), "stderr: {}", o.stderr);
+}
+
+#[test]
+fn variable_followed_by_windows_path_works() {
+    let d = fresh_dir("winpath_var");
+    std::fs::create_dir(d.join("sub")).unwrap();
+    std::fs::write(d.join("sub").join("f.txt"), "VAR\n").unwrap();
+    let abs = d.to_string_lossy().into_owned();
+    let o = lajush_env(&d, &["run", r"cat $LAJUSH_TEST_DIR\sub\f.txt"], &[("LAJUSH_TEST_DIR", &abs)]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "VAR\n"), "stderr: {}", o.stderr);
+}
+
+#[test]
+fn write_to_unquoted_windows_path_lands_in_the_right_place() {
+    let d = fresh_dir("winpath_write");
+    let target = d.join("out.txt");
+    let o = lajush_in(&d, &["run", &format!("echo hi > {}", target.to_string_lossy())]);
+    assert_eq!(o.code, Some(0), "stderr {}", o.stderr);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "hi\n");
+    let names: Vec<_> = std::fs::read_dir(&*d).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("out.txt")], "no mangled extra file");
 }
 
 #[test]
