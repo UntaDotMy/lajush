@@ -1,0 +1,89 @@
+//! The bash engine: an embedded brush shell with bash built-ins and the
+//! bundled GNU coreutils.
+
+use brush_builtins::ShellBuilderExt;
+use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
+use brush_core::commands::ExecutionContext;
+use brush_core::extensions::ShellExtensions;
+use brush_core::{ExecutionExitCode, ExecutionResult};
+use std::io::Write;
+
+use crate::bundled;
+
+/// The shell type lajush runs commands in.
+pub type Shell = brush_core::Shell<brush_core::extensions::DefaultShellExtensions>;
+
+/// GNU names with a different Windows program on PATH that lajush does not
+/// provide yet. They fail clearly instead of running the System32 program.
+const NOT_YET_BUILT_IN: &[&str] = &["find", "timeout"];
+
+/// Builds a shell with bash built-ins, the bundled coreutils (except
+/// [`bundled::NATIVE_NAMES`]) and placeholders for [`NOT_YET_BUILT_IN`].
+pub async fn new_shell() -> Result<Shell, brush_core::Error> {
+    let mut shell = brush_core::Shell::builder().default_builtins(brush_builtins::BuiltinSet::BashMode).build().await?;
+    let builtins = shell.builtins_mut();
+    for name in bundled::shim_names() {
+        builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
+    }
+    for name in NOT_YET_BUILT_IN {
+        builtins.register_if_absent(*name, Registration::of::<NotYetBuiltIn>());
+    }
+    Ok(shell)
+}
+
+/// Runs `command` with this process's standard streams and working directory;
+/// returns its exit status.
+///
+/// No timeout and no cleanup of leftover child processes: this is the plain
+/// CLI path, not the protected agent path.
+pub fn run(command: &str) -> u8 {
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("lajush: cannot start runtime: {e}");
+            return 1;
+        }
+    };
+    runtime.block_on(async {
+        let mut shell = match new_shell().await {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("lajush: cannot create shell: {e}");
+                return 1;
+            }
+        };
+        let params = shell.default_exec_params();
+        match shell.run_string(command, &brush_core::SourceInfo::default(), &params).await {
+            Ok(result) => result.exit_code.into(),
+            Err(e) => {
+                eprintln!("lajush: {e}");
+                2
+            }
+        }
+    })
+}
+
+/// Placeholder for a GNU command lajush will provide later.
+struct NotYetBuiltIn;
+
+impl ParseArgs for NotYetBuiltIn {
+    fn content(name: &str, content_type: ContentType, _options: &ContentOptions) -> Result<String, brush_core::Error> {
+        Ok(match content_type {
+            ContentType::ShortDescription => format!("{name} - not built in yet"),
+            _ => String::new(),
+        })
+    }
+
+    fn parse(_invocation: Invocation<'_>) -> Result<Self, UsageError> {
+        Ok(Self)
+    }
+}
+
+impl<SE: ShellExtensions> Builtin<SE> for NotYetBuiltIn {
+    type Error = brush_core::Error;
+
+    async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
+        let _ = writeln!(context.stderr(), "lajush: {} is not built in yet", context.command_name);
+        Ok(ExecutionExitCode::NotFound.into())
+    }
+}

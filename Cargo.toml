@@ -8,7 +8,11 @@ license = "MIT"
 description = "Fast native Windows command runner and MCP server for AI agents"
 
 [dependencies]
-# none yet; each module adds its own
+brush-builtins = "0.3"
+brush-core = "0.6"
+brush-coreutils-builtins = { version = "0.2", features = ["coreutils.all"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+uucore = { version = "0.12.0", default-features = false }
 
 [profile.release]
 opt-level = 3

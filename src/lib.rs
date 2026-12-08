@@ -1,1 +1,9 @@
 //! lajush: a fast native Windows command runner and MCP server for AI agents.
+
+pub mod bundled;
+pub mod engine;
+
+/// Every first argument the `lajush` CLI accepts as its own. A bundled command
+/// name must never be one of these (checked by a test in [`bundled`]); the
+/// CLI rejects any other first argument that is not a bundled name.
+pub const SUBCOMMANDS: &[&str] = &["--version", "run"];
