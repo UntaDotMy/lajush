@@ -219,6 +219,14 @@ fn unquoted_windows_paths_work() {
 }
 
 #[test]
+fn backslash_before_a_command_name_runs_the_command() {
+    for script in [r"\echo hi", r"\builtin echo hi", "cat <<\\EOF\nhi\nEOF"] {
+        let o = run("backslash_cmd", script);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(0), "hi\n"), "{script}: stderr {}", o.stderr);
+    }
+}
+
+#[test]
 fn escaped_backslashes_keep_bash_meaning() {
     let o = run("tr_cr", r"printf 'a\r\n' | tr -d \\r | wc -c");
     assert_eq!((o.code, o.stdout.trim()), (Some(0), "2"), "stderr: {}", o.stderr);

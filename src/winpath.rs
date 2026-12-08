@@ -8,7 +8,9 @@
 //!
 //! A word is a Windows path if it starts with a drive (`C:\`, also after `=`)
 //! or a UNC `\\server`, or has a lone `\` before a letter, digit, `_`, `.` or
-//! `@` (`sub\f.txt`, `.\run.cmd`, `dir\..\x`, `node_modules\@types`). In such
+//! `@` (`sub\f.txt`, `.\run.cmd`, `dir\..\x`, `node_modules\@types`). A `\`
+//! at the start of the word, or right after its first `=`, does not count:
+//! `\echo` and `\builtin` skip aliases and `x=\a` assigns `a`. In such
 //! a word every lone backslash is a separator and is doubled, except before
 //! whitespace inside the word or a shell operator (`| & ; ( ) < >`), which
 //! keep their bash meaning; before `$` it becomes a separator plus a literal
@@ -19,11 +21,12 @@
 //! regex operands of `=~`, `case` patterns, and words containing `$(`, `${`,
 //! `$'`, `$"` or a backtick.
 //!
-//! Deliberate differences from bash: unquoted `echo a\nb` prints `a\nb`, and
-//! `sed s/\./x/` receives `\.`. Known limits: a path inside `$( … )` is not
-//! rewritten; `xcopy C:\a\ C:\b\` reads as one argument (`\ ` is an escaped
-//! space); a bare `\\server` keeps bash meaning; `[[ $f == *\.txt ]]`
-//! patterns are rewritten like paths.
+//! Deliberate differences from bash: unquoted `echo a\nb` prints `a\nb`,
+//! `sed s/\./x/` receives `\.`, and `echo {a,b}\c` prints `a\c b\c`. Known
+//! limits: a path inside `$( … )` is not rewritten; `xcopy C:\a\ C:\b\` reads
+//! as one argument (`\ ` is an escaped space); a bare `\\server`, `\Windows`
+//! or `--root=\Windows` keeps bash meaning; `[[ $f == *\.txt ]]` patterns are
+//! rewritten like paths.
 
 use brush_parser::Token;
 use std::borrow::Cow;
@@ -187,10 +190,25 @@ fn has_drive_prefix(word: &str) -> bool {
 }
 
 /// True if `word` has a lone backslash that starts a path component.
+///
+/// A backslash at the very start, or right after the first `=`, does not
+/// count: `\echo`, `\builtin` and `\ls` are bash's way to skip aliases, and
+/// `x=\a` assigns `a`. `\Windows\System32` still has one.
 fn has_path_separator(word: &str) -> bool {
     let mut chars = word.chars().peekable();
+    let mut first = true;
+    let mut seen_equals = false;
     while let Some(c) = chars.next() {
+        let at_start = std::mem::replace(&mut first, false);
+        if c == '=' && !seen_equals {
+            seen_equals = true;
+            first = true;
+        }
         if c == '\\' {
+            if at_start {
+                chars.next();
+                continue;
+            }
             match chars.next() {
                 Some(n) if starts_path_component(n) => return true,
                 _ => {} // `\\` pair or another escape: skip both characters
@@ -234,6 +252,7 @@ mod tests {
             (r"cd C:\", r"cd C:\\ "),
             (r"cd C:\ && pwd", r"cd C:\\ && pwd"),
             (r"ls C:\-x C:\@x", r"ls C:\\-x C:\\@x"),
+            (r"dir \Windows\System32", r"dir \\Windows\\System32"),
         ] {
             assert_eq!(n(input), expected, "{input}");
         }
@@ -281,6 +300,12 @@ mod tests {
             r"echo -e \\nfoo\\nbar",
             r"net view \\server",
             r"grep -rn case src; for f in a b; do echo $f; done",
+            r"\echo hi",
+            r"x=\a; echo $x",
+            r"\builtin printf .",
+            r"echo ok; \ls -la",
+            r#"\builtin printf . >> "$M" && IFS= \builtin read -r -d '' x || { \builtin echo no; \builtin exit 126; }; eval "\builtin unset -v x; $y""#,
+            "cat <<\\EOF\nbody\nEOF",
         ] {
             assert_eq!(n(cmd), cmd, "{cmd}");
         }
