@@ -3,6 +3,7 @@
 pub mod bundled;
 pub mod cat;
 pub mod engine;
+pub mod frame;
 pub mod winpath;
 
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command
