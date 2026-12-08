@@ -74,7 +74,7 @@ struct NotYetBuiltIn;
 impl ParseArgs for NotYetBuiltIn {
     fn content(name: &str, content_type: ContentType, _options: &ContentOptions) -> Result<String, brush_core::Error> {
         Ok(match content_type {
-            ContentType::ShortDescription => format!("{name} - not built in yet"),
+            ContentType::ShortDescription => format!("{name} - not built in yet\n"),
             _ => String::new(),
         })
     }

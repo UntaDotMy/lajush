@@ -325,6 +325,14 @@ fn unknown_first_argument_prints_usage() {
     assert!(o.stderr.contains("usage: lajush"));
 }
 
+#[test]
+fn short_descriptions_are_one_line_each() {
+    let o = run("help_d", "help -d ls find cat echo");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    let names: Vec<_> = o.stdout.lines().map(|l| l.split(" - ").next().unwrap_or_default()).collect();
+    assert_eq!(names, ["ls", "find", "cat", "echo"], "{:?}", o.stdout);
+}
+
 // ---- in-process `cat`: must behave exactly like the bundled `lajush cat` ----
 
 #[test]

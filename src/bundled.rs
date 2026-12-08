@@ -85,7 +85,7 @@ pub struct Shim {
 impl ParseArgs for Shim {
     fn content(name: &str, content_type: ContentType, _options: &ContentOptions) -> Result<String, brush_core::Error> {
         Ok(match content_type {
-            ContentType::ShortDescription => format!("{name} - bundled GNU command"),
+            ContentType::ShortDescription => format!("{name} - bundled GNU command\n"),
             _ => String::new(),
         })
     }
