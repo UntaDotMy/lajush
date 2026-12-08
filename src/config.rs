@@ -20,6 +20,9 @@ pub struct Config {
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is
     /// reported, not waited for.
     pub drain: Duration,
+    /// How long a new worker may take to say it is ready
+    /// (`LAJUSH_READY_MS`) before it is given up on.
+    pub ready: Duration,
 }
 
 /// A setting that could not be used.
@@ -40,6 +43,9 @@ pub const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 /// Longest accepted output drain wait: one minute.
 pub const MAX_DRAIN: Duration = Duration::from_secs(60);
 
+/// Longest accepted worker start wait: ten minutes.
+pub const MAX_READY: Duration = Duration::from_secs(10 * 60);
+
 /// Smallest accepted frame limit: one output chunk must fit with room to spare.
 pub const MIN_FRAME_LIMIT: u32 = 64 * 1024;
 
@@ -50,6 +56,7 @@ impl Default for Config {
             timeout: Duration::from_secs(120),
             output_cap: 32 * 1024,
             drain: Duration::from_millis(200),
+            ready: Duration::from_secs(10),
         }
     }
 }
@@ -73,6 +80,7 @@ impl Config {
             timeout: Duration::from_millis(number(&lookup, "LAJUSH_TIMEOUT_MS", ms(d.timeout), 1, ms(MAX_TIMEOUT))?),
             output_cap: number(&lookup, "LAJUSH_OUTPUT_CAP", d.output_cap as u64, 1, usize::MAX as u64)? as usize,
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
+            ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
         })
     }
 }
@@ -114,6 +122,7 @@ mod tests {
             ("LAJUSH_TIMEOUT_MS", "2500"),
             ("LAJUSH_OUTPUT_CAP", "4096"),
             ("LAJUSH_DRAIN_MS", "0"),
+            ("LAJUSH_READY_MS", "1"),
         ])
         .unwrap();
         assert_eq!(
@@ -123,14 +132,16 @@ mod tests {
                 timeout: Duration::from_millis(2500),
                 output_cap: 4096,
                 drain: Duration::ZERO,
+                ready: Duration::from_millis(1),
             }
         );
     }
 
     #[test]
     fn the_largest_values_are_accepted() {
-        let c = with(&[("LAJUSH_TIMEOUT_MS", "86400000"), ("LAJUSH_DRAIN_MS", "60000")]).unwrap();
-        assert_eq!((c.timeout, c.drain), (MAX_TIMEOUT, MAX_DRAIN));
+        let c = with(&[("LAJUSH_TIMEOUT_MS", "86400000"), ("LAJUSH_DRAIN_MS", "60000"), ("LAJUSH_READY_MS", "600000")])
+            .unwrap();
+        assert_eq!((c.timeout, c.drain, c.ready), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY));
         assert!(std::time::Instant::now().checked_add(MAX_TIMEOUT).is_some());
     }
 
@@ -147,6 +158,8 @@ mod tests {
             ("LAJUSH_TIMEOUT_MS", "86400001"),
             ("LAJUSH_TIMEOUT_MS", "18446744073709551615"),
             ("LAJUSH_DRAIN_MS", "60001"),
+            ("LAJUSH_READY_MS", "0"),
+            ("LAJUSH_READY_MS", "600001"),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");
