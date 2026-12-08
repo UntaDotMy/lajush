@@ -1,0 +1,203 @@
+//! Windows Job Objects: a process tree that is stopped as one.
+//!
+//! All of lajush's unsafe Windows calls live here. A [`Job`] kills every
+//! process in it when it is terminated or dropped, so a command's children
+//! never outlive the worker that ran it, and a worker never outlives the
+//! server that owns its job.
+
+use std::io;
+use std::os::windows::io::AsRawHandle;
+
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+};
+
+/// A kill-on-close job.
+pub struct Job(HANDLE);
+
+// SAFETY: a job handle may be used from any thread.
+unsafe impl Send for Job {}
+unsafe impl Sync for Job {}
+
+impl Job {
+    /// Creates a job whose processes are killed when it is dropped.
+    pub fn new() -> io::Result<Self> {
+        // SAFETY: null attributes and name are allowed; the handle is checked.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = Self(handle);
+        // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid.
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `info` lives across the call and the size matches its type.
+        let ok = unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        check(ok)?;
+        Ok(job)
+    }
+
+    /// Puts `child` (and the processes it starts from now on) in the job.
+    pub fn assign(&self, child: &std::process::Child) -> io::Result<()> {
+        // SAFETY: both handles are open for the duration of the call.
+        check(unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) })
+    }
+
+    /// Kills every process in the job.
+    pub fn terminate(&self, exit_code: u32) -> io::Result<()> {
+        // SAFETY: the job handle is open.
+        check(unsafe { TerminateJobObject(self.0, exit_code) })
+    }
+
+    /// The number of processes in the job that are still running.
+    pub fn active_processes(&self) -> io::Result<u32> {
+        // SAFETY: an all-zero JOBOBJECT_BASIC_ACCOUNTING_INFORMATION is valid.
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is writable and the size matches its type.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.0,
+                JobObjectBasicAccountingInformation,
+                (&raw mut info).cast(),
+                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        check(ok)?;
+        Ok(info.ActiveProcesses)
+    }
+}
+
+/// Turns a Win32 BOOL result into an `io::Result`.
+fn check(ok: i32) -> io::Result<()> {
+    if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: the handle is owned by this value and closed once.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Stops `handle` from being inherited by processes started later.
+pub fn make_uninheritable(handle: &impl AsRawHandle) -> io::Result<()> {
+    // SAFETY: the handle is open for the duration of the call.
+    check(unsafe { SetHandleInformation(handle.as_raw_handle() as HANDLE, HANDLE_FLAG_INHERIT, 0) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// `cmd` that waits at a gate (a line on stdin), then runs a few-second
+    /// `ping` and writes `file`: a small process tree that starts nothing
+    /// until the test releases it.
+    fn gated_tree(file: &std::path::Path) -> std::process::Child {
+        Command::new("cmd")
+            .args(["/c", &format!("set /p gate= & ping -n 4 127.0.0.1 >nul & echo late> \"{}\"", file.display())])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Opens the gate by closing the child's stdin.
+    fn release(child: &mut std::process::Child) {
+        drop(child.stdin.take());
+    }
+
+    /// Polls until the job holds at least `n` processes, under a deadline.
+    fn wait_for_processes(job: &Job, n: u32) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            if job.active_processes().unwrap() >= n {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    fn temp_file(name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("lajush_job_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        p
+    }
+
+    fn wait_exit(child: &mut std::process::Child) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            if child.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[test]
+    fn terminate_stops_the_whole_tree() {
+        let file = temp_file("terminate");
+        let job = Job::new().unwrap();
+        let mut child = gated_tree(&file);
+        job.assign(&child).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(job.active_processes().unwrap(), 1, "the gate holds: only cmd runs before release");
+        release(&mut child);
+        assert!(wait_for_processes(&job, 2), "cmd and ping are both in the job");
+        job.terminate(1).unwrap();
+        assert!(wait_exit(&mut child));
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!file.exists(), "nothing in the tree ran on after terminate");
+        assert_eq!(job.active_processes().unwrap(), 0);
+    }
+
+    #[test]
+    fn dropping_the_job_stops_the_tree() {
+        let file = temp_file("drop");
+        let mut child = gated_tree(&file);
+        let job = Job::new().unwrap();
+        job.assign(&child).unwrap();
+        release(&mut child);
+        assert!(wait_for_processes(&job, 2));
+        drop(job);
+        assert!(wait_exit(&mut child));
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_handle_can_be_made_uninheritable() {
+        use windows_sys::Win32::Foundation::GetHandleInformation;
+        let path = temp_file("inherit");
+        let f = std::fs::File::create(&path).unwrap();
+        let h = f.as_raw_handle() as HANDLE;
+        let flags = || {
+            let mut v = 0u32;
+            // SAFETY: the handle is open and `v` is writable.
+            assert_ne!(unsafe { GetHandleInformation(h, &mut v) }, 0);
+            v & HANDLE_FLAG_INHERIT
+        };
+        // SAFETY: the handle is open.
+        assert_ne!(unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) }, 0);
+        assert_eq!(flags(), HANDLE_FLAG_INHERIT, "made inheritable for the test");
+        make_uninheritable(&f).unwrap();
+        assert_eq!(flags(), 0);
+        drop(f);
+        let _ = std::fs::remove_file(path);
+    }
+}

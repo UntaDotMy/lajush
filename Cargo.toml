@@ -22,3 +22,6 @@ lto = "fat"
 codegen-units = 1
 strip = true
 # panic stays "unwind": a panicking job must not kill the server
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
