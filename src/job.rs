@@ -10,14 +10,15 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-    SetHandleInformation,
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_MORE_DATA, HANDLE, HANDLE_FLAG_INHERIT,
+    INVALID_HANDLE_VALUE, SetHandleInformation,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 
@@ -63,6 +64,38 @@ impl Job {
     pub fn terminate(&self, exit_code: u32) -> io::Result<()> {
         // SAFETY: the job handle is open.
         check(unsafe { TerminateJobObject(self.0, exit_code) })
+    }
+
+    /// The ids of the processes in the job that are still running.
+    pub fn process_ids(&self) -> io::Result<Vec<u32>> {
+        // The list is two u32 counts, then one usize per process.
+        let header = 8usize.div_ceil(size_of::<usize>());
+        let mut room = 32usize;
+        loop {
+            let mut buf = vec![0usize; header + room];
+            // SAFETY: `buf` is writable, usize-aligned and as long as stated.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.0,
+                    JobObjectBasicProcessIdList,
+                    buf.as_mut_ptr().cast(),
+                    (buf.len() * size_of::<usize>()) as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            // SAFETY: the buffer starts with the list's header.
+            let list = unsafe { &*buf.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+            let (assigned, listed) = (list.NumberOfAssignedProcesses as usize, list.NumberOfProcessIdsInList as usize);
+            if ok == 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(ERROR_MORE_DATA as i32) && assigned > room {
+                    room = assigned + 8;
+                    continue;
+                }
+                return Err(err);
+            }
+            return Ok(buf[header..header + listed].iter().map(|&id| id as u32).collect());
+        }
     }
 
     /// The number of processes in the job that are still running.
@@ -210,6 +243,40 @@ mod tests {
         std::thread::sleep(Duration::from_secs(5));
         assert!(!file.exists(), "nothing in the tree ran on after terminate");
         assert_eq!(job.active_processes().unwrap(), 0);
+    }
+
+    #[test]
+    fn process_ids_lists_the_tree() {
+        let file = temp_file("ids");
+        let job = Job::new().unwrap();
+        assert_eq!(job.process_ids().unwrap(), Vec::<u32>::new());
+        let mut child = gated_tree(&file);
+        job.assign(&child).unwrap();
+        assert_eq!(job.process_ids().unwrap(), vec![child.id()]);
+        release(&mut child);
+        assert!(wait_for_processes(&job, 2));
+        let ids = job.process_ids().unwrap();
+        assert!(ids.len() >= 2 && ids.contains(&child.id()), "{ids:?}");
+        job.terminate(1).unwrap();
+        assert!(wait_exit(&mut child));
+    }
+
+    #[test]
+    fn process_ids_grows_past_its_first_guess() {
+        let job = Job::new().unwrap();
+        let mut children: Vec<_> = (0..40).map(|i| gated_tree(&temp_file(&format!("many{i}")))).collect();
+        for c in &children {
+            job.assign(c).unwrap();
+        }
+        let mut ids = job.process_ids().unwrap();
+        ids.sort_unstable();
+        let mut expected: Vec<u32> = children.iter().map(|c| c.id()).collect();
+        expected.sort_unstable();
+        assert_eq!(ids, expected);
+        job.terminate(1).unwrap();
+        for c in &mut children {
+            assert!(wait_exit(c));
+        }
     }
 
     #[test]
