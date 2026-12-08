@@ -1,0 +1,17 @@
+[package]
+name = "fastrun"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Fast native Windows command runner and MCP server for AI agents"
+
+[dependencies]
+# none yet; each module adds its own
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# panic stays "unwind": a panicking job must not kill the server
