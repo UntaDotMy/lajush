@@ -5,10 +5,16 @@
 //! never outlive the worker that ran it, and a worker never outlives the
 //! server that owns its job.
 
+use std::fs::File;
 use std::io;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    SetHandleInformation,
+};
+use windows_sys::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
@@ -94,6 +100,46 @@ impl Drop for Job {
 pub fn make_uninheritable(handle: &impl AsRawHandle) -> io::Result<()> {
     // SAFETY: the handle is open for the duration of the call.
     check(unsafe { SetHandleInformation(handle.as_raw_handle() as HANDLE, HANDLE_FLAG_INHERIT, 0) })
+}
+
+/// Takes this process's standard input and output for private use and
+/// points both standard slots at the null device.
+///
+/// The returned files are not inheritable, so no process started later holds
+/// them open: when this process ends, the peer sees the streams end even if
+/// a background child lives on. Anything that still writes to standard
+/// output (a stray print, a child given this process's stdout) goes to the
+/// null device. Standard error is left as it is.
+pub fn take_std_streams() -> io::Result<(File, File)> {
+    let nul = std::fs::OpenOptions::new().read(true).write(true).open("NUL")?;
+    // Kept open for the life of the process: it becomes both standard slots.
+    let nul = nul.into_raw_handle() as HANDLE;
+    let input = take_std(STD_INPUT_HANDLE, nul)?;
+    let output = take_std(STD_OUTPUT_HANDLE, nul)?;
+    Ok((input, output))
+}
+
+/// Moves standard slot `which` into a private handle, then `nul` into the
+/// slot, then closes the original: the slot never holds a closed handle.
+fn take_std(which: STD_HANDLE, nul: HANDLE) -> io::Result<File> {
+    // SAFETY: GetStdHandle has no preconditions.
+    let original = unsafe { GetStdHandle(which) };
+    if original.is_null() || original == INVALID_HANDLE_VALUE {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "a standard stream is missing"));
+    }
+    let mut private: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle and `original` are valid; `private` is writable.
+    check(unsafe {
+        let me = GetCurrentProcess();
+        DuplicateHandle(me, original, me, &mut private, 0, 0, DUPLICATE_SAME_ACCESS)
+    })?;
+    // SAFETY: `private` was just created and is owned by the File from here on.
+    let file = unsafe { File::from_raw_handle(private as _) };
+    // SAFETY: `nul` is an open handle that is never closed.
+    check(unsafe { SetStdHandle(which, nul) })?;
+    // SAFETY: the slot no longer names `original`, and nothing else owns it.
+    unsafe { CloseHandle(original) };
+    Ok(file)
 }
 
 #[cfg(test)]

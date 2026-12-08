@@ -1,0 +1,279 @@
+//! Checks of `lajush worker` through its frame protocol, the way the MCP
+//! server drives it. PATH is limited to the Windows system folders and every
+//! wait has a deadline, as in the engine tests.
+
+#![cfg(windows)]
+
+use lajush::frame::{read_frame, write_frame};
+use lajush::job::Job;
+use lajush::proto::{Reply, Request, chunk_capacity};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+const DEADLINE: Duration = Duration::from_secs(30);
+const FRAME_LIMIT: u32 = 16 * 1024 * 1024;
+
+fn system_path() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    format!(r"{root}\System32;{root}")
+}
+
+/// One command's result as the worker reported it.
+#[derive(Debug, Default)]
+struct Run {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit: u8,
+    pipes_closed: bool,
+    chunk_sizes: Vec<usize>,
+    /// Chunks for other request ids seen while waiting.
+    others: Vec<Reply>,
+}
+
+impl Run {
+    fn out(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+    fn err(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
+}
+
+struct Worker {
+    child: Child,
+    job: Job,
+    requests: ChildStdin,
+    replies: Receiver<Option<Reply>>,
+    frame_limit: u32,
+}
+
+impl Worker {
+    fn start(env: &[(&str, &str)]) -> Self {
+        let frame_limit = env
+            .iter()
+            .find(|(k, _)| *k == "LAJUSH_FRAME_LIMIT")
+            .map_or(FRAME_LIMIT, |(_, v)| v.parse().unwrap());
+        let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
+            .arg("worker")
+            .current_dir(std::env::temp_dir())
+            .envs(env.iter().copied())
+            .env("PATH", system_path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn lajush worker");
+        let job = Job::new().unwrap();
+        job.assign(&child).unwrap();
+        let requests = child.stdin.take().unwrap();
+        let mut frames = child.stdout.take().unwrap();
+        let (tx, replies) = channel();
+        std::thread::spawn(move || {
+            loop {
+                match read_frame(&mut frames, frame_limit) {
+                    Ok(Some(f)) => {
+                        if tx.send(Some(Reply::decode(&f).expect("well-formed reply"))).is_err() {
+                            return;
+                        }
+                    }
+                    // End of stream (clean or not) is reported as None.
+                    _ => {
+                        let _ = tx.send(None);
+                        return;
+                    }
+                }
+            }
+        });
+        let w = Self { child, job, requests, replies, frame_limit };
+        assert_eq!(w.next(DEADLINE), Some(Reply::Ready), "worker says Ready first");
+        w
+    }
+
+    fn next(&self, wait: Duration) -> Option<Reply> {
+        match self.replies.recv_timeout(wait) {
+            Ok(r) => r,
+            Err(RecvTimeoutError::Timeout) => panic!("no reply within {wait:?}"),
+            Err(RecvTimeoutError::Disconnected) => None,
+        }
+    }
+
+    fn send(&mut self, id: u64, cwd: Option<&str>, command: &str) {
+        let req = Request::Run { id, cwd: cwd.map(Into::into), command: command.into() };
+        write_frame(&mut self.requests, &req.encode(), self.frame_limit).unwrap();
+    }
+
+    /// Replies until `Done` for `id`.
+    fn collect(&self, id: u64) -> Run {
+        let start = Instant::now();
+        let mut run = Run::default();
+        loop {
+            let left = DEADLINE.checked_sub(start.elapsed()).expect("request finished within the deadline");
+            match self.next(left).expect("worker still running") {
+                Reply::Stdout { id: i, bytes } if i == id => {
+                    run.chunk_sizes.push(bytes.len());
+                    run.stdout.extend(bytes);
+                }
+                Reply::Stderr { id: i, bytes } if i == id => {
+                    run.chunk_sizes.push(bytes.len());
+                    run.stderr.extend(bytes);
+                }
+                Reply::Done { id: i, exit, pipes_closed } if i == id => {
+                    run.exit = exit;
+                    run.pipes_closed = pipes_closed;
+                    return run;
+                }
+                other => run.others.push(other),
+            }
+        }
+    }
+
+    fn run(&mut self, id: u64, command: &str) -> Run {
+        self.send(id, None, command);
+        self.collect(id)
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.job.terminate(1);
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn output_comes_before_done() {
+    let mut w = Worker::start(&[]);
+    let r = w.run(1, "echo hi; echo oops >&2; exit 0");
+    assert_eq!((r.out(), r.err(), r.exit, r.pipes_closed), ("hi\n".into(), "oops\n".into(), 0, true));
+    let r = w.run(2, "cmd /c echo native");
+    assert_eq!((r.out(), r.exit), ("native\r\n".into(), 0));
+    // Nothing for either request arrives after its Done.
+    assert!(matches!(w.replies.recv_timeout(Duration::from_millis(300)), Err(RecvTimeoutError::Timeout)));
+}
+
+#[test]
+fn commands_never_read_the_request_stream() {
+    let mut w = Worker::start(&[]);
+    let r = w.run(1, "cat");
+    assert_eq!((r.out(), r.exit), (String::new(), 0));
+    let r = w.run(2, "findstr x");
+    assert_eq!((r.out(), r.exit), (String::new(), 1));
+    assert_eq!(w.run(3, "echo still here").out(), "still here\n");
+}
+
+#[test]
+fn nothing_persists_between_requests() {
+    let mut w = Worker::start(&[]);
+    let first = w.run(1, "pwd").out();
+    let r = w.run(2, "cd ..; export LAJUSH_T=1; f() { :; }; alias a=b; pwd");
+    assert_ne!(r.out(), first, "cd worked inside the request");
+    let r = w.run(3, "pwd; echo \"[$LAJUSH_T]\"; type -t f a; true");
+    assert_eq!(r.out(), format!("{first}[]\n"));
+}
+
+#[test]
+fn exit_ends_the_request_not_the_worker() {
+    let mut w = Worker::start(&[]);
+    assert_eq!(w.run(1, "exit 3").exit, 3);
+    assert_eq!(w.run(2, "(exit 4)").exit, 4);
+    assert_eq!(w.run(3, "echo after").out(), "after\n");
+}
+
+#[test]
+fn cwd_is_applied_and_a_bad_one_is_reported() {
+    let mut w = Worker::start(&[]);
+    let dir = std::env::temp_dir().join(format!("lajush_worker_cwd_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("marker.txt"), "m").unwrap();
+    w.send(1, Some(dir.to_str().unwrap()), "cat marker.txt");
+    assert_eq!(w.collect(1).out(), "m");
+    let missing = dir.join("missing");
+    w.send(2, Some(missing.to_str().unwrap()), "echo ran");
+    let r = w.collect(2);
+    assert_eq!((r.out(), r.exit), (String::new(), 1));
+    assert!(r.err().contains("missing"), "{}", r.err());
+    assert_eq!(w.run(3, "echo next").out(), "next\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn late_output_keeps_its_request_id() {
+    let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "100")]);
+    let r = w.run(1, "(sleep 2; echo late) & echo now");
+    assert_eq!((r.out(), r.pipes_closed), ("now\n".into(), false));
+    let start = Instant::now();
+    let mut late = Vec::new();
+    let mut id = 2;
+    while !late.iter().any(|r| matches!(r, Reply::Stdout { id: 1, bytes } if bytes == b"late\n")) {
+        assert!(start.elapsed() < DEADLINE, "late output never arrived: {late:?}");
+        let r = w.run(id, "sleep 0.2");
+        late.extend(r.others);
+        id += 1;
+    }
+}
+
+#[test]
+fn output_bytes_arrive_exactly_within_chunk_limits() {
+    let mut w = Worker::start(&[("LAJUSH_FRAME_LIMIT", "65536")]);
+    let r = w.run(1, "s=$(printf '%200000s' ''); printf '%s\\303\\251' \"$s\"");
+    let mut expected = vec![b' '; 200_000];
+    expected.extend("é".as_bytes());
+    assert_eq!(r.stdout.len(), expected.len());
+    assert!(r.stdout == expected);
+    assert!(r.chunk_sizes.iter().all(|&n| n <= chunk_capacity(65536)), "{:?}", r.chunk_sizes);
+}
+
+#[test]
+fn a_dead_worker_closes_its_frame_stream_promptly() {
+    let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "50")]);
+    let r = w.run(1, "sleep 30 >/dev/null 2>&1 & cmd /c echo started");
+    assert_eq!(r.out(), "started\r\n");
+    let start = Instant::now();
+    while w.job.active_processes().unwrap() < 2 {
+        assert!(start.elapsed() < Duration::from_secs(10), "the background sleep never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    w.child.kill().unwrap();
+    // The background sleep must not hold the frame stream open.
+    let start = Instant::now();
+    loop {
+        match w.replies.recv_timeout(Duration::from_secs(5)) {
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Some(_)) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("frame stream still open 5 s after the worker died"),
+        }
+    }
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn done_is_not_starved_by_a_flooding_background_writer() {
+    let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "100")]);
+    w.send(1, None, "yes & echo now");
+    let start = Instant::now();
+    let mut chunks = 0u64;
+    loop {
+        let left = Duration::from_secs(2).checked_sub(start.elapsed()).expect("Done within 2 s under a flood");
+        match w.replies.recv_timeout(left) {
+            Ok(Some(Reply::Done { id: 1, pipes_closed, .. })) => {
+                assert!(!pipes_closed, "yes still holds the output pipe");
+                break;
+            }
+            Ok(Some(_)) => chunks += 1,
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => panic!("worker ended"),
+            Err(RecvTimeoutError::Timeout) => panic!("no Done within 2 s ({chunks} chunks seen)"),
+        }
+    }
+    assert!(chunks > 0, "the flood was running");
+}
+
+#[test]
+fn a_shell_error_is_reported_and_the_worker_goes_on() {
+    let mut w = Worker::start(&[]);
+    let r = w.run(1, "echo before; if then");
+    assert_ne!(r.exit, 0);
+    assert!(!r.err().is_empty(), "the error is on stderr");
+    assert_eq!(w.run(2, "echo next").out(), "next
+");
+}

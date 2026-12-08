@@ -1,0 +1,249 @@
+//! `lajush worker`: runs commands for the MCP server.
+//!
+//! The server starts the worker inside a kill-on-close job and talks to it
+//! over its standard input (requests) and output (replies), as
+//! [`crate::frame`] frames carrying [`crate::proto`] messages. The worker
+//! moves both streams to private handles first ([`crate::job::take_std_streams`]),
+//! so no command can read the requests or write into the replies. Its
+//! standard error is whatever the server gave it (the null device).
+//!
+//! Each request runs in a fresh copy of one prepared shell: `cd`, variables,
+//! functions and aliases do not carry over to the next request. Standard
+//! input is the null device. Output goes through two pipes whose bytes are
+//! sent as they come, tagged with the request id; `Done` follows once both
+//! pipes have closed or the drain wait has passed.
+//!
+//! Speed: the next request's shell copy, pipes and null file are made while
+//! the worker waits ([`Prepared`]), and the pipes are read by long-lived
+//! threads ([`Readers`]); starting two threads per request cost more than
+//! the rest of a short request.
+
+use std::fs::File;
+use std::io::{PipeReader, PipeWriter, Read};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use brush_core::openfiles::{OpenFile, OpenFiles};
+
+use crate::config::Config;
+use crate::engine::Shell;
+use crate::frame::{read_frame, write_frame};
+use crate::proto::{Reply, Request, chunk_capacity};
+
+/// The reply stream. Each frame is written whole under the lock, so the
+/// stream has one writer at a time; a command that writes faster than the
+/// server reads waits on the pipe instead of filling memory.
+#[derive(Clone)]
+struct Replies {
+    frames: Arc<Mutex<File>>,
+    limit: u32,
+}
+
+impl Replies {
+    fn send(&self, reply: Reply) {
+        let sent = match self.frames.lock() {
+            Ok(mut frames) => write_frame(&mut *frames, &reply.encode(), self.limit).is_ok(),
+            Err(_) => false,
+        };
+        if !sent {
+            // The server is gone; nobody is left to report to.
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Serves requests until the request stream ends; returns the exit status.
+pub fn main() -> u8 {
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("lajush worker: {e}");
+            return 2;
+        }
+    };
+    let (mut requests, frames) = match crate::job::take_std_streams() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("lajush worker: {e}");
+            return 2;
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("lajush worker: cannot start runtime: {e}");
+            return 2;
+        }
+    };
+    let template = match runtime.block_on(crate::engine::new_shell()) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("lajush worker: cannot create shell: {e}");
+            return 2;
+        }
+    };
+    let limit = config.frame_limit;
+    let replies = Replies { frames: Arc::new(Mutex::new(frames)), limit };
+    let readers = Readers::new(replies.clone(), chunk_capacity(limit).min(64 * 1024));
+    let mut next = Prepared::new(&template).ok();
+    replies.send(Reply::Ready);
+    loop {
+        let request = match read_frame(&mut requests, limit) {
+            Ok(Some(frame)) => Request::decode(&frame),
+            // The server closed the stream: done. Output readers that a
+            // background process keeps busy end with the process.
+            Ok(None) => return 0,
+            // Out of step with the server: nothing more can be trusted.
+            Err(_) => return 1,
+        };
+        let Ok(Request::Run { id, cwd, command }) = request else { return 1 };
+        let prepared = next.take().map_or_else(|| Prepared::new(&template), Ok);
+        runtime.block_on(run_one(prepared, &config, &replies, &readers, id, cwd.as_deref(), &command));
+        next = Prepared::new(&template).ok();
+    }
+}
+
+/// A shell copy and its standard streams, made before the request arrives.
+struct Prepared {
+    shell: Shell,
+    out: (PipeReader, PipeWriter),
+    err: (PipeReader, PipeWriter),
+    null: OpenFile,
+}
+
+impl Prepared {
+    fn new(template: &Shell) -> Result<Self, String> {
+        let pipe = || std::io::pipe().map_err(|e| format!("lajush: cannot create output pipes: {e}\n"));
+        Ok(Self {
+            out: pipe()?,
+            err: pipe()?,
+            null: brush_core::openfiles::null().map_err(|e| format!("lajush: cannot open the null device: {e}\n"))?,
+            shell: template.clone(),
+        })
+    }
+}
+
+/// Runs one request and sends its output and `Done`.
+async fn run_one(
+    prepared: Result<Prepared, String>,
+    config: &Config,
+    replies: &Replies,
+    readers: &Readers,
+    id: u64,
+    cwd: Option<&str>,
+    command: &str,
+) {
+    let fail = |message: String| {
+        replies.send(Reply::Stderr { id, bytes: message.into_bytes() });
+        replies.send(Reply::Done { id, exit: 1, pipes_closed: true });
+    };
+    let Prepared { mut shell, out: (out_r, out_w), err: (err_r, err_w), null } = match prepared {
+        Ok(p) => p,
+        Err(message) => return fail(message),
+    };
+    if let Some(dir) = cwd
+        && let Err(e) = shell.set_working_dir(dir)
+    {
+        return fail(format!("lajush: cannot use {dir} as the working directory: {e}\n"));
+    }
+    shell.replace_open_files(
+        [
+            (OpenFiles::STDIN_FD, null),
+            (OpenFiles::STDOUT_FD, OpenFile::from(out_w)),
+            (OpenFiles::STDERR_FD, OpenFile::from(err_w)),
+        ]
+        .into_iter(),
+    );
+    let (closed_tx, closed) = channel();
+    readers.read(Job { pipe: out_r, id, stdout: true, closed: closed_tx.clone() });
+    readers.read(Job { pipe: err_r, id, stdout: false, closed: closed_tx });
+
+    let params = shell.default_exec_params();
+    let command = crate::winpath::normalize(command);
+    let (exit, note) = match shell.run_string(command.as_ref(), &brush_core::SourceInfo::default(), &params).await {
+        Ok(result) => (u8::from(result.exit_code), None),
+        Err(e) => (2, Some(format!("lajush: {e}\n"))),
+    };
+    // Drop this request's ends of the pipes so the readers can see them close.
+    drop(params);
+    drop(shell);
+
+    let deadline = Instant::now() + config.drain;
+    let mut pipes_closed = 0;
+    while pipes_closed < 2 && closed.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_ok() {
+        pipes_closed += 1;
+    }
+    if let Some(note) = note {
+        replies.send(Reply::Stderr { id, bytes: note.into_bytes() });
+    }
+    replies.send(Reply::Done { id, exit, pipes_closed: pipes_closed == 2 });
+}
+
+/// One pipe to read to its end for request `id`.
+struct Job {
+    pipe: PipeReader,
+    id: u64,
+    stdout: bool,
+    closed: Sender<()>,
+}
+
+/// Long-lived threads that read output pipes.
+///
+/// Every queued job has a thread reserved for it: an idle one, or a new one
+/// when none is idle. A pipe that a background process keeps open holds its
+/// thread, never the next request's output.
+struct Readers {
+    jobs: Sender<Job>,
+    queue: Arc<Mutex<Receiver<Job>>>,
+    idle: Arc<AtomicUsize>,
+    replies: Replies,
+    chunk: usize,
+}
+
+impl Readers {
+    fn new(replies: Replies, chunk: usize) -> Self {
+        let (jobs, queue) = channel();
+        Self { jobs, queue: Arc::new(Mutex::new(queue)), idle: Arc::new(AtomicUsize::new(0)), replies, chunk }
+    }
+
+    fn read(&self, job: Job) {
+        let reserved = self.idle.try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok();
+        if !reserved {
+            let (queue, idle, replies, chunk) = (self.queue.clone(), self.idle.clone(), self.replies.clone(), self.chunk);
+            std::thread::spawn(move || {
+                let mut buf = vec![0; chunk];
+                loop {
+                    let job = match queue.lock() {
+                        Ok(q) => q.recv(),
+                        Err(_) => return,
+                    };
+                    let Ok(job) = job else { return };
+                    read_to_end(job, &replies, &mut buf);
+                    idle.fetch_add(1, Ordering::AcqRel);
+                }
+            });
+        }
+        // The receiving side lives as long as any reader thread does.
+        let _ = self.jobs.send(job);
+    }
+}
+
+/// Sends what arrives on the job's pipe as chunks, then reports the pipe
+/// closed. A chunk is written before the close is reported, so every chunk
+/// is ahead of the `Done` the request sends after seeing the close.
+fn read_to_end(mut job: Job, replies: &Replies, buf: &mut [u8]) {
+    loop {
+        let n = match job.pipe.read(buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let bytes = buf[..n].to_vec();
+        let id = job.id;
+        let reply = if job.stdout { Reply::Stdout { id, bytes } } else { Reply::Stderr { id, bytes } };
+        replies.send(reply);
+    }
+    drop(job.pipe);
+    let _ = job.closed.send(());
+}

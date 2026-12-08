@@ -26,6 +26,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["run", command] => ExitCode::from(lajush::engine::run(command)),
+        #[cfg(windows)]
+        ["worker"] => ExitCode::from(lajush::worker::main()),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
