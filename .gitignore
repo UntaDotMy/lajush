@@ -1,1 +1,16 @@
 /target
+
+# Local logs and debug output
+*.log
+logs/
+
+# Secrets and local environment
+.env
+.env.*
+*.pem
+*.key
+
+# Editor and OS files
+.vscode/
+.idea/
+Thumbs.db
