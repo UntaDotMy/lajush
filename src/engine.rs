@@ -17,11 +17,14 @@ pub type Shell = brush_core::Shell<brush_core::extensions::DefaultShellExtension
 /// provide yet. They fail clearly instead of running the System32 program.
 const NOT_YET_BUILT_IN: &[&str] = &["find", "timeout"];
 
-/// Builds a shell with bash built-ins, the bundled coreutils (except
+/// Builds a shell with bash built-ins, the in-process `cat`
+/// ([`crate::cat`]), the bundled coreutils (except
 /// [`bundled::NATIVE_NAMES`]) and placeholders for [`NOT_YET_BUILT_IN`].
 pub async fn new_shell() -> Result<Shell, brush_core::Error> {
     let mut shell = brush_core::Shell::builder().default_builtins(brush_builtins::BuiltinSet::BashMode).build().await?;
     let builtins = shell.builtins_mut();
+    // In-process versions first: the shim loop only fills names still free.
+    builtins.register_if_absent("cat", Registration::of::<crate::cat::Cat>());
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }

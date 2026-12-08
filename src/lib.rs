@@ -1,6 +1,7 @@
 //! lajush: a fast native Windows command runner and MCP server for AI agents.
 
 pub mod bundled;
+pub mod cat;
 pub mod engine;
 pub mod winpath;
 

@@ -5,7 +5,7 @@
 //! stand in for a missing built-in. Each run has its own deadline, because
 //! `lajush run` has no timeout of its own yet.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,27 +30,52 @@ fn lajush_in(dir: &Path, args: &[&str]) -> Out {
 
 /// Like [`lajush_in`], with extra environment variables.
 fn lajush_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
+    let raw = lajush_raw(dir, args, env, None);
+    Out {
+        code: raw.code,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+    }
+}
+
+/// Exit status and exact output bytes of one run.
+struct RawOut {
+    code: Option<i32>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Runs the lajush binary with `args` in `dir`, feeding `stdin` if given
+/// (else the null device), killing it at the deadline.
+fn lajush_raw(dir: &Path, args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> RawOut {
     let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
         .args(args)
         .current_dir(dir)
         .envs(env.iter().copied())
         .env("PATH", system_path())
-        .stdin(Stdio::null())
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn lajush");
+    let feeder = stdin.map(|bytes| {
+        let mut w = child.stdin.take().unwrap();
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            let _ = w.write_all(&bytes);
+        })
+    });
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
     let to = std::thread::spawn(move || {
-        let mut s = String::new();
-        so.read_to_string(&mut s).ok();
-        s
+        let mut b = Vec::new();
+        so.read_to_end(&mut b).ok();
+        b
     });
     let te = std::thread::spawn(move || {
-        let mut s = String::new();
-        se.read_to_string(&mut s).ok();
-        s
+        let mut b = Vec::new();
+        se.read_to_end(&mut b).ok();
+        b
     });
     let start = Instant::now();
     let status = loop {
@@ -63,7 +88,10 @@ fn lajush_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    Out { code: status.code(), stdout: to.join().unwrap(), stderr: te.join().unwrap() }
+    if let Some(f) = feeder {
+        f.join().unwrap();
+    }
+    RawOut { code: status.code(), stdout: to.join().unwrap(), stderr: te.join().unwrap() }
 }
 
 /// A fresh temporary directory, removed when dropped.
@@ -287,4 +315,120 @@ fn unknown_first_argument_prints_usage() {
     let o = lajush_in(&fresh_dir("unknown_arg"), &["nosuch"]);
     assert_eq!(o.code, Some(2));
     assert!(o.stderr.contains("usage: lajush"));
+}
+
+// ---- in-process `cat`: must behave exactly like the bundled `lajush cat` ----
+
+#[test]
+fn cat_runs_in_process() {
+    let o = run("cat_help", "help -d cat");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("cat - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
+}
+
+/// Files covering line endings, binary bytes and awkward names.
+fn cat_fixture(name: &str) -> TempDir {
+    let d = fresh_dir(name);
+    std::fs::create_dir(d.join("sub")).unwrap();
+    for (file, bytes) in [
+        ("a.txt", &b"alpha\n"[..]),
+        ("b.txt", b"beta"),
+        ("empty.txt", b""),
+        ("crlf.txt", b"x\r\ny\r\n"),
+        ("bin.dat", b"\0\xff\xfe\n\0z"),
+        ("a b.txt", b"spaced\n"),
+        ("-n", b"dash-n\n"),
+        ("sub/f.txt", b"SUB\n"),
+    ] {
+        std::fs::write(d.join(file), bytes).unwrap();
+    }
+    d
+}
+
+/// Asserts that `lajush run <script>` in `dir` gives the same status, stdout
+/// bytes and stderr as the bundled `lajush cat <args>` in `bundled_dir`.
+fn assert_same_as_bundled(dir: &Path, script: &str, bundled_dir: &Path, args: &[&str], stdin: Option<&[u8]>) {
+    let ours = lajush_raw(dir, &["run", script], &[], stdin);
+    let theirs = lajush_raw(bundled_dir, &[&["cat"], args].concat(), &[], stdin);
+    assert_eq!(ours.code, theirs.code, "{script}: status");
+    assert_eq!(ours.stdout, theirs.stdout, "{script}: stdout");
+    assert_eq!(String::from_utf8_lossy(&ours.stderr), String::from_utf8_lossy(&theirs.stderr), "{script}: stderr");
+}
+
+#[test]
+fn cat_matches_bundled_cat() {
+    let d = cat_fixture("cat_diff");
+    for (script, args) in [
+        ("cat a.txt", &["a.txt"][..]),
+        ("cat a.txt b.txt empty.txt crlf.txt bin.dat", &["a.txt", "b.txt", "empty.txt", "crlf.txt", "bin.dat"]),
+        ("cat b.txt", &["b.txt"]),
+        ("cat a.txt nope b.txt", &["a.txt", "nope", "b.txt"]),
+        ("cat sub", &["sub"]),
+        ("cat -- -n", &["--", "-n"]),
+        ("cat 'a b.txt'", &["a b.txt"]),
+        (r"cat sub\f.txt", &[r"sub\f.txt"]),
+        ("cat -n a.txt b.txt", &["-n", "a.txt", "b.txt"]),
+        ("cat -A crlf.txt", &["-A", "crlf.txt"]),
+    ] {
+        assert_same_as_bundled(&d, script, &d, args, None);
+    }
+    let sub = d.join("sub");
+    assert_same_as_bundled(&d, "cd sub && cat f.txt", &sub, &["f.txt"], None);
+    assert_same_as_bundled(&d, "( cd sub; cat f.txt )", &sub, &["f.txt"], None);
+    let input = b"in1\r\nin2\0\xff";
+    assert_same_as_bundled(&d, "cat", &d, &[], Some(input));
+    assert_same_as_bundled(&d, "cat -", &d, &["-"], Some(input));
+    assert_same_as_bundled(&d, "cat a.txt - b.txt", &d, &["a.txt", "-", "b.txt"], Some(input));
+}
+
+#[test]
+fn cat_reads_and_feeds_pipes() {
+    let d = fresh_dir("cat_pipes");
+    let line = format!("{}\n", "a".repeat(99));
+    let big = line.repeat(10 * 1024 * 1024 / line.len());
+    std::fs::write(d.join("big.txt"), &big).unwrap();
+    std::fs::write(d.join("a.txt"), "alpha\n").unwrap();
+    let o = lajush_in(&d, &["run", "cat big.txt | cat | wc -c"]);
+    assert_eq!((o.code, o.stdout.trim()), (Some(0), big.len().to_string().as_str()), "stderr: {}", o.stderr);
+    let o = lajush_in(&d, &["run", "printf 'p\\n' | cat a.txt -"]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "alpha\np\n"), "stderr: {}", o.stderr);
+    let o = lajush_in(&d, &["run", "x=$(cat big.txt); echo ${#x}"]);
+    assert_eq!((o.code, o.stdout.trim()), (Some(0), (big.len() - 1).to_string().as_str()), "stderr: {}", o.stderr);
+    // The reader leaving early ends `cat` quietly, with the bundled status.
+    let o = lajush_in(&d, &["run", "set -o pipefail; cat big.txt | head -n 1; echo status=$?"]);
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), format!("{line}status=13\n").as_str(), ""));
+}
+
+#[test]
+fn cat_output_comes_before_the_next_command() {
+    let d = fresh_dir("cat_order");
+    std::fs::write(d.join("b.txt"), "beta").unwrap();
+    let o = lajush_in(&d, &["run", "cat b.txt; cmd /c echo X"]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "betaX\r\n"), "stderr: {}", o.stderr);
+}
+
+#[test]
+fn cat_reads_heredocs_and_herestrings() {
+    let d = fresh_dir("cat_heredoc");
+    let o = lajush_in(&d, &["run", "cat <<'EOF'\nline1 $HOME\nline2\nEOF"]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "line1 $HOME\nline2\n"), "stderr: {}", o.stderr);
+    let o = lajush_in(&d, &["run", "cat > out.txt <<'EOF'\no1\n\to2\nEOF"]);
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert_eq!(std::fs::read(d.join("out.txt")).unwrap(), b"o1\n\to2\n");
+    let o = lajush_in(&d, &["run", "cat <<< text"]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "text\n"), "stderr: {}", o.stderr);
+}
+
+#[test]
+fn cat_refuses_to_append_a_file_to_itself() {
+    let d = fresh_dir("cat_self");
+    std::fs::write(d.join("f"), "hello\n").unwrap();
+    for script in ["cat f >> f", "cat < f >> f", "cat - < f >> f"] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!(o.code, Some(1), "{script}: stderr {}", o.stderr);
+        assert!(o.stderr.contains("input file is output file"), "{script}: {}", o.stderr);
+        assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "hello\n", "{script}");
+    }
+    let o = lajush_in(&d, &["run", "cat f > g && cat g"]);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "hello\n"), "stderr: {}", o.stderr);
 }
