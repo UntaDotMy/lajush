@@ -1,5 +1,7 @@
 //! Pieces shared by the in-process builtins.
 
+use brush_core::openfiles::OpenFile;
+use std::fs::File;
 use std::io;
 
 /// Bytes read and written at a time.
@@ -13,4 +15,35 @@ pub(crate) fn describe(e: &io::Error) -> String {
         Some(i) => text[..i].to_string(),
         None => text,
     }
+}
+
+/// A failed copy, by side.
+pub(crate) enum Failure {
+    Read(io::Error),
+    Write(io::Error),
+}
+
+/// The identity of `file` if it is a regular file; `None` for pipes,
+/// consoles and devices.
+pub(crate) fn regular_file_identity(file: Option<OpenFile>) -> Option<same_file::Handle> {
+    let file = match file? {
+        OpenFile::File(f) => f.try_clone().ok()?,
+        OpenFile::Stdin(s) => clone_std(s)?,
+        OpenFile::Stdout(s) => clone_std(s)?,
+        _ => return None,
+    };
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    same_file::Handle::from_file(file).ok()
+}
+
+#[cfg(windows)]
+fn clone_std(handle: impl std::os::windows::io::AsHandle) -> Option<File> {
+    handle.as_handle().try_clone_to_owned().ok().map(File::from)
+}
+
+#[cfg(unix)]
+fn clone_std(fd: impl std::os::fd::AsFd) -> Option<File> {
+    fd.as_fd().try_clone_to_owned().ok().map(File::from)
 }

@@ -9,12 +9,12 @@
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::openfiles::{OpenFile, OpenFiles};
+use brush_core::openfiles::OpenFiles;
 use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
-use crate::builtin_io::{CHUNK, describe};
+use crate::builtin_io::{CHUNK, Failure, describe, regular_file_identity};
 use crate::bundled;
 
 /// Status of the bundled `cat` when its reader closes the pipe early.
@@ -96,37 +96,6 @@ fn plan<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[Command
         inputs.push(Input::File(file, operand));
     }
     Some(inputs)
-}
-
-/// The identity of `file` if it is a regular file; `None` for pipes,
-/// consoles and devices.
-fn regular_file_identity(file: Option<OpenFile>) -> Option<same_file::Handle> {
-    let file = match file? {
-        OpenFile::File(f) => f.try_clone().ok()?,
-        OpenFile::Stdin(s) => clone_std(s)?,
-        OpenFile::Stdout(s) => clone_std(s)?,
-        _ => return None,
-    };
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    same_file::Handle::from_file(file).ok()
-}
-
-#[cfg(windows)]
-fn clone_std(handle: impl std::os::windows::io::AsHandle) -> Option<File> {
-    handle.as_handle().try_clone_to_owned().ok().map(File::from)
-}
-
-#[cfg(unix)]
-fn clone_std(fd: impl std::os::fd::AsFd) -> Option<File> {
-    fd.as_fd().try_clone_to_owned().ok().map(File::from)
-}
-
-/// A failed copy, by side.
-enum Failure {
-    Read(io::Error),
-    Write(io::Error),
 }
 
 /// Copies every input to standard output, then flushes it so the output
