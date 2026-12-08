@@ -1,0 +1,2 @@
+# Keep LF everywhere so CI checkouts match local builds.
+* text=auto eol=lf
