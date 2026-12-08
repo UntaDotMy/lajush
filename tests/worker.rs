@@ -44,7 +44,7 @@ impl Run {
 struct Worker {
     child: Child,
     job: Job,
-    requests: ChildStdin,
+    requests: Option<ChildStdin>,
     replies: Receiver<Option<Reply>>,
     frame_limit: u32,
 }
@@ -67,7 +67,7 @@ impl Worker {
             .expect("spawn lajush worker");
         let job = Job::new().unwrap();
         job.assign(&child).unwrap();
-        let requests = child.stdin.take().unwrap();
+        let requests = child.stdin.take();
         let mut frames = child.stdout.take().unwrap();
         let (tx, replies) = channel();
         std::thread::spawn(move || {
@@ -101,7 +101,7 @@ impl Worker {
 
     fn send(&mut self, id: u64, cwd: Option<&str>, command: &str) {
         let req = Request::Run { id, cwd: cwd.map(Into::into), command: command.into() };
-        write_frame(&mut self.requests, &req.encode(), self.frame_limit).unwrap();
+        write_frame(self.requests.as_mut().unwrap(), &req.encode(), self.frame_limit).unwrap();
     }
 
     /// Replies until `Done` for `id`.
@@ -128,6 +128,23 @@ impl Worker {
                 other => run.others.push(other),
             }
         }
+    }
+
+    /// Ends the request stream, as the server does when it retires a worker.
+    fn close(&mut self) {
+        drop(self.requests.take());
+    }
+
+    /// Waits up to `wait` for the worker process to exit.
+    fn exited_within(&mut self, wait: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < wait {
+            if self.child.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
     }
 
     fn run(&mut self, id: u64, command: &str) -> Run {
@@ -303,4 +320,61 @@ fn background_work_started_any_way_is_counted() {
         let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "100")]);
         assert!(w.run(1, command).background >= 1, "{command}");
     }
+}
+
+#[test]
+fn an_idle_worker_exits_when_its_requests_end() {
+    let mut w = Worker::start(&[]);
+    w.run(1, "echo hi");
+    w.close();
+    assert!(w.exited_within(Duration::from_secs(2)));
+}
+
+#[test]
+fn a_closed_worker_waits_for_its_background_jobs() {
+    let file = std::env::temp_dir().join(format!("lajush_worker_bg_{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let path = file.to_str().unwrap().replace('\\', "/");
+    let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "50")]);
+    // This form leaves the request's pipes closed, so only the task count
+    // can keep the worker alive.
+    let r = w.run(1, &format!("{{ exec >/dev/null 2>&1; (sleep 1; echo x > '{path}') & }}"));
+    assert!(r.pipes_closed && r.background >= 1, "{r:?}");
+    w.close();
+    assert!(w.exited_within(Duration::from_secs(10)), "the worker exits once the job ends");
+    assert!(file.exists(), "the job ran to its end before the worker exited");
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn a_closed_worker_waits_for_a_detached_writer() {
+    let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "50")]);
+    // `start /b` leaves ping running outside the shell's jobs, writing into
+    // the request's output pipe for about two seconds.
+    let r = w.run(1, "cmd /c start /b ping -n 3 127.0.0.1");
+    assert_eq!(r.background, 0, "no task: only the pipe shows the writer");
+    w.close();
+    assert!(!w.exited_within(Duration::from_millis(1000)), "the worker waits while the pipe is held");
+    assert!(w.exited_within(Duration::from_secs(10)), "and exits once it closes");
+    // ping's summary comes at its end, well after the close: the wait is
+    // what delivered it.
+    let late: Vec<u8> = w
+        .replies
+        .try_iter()
+        .flatten()
+        .filter_map(|r| match r {
+            Reply::Stdout { id: 1, bytes } => Some(bytes),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(String::from_utf8_lossy(&late).contains("statistics"), "{}", String::from_utf8_lossy(&late));
+}
+
+#[test]
+fn a_closed_worker_stays_while_a_task_runs() {
+    let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "50")]);
+    w.run(1, "while :; do :; done >/dev/null 2>&1 &");
+    w.close();
+    assert!(!w.exited_within(Duration::from_millis(1500)));
 }

@@ -92,9 +92,12 @@ pub fn main() -> u8 {
     loop {
         let request = match read_frame(&mut requests, limit) {
             Ok(Some(frame)) => Request::decode(&frame),
-            // The server closed the stream: done. Output readers that a
-            // background process keeps busy end with the process.
-            Ok(None) => return 0,
+            // The server closed the stream (it retired this worker or is
+            // done): leave once background work has ended.
+            Ok(None) => {
+                wait_until_idle(&runtime, &readers);
+                return 0;
+            }
             // Out of step with the server: nothing more can be trusted.
             Err(_) => return 1,
         };
@@ -102,6 +105,18 @@ pub fn main() -> u8 {
         let prepared = next.take().map_or_else(|| Prepared::new(&template), Ok);
         runtime.block_on(run_one(prepared, &config, &replies, &readers, id, cwd.as_deref(), &command));
         next = Prepared::new(&template).ok();
+    }
+}
+
+/// How often a worker whose requests have ended checks for remaining work.
+const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Waits until no in-process task is running and no output pipe is still
+/// held open: a process started outside the shell's jobs may hold one, and
+/// would lose its output (or fail) if the worker left first.
+fn wait_until_idle(runtime: &tokio::runtime::Runtime, readers: &Readers) {
+    while runtime.metrics().num_alive_tasks() > 0 || readers.busy() > 0 {
+        std::thread::sleep(IDLE_POLL);
     }
 }
 
@@ -202,6 +217,8 @@ struct Readers {
     jobs: Sender<Job>,
     queue: Arc<Mutex<Receiver<Job>>>,
     idle: Arc<AtomicUsize>,
+    /// Jobs handed out and not yet read to their end.
+    busy: Arc<AtomicUsize>,
     replies: Replies,
     chunk: usize,
 }
@@ -209,13 +226,21 @@ struct Readers {
 impl Readers {
     fn new(replies: Replies, chunk: usize) -> Self {
         let (jobs, queue) = channel();
-        Self { jobs, queue: Arc::new(Mutex::new(queue)), idle: Arc::new(AtomicUsize::new(0)), replies, chunk }
+        let (idle, busy) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        Self { jobs, queue: Arc::new(Mutex::new(queue)), idle, busy, replies, chunk }
+    }
+
+    /// Pipes still being read: some process still holds them open.
+    fn busy(&self) -> usize {
+        self.busy.load(Ordering::Acquire)
     }
 
     fn read(&self, job: Job) {
+        self.busy.fetch_add(1, Ordering::AcqRel);
         let reserved = self.idle.try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok();
         if !reserved {
-            let (queue, idle, replies, chunk) = (self.queue.clone(), self.idle.clone(), self.replies.clone(), self.chunk);
+            let (queue, idle, busy) = (self.queue.clone(), self.idle.clone(), self.busy.clone());
+            let (replies, chunk) = (self.replies.clone(), self.chunk);
             std::thread::spawn(move || {
                 let mut buf = vec![0; chunk];
                 loop {
@@ -225,6 +250,7 @@ impl Readers {
                     };
                     let Ok(job) = job else { return };
                     read_to_end(job, &replies, &mut buf);
+                    busy.fetch_sub(1, Ordering::AcqRel);
                     idle.fetch_add(1, Ordering::AcqRel);
                 }
             });
