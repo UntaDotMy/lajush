@@ -1,0 +1,223 @@
+//! Checks of the server-side session: one warm worker, deadlines, retiring
+//! and reaping. Workers run with PATH limited to the Windows system folders.
+
+#![cfg(windows)]
+
+use lajush::config::Config;
+use lajush::session::{Session, Status, WorkerProgram};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+fn system_path() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    format!(r"{root}\System32;{root}")
+}
+
+fn program() -> WorkerProgram {
+    WorkerProgram {
+        program: env!("CARGO_BIN_EXE_lajush").into(),
+        args: vec!["worker".into()],
+        envs: vec![("PATH".into(), system_path().into())],
+    }
+}
+
+fn config(vars: &[(&str, &str)]) -> Config {
+    Config::from_lookup(|name| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())).unwrap()
+}
+
+fn session(vars: &[(&str, &str)]) -> Session {
+    Session::new(config(vars), program())
+}
+
+/// The worker's process id, as the shell sees it.
+fn worker_pid(s: &mut Session) -> String {
+    let o = s.run("echo $$", None, None, None);
+    assert_eq!(o.status, Status::Done, "{o:?}");
+    o.stdout
+}
+
+#[test]
+fn a_command_round_trips() {
+    let mut s = session(&[]);
+    let o = s.run("echo hi; echo oops >&2; exit 3", None, None, None);
+    assert_eq!((o.stdout.as_str(), o.stderr.as_str(), o.exit, &o.status), ("hi\n", "oops\n", Some(3), &Status::Done));
+    let dir = std::env::temp_dir();
+    let o = s.run("pwd -W 2>/dev/null || pwd", Some(dir.to_str().unwrap()), None, None);
+    assert_eq!(o.status, Status::Done);
+}
+
+#[test]
+fn a_timeout_returns_the_output_so_far_and_the_next_call_works() {
+    let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
+    for command in [
+        "echo before; sleep 10",
+        "echo before; while :; do :; done",
+        // brush waits on a capture pipe that the background loop holds.
+        "echo before; x=$(while :; do :; done >/dev/null 2>&1 &)",
+    ] {
+        let first = worker_pid(&mut s);
+        let start = Instant::now();
+        let o = s.run(command, None, Some(Duration::from_secs(1)), None);
+        assert_eq!((o.stdout.as_str(), &o.status, o.exit), ("before\n", &Status::Timeout, None), "{command}");
+        assert!(start.elapsed() < Duration::from_secs(3), "{command}: {:?}", start.elapsed());
+        assert_ne!(worker_pid(&mut s), first, "{command}: a new worker runs the next call");
+    }
+}
+
+#[test]
+fn a_cancelled_call_stops_promptly_and_the_next_call_works() {
+    let mut s = session(&[]);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        flag.store(true, Ordering::Release);
+    });
+    let start = Instant::now();
+    let o = s.run("echo before; sleep 10", None, None, Some(&cancel));
+    assert_eq!((o.stdout.as_str(), &o.status), ("before\n", &Status::Cancelled));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(s.run("echo next", None, None, None).stdout, "next\n");
+}
+
+#[test]
+fn a_dead_worker_is_reported_promptly() {
+    let mut s = session(&[]);
+    let start = Instant::now();
+    let o = s.run("taskkill /F /PID $$ >/dev/null", None, None, None);
+    assert_eq!(o.status, Status::WorkerDied, "{o:?}");
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(s.run("echo next", None, None, None).stdout, "next\n");
+}
+
+#[test]
+fn background_work_retires_the_worker() {
+    let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
+    let first = worker_pid(&mut s);
+    let o = s.run("sleep 30 >/dev/null 2>&1 &", None, None, None);
+    assert_eq!((&o.status, o.exit), (&Status::Background, Some(0)));
+    assert_ne!(worker_pid(&mut s), first);
+}
+
+#[test]
+fn bundled_commands_do_not_look_like_leftovers() {
+    let mut s = session(&[]);
+    let dir = std::env::temp_dir();
+    std::fs::write(dir.join("lajush_session_f.txt"), "x\n").unwrap();
+    let cwd = dir.to_str().unwrap();
+    let first = worker_pid(&mut s);
+    for _ in 0..300 {
+        let o = s.run("cat -n lajush_session_f.txt", Some(cwd), None, None);
+        assert_eq!(o.status, Status::Done, "{o:?}");
+    }
+    assert_eq!(worker_pid(&mut s), first);
+}
+
+#[test]
+fn a_command_over_the_frame_limit_is_refused_and_the_worker_kept() {
+    let mut s = session(&[("LAJUSH_FRAME_LIMIT", "65536")]);
+    let first = worker_pid(&mut s);
+    let o = s.run(&format!("echo {}", "x".repeat(70_000)), None, None, None);
+    assert!(matches!(o.status, Status::Error(_)), "{o:?}");
+    assert_eq!(worker_pid(&mut s), first);
+}
+
+#[test]
+fn huge_output_is_cut_and_returns() {
+    let mut s = session(&[]);
+    let o = s.run("yes | head -c 100000000", None, None, None);
+    assert_eq!(o.status, Status::Done);
+    let cut: u64 = o.stdout.split("[... ").nth(1).and_then(|r| r.split(' ').next()).unwrap().parse().unwrap();
+    assert!(cut > 99_000_000, "{cut}");
+    assert!(o.stdout.len() < 40 * 1024);
+}
+
+#[test]
+fn a_worker_that_never_starts_is_given_up_on() {
+    let program = WorkerProgram {
+        program: "cmd".into(),
+        args: vec!["/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
+        envs: Vec::new(),
+    };
+    let mut s = Session::new(config(&[("LAJUSH_READY_MS", "500")]), program);
+    let start = Instant::now();
+    let o = s.run("echo hi", None, None, None);
+    assert!(matches!(o.status, Status::Error(_)), "{o:?}");
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn a_retired_worker_is_reaped_once_its_work_ends() {
+    let file = std::env::temp_dir().join(format!("lajush_session_reap_{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let path = file.to_str().unwrap().replace('\\', "/");
+    let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
+    // The job writes output after the request: the retired worker's frames
+    // must still be read, or it blocks (and is never reaped) or loses its
+    // output pipe (and the job dies before writing the file).
+    let command = format!("(sleep 1; for i in $(seq 2000); do echo late output line $i; done; echo x > '{path}') &");
+    let o = s.run(&command, None, None, None);
+    assert_eq!(o.status, Status::Background);
+    assert_eq!(s.retired(), 1);
+    let start = Instant::now();
+    while s.retired() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(15), "the retired worker was never reaped");
+        std::thread::sleep(Duration::from_millis(200));
+        s.run("true", None, None, None);
+    }
+    assert!(file.exists(), "the job ran to its end");
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn steady_output_does_not_hold_off_cancel_or_the_deadline() {
+    let mut s = session(&[]);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        flag.store(true, Ordering::Release);
+    });
+    let start = Instant::now();
+    let o = s.run("while :; do echo x; done", None, None, Some(&cancel));
+    assert_eq!(o.status, Status::Cancelled);
+    assert!(start.elapsed() < Duration::from_secs(2), "cancel took {:?}", start.elapsed());
+
+    let start = Instant::now();
+    let o = s.run("yes", None, Some(Duration::from_secs(1)), None);
+    assert_eq!(o.status, Status::Timeout);
+    assert!(start.elapsed() < Duration::from_secs(2), "timeout took {:?}", start.elapsed());
+}
+
+#[test]
+fn a_process_outside_the_shell_jobs_retires_the_worker() {
+    let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
+    let first = worker_pid(&mut s);
+    // No task and no held pipe: only the job's process list shows ping.
+    let o = s.run("cmd /c start /b ping -n 4 127.0.0.1 >/dev/null 2>&1", None, None, None);
+    assert_eq!(o.status, Status::Background, "{o:?}");
+    assert_ne!(worker_pid(&mut s), first);
+}
+
+#[test]
+fn a_worker_that_died_between_calls_is_replaced() {
+    let mut s = session(&[]);
+    let pid = worker_pid(&mut s);
+    let killed = std::process::Command::new("taskkill").args(["/F", "/PID", pid.trim()]).output().unwrap();
+    assert!(killed.status.success());
+    let start = Instant::now();
+    let _ = s.run("echo one", None, None, None);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(s.run("echo two", None, None, None).stdout, "two\n");
+}
+
+#[test]
+fn a_call_deadline_inside_worker_start_is_a_timeout() {
+    let mut s = session(&[]);
+    let o = s.run("echo hi", None, Some(Duration::from_millis(1)), None);
+    assert_eq!(o.status, Status::Timeout, "{o:?}");
+    let start = Instant::now();
+    assert_eq!(s.run("echo next", None, None, None).stdout, "next\n");
+    assert!(start.elapsed() < Duration::from_secs(2), "the starting worker was kept");
+}

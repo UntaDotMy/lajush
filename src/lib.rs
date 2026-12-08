@@ -9,6 +9,8 @@ pub mod frame;
 pub mod job;
 pub mod output;
 pub mod proto;
+#[cfg(windows)]
+pub mod session;
 pub mod winpath;
 #[cfg(windows)]
 pub mod worker;

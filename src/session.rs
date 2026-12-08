@@ -1,0 +1,326 @@
+//! The server's side of running commands: one warm worker at a time.
+//!
+//! A [`Session`] keeps one `lajush worker` process ([`crate::worker`]) ready,
+//! each in its own kill-on-close [`Job`]. Calls run one at a time. A call's
+//! deadline starts when the call starts running.
+//!
+//! After each call the worker is checked for work left behind: background
+//! tasks it reports, output pipes still held, or processes in its job that
+//! were not there when it started. A worker with any of these is retired:
+//! its request stream is closed, so it exits once that work ends, and its
+//! frames are still read (and dropped) so it never blocks on them. Its job
+//! is closed once no process is left in it. A worker that times out, is
+//! cancelled or dies is stopped with its whole process tree. In every case a
+//! replacement starts at once, so it is usually ready for the next call.
+//!
+//! Dropping the session closes every job: all workers and everything they
+//! started end with it.
+
+use std::ffi::OsString;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+use crate::config::{Config, MAX_TIMEOUT};
+use crate::frame::{read_frame, write_frame};
+use crate::job::Job;
+use crate::output::Capped;
+use crate::proto::{Reply, Request};
+
+/// Replies queued between a worker's frame reader and the session; small,
+/// so a worker that writes faster than the session reads waits.
+const EVENT_QUEUE: usize = 64;
+
+/// How often a waiting call looks at its cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// How to start a worker process.
+pub struct WorkerProgram {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    /// Variables set for the worker on top of this process's environment.
+    pub envs: Vec<(OsString, OsString)>,
+}
+
+impl WorkerProgram {
+    /// This executable's `worker` mode.
+    pub fn this_exe() -> std::io::Result<Self> {
+        Ok(Self { program: std::env::current_exe()?, args: vec!["worker".into()], envs: Vec::new() })
+    }
+}
+
+/// How a call ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// The command ended and left nothing running.
+    Done,
+    /// The command ended but left work running; that work goes on, and the
+    /// next call runs in a new worker.
+    Background,
+    /// The deadline passed; the command and everything it started were stopped.
+    Timeout,
+    /// The caller cancelled; the command and everything it started were stopped.
+    Cancelled,
+    /// The worker ended before the command finished.
+    WorkerDied,
+    /// The command could not be run.
+    Error(String),
+}
+
+/// What a call returns.
+#[derive(Debug)]
+pub struct Outcome {
+    pub stdout: String,
+    pub stderr: String,
+    /// The command's exit status, when it ended by itself.
+    pub exit: Option<u8>,
+    pub status: Status,
+    pub elapsed: Duration,
+}
+
+/// Runs commands in a warm worker process.
+pub struct Session {
+    config: Config,
+    program: WorkerProgram,
+    current: Option<Worker>,
+    retired: Vec<Worker>,
+    next_id: u64,
+}
+
+impl Session {
+    /// Starts the first worker right away, so it is warm by the first call.
+    pub fn new(config: Config, program: WorkerProgram) -> Self {
+        let current = Worker::spawn(&program, config.frame_limit).ok();
+        Self { config, program, current, retired: Vec::new(), next_id: 1 }
+    }
+
+    /// Runs `command` in `cwd` (the worker's own when `None`), stopping it
+    /// after `timeout` (the configured one when `None`, at most
+    /// [`MAX_TIMEOUT`]) or once `cancel` is set.
+    pub fn run(
+        &mut self,
+        command: &str,
+        cwd: Option<&str>,
+        timeout: Option<Duration>,
+        cancel: Option<&AtomicBool>,
+    ) -> Outcome {
+        let start = Instant::now();
+        self.reap();
+        let deadline = start + timeout.unwrap_or(self.config.timeout).min(MAX_TIMEOUT);
+        let id = self.next_id;
+        self.next_id += 1;
+        let request = Request::Run { id, cwd: cwd.map(Into::into), command: command.into() }.encode();
+        let limit = self.config.frame_limit;
+        if request.len() > limit as usize {
+            let message = format!("the command is {} bytes; the most is {limit} (LAJUSH_FRAME_LIMIT)", request.len());
+            return failed(Status::Error(message), start);
+        }
+        let mut worker = match self.current.take() {
+            Some(w) => w,
+            None => match Worker::spawn(&self.program, limit) {
+                Ok(w) => w,
+                Err(e) => return failed(Status::Error(e), start),
+            },
+        };
+        let ready_by = Instant::now() + self.config.ready;
+        match worker.wait_ready(deadline.min(ready_by)) {
+            Ok(()) => {}
+            // The call's own deadline came first: the worker is kept, it may
+            // just be slow to start.
+            Err(NotReady::TimedOut) if deadline < ready_by => {
+                self.current = Some(worker);
+                return failed(Status::Timeout, start);
+            }
+            Err(e) => {
+                worker.stop();
+                self.replace();
+                let message = match e {
+                    NotReady::TimedOut => format!(
+                        "the worker did not start within {} ms (LAJUSH_READY_MS)",
+                        self.config.ready.as_millis()
+                    ),
+                    NotReady::Ended => "the worker ended while starting".into(),
+                };
+                return failed(Status::Error(message), start);
+            }
+        }
+        let sent = worker.requests.as_mut().is_some_and(|r| write_frame(r, &request, limit).is_ok());
+        if !sent {
+            worker.stop();
+            self.replace();
+            return failed(Status::WorkerDied, start);
+        }
+
+        let (mut stdout, mut stderr) = (Capped::new(self.config.output_cap), Capped::new(self.config.output_cap));
+        let events = worker.events.as_ref().expect("a live worker has its events");
+        let (status, exit) = loop {
+            // Checked on every pass: a command that prints steadily never
+            // leaves the queue empty long enough for a receive to time out.
+            let now = Instant::now();
+            if now >= deadline {
+                break (Status::Timeout, None);
+            }
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                break (Status::Cancelled, None);
+            }
+            let left = deadline - now;
+            let wait = if cancel.is_some() { left.min(CANCEL_POLL) } else { left };
+            match events.recv_timeout(wait) {
+                Ok(Event::Reply(Reply::Stdout { id: i, bytes })) if i == id => stdout.push(&bytes),
+                Ok(Event::Reply(Reply::Stderr { id: i, bytes })) if i == id => stderr.push(&bytes),
+                Ok(Event::Reply(Reply::Done { id: i, exit, pipes_closed, background })) if i == id => {
+                    let clean = pipes_closed && background == 0 && !worker.has_new_processes();
+                    break (if clean { Status::Done } else { Status::Background }, Some(exit));
+                }
+                // Output of an earlier request, or a stray Ready.
+                Ok(Event::Reply(_)) => {}
+                Ok(Event::Ended) | Err(RecvTimeoutError::Disconnected) => break (Status::WorkerDied, None),
+                // The deadline and the cancel flag are checked at the top.
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        };
+        match status {
+            Status::Done => self.current = Some(worker),
+            Status::Background => self.retire(worker),
+            _ => worker.stop(),
+        }
+        self.replace();
+        Outcome { stdout: stdout.finish(), stderr: stderr.finish(), exit, status, elapsed: start.elapsed() }
+    }
+
+    /// Retired workers whose work has not ended yet.
+    pub fn retired(&self) -> usize {
+        self.retired.len()
+    }
+
+    /// Starts a new current worker if there is none.
+    fn replace(&mut self) {
+        if self.current.is_none() {
+            self.current = Worker::spawn(&self.program, self.config.frame_limit).ok();
+        }
+    }
+
+    /// Closes the request stream of a worker with work left, and keeps its
+    /// job open until that work ends.
+    fn retire(&mut self, mut worker: Worker) {
+        worker.requests = None;
+        // Dropping the receiver makes the frame reader drop what it reads.
+        worker.events = None;
+        self.retired.push(worker);
+    }
+
+    /// Lets go of retired workers whose jobs are empty.
+    fn reap(&mut self) {
+        self.retired.retain_mut(|w| {
+            let done = matches!(w.job.active_processes(), Ok(0));
+            if done {
+                let _ = w.child.wait();
+            }
+            !done
+        });
+    }
+}
+
+fn failed(status: Status, start: Instant) -> Outcome {
+    Outcome { stdout: String::new(), stderr: String::new(), exit: None, status, elapsed: start.elapsed() }
+}
+
+/// Why a worker is not ready.
+enum NotReady {
+    TimedOut,
+    Ended,
+}
+
+/// What a worker's frame reader passes on.
+enum Event {
+    Reply(Reply),
+    /// The reply stream ended or went out of step: the worker is gone.
+    Ended,
+}
+
+/// One worker process and its job.
+struct Worker {
+    child: Child,
+    job: Job,
+    requests: Option<ChildStdin>,
+    events: Option<Receiver<Event>>,
+    /// Process ids in the job when the worker said it was ready.
+    baseline: Option<Vec<u32>>,
+}
+
+impl Worker {
+    /// Starts a worker and puts it in its job before it is sent anything.
+    fn spawn(program: &WorkerProgram, frame_limit: u32) -> Result<Self, String> {
+        let mut child = Command::new(&program.program)
+            .args(&program.args)
+            .envs(program.envs.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("cannot start a worker ({}): {e}", program.program.display()))?;
+        let job = match Job::new().and_then(|job| job.assign(&child).map(|()| job)) {
+            Ok(job) => job,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("cannot put the worker in a job: {e}"));
+            }
+        };
+        let requests = child.stdin.take();
+        let mut frames = child.stdout.take().expect("stdout is piped");
+        let (events, receiver) = sync_channel(EVENT_QUEUE);
+        std::thread::spawn(move || {
+            let mut listening = true;
+            while let Ok(Some(frame)) = read_frame(&mut frames, frame_limit) {
+                let Ok(reply) = Reply::decode(&frame) else { break };
+                // Once retired, keep reading so the worker never blocks.
+                if listening && events.send(Event::Reply(reply)).is_err() {
+                    listening = false;
+                }
+            }
+            let _ = events.send(Event::Ended);
+        });
+        Ok(Self { child, job, requests, events: Some(receiver), baseline: None })
+    }
+
+    /// Waits until `by` for the worker to say it is ready.
+    fn wait_ready(&mut self, by: Instant) -> Result<(), NotReady> {
+        if self.baseline.is_some() {
+            return Ok(());
+        }
+        let events = self.events.as_ref().expect("a live worker has its events");
+        loop {
+            match events.recv_timeout(by.saturating_duration_since(Instant::now())) {
+                Ok(Event::Reply(Reply::Ready)) => break,
+                Ok(Event::Reply(_)) => {}
+                Ok(Event::Ended) | Err(RecvTimeoutError::Disconnected) => return Err(NotReady::Ended),
+                Err(RecvTimeoutError::Timeout) => return Err(NotReady::TimedOut),
+            }
+        }
+        let mut ids = self.job.process_ids().unwrap_or_else(|_| vec![self.child.id()]);
+        ids.sort_unstable();
+        self.baseline = Some(ids);
+        Ok(())
+    }
+
+    /// Whether the job holds a process that was not there at the start. An
+    /// unreadable list counts as yes: a needless new worker is cheaper than
+    /// reusing one with something left running.
+    fn has_new_processes(&self) -> bool {
+        let (Ok(ids), Some(baseline)) = (self.job.process_ids(), &self.baseline) else { return true };
+        ids.iter().any(|id| baseline.binary_search(id).is_err())
+    }
+
+    /// Stops the worker and everything it started.
+    fn stop(mut self) {
+        let _ = self.job.terminate(1);
+        let _ = self.child.wait();
+    }
+}
