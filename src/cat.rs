@@ -14,13 +14,11 @@ use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
+use crate::builtin_io::{CHUNK, describe};
 use crate::bundled;
 
 /// Status of the bundled `cat` when its reader closes the pipe early.
 const BROKEN_PIPE_STATUS: u8 = 13;
-
-/// Bytes read and written at a time.
-const CHUNK: usize = 64 * 1024;
 
 /// The `cat` builtin.
 pub struct Cat {
@@ -176,15 +174,5 @@ fn copy(from: &mut impl Read, to: &mut impl Write, buf: &mut [u8]) -> Result<(),
             Err(e) => return Err(Failure::Read(e)),
         };
         to.write_all(&buf[..n]).map_err(Failure::Write)?;
-    }
-}
-
-/// An I/O error's text without the trailing ` (os error N)`, as the bundled
-/// commands print it.
-fn describe(e: &io::Error) -> String {
-    let text = e.to_string();
-    match text.rfind(" (os error ") {
-        Some(i) => text[..i].to_string(),
-        None => text,
     }
 }
