@@ -72,7 +72,6 @@ brush-coreutils-builtins = { version = "0.2", features = [
     "coreutils.shred",
     "coreutils.shuf",
     "coreutils.sleep",
-    "coreutils.sort",
     "coreutils.split",
     "coreutils.sum",
     "coreutils.sync",
