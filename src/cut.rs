@@ -16,7 +16,7 @@ use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, gnu_quote, maybe_quote, os_error_text};
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::utf8::{blank, step};
 
@@ -153,7 +153,7 @@ fn parse_list(text: &str, positions: bool, complement: bool) -> Result<Ranges, S
                     Some(v) if v != u64::MAX => value = v,
                     _ => {
                         let digits = bytes[num_start..].iter().take_while(|b| b.is_ascii_digit()).count();
-                        let number = quote(&text[num_start..num_start + digits]);
+                        let number = gnu_quote(text[num_start..num_start + digits].as_bytes());
                         return Err(if positions {
                             format!("byte/character offset {number} is too large")
                         } else {
@@ -163,7 +163,7 @@ fn parse_list(text: &str, positions: bool, complement: bool) -> Result<Ranges, S
                 }
             }
             Some(_) => {
-                let rest = quote(&text[i..]);
+                let rest = gnu_quote(text[i..].as_bytes());
                 return Err(if positions {
                     format!("invalid byte/character position {rest}")
                 } else {

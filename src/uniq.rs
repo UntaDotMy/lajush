@@ -23,7 +23,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::ops::Range;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, gnu_quote, maybe_quote, os_error_text, quote};
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
 use crate::utf8::{self, step};
@@ -143,7 +143,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                 if let Some(n) = count::plain(&operand).filter(|_| skip) {
                     compare.skip_chars = usize::try_from(n).unwrap_or(usize::MAX);
                 } else if files.len() == 2 {
-                    return Err(ParseError::Usage(format!("extra operand {}", quote(&operand))));
+                    return Err(ParseError::Usage(format!("extra operand {}", gnu_quote(operand.as_bytes()))));
                 } else {
                     files.push(operand);
                 }
