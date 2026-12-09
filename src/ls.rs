@@ -1116,7 +1116,7 @@ impl FileInfo {
 }
 
 /// A Windows file name that runs as a program, as Cygwin reads it.
-fn exec_extension(name: &[u8]) -> bool {
+pub(crate) fn exec_extension(name: &[u8]) -> bool {
     let lower = name.to_ascii_lowercase();
     [&b".exe"[..], b".com", b".bat", b".cmd"].iter().any(|ext| lower.ends_with(ext))
 }
@@ -1873,7 +1873,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
 
 /// `nstrftime` for one time: jiff's `strftime`, with `%N` (nanoseconds)
 /// filled in first.
-fn strftime(zoned: &jiff::Zoned, format: &str) -> Option<String> {
+pub(crate) fn strftime(zoned: &jiff::Zoned, format: &str) -> Option<String> {
     let mut spec = String::with_capacity(format.len() + 8);
     let mut chars = format.chars();
     while let Some(c) = chars.next() {
@@ -1935,12 +1935,18 @@ fn mode_string(f: &FileInfo) -> String {
         };
         return format!("{letter}?????????");
     }
-    if f.stat.is_symlink {
+    stat_mode_string(&f.stat, f.mode_is_exec())
+}
+
+/// The mode string Cygwin shows for a file `stat` read; `exec` when its name
+/// runs as a program.
+pub(crate) fn stat_mode_string(stat: &Stat, exec: bool) -> String {
+    if stat.is_symlink {
         return "lrwxrwxrwx".into();
     }
-    let dir = f.stat.is_dir;
-    let w = !f.stat.readonly;
-    let x = dir || f.mode_is_exec();
+    let dir = stat.is_dir;
+    let w = !stat.readonly;
+    let x = dir || exec;
     let triple = |write: bool| format!("r{}{}", if write { 'w' } else { '-' }, if x { 'x' } else { '-' });
     format!("{}{}{}{}", if dir { 'd' } else { '-' }, triple(w), triple(false), triple(false))
 }
@@ -2374,7 +2380,7 @@ Sort entries alphabetically if none of -cftuvSUX nor --sort is specified.
 ";
 
 /// The time zone `TZ` names, else the system's.
-fn time_zone(tz: Option<&str>) -> jiff::tz::TimeZone {
+pub(crate) fn time_zone(tz: Option<&str>) -> jiff::tz::TimeZone {
     tz.and_then(|tz| jiff::tz::TimeZone::posix(tz).ok().or_else(|| jiff::tz::TimeZone::get(tz).ok()))
         .unwrap_or_else(|| jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC))
 }
