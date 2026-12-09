@@ -54,12 +54,18 @@ impl<'r, R: io::Read> Lines<'r, R> {
     }
 
     pub(crate) fn next_line(&mut self) -> Result<Option<&[u8]>, Failure> {
+        Ok(self.next_ended()?.map(|(line, _)| line))
+    }
+
+    /// The next line, and whether its separator was added because the input
+    /// ended without one.
+    pub(crate) fn next_ended(&mut self) -> Result<Option<(&[u8], bool)>, Failure> {
         let mut searched = self.start;
         loop {
             if let Some(i) = memchr::memchr(self.sep, &self.buf[searched..self.end]) {
                 let line = self.start..searched + i + 1;
                 self.start = line.end;
-                return Ok(Some(&self.buf[line]));
+                return Ok(Some((&self.buf[line], false)));
             }
             if self.eof {
                 if self.start == self.end {
@@ -73,7 +79,7 @@ impl<'r, R: io::Read> Lines<'r, R> {
                 self.end += 1;
                 let line = self.start..self.end;
                 self.start = self.end;
-                return Ok(Some(&self.buf[line]));
+                return Ok(Some((&self.buf[line], true)));
             }
             if self.start > 0 {
                 self.buf.copy_within(self.start..self.end, 0);

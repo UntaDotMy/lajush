@@ -359,7 +359,8 @@ fn mismatches(dir: &Path, cases: &[(&str, &str)]) -> Vec<String> {
 /// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
 /// run as a process (`basename` here) gets U+FFFD in their place, as today,
 /// since a Windows command line is UTF-16 text; so do lajush's own builtins
-/// (all six named on one line here), paths, globs, a command run by path and
+/// other than `cut` (the six others, named on one line here; `cut` takes the
+/// bytes for `-d` and `-O`, checked by its oracle rows), paths, globs, a command run by path and
 /// the environment, as today.
 #[test]
 fn non_utf8_argument_bytes() {

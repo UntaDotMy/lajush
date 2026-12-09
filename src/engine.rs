@@ -17,8 +17,8 @@ pub type Shell = brush_core::Shell<brush_core::extensions::DefaultShellExtension
 /// provide yet. They fail clearly instead of running the System32 program.
 const NOT_YET_BUILT_IN: &[&str] = &["find", "timeout"];
 
-/// Builds a shell with bash built-ins, the in-process `cat`, `head`, `grep`,
-/// `tail`, `uniq` and `wc` ([`crate::cat`], [`crate::head`], [`crate::grep`],
+/// Builds a shell with bash built-ins, the in-process `cat`, `cut`, `head`, `grep`,
+/// `tail`, `uniq` and `wc` ([`crate::cat`], [`crate::cut`], [`crate::head`], [`crate::grep`],
 /// [`crate::tail`], [`crate::uniq`], [`crate::wc`]), the bundled coreutils
 /// (except [`bundled::NATIVE_NAMES`]) and placeholders for
 /// [`NOT_YET_BUILT_IN`].
@@ -27,6 +27,7 @@ pub async fn new_shell() -> Result<Shell, brush_core::Error> {
     let builtins = shell.builtins_mut();
     // In-process versions first: the shim loop only fills names still free.
     builtins.register_if_absent("cat", Registration::of::<crate::cat::Cat>());
+    builtins.register_if_absent("cut", Registration::of::<crate::cut::Cut>());
     builtins.register_if_absent("head", Registration::of::<crate::head::Head>());
     builtins.register_if_absent("grep", Registration::of::<crate::grep::Grep>());
     builtins.register_if_absent("tail", Registration::of::<crate::tail::Tail>());
