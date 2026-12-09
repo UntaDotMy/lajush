@@ -23,6 +23,7 @@ pub mod sed;
 pub mod mcp;
 pub mod output;
 pub(crate) mod popen;
+pub(crate) mod posix_match;
 pub(crate) mod program;
 pub mod proto;
 pub mod sort;
