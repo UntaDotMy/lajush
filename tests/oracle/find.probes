@@ -81,7 +81,7 @@ find t -type f -size +1k
 find t -type f -size 3893c
 find t -type f -size +3892c -size -3894c
 find t -type f -size -1M | wc -l
-find t -type f -size 1G
+find t -type f -size 1G | sort
 find t -size x; echo $?
 find t -size 5q; echo $?
 # Times
@@ -109,7 +109,7 @@ find t -name one.txt -print , -name Two.TXT -print | sort
 find t -true | wc -l
 find t -false
 find t \(; echo $?
-find t \); echo $?
+find t \) > paren.txt; echo $?; sort paren.txt
 find t -o -print; echo $?
 find t -name one.txt -o; echo $?
 find t !; echo $?
