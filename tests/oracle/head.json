@@ -3,7 +3,7 @@
     "version": "head (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/head",
     "locale": "C.UTF-8",
-    "commit": "3b15987e3197a4f1a6b829028f8f47f1c9ddb7af"
+    "commit": "14349f1c204129ac0bf7cea844ac251e6fd36a19"
   },
   "cases": [
     {
@@ -29,6 +29,18 @@
       "stdout": "",
       "stderr": "head: invalid trailing option -- x\nTry 'head --help' for more information.\n",
       "status": 1
+    },
+    {
+      "cmd": "head -1lc u1.txt",
+      "stdout": "p",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -1cl u1.txt",
+      "stdout": "pear\n",
+      "stderr": "",
+      "status": 0
     }
   ]
 }
