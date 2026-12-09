@@ -299,7 +299,7 @@ fn failing_bundled_command_reports_on_stderr_under_its_own_name() {
 
 #[test]
 fn not_yet_built_in_names_never_reach_system32() {
-    for (cmd, name) in [("find .", "find"), ("timeout 1 echo hi", "timeout")] {
+    for (cmd, name) in [("find .", "find")] {
         let o = run(name, cmd);
         assert_eq!(o.code, Some(127), "{cmd}");
         assert_eq!(o.stdout, "", "{cmd}");
