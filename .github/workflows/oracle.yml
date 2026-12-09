@@ -59,7 +59,10 @@ jobs:
           set -euo pipefail
           jobs=$(nproc)
           for name in "$COREUTILS" "$SED" "$FINDUTILS" "$GAWK"; do
-            (cd "$RUNNER_TEMP/gnu/$name" && ./configure --quiet --disable-nls && make -s -j"$jobs")
+            # gawk's loadable extensions are not needed, and do not build here.
+            extra=
+            [ "$name" = "$GAWK" ] && extra=--disable-extensions
+            (cd "$RUNNER_TEMP/gnu/$name" && ./configure --quiet --disable-nls $extra && make -s -j"$jobs")
           done
           # gawk answers to awk.
           mkdir -p "$RUNNER_TEMP/gnu/bin"
