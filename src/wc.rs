@@ -192,6 +192,79 @@ fn ascii_space(b: u8) -> bool {
     b == b' ' || (9..=13).contains(&b)
 }
 
+/// How many words start in `data` (a byte that is not ASCII white space
+/// after one that is, or first after `prev_space`), and whether every byte
+/// is ASCII. The reference for [`word_starts`].
+fn word_starts_scalar(data: &[u8], prev_space: bool) -> (u64, bool) {
+    let mut prev = prev_space;
+    let mut starts = 0;
+    for &b in data {
+        let space = ascii_space(b);
+        starts += u64::from(prev && !space);
+        prev = space;
+    }
+    (starts, data.is_ascii())
+}
+
+/// [`word_starts_scalar`], 16 bytes at a time with SSE2, which every
+/// x86-64 processor has.
+#[cfg(target_arch = "x86_64")]
+fn word_starts(data: &[u8], prev_space: bool) -> (u64, bool) {
+    use std::arch::x86_64::{
+        __m128i, _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cvtsi128_si64, _mm_loadu_si128, _mm_min_epu8, _mm_movemask_epi8, _mm_or_si128,
+        _mm_sad_epu8, _mm_set1_epi8, _mm_setzero_si128, _mm_sub_epi8, _mm_unpackhi_epi64,
+    };
+    if data.len() < 17 {
+        return word_starts_scalar(data, prev_space);
+    }
+    // Block k covers data[1 + 16k..] and compares it with the byte before.
+    let body = &data[1..];
+    let before = &data[..data.len() - 1];
+    let blocks = body.len() / 16;
+    let mut starts = u64::from(prev_space && !ascii_space(data[0]));
+    // SAFETY: SSE2 is part of the x86-64 baseline, so these intrinsics are
+    // always available; every load reads one 16-byte chunk of a slice.
+    let simd_ascii = unsafe {
+        let space = |x: __m128i| {
+            let shifted = _mm_sub_epi8(x, _mm_set1_epi8(9));
+            // 9..=13 become 0..=4, everything else 5 or more (wrapping).
+            let control = _mm_cmpeq_epi8(_mm_min_epu8(shifted, _mm_set1_epi8(4)), shifted);
+            _mm_or_si128(control, _mm_cmpeq_epi8(x, _mm_set1_epi8(b' ' as i8)))
+        };
+        let lane_sum = |acc: __m128i| {
+            let sums = _mm_sad_epu8(acc, _mm_setzero_si128());
+            (_mm_cvtsi128_si64(sums) as u64) + (_mm_cvtsi128_si64(_mm_unpackhi_epi64(sums, sums)) as u64)
+        };
+        let mut acc = _mm_setzero_si128();
+        let mut seen = _mm_setzero_si128();
+        let mut in_acc = 0u32;
+        for (cur, prev) in body.chunks_exact(16).zip(before.chunks_exact(16)) {
+            let c = _mm_loadu_si128(cur.as_ptr().cast());
+            let p = _mm_loadu_si128(prev.as_ptr().cast());
+            // A lane is all ones where a word starts; subtracting adds one.
+            acc = _mm_sub_epi8(acc, _mm_andnot_si128(space(c), space(p)));
+            seen = _mm_or_si128(seen, c);
+            in_acc += 1;
+            // A byte lane holds at most 255.
+            if in_acc == 255 {
+                starts += lane_sum(acc);
+                acc = _mm_setzero_si128();
+                in_acc = 0;
+            }
+        }
+        starts += lane_sum(acc);
+        _mm_movemask_epi8(seen) == 0
+    };
+    let done = blocks * 16;
+    let (rest, rest_ascii) = word_starts_scalar(&body[done..], ascii_space(data[done]));
+    (starts + rest, simd_ascii && rest_ascii && data[0].is_ascii())
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn word_starts(data: &[u8], prev_space: bool) -> (u64, bool) {
+    word_starts_scalar(data, prev_space)
+}
+
 /// The length of a UTF-8 sequence starting with `lead`, and the range its
 /// second byte must fall in (which rules out overlong forms, surrogates and
 /// code points past U+10FFFF); `None` if `lead` cannot start one.
@@ -272,8 +345,7 @@ impl Counter {
                 Decoded::Invalid => self.flush_pending_invalid(),
             }
         }
-        if data.is_ascii() && !self.want.max_line {
-            self.ascii_block(data);
+        if !self.want.max_line && self.ascii_block(data) {
             return;
         }
         let mut at = 0;
@@ -316,17 +388,20 @@ impl Counter {
         self.counts.bytes = bytes;
     }
 
-    /// Text that is all ASCII, without `-L`: lines and characters by count,
-    /// words by where white space ends.
-    fn ascii_block(&mut self, data: &[u8]) {
-        let Some((&first, _)) = data.split_first() else { return };
+    /// Counts text that is all ASCII, without `-L`: lines and characters by
+    /// count, words by where white space ends. Returns false, counting
+    /// nothing, when the text is not all ASCII.
+    fn ascii_block(&mut self, data: &[u8]) -> bool {
+        let Some(&last) = data.last() else { return true };
+        let (starts, ascii) = word_starts(data, !self.in_word);
+        if !ascii {
+            return false;
+        }
         self.counts.chars += data.len() as u64;
         self.counts.lines += memchr::memchr_iter(b'\n', data).count() as u64;
-        // A word starts at each byte that is not space after one that is.
-        let starts = data.windows(2).filter(|w| ascii_space(w[0]) && !ascii_space(w[1])).count() as u64;
-        let first_starts = !self.in_word && !ascii_space(first);
-        self.counts.words += starts + u64::from(first_starts);
-        self.in_word = !ascii_space(data[data.len() - 1]);
+        self.counts.words += starts;
+        self.in_word = !ascii_space(last);
+        true
     }
 
     /// A byte that is not UTF-8: part of a word, no column, no character.
@@ -721,22 +796,64 @@ mod tests {
     /// count the same as in one read.
     #[test]
     fn reads_of_any_size_agree() {
-        let samples: [&[u8]; 6] = [
+        let samples: [&[u8]; 7] = [
             b"one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
             "h\u{e9}llo w\u{f6}rld\n\u{65e5}\u{672c}\u{8a9e} \u{30c6}\u{30ad}\u{30b9}\u{30c8}\ncaf\u{e9}\n".as_bytes(),
             b"\x00\xff\xfe a\n\x80b c\n",
             b"a\x80b\na\xe4b\na\xc0\x80b\na\xed\xa0\x80b\na\xf4\x90\x80\x80b\n",
             b"ab \xe4\xb8",
             "a\u{a0}b\u{3000}c\u{85}d\n".as_bytes(),
+            "abc\rd\x0be\x0cf \u{e9}\n".as_bytes(),
         ];
-        for data in samples {
+        // A few hundred bytes of everything, to cross 16-byte blocks.
+        let mixed: Vec<u8> = samples.concat().repeat(3);
+        for data in samples.into_iter().chain([mixed.as_slice()]) {
             for want in [all(), DEFAULT, Want { words: true, ..Want::default() }] {
                 let whole = counts_in_steps(data, want, data.len().max(1));
-                for step in 1..=5 {
+                for step in [1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
                     assert_eq!(counts_in_steps(data, want, step), whole, "{want:?}: {data:?} in reads of {step}");
                 }
             }
         }
+    }
+
+    /// The vectorized word scan against the scalar one: every byte value in
+    /// every lane, and every length and start around the 16-byte blocks.
+    #[test]
+    fn word_scan_matches_the_scalar_one() {
+        let base: Vec<u8> = b"ab cd\tef\n gh  ij\x0bkl\x0cmn\ropq rs ".iter().copied().cycle().take(96).collect();
+        for value in 0..=255u8 {
+            for at in 0..40 {
+                let mut data = base[..40].to_vec();
+                data[at] = value;
+                for prev_space in [false, true] {
+                    assert_eq!(word_starts(&data, prev_space), word_starts_scalar(&data, prev_space), "{value} at {at}");
+                }
+            }
+        }
+        for start in 0..5 {
+            for len in 0..=80 {
+                let data = &base[start..start + len];
+                for prev_space in [false, true] {
+                    assert_eq!(word_starts(data, prev_space), word_starts_scalar(data, prev_space), "{start}+{len}");
+                }
+            }
+        }
+    }
+
+    /// Long runs fill each byte lane past 255, so the sums must be taken in
+    /// time.
+    #[test]
+    fn word_scan_counts_long_runs() {
+        let alternating = b"a\n".repeat(8192);
+        assert_eq!(word_starts(&alternating, true), (8192, true));
+        let spaced = b" a".repeat(8192);
+        assert_eq!(word_starts(&spaced, false), (8192, true));
+        assert_eq!(word_starts(&b"\n".repeat(8192), true), (0, true));
+        assert_eq!(word_starts(&b"x".repeat(8192), true), (1, true));
+        let mut late = b"x".repeat(8192);
+        late[8000] = 0x80;
+        assert_eq!(word_starts(&late, true), (1, false));
     }
 
     /// Values from GNU wc 9.12 (tests/oracle/wc.json).
