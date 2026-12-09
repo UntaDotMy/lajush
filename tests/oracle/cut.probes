@@ -167,3 +167,6 @@ cut -c 1- --complement mb.txt
 cut -f 1x cutf.txt
 cut -f 1,x2 cutf.txt
 cut -c 2,y mb.txt
+cut -w -f 1- --complement ws.txt
+cut -w -s -f 1- --complement ws.txt
+cut -d $'\xe3\x80' -f1 csv.txt
