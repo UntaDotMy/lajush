@@ -235,7 +235,7 @@ printf 'a\n' | sed 's/a/printf "%s-%s\\n" 1 2/e'
 X=1 sed '1e echo "[$X]"' words.txt | head -n 2
 Y=2; sed '1e echo "[$Y]"' words.txt | head -n 2
 sed '1e exit 3' words.txt | head -n 2; echo $?
-mkdir -p d1 && cd d1 && printf 'pwd\n' | sed e | sed 's,.*/,,'
+mkdir -p d1 && cd d1 && : > here && printf 'ls\n' | sed e
 sed -n -e '1{e echo one' -e 'p}' words.txt
 sed --posix 's/a/b/e' words.txt
 sed --sandbox e words.txt
