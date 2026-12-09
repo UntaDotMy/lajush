@@ -105,3 +105,5 @@ uniq -f +1 fields.txt
 uniq -f ' 1' fields.txt
 uniq -s 1k fields.txt
 uniq -w '' fields.txt
+uniq -w 1 -c cutoff.txt | cat -v
+uniq -s 1 -c cutoff.txt | cat -v
