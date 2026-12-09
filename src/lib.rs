@@ -14,6 +14,7 @@ pub mod grep;
 pub mod head;
 #[cfg(windows)]
 pub mod job;
+pub mod ls;
 #[cfg(windows)]
 pub mod mcp;
 pub mod output;

@@ -18,8 +18,8 @@ pub type Shell = brush_core::Shell<brush_core::extensions::DefaultShellExtension
 const NOT_YET_BUILT_IN: &[&str] = &["find", "timeout"];
 
 /// Builds a shell with bash built-ins, the in-process `cat`, `cut`, `head`, `grep`,
-/// `sort`, `tail`, `tr`, `uniq` and `wc` ([`crate::cat`], [`crate::cut`], [`crate::head`],
-/// [`crate::grep`], [`crate::sort`], [`crate::tail`], [`crate::tr`], [`crate::uniq`], [`crate::wc`]), the bundled coreutils
+/// `sort`, `ls`, `tail`, `tr`, `uniq` and `wc` ([`crate::cat`], [`crate::cut`], [`crate::head`],
+/// [`crate::grep`], [`crate::sort`], [`crate::ls`], [`crate::tail`], [`crate::tr`], [`crate::uniq`], [`crate::wc`]), the bundled coreutils
 /// (except [`bundled::NATIVE_NAMES`]) and placeholders for
 /// [`NOT_YET_BUILT_IN`].
 pub async fn new_shell() -> Result<Shell, brush_core::Error> {
@@ -31,6 +31,7 @@ pub async fn new_shell() -> Result<Shell, brush_core::Error> {
     builtins.register_if_absent("head", Registration::of::<crate::head::Head>());
     builtins.register_if_absent("grep", Registration::of::<crate::grep::Grep>());
     builtins.register_if_absent("sort", Registration::of::<crate::sort::Sort>());
+    builtins.register_if_absent("ls", Registration::of::<crate::ls::Ls>());
     builtins.register_if_absent("tail", Registration::of::<crate::tail::Tail>());
     builtins.register_if_absent("tr", Registration::of::<crate::tr::Tr>());
     builtins.register_if_absent("uniq", Registration::of::<crate::uniq::Uniq>());

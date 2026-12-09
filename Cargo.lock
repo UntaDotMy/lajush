@@ -1755,6 +1755,7 @@ dependencies = [
  "brush-core",
  "brush-coreutils-builtins",
  "brush-parser",
+ "jiff",
  "memchr",
  "regex-automata",
  "regex-syntax",

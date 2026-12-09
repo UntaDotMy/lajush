@@ -1269,7 +1269,7 @@ fn file_prefixlen(s: &[u8]) -> usize {
 }
 
 /// gnulib's `filenvercmp`.
-fn filenvercmp(a: &[u8], b: &[u8]) -> i32 {
+pub(crate) fn filenvercmp(a: &[u8], b: &[u8]) -> i32 {
     if a.is_empty() {
         return -i32::from(!b.is_empty());
     }
