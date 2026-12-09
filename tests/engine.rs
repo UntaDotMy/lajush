@@ -1177,6 +1177,13 @@ fn uniq_writes_its_output_file() {
 }
 
 #[test]
+fn cut_runs_in_process() {
+    let o = run("cut_help", "help -d cut");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("cut - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
+}
+
+#[test]
 fn uniq_runs_in_process() {
     let o = run("uniq_help", "help -d uniq");
     assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);

@@ -1,0 +1,1030 @@
+{
+  "oracle": {
+    "version": "cut (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cut",
+    "locale": "C.UTF-8",
+    "commit": "d2cc58488ab4f1c35a98c5392fec4c19f17d5d71"
+  },
+  "cases": [
+    {
+      "cmd": "cut -f1 cutf.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f2 cutf.txt",
+      "stdout": "b\ntwo\nnodelim\n\nü\n\ntrailing\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1,3 cutf.txt",
+      "stdout": "a\tc\none\nnodelim\nx\ty\né\t€\n\n\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f2- cutf.txt",
+      "stdout": "b\tc\td\ntwo\nnodelim\n\ty\nü\t€\n\ntrailing\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f-2 cutf.txt",
+      "stdout": "a\tb\none\ttwo\nnodelim\nx\t\né\tü\n\n\ttrailing\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f3,1 cutf.txt",
+      "stdout": "a\tc\none\nnodelim\nx\ty\né\t€\n\n\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1-2,2-3 cutf.txt",
+      "stdout": "a\tb\tc\none\ttwo\nnodelim\nx\t\ty\né\tü\t€\n\n\ttrailing\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f5 cutf.txt",
+      "stdout": "\n\nnodelim\n\n\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f2-,1 cutf.txt",
+      "stdout": "a\tb\tc\td\none\ttwo\nnodelim\nx\t\ty\né\tü\t€\n\n\ttrailing\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f-1,3- cutf.txt",
+      "stdout": "a\tc\td\none\nnodelim\nx\ty\né\t€\n\n\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f '1 2' cutf.txt",
+      "stdout": "a\tb\none\ttwo\nnodelim\nx\t\né\tü\n\n\ttrailing\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -s -f2 cutf.txt",
+      "stdout": "b\ntwo\n\nü\ntrailing\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -s -f1 cutf.txt",
+      "stdout": "a\none\nx\né\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f2 --complement cutf.txt",
+      "stdout": "a\tc\td\none\nnodelim\nx\ty\né\t€\n\n\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -s -f1 --complement cutf.txt",
+      "stdout": "b\tc\td\ntwo\n\ty\nü\t€\ntrailing\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1-2 --complement cutf.txt",
+      "stdout": "c\td\n\nnodelim\ny\n€\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f2 --output-delimiter=: cutf.txt",
+      "stdout": "b\ntwo\nnodelim\n\nü\n\ntrailing\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1,3 -O '::' cutf.txt",
+      "stdout": "a::c\none\nnodelim\nx::y\né::€\n\n::\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1,3 --output-delimiter= cutf.txt | cat -v",
+      "stdout": "a^@c\none\nnodelim\nx^@y\nM-CM-)^@M-bM-^BM-,\n\n^@\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1,3 -O € cutf.txt",
+      "stdout": "a€c\none\nnodelim\nx€y\né€€\n\n€\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d, -f2 csv.txt",
+      "stdout": "b\n2\nno comma\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d, -f1,3 csv.txt",
+      "stdout": "a,c\n1,3\nno comma\n,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d , -s -f2 csv.txt",
+      "stdout": "b\n2\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d, -f2- --output-delimiter=' | ' csv.txt",
+      "stdout": "b | c\n2 | 3\nno comma\n | \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d, -f4 csv.txt",
+      "stdout": "\n\nno comma\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d, -f1 --complement csv.txt",
+      "stdout": "b,c\n2,3\nno comma\n,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d € -f2 euro.txt",
+      "stdout": "b\nno\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d € -f1,3 euro.txt",
+      "stdout": "a€c\nno\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d € -s -f1 euro.txt",
+      "stdout": "a\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d € -f2 -O - euro.txt",
+      "stdout": "b\nno\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d é -f2 mb.txt",
+      "stdout": "x　a\ny　a\na\nea\nÉa\nb\n\nzzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d ab -f1 csv.txt",
+      "stdout": "",
+      "stderr": "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -d '' -f1 z.txt | cat -v",
+      "stdout": "a 1\nb 1\nd 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d '' -f2 z.txt | cat -v",
+      "stdout": "a 1\nc 1\ne 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d $'\\n' -f1 cutf.txt",
+      "stdout": "a\tb\tc\td\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d $'\\n' -f2 cutf.txt",
+      "stdout": "one\ttwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d $'\\n' -f1,3 csv.txt",
+      "stdout": "a,b,c\nno comma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d $'\\x80' -f1 bytes.txt | cat -v",
+      "stdout": "xxM-^?ab\nyyM-~ab\nM-c\nM-cM-^Aa\nz^@b\nz^@c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b1-3 mb.txt | cat -v",
+      "stdout": "xM-cM-^@\nyM-cM-^@\nM-CM-)a\nea\nM-CM-^Ia\nM-CM-)b\nzzM-C\nzzM-C\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b2 mb.txt | cat -v",
+      "stdout": "M-c\nM-c\nM-)\na\nM-^I\nM-)\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b1-2 -n mb.txt | cat -v",
+      "stdout": "x\ny\nM-CM-)\nea\nM-CM-^I\nM-CM-)\nzz\nzz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b2 -n mb.txt | cat -v",
+      "stdout": "\n\nM-CM-)\na\nM-CM-^I\nM-CM-)\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b3- -n mb.txt | cat -v",
+      "stdout": "M-cM-^@M-^@a\nM-cM-^@M-^@a\na\n\na\nb\nM-CM-)\nM-CM-(\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b1,3-4 --output-delimiter=: csv.txt",
+      "stdout": "a:b,\n1:2,\nn: c\n,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b2 --complement csv.txt",
+      "stdout": "ab,c\n12,3\nn comma\n,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b1-2 bytes.txt | cat -v",
+      "stdout": "xx\nyy\nM-cM-^@\nM-cM-^A\nz^@\nz^@\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1 mb.txt",
+      "stdout": "x\ny\né\ne\nÉ\né\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c2-3 mb.txt",
+      "stdout": "　a\n　a\na\na\na\nb\nzé\nzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c2- mb.txt",
+      "stdout": "　a\n　a\na\na\na\nb\nzé\nzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c-2 mb.txt",
+      "stdout": "x　\ny　\néa\nea\nÉa\néb\nzz\nzz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1,3 mb.txt",
+      "stdout": "xa\nya\né\ne\nÉ\né\nzé\nzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c2 --complement mb.txt",
+      "stdout": "xa\nya\né\ne\nÉ\né\nzé\nzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1-2 --output-delimiter=: mb.txt",
+      "stdout": "x　\ny　\néa\nea\nÉa\néb\nzz\nzz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1,3 --output-delimiter=: mb.txt",
+      "stdout": "x:a\ny:a\né\ne\nÉ\né\nz:é\nz:è\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1,2,3 -O '|' csv.txt",
+      "stdout": "a|,|b\n1|,|2\nn|o| \n,|,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1-2,2-3 csv.txt",
+      "stdout": "a,b\n1,2\nno \n,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c2 -n mb.txt",
+      "stdout": "　\n　\na\na\na\nb\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1-2 bytes.txt | cat -v",
+      "stdout": "xx\nyy\nM-cM-^@\nM-cM-^A\nz^@\nz^@\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c3 bytes.txt | cat -v",
+      "stdout": "M-^?\nM-~\na\na\nb\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1 cutoff.txt | cat -v",
+      "stdout": "M-c\nM-c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1 cutf.txt",
+      "stdout": "a\no\nn\nx\né\n\n\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -f1 ws.txt",
+      "stdout": "\n\n\nnoblank\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -f2 ws.txt",
+      "stdout": "a\nx\nz\nnoblank\n\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -f1,3 ws.txt",
+      "stdout": "\tb\n\ty\n\nnoblank\n\n\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -f2- ws.txt",
+      "stdout": "a\tb\tc\t\nx\ty\nz\nnoblank\n\na\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -s -f2 ws.txt",
+      "stdout": "a\nx\nz\n\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -f2 --complement ws.txt",
+      "stdout": "\tb\tc\t\n\ty\n\nnoblank\n\n\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -f2 -O , ws.txt",
+      "stdout": "a\nx\nz\nnoblank\n\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --whitespace-delimited=trimmed -f1 ws.txt",
+      "stdout": "a\nx\nz\nnoblank\n\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --whitespace-delimited=trimmed -f2 ws.txt",
+      "stdout": "b\ny\nz\nnoblank\n\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --whitespace-delimited=trimmed -s -f1 ws.txt",
+      "stdout": "a\nx\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --whitespace-delimited=t -f2- ws.txt",
+      "stdout": "b\tc\ny\nz\nnoblank\n\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --whitespace-delimited=x -f1 ws.txt",
+      "stdout": "",
+      "stderr": "cut: invalid argument ‘x’ for ‘--whitespace-delimited’\nValid arguments are:\n  - ‘trimmed’\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut --whitespace-delimited -f2 ws.txt",
+      "stdout": "a\nx\nz\nnoblank\n\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -F 2 ws.txt",
+      "stdout": "a\nx\nz\nnoblank\n\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -F 1,2 ws.txt",
+      "stdout": " a\n x\n z\nnoblank\n \n a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -F 1,2 -O : ws.txt",
+      "stdout": ":a\n:x\n:z\nnoblank\n:\n:a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -F2 cutf.txt",
+      "stdout": "b\ntwo\nnodelim\ny\nü\n\ntrailing\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -f2 blanks.txt | cat -v",
+      "stdout": "1\nx\ny\n2\na^Kx\na^Ky\n3\na^Lx\na^Ly\n4\na^Mx\na^My\n5\na^\\x\na^\\y\n6\na^_x\na^_y\n7\naM-BM-^Ex\naM-BM-^Ey\n8\naM-BM- x\naM-BM- y\n9\nx\ny\n10\naM-aM- M-^Nx\naM-aM- M-^Ny\n11\nx\ny\n12\nx\ny\n13\naM-bM-^@M-^Gx\naM-bM-^@M-^Gy\n14\nx\ny\n15\nx\ny\n16\naM-bM-^@M-^Kx\naM-bM-^@M-^Ky\n17\naM-bM-^@M-(x\naM-bM-^@M-(y\n18\naM-bM-^@M-)x\naM-bM-^@M-)y\n19\naM-bM-^@M-/x\naM-bM-^@M-/y\n20\nx\ny\n21\naM-bM-^AM- x\naM-bM-^AM- y\n22\nx\ny\n23\naM-oM-;M-?x\naM-oM-;M-?y\n24\naM-^?x\naM-^?y\n25\naM-^@x\naM-^@y\n26\nx\ny\n27\nx\ny\n28\nx\ny\n29\nx\ny\n30\nx\ny\n31\nx\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -d, -f1 ws.txt",
+      "stdout": "",
+      "stderr": "cut: -d and -w are mutually exclusive\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -d, -w -f1 ws.txt",
+      "stdout": "",
+      "stderr": "cut: -d and -w are mutually exclusive\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -F 1 -d, csv.txt",
+      "stdout": "a\n1\nno comma\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -z -f2 zt.txt | cat -v",
+      "stdout": "b^@d^@e^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -z -c1 z.txt | cat -v",
+      "stdout": "a^@c^@e^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -z -d ' ' -f2 z.txt | cat -v",
+      "stdout": "1\nb^@1\nd^@2^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1 nonl.txt",
+      "stdout": "a\ng\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1 nonl.txt",
+      "stdout": "alpha beta\ngamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1 empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1 empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb' | cut -f2",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc' | cut -c2",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\n\\n' | cut -f1",
+      "stdout": "\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\n' | cut -f1 -s --complement",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1 < mb.txt",
+      "stdout": "x\ny\né\ne\nÉ\né\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1 - < cutf.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1 cutf.txt - < csv.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\na,b,c\n1,2,3\nno comma\n,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1 cutf.txt nope.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\n",
+      "stderr": "cut: nope.txt: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f1 nope.txt cutf.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\n",
+      "stderr": "cut: nope.txt: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f1 sub",
+      "stdout": "",
+      "stderr": "cut: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut cutf.txt",
+      "stdout": "",
+      "stderr": "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut",
+      "stdout": "",
+      "stderr": "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f",
+      "stdout": "",
+      "stderr": "cut: option requires an argument -- 'f'\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f0 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c0 mb.txt",
+      "stdout": "",
+      "stderr": "cut: byte/character positions are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -b0 mb.txt",
+      "stdout": "",
+      "stderr": "cut: byte/character positions are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 2-1 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid decreasing range\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c 3-1 mb.txt",
+      "stdout": "",
+      "stderr": "cut: invalid decreasing range\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f - cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid range with no endpoint: -\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c - mb.txt",
+      "stdout": "",
+      "stderr": "cut: invalid range with no endpoint: -\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f x cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid field value ‘x’\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c x mb.txt",
+      "stdout": "",
+      "stderr": "cut: invalid byte/character position ‘x’\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f '' cutf.txt",
+      "stdout": "",
+      "stderr": "cut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c '' mb.txt",
+      "stdout": "",
+      "stderr": "cut: byte/character positions are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 1,,2 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 1, cutf.txt",
+      "stdout": "",
+      "stderr": "cut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f ,1 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 1-2-3 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid field range\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 0-2 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f -0 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid decreasing range\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 1- -f 2 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: only one list may be specified\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -b1 -c1 mb.txt",
+      "stdout": "",
+      "stderr": "cut: only one list may be specified\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c1 -d, mb.txt",
+      "stdout": "",
+      "stderr": "cut: an input delimiter makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c1 -s mb.txt",
+      "stdout": "",
+      "stderr": "cut: suppressing non-delimited lines makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -b1 -w mb.txt",
+      "stdout": "",
+      "stderr": "cut: an input delimiter makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -b1 -O : csv.txt",
+      "stdout": "a\n1\nn\n,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f 99999999999999999999 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: field number ‘99999999999999999999’ is too large\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c 99999999999999999999 mb.txt",
+      "stdout": "",
+      "stderr": "cut: byte/character offset ‘99999999999999999999’ is too large\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 1-99999999999999999999 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: field number ‘99999999999999999999’ is too large\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 18446744073709551615 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: field number ‘18446744073709551615’ is too large\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 18446744073709551614 cutf.txt",
+      "stdout": "\n\nnodelim\n\n\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --fields=1 --delimiter=, csv.txt",
+      "stdout": "a\n1\nno comma\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --bytes=1-2 csv.txt",
+      "stdout": "a,\n1,\nno\n,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --characters=2 mb.txt",
+      "stdout": "　\n　\na\na\na\nb\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --only-delimited -f1 cutf.txt",
+      "stdout": "a\none\nx\né\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --zero-terminated -c1 z.txt | cat -v",
+      "stdout": "a^@c^@e^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --no-partial -b1 mb.txt | cat -v",
+      "stdout": "x\ny\n\ne\n\n\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --comp -f1 cutf.txt",
+      "stdout": "b\tc\td\ntwo\nnodelim\n\ty\nü\t€\n\ntrailing\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut --output-d=: -f1,2 cutf.txt",
+      "stdout": "a:b\none:two\nnodelim\nx:\né:ü\n\n:trailing\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -n -f1 cutf.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -x cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid option -- 'x'\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut --bogus cutf.txt",
+      "stdout": "",
+      "stderr": "cut: unrecognized option '--bogus'\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f1 -- cutf.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1 -- -",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | cut -d $'\\n' -f2- | cat -A",
+      "stdout": "b$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb' | cut -d $'\\n' -f2- | cat -A",
+      "stdout": "b$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a' | cut -d $'\\n' -f1 | cat -A",
+      "stdout": "a$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a' | cut -d $'\\n' -s -f1 | cat -A",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '' | cut -d $'\\n' -f1 | cat -A",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | cut -d $'\\n' -f1 | cat -A",
+      "stdout": "a$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '  z  \\n' | cut --whitespace-delimited=trimmed -f2 | cat -A",
+      "stdout": "z$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'z  \\n' | cut -w -f1 | cat -A",
+      "stdout": "z$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'z  \\n' | cut --whitespace-delimited=trimmed -s -f1 | cat -A",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\n' | cut -z -f2 | cat -A",
+      "stdout": "b$\n^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b\\nc\\n' | cut -z -w -f2 | cat -A",
+      "stdout": "b$\nc$\n^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\377b' | cut -z -c2 | cat -A",
+      "stdout": "M-^?^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f1 -d $'\\t' cutf.txt",
+      "stdout": "a\none\nnodelim\nx\né\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c1-3,5- --complement mb.txt",
+      "stdout": "\n\n\n\n\n\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b1-2 -n --complement mb.txt | cat -v",
+      "stdout": "M-cM-^@M-^@a\nM-cM-^@M-^@a\na\n\na\nb\nM-CM-)\nM-CM-(\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b2,4 -n -O : mb.txt | cat -v",
+      "stdout": "\n\nM-CM-)\na\nM-CM-^I\nM-CM-)\nz:M-CM-)\nz:M-CM-(\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -b1,3 -n -O : mb.txt | cat -v",
+      "stdout": "x\ny\na\ne\na\nb\nz\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f 3-,1-2 --complement cutf.txt",
+      "stdout": "\n\n\n\n\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -s -f 1- --complement cutf.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -c 1- --complement mb.txt",
+      "stdout": "\n\n\n\n\n\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -f 1x cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid field value ‘x’\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f 1,x2 cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid field value ‘x2’\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -c 2,y mb.txt",
+      "stdout": "",
+      "stderr": "cut: invalid byte/character position ‘y’\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -w -f 1- --complement ws.txt",
+      "stdout": "\n\n\nnoblank\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -w -s -f 1- --complement ws.txt",
+      "stdout": "\n\n\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cut -d $'\\xe3\\x80' -f1 csv.txt",
+      "stdout": "",
+      "stderr": "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\tb\\n' | cut -f1,2 -O $'\\xff' | od -An -tx1",
+      "stdout": " 61 ff 62 0a\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
