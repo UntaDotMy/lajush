@@ -1230,6 +1230,13 @@ fn cut_runs_in_process() {
 }
 
 #[test]
+fn tr_runs_in_process() {
+    let o = run("tr_help", "help -d tr");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("tr - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
+}
+
+#[test]
 fn uniq_runs_in_process() {
     let o = run("uniq_help", "help -d uniq");
     assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);

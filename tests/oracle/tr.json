@@ -1,0 +1,826 @@
+{
+  "oracle": {
+    "version": "tr (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tr",
+    "locale": "C.UTF-8",
+    "commit": "dda61f29f61b51760207b344e18d57ef50743ff9"
+  },
+  "cases": [
+    {
+      "cmd": "tr -d '' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f\n 70 71 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f\n 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f\n 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f\n a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af\n b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf\n c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf\n d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df\n e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef\n f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello world\\n' | tr a-z A-Z",
+      "stdout": "HELLO WORLD\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'Hello World\\n' | tr A-Z a-z",
+      "stdout": "hello world\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr abc xyz",
+      "stdout": "xyz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr abc x",
+      "stdout": "xxx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -t abc x",
+      "stdout": "xbc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -t abc xy",
+      "stdout": "xyc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -t a xyz",
+      "stdout": "xbc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a xyz",
+      "stdout": "xbc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aabbcc\\n' | tr aa xy",
+      "stdout": "yybbcc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr abc ''",
+      "stdout": "",
+      "stderr": "tr: when not truncating set1, string2 must be non-empty\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -t abc ''",
+      "stdout": "abc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '' x",
+      "stdout": "abc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -c '' x",
+      "stdout": "xxxx",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello\\n' | tr -d l",
+      "stdout": "heo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello\\n' | tr -d -c 'lo\\n'",
+      "stdout": "llo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello\\n' | tr -cd lo",
+      "stdout": "llo",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello\\n' | tr -c -d ''",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -d ''",
+      "stdout": "abc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'heLLo\\n' | tr -C '[:lower:]' X",
+      "stdout": "heXXoX",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -c a X",
+      "stdout": "aXXX",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -c a XY",
+      "stdout": "aYYY",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -ct a XY",
+      "stdout": "abc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -c a-b XY",
+      "stdout": "abYY",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aaabbbccc\\n' | tr -s a",
+      "stdout": "abbbccc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aaabbbccc\\n' | tr -s ab",
+      "stdout": "abccc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aaabbbccc\\n' | tr -s a-c x-z",
+      "stdout": "xyz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a  b   c\\n' | tr -s ' '",
+      "stdout": "a b c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\n\\nb\\n' | tr -s '\\n'",
+      "stdout": "a\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aXXbXXc\\n' | tr -s X Y",
+      "stdout": "aYbYc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcabc\\n' | tr -s abc xxx",
+      "stdout": "x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aaa bbb\\n' | tr -ds a b",
+      "stdout": " b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'AAbbAA\\n' | tr -ds b A",
+      "stdout": "A\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello   world\\n' | tr -cs '[:alpha:]' '\\n'",
+      "stdout": "hello\nworld\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one two\\n' | tr -cs a-z '\\n'",
+      "stdout": "one\ntwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a1b2\\n' | tr '[:digit:]' '[x*]'",
+      "stdout": "axbx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcdef\\n' | tr a-f '[x*2]yz'",
+      "stdout": "xxyzzz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcdef\\n' | tr a-f 'x[y*]z'",
+      "stdout": "xyyyyz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcdef\\n' | tr a-f '[y*0]z'",
+      "stdout": "yyyyyz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcdefghij\\n' | tr a-j '[x*010]yz'",
+      "stdout": "xxxxxxxxyz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c '[x*08]'",
+      "stdout": "",
+      "stderr": "tr: invalid repeat count ‘08’ in [c*n] construct\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c '[x*1z]'",
+      "stdout": "",
+      "stderr": "tr: invalid repeat count ‘1z’ in [c*n] construct\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c \"[x*1']\"",
+      "stdout": "",
+      "stderr": "tr: invalid repeat count ‘1'’ in [c*n] construct\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c '[x*]y[z*]'",
+      "stdout": "",
+      "stderr": "tr: only one [c*] repeat construct may appear in string2\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[a*]' x",
+      "stdout": "",
+      "stderr": "tr: the [c*] repeat construct may not appear in string1\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -ds a '[x*]'",
+      "stdout": "",
+      "stderr": "tr: the [c*] construct may appear in string2 only when translating\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c '[:*2]'",
+      "stdout": ":::\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c '[=*2]'",
+      "stdout": "===\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a:b\\n' | tr '[:]' x",
+      "stdout": "axb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[:foo:]' x",
+      "stdout": "",
+      "stderr": "tr: invalid character class ‘foo’\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[::]' x",
+      "stdout": "",
+      "stderr": "tr: missing character class name '[::]'\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[==]' x",
+      "stdout": "",
+      "stderr": "tr: missing equivalence class character '[==]'\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[=ab=]' x",
+      "stdout": "",
+      "stderr": "tr: ab: equivalence class operand must be a single character\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[=a=]' x",
+      "stdout": "xbc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a '[=b=]'",
+      "stdout": "",
+      "stderr": "tr: [=c=] expressions may not appear in string2 when translating\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a '[:digit:]'",
+      "stdout": "",
+      "stderr": "tr: when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c '[:upper:]'",
+      "stdout": "",
+      "stderr": "tr: misaligned [:upper:] and/or [:lower:] construct\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a-c 'x[:upper:]'",
+      "stdout": "",
+      "stderr": "tr: misaligned [:upper:] and/or [:lower:] construct\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'ABC abc\\n' | tr '[:upper:][:lower:]' '[:lower:][:upper:]'",
+      "stdout": "abc ABC\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[:lower:]' '[:upper:]'",
+      "stdout": "ABC\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcXYZ\\n' | tr '[:lower:]' A-Z",
+      "stdout": "ABCXYZ\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -c '[:lower:]' '[:upper:]'",
+      "stdout": "",
+      "stderr": "tr: when translating with string1 longer than string2,\nthe latter string must not end with a character class\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -c '[:lower:]' X",
+      "stdout": "abcX",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -c '[:lower:]' XY",
+      "stdout": "",
+      "stderr": "tr: when translating with complemented character classes,\nstring2 must map all characters in the domain to one\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr c-a x",
+      "stdout": "",
+      "stderr": "tr: range-endpoints of 'c-a' are in reverse collating sequence order\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '\\n-\\001' x",
+      "stdout": "",
+      "stderr": "tr: range-endpoints of '\\012-\\001' are in reverse collating sequence order\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a-b\\n' | tr a- x",
+      "stdout": "xxb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a-b\\n' | tr - x",
+      "stdout": "axb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\n' | tr '\\0' x",
+      "stdout": "axb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\n' | tr a '\\0' | od -An -tx1",
+      "stdout": " 00 00 62 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[a*2]b' xyz",
+      "stdout": "yzc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a-z\\n' | tr 'a\\-z' 123",
+      "stdout": "123\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '[ab\\n' | tr '[a' xy",
+      "stdout": "xyb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a[b:\\n' | tr '\\[:alpha:]' 1234567",
+      "stdout": "71b7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr",
+      "stdout": "",
+      "stderr": "tr: missing operand\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a",
+      "stdout": "",
+      "stderr": "tr: missing operand after ‘a’\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -ds a",
+      "stdout": "",
+      "stderr": "tr: missing operand after ‘a’\nTwo strings must be given when both deleting and squeezing repeats.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -d a b",
+      "stdout": "",
+      "stderr": "tr: extra operand ‘b’\nOnly one string may be given when deleting without squeezing repeats.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a b c",
+      "stdout": "",
+      "stderr": "tr: extra operand ‘c’\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -s a b c",
+      "stdout": "",
+      "stderr": "tr: extra operand ‘c’\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a -d",
+      "stdout": "-bc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -- -a xy",
+      "stdout": "ybc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr a -- b",
+      "stdout": "",
+      "stderr": "tr: extra operand ‘b’\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -A a x",
+      "stdout": "xbc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -x a b",
+      "stdout": "",
+      "stderr": "tr: invalid option -- 'x'\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr --delete a",
+      "stdout": "bc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr --del a",
+      "stdout": "bc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aabb\\n' | tr --squeeze-repeats ab",
+      "stdout": "ab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr --complement --delete b",
+      "stdout": "b",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr --truncate-set1 abc x",
+      "stdout": "xbc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr --foo a",
+      "stdout": "",
+      "stderr": "tr: unrecognized option '--foo'\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '\\141' x",
+      "stdout": "xbc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a1\\n' | tr '\\61' x",
+      "stdout": "ax\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a1\\n' | tr '\\0611' xy",
+      "stdout": "ay\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b0\\n' | tr '\\400' xy",
+      "stdout": "axby\n",
+      "stderr": "tr: warning: the ambiguous octal escape \\400 is being\n\tinterpreted as the 2-byte sequence \\040, 0\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\\\b\\n' | tr 'a\\' xy",
+      "stdout": "xyb\n",
+      "stderr": "tr: warning: an unescaped backslash at end of string is not portable\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aqb\\n' | tr '\\q' x",
+      "stdout": "axb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\n' | tr '\\t' ' '",
+      "stdout": "a b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\n' | tr '\\a\\b\\f\\n\\r\\t\\v' 1234567 | od -c",
+      "stdout": "0000000   a   6   b   4\n0000004\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\\\b\\n' | tr '\\\\' /",
+      "stdout": "a/b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr \"a'b\"",
+      "stdout": "",
+      "stderr": "tr: missing operand after ‘a'b’\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr 'a\\b'",
+      "stdout": "",
+      "stderr": "tr: missing operand after ‘a\\\\b’\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr 'a\"b'",
+      "stdout": "",
+      "stderr": "tr: missing operand after ‘a\"b’\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -d a \"x'y\"",
+      "stdout": "",
+      "stderr": "tr: extra operand ‘x'y’\nOnly one string may be given when deleting without squeezing repeats.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -d a 'x\\y'",
+      "stdout": "",
+      "stderr": "tr: extra operand ‘x\\\\y’\nOnly one string may be given when deleting without squeezing repeats.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[:x\\\\y:]' z",
+      "stdout": "",
+      "stderr": "tr: invalid character class ‘x\\\\y’\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr \"[:x'y:]\" z",
+      "stdout": "",
+      "stderr": "tr: invalid character class ‘x'y’\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr '[:x\"y:]' z",
+      "stdout": "",
+      "stderr": "tr: invalid character class ‘x\"y’\n",
+      "status": 1
+    },
+    {
+      "cmd": "tr -d '[:alnum:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 3a 3b 3c 3d 3e 3f 40 5b 5c 5d 5e 5f 60 7b 7c 7d\n 7e 7f 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d\n 8e 8f 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d\n 9e 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad\n ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd\n be bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd\n ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd\n de df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed\n ee ef f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd\n fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:alpha:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 5b 5c 5d 5e 5f 60 7b 7c 7d 7e 7f 80 81 82 83\n 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f 90 91 92 93\n 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f a0 a1 a2 a3\n a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0 b1 b2 b3\n b4 b5 b6 b7 b8 b9 ba bb bc bd be bf c0 c1 c2 c3\n c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf d0 d1 d2 d3\n d4 d5 d6 d7 d8 d9 da db dc dd de df e0 e1 e2 e3\n e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef f0 f1 f2 f3\n f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:blank:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 0a 0b 0c 0d 0e 0f 10\n 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 21\n 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31\n 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f 40 41\n 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51\n 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f 60 61\n 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f 70 71\n 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f 80 81\n 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f 90 91\n 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f a0 a1\n a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0 b1\n b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf c0 c1\n c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf d0 d1\n d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df e0 e1\n e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef f0 f1\n f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:cntrl:]' < all.bin | od -An -tx1",
+      "stdout": " 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f\n 70 71 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 80\n 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f 90\n 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f a0\n a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0\n b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf c0\n c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf d0\n d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df e0\n e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef f0\n f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:digit:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 3a 3b 3c 3d 3e 3f 40 41 42 43 44 45 46 47 48 49\n 4a 4b 4c 4d 4e 4f 50 51 52 53 54 55 56 57 58 59\n 5a 5b 5c 5d 5e 5f 60 61 62 63 64 65 66 67 68 69\n 6a 6b 6c 6d 6e 6f 70 71 72 73 74 75 76 77 78 79\n 7a 7b 7c 7d 7e 7f 80 81 82 83 84 85 86 87 88 89\n 8a 8b 8c 8d 8e 8f 90 91 92 93 94 95 96 97 98 99\n 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9\n aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9\n ba bb bc bd be bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9\n ca cb cc cd ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9\n da db dc dd de df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9\n ea eb ec ed ee ef f0 f1 f2 f3 f4 f5 f6 f7 f8 f9\n fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:graph:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 7f 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d\n 8e 8f 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d\n 9e 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad\n ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd\n be bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd\n ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd\n de df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed\n ee ef f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd\n fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:lower:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 7b 7c 7d 7e 7f 80 81 82 83 84 85 86 87 88 89\n 8a 8b 8c 8d 8e 8f 90 91 92 93 94 95 96 97 98 99\n 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9\n aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9\n ba bb bc bd be bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9\n ca cb cc cd ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9\n da db dc dd de df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9\n ea eb ec ed ee ef f0 f1 f2 f3 f4 f5 f6 f7 f8 f9\n fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:print:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 7f 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e\n 8f 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e\n 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae\n af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be\n bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce\n cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de\n df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee\n ef f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe\n ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:punct:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 30 31 32 33 34 35 36 37 38 39 41 42 43 44 45\n 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 52 53 54 55\n 56 57 58 59 5a 61 62 63 64 65 66 67 68 69 6a 6b\n 6c 6d 6e 6f 70 71 72 73 74 75 76 77 78 79 7a 7f\n 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f\n 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f\n a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af\n b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf\n c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf\n d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df\n e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef\n f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:space:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 0e 0f 10 11 12 13 14\n 15 16 17 18 19 1a 1b 1c 1d 1e 1f 21 22 23 24 25\n 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34 35\n 36 37 38 39 3a 3b 3c 3d 3e 3f 40 41 42 43 44 45\n 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 52 53 54 55\n 56 57 58 59 5a 5b 5c 5d 5e 5f 60 61 62 63 64 65\n 66 67 68 69 6a 6b 6c 6d 6e 6f 70 71 72 73 74 75\n 76 77 78 79 7a 7b 7c 7d 7e 7f 80 81 82 83 84 85\n 86 87 88 89 8a 8b 8c 8d 8e 8f 90 91 92 93 94 95\n 96 97 98 99 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5\n a6 a7 a8 a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5\n b6 b7 b8 b9 ba bb bc bd be bf c0 c1 c2 c3 c4 c5\n c6 c7 c8 c9 ca cb cc cd ce cf d0 d1 d2 d3 d4 d5\n d6 d7 d8 d9 da db dc dd de df e0 e1 e2 e3 e4 e5\n e6 e7 e8 e9 ea eb ec ed ee ef f0 f1 f2 f3 f4 f5\n f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:upper:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 5b 5c 5d 5e 5f 60 61 62 63 64 65 66 67 68 69\n 6a 6b 6c 6d 6e 6f 70 71 72 73 74 75 76 77 78 79\n 7a 7b 7c 7d 7e 7f 80 81 82 83 84 85 86 87 88 89\n 8a 8b 8c 8d 8e 8f 90 91 92 93 94 95 96 97 98 99\n 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9\n aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9\n ba bb bc bd be bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9\n ca cb cc cd ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9\n da db dc dd de df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9\n ea eb ec ed ee ef f0 f1 f2 f3 f4 f5 f6 f7 f8 f9\n fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '[:xdigit:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 3a 3b 3c 3d 3e 3f 40 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 67 68 69 6a 6b 6c 6d 6e 6f 70 71 72 73 74 75\n 76 77 78 79 7a 7b 7c 7d 7e 7f 80 81 82 83 84 85\n 86 87 88 89 8a 8b 8c 8d 8e 8f 90 91 92 93 94 95\n 96 97 98 99 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5\n a6 a7 a8 a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5\n b6 b7 b8 b9 ba bb bc bd be bf c0 c1 c2 c3 c4 c5\n c6 c7 c8 c9 ca cb cc cd ce cf d0 d1 d2 d3 d4 d5\n d6 d7 d8 d9 da db dc dd de df e0 e1 e2 e3 e4 e5\n e6 e7 e8 e9 ea eb ec ed ee ef f0 f1 f2 f3 f4 f5\n f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr '[:lower:]' '[:upper:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 7b 7c 7d 7e 7f\n 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f\n 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f\n a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af\n b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf\n c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf\n d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df\n e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef\n f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr '[:upper:]' '[:lower:]' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f\n 70 71 72 73 74 75 76 77 78 79 7a 5b 5c 5d 5e 5f\n 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f\n 70 71 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f\n 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f\n 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f\n a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af\n b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf\n c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf\n d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df\n e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef\n f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -s '\\000-\\377' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f\n 70 71 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f\n 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f\n 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f\n a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af\n b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf\n c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf\n d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df\n e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef\n f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr '\\000-\\177' '\\200-\\377' < all.bin | od -An -tx1",
+      "stdout": " 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f\n 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f\n a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af\n b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf\n c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf\n d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df\n e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef\n f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f\n 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f\n a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af\n b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf\n c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf\n d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df\n e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef\n f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -c '\\000-\\177' X < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f\n 70 71 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f\n 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58\n*\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr -d '\\200-\\377' < all.bin | od -An -tx1",
+      "stdout": " 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f\n 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f\n 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f\n 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f\n 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f\n 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f\n 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f\n 70 71 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr '\\000-\\377' '\\377-\\000' < all.bin | od -An -tx1",
+      "stdout": "",
+      "stderr": "tr: range-endpoints of '\\377-\\000' are in reverse collating sequence order\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'caf\\303\\251\\n' | tr '\\303\\251' eE | od -c",
+      "stdout": "0000000   c   a   f   e   E  \\n\n0000006\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\200b\\n' | tr $'\\x80' X",
+      "stdout": "aXb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\200b\\n' | tr -d $'\\x80' | od -An -tx1",
+      "stdout": " 61 62 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr abc $'\\xff\\xfe\\xfd' | od -An -tx1",
+      "stdout": " ff fe fd 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\303\\251\\n' | tr é e",
+      "stdout": "ee\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | tr x $'\\xe3\\x80' | od -An -tx1",
+      "stdout": " e3 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr -d $'\\x80' $'\\x81'",
+      "stdout": "",
+      "stderr": "tr: extra operand ‘\\201’\nOnly one string may be given when deleting without squeezing repeats.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr $'a\\x80'",
+      "stdout": "",
+      "stderr": "tr: missing operand after ‘a\\200’\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'abc\\n' | tr $'a\\tb'",
+      "stdout": "",
+      "stderr": "tr: missing operand after ‘a\\tb’\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    }
+  ]
+}
