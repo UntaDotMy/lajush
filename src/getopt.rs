@@ -42,8 +42,21 @@ pub(crate) fn scan(args: &[&str], spec: &Spec) -> Vec<Result<Item, String>> {
 pub(crate) fn scan_with_end(args: &[&str], spec: &Spec) -> (Vec<Result<Item, String>>, Option<usize>) {
     let mut items = Vec::with_capacity(args.len());
     let mut end = None;
-    let error = scan_into(args, spec, &mut items, &mut end).err();
+    let error = scan_into(args, spec, &mut items, &mut end, false).err();
     (items.into_iter().map(Ok).chain(error.map(Err)).collect(), end)
+}
+
+/// [`scan`] for a command whose options end at its first operand, as a
+/// leading `+` in a GNU option string makes them (`timeout 5 ls -l`: `-l`
+/// is `ls`'s). Also gives the index in `args` of that operand (after a
+/// `--` that ended the options), or `args.len()`.
+pub(crate) fn scan_to_operand(args: &[&str], spec: &Spec) -> (Vec<Result<Item, String>>, usize) {
+    let mut items = Vec::with_capacity(args.len());
+    let (first, error) = match scan_into(args, spec, &mut items, &mut None, true) {
+        Ok(first) => (first, None),
+        Err(e) => (args.len(), Some(e)),
+    };
+    (items.into_iter().map(Ok).chain(error.map(Err)).collect(), first)
 }
 
 /// `option`'s `value` looked up in `table` as GNU's argmatch does: a name or
@@ -67,13 +80,23 @@ pub(crate) fn argmatch<T: Copy + PartialEq>(option: &str, value: &str, table: &[
     Err(format!("{problem} argument '{value}' for '{option}'\nValid arguments are:{valid}"))
 }
 
-fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>, end: &mut Option<usize>) -> Result<(), String> {
+/// Scans into `items`; returns the index of the first operand when `stop`
+/// (ending the scan there), else `args.len()`.
+fn scan_into(
+    args: &[&str],
+    spec: &Spec,
+    items: &mut Vec<Item>,
+    end: &mut Option<usize>,
+    stop: bool,
+) -> Result<usize, String> {
     let mut i = 0;
     let mut options_ended = false;
     while i < args.len() {
         let arg = args[i];
         i += 1;
-        if options_ended || arg == "-" || !arg.starts_with('-') {
+        if stop && (options_ended || arg == "-" || !arg.starts_with('-')) {
+            return Ok(i - 1);
+        } else if options_ended || arg == "-" || !arg.starts_with('-') {
             items.push(Item::Operand(arg.to_string()));
         } else if arg == "--" {
             options_ended = true;
@@ -129,7 +152,7 @@ fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>, end: &mut Option
             }
         }
     }
-    Ok(())
+    Ok(args.len())
 }
 
 #[cfg(test)]
@@ -188,6 +211,20 @@ mod tests {
             ])
         );
         assert_eq!(all(&["--verbose"]), Ok(vec![Long("verbose", None)]));
+    }
+
+    /// With options ending at the first operand, what follows it is left
+    /// unscanned, `--` included; a `--` before it ends the options.
+    #[test]
+    fn options_can_end_at_the_first_operand() {
+        let (items, first) = scan_to_operand(&["-q", "--lines=2", "cmd", "-v", "--"], &SPEC);
+        assert_eq!(items, vec![Ok(s('q', None)), Ok(Long("lines", Some("2".into())))]);
+        assert_eq!(first, 2);
+        assert_eq!(scan_to_operand(&["-v", "--", "-q"], &SPEC), (vec![Ok(s('v', None))], 2));
+        assert_eq!(scan_to_operand(&["-", "-q"], &SPEC), (vec![], 0));
+        assert_eq!(scan_to_operand(&["-q"], &SPEC), (vec![Ok(s('q', None))], 1));
+        let (items, _) = scan_to_operand(&["-x", "cmd"], &SPEC);
+        assert_eq!(items, vec![Err("invalid option -- 'x'".to_string())]);
     }
 
     /// An optional value comes only after `=`; the next argument stays an
