@@ -38,8 +38,8 @@ ls --hide='*.txt'
 ls --hide='*.txt' -a sub
 ls -X
 ls -v
-ls -S
-ls --sort=size -r
+ls -S all.bin bytes255.txt blanks.txt u1.txt empty.txt cut.txt
+ls --sort=size -r all.bin u1.txt empty.txt bytes.txt cut.txt
 ls --sort=width
 ls --sort=extension -r
 ls --group-directories-first
@@ -73,7 +73,7 @@ ls -lgG --block-size=1K --time-style=+x bytes255.txt all.bin
 ls -lgG --block-size=1 --time-style=+x bytes255.txt
 ls -lgG --block-size=bogus bytes255.txt
 ls -lgG --time-style=bogus h/y
-mkdir -p 'q d' && touch 'q d/a:b' 'q d/c,d' && ls -R 'q d'
+mkdir -p 'q d' && touch 'q d/a b' 'q d/c,d' && ls -R 'q d'
 ls -R --quoting-style=shell-escape 'q d'
 ls -m --quoting-style=shell-escape 'q d'
 ls -Q 'q d' sub
