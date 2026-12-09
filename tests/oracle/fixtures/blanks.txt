@@ -1,0 +1,75 @@
+= 1
+a	x
+b	x
+= 2
+ax
+bx
+= 3
+ax
+bx
+= 4
+ax
+bx
+= 5
+ax
+bx
+= 6
+ax
+bx
+= 7
+ax
+bx
+= 8
+a x
+b x
+= 9
+a x
+b x
+= 10
+a᠎x
+b᠎x
+= 11
+a x
+b x
+= 12
+a x
+b x
+= 13
+a x
+b x
+= 14
+a x
+b x
+= 15
+a x
+b x
+= 16
+a​x
+b​x
+= 17
+a x
+b x
+= 18
+a x
+b x
+= 19
+a x
+b x
+= 20
+a x
+b x
+= 21
+a⁠x
+b⁠x
+= 22
+a　x
+b　x
+= 23
+a﻿x
+b﻿x
+= 24
+a�x
+b�x
+= 25
+a�x
+b�x
