@@ -903,7 +903,7 @@ fn grep_stops_its_writer_early() {
 fn tail_runs_in_process() {
     let o = run("tail_help", "help -d tail");
     assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
-    assert!(o.stdout.starts_with("tail - "), "{:?}", o.stdout);
+    assert!(o.stdout.starts_with("tail - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
 }
 
 /// Files for `tail`: numbered lines, no final newline, empty, NUL-ended, a
@@ -1067,7 +1067,7 @@ fn tail_stops_when_its_reader_goes() {
 fn wc_runs_in_process() {
     let o = run("wc_help", "help -d wc");
     assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
-    assert!(o.stdout.starts_with("wc - "), "{:?}", o.stdout);
+    assert!(o.stdout.starts_with("wc - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
 }
 
 /// The GNU release each tool's goldens must come from.
