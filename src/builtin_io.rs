@@ -7,6 +7,10 @@ use std::io;
 /// Bytes read and written at a time.
 pub(crate) const CHUNK: usize = 64 * 1024;
 
+/// Status of a builtin that ends quietly because its reader closed the pipe
+/// early, as the bundled `cat` ended.
+pub(crate) const BROKEN_PIPE_STATUS: u8 = 13;
+
 /// An I/O error's text without the trailing ` (os error N)`, as the bundled
 /// commands print it.
 pub(crate) fn describe(e: &io::Error) -> String {

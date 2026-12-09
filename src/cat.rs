@@ -15,12 +15,8 @@ use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
-use crate::builtin_io::{CHUNK, Failure, describe, maybe_quote, os_error_text, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, os_error_text, regular_file};
 use crate::getopt::{Item, Spec, scan};
-
-/// Status of `cat` when its reader closes the pipe early, as the bundled
-/// `cat` gave it.
-const BROKEN_PIPE_STATUS: u8 = 13;
 
 /// Which lines get numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
