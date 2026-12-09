@@ -3,7 +3,7 @@
     "version": "sed (GNU sed) 4.10",
     "path": "/home/runner/work/_temp/gnu/sed-4.10/sed/sed",
     "locale": "C.UTF-8",
-    "commit": "96a9a09ab251214d354383886e66de5bc6214740"
+    "commit": "c17c5584ace46c27f4d66f8587510e59910adb25"
   },
   "cases": [
     {
@@ -1115,6 +1115,438 @@
       "stdout": "",
       "stderr": "sed: can't read nofile: No such file or directory\n",
       "status": 2
+    },
+    {
+      "cmd": "printf 'aa\\nab\\nabab\\nxyzxyz\\n' | sed -n '/\\(.\\)\\1/p'",
+      "stdout": "aa\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aa\\nab\\nabab\\nxyzxyz\\n' | sed -n '/\\(..*\\)\\1/p'",
+      "stdout": "aa\nabab\nxyzxyz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcabc\\nabcab\\n' | sed -E 's/(abc)\\1/[\\1]/'",
+      "stdout": "[abc]\nabcab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello hello world\\n' | sed 's/\\([a-z]*\\) \\1/<\\1>/'",
+      "stdout": "<hello> world\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aaaa\\n' | sed 's/\\(a*\\)\\1/<\\1>/'",
+      "stdout": "<aa>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aaaaa\\n' | sed 's/\\(a*\\)\\1/<\\1>/'",
+      "stdout": "<aa>a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abab\\n' | sed 's/\\(a\\|ab\\)\\1/<&>/'",
+      "stdout": "<abab>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'Aa\\nab\\naA\\n' | sed -n '/\\(a\\)\\1/Ip'",
+      "stdout": "Aa\naA\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aabbcdd\\n' | sed 's/\\(.\\)\\1/<\\1>/g'",
+      "stdout": "<a><b>c<d>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aa bb cc\\n' | sed 's/\\(.\\)\\1/X/2'",
+      "stdout": "aa X cc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\nab\\naba\\n' | sed -n '/\\(a\\)*b\\1/p'",
+      "stdout": "aba\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'xyzxyz\\nxyzxy\\n' | sed -E 's/^(.+)\\1$/\\1/'",
+      "stdout": "xyz\nxyzxy\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\nab\\n' | sed 'N;s/^\\(.*\\)\\n\\1$/dup:\\1/'",
+      "stdout": "dup:ab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\nab\\nc\\n' | sed 'N;N;s/^\\(.*\\)$\\n^\\1$/dup:\\1/M'",
+      "stdout": "ab\nab\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aa\\nb\\ncc\\n' | sed -n '/\\(.\\)\\1/='",
+      "stdout": "1\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'éé\\néa\\n' | sed -n '/\\(.\\)\\1/p'",
+      "stdout": "éé\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'the the cat\\n' | sed -E 's/\\b(\\w+) \\1\\b/\\1/'",
+      "stdout": "the cat\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcba\\n' | sed -E 's/(a)(b)(c)\\2\\1/[\\3]/'",
+      "stdout": "[c]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aXbXc\\n' | sed 's/\\(X\\).*\\1/-/'",
+      "stdout": "a-c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '11 22 33\\n' | sed -E 's/([0-9])\\1/<&>/g'",
+      "stdout": "<11> <22> <33>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\n' | sed -n '/\\(a\\)\\(b\\)\\?\\2/p;/\\(x\\)*\\1/p'",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\1\\(a\\)/x/' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 12: Invalid back reference\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -E 's/(a)\\2/x/' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 10: Invalid back reference\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/\\(a\\1\\)/x/' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 12: Invalid back reference\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -n '/\\(a\\)\\{2\\}\\1/p' words.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'echo hi\\nprintf x\\n' | sed e",
+      "stdout": "hi\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'true\\nb\\n' | sed '1e'",
+      "stdout": "\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '1e echo before' words.txt",
+      "stdout": "before\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed 'e printf X'",
+      "stdout": "Xa\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a' | sed 'p;e echo z'",
+      "stdout": "a\nz\na",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x y\\n' | sed 's/\\(.*\\) \\(.*\\)/echo \\2 \\1/e'",
+      "stdout": "y x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed 's/a/echo A/ep'",
+      "stdout": "A\nA\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed 's/a/echo A/pe'",
+      "stdout": "echo A\nA\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\n' | sed 's/a/echo A/e'",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed 's/a/printf \"%s-%s\\\\n\" 1 2/e'",
+      "stdout": "1-2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "X=1 sed '1e echo \"[$X]\"' words.txt | head -n 2",
+      "stdout": "[1]\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "Y=2; sed '1e echo \"[$Y]\"' words.txt | head -n 2",
+      "stdout": "[]\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '1e exit 3' words.txt | head -n 2; echo $?",
+      "stdout": "one two  three\n\tfour\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p d1 && cd d1 && printf 'pwd\\n' | sed e | sed 's,.*/,,'",
+      "stdout": "d1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n -e '1{e echo one' -e 'p}' words.txt",
+      "stdout": "one\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed --posix 's/a/b/e' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 7: unknown option to 's'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed --sandbox e words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed --sandbox 's/a/b/e' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 7: e/r/w commands disabled in sandbox mode\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed --debug -n 2p words.txt",
+      "stdout": "SED PROGRAM:\n  2 p\nINPUT:   'words.txt' line 1\nPATTERN: one two  three\nCOMMAND: 2 p\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 2\nPATTERN: \\tfour\nCOMMAND: 2 p\n\tfour\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 3\nPATTERN: five six seven eight\nCOMMAND: 2 p\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 4\nPATTERN: \nCOMMAND: 2 p\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 5\nPATTERN:   nine\nCOMMAND: 2 p\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | sed --debug 's/a/x/g'",
+      "stdout": "SED PROGRAM:\n  s/a/x/g\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: s/a/x/g\nMATCHED REGEX REGISTERS\n  regex[0] = 0-1 'a'\nPATTERN: x\nEND-OF-CYCLE:\nx\nINPUT:   'STDIN' line 2\nPATTERN: b\nCOMMAND: s/a/x/g\nPATTERN: b\nEND-OF-CYCLE:\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\n' | sed --debug 's/\\(a\\)\\(b\\)/\\2\\1/'",
+      "stdout": "SED PROGRAM:\n  s/\\\\(a\\\\)\\\\(b\\\\)/\\2\\1/\nINPUT:   'STDIN' line 1\nPATTERN: ab\nCOMMAND: s/\\\\(a\\\\)\\\\(b\\\\)/\\2\\1/\nMATCHED REGEX REGISTERS\n  regex[0] = 0-2 'ab'\n  regex[1] = 0-1 'a'\n  regex[2] = 1-2 'b'\nPATTERN: ba\nEND-OF-CYCLE:\nba\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed --debug -n '/o/{s/o/0/gp;}'",
+      "stdout": "SED PROGRAM:\n  /o/ {\n    s/o/0/gp\n  }\nINPUT:   'STDIN' line 1\nPATTERN: one\nCOMMAND: /o/ {\nCOMMAND:   s/o/0/gp\nMATCHED REGEX REGISTERS\n  regex[0] = 0-1 'o'\n0ne\nPATTERN: 0ne\nCOMMAND: }\nEND-OF-CYCLE:\nINPUT:   'STDIN' line 2\nPATTERN: two\nCOMMAND: /o/ {\nCOMMAND:   s/o/0/gp\nMATCHED REGEX REGISTERS\n  regex[0] = 2-3 'o'\ntw0\nPATTERN: tw0\nCOMMAND: }\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | sed --debug '1!G;h;$!d'",
+      "stdout": "SED PROGRAM:\n  1! G\n  h\n  $! d\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: 1! G\nCOMMAND: h\nHOLD:    a\nCOMMAND: $! d\nEND-OF-CYCLE:\nINPUT:   'STDIN' line 2\nPATTERN: b\nCOMMAND: 1! G\nPATTERN: b\\na\nCOMMAND: h\nHOLD:    b\\na\nCOMMAND: $! d\nEND-OF-CYCLE:\nb\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug -e 'a\\' -e 'foo' -e 'i bar' -e 'c baz'",
+      "stdout": "SED PROGRAM:\n  a\\foo\n\n  i\\bar\n\n  c\\baz\n\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: a\\foo\n\nCOMMAND: i\\bar\n\nbar\nCOMMAND: c\\baz\n\nbaz\nEND-OF-CYCLE:\nfoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug ':a;s/x/y/;ta;tb;Tc;b;:b;:c'",
+      "stdout": "SED PROGRAM:\n  :a\n  s/x/y/\n  t a\n  t b\n  T c\n  b\n  :b\n  :c\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: :a\nCOMMAND: s/x/y/\nMATCHED REGEX REGISTERS\n  regex[0] = 0-1 'x'\nPATTERN: y\nCOMMAND: t a\nCOMMAND: :a\nCOMMAND: s/x/y/\nPATTERN: y\nCOMMAND: t a\nCOMMAND: t b\nCOMMAND: T c\nCOMMAND: :c\nEND-OF-CYCLE:\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\ty\\n' | sed --debug 'l;l 5;q 3'; echo $?",
+      "stdout": "SED PROGRAM:\n  l\n  l 5\n  q 3\nINPUT:   'STDIN' line 1\nPATTERN: x\\ty\nCOMMAND: l\nx\\ty$\nCOMMAND: l 5\nx\\ty$\nCOMMAND: q 3\nx\ty\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug -n '0~2p;2~3p;1,~4p;$p;/x/,+1p;/x/M!p;/x/I,/y/p;\\,x,p'",
+      "stdout": "SED PROGRAM:\n  0~2 p\n  2~3 p\n  1,~4 p\n  $ p\n  /x/,+1 p\n  /x/M! p\n  /x/I,/y/ p\n  /x/ p\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: 0~2 p\nCOMMAND: 2~3 p\nCOMMAND: 1,~4 p\nx\nCOMMAND: $ p\nx\nCOMMAND: /x/,+1 p\nx\nCOMMAND: /x/M! p\nCOMMAND: /x/I,/y/ p\nx\nCOMMAND: /x/ p\nx\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug 'y/xé/éx/;s/\\//\\\\\\n/;s/x/\\L&\\E\\u&/'",
+      "stdout": "SED PROGRAM:\n  y/xé/éx/\n  s/\\//\\\n/\n  s/x/\\L&\\E\\u&/\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: y/xé/éx/\nPATTERN: \\o37777777703\\o37777777651\nCOMMAND: s/\\//\\\n/\nPATTERN: \\o37777777703\\o37777777651\nCOMMAND: s/x/\\L&\\E\\u&/\nPATTERN: \\o37777777703\\o37777777651\nEND-OF-CYCLE:\né\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug 's/x/\\Ua\\lB&\\U\\1/' 2>&1",
+      "stdout": "sed: -e expression #1, char 16: invalid reference \\1 on 's' command's RHS\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug -E 's/(x)/\\U\\1-\\uab\\E-\\l&/3w /dev/stdout'",
+      "stdout": "SED PROGRAM:\n  s/(x)/\\U\\1-\\uab\\E-\\l&/3w/dev/stdout\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: s/(x)/\\U\\1-\\uab\\E-\\l&/3w/dev/stdout\nMATCHED REGEX REGISTERS\n  regex[0] = 0-1 'x'\n  regex[1] = 0-1 'x'\nPATTERN: x\nEND-OF-CYCLE:\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug 'r words.txt' | head -n 6",
+      "stdout": "SED PROGRAM:\n  r words.txt\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: r words.txt\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug 'R csv.txt' | head -n 6",
+      "stdout": "SED PROGRAM:\n  R csv.txt\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: R csv.txt\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug -n 'w /dev/stdout'",
+      "stdout": "SED PROGRAM:\n  w/dev/stdout\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: w/dev/stdout\nx\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sed --debug -n 'W /dev/stdout'",
+      "stdout": "SED PROGRAM:\n  W/dev/stdout\nINPUT:   'STDIN' line 1\nPATTERN: x\nCOMMAND: W/dev/stdout\nx\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\nc\\n' | sed --debug 'N;P;D'",
+      "stdout": "SED PROGRAM:\n  N\n  P\n  D\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: N\nPATTERN: a\\nb\nCOMMAND: P\na\nCOMMAND: D\nPATTERN: b\nCOMMAND: N\nPATTERN: b\\nc\nCOMMAND: P\nb\nCOMMAND: D\nPATTERN: c\nCOMMAND: N\nEND-OF-CYCLE:\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\x80\\n' | sed --debug -n l",
+      "stdout": "SED PROGRAM:\n  l\nINPUT:   'STDIN' line 1\nPATTERN: \\o37777777600\nCOMMAND: l\n\\200$\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\0' | sed --debug -z p | tr '\\0' '@'",
+      "stdout": "SED PROGRAM:\n  p\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: p\na@END-OF-CYCLE:\na@INPUT:   'STDIN' line 2\nPATTERN: b\nCOMMAND: p\nb@END-OF-CYCLE:\nb@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed --debug -n '$=' words.txt nonl.txt",
+      "stdout": "SED PROGRAM:\n  $ =\nINPUT:   'words.txt' line 1\nPATTERN: one two  three\nCOMMAND: $ =\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 2\nPATTERN: \\tfour\nCOMMAND: $ =\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 3\nPATTERN: five six seven eight\nCOMMAND: $ =\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 4\nPATTERN: \nCOMMAND: $ =\nEND-OF-CYCLE:\nINPUT:   'words.txt' line 5\nPATTERN:   nine\nCOMMAND: $ =\nEND-OF-CYCLE:\nINPUT:   'nonl.txt' line 6\nPATTERN: alpha beta\nCOMMAND: $ =\nEND-OF-CYCLE:\nINPUT:   'nonl.txt' line 7\nPATTERN: gamma\nCOMMAND: $ =\n7\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed --debug 'x;g;G;H;h;z;F;='",
+      "stdout": "SED PROGRAM:\n  x\n  g\n  G\n  H\n  h\n  z\n  F\n  =\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: x\nPATTERN: \nHOLD:    a\nCOMMAND: g\nHOLD:    a\nCOMMAND: G\nPATTERN: a\\na\nCOMMAND: H\nHOLD:    a\\na\\na\nCOMMAND: h\nHOLD:    a\\na\nCOMMAND: z\nPATTERN: \nCOMMAND: F\n-\nCOMMAND: =\n1\nEND-OF-CYCLE:\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed --debug 's/a/b/;s//c/;/b/!s//d/'",
+      "stdout": "SED PROGRAM:\n  s/a/b/\n  s//c/\n  /b/! s//d/\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: s/a/b/\nMATCHED REGEX REGISTERS\n  regex[0] = 0-1 'a'\nPATTERN: b\nCOMMAND: s//c/\nPATTERN: b\nCOMMAND: /b/! s//d/\nEND-OF-CYCLE:\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed --debug -n '/a/{p;/b/{p};p}'",
+      "stdout": "SED PROGRAM:\n  /a/ {\n    p\n    /b/ {\n      p\n    }\n    p\n  }\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: /a/ {\nCOMMAND:   p\na\nCOMMAND:   /b/ {\nCOMMAND:   }\nCOMMAND:   p\na\nCOMMAND: }\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed --debug -n '1!{p};$!{p}'",
+      "stdout": "SED PROGRAM:\n  1! {\n    p\n  }\n  $! {\n    p\n  }\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: 1! {\nCOMMAND: }\nCOMMAND: $! {\nCOMMAND: }\nEND-OF-CYCLE:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed --debug 'e echo hi'",
+      "stdout": "SED PROGRAM:\n  e echo hi\n\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: e echo hi\n\nhi\nEND-OF-CYCLE:\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | sed --debug 'n;Q'",
+      "stdout": "SED PROGRAM:\n  n\n  Q\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: n\na\nPATTERN: b\nCOMMAND: Q\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | sed --debug -s 'N;q'",
+      "stdout": "SED PROGRAM:\n  N\n  q\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: N\nPATTERN: a\\nb\nCOMMAND: q\na\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\\\b\\n' | sed --debug 's/\\\\/\\//2'",
+      "stdout": "SED PROGRAM:\n  s/\\\\\\\\///2\nINPUT:   'STDIN' line 1\nPATTERN: a\\\\b\nCOMMAND: s/\\\\\\\\///2\nMATCHED REGEX REGISTERS\n  regex[0] = 1-2 '\\'\nPATTERN: a\\\\b\nEND-OF-CYCLE:\na\\b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sed --debug 's/a/b/I;s/a/c/M;s/a/d/mi;/a/Ip'",
+      "stdout": "SED PROGRAM:\n  s/a/b/i\n  s/a/c/m\n  s/a/d/im\n  /a/I p\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: s/a/b/i\nMATCHED REGEX REGISTERS\n  regex[0] = 0-1 'a'\nPATTERN: b\nCOMMAND: s/a/c/m\nPATTERN: b\nCOMMAND: s/a/d/im\nPATTERN: b\nCOMMAND: /a/I p\nEND-OF-CYCLE:\nb\n",
+      "stderr": "",
+      "status": 0
     },
     {
       "cmd": "sed 2>e0; echo $?; head -n 1 e0",
