@@ -35,38 +35,38 @@ lajush runs on [a fork of brush](https://github.com/UntaDotMy/brush/tree/lajush)
 
 ## Benchmark
 
-[Run 48349469703](https://github.com/UntaDotMy/lajush/actions/runs/48349469703) of [`bench.yml`](.github/workflows/bench.yml) on 2026-12-09.
-- **Machine:** GitHub-hosted `windows-latest` runner (image windows-2025-vs2026 20261129.326.1), commit 26df4c1.
+[Run 48368331412](https://github.com/UntaDotMy/lajush/actions/runs/48368331412) of [`bench.yml`](.github/workflows/bench.yml) on 2026-12-09.
+- **Machine:** GitHub-hosted `windows-latest` runner (image windows-2025-vs2026 20261129.326.1), commit 91f460b.
 - **Contenders:**
   - lajush 0.0.1;
-  - [fastsh](https://github.com/QwinkleTee/fastsh) v1.4.0, the release exe with its checksum checked;
+  - [fastsh](https://github.com/QwinkleTee/fastsh) v1.4.2, the release exe with its checksum checked;
   - PowerShell 7 (`pwsh`) and Windows PowerShell 5.1, each kept warm as one `-Command -` process.
 
 | bash command | PowerShell command | lajush | fastsh | pwsh 7 | PowerShell 5.1 | verdict |
 |---|---|---|---|---|---|---|
-| `true` | `$null` | 0.276 (0.235–0.282) | 0.596 (0.583–0.622) | 0.659 (0.568–0.812) | 1.110 (0.981–1.217) | won |
-| `head -5 f300.txt` | `Get-Content f300.txt -TotalCount 5` | 0.376 (0.320–0.381) | 0.703 (0.598–0.736) | 1.093 (0.919–1.328) | 1.806 (1.747–2.250) | won |
-| `cat f300.txt` | `Get-Content f300.txt` | 0.346 (0.334–0.367) | 0.596 (0.582–0.628) | 13.118 (13.005–17.422) | 17.843 (17.391–19.057) | won |
-| `tail -5 f300.txt` | `Get-Content f300.txt -Tail 5` | 0.339 (0.336–0.345) | 0.582 (0.579–0.603) | 0.941 (0.924–1.024) | 1.757 (1.729–1.788) | won |
-| `tail -5 big.txt` | `Get-Content big.txt -Tail 5` | 0.345 (0.344–0.356) | 0.588 (0.581–0.607) | 0.939 (0.931–0.962) | 1.784 (1.756–1.901) | won |
-| `cat f300.txt \| tail -5` | `Get-Content f300.txt \| Select-Object -Last 5` | 0.472 (0.461–0.482) | 0.694 (0.685–0.730) | 1.681 (1.655–1.718) | 3.160 (3.121–3.337) | won |
-| `cat big.txt \| tail -5` | `Get-Content big.txt \| Select-Object -Last 5` | 1.011 (0.988–1.087) | 5.481 (5.324–5.576) | 557.877 (382.985–757.804) | 474.191 (465.424–478.844) | won |
-| `tail -c 100 big.txt` | `Get-Content big.txt -Tail 9` | 0.328 (0.324–0.336) | 0.581 (0.571–0.605) | 1.109 (1.098–1.152) | 1.988 (1.962–2.241) | won |
-| `tail -n 50000 big.txt \| grep -c 7` | `(Get-Content big.txt -Tail 50000 \| Select-String 7).Count` | 1.295 (1.284–1.317) | 2.746 (2.695–2.823) | 233.578 (218.095–248.335) | 357.315 (346.111–367.118) | won |
-| `tail -n +100000 big.txt \| grep -c 7` | `(Get-Content big.txt \| Select-Object -Skip 99999 \| Select-String 7).Count` | 1.013 (0.996–1.052) | 6.542 (6.370–7.852) | 575.252 (361.260–819.826) | 503.287 (484.346–533.033) | won |
-| `grep -n 'line 29' f300.txt` | `Select-String 'line 29' f300.txt` | 0.400 (0.367–0.408) | 3.202 (2.877–4.252) | 2.193 (2.134–2.347) | 5.897 (5.682–7.454) | won |
-| `grep -c . big.txt` | `(Select-String . big.txt).Count` | 3.796 (3.614–4.273) | 8.025 (7.825–9.848) | 201.741 (182.083–226.887) | 108.602 (95.411–123.248) | won |
-| `grep -n 'line 1049' big.txt \| tail -1` | `Select-String 'line 1049' big.txt \| Select-Object -Last 1` | 0.689 (0.681–0.704) | 3.694 (3.432–4.984) | 12.561 (11.332–13.654) | 17.776 (16.438–18.394) | won |
-| `wc -l big.txt` | `(Get-Content big.txt).Count` | 0.428 (0.424–0.431) | 0.803 (0.779–0.921) | 802.576 (733.309–809.064) | 698.338 (621.863–732.398) | won |
-| `wc big.txt` | `Get-Content big.txt \| Measure-Object -Line -Word -Character` | 0.510 (0.501–0.515) | 1.633 (1.573–1.681) | 597.851 (389.190–784.450) | 502.404 (498.167–517.993) | won |
-| `sed -n 5p f300.txt` | `(Get-Content f300.txt)[4]` | 20.133 (19.919–20.309) | 0.719 (0.713–0.730) | 1.335 (1.314–1.409) | 2.617 (2.534–2.686) | lost |
-| `ls` | `Get-ChildItem -Name` | 11.919 (11.801–12.592) | 0.653 (0.646–0.661) | 1.143 (1.117–1.173) | 1.620 (1.592–1.647) | lost |
-| `sort f300.txt \| head -3` | `Get-Content f300.txt \| Sort-Object \| Select-Object -First 3` | 12.772 (12.067–13.082) | 0.867 (0.837–0.886) | 2.099 (1.978–2.161) | 3.950 (3.862–4.176) | lost |
-| `cut -c1-6 f300.txt \| tail -1` | `(Get-Content f300.txt -Tail 1).Substring(0, 6)` | 0.462 (0.454–0.471) | 0.839 (0.825–0.891) | 0.788 (0.783–0.827) | 1.615 (1.578–1.726) | won |
-| `cut -d' ' -f2 big.txt \| tail -1` | `Get-Content big.txt \| ForEach-Object { $_.Split(' ')[1] } \| Select-Object -Last 1` | 3.486 (3.402–3.628) | 27.104 (26.208–27.650) | 1971.316 (1660.755–2249.695) | 904.020 (890.755–914.461) | won |
-| `uniq f300.txt \| wc -l` | `(Get-Content f300.txt \| Get-Unique).Count` | 0.466 (0.451–0.473) | 0.880 (0.822–0.925) | 1.702 (1.685–1.789) | 3.130 (3.052–3.250) | won |
-| `uniq big.txt \| tail -1` | `Get-Content big.txt \| Get-Unique \| Select-Object -Last 1` | 2.935 (2.828–2.978) | 28.649 (27.430–29.125) | 1712.328 (1693.396–1749.184) | 691.574 (683.892–697.737) | won |
-| `tr a-z A-Z < f300.txt \| head -1` | `(Get-Content f300.txt -TotalCount 1).ToUpper()` | 0.423 (0.418–0.436) | 0.674 (0.668–0.690) | 0.758 (0.755–0.811) | 1.526 (1.519–1.557) | won |
+| `true` | `$null` | 0.412 (0.376–0.418) | 0.343 (0.309–0.344) | 0.971 (0.820–1.106) | 1.409 (1.382–1.672) | lost |
+| `head -5 f300.txt` | `Get-Content f300.txt -TotalCount 5` | 0.532 (0.515–0.560) | 0.871 (0.861–0.879) | 1.677 (1.544–1.861) | 2.795 (2.532–3.355) | won |
+| `cat f300.txt` | `Get-Content f300.txt` | 0.504 (0.492–0.610) | 0.754 (0.739–0.861) | 21.846 (21.673–22.826) | 35.244 (31.390–40.189) | won |
+| `tail -5 f300.txt` | `Get-Content f300.txt -Tail 5` | 0.502 (0.494–0.529) | 0.786 (0.744–0.848) | 1.318 (1.294–1.371) | 2.633 (2.585–2.730) | won |
+| `tail -5 big.txt` | `Get-Content big.txt -Tail 5` | 0.491 (0.488–0.507) | 0.743 (0.737–0.780) | 1.300 (1.283–1.329) | 2.586 (2.560–2.691) | won |
+| `cat f300.txt \| tail -5` | `Get-Content f300.txt \| Select-Object -Last 5` | 0.682 (0.660–0.690) | 0.977 (0.943–1.037) | 2.063 (2.038–2.169) | 4.390 (4.286–4.631) | won |
+| `cat big.txt \| tail -5` | `Get-Content big.txt \| Select-Object -Last 5` | 1.266 (1.226–1.594) | 6.761 (6.684–6.848) | 490.769 (365.354–647.076) | 609.832 (598.990–619.413) | won |
+| `tail -c 100 big.txt` | `Get-Content big.txt -Tail 9` | 0.481 (0.479–0.490) | 0.736 (0.732–0.751) | 1.590 (1.564–1.629) | 2.976 (2.966–3.509) | won |
+| `tail -n 50000 big.txt \| grep -c 7` | `(Get-Content big.txt -Tail 50000 \| Select-String 7).Count` | 1.683 (1.672–1.839) | 3.259 (3.239–3.445) | 244.416 (230.573–251.081) | 432.439 (408.943–462.781) | won |
+| `tail -n +100000 big.txt \| grep -c 7` | `(Get-Content big.txt \| Select-Object -Skip 99999 \| Select-String 7).Count` | 1.335 (1.329–1.426) | 7.952 (7.591–10.667) | 529.740 (373.931–695.566) | 630.267 (622.923–651.784) | won |
+| `grep -n 'line 29' f300.txt` | `Select-String 'line 29' f300.txt` | 0.542 (0.502–0.608) | 3.102 (2.957–3.130) | 3.024 (2.537–3.435) | 7.595 (7.033–9.216) | won |
+| `grep -c . big.txt` | `(Select-String . big.txt).Count` | 4.467 (4.430–8.005) | 9.250 (8.854–11.048) | 173.426 (156.716–241.546) | 142.909 (107.792–183.569) | won |
+| `grep -n 'line 1049' big.txt \| tail -1` | `Select-String 'line 1049' big.txt \| Select-Object -Last 1` | 0.866 (0.857–1.042) | 3.415 (3.270–4.638) | 10.986 (10.785–14.177) | 22.191 (21.884–30.122) | won |
+| `wc -l big.txt` | `(Get-Content big.txt).Count` | 0.595 (0.587–0.623) | 0.929 (0.909–1.005) | 797.556 (693.534–868.310) | 799.084 (705.966–854.870) | won |
+| `wc big.txt` | `Get-Content big.txt \| Measure-Object -Line -Word -Character` | 0.698 (0.676–0.749) | 1.808 (1.759–1.849) | 679.489 (520.627–770.514) | 641.181 (617.116–668.895) | won |
+| `sed -n 5p f300.txt` | `(Get-Content f300.txt)[4]` | 21.177 (20.332–21.543) | 0.796 (0.791–0.817) | 1.575 (1.541–1.746) | 3.242 (3.230–3.389) | lost |
+| `ls` | `Get-ChildItem -Name` | 11.244 (11.072–12.048) | 0.453 (0.452–0.472) | 1.597 (1.588–1.614) | 2.206 (2.191–2.502) | lost |
+| `sort f300.txt \| head -3` | `Get-Content f300.txt \| Sort-Object \| Select-Object -First 3` | 0.715 (0.707–0.743) | 1.049 (1.043–1.073) | 2.411 (2.360–2.553) | 4.793 (4.763–5.401) | won |
+| `cut -c1-6 f300.txt \| tail -1` | `(Get-Content f300.txt -Tail 1).Substring(0, 6)` | 0.658 (0.644–0.663) | 1.041 (1.021–1.088) | 1.025 (1.008–1.032) | 2.210 (2.201–2.248) | won |
+| `cut -d' ' -f2 big.txt \| tail -1` | `Get-Content big.txt \| ForEach-Object { $_.Split(' ')[1] } \| Select-Object -Last 1` | 4.519 (4.486–4.590) | 30.603 (30.016–31.642) | 1399.531 (1277.822–1416.230) | 1209.373 (1196.531–1234.880) | won |
+| `uniq f300.txt \| wc -l` | `(Get-Content f300.txt \| Get-Unique).Count` | 0.652 (0.647–0.683) | 1.026 (1.017–1.102) | 1.933 (1.895–1.965) | 4.164 (4.137–4.293) | won |
+| `uniq big.txt \| tail -1` | `Get-Content big.txt \| Get-Unique \| Select-Object -Last 1` | 4.001 (3.942–4.399) | 30.216 (29.920–31.209) | 1307.184 (1139.060–1397.044) | 921.321 (905.345–929.331) | won |
+| `tr a-z A-Z < f300.txt \| head -1` | `(Get-Content f300.txt -TotalCount 1).ToUpper()` | 0.617 (0.614–0.634) | 0.924 (0.917–0.966) | 1.006 (0.998–1.073) | 2.187 (2.153–2.246) | won |
 
 **How to read the table**
 - **Times** are ms per call: lajush and fastsh over MCP, PowerShell over stdin with an end marker after each command. Each is the median of 7 rounds, with the fastest and slowest round in brackets. Each round's value is its median call.
@@ -77,7 +77,7 @@ lajush runs on [a fork of brush](https://github.com/UntaDotMy/brush/tree/lajush)
 - **Input files:** `f300.txt` holds 300 lines; `big.txt` holds 105,000 lines.
 - **Shared runners vary.** Read the numbers as a comparison within this one run.
 
-**Why the lost rows lose:** each of them still starts a new process for every call, which costs 11.9–12.8 ms in this run (20.1 ms for `sed`, which runs from `PATH`). Each of these commands is lined up to become an in-process built-in.
+**Why the lost rows lose:** `ls` and `sed` still start a new process for every call, which costs 11.2 ms in this run (21.2 ms for `sed`, which runs from `PATH`); each is lined up to become an in-process built-in. `true` measures the cost of a call itself. lajush's is 0.412 ms here against fastsh v1.4.2's 0.343 ms. Commit 26df4c1, which won this row against fastsh v1.4.0 (0.276 ms against 0.596 ms, [run 48349469703](https://github.com/UntaDotMy/lajush/actions/runs/48349469703)), loses it against v1.4.2 on the same runner image ([run 48368310860](https://github.com/UntaDotMy/lajush/actions/runs/48368310860)), so the change is on fastsh's side: between those runs fastsh's `true` fell from 0.596 ms to 0.343 ms while every other contender's got slower (pwsh 7 from 0.659 ms to 0.971 ms). Where lajush's own 0.4 ms per call goes is not yet measured; cutting it is open work.
 
 ## License
 
