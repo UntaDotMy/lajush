@@ -1,0 +1,255 @@
+//! Warm per-call cost of one command in lajush, fastsh and PowerShell 7 and
+//! 5.1, the four interleaved in every round so drift hits all of them.
+//!
+//! Run with `FASTSH_EXE=<path> cargo bench --bench calls`. lajush and fastsh
+//! answer over MCP stdio (`<exe> mcp`, tool `run`); PowerShell runs as one
+//! `-Command -` process per edition that reads a command, then an end marker.
+//! Every contender's first answer must hold the row's expected text, without
+//! an error, before anything is timed. The table goes to standard output and,
+//! when `GITHUB_STEP_SUMMARY` is set, to that file too; a wrong answer fails
+//! the run once the table is out.
+//!
+//! A round times calls until 100 ms have passed (at least 3 calls) and keeps
+//! the median call. A row is won only when lajush's slowest round is faster
+//! than every other contender's fastest; lost when its fastest round is
+//! slower than some other's slowest; otherwise undecided. A tie is a loss.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Bash command, its PowerShell equivalent, and text every answer must hold.
+const ROWS: &[(&str, &str, &str)] = &[
+    ("true", "$null", ""),
+    ("head -5 f300.txt", "Get-Content f300.txt -TotalCount 5", "line 5"),
+    ("cat f300.txt", "Get-Content f300.txt", "line 300"),
+    ("tail -5 f300.txt", "Get-Content f300.txt -Tail 5", "line 296"),
+    ("tail -5 big.txt", "Get-Content big.txt -Tail 5", "line 105000"),
+    ("cat f300.txt | tail -5", "Get-Content f300.txt | Select-Object -Last 5", "line 296"),
+    ("cat big.txt | tail -5", "Get-Content big.txt | Select-Object -Last 5", "line 105000"),
+    ("tail -c 100 big.txt", "Get-Content big.txt -Tail 9", "line 105000"),
+    ("tail -n 50000 big.txt | grep -c 7", "(Get-Content big.txt -Tail 50000 | Select-String 7).Count", "23756"),
+    ("tail -n +100000 big.txt | grep -c 7", "(Get-Content big.txt | Select-Object -Skip 99999 | Select-String 7).Count", "1355"),
+    ("grep -n 'line 29' f300.txt", "Select-String 'line 29' f300.txt", "299:"),
+    ("grep -c . big.txt", "(Select-String . big.txt).Count", "105000"),
+    ("grep -n 'line 1049' big.txt | tail -1", "Select-String 'line 1049' big.txt | Select-Object -Last 1", "104999:"),
+    ("wc -l big.txt", "(Get-Content big.txt).Count", "105000"),
+    ("sed -n 5p f300.txt", "(Get-Content f300.txt)[4]", "line 5"),
+    ("ls", "Get-ChildItem -Name", "f300.txt"),
+    ("sort f300.txt | head -3", "Get-Content f300.txt | Sort-Object | Select-Object -First 3", "line 10"),
+    ("cut -c1-6 f300.txt | tail -1", "(Get-Content f300.txt -Tail 1).Substring(0, 6)", "line 3"),
+    ("uniq f300.txt | wc -l", "(Get-Content f300.txt | Get-Unique).Count", "300"),
+    ("tr a-z A-Z < f300.txt | head -1", "(Get-Content f300.txt -TotalCount 1).ToUpper()", "LINE 1"),
+];
+
+const ROUNDS: usize = 7;
+const ROUND_TIME: Duration = Duration::from_millis(100);
+const MARKER: &str = "@@LAJUSH-BENCH-END@@";
+
+/// One way of running a command, kept warm between calls.
+enum Runner {
+    /// An MCP stdio server and the name of its command argument.
+    Mcp { input: ChildStdin, output: BufReader<ChildStdout>, arg: &'static str, next_id: u64 },
+    /// A PowerShell reading commands from standard input.
+    Shell { input: ChildStdin, output: BufReader<ChildStdout> },
+}
+
+struct Contender {
+    name: &'static str,
+    child: Child,
+    runner: Runner,
+}
+
+impl Contender {
+    fn mcp(name: &'static str, exe: &Path, arg: &'static str, dir: &Path) -> Self {
+        let mut child = Command::new(exe)
+            .arg("mcp")
+            .current_dir(dir)
+            .env("FASTSH_NO_METRICS", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("start {}: {e}", exe.display()));
+        let input = child.stdin.take().expect("piped stdin");
+        let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let mut c = Self { name, child, runner: Runner::Mcp { input, output, arg, next_id: 1 } };
+        c.request("initialize", serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "bench", "version": "0"}}));
+        c.send(&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        c
+    }
+
+    fn shell(name: &'static str, exe: &str, dir: &Path) -> Self {
+        let mut child = Command::new(exe)
+            .args(["-NoProfile", "-NonInteractive", "-Command", "-"])
+            .current_dir(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("start {exe}: {e}"));
+        let input = child.stdin.take().expect("piped stdin");
+        let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        Self { name, child, runner: Runner::Shell { input, output } }
+    }
+
+    /// One message, one write.
+    fn send(&mut self, msg: &serde_json::Value) {
+        let Runner::Mcp { input, .. } = &mut self.runner else { unreachable!("send is for MCP") };
+        let mut text = msg.to_string();
+        text.push('\n');
+        input.write_all(text.as_bytes()).expect("write to server");
+        input.flush().expect("flush to server");
+    }
+
+    fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let Runner::Mcp { next_id, .. } = &mut self.runner else { unreachable!("request is for MCP") };
+        let id = *next_id;
+        *next_id += 1;
+        self.send(&serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let Runner::Mcp { output, .. } = &mut self.runner else { unreachable!() };
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert!(output.read_line(&mut line).expect("read from server") > 0, "server ended");
+            let v: serde_json::Value = serde_json::from_str(&line).expect("JSON reply");
+            if v["id"] == id {
+                return v;
+            }
+        }
+    }
+
+    /// Runs `bash` (MCP) or `ps` (PowerShell); returns the answer's text and
+    /// whether it reports an error.
+    fn call(&mut self, bash: &str, ps: &str) -> (String, bool) {
+        match &mut self.runner {
+            Runner::Mcp { arg, .. } => {
+                let arg = *arg;
+                let reply = self.request("tools/call", serde_json::json!({"name": "run", "arguments": {arg: bash}}));
+                let result = &reply["result"];
+                let text = result["content"].as_array().map_or_else(String::new, |c| c.iter().filter_map(|x| x["text"].as_str()).collect());
+                let failed = result.is_null() || result["isError"] == serde_json::json!(true) || text.contains("[stderr]");
+                (text, failed)
+            }
+            Runner::Shell { input, output } => {
+                writeln!(input, "{ps}\n'{MARKER}'").expect("write to PowerShell");
+                input.flush().expect("flush to PowerShell");
+                let mut text = String::new();
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    assert!(output.read_line(&mut line).expect("read from PowerShell") > 0, "PowerShell ended");
+                    if line.trim_end() == MARKER {
+                        return (text, false);
+                    }
+                    text.push_str(&line);
+                }
+            }
+        }
+    }
+}
+
+/// Median, fastest and slowest round of one contender, in ms per call.
+#[derive(Clone, Copy)]
+struct Spread {
+    median: f64,
+    min: f64,
+    max: f64,
+}
+
+fn spread(mut rounds: Vec<f64>) -> Spread {
+    rounds.sort_by(f64::total_cmp);
+    Spread { median: rounds[rounds.len() / 2], min: rounds[0], max: rounds[rounds.len() - 1] }
+}
+
+/// The median call of one round.
+fn round(c: &mut Contender, bash: &str, ps: &str) -> f64 {
+    let mut calls = Vec::new();
+    let start = Instant::now();
+    while calls.len() < 3 || start.elapsed() < ROUND_TIME {
+        let t = Instant::now();
+        c.call(bash, ps);
+        calls.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    calls.sort_by(f64::total_cmp);
+    calls[calls.len() / 2]
+}
+
+/// Writes the inputs every row reads: f300.txt and big.txt.
+fn fixtures() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lajush-bench-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create the bench folder");
+    let lines = |n: u32| (1..=n).map(|i| format!("line {i}\n")).collect::<String>();
+    std::fs::write(dir.join("f300.txt"), lines(300)).expect("write f300.txt");
+    std::fs::write(dir.join("big.txt"), lines(105_000)).expect("write big.txt");
+    dir
+}
+
+fn main() {
+    let fastsh = std::env::var_os("FASTSH_EXE").expect("set FASTSH_EXE to the fastsh release exe");
+    let dir = fixtures();
+    let mut all = [
+        Contender::mcp("lajush", Path::new(env!("CARGO_BIN_EXE_lajush")), "command", &dir),
+        Contender::mcp("fastsh", Path::new(&fastsh), "cmd", &dir),
+        Contender::shell("pwsh 7", "pwsh", &dir),
+        Contender::shell("PowerShell 5.1", "powershell", &dir),
+    ];
+    let mut table = String::from(
+        "| bash command | PowerShell command | lajush | fastsh | pwsh 7 | PowerShell 5.1 | verdict |\n|---|---|---|---|---|---|---|\n",
+    );
+    let mut any_wrong = false;
+    for &(bash, ps, expect) in ROWS {
+        // A `|` ends a table cell even inside backticks.
+        let (bash_cell, ps_cell) = (bash.replace('|', "\\|"), ps.replace('|', "\\|"));
+        let mut wrong = Vec::new();
+        for c in &mut all {
+            let (text, failed) = c.call(bash, ps);
+            println!("{bash:?} {}: {:?}", c.name, text.chars().take(120).collect::<String>());
+            // lajush ends its answer with the exit status.
+            let bad_exit = c.name == "lajush" && !text.contains("[exit 0 ·");
+            if failed || bad_exit || !text.contains(expect) {
+                wrong.push(c.name);
+            }
+        }
+        if !wrong.is_empty() {
+            any_wrong = true;
+            table += &format!("| `{bash_cell}` | `{ps_cell}` | | | | | wrong answer: {} |\n", wrong.join(", "));
+            continue;
+        }
+        // One discarded round warms every contender up.
+        for c in &mut all {
+            round(c, bash, ps);
+        }
+        let mut rounds = vec![Vec::new(); all.len()];
+        for _ in 0..ROUNDS {
+            for (c, r) in all.iter_mut().zip(&mut rounds) {
+                r.push(round(c, bash, ps));
+            }
+        }
+        let spreads: Vec<Spread> = rounds.into_iter().map(spread).collect();
+        let ours = spreads[0];
+        let verdict = if spreads[1..].iter().all(|s| ours.max < s.min) {
+            "won"
+        } else if spreads[1..].iter().any(|s| ours.min > s.max) {
+            "lost"
+        } else {
+            "undecided"
+        };
+        let cells: Vec<String> = spreads.iter().map(|s| format!("{:.3} ({:.3}–{:.3})", s.median, s.min, s.max)).collect();
+        table += &format!("| `{bash_cell}` | `{ps_cell}` | {} | {verdict} |\n", cells.join(" | "));
+    }
+    let note = format!(
+        "\nms per call: median of {ROUNDS} rounds (fastest–slowest round); each round's value is its median call.\n"
+    );
+    println!("\n{table}{note}");
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(path).expect("open the step summary");
+        write!(f, "{table}{note}").expect("write the step summary");
+    }
+    for c in &mut all {
+        let _ = c.child.kill();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(!any_wrong, "some row had a wrong answer; see the table");
+}
