@@ -1,0 +1,90 @@
+# Commands that finish in time keep their output and status
+timeout 5 echo hi; echo $?
+timeout 5 echo a b 'c  d'
+timeout 5 cat words.txt
+printf 'in\n' | timeout 5 cat
+timeout 5 grep -c o words.txt
+timeout 5 false; echo $?
+timeout 5 grep -q zzz words.txt; echo $?
+timeout 5 ls missing.txt; echo $?
+timeout 5 sed -n 2p words.txt
+X=1; export X; timeout 5 printenv X
+Y=2; timeout 5 printenv Y; echo $?
+mkdir -p d1 && cd d1 && : > here && timeout 5 ls
+timeout 5 timeout 5 echo nested
+# Durations
+timeout 0 echo zero; echo $?
+timeout 0.5m echo m
+timeout 1h echo h
+timeout 1d echo d
+timeout 1s echo s
+timeout inf echo inf
+timeout INFINITY echo infinity
+timeout 1e3 echo e3
+timeout .5 echo half
+timeout ' 2' echo space
+timeout 0x10 echo hex
+timeout -- 1 echo dashes
+timeout -k 0 5 echo k0
+# Timing out
+timeout 0.2 sleep 5; echo $?
+timeout 1e-1 sleep 5; echo $?
+timeout 0x1p-3 sleep 5; echo $?
+timeout 0.003m sleep 5; echo $?
+timeout -s KILL 0.2 sleep 5; echo $?
+timeout -s 9 0.2 sleep 5; echo $?
+timeout -s sigkill 0.2 sleep 5; echo $?
+timeout -s Kill 0.2 sleep 5; echo $?
+timeout -p 0.2 sleep 5; echo $?
+timeout -p -s KILL 0.2 sleep 5; echo $?
+timeout -p -s HUP 0.2 sleep 5; echo $?
+timeout --signal=INT --preserve-status 0.2 sleep 5; echo $?
+timeout --signal=USR1 -p 0.2 sleep 5; echo $?
+timeout -s 300 -p 0.2 sleep 5; echo $?
+timeout -s RTMIN -p 0.2 sleep 5; echo $?
+timeout -s RTMAX-1 -p 0.2 sleep 5; echo $?
+timeout -k 1 0.2 sleep 5; echo $?
+timeout -f 0.2 sleep 5; echo $?
+timeout --foreground 0.2 sleep 5; echo $?
+timeout 0.2 sleep 5 | cat; echo $?
+timeout 0.2 cat; echo $?
+start=$(date +%s); timeout 0.3 sleep 4; end=$(date +%s); [ $((end - start)) -lt 3 ] && echo quick
+# --verbose
+timeout -v 0.2 sleep 5; echo $?
+timeout --verbose -s 9 0.2 sleep 5; echo $?
+timeout -v -s HUP 0.2 sleep 5; echo $?
+timeout -v -s 0 -k 0.3 0.1 sleep 5; echo $?
+timeout -v -s EXIT -k 0.3 0.1 sleep 5; echo $?
+timeout -v -k 1 0.2 sleep 5; echo $?
+timeout -v 5 echo quiet; echo $?
+timeout -v 0.2 sleep 5 2>&1 | sed 's/sleep/SLEEP/'
+# Errors
+timeout; echo $?
+timeout 5; echo $?
+timeout x echo; echo $?
+timeout 1x echo; echo $?
+timeout 1ss echo; echo $?
+timeout '1 ' echo; echo $?
+timeout '' echo; echo $?
+timeout nan echo; echo $?
+timeout -- -1 echo; echo $?
+timeout -1 echo; echo $?
+timeout -k x 1 echo; echo $?
+timeout -k -1 1 echo; echo $?
+timeout -s FOO 1 echo; echo $?
+timeout -s 65 1 echo; echo $?
+timeout -s SIGFOO 1 echo; echo $?
+timeout -s '' 1 echo; echo $?
+timeout -s 1x 1 echo; echo $?
+timeout -s; echo $?
+timeout -x 1 echo; echo $?
+timeout --foo 1 echo; echo $?
+timeout --kill 1 echo; echo $?
+timeout --s=HUP 1 echo x; echo $?
+timeout --verbose=1 1 echo; echo $?
+timeout 1 nosuch; echo $?
+timeout 1 ./nosuch; echo $?
+timeout 1 sub/nosuch; echo $?
+timeout 1 ./sub; echo $?
+timeout 1 -v echo; echo $?
+timeout 1 '' ; echo $?
