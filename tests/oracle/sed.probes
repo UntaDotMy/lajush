@@ -1,0 +1,248 @@
+# GNU sed 4.10, one probe per line (see .github/workflows/oracle.yml).
+# Printing and line addresses
+sed -n 2p words.txt
+sed -n '$p' words.txt
+sed -n 2,4p words.txt
+sed -n '$!p' words.txt
+sed '2!d' words.txt
+sed -n 3,1p words.txt
+sed -n 2,+2p words.txt
+sed -n 2,~4p uniq.txt
+sed -n 1~3p uniq.txt
+sed -n 0~4p uniq.txt
+seq 10 | sed -n 0~3p
+seq 10 | sed 2~3d
+seq 10 | sed -n 3,~4p
+seq 10 | sed -n 7,3p
+seq 10 | sed -n '/5/,3p'
+seq 10 | sed -n '2,/[0-9]/p'
+seq 10 | sed -n '0,/1/p'
+seq 10 | sed -n '1,/1/p'
+seq 10 | sed '5,$d'
+seq 12 | sed -n '/1/{/2/p}'
+sed -n '/two/,/six/p' words.txt
+sed -n '/apple/Ip' uniq.txt
+sed -n '\%an%p' uniq.txt
+sed -n '\,a\,b,p' csv.txt
+sed -n '/two/,/six/{/four/!p}' words.txt
+sed -n '$p' words.txt empty.txt
+sed -s -n '$p' words.txt nonl.txt
+sed -n '$=' words.txt uniq.txt
+sed -s -n '$=' words.txt uniq.txt
+sed = nonl.txt
+sed -n '/one/=' words.txt
+sed F words.txt
+seq 3 | sed -s F
+sed '1d' words.txt uniq.txt
+sed -s '1d' words.txt uniq.txt
+sed -n 2p - < words.txt
+cat words.txt | sed -n '$p'
+# Quitting
+sed 3q words.txt
+sed 3Q words.txt
+sed 2q5 words.txt
+sed 2Q7 words.txt
+seq 3 | sed 'q 3'
+sed 2q words.txt nonl.txt
+seq 3 | sed -n '2{p;q}'
+seq 3 | sed '$Q'
+# Missing final newline
+sed p nonl.txt
+sed -n p nonl.txt
+sed '$d' nonl.txt
+sed '$a end' nonl.txt
+sed G nonl.txt
+sed -n 'H;${x;p}' nonl.txt
+# Substitution
+sed s/a/A/ uniq.txt
+sed s/a/A/g uniq.txt
+sed s/a/A/2 uniq.txt
+sed s/a/A/2g uniq.txt
+sed -n s/apple/X/p uniq.txt
+sed s/APPLE/x/I uniq.txt
+sed s/APPLE/x/gi uniq.txt
+sed 's/\(.\)\(.\)/\2\1/' words.txt
+sed -E 's/(.)(.)/\2\1/g' words.txt
+sed -r 's/(x)?y/[\1]/' fields.txt
+sed 's/[aeiou]/<&>/g' words.txt
+sed 's/one/a\&b/' words.txt
+sed 's/one/[\0]/' words.txt
+sed 's/a*/x/g' uniq.txt
+sed 's/b*/-/g' csv.txt
+sed 's/x*/-/2' csv.txt
+printf 'hello\n' | sed 's/l*/X/g'
+printf 'abc\n' | sed 's/b*/X/2'
+printf 'abc\n' | sed -E 's/b?/X/g'
+printf 'aaa\n' | sed s/a/b/3
+printf 'a.b.c\n' | sed 's/\./-/2g'
+printf 'a/b/c\n' | sed 's|/|:|g'
+printf 'a/b\n' | sed 's/[/]/X/'
+printf 'a|b\n' | sed 's|a\|b|X|'
+printf 'ab\n' | sed 's/a\|b/X/g'
+printf 'aXb\n' | sed s/x/-/I
+printf 'foo bar\n' | sed 's/\(foo\) \(bar\)/\2 \1/'
+sed 's/\w\+/\u&/g' words.txt
+sed 's/.*/\U&/' words.txt
+sed 's/\(\w\+\) \(\w\+\)/\U\1\E \2/' words.txt
+sed -E 's/(\w)(\w*)/\U\1\L\2/g' uniq.txt
+sed 's/\w\+/\L\u&/g' uniq.txt
+sed 's/\w\+/\U\l&/g' uniq.txt
+sed 's/e/\n/g' words.txt
+sed 's/e/\t/' words.txt | sed -n l
+sed 's/\x41/Z/' uniq.txt
+sed 's/a/\x26/' uniq.txt
+sed 's/\o141/Q/' uniq.txt
+sed 's/\d97/Q/' uniq.txt
+sed 's/p/\cA/' uniq.txt | sed -n l
+sed 's/a/b/;s/b/c/' csv.txt
+sed -e s/a/1/ -e s/b/2/ csv.txt
+sed --expression=s/a/z/ csv.txt
+sed -n 's/x/X/w out1.txt' fields.txt && cat out1.txt
+sed 's/é/E/g' utf8.txt
+sed 's/./[&]/3' utf8.txt
+sed -E 's/[[:upper:]]+/U/' uniq.txt
+sed -n '/^\s/p' words.txt
+sed -n '/\bfive\b/p' words.txt
+sed -n '/\<s/p' words.txt
+sed -n '/e\>/p' words.txt
+sed -n -E '/p{2}/p' uniq.txt
+sed -n '/p\{2\}/p' uniq.txt
+sed -n '/^$/=' words.txt
+# Multi-line pattern space and the M flag
+printf 'one\ntwo\n' | sed 'N;s/^two/2/M'
+printf 'one\ntwo\n' | sed 'N;s/one$/1/M'
+printf 'one\ntwo\n' | sed 'N;s/^two/2/'
+printf 'one\ntwo\n' | sed 'N;s/e.t/X/'
+printf 'one\ntwo\n' | sed 'N;s/e[^a]t/X/'
+printf 'one\ntwo\n' | sed 'N;s/e.t/X/M'
+printf 'one\ntwo\n' | sed 'N;s/$/!/Mg'
+printf 'one\ntwo\n' | sed 'N;s/^/>/Mg'
+printf 'one\ntwo\n' | sed 'N;s/\`/>/Mg'
+printf 'one\ntwo\n' | sed -n 'N;/^two/Mp'
+sed N words.txt
+sed '$!N;s/\n/ /' words.txt
+sed 'N;P;D' words.txt
+sed 'N;N;s/\n/+/g' words.txt
+sed ':a;N;$!ba;s/\n/,/g' words.txt
+sed '$!N;$!D' words.txt
+sed 'n;d' words.txt
+sed -n 'n;p' words.txt
+seq 5 | sed 'n;n;s/$/x/'
+seq 6 | sed -n 'p;n'
+# Hold space
+sed -n 'h;n;G;p' words.txt
+sed -n 'H;${x;s/\n/,/g;p}' words.txt
+sed '1!G;h;$!d' words.txt
+seq 3 | sed G
+seq 3 | sed 'x;G'
+seq 3 | sed -n 'x;p'
+sed 'z;s/^$/empty/' words.txt
+# Branches
+sed ':a;s/o/0/;ta' words.txt
+sed 's/o/0/;t;s/e/3/' words.txt
+sed 's/o/0/;T;s/e/3/' words.txt
+sed 'b end;s/o/0/;:end' words.txt
+printf '1234567\n' | sed -E ':a;s/^([0-9]+)([0-9]{3})/\1,\2/;ta'
+sed -n '/two/{n;p}' words.txt
+sed '2{p;p}' words.txt
+sed '/^$/d' words.txt
+# Text commands
+sed '2a hello' words.txt
+sed '2i\  hello' words.txt
+seq 3 | sed '2a   two-a'
+sed '2c changed' words.txt
+sed '2,3c changed' words.txt
+sed '2,3!c changed' words.txt
+sed '$!a ---' words.txt
+seq 7 | sed '0~3a ---'
+sed -e '1a\' -e 'x\' -e y words.txt
+seq 3 | sed '1d;a x'
+seq 3 | sed '2{=;p}'
+sed '1r nonl.txt' words.txt
+sed 'r nofile' fields.txt
+sed 'R uniq.txt' words.txt
+sed -n '2w out2.txt' words.txt && cat out2.txt
+sed -n 'W out3.txt' words.txt && cat out3.txt
+sed -n '1w /dev/stdout' words.txt
+# Transliteration, listing, -z
+sed y/abc/xyz/ csv.txt
+sed 'y/é/E/' utf8.txt
+printf 'abc\n' | sed 'y/abc/\n\t\\/' | sed -n l
+printf 'a/b\n' | sed 'y,/,|,'
+sed -n l tabs.txt
+sed -n l utf8.txt
+sed -n 'l 5' words.txt
+sed -l 6 -n l words.txt
+sed -n --line-length=5 l words.txt
+sed -n 'l 0' words.txt
+sed -n 'l 1' words.txt
+sed -n l nonl.txt
+sed -z 's/\n/,/g' words.txt
+printf 'a\nb\n' | sed -z 's/^./X/'
+# Scripts
+printf '2p\n' > sc.sed && sed -n -f sc.sed words.txt
+printf 's/one/1/\n$a\\\nlast\n' > sc2.sed && sed -f sc2.sed words.txt
+printf '#n\n2p\n' > sc3.sed && sed -f sc3.sed words.txt
+sed -e '#n' -e 2p words.txt
+sed '#n' words.txt
+sed -n '2p # comment' words.txt
+sed -n --posix 2p words.txt
+sed -u -n 2p words.txt
+sed --quiet 2p words.txt
+# In place
+cat words.txt > w1 && sed -i 's/o/0/' w1 && cat w1
+cat words.txt > w2 && sed -i.bak '1d' w2 && cat w2 w2.bak
+cat words.txt > w3 && cat csv.txt > w4 && sed -i '$d' w3 w4 && cat w3 w4
+cat words.txt > w5 && sed -n -i '$=' w5 && cat w5
+sed -i p nofile
+# Errors
+sed
+sed -n
+sed --bogus words.txt
+sed -x words.txt
+sed k words.txt
+sed s/a/b words.txt
+sed s/a/b/q words.txt
+sed s/a/b/gg words.txt
+sed s/a/b/pp words.txt
+sed s/a/b/2p3 words.txt
+sed s/a/b/0 words.txt
+sed 's/\(a/b/' words.txt
+sed -E 's/a/\1/' words.txt
+sed 's/a/\1/' words.txt
+sed '/a/,p' words.txt
+sed 0p words.txt
+sed '0,5p' words.txt
+sed +1p words.txt
+sed 1,2,3p words.txt
+sed '1!!p' words.txt
+sed '1#x' words.txt
+sed '1:a' words.txt
+sed : words.txt
+sed 1,2q words.txt
+sed 1,2= words.txt
+sed r words.txt
+sed y/abc/ words.txt
+sed y/abc/xy/ words.txt
+sed /x words.txt
+sed 'p x' words.txt
+sed '{p' words.txt
+sed 'p}' words.txt
+sed '1}' words.txt
+sed bx words.txt
+sed a words.txt
+sed '//p' words.txt
+sed -n '/one/{//p}' words.txt
+sed -n '/one/,//p' words.txt
+sed 's/[/x/' words.txt
+sed -e 's/a/b/' -e words.txt
+sed -n -e p -e '}' words.txt
+sed --sandbox 'r x' words.txt
+sed --sandbox 'w x' words.txt
+sed -f nofile.sed words.txt
+sed -n p nofile words.txt
+sed -n p sub words.txt
+sed -n '$p' words.txt nofile
+# Help and version
+sed --help
+sed --version
