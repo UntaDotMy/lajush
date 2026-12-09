@@ -1,0 +1,80 @@
+ls
+ls -1
+ls -r
+ls -m
+ls -m -w 30
+ls -C -w 40
+ls -x -w 40
+ls -C -w 40 -T 0
+ls -C -w 0
+ls --format=across -w 50
+ls --format=commas
+ls -F
+ls -p
+ls --file-type
+ls --indicator-style=slash
+ls --classify=never
+ls --color=never
+ls -k
+ls -R
+ls -d sub
+ls -d
+ls sub 'a b.txt' u1.txt
+ls u1.txt nosuch s1.txt
+ls nosuch
+ls -Q
+ls -b
+ls -N
+ls --quoting-style=shell-escape
+ls --quoting-style=shell
+ls --quoting-style=shell-always
+ls --quoting-style=c
+ls --quoting-style=escape
+ls --quoting-style=c-maybe
+ls --quoting-style=shell-escape -C -w 60
+ls -I '*.txt'
+ls --ignore='[a-m]*'
+ls --hide='*.txt'
+ls --hide='*.txt' -a sub
+ls -X
+ls -v
+ls -S
+ls --sort=size -r
+ls --sort=width
+ls --sort=extension -r
+ls --group-directories-first
+ls --zero sub
+ls -y
+ls --format=bogus
+ls --sort=bogus
+ls --time=bogus
+ls --quoting-style=bogus
+ls -w x
+ls -T x
+mkdir -p h && touch h/.x h/y h/.y~ h/z~ h/w.exe && ls -a h
+ls -A h
+ls -B h
+ls -aB h
+ls h/.x
+ls -A -m h
+touch -d '2020-01-01 00:00' h/y && touch -d '2021-06-01 12:00' h/z~ && touch -d '2019-03-04 05:06' h/.x && touch -d '2018-01-01 00:00' h/.y~ && touch -d '2022-02-02 02:02' h/w.exe && ls -At h
+ls -Atr h
+ls -lgG --time-style=long-iso h/y h/z~
+ls -lgG --time-style=full-iso h/y
+ls -lgG --time-style=iso h/y
+ls -lgG --time-style=+%Y/%m/%d h/y h/z~
+ls -lgG h/y
+ls -gG h/y
+ls -lgGF h/y
+ls -lgGh --time-style=+x all.bin bytes255.txt blanks.txt
+ls -lgG --si --time-style=+x bytes255.txt
+ls -lgG --block-size=K --time-style=+x bytes255.txt all.bin
+ls -lgG --block-size=1K --time-style=+x bytes255.txt all.bin
+ls -lgG --block-size=1 --time-style=+x bytes255.txt
+ls -lgG --block-size=bogus bytes255.txt
+ls -lgG --time-style=bogus h/y
+mkdir -p 'q d' && touch 'q d/a:b' 'q d/c,d' && ls -R 'q d'
+ls -R --quoting-style=shell-escape 'q d'
+ls -m --quoting-style=shell-escape 'q d'
+ls -Q 'q d' sub
+ls -R h sub
