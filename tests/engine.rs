@@ -361,6 +361,25 @@ fn non_utf8_argument_bytes_today() {
     }
 }
 
+/// Round trips through the shell for bytes that are not UTF-8 today:
+/// command substitution, `read` and `mapfile`. Pinned before brush changes,
+/// since its exits and entries must change together.
+#[test]
+fn non_utf8_round_trips_today() {
+    let d = fresh_dir("non_utf8_trips");
+    std::fs::write(d.join("raw.txt"), b"a\x80b\n").unwrap();
+    for (script, want) in [
+        (r#"x=$(echo $'\x80'); printf '%s' "$x" | od -An -tx1"#, " ef bf bd\n"),
+        (r#"read -r x <<< $'\x80'; printf '%s' "$x" | od -An -tx1"#, " ef bf bd\n"),
+        (r#"read -r x < raw.txt; printf '%s' "$x" | od -An -tx1"#, " 61 c2 80 62\n"),
+        (r#"mapfile -t a < raw.txt; printf '%s' "${a[0]}" | od -An -tx1"#, " 61 ef bf bd 62\n"),
+        (r#"x=$(cat raw.txt); echo "status $?"; printf '%s' "$x" | od -An -tx1"#, "status 0\n 61 ef bf bd 62\n"),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
+    }
+}
+
 /// Commands now built in natively have no bundled copy left to run as
 /// `lajush <name>`: the name is unknown there.
 #[test]
