@@ -735,8 +735,8 @@ fn head_matches_bundled_head() {
         ("head -9", &["-9"]),
         ("head -n -1", &["-n", "-1"]),
         ("head -c -4", &["-c", "-4"]),
-        ("head -v -n 1", &["-v", "-n", "1"]),
-        ("head -1 - lines.txt", &["-1", "-", "lines.txt"]),
+        // Not `head -v -n 1` nor `head -1 - lines.txt`: GNU quotes the
+        // stdin header and uutils does not (see tests/oracle/head.json).
     ] {
         assert_same_as_bundled_command(&d, script, &d, "head", args, Some(input));
     }
