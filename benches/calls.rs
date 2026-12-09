@@ -35,6 +35,7 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("grep -c . big.txt", "(Select-String . big.txt).Count", "105000"),
     ("grep -n 'line 1049' big.txt | tail -1", "Select-String 'line 1049' big.txt | Select-Object -Last 1", "104999:"),
     ("wc -l big.txt", "(Get-Content big.txt).Count", "105000"),
+    ("wc big.txt", "Get-Content big.txt | Measure-Object -Line -Word -Character", "210000"),
     ("sed -n 5p f300.txt", "(Get-Content f300.txt)[4]", "line 5"),
     ("ls", "Get-ChildItem -Name", "f300.txt"),
     ("sort f300.txt | head -3", "Get-Content f300.txt | Sort-Object | Select-Object -First 3", "line 10"),
