@@ -1,0 +1,104 @@
+# Records GNU's answers for every tests/oracle/<tool>.probes file, started by
+# hand (gh workflow run oracle.yml). GNU coreutils and sed are built from the
+# official tarballs, each checked against the SHA256 in its GNU release
+# announcement, and put first on PATH. The goldens come back as the run's
+# artifact; they are committed as tests/oracle/<tool>.json and replayed through
+# lajush by tests/engine.rs.
+name: oracle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  goldens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # coreutils-9.12 released [stable]: info-gnu 2026-09 msg00003.
+      COREUTILS: coreutils-9.12
+      COREUTILS_SHA256: pIAZhVlzPps9qZnpBUOsb4iKLKpUTY1mTFofF+Uo4hA=
+      # sed-4.10 released [stable]: info-gnu 2026-04 msg00009.
+      SED: sed-4.10
+      SED_SHA256: uOchgrLslqNXTimYxHt6qmTMIM4ADY6awxPMB87PKMc=
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download and check the GNU tarballs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gnu"
+          cd "$RUNNER_TEMP/gnu"
+          fetch() {
+            local dir=$1 name=$2 want=$3
+            curl -fsSL --retry 3 -o "$name.tar.xz" "https://ftp.gnu.org/gnu/$dir/$name.tar.xz"
+            local got
+            got=$(openssl dgst -sha256 -binary "$name.tar.xz" | base64)
+            if [ "$got" != "$want" ]; then
+              echo "::error::$name.tar.xz SHA256 $got, announcement says $want"
+              exit 1
+            fi
+            tar -xJf "$name.tar.xz"
+          }
+          fetch coreutils "$COREUTILS" "$COREUTILS_SHA256"
+          fetch sed "$SED" "$SED_SHA256"
+      - name: Build them (not installed)
+        run: |
+          set -euo pipefail
+          jobs=$(nproc)
+          for name in "$COREUTILS" "$SED"; do
+            (cd "$RUNNER_TEMP/gnu/$name" && ./configure --quiet --disable-nls && make -s -j"$jobs")
+          done
+      - name: Run the probes
+        env:
+          LC_ALL: C.UTF-8
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/gnu/$COREUTILS/src:$RUNNER_TEMP/gnu/$SED/sed:$PATH"
+          out="$RUNNER_TEMP/goldens"
+          mkdir -p "$out"
+          for probes in tests/oracle/*.probes; do
+            tool=$(basename "$probes" .probes)
+            work="$RUNNER_TEMP/work-$tool"
+            rm -rf "$work"
+            cp -R tests/oracle/fixtures "$work"
+            cases="$RUNNER_TEMP/cases-$tool.jsonl"
+            : > "$cases"
+            path=$(command -v "$tool")
+            case "$path" in
+              "$RUNNER_TEMP/gnu/"*) ;;
+              *) echo "::error::$tool resolves to $path, not the GNU build"; exit 1 ;;
+            esac
+            while IFS= read -r cmd || [ -n "$cmd" ]; do
+              case "$cmd" in ''|'#'*) continue ;; esac
+              set +e
+              # Only PATH, the locale and the zone reach a probe.
+              (cd "$work" && timeout 20 env -i PATH="$PATH" LC_ALL="$LC_ALL" TZ="$TZ" bash -c "$cmd" \
+                < /dev/null > "$RUNNER_TEMP/o" 2> "$RUNNER_TEMP/e")
+              status=$?
+              set -e
+              if [ "$status" -eq 124 ]; then
+                echo "::error::$tool probe timed out: $cmd"
+                exit 1
+              fi
+              # jq would replace bytes that are not UTF-8 without a word.
+              for stream in o e; do
+                if ! iconv -f UTF-8 -t UTF-8 "$RUNNER_TEMP/$stream" > /dev/null; then
+                  echo "::error::$tool probe output is not UTF-8: $cmd"
+                  exit 1
+                fi
+              done
+              jq -nc --arg cmd "$cmd" --rawfile stdout "$RUNNER_TEMP/o" --rawfile stderr "$RUNNER_TEMP/e" \
+                --argjson status "$status" '{cmd: $cmd, stdout: $stdout, stderr: $stderr, status: $status}' >> "$cases"
+            done < "$probes"
+            version=$("$tool" --version | sed -n 1p)
+            jq -s --arg version "$version" --arg path "$path" --arg locale "$LC_ALL" --arg commit "$GITHUB_SHA" \
+              '{oracle: {version: $version, path: $path, locale: $locale, commit: $commit}, cases: .}' "$cases" > "$out/$tool.json"
+            echo "$tool: $version ($path), $(jq '.cases | length' "$out/$tool.json") cases"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: goldens
+          path: ${{ runner.temp }}/goldens
