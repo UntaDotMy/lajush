@@ -102,9 +102,54 @@ fn clone_std(fd: impl std::os::fd::AsFd) -> Option<File> {
     fd.as_fd().try_clone_to_owned().ok().map(File::from)
 }
 
+/// A builtin's arguments as text. The shell carries bytes that are not UTF-8
+/// as stand-in characters; the builtins see U+FFFD in their place, as before
+/// the shell carried them.
+pub(crate) fn arg_texts(args: &[brush_core::commands::CommandArg]) -> Vec<String> {
+    args.iter().map(|a| brush_core::rawbytes::into_lossy(a.to_string())).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brush_core::rawbytes::{decode, encode, into_lossy, lossy, redecode, restore};
+
+    /// Bytes read into the shell come back out as the same bytes, and leave
+    /// as text as `from_utf8_lossy` makes them: every one- and two-byte input,
+    /// and every stand-in's own encoding, alone and between other bytes.
+    #[test]
+    fn bytes_round_trip_through_stand_ins() {
+        let mut inputs: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
+        inputs.extend((0..=0xFFFFu16).map(|w| w.to_be_bytes().to_vec()));
+        for hi in [0xBA, 0xBB] {
+            for lo in 0x80..=0xBF {
+                inputs.push(vec![0xF4, 0x8F, hi, lo]);
+                inputs.push(vec![b'a', 0xF4, 0x8F, hi, lo, 0x80, b'b']);
+            }
+        }
+        inputs.push(b"\xe3\x80a".to_vec());
+        for bytes in &inputs {
+            let text = decode(bytes);
+            assert_eq!(&*encode(&text), bytes.as_slice(), "{bytes:x?}");
+            assert_eq!(decode(&encode(&text)), text, "{bytes:x?}");
+            assert_eq!(lossy(&text), String::from_utf8_lossy(bytes), "{bytes:x?}");
+            assert_eq!(into_lossy(text), String::from_utf8_lossy(bytes), "{bytes:x?}");
+        }
+        // Bytes built from shell text (as escape expansion builds them) hold
+        // each stand-in's encoding, which means the byte it stands in for.
+        for b in 0x80..=0xFFu8 {
+            let text = decode(&[b]);
+            assert_eq!(&*restore(text.as_bytes()), [b].as_slice(), "{b:x}");
+            let built = [b"<".as_slice(), text.as_bytes(), b"\xff>".as_slice()].concat();
+            assert_eq!(&*restore(&built), [b'<', b, 0xFF, b'>'].as_slice(), "{b:x}");
+            assert_eq!(redecode(&built), decode(&[b'<', b, 0xFF, b'>']), "{b:x}");
+        }
+        // One stand-in per byte, not one U+FFFD per bad sequence.
+        assert_eq!(decode(b"\xe3\x80a").chars().count(), 3);
+        assert_eq!(decode(b"\xf4\x8f\xba\x80").chars().count(), 4);
+        // Text that is UTF-8 and holds no stand-in is left as it is.
+        assert_eq!(decode("é€x".as_bytes()), "é€x");
+    }
 
     #[test]
     fn names_are_quoted_as_gnu_quotes_them() {

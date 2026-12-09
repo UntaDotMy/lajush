@@ -323,7 +323,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Head {
     type Error = brush_core::Error;
 
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
+        let args = crate::builtin_io::arg_texts(&self.args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let options = match parse(&args) {
             Ok(Parsed::Run(options)) => options,

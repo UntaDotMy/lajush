@@ -120,11 +120,12 @@ strip = true
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # brush from the fork that carries lajush's changes, pinned by commit. The
-# commit is upstream's brush-shell-v0.5.0 tag (brush-core 0.6.0) until a
-# change lands there; every brush crate must come from the same source.
+# commit is upstream's brush-shell-v0.5.0 tag (brush-core 0.6.0) plus one change:
+# bytes that are not UTF-8 travel through the shell as stand-in characters
+# (brush_core::rawbytes). Every brush crate must come from the same source.
 [patch.crates-io]
-brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "c10a42388bced8949a905fb784040ca31eb1ae93" }
-brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "c10a42388bced8949a905fb784040ca31eb1ae93" }
-brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "c10a42388bced8949a905fb784040ca31eb1ae93" }
-brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "c10a42388bced8949a905fb784040ca31eb1ae93" }
-brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "c10a42388bced8949a905fb784040ca31eb1ae93" }
+brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "fb5d4ec65e776dabfe70e2b16d8bb07be7d6dcef" }
+brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "fb5d4ec65e776dabfe70e2b16d8bb07be7d6dcef" }
+brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "fb5d4ec65e776dabfe70e2b16d8bb07be7d6dcef" }
+brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "fb5d4ec65e776dabfe70e2b16d8bb07be7d6dcef" }
+brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "fb5d4ec65e776dabfe70e2b16d8bb07be7d6dcef" }
