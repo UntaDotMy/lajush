@@ -1,21 +1,23 @@
 //! `lajush mcp`: an MCP server on stdin and stdout with one tool, `run`,
-//! backed by a [`Session`].
+//! backed by a [`Session`]. Messages are JSON-RPC 2.0, one per line.
+//!
+//! Speed: two threads take turns as the reader of stdin (the Leader/Followers
+//! pattern). The thread that reads a request gives the reader's turn to the
+//! other thread and then answers the request itself, so no hand-off between
+//! threads sits between a request arriving and its command starting. A call
+//! read while another runs waits in a queue; a cancellation takes effect at
+//! once, whichever thread reads it.
+//!
+//! Calls run one at a time. A cancelled call gets no reply. When stdin ends,
+//! the running call is stopped, queued calls are dropped, and the server
+//! exits, which closes every worker's job.
 
-use std::io;
-use std::pin::Pin;
+use std::collections::VecDeque;
+use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Context, Poll};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-};
-use rmcp::service::RequestContext;
-use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
-use serde_json::{Value, json};
-use tokio::io::{AsyncRead, ReadBuf};
-use tokio_util::sync::CancellationToken;
+use serde_json::{Map, Value, json};
 
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
 use crate::session::{Outcome, Session, Status, WorkerProgram};
@@ -25,6 +27,16 @@ Each call runs in a fresh shell: variables, functions, aliases and `cd` do not c
 The reply is stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`; \
 long output is cut in the middle. \
 Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
+
+/// Protocol versions with an `initialize` handshake that this server speaks,
+/// oldest first; a client asking for another one gets the newest.
+const PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
+/// JSON-RPC error codes.
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
 
 /// Serves MCP on this process's stdin and stdout until stdin ends.
 pub fn main() -> u8 {
@@ -46,117 +58,246 @@ pub fn main() -> u8 {
             return 1;
         }
     };
-    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("lajush: cannot start the runtime: {e}");
-            return 1;
-        }
+    let server = Arc::new(Server::new(Session::new(config, program)));
+    let follower = {
+        let server = server.clone();
+        std::thread::spawn(move || server.serve())
     };
-    let gone = CancellationToken::new();
-    let server = Server { session: Arc::new(Mutex::new(Session::new(config, program))), gone: gone.clone() };
-    let stdin = EndSignal { inner: tokio::io::stdin(), gone };
-    runtime.block_on(async {
-        match server.serve((stdin, tokio::io::stdout())).await {
-            Ok(service) => {
-                let _ = service.waiting().await;
-                0
-            }
-            Err(e) => {
-                eprintln!("lajush: MCP start failed: {e}");
-                1
-            }
-        }
-    })
+    server.serve();
+    let _ = follower.join();
+    // Dropping the last handle drops the session, which closes every job.
+    0
 }
 
-/// Cancels `gone` when the client's stream ends, so calls still running stop
-/// at once instead of holding the server through rmcp's drain wait.
-struct EndSignal<R> {
-    inner: R,
-    gone: CancellationToken,
-}
-
-impl<R: AsyncRead + Unpin> AsyncRead for EndSignal<R> {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        let (room, before) = (buf.remaining(), buf.filled().len());
-        let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
-        match &polled {
-            // Nothing read into a buffer with room is the end of the stream.
-            Poll::Ready(Ok(())) if room > 0 && buf.filled().len() == before => self.gone.cancel(),
-            Poll::Ready(Err(_)) => self.gone.cancel(),
-            _ => {}
-        }
-        polled
-    }
-}
-
-#[derive(Clone)]
+/// The shared state of the two serving threads.
 struct Server {
-    session: Arc<Mutex<Session>>,
-    /// Cancelled when the client's stream ends.
-    gone: CancellationToken,
+    session: Mutex<Session>,
+    state: Mutex<State>,
+    /// Signalled when the reader's turn is free or the client is gone.
+    turn: Condvar,
 }
 
-impl ServerHandler for Server {
-    fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+#[derive(Default)]
+struct State {
+    /// A thread is reading stdin.
+    reading: bool,
+    /// A call is running; calls read meanwhile wait in `queue`.
+    busy: bool,
+    queue: VecDeque<(Value, Value)>,
+    /// The id and cancel flag of the running call.
+    running: Option<(Value, Arc<AtomicBool>)>,
+    /// Stdin has ended.
+    gone: bool,
+}
+
+/// What a message asks for.
+enum Message {
+    /// `tools/call`, with its id and params.
+    Call(Value, Value),
+    /// `notifications/cancelled` for this request id.
+    Cancel(Value),
+    /// Any other request, with its id, method and params.
+    Request(Value, String, Value),
+    /// A notification or response this server does not act on.
+    Ignored,
+    /// Not a JSON-RPC message: the error to send, with a null id.
+    Invalid(i64, String),
+}
+
+impl Server {
+    fn new(session: Session) -> Self {
+        Self { session: Mutex::new(session), state: Mutex::new(State::default()), turn: Condvar::new() }
     }
 
-    async fn list_tools(
-        &self,
-        _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
-    ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(vec![Tool::new("run", DESCRIPTION, Arc::new(input_schema()))]))
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn call_tool(
-        &self,
-        request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> Result<CallToolResponse, ErrorData> {
-        if request.name != "run" {
-            return Err(ErrorData::invalid_params(format!("unknown tool: {}", request.name), None));
+    /// One serving thread: waits for the reader's turn, reads one message,
+    /// gives the turn away, and acts on the message itself.
+    fn serve(&self) {
+        let mut line = Vec::new();
+        loop {
+            let mut state = self.state();
+            while state.reading && !state.gone {
+                state = self.turn.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+            if state.gone {
+                return;
+            }
+            state.reading = true;
+            drop(state);
+
+            line.clear();
+            let read = io::stdin().lock().read_until(b'\n', &mut line);
+
+            let mut state = self.state();
+            state.reading = false;
+            if matches!(read, Ok(0) | Err(_)) {
+                state.gone = true;
+                state.queue.clear();
+                if let Some((_, flag)) = &state.running {
+                    flag.store(true, Ordering::Release);
+                }
+                self.turn.notify_all();
+                return;
+            }
+            self.turn.notify_one();
+            match classify(&line) {
+                Message::Call(id, params) => {
+                    if state.busy {
+                        state.queue.push_back((id, params));
+                        continue;
+                    }
+                    state.busy = true;
+                    drop(state);
+                    self.run_calls(id, params);
+                }
+                Message::Cancel(id) => {
+                    match &state.running {
+                        Some((running, flag)) if *running == id => flag.store(true, Ordering::Release),
+                        _ => state.queue.retain(|(queued, _)| *queued != id),
+                    }
+                }
+                Message::Request(id, method, params) => {
+                    drop(state);
+                    self.answer(id, &method, &params);
+                }
+                Message::Ignored => {}
+                Message::Invalid(code, message) => {
+                    drop(state);
+                    send(&error(&Value::Null, code, &message));
+                }
+            }
         }
-        let run = match RunArgs::parse(request.arguments.unwrap_or_default()) {
+    }
+
+    /// Runs a call, then every call queued meanwhile.
+    fn run_calls(&self, mut id: Value, mut params: Value) {
+        loop {
+            self.call(id, &params);
+            let mut state = self.state();
+            match state.queue.pop_front() {
+                Some((next_id, next_params)) => (id, params) = (next_id, next_params),
+                None => {
+                    state.busy = false;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Runs one `tools/call` and sends its reply, unless it was cancelled.
+    fn call(&self, id: Value, params: &Value) {
+        let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+        if name != "run" {
+            return send(&error(&id, INVALID_PARAMS, &format!("unknown tool: {name}")));
+        }
+        let arguments = match params.get("arguments") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(map)) => map.clone(),
+            Some(other) => return send(&error(&id, INVALID_PARAMS, &format!("`arguments` must be an object, not {other}"))),
+        };
+        let run = match RunArgs::parse(arguments) {
             Ok(run) => run,
-            Err(message) => return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into()),
+            Err(message) => return send(&reply(&id, tool_result(&message, true))),
         };
-        // One flag per call, made before the session lock so a call
-        // cancelled while it waits for the lock never reaches a worker.
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (session, flag) = (self.session.clone(), cancel.clone());
-        let mut call = tokio::task::spawn_blocking(move || {
-            let mut session = session.lock().unwrap_or_else(PoisonError::into_inner);
-            if flag.load(Ordering::Acquire) {
-                return None;
+        let flag = Arc::new(AtomicBool::new(false));
+        {
+            let mut state = self.state();
+            if state.gone {
+                return;
             }
-            Some(session.run(&run.command, run.cwd.as_deref(), run.timeout, Some(&flag)))
-        });
-        let joined = tokio::select! {
-            joined = &mut call => joined,
-            () = context.ct.cancelled() => {
-                cancel.store(true, Ordering::Release);
-                call.await
+            state.running = Some((id.clone(), flag.clone()));
+        }
+        let outcome = self.session.lock().unwrap_or_else(PoisonError::into_inner).run(
+            &run.command,
+            run.cwd.as_deref(),
+            run.timeout,
+            Some(&*flag),
+        );
+        self.state().running = None;
+        // A cancelled request gets no reply.
+        if outcome.status != Status::Cancelled {
+            let (text, is_error) = render(&outcome);
+            send(&reply(&id, tool_result(&text, is_error)));
+        }
+    }
+
+    /// Answers a request other than `tools/call`.
+    fn answer(&self, id: Value, method: &str, params: &Value) {
+        let result = match method {
+            "initialize" => {
+                let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
+                let version = if PROTOCOL_VERSIONS.contains(&asked) { asked } else { PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.len() - 1] };
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "lajush", "version": env!("CARGO_PKG_VERSION")}
+                })
             }
-            () = self.gone.cancelled() => {
-                cancel.store(true, Ordering::Release);
-                call.await
-            }
+            "ping" => json!({}),
+            "tools/list" => json!({"tools": [{"name": "run", "description": DESCRIPTION, "inputSchema": input_schema()}]}),
+            _ => return send(&error(&id, METHOD_NOT_FOUND, &format!("method not found: {method}"))),
         };
-        let (text, error) = match joined.map_err(|e| ErrorData::internal_error(e.to_string(), None))? {
-            Some(outcome) => render(&outcome),
-            None => ("[cancelled before it started]".to_owned(), true),
-        };
-        let content = vec![ContentBlock::text(text)];
-        Ok(if error { CallToolResult::error(content) } else { CallToolResult::success(content) }.into())
+        send(&reply(&id, result));
     }
 }
 
-fn input_schema() -> JsonObject {
+/// Reads one line as a JSON-RPC message.
+fn classify(line: &[u8]) -> Message {
+    let text = line.trim_ascii();
+    if text.is_empty() {
+        return Message::Ignored;
+    }
+    let message: Value = match serde_json::from_slice(text) {
+        Ok(m) => m,
+        Err(e) => return Message::Invalid(PARSE_ERROR, format!("not JSON: {e}")),
+    };
+    let Value::Object(fields) = message else {
+        return Message::Invalid(INVALID_REQUEST, "a message must be a JSON object".into());
+    };
+    let Some(method) = fields.get("method").and_then(Value::as_str) else {
+        // A response to a request of ours; this server sends none.
+        return Message::Ignored;
+    };
+    let params = fields.get("params").cloned().unwrap_or(Value::Null);
+    match (fields.get("id"), method) {
+        (None, "notifications/cancelled") => match params.get("requestId") {
+            Some(id) => Message::Cancel(id.clone()),
+            None => Message::Ignored,
+        },
+        (None, _) => Message::Ignored,
+        (Some(id), "tools/call") => Message::Call(id.clone(), params),
+        (Some(id), _) => Message::Request(id.clone(), method.to_owned(), params),
+    }
+}
+
+fn reply(id: &Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn error(id: &Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn tool_result(text: &str, is_error: bool) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+}
+
+/// Writes one message as one line.
+fn send(message: &Value) {
+    let mut line = message.to_string();
+    line.push('\n');
+    let mut out = io::stdout().lock();
+    // A client that stopped reading also closes stdin, which ends the server.
+    let _ = out.write_all(line.as_bytes());
+    let _ = out.flush();
+}
+
+fn input_schema() -> Value {
     let default_ms = Config::default().timeout.get().as_millis();
-    let schema = json!({
+    json!({
         "type": "object",
         "properties": {
             "command": {"type": "string", "description": "Bash command line to run."},
@@ -172,9 +313,7 @@ fn input_schema() -> JsonObject {
         },
         "required": ["command"],
         "additionalProperties": false
-    });
-    let Value::Object(schema) = schema else { unreachable!("a JSON object literal") };
-    schema
+    })
 }
 
 /// The arguments of one `run` call, checked.
@@ -188,7 +327,7 @@ struct RunArgs {
 impl RunArgs {
     /// Checks the arguments; the error names the argument at fault. A null
     /// value counts as absent, as some clients send one for an unset field.
-    fn parse(arguments: JsonObject) -> Result<Self, String> {
+    fn parse(arguments: Map<String, Value>) -> Result<Self, String> {
         if let Some(key) = arguments.keys().find(|k| !["command", "cwd", "timeout_ms"].contains(&k.as_str())) {
             return Err(format!("unknown argument `{key}`; the arguments are command, cwd and timeout_ms"));
         }
@@ -304,5 +443,19 @@ mod tests {
     #[test]
     fn the_schema_maximum_is_the_timeout_limit() {
         assert_eq!(input_schema()["properties"]["timeout_ms"]["maximum"], json!(MAX_TIMEOUT.as_millis() as u64));
+    }
+
+    #[test]
+    fn messages_are_classified() {
+        assert!(matches!(classify(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#), Message::Call(..)));
+        assert!(matches!(
+            classify(br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a"}}"#),
+            Message::Cancel(Value::String(_))
+        ));
+        assert!(matches!(classify(br#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#), Message::Request(..)));
+        assert!(matches!(classify(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), Message::Ignored));
+        assert!(matches!(classify(b"  \r\n"), Message::Ignored));
+        assert!(matches!(classify(b"{nope"), Message::Invalid(PARSE_ERROR, _)));
+        assert!(matches!(classify(b"[1]"), Message::Invalid(INVALID_REQUEST, _)));
     }
 }
