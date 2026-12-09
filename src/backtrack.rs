@@ -11,8 +11,8 @@
 //! stack, never by recursion, so a long line cannot overflow the thread's
 //! stack. A loop whose body matched nothing stops, so `\(a*\)*` ends.
 
-use regex_automata::util::look::LookMatcher;
-use regex_syntax::hir::{Class, Hir, HirKind, Look};
+use regex_automata::util::look::{Look, LookMatcher};
+use regex_syntax::hir::{Class, Hir, HirKind};
 
 use crate::gnu_regex::backref_of;
 use crate::utf8;
@@ -83,7 +83,8 @@ impl Backtrack {
             HirKind::Class(Class::Bytes(c)) => {
                 self.prog.push(Inst::ByteRanges(c.ranges().iter().map(|r| (r.start(), r.end())).collect()));
             }
-            HirKind::Look(look) => self.prog.push(Inst::Look(*look)),
+            // The two crates' assertions share one encoding.
+            HirKind::Look(look) => self.prog.push(Inst::Look(Look::from_repr(look.as_repr()).expect("a known assertion"))),
             HirKind::Repetition(rep) => {
                 for _ in 0..rep.min {
                     self.compile(&rep.sub);
