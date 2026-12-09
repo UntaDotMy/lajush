@@ -1,0 +1,490 @@
+{
+  "oracle": {
+    "version": "ls (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/ls",
+    "locale": "C.UTF-8",
+    "commit": "28b17c750eddfb881ae3672527f464d1dcb8c559"
+  },
+  "cases": [
+    {
+      "cmd": "ls",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -1",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -r",
+      "stdout": "zt.txt\nz.txt\nws.txt\nwords.txt\nwidths.txt\nutf8.txt\nuniq.txt\nu2.txt\nu1.txt\ntabs.txt\nsub\nseps.txt\ns2.txt\ns1.txt\nnonl.txt\nmb.txt\nlist0e.txt\nlist0dash.txt\nlist0.txt\nfields.txt\neuro.txt\nempty.txt\ncutoff.txt\ncutf.txt\ncut.txt\ncsv.txt\nbytes255.txt\nbytes.txt\nblanks.txt\nbinary.dat\nbad.txt\nall.bin\na b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -m",
+      "stdout": "a b.txt, all.bin, bad.txt, binary.dat, blanks.txt, bytes.txt, bytes255.txt,\ncsv.txt, cut.txt, cutf.txt, cutoff.txt, empty.txt, euro.txt, fields.txt,\nlist0.txt, list0dash.txt, list0e.txt, mb.txt, nonl.txt, s1.txt, s2.txt,\nseps.txt, sub, tabs.txt, u1.txt, u2.txt, uniq.txt, utf8.txt, widths.txt,\nwords.txt, ws.txt, z.txt, zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -m -w 30",
+      "stdout": "a b.txt, all.bin, bad.txt,\nbinary.dat, blanks.txt,\nbytes.txt, bytes255.txt,\ncsv.txt, cut.txt, cutf.txt,\ncutoff.txt, empty.txt,\neuro.txt, fields.txt,\nlist0.txt, list0dash.txt,\nlist0e.txt, mb.txt, nonl.txt,\ns1.txt, s2.txt, seps.txt, sub,\ntabs.txt, u1.txt, u2.txt,\nuniq.txt, utf8.txt,\nwidths.txt, words.txt, ws.txt,\nz.txt, zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -C -w 40",
+      "stdout": "a b.txt       empty.txt      sub\nall.bin       euro.txt\t     tabs.txt\nbad.txt       fields.txt     u1.txt\nbinary.dat    list0.txt      u2.txt\nblanks.txt    list0dash.txt  uniq.txt\nbytes.txt     list0e.txt     utf8.txt\nbytes255.txt  mb.txt\t     widths.txt\ncsv.txt       nonl.txt\t     words.txt\ncut.txt       s1.txt\t     ws.txt\ncutf.txt      s2.txt\t     z.txt\ncutoff.txt    seps.txt\t     zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -x -w 40",
+      "stdout": "a b.txt        all.bin\t   bad.txt\nbinary.dat     blanks.txt  bytes.txt\nbytes255.txt   csv.txt\t   cut.txt\ncutf.txt       cutoff.txt  empty.txt\neuro.txt       fields.txt  list0.txt\nlist0dash.txt  list0e.txt  mb.txt\nnonl.txt       s1.txt\t   s2.txt\nseps.txt       sub\t   tabs.txt\nu1.txt\t       u2.txt\t   uniq.txt\nutf8.txt       widths.txt  words.txt\nws.txt\t       z.txt\t   zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -C -w 40 -T 0",
+      "stdout": "a b.txt       empty.txt      sub\nall.bin       euro.txt       tabs.txt\nbad.txt       fields.txt     u1.txt\nbinary.dat    list0.txt      u2.txt\nblanks.txt    list0dash.txt  uniq.txt\nbytes.txt     list0e.txt     utf8.txt\nbytes255.txt  mb.txt         widths.txt\ncsv.txt       nonl.txt       words.txt\ncut.txt       s1.txt         ws.txt\ncutf.txt      s2.txt         z.txt\ncutoff.txt    seps.txt       zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -C -w 0",
+      "stdout": "a b.txt  all.bin  bad.txt  binary.dat  blanks.txt  bytes.txt  bytes255.txt  csv.txt  cut.txt  cutf.txt  cutoff.txt  empty.txt  euro.txt  fields.txt  list0.txt  list0dash.txt  list0e.txt  mb.txt  nonl.txt  s1.txt  s2.txt  seps.txt  sub  tabs.txt  u1.txt  u2.txt  uniq.txt  utf8.txt  widths.txt  words.txt  ws.txt  z.txt  zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --format=across -w 50",
+      "stdout": "a b.txt        all.bin\t   bad.txt\nbinary.dat     blanks.txt  bytes.txt\nbytes255.txt   csv.txt\t   cut.txt\ncutf.txt       cutoff.txt  empty.txt\neuro.txt       fields.txt  list0.txt\nlist0dash.txt  list0e.txt  mb.txt\nnonl.txt       s1.txt\t   s2.txt\nseps.txt       sub\t   tabs.txt\nu1.txt\t       u2.txt\t   uniq.txt\nutf8.txt       widths.txt  words.txt\nws.txt\t       z.txt\t   zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --format=commas",
+      "stdout": "a b.txt, all.bin, bad.txt, binary.dat, blanks.txt, bytes.txt, bytes255.txt,\ncsv.txt, cut.txt, cutf.txt, cutoff.txt, empty.txt, euro.txt, fields.txt,\nlist0.txt, list0dash.txt, list0e.txt, mb.txt, nonl.txt, s1.txt, s2.txt,\nseps.txt, sub, tabs.txt, u1.txt, u2.txt, uniq.txt, utf8.txt, widths.txt,\nwords.txt, ws.txt, z.txt, zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -F",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub/\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -p",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub/\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --file-type",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub/\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --indicator-style=slash",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub/\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --classify=never",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --color=never",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -k",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -R",
+      "stdout": ".:\na b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n\n./sub:\nx.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -d sub",
+      "stdout": "sub\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -d",
+      "stdout": ".\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls sub 'a b.txt' u1.txt",
+      "stdout": "a b.txt\nu1.txt\n\nsub:\nx.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls u1.txt nosuch s1.txt",
+      "stdout": "s1.txt\nu1.txt\n",
+      "stderr": "ls: cannot access 'nosuch': No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "ls nosuch",
+      "stdout": "",
+      "stderr": "ls: cannot access 'nosuch': No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "ls -Q",
+      "stdout": "\"a b.txt\"\n\"all.bin\"\n\"bad.txt\"\n\"binary.dat\"\n\"blanks.txt\"\n\"bytes.txt\"\n\"bytes255.txt\"\n\"csv.txt\"\n\"cut.txt\"\n\"cutf.txt\"\n\"cutoff.txt\"\n\"empty.txt\"\n\"euro.txt\"\n\"fields.txt\"\n\"list0.txt\"\n\"list0dash.txt\"\n\"list0e.txt\"\n\"mb.txt\"\n\"nonl.txt\"\n\"s1.txt\"\n\"s2.txt\"\n\"seps.txt\"\n\"sub\"\n\"tabs.txt\"\n\"u1.txt\"\n\"u2.txt\"\n\"uniq.txt\"\n\"utf8.txt\"\n\"widths.txt\"\n\"words.txt\"\n\"ws.txt\"\n\"z.txt\"\n\"zt.txt\"\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -b",
+      "stdout": "a\\ b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -N",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --quoting-style=shell-escape",
+      "stdout": "'a b.txt'\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --quoting-style=shell",
+      "stdout": "'a b.txt'\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --quoting-style=shell-always",
+      "stdout": "'a b.txt'\n'all.bin'\n'bad.txt'\n'binary.dat'\n'blanks.txt'\n'bytes.txt'\n'bytes255.txt'\n'csv.txt'\n'cut.txt'\n'cutf.txt'\n'cutoff.txt'\n'empty.txt'\n'euro.txt'\n'fields.txt'\n'list0.txt'\n'list0dash.txt'\n'list0e.txt'\n'mb.txt'\n'nonl.txt'\n's1.txt'\n's2.txt'\n'seps.txt'\n'sub'\n'tabs.txt'\n'u1.txt'\n'u2.txt'\n'uniq.txt'\n'utf8.txt'\n'widths.txt'\n'words.txt'\n'ws.txt'\n'z.txt'\n'zt.txt'\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --quoting-style=c",
+      "stdout": "\"a b.txt\"\n\"all.bin\"\n\"bad.txt\"\n\"binary.dat\"\n\"blanks.txt\"\n\"bytes.txt\"\n\"bytes255.txt\"\n\"csv.txt\"\n\"cut.txt\"\n\"cutf.txt\"\n\"cutoff.txt\"\n\"empty.txt\"\n\"euro.txt\"\n\"fields.txt\"\n\"list0.txt\"\n\"list0dash.txt\"\n\"list0e.txt\"\n\"mb.txt\"\n\"nonl.txt\"\n\"s1.txt\"\n\"s2.txt\"\n\"seps.txt\"\n\"sub\"\n\"tabs.txt\"\n\"u1.txt\"\n\"u2.txt\"\n\"uniq.txt\"\n\"utf8.txt\"\n\"widths.txt\"\n\"words.txt\"\n\"ws.txt\"\n\"z.txt\"\n\"zt.txt\"\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --quoting-style=escape",
+      "stdout": "a\\ b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --quoting-style=c-maybe",
+      "stdout": "a b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --quoting-style=shell-escape -C -w 60",
+      "stdout": "'a b.txt'       cutf.txt        nonl.txt   utf8.txt\n all.bin        cutoff.txt      s1.txt\t   widths.txt\n bad.txt        empty.txt       s2.txt\t   words.txt\n binary.dat     euro.txt        seps.txt   ws.txt\n blanks.txt     fields.txt      sub\t   z.txt\n bytes.txt      list0.txt       tabs.txt   zt.txt\n bytes255.txt   list0dash.txt   u1.txt\n csv.txt        list0e.txt      u2.txt\n cut.txt        mb.txt\t        uniq.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -I '*.txt'",
+      "stdout": "all.bin\nbinary.dat\nsub\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --ignore='[a-m]*'",
+      "stdout": "nonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --hide='*.txt'",
+      "stdout": "all.bin\nbinary.dat\nsub\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --hide='*.txt' -a sub",
+      "stdout": ".\n..\nx.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -X",
+      "stdout": "sub\nall.bin\nbinary.dat\na b.txt\nbad.txt\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -v",
+      "stdout": "all.bin\na b.txt\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -S all.bin bytes255.txt blanks.txt u1.txt empty.txt cut.txt",
+      "stdout": "bytes255.txt\nblanks.txt\nall.bin\nu1.txt\ncut.txt\nempty.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --sort=size -r all.bin u1.txt empty.txt bytes.txt cut.txt",
+      "stdout": "empty.txt\ncut.txt\nu1.txt\nbytes.txt\nall.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --sort=width",
+      "stdout": "sub\nz.txt\nmb.txt\ns1.txt\ns2.txt\nu1.txt\nu2.txt\nws.txt\nzt.txt\na b.txt\nall.bin\nbad.txt\ncsv.txt\ncut.txt\ncutf.txt\neuro.txt\nnonl.txt\nseps.txt\ntabs.txt\nuniq.txt\nutf8.txt\nbytes.txt\nempty.txt\nlist0.txt\nwords.txt\nbinary.dat\nblanks.txt\ncutoff.txt\nfields.txt\nlist0e.txt\nwidths.txt\nbytes255.txt\nlist0dash.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --sort=extension -r",
+      "stdout": "zt.txt\nz.txt\nws.txt\nwords.txt\nwidths.txt\nutf8.txt\nuniq.txt\nu2.txt\nu1.txt\ntabs.txt\nseps.txt\ns2.txt\ns1.txt\nnonl.txt\nmb.txt\nlist0e.txt\nlist0dash.txt\nlist0.txt\nfields.txt\neuro.txt\nempty.txt\ncutoff.txt\ncutf.txt\ncut.txt\ncsv.txt\nbytes255.txt\nbytes.txt\nblanks.txt\nbad.txt\na b.txt\nbinary.dat\nall.bin\nsub\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --group-directories-first",
+      "stdout": "sub\na b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls --zero sub",
+      "stdout": "x.txt\u0000",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -y",
+      "stdout": "",
+      "stderr": "ls: invalid option -- 'y'\nTry 'ls --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "ls --format=bogus",
+      "stdout": "",
+      "stderr": "ls: invalid argument ‘bogus’ for ‘--format’\nValid arguments are:\n  - ‘verbose’, ‘long’\n  - ‘commas’\n  - ‘horizontal’, ‘across’\n  - ‘vertical’\n  - ‘single-column’\nTry 'ls --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "ls --sort=bogus",
+      "stdout": "",
+      "stderr": "ls: invalid argument ‘bogus’ for ‘--sort’\nValid arguments are:\n  - ‘none’\n  - ‘size’\n  - ‘time’\n  - ‘version’\n  - ‘extension’\n  - ‘name’\n  - ‘width’\nTry 'ls --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "ls --time=bogus",
+      "stdout": "",
+      "stderr": "ls: invalid argument ‘bogus’ for ‘--time’\nValid arguments are:\n  - ‘atime’, ‘access’, ‘use’\n  - ‘ctime’, ‘status’\n  - ‘mtime’, ‘modification’\n  - ‘birth’, ‘creation’\nTry 'ls --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "ls --quoting-style=bogus",
+      "stdout": "",
+      "stderr": "ls: invalid argument ‘bogus’ for ‘--quoting-style’\nValid arguments are:\n  - ‘literal’\n  - ‘shell’\n  - ‘shell-always’\n  - ‘shell-escape’\n  - ‘shell-escape-always’\n  - ‘c’\n  - ‘c-maybe’\n  - ‘escape’\n  - ‘locale’\n  - ‘clocale’\nTry 'ls --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "ls -w x",
+      "stdout": "",
+      "stderr": "ls: invalid line width: ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "ls -T x",
+      "stdout": "",
+      "stderr": "ls: invalid tab size: ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "mkdir -p h && touch h/.x h/y h/.y~ h/z~ h/w.exe && ls -a h",
+      "stdout": ".\n..\n.x\n.y~\nw.exe\ny\nz~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -A h",
+      "stdout": ".x\n.y~\nw.exe\ny\nz~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -B h",
+      "stdout": "w.exe\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -aB h",
+      "stdout": ".\n..\n.x\nw.exe\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls h/.x",
+      "stdout": "h/.x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -A -m h",
+      "stdout": ".x, .y~, w.exe, y, z~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "touch -d '2020-01-01 00:00' h/y && touch -d '2021-06-01 12:00' h/z~ && touch -d '2019-03-04 05:06' h/.x && touch -d '2018-01-01 00:00' h/.y~ && touch -d '2022-02-02 02:02' h/w.exe && ls -At h",
+      "stdout": "w.exe\nz~\ny\n.x\n.y~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -Atr h",
+      "stdout": ".y~\n.x\ny\nz~\nw.exe\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --time-style=long-iso h/y h/z~",
+      "stdout": "-rw-r--r-- 1 0 2020-01-01 00:00 h/y\n-rw-r--r-- 1 0 2021-06-01 12:00 h/z~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --time-style=full-iso h/y",
+      "stdout": "-rw-r--r-- 1 0 2020-01-01 00:00:00.000000000 +0000 h/y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --time-style=iso h/y",
+      "stdout": "-rw-r--r-- 1 0 2020-01-01  h/y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --time-style=+%Y/%m/%d h/y h/z~",
+      "stdout": "-rw-r--r-- 1 0 2020/01/01 h/y\n-rw-r--r-- 1 0 2021/06/01 h/z~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG h/y",
+      "stdout": "-rw-r--r-- 1 0 Jan  1  2020 h/y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -gG h/y",
+      "stdout": "-rw-r--r-- 1 0 Jan  1  2020 h/y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgGF h/y",
+      "stdout": "-rw-r--r-- 1 0 Jan  1  2020 h/y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgGh --time-style=+x all.bin bytes255.txt blanks.txt",
+      "stdout": "-rw-r--r-- 1 256 x all.bin\n-rw-r--r-- 1 482 x blanks.txt\n-rw-r--r-- 1 510 x bytes255.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --si --time-style=+x bytes255.txt",
+      "stdout": "-rw-r--r-- 1 510 x bytes255.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --block-size=K --time-style=+x bytes255.txt all.bin",
+      "stdout": "-rw-r--r-- 1 1K x all.bin\n-rw-r--r-- 1 1K x bytes255.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --block-size=1K --time-style=+x bytes255.txt all.bin",
+      "stdout": "-rw-r--r-- 1 1 x all.bin\n-rw-r--r-- 1 1 x bytes255.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --block-size=1 --time-style=+x bytes255.txt",
+      "stdout": "-rw-r--r-- 1 510 x bytes255.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -lgG --block-size=bogus bytes255.txt",
+      "stdout": "",
+      "stderr": "ls: invalid --block-size argument ‘bogus’\n",
+      "status": 2
+    },
+    {
+      "cmd": "ls -lgG --time-style=bogus h/y",
+      "stdout": "",
+      "stderr": "ls: invalid argument ‘bogus’ for ‘time style’\nValid arguments are:\n  - [posix-]full-iso\n  - [posix-]long-iso\n  - [posix-]iso\n  - [posix-]locale\n  - +FORMAT (e.g., +%H:%M) for a 'date'-style format\nTry 'ls --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "mkdir -p 'q d' && touch 'q d/a b' 'q d/c,d' && ls -R 'q d'",
+      "stdout": "q d:\na b\nc,d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -R --quoting-style=shell-escape 'q d'",
+      "stdout": "'q d':\n'a b'\nc,d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -m --quoting-style=shell-escape 'q d'",
+      "stdout": "'a b', 'c,d'\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -Q 'q d' sub",
+      "stdout": "\"q d\":\n\"a b\"\n\"c,d\"\n\n\"sub\":\n\"x.txt\"\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "ls -R h sub",
+      "stdout": "h:\nw.exe\ny\nz~\n\nsub:\nx.txt\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
