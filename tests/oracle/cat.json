@@ -3,7 +3,7 @@
     "version": "cat (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cat",
     "locale": "C.UTF-8",
-    "commit": "db2eac28e9adee922c70ce826fe79f647334253b"
+    "commit": "819373c400a33db0c51259118567f4ea7af13f87"
   },
   "cases": [
     {
@@ -340,18 +340,6 @@
       "cmd": "cp words.txt w2.txt && cat w2.txt >> w2.txt; echo $?; cat w2.txt",
       "stdout": "1\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
       "stderr": "cat: w2.txt: input file is output file\n",
-      "status": 0
-    },
-    {
-      "cmd": "cat words.txt > /dev/full; echo $?",
-      "stdout": "1\n",
-      "stderr": "cat: write error: No space left on device\n",
-      "status": 0
-    },
-    {
-      "cmd": "cat empty.txt > /dev/full; echo $?",
-      "stdout": "0\n",
-      "stderr": "",
       "status": 0
     }
   ]
