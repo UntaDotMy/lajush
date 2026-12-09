@@ -1062,3 +1062,79 @@ fn tail_stops_when_its_reader_goes() {
         assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
     }
 }
+
+#[test]
+fn wc_runs_in_process() {
+    let o = run("wc_help", "help -d wc");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("wc - "), "{:?}", o.stdout);
+}
+
+/// The GNU release each tool's goldens must come from.
+fn oracle_version(tool: &str) -> &'static str {
+    if tool == "sed" { "(GNU sed) 4.10" } else { "(GNU coreutils) 9.12" }
+}
+
+/// GNU quotes some names with U+2018 and U+2019 in UTF-8 locales; lajush
+/// always uses `'`. The one difference the goldens are allowed.
+fn ascii_quotes(gnu: &str) -> String {
+    gnu.replace(['\u{2018}', '\u{2019}'], "'")
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            std::fs::create_dir(&target).unwrap();
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// Replays every `tests/oracle/<tool>.json` (GNU's answers, recorded by the
+/// oracle workflow from `<tool>.probes`) through lajush, in a copy of
+/// `tests/oracle/fixtures` with stdin from the null device, byte for byte.
+#[test]
+fn oracle_goldens_match() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("oracle");
+    let mut failures = Vec::new();
+    let mut goldens = 0;
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        goldens += 1;
+        let tool = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let golden: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let version = golden["oracle"]["version"].as_str().unwrap_or_default();
+        assert!(version.contains(oracle_version(&tool)), "{tool}.json comes from {version:?}");
+        let cases = golden["cases"].as_array().unwrap();
+        let probes = std::fs::read_to_string(root.join(format!("{tool}.probes"))).unwrap();
+        let probes: Vec<&str> = probes.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        let recorded: Vec<&str> = cases.iter().map(|c| c["cmd"].as_str().unwrap()).collect();
+        assert_eq!(recorded, probes, "{tool}.json is stale: rerun the oracle workflow for {tool}.probes");
+        let dir = fresh_dir(&format!("oracle_{tool}"));
+        copy_tree(&root.join("fixtures"), &dir);
+        for case in cases {
+            let cmd = case["cmd"].as_str().unwrap();
+            let want_out = ascii_quotes(case["stdout"].as_str().unwrap());
+            let want_err = ascii_quotes(case["stderr"].as_str().unwrap());
+            let want_code = case["status"].as_i64().and_then(|s| i32::try_from(s).ok());
+            let got = lajush_raw(&dir, &["run", cmd], &[], None);
+            if (got.code, got.stdout.as_slice(), got.stderr.as_slice()) != (want_code, want_out.as_bytes(), want_err.as_bytes()) {
+                failures.push(format!(
+                    "{tool}: {cmd}\n  gnu    {want_out:?} {want_err:?} [{want_code:?}]\n  lajush {:?} {:?} [{:?}]",
+                    String::from_utf8_lossy(&got.stdout),
+                    String::from_utf8_lossy(&got.stderr),
+                    got.code
+                ));
+            }
+        }
+    }
+    assert!(goldens > 0, "no goldens in {}", root.display());
+    assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
+}

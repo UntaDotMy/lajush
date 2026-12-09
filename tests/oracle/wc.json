@@ -1,0 +1,784 @@
+{
+  "oracle": {
+    "version": "wc (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/wc",
+    "locale": "C.UTF-8",
+    "commit": "d35935302b65666eb38fe665fa60b551ebaa9dc5"
+  },
+  "cases": [
+    {
+      "cmd": "wc words.txt",
+      "stdout": " 5  9 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -l words.txt",
+      "stdout": "5 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -w words.txt",
+      "stdout": "9 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -c words.txt",
+      "stdout": "50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -m words.txt",
+      "stdout": "50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L words.txt",
+      "stdout": "20 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -lw words.txt",
+      "stdout": " 5  9 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -cl words.txt",
+      "stdout": " 5 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -m utf8.txt",
+      "stdout": "26 utf8.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L utf8.txt",
+      "stdout": "15 utf8.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -w utf8.txt",
+      "stdout": "5 utf8.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc utf8.txt",
+      "stdout": " 3  5 43 utf8.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L tabs.txt",
+      "stdout": "17 tabs.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -m binary.dat",
+      "stdout": "8 binary.dat\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -w binary.dat",
+      "stdout": "4 binary.dat\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L binary.dat",
+      "stdout": "3 binary.dat\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc binary.dat",
+      "stdout": " 2  4 11 binary.dat\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc nonl.txt",
+      "stdout": " 1  3 16 nonl.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -l nonl.txt",
+      "stdout": "1 nonl.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc empty.txt",
+      "stdout": "0 0 0 empty.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L empty.txt",
+      "stdout": "0 empty.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc words.txt nonl.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 nonl.txt\n 6 12 66 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc words.txt nonl.txt empty.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 nonl.txt\n 0  0  0 empty.txt\n 6 12 66 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -l words.txt nonl.txt",
+      "stdout": " 5 words.txt\n 1 nonl.txt\n 6 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -c words.txt utf8.txt",
+      "stdout": "50 words.txt\n43 utf8.txt\n93 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc 'a b.txt'",
+      "stdout": "1 2 4 a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc < words.txt",
+      "stdout": " 5  9 50\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -l < words.txt",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -c < utf8.txt",
+      "stdout": "43\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt | wc",
+      "stdout": "      5       9      50\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt | wc -l",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt | wc -c",
+      "stdout": "50\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc - < words.txt",
+      "stdout": " 5  9 50 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc words.txt - < nonl.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 -\n 6 12 66 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc nope.txt",
+      "stdout": "",
+      "stderr": "wc: nope.txt: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc nope.txt words.txt",
+      "stdout": " 5  9 50 words.txt\n 5  9 50 total\n",
+      "stderr": "wc: nope.txt: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc sub",
+      "stdout": "      0       0       0 sub\n",
+      "stderr": "wc: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc -l sub words.txt",
+      "stdout": "      0 sub\n      5 words.txt\n      5 total\n",
+      "stderr": "wc: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --total=never words.txt nonl.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 nonl.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --total=only words.txt nonl.txt",
+      "stdout": "6 12 66\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --total=always words.txt",
+      "stdout": " 5  9 50 words.txt\n 5  9 50 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --total=auto words.txt nonl.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 nonl.txt\n 6 12 66 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --total=al words.txt",
+      "stdout": " 5  9 50 words.txt\n 5  9 50 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --total=bad words.txt",
+      "stdout": "",
+      "stderr": "wc: invalid argument ‘bad’ for ‘--total’\nValid arguments are:\n  - ‘auto’\n  - ‘always’\n  - ‘only’\n  - ‘never’\nTry 'wc --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --total words.txt",
+      "stdout": "",
+      "stderr": "wc: invalid argument ‘words.txt’ for ‘--total’\nValid arguments are:\n  - ‘auto’\n  - ‘always’\n  - ‘only’\n  - ‘never’\nTry 'wc --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --bytes --lines words.txt",
+      "stdout": " 5 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --chars utf8.txt",
+      "stdout": "26 utf8.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --words words.txt",
+      "stdout": "9 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --max-line-length tabs.txt",
+      "stdout": "17 tabs.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --lines --max-line-length words.txt nonl.txt",
+      "stdout": " 5 20 words.txt\n 1 10 nonl.txt\n 6 20 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --files0-from=list0.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 nonl.txt\n 6 12 66 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -l --files0-from=list0.txt",
+      "stdout": " 5 words.txt\n 1 nonl.txt\n 6 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --files0-from=list0.txt words.txt",
+      "stdout": "",
+      "stderr": "wc: extra operand 'words.txt'\nfile operands cannot be combined with --files0-from\nTry 'wc --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --files0-from=nope.txt",
+      "stdout": "",
+      "stderr": "wc: cannot open 'nope.txt' for reading: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --files0-from=- < list0.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 nonl.txt\n 6 12 66 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -x words.txt",
+      "stdout": "",
+      "stderr": "wc: invalid option -- 'x'\nTry 'wc --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --bogus words.txt",
+      "stdout": "",
+      "stderr": "wc: unrecognized option '--bogus'\nTry 'wc --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc -- words.txt",
+      "stdout": " 5  9 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -l -- -",
+      "stdout": "0 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "{ head -c 5 > /dev/null; wc -c; } < words.txt",
+      "stdout": "45\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat nonl.txt | wc -l words.txt -",
+      "stdout": "      5 words.txt\n      1 -\n      6 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc words.txt words.txt",
+      "stdout": "  5   9  50 words.txt\n  5   9  50 words.txt\n 10  18 100 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 1 seps.txt | tail -n 1 | wc -w",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 2 seps.txt | tail -n 1 | wc -w",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 3 seps.txt | tail -n 1 | wc -w",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 4 seps.txt | tail -n 1 | wc -w",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 5 seps.txt | tail -n 1 | wc -w",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 6 seps.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 7 seps.txt | tail -n 1 | wc -w",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 8 seps.txt | tail -n 1 | wc -w",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 9 seps.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc seps.txt",
+      "stdout": " 9 16 52 seps.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -m seps.txt",
+      "stdout": "36 seps.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L seps.txt",
+      "stdout": "4 seps.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 1 widths.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 2 widths.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 3 widths.txt | tail -n 1 | wc -L",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 4 widths.txt | tail -n 1 | wc -L",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 5 widths.txt | tail -n 1 | wc -L",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 6 widths.txt | tail -n 1 | wc -L",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 7 widths.txt | tail -n 1 | wc -L",
+      "stdout": "9\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 1 widths.txt | wc -m",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 2 widths.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc widths.txt",
+      "stdout": " 7 12 40 widths.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -m widths.txt",
+      "stdout": "34 widths.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L widths.txt",
+      "stdout": "9 widths.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc",
+      "stdout": "      0       0       0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -lw",
+      "stdout": "      0       0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "{ head -c 45 > /dev/null; wc; } < words.txt",
+      "stdout": " 1  1  5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "{ wc -c; cat; } < words.txt",
+      "stdout": "50\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --total=a words.txt",
+      "stdout": "",
+      "stderr": "wc: ambiguous argument ‘a’ for ‘--total’\nValid arguments are:\n  - ‘auto’\n  - ‘always’\n  - ‘only’\n  - ‘never’\nTry 'wc --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --total= words.txt",
+      "stdout": "",
+      "stderr": "wc: ambiguous argument ‘’ for ‘--total’\nValid arguments are:\n  - ‘auto’\n  - ‘always’\n  - ‘only’\n  - ‘never’\nTry 'wc --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --line words.txt",
+      "stdout": "5 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --debug -l words.txt 2>/dev/null",
+      "stdout": "5 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --files0-from=list0e.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 nonl.txt\n 6 12 66 total\n",
+      "stderr": "wc: list0e.txt:2: invalid zero-length file name\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'words.txt\\0-\\0' | wc --files0-from=-",
+      "stdout": "5 9 50 words.txt\n5 9 50 total\n",
+      "stderr": "wc: when reading file names from standard input, no file name of '-' allowed\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --files0-from=empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 1 seps.txt | tail -n 1 | wc -L",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 2 seps.txt | tail -n 1 | wc -L",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 3 seps.txt | tail -n 1 | wc -L",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 4 seps.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 5 seps.txt | tail -n 1 | wc -L",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 6 seps.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 7 seps.txt | tail -n 1 | wc -L",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 8 seps.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 9 seps.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -c sub",
+      "stdout": "0 sub\n",
+      "stderr": "wc: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "wc --total=always -l words.txt",
+      "stdout": "5 words.txt\n5 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'words.txt' | wc --files0-from=-",
+      "stdout": "5 9 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc --files0-from=list0dash.txt < nonl.txt",
+      "stdout": " 5  9 50 words.txt\n 1  3 16 -\n 6 12 66 total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 1 bad.txt | tail -n 1 | wc -m",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 1 bad.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 1 bad.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 2 bad.txt | tail -n 1 | wc -m",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 2 bad.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 2 bad.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 3 bad.txt | tail -n 1 | wc -m",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 3 bad.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 3 bad.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 4 bad.txt | tail -n 1 | wc -m",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 4 bad.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 4 bad.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 5 bad.txt | tail -n 1 | wc -m",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 5 bad.txt | tail -n 1 | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -n 5 bad.txt | tail -n 1 | wc -L",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -m cut.txt",
+      "stdout": "3 cut.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -w cut.txt",
+      "stdout": "2 cut.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -L cut.txt",
+      "stdout": "3 cut.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "wc -c cut.txt",
+      "stdout": "5 cut.txt\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
