@@ -25,6 +25,14 @@ Build from source with `cargo build --release` (Rust 1.99.0).
 | `find`, `timeout` | Not yet: they fail with an error that says so. |
 | `sed`, `awk` | Not built in yet: today they run whatever is on `PATH`. |
 
+### Bytes that are not UTF-8
+
+lajush runs on [a fork of brush](https://github.com/UntaDotMy/brush/tree/lajush) that keeps such bytes as bytes inside the shell, as bash does: in `$'\x80'`, `echo -e`, `printf` (also `-v`), `${x@E}`, command substitution, here strings, `read` and `mapfile`. Inside the shell each such byte is held as a reserved character, U+10FE80 to U+10FEFF, and turns back into the byte where `echo`, `printf`, here documents and here strings write it. Where text has to stay text, the bytes become U+FFFD, as before: a program's arguments and environment, file paths and globs, and lajush's own built-in commands. Known gaps:
+
+- A reserved character that comes from a script's text, an inherited environment value or a file name, or that escapes spell out (`printf '\xf4\x8f\xba\x80'`), is written as one byte, where bash writes its four bytes. Bytes read from a file or a pipe round-trip exactly.
+- Error messages show the reserved character where bash 5.2 shows `$'\200'`; `printf %q`, `declare -p` and `set -x` are expected to do the same but are not yet checked.
+- In a glob, a bad sequence split across two quoted parts gives two U+FFFD, where a path gives one.
+
 ## Benchmark
 
 [Run 48292048132](https://github.com/UntaDotMy/lajush/actions/runs/48292048132) of [`bench.yml`](.github/workflows/bench.yml) on 2026-12-09.
