@@ -411,7 +411,6 @@ dependencies = [
  "uu_tsort",
  "uu_uname",
  "uu_unexpand",
- "uu_uniq",
  "uu_unlink",
  "uu_vdir",
  "uu_whoami",
@@ -4241,17 +4240,6 @@ dependencies = [
  "fluent",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
-]
-
-[[package]]
-name = "uu_uniq"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53c59563ff6419f674e2cd5b50cef9f3a0f0e73a06291dd635c006fc253ad268"
-dependencies = [
- "clap",
- "fluent",
  "uucore",
 ]
 

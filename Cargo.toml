@@ -11,7 +11,7 @@ description = "Fast native Windows command runner and MCP server for AI agents"
 brush-builtins = "0.3"
 brush-core = "0.6"
 brush-coreutils-builtins = { version = "0.2", features = [
-    # Every bundled command except those now built in natively (wc, tail).
+    # Every bundled command except those now built in natively (wc, tail, uniq).
     "coreutils.arch",
     "coreutils.base32",
     "coreutils.base64",
@@ -87,7 +87,6 @@ brush-coreutils-builtins = { version = "0.2", features = [
     "coreutils.tsort",
     "coreutils.uname",
     "coreutils.unexpand",
-    "coreutils.uniq",
     "coreutils.unlink",
     "coreutils.vdir",
     "coreutils.whoami",
