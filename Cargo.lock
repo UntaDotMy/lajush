@@ -270,8 +270,7 @@ dependencies = [
 [[package]]
 name = "brush-builtins"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b69bfeac9bdda922f2ee5f5131613eb41063888633c8a81a43af40b194284ab"
+source = "git+https://github.com/UntaDotMy/brush?rev=c10a42388bced8949a905fb784040ca31eb1ae93#c10a42388bced8949a905fb784040ca31eb1ae93"
 dependencies = [
  "brush-core",
  "brush-parser",
@@ -294,8 +293,7 @@ dependencies = [
 [[package]]
 name = "brush-core"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "396ad7b0278bde970da6598d0d2c11eac2516d2b17bae188d1e7ba8ab9a5e886"
+source = "git+https://github.com/UntaDotMy/brush?rev=c10a42388bced8949a905fb784040ca31eb1ae93#c10a42388bced8949a905fb784040ca31eb1ae93"
 dependencies = [
  "async-recursion",
  "async-trait",
@@ -333,8 +331,7 @@ dependencies = [
 [[package]]
 name = "brush-coreutils-builtins"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64d1247d89d8ef2d32000f511374b00286bdf347a928876c3b2228a4b9093264"
+source = "git+https://github.com/UntaDotMy/brush?rev=c10a42388bced8949a905fb784040ca31eb1ae93#c10a42388bced8949a905fb784040ca31eb1ae93"
 dependencies = [
  "uu_arch",
  "uu_b2sum",
@@ -421,8 +418,7 @@ dependencies = [
 [[package]]
 name = "brush-parser"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2e186b26e0873145bf13e6b922ee3a87851ab73bc00388989fe8982b1de86e6"
+source = "git+https://github.com/UntaDotMy/brush?rev=c10a42388bced8949a905fb784040ca31eb1ae93#c10a42388bced8949a905fb784040ca31eb1ae93"
 dependencies = [
  "bon",
  "cached",
@@ -438,8 +434,7 @@ dependencies = [
 [[package]]
 name = "brush-winnow-args-adapter"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50434b8f40a4202e4e245cfc4b0154b149dd94a212afe2e47b8a6bebe79877ab"
+source = "git+https://github.com/UntaDotMy/brush?rev=c10a42388bced8949a905fb784040ca31eb1ae93#c10a42388bced8949a905fb784040ca31eb1ae93"
 dependencies = [
  "brush-core",
  "winnow-args",
