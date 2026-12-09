@@ -342,47 +342,74 @@ fn bundled_name_as_first_argument_runs_that_command() {
     assert!(o.stderr.starts_with("ls: cannot access 'C:/no/such/dir'"), "{:?}", o.stderr);
 }
 
-/// What becomes of argument bytes that are not UTF-8 today: brush reads
-/// `$'\x80'` as U+FFFD, and that is what builtins print and what a relaunched
-/// program (`basename` here) receives. Pinned before brush changes.
+/// Runs each script in `dir` and returns every one whose exit status, stdout
+/// or stderr differs from the expected, with what it gave instead.
+fn mismatches(dir: &Path, cases: &[(&str, &str)]) -> Vec<String> {
+    cases
+        .iter()
+        .filter_map(|&(script, want)| {
+            let o = lajush_in(dir, &["run", script]);
+            let got = (o.code, o.stdout.as_str(), o.stderr.as_str());
+            (got != (Some(0), want, "")).then(|| format!("{script}\n  want: {want:?}\n  got:  {got:?}"))
+        })
+        .collect()
+}
+
+/// Bytes that are not UTF-8 stay those bytes inside the shell, as in bash:
+/// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
+/// run as a process (`basename` here) gets U+FFFD in their place, as today,
+/// since a Windows command line is UTF-16 text; so do lajush's own builtins
+/// (all six named on one line here), as today.
 #[test]
-fn non_utf8_argument_bytes_today() {
-    for (script, want) in [
-        (r"printf '%s' $'\x80' | od -An -tx1", " ef bf bd\n"),
-        (r"echo -n $'\x80' | od -An -tx1", " ef bf bd\n"),
-        (r"basename $'a\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
-    ] {
-        let o = run("non_utf8_args", script);
-        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
-    }
+fn non_utf8_argument_bytes() {
+    let d = fresh_dir("non_utf8_args");
+    std::fs::write(d.join("no\u{FFFD}.txt"), b"hi\n").unwrap();
+    let f = r"$'no\x80.txt'";
+    let builtins = format!("cat {f}; head -1 {f}; tail -1 {f}; grep h {f}; uniq {f}; wc -c {f}");
+    let bad = mismatches(
+        &d,
+        &[
+            (r"printf '%s' $'\x80' | od -An -tx1", " 80\n"),
+            (r"echo -n $'\x80' | od -An -tx1", " 80\n"),
+            (r"echo -e '\x80' | od -An -tx1", " 80 0a\n"),
+            (r"printf '%s' $'\xe3\x80a' | od -An -tx1", " e3 80 61\n"),
+            (r"printf '%s' $'\xc0\xff' | od -An -tx1", " c0 ff\n"),
+            (r#"printf -v x '\x80'; printf '%s' "$x" | od -An -tx1"#, " 80\n"),
+            (r#"y=$'\x80'; printf -v x '%s' "$y"; printf '%s' "$x" | od -An -tx1"#, " 80\n"),
+            (r#"y=$'\x80'; printf '%s' "${y@E}" | od -An -tx1"#, " 80\n"),
+            (r"basename $'a\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
+            (r"basename $'a\xe3\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
+            (builtins.as_str(), "hi\nhi\nhi\nhi\nhi\n3 no\u{FFFD}.txt\n"),
+        ],
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
     for name in ["echo", "printf"] {
         let o = run("non_utf8_args_help", &format!("help -d {name}"));
         assert!(o.stdout.starts_with(&format!("{name} - ")) && !o.stdout.contains("bundled"), "{name}: {:?}", o.stdout);
     }
 }
 
-/// Round trips through the shell for bytes that are not UTF-8 today:
-/// command substitution, `read` and `mapfile`. Pinned before brush changes,
-/// since its exits and entries must change together.
+/// Bytes that are not UTF-8 round-trip through command substitution, here
+/// strings, `read` and `mapfile`, as in bash; so do the UTF-8 bytes of the
+/// characters the shell uses to stand in for them (`f4 8f ba 80` here).
 #[test]
-fn non_utf8_round_trips_today() {
+fn non_utf8_round_trips() {
     let d = fresh_dir("non_utf8_trips");
     std::fs::write(d.join("raw.txt"), b"a\x80b\n").unwrap();
-    for (script, want) in [
-        (r#"x=$(echo $'\x80'); printf '%s' "$x" | od -An -tx1"#, " ef bf bd\n"),
-        (r#"read -r x <<< $'\x80'; printf '%s' "$x" | od -An -tx1"#, " ef bf bd\n"),
-        (r#"read -r x < raw.txt; printf '%s' "$x" | od -An -tx1"#, " 61 c2 80 62\n"),
-        (r#"mapfile -t a < raw.txt; printf '%s' "${a[0]}" | od -An -tx1"#, " 61 ef bf bd 62\n"),
-    ] {
-        let o = lajush_in(&d, &["run", script]);
-        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
-    }
-    // Command substitution over such bytes ends the whole script today.
-    let o = lajush_in(&d, &["run", r#"x=$(cat raw.txt); echo "status $?""#]);
-    assert_eq!(
-        (o.code, o.stdout.as_str(), o.stderr.as_str()),
-        (Some(1), "", "error: i/o error: stream did not contain valid UTF-8\n")
+    std::fs::write(d.join("stand_in.txt"), b"\xf4\x8f\xba\x80\n").unwrap();
+    let bad = mismatches(
+        &d,
+        &[
+            (r#"x=$(echo $'\x80'); printf '%s' "$x" | od -An -tx1"#, " 80\n"),
+            (r#"read -r x <<< $'\x80'; printf '%s' "$x" | od -An -tx1"#, " 80\n"),
+            (r#"read -r x < raw.txt; printf '%s' "$x" | od -An -tx1"#, " 61 80 62\n"),
+            (r#"mapfile -t a < raw.txt; printf '%s' "${a[0]}" | od -An -tx1"#, " 61 80 62\n"),
+            (r#"x=$(cat raw.txt); echo "status $?"; printf '%s' "$x" | od -An -tx1"#, "status 0\n 61 80 62\n"),
+            (r#"x=$(cat stand_in.txt); printf '%s' "$x" | od -An -tx1"#, " f4 8f ba 80\n"),
+            (r#"read -r x < stand_in.txt; printf '%s' "$x" | od -An -tx1"#, " f4 8f ba 80\n"),
+        ],
     );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// Commands now built in natively have no bundled copy left to run as
