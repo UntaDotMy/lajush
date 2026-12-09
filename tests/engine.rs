@@ -1081,6 +1081,21 @@ fn wc_runs_in_process() {
     assert!(o.stdout.starts_with("wc - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
 }
 
+/// `uniq`'s second operand is its output file. As GNU opens the input
+/// first, a missing input leaves the output file as it was.
+#[test]
+fn uniq_writes_its_output_file() {
+    let d = fresh_dir("uniq_out");
+    std::fs::write(d.join("in.txt"), "a\na\nb").unwrap();
+    std::fs::write(d.join("out.txt"), "old\n").unwrap();
+    let o = lajush_in(&d, &["run", "uniq missing.txt out.txt"]);
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(1), "", "uniq: missing.txt: No such file or directory\n"));
+    assert_eq!(std::fs::read_to_string(d.join("out.txt")).unwrap(), "old\n");
+    let o = lajush_in(&d, &["run", "uniq -c in.txt out.txt"]);
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "", ""));
+    assert_eq!(std::fs::read_to_string(d.join("out.txt")).unwrap(), "      2 a\n      1 b\n");
+}
+
 #[test]
 fn uniq_runs_in_process() {
     let o = run("uniq_help", "help -d uniq");

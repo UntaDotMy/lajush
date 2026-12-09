@@ -33,9 +33,17 @@ pub(crate) enum Item {
 /// which comes last, so a caller acting in order sees what came before it
 /// (GNU tools act on `--help` even when a bad option follows).
 pub(crate) fn scan(args: &[&str], spec: &Spec) -> Vec<Result<Item, String>> {
+    scan_with_end(args, spec).0
+}
+
+/// [`scan`], also giving how many items came before the `--` that ended the
+/// options, if one did (some commands read an operand differently on each
+/// side of it).
+pub(crate) fn scan_with_end(args: &[&str], spec: &Spec) -> (Vec<Result<Item, String>>, Option<usize>) {
     let mut items = Vec::with_capacity(args.len());
-    let error = scan_into(args, spec, &mut items).err();
-    items.into_iter().map(Ok).chain(error.map(Err)).collect()
+    let mut end = None;
+    let error = scan_into(args, spec, &mut items, &mut end).err();
+    (items.into_iter().map(Ok).chain(error.map(Err)).collect(), end)
 }
 
 /// `option`'s `value` looked up in `table` as GNU's argmatch does: a name or
@@ -54,7 +62,7 @@ pub(crate) fn argmatch<T: Copy>(option: &str, value: &str, table: &[(&str, T)]) 
     Err(format!("{problem} argument '{value}' for '{option}'\nValid arguments are:{valid}"))
 }
 
-fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>) -> Result<(), String> {
+fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>, end: &mut Option<usize>) -> Result<(), String> {
     let mut i = 0;
     let mut options_ended = false;
     while i < args.len() {
@@ -64,6 +72,7 @@ fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>) -> Result<(), St
             items.push(Item::Operand(arg.to_string()));
         } else if arg == "--" {
             options_ended = true;
+            *end = Some(items.len());
         } else if let Some(long) = arg.strip_prefix("--") {
             let (name, inline) = match long.split_once('=') {
                 Some((n, v)) => (n, Some(v)),
@@ -170,6 +179,18 @@ mod tests {
                 Long("color", Some(String::new())),
             ])
         );
+    }
+
+    /// Where `--` ended the options, as a count of the items before it; a
+    /// `--` taken as a value or after the end is no end.
+    #[test]
+    fn reports_where_options_ended() {
+        let (items, end) = scan_with_end(&["-q", "a", "--", "-v", "b"], &SPEC);
+        assert_eq!(items.len(), 4);
+        assert_eq!(end, Some(2));
+        assert_eq!(scan_with_end(&["-n", "--", "a"], &SPEC).1, None);
+        assert_eq!(scan_with_end(&["a", "--", "--"], &SPEC).1, Some(1));
+        assert_eq!(scan_with_end(&["a"], &SPEC).1, None);
     }
 
     /// What came before an error is kept, in order, with the error last.

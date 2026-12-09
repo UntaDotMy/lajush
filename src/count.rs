@@ -52,3 +52,52 @@ fn suffix_factor(suffix: &str) -> Option<u128> {
     };
     Some(base.pow(power))
 }
+
+/// A count with no suffix, as GNU reads one with `xstrtoimax` and no valid
+/// suffixes: leading white space, an optional sign, then only digits. A
+/// negative count (other than zero) is not one; values too large become
+/// `u64::MAX`.
+pub(crate) fn plain(text: &str) -> Option<u64> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let zero = digits.bytes().all(|b| b == b'0');
+    if negative && !zero {
+        return None;
+    }
+    Some(digits.parse().unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_counts_take_no_suffix() {
+        for (text, want) in [
+            ("0", Some(0)),
+            ("12", Some(12)),
+            ("+1", Some(1)),
+            (" 1", Some(1)),
+            ("\t+7", Some(7)),
+            ("-0", Some(0)),
+            ("99999999999999999999", Some(u64::MAX)),
+            ("-1", None),
+            ("-99999999999999999999", None),
+            ("1k", None),
+            ("1 ", None),
+            ("", None),
+            ("+", None),
+            ("x", None),
+            ("+-1", None),
+        ] {
+            assert_eq!(plain(text), want, "{text:?}");
+        }
+    }
+}

@@ -20,8 +20,8 @@ Build from source with `cargo build --release` (Rust 1.99.0).
 
 | Commands | How they run today |
 |---|---|
-| `cat`, `head`, `tail`, `grep`, `wc` | Built in, no new process per command. `tail` is compared against GNU coreutils 9.12 and `grep` against GNU grep 3.11; every CI run replays answers recorded from GNU coreutils 9.12 for `wc`; `cat` and `head` are not yet compared against coreutils 9.12. Known gaps: `grep` has no `-r`, context lines or binary-file handling yet; `tail` has no follow mode (`-f`); `head` does not yet quote file names in headers as coreutils 9.12 does; `tail` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; `wc` prints a file name holding a line feed as is (GNU quotes it) and prints nothing for `--debug`. |
-| Other coreutils (`ls`, `sort`, `cut`, `uniq`, `tr`, …) | A bundled uutils copy started as a new process, so slow (see below). Being replaced one by one. |
+| `cat`, `head`, `tail`, `grep`, `uniq`, `wc` | Built in, no new process per command. `tail` is compared against GNU coreutils 9.12 and `grep` against GNU grep 3.11; every CI run replays answers recorded from GNU coreutils 9.12 for `wc` and `uniq`; `cat` and `head` are not yet compared against coreutils 9.12. Known gaps: `grep` has no `-r`, context lines or binary-file handling yet; `tail` has no follow mode (`-f`); `head` does not yet quote file names in headers as coreutils 9.12 does; `tail` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; `wc` prints a file name holding a line feed as is (GNU quotes it) and prints nothing for `--debug`; `uniq` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes. |
+| Other coreutils (`ls`, `sort`, `cut`, `tr`, …) | A bundled uutils copy started as a new process, so slow (see below). Being replaced one by one. |
 | `find`, `timeout` | Not yet: they fail with an error that says so. |
 | `sed`, `awk` | Not built in yet: today they run whatever is on `PATH`. |
 
