@@ -1,0 +1,1570 @@
+{
+  "oracle": {
+    "version": "sort (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sort",
+    "locale": "C.UTF-8",
+    "commit": "3ec781a65fde8bb0fe22300a848f75751c685172"
+  },
+  "cases": [
+    {
+      "cmd": "printf 'b\\na\\nc\\n' | sort",
+      "stdout": "a\nb\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\nc' | sort",
+      "stdout": "a\nb\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\n\\nb\\n\\na\\n' | sort",
+      "stdout": "\n\n\na\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B\\na\\nb\\nA\\n' | sort",
+      "stdout": "A\nB\na\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\nc\\n' | sort -r",
+      "stdout": "c\nb\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\nb\\na\\n' | sort -u",
+      "stdout": "a\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'é\\ne\\nz\\nÉ\\n' | sort",
+      "stdout": "e\nz\nÉ\né\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\xff\\n\\x80\\na\\n\\xc3\\xa9\\n' | sort | od -An -tx1",
+      "stdout": " 61 0a 80 0a c3 a9 0a ff 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\na\\nabc\\n' | sort",
+      "stdout": "a\nab\nabc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort words.txt",
+      "stdout": "\n\tfour\n  nine\nfive six seven eight\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort words.txt -r",
+      "stdout": "one two  three\nfive six seven eight\n  nine\n\tfour\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort fields.txt ws.txt | od -An -c",
+      "stdout": "  \\t  \\t   z  \\n              \\n           a           b  \\t   c\n          \\n       a 343 200 200   b  \\n       x       y  \\n   1\n       a   l   p   h   a       x  \\n   2       a   l   p   h   a\n       x  \\n   3           b   e   t   a       x  \\n   4       b\n   e   t   a       y  \\n   5  \\t   b   e   t   a       y  \\n   6\n       B   e   t   a       y  \\n   n   o   b   l   a   n   k  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort bytes255.txt | od -An -tx1",
+      "stdout": " 00 0a 01 0a 02 0a 03 0a 04 0a 05 0a 06 0a 07 0a\n 08 0a 09 0a 0b 0a 0c 0a 0d 0a 0e 0a 0f 0a 10 0a\n 11 0a 12 0a 13 0a 14 0a 15 0a 16 0a 17 0a 18 0a\n 19 0a 1a 0a 1b 0a 1c 0a 1d 0a 1e 0a 1f 0a 20 0a\n 21 0a 22 0a 23 0a 24 0a 25 0a 26 0a 27 0a 28 0a\n 29 0a 2a 0a 2b 0a 2c 0a 2d 0a 2e 0a 2f 0a 30 0a\n 31 0a 32 0a 33 0a 34 0a 35 0a 36 0a 37 0a 38 0a\n 39 0a 3a 0a 3b 0a 3c 0a 3d 0a 3e 0a 3f 0a 40 0a\n 41 0a 42 0a 43 0a 44 0a 45 0a 46 0a 47 0a 48 0a\n 49 0a 4a 0a 4b 0a 4c 0a 4d 0a 4e 0a 4f 0a 50 0a\n 51 0a 52 0a 53 0a 54 0a 55 0a 56 0a 57 0a 58 0a\n 59 0a 5a 0a 5b 0a 5c 0a 5d 0a 5e 0a 5f 0a 60 0a\n 61 0a 62 0a 63 0a 64 0a 65 0a 66 0a 67 0a 68 0a\n 69 0a 6a 0a 6b 0a 6c 0a 6d 0a 6e 0a 6f 0a 70 0a\n 71 0a 72 0a 73 0a 74 0a 75 0a 76 0a 77 0a 78 0a\n 79 0a 7a 0a 7b 0a 7c 0a 7d 0a 7e 0a 7f 0a 80 0a\n 81 0a 82 0a 83 0a 84 0a 85 0a 86 0a 87 0a 88 0a\n 89 0a 8a 0a 8b 0a 8c 0a 8d 0a 8e 0a 8f 0a 90 0a\n 91 0a 92 0a 93 0a 94 0a 95 0a 96 0a 97 0a 98 0a\n 99 0a 9a 0a 9b 0a 9c 0a 9d 0a 9e 0a 9f 0a a0 0a\n a1 0a a2 0a a3 0a a4 0a a5 0a a6 0a a7 0a a8 0a\n a9 0a aa 0a ab 0a ac 0a ad 0a ae 0a af 0a b0 0a\n b1 0a b2 0a b3 0a b4 0a b5 0a b6 0a b7 0a b8 0a\n b9 0a ba 0a bb 0a bc 0a bd 0a be 0a bf 0a c0 0a\n c1 0a c2 0a c3 0a c4 0a c5 0a c6 0a c7 0a c8 0a\n c9 0a ca 0a cb 0a cc 0a cd 0a ce 0a cf 0a d0 0a\n d1 0a d2 0a d3 0a d4 0a d5 0a d6 0a d7 0a d8 0a\n d9 0a da 0a db 0a dc 0a dd 0a de 0a df 0a e0 0a\n e1 0a e2 0a e3 0a e4 0a e5 0a e6 0a e7 0a e8 0a\n e9 0a ea 0a eb 0a ec 0a ed 0a ee 0a ef 0a f0 0a\n f1 0a f2 0a f3 0a f4 0a f5 0a f6 0a f7 0a f8 0a\n f9 0a fa 0a fb 0a fc 0a fd 0a fe 0a ff 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -d bytes255.txt | od -An -tx1",
+      "stdout": " ff 0a fe 0a fd 0a fc 0a fb 0a fa 0a f9 0a f8 0a\n f7 0a f6 0a f5 0a f4 0a f3 0a f2 0a f1 0a f0 0a\n ef 0a ee 0a ed 0a ec 0a eb 0a ea 0a e9 0a e8 0a\n e7 0a e6 0a e5 0a e4 0a e3 0a e2 0a e1 0a e0 0a\n df 0a de 0a dd 0a dc 0a db 0a da 0a d9 0a d8 0a\n d7 0a d6 0a d5 0a d4 0a d3 0a d2 0a d1 0a d0 0a\n cf 0a ce 0a cd 0a cc 0a cb 0a ca 0a c9 0a c8 0a\n c7 0a c6 0a c5 0a c4 0a c3 0a c2 0a c1 0a c0 0a\n bf 0a be 0a bd 0a bc 0a bb 0a ba 0a b9 0a b8 0a\n b7 0a b6 0a b5 0a b4 0a b3 0a b2 0a b1 0a b0 0a\n af 0a ae 0a ad 0a ac 0a ab 0a aa 0a a9 0a a8 0a\n a7 0a a6 0a a5 0a a4 0a a3 0a a2 0a a1 0a a0 0a\n 9f 0a 9e 0a 9d 0a 9c 0a 9b 0a 9a 0a 99 0a 98 0a\n 97 0a 96 0a 95 0a 94 0a 93 0a 92 0a 91 0a 90 0a\n 8f 0a 8e 0a 8d 0a 8c 0a 8b 0a 8a 0a 89 0a 88 0a\n 87 0a 86 0a 85 0a 84 0a 83 0a 82 0a 81 0a 80 0a\n 7f 0a 7e 0a 7d 0a 7c 0a 7b 0a 60 0a 5f 0a 5e 0a\n 5d 0a 5c 0a 5b 0a 40 0a 3f 0a 3e 0a 3d 0a 3c 0a\n 3b 0a 3a 0a 2f 0a 2e 0a 2d 0a 2c 0a 2b 0a 2a 0a\n 29 0a 28 0a 27 0a 26 0a 25 0a 24 0a 23 0a 22 0a\n 21 0a 1f 0a 1e 0a 1d 0a 1c 0a 1b 0a 1a 0a 19 0a\n 18 0a 17 0a 16 0a 15 0a 14 0a 13 0a 12 0a 11 0a\n 10 0a 0f 0a 0e 0a 0d 0a 0c 0a 0b 0a 08 0a 07 0a\n 06 0a 05 0a 04 0a 03 0a 02 0a 01 0a 00 0a 09 0a\n 20 0a 30 0a 31 0a 32 0a 33 0a 34 0a 35 0a 36 0a\n 37 0a 38 0a 39 0a 41 0a 42 0a 43 0a 44 0a 45 0a\n 46 0a 47 0a 48 0a 49 0a 4a 0a 4b 0a 4c 0a 4d 0a\n 4e 0a 4f 0a 50 0a 51 0a 52 0a 53 0a 54 0a 55 0a\n 56 0a 57 0a 58 0a 59 0a 5a 0a 61 0a 62 0a 63 0a\n 64 0a 65 0a 66 0a 67 0a 68 0a 69 0a 6a 0a 6b 0a\n 6c 0a 6d 0a 6e 0a 6f 0a 70 0a 71 0a 72 0a 73 0a\n 74 0a 75 0a 76 0a 77 0a 78 0a 79 0a 7a 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -i bytes255.txt | od -An -tx1",
+      "stdout": " ff 0a fe 0a fd 0a fc 0a fb 0a fa 0a f9 0a f8 0a\n f7 0a f6 0a f5 0a f4 0a f3 0a f2 0a f1 0a f0 0a\n ef 0a ee 0a ed 0a ec 0a eb 0a ea 0a e9 0a e8 0a\n e7 0a e6 0a e5 0a e4 0a e3 0a e2 0a e1 0a e0 0a\n df 0a de 0a dd 0a dc 0a db 0a da 0a d9 0a d8 0a\n d7 0a d6 0a d5 0a d4 0a d3 0a d2 0a d1 0a d0 0a\n cf 0a ce 0a cd 0a cc 0a cb 0a ca 0a c9 0a c8 0a\n c7 0a c6 0a c5 0a c4 0a c3 0a c2 0a c1 0a c0 0a\n bf 0a be 0a bd 0a bc 0a bb 0a ba 0a b9 0a b8 0a\n b7 0a b6 0a b5 0a b4 0a b3 0a b2 0a b1 0a b0 0a\n af 0a ae 0a ad 0a ac 0a ab 0a aa 0a a9 0a a8 0a\n a7 0a a6 0a a5 0a a4 0a a3 0a a2 0a a1 0a a0 0a\n 9f 0a 9e 0a 9d 0a 9c 0a 9b 0a 9a 0a 99 0a 98 0a\n 97 0a 96 0a 95 0a 94 0a 93 0a 92 0a 91 0a 90 0a\n 8f 0a 8e 0a 8d 0a 8c 0a 8b 0a 8a 0a 89 0a 88 0a\n 87 0a 86 0a 85 0a 84 0a 83 0a 82 0a 81 0a 80 0a\n 7f 0a 1f 0a 1e 0a 1d 0a 1c 0a 1b 0a 1a 0a 19 0a\n 18 0a 17 0a 16 0a 15 0a 14 0a 13 0a 12 0a 11 0a\n 10 0a 0f 0a 0e 0a 0d 0a 0c 0a 0b 0a 09 0a 08 0a\n 07 0a 06 0a 05 0a 04 0a 03 0a 02 0a 01 0a 00 0a\n 20 0a 21 0a 22 0a 23 0a 24 0a 25 0a 26 0a 27 0a\n 28 0a 29 0a 2a 0a 2b 0a 2c 0a 2d 0a 2e 0a 2f 0a\n 30 0a 31 0a 32 0a 33 0a 34 0a 35 0a 36 0a 37 0a\n 38 0a 39 0a 3a 0a 3b 0a 3c 0a 3d 0a 3e 0a 3f 0a\n 40 0a 41 0a 42 0a 43 0a 44 0a 45 0a 46 0a 47 0a\n 48 0a 49 0a 4a 0a 4b 0a 4c 0a 4d 0a 4e 0a 4f 0a\n 50 0a 51 0a 52 0a 53 0a 54 0a 55 0a 56 0a 57 0a\n 58 0a 59 0a 5a 0a 5b 0a 5c 0a 5d 0a 5e 0a 5f 0a\n 60 0a 61 0a 62 0a 63 0a 64 0a 65 0a 66 0a 67 0a\n 68 0a 69 0a 6a 0a 6b 0a 6c 0a 6d 0a 6e 0a 6f 0a\n 70 0a 71 0a 72 0a 73 0a 74 0a 75 0a 76 0a 77 0a\n 78 0a 79 0a 7a 0a 7b 0a 7c 0a 7d 0a 7e 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -f bytes255.txt | od -An -tx1",
+      "stdout": " 00 0a 01 0a 02 0a 03 0a 04 0a 05 0a 06 0a 07 0a\n 08 0a 09 0a 0b 0a 0c 0a 0d 0a 0e 0a 0f 0a 10 0a\n 11 0a 12 0a 13 0a 14 0a 15 0a 16 0a 17 0a 18 0a\n 19 0a 1a 0a 1b 0a 1c 0a 1d 0a 1e 0a 1f 0a 20 0a\n 21 0a 22 0a 23 0a 24 0a 25 0a 26 0a 27 0a 28 0a\n 29 0a 2a 0a 2b 0a 2c 0a 2d 0a 2e 0a 2f 0a 30 0a\n 31 0a 32 0a 33 0a 34 0a 35 0a 36 0a 37 0a 38 0a\n 39 0a 3a 0a 3b 0a 3c 0a 3d 0a 3e 0a 3f 0a 40 0a\n 61 0a 41 0a 62 0a 42 0a 63 0a 43 0a 64 0a 44 0a\n 65 0a 45 0a 66 0a 46 0a 67 0a 47 0a 68 0a 48 0a\n 69 0a 49 0a 6a 0a 4a 0a 6b 0a 4b 0a 6c 0a 4c 0a\n 6d 0a 4d 0a 6e 0a 4e 0a 6f 0a 4f 0a 70 0a 50 0a\n 71 0a 51 0a 72 0a 52 0a 73 0a 53 0a 74 0a 54 0a\n 75 0a 55 0a 76 0a 56 0a 77 0a 57 0a 78 0a 58 0a\n 79 0a 59 0a 7a 0a 5a 0a 5b 0a 5c 0a 5d 0a 5e 0a\n 5f 0a 60 0a 7b 0a 7c 0a 7d 0a 7e 0a 7f 0a 80 0a\n 81 0a 82 0a 83 0a 84 0a 85 0a 86 0a 87 0a 88 0a\n 89 0a 8a 0a 8b 0a 8c 0a 8d 0a 8e 0a 8f 0a 90 0a\n 91 0a 92 0a 93 0a 94 0a 95 0a 96 0a 97 0a 98 0a\n 99 0a 9a 0a 9b 0a 9c 0a 9d 0a 9e 0a 9f 0a a0 0a\n a1 0a a2 0a a3 0a a4 0a a5 0a a6 0a a7 0a a8 0a\n a9 0a aa 0a ab 0a ac 0a ad 0a ae 0a af 0a b0 0a\n b1 0a b2 0a b3 0a b4 0a b5 0a b6 0a b7 0a b8 0a\n b9 0a ba 0a bb 0a bc 0a bd 0a be 0a bf 0a c0 0a\n c1 0a c2 0a c3 0a c4 0a c5 0a c6 0a c7 0a c8 0a\n c9 0a ca 0a cb 0a cc 0a cd 0a ce 0a cf 0a d0 0a\n d1 0a d2 0a d3 0a d4 0a d5 0a d6 0a d7 0a d8 0a\n d9 0a da 0a db 0a dc 0a dd 0a de 0a df 0a e0 0a\n e1 0a e2 0a e3 0a e4 0a e5 0a e6 0a e7 0a e8 0a\n e9 0a ea 0a eb 0a ec 0a ed 0a ee 0a ef 0a f0 0a\n f1 0a f2 0a f3 0a f4 0a f5 0a f6 0a f7 0a f8 0a\n f9 0a fa 0a fb 0a fc 0a fd 0a fe 0a ff 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -b bytes255.txt | od -An -tx1",
+      "stdout": " 20 0a 09 0a 00 0a 01 0a 02 0a 03 0a 04 0a 05 0a\n 06 0a 07 0a 08 0a 0b 0a 0c 0a 0d 0a 0e 0a 0f 0a\n 10 0a 11 0a 12 0a 13 0a 14 0a 15 0a 16 0a 17 0a\n 18 0a 19 0a 1a 0a 1b 0a 1c 0a 1d 0a 1e 0a 1f 0a\n 21 0a 22 0a 23 0a 24 0a 25 0a 26 0a 27 0a 28 0a\n 29 0a 2a 0a 2b 0a 2c 0a 2d 0a 2e 0a 2f 0a 30 0a\n 31 0a 32 0a 33 0a 34 0a 35 0a 36 0a 37 0a 38 0a\n 39 0a 3a 0a 3b 0a 3c 0a 3d 0a 3e 0a 3f 0a 40 0a\n 41 0a 42 0a 43 0a 44 0a 45 0a 46 0a 47 0a 48 0a\n 49 0a 4a 0a 4b 0a 4c 0a 4d 0a 4e 0a 4f 0a 50 0a\n 51 0a 52 0a 53 0a 54 0a 55 0a 56 0a 57 0a 58 0a\n 59 0a 5a 0a 5b 0a 5c 0a 5d 0a 5e 0a 5f 0a 60 0a\n 61 0a 62 0a 63 0a 64 0a 65 0a 66 0a 67 0a 68 0a\n 69 0a 6a 0a 6b 0a 6c 0a 6d 0a 6e 0a 6f 0a 70 0a\n 71 0a 72 0a 73 0a 74 0a 75 0a 76 0a 77 0a 78 0a\n 79 0a 7a 0a 7b 0a 7c 0a 7d 0a 7e 0a 7f 0a 80 0a\n 81 0a 82 0a 83 0a 84 0a 85 0a 86 0a 87 0a 88 0a\n 89 0a 8a 0a 8b 0a 8c 0a 8d 0a 8e 0a 8f 0a 90 0a\n 91 0a 92 0a 93 0a 94 0a 95 0a 96 0a 97 0a 98 0a\n 99 0a 9a 0a 9b 0a 9c 0a 9d 0a 9e 0a 9f 0a a0 0a\n a1 0a a2 0a a3 0a a4 0a a5 0a a6 0a a7 0a a8 0a\n a9 0a aa 0a ab 0a ac 0a ad 0a ae 0a af 0a b0 0a\n b1 0a b2 0a b3 0a b4 0a b5 0a b6 0a b7 0a b8 0a\n b9 0a ba 0a bb 0a bc 0a bd 0a be 0a bf 0a c0 0a\n c1 0a c2 0a c3 0a c4 0a c5 0a c6 0a c7 0a c8 0a\n c9 0a ca 0a cb 0a cc 0a cd 0a ce 0a cf 0a d0 0a\n d1 0a d2 0a d3 0a d4 0a d5 0a d6 0a d7 0a d8 0a\n d9 0a da 0a db 0a dc 0a dd 0a de 0a df 0a e0 0a\n e1 0a e2 0a e3 0a e4 0a e5 0a e6 0a e7 0a e8 0a\n e9 0a ea 0a eb 0a ec 0a ed 0a ee 0a ef 0a f0 0a\n f1 0a f2 0a f3 0a f4 0a f5 0a f6 0a f7 0a f8 0a\n f9 0a fa 0a fb 0a fc 0a fd 0a fe 0a ff 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -n bytes255.txt | od -An -tx1",
+      "stdout": " ff 0a fe 0a fd 0a fc 0a fb 0a fa 0a f9 0a f8 0a\n f7 0a f6 0a f5 0a f4 0a f3 0a f2 0a f1 0a f0 0a\n ef 0a ee 0a ed 0a ec 0a eb 0a ea 0a e9 0a e8 0a\n e7 0a e6 0a e5 0a e4 0a e3 0a e2 0a e1 0a e0 0a\n df 0a de 0a dd 0a dc 0a db 0a da 0a d9 0a d8 0a\n d7 0a d6 0a d5 0a d4 0a d3 0a d2 0a d1 0a d0 0a\n cf 0a ce 0a cd 0a cc 0a cb 0a ca 0a c9 0a c8 0a\n c7 0a c6 0a c5 0a c4 0a c3 0a c2 0a c1 0a c0 0a\n bf 0a be 0a bd 0a bc 0a bb 0a ba 0a b9 0a b8 0a\n b7 0a b6 0a b5 0a b4 0a b3 0a b2 0a b1 0a b0 0a\n af 0a ae 0a ad 0a ac 0a ab 0a aa 0a a9 0a a8 0a\n a7 0a a6 0a a5 0a a4 0a a3 0a a2 0a a1 0a a0 0a\n 9f 0a 9e 0a 9d 0a 9c 0a 9b 0a 9a 0a 99 0a 98 0a\n 97 0a 96 0a 95 0a 94 0a 93 0a 92 0a 91 0a 90 0a\n 8f 0a 8e 0a 8d 0a 8c 0a 8b 0a 8a 0a 89 0a 88 0a\n 87 0a 86 0a 85 0a 84 0a 83 0a 82 0a 81 0a 80 0a\n 7f 0a 7e 0a 7d 0a 7c 0a 7b 0a 7a 0a 79 0a 78 0a\n 77 0a 76 0a 75 0a 74 0a 73 0a 72 0a 71 0a 70 0a\n 6f 0a 6e 0a 6d 0a 6c 0a 6b 0a 6a 0a 69 0a 68 0a\n 67 0a 66 0a 65 0a 64 0a 63 0a 62 0a 61 0a 60 0a\n 5f 0a 5e 0a 5d 0a 5c 0a 5b 0a 5a 0a 59 0a 58 0a\n 57 0a 56 0a 55 0a 54 0a 53 0a 52 0a 51 0a 50 0a\n 4f 0a 4e 0a 4d 0a 4c 0a 4b 0a 4a 0a 49 0a 48 0a\n 47 0a 46 0a 45 0a 44 0a 43 0a 42 0a 41 0a 40 0a\n 3f 0a 3e 0a 3d 0a 3c 0a 3b 0a 3a 0a 30 0a 2f 0a\n 2e 0a 2d 0a 2c 0a 2b 0a 2a 0a 29 0a 28 0a 27 0a\n 26 0a 25 0a 24 0a 23 0a 22 0a 21 0a 20 0a 1f 0a\n 1e 0a 1d 0a 1c 0a 1b 0a 1a 0a 19 0a 18 0a 17 0a\n 16 0a 15 0a 14 0a 13 0a 12 0a 11 0a 10 0a 0f 0a\n 0e 0a 0d 0a 0c 0a 0b 0a 09 0a 08 0a 07 0a 06 0a\n 05 0a 04 0a 03 0a 02 0a 01 0a 00 0a 31 0a 32 0a\n 33 0a 34 0a 35 0a 36 0a 37 0a 38 0a 39 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -h bytes255.txt | od -An -tx1",
+      "stdout": " ff 0a fe 0a fd 0a fc 0a fb 0a fa 0a f9 0a f8 0a\n f7 0a f6 0a f5 0a f4 0a f3 0a f2 0a f1 0a f0 0a\n ef 0a ee 0a ed 0a ec 0a eb 0a ea 0a e9 0a e8 0a\n e7 0a e6 0a e5 0a e4 0a e3 0a e2 0a e1 0a e0 0a\n df 0a de 0a dd 0a dc 0a db 0a da 0a d9 0a d8 0a\n d7 0a d6 0a d5 0a d4 0a d3 0a d2 0a d1 0a d0 0a\n cf 0a ce 0a cd 0a cc 0a cb 0a ca 0a c9 0a c8 0a\n c7 0a c6 0a c5 0a c4 0a c3 0a c2 0a c1 0a c0 0a\n bf 0a be 0a bd 0a bc 0a bb 0a ba 0a b9 0a b8 0a\n b7 0a b6 0a b5 0a b4 0a b3 0a b2 0a b1 0a b0 0a\n af 0a ae 0a ad 0a ac 0a ab 0a aa 0a a9 0a a8 0a\n a7 0a a6 0a a5 0a a4 0a a3 0a a2 0a a1 0a a0 0a\n 9f 0a 9e 0a 9d 0a 9c 0a 9b 0a 9a 0a 99 0a 98 0a\n 97 0a 96 0a 95 0a 94 0a 93 0a 92 0a 91 0a 90 0a\n 8f 0a 8e 0a 8d 0a 8c 0a 8b 0a 8a 0a 89 0a 88 0a\n 87 0a 86 0a 85 0a 84 0a 83 0a 82 0a 81 0a 80 0a\n 7f 0a 7e 0a 7d 0a 7c 0a 7b 0a 7a 0a 79 0a 78 0a\n 77 0a 76 0a 75 0a 74 0a 73 0a 72 0a 71 0a 70 0a\n 6f 0a 6e 0a 6d 0a 6c 0a 6b 0a 6a 0a 69 0a 68 0a\n 67 0a 66 0a 65 0a 64 0a 63 0a 62 0a 61 0a 60 0a\n 5f 0a 5e 0a 5d 0a 5c 0a 5b 0a 5a 0a 59 0a 58 0a\n 57 0a 56 0a 55 0a 54 0a 53 0a 52 0a 51 0a 50 0a\n 4f 0a 4e 0a 4d 0a 4c 0a 4b 0a 4a 0a 49 0a 48 0a\n 47 0a 46 0a 45 0a 44 0a 43 0a 42 0a 41 0a 40 0a\n 3f 0a 3e 0a 3d 0a 3c 0a 3b 0a 3a 0a 30 0a 2f 0a\n 2e 0a 2d 0a 2c 0a 2b 0a 2a 0a 29 0a 28 0a 27 0a\n 26 0a 25 0a 24 0a 23 0a 22 0a 21 0a 20 0a 1f 0a\n 1e 0a 1d 0a 1c 0a 1b 0a 1a 0a 19 0a 18 0a 17 0a\n 16 0a 15 0a 14 0a 13 0a 12 0a 11 0a 10 0a 0f 0a\n 0e 0a 0d 0a 0c 0a 0b 0a 09 0a 08 0a 07 0a 06 0a\n 05 0a 04 0a 03 0a 02 0a 01 0a 00 0a 31 0a 32 0a\n 33 0a 34 0a 35 0a 36 0a 37 0a 38 0a 39 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -g bytes255.txt | od -An -tx1",
+      "stdout": " ff 0a fe 0a fd 0a fc 0a fb 0a fa 0a f9 0a f8 0a\n f7 0a f6 0a f5 0a f4 0a f3 0a f2 0a f1 0a f0 0a\n ef 0a ee 0a ed 0a ec 0a eb 0a ea 0a e9 0a e8 0a\n e7 0a e6 0a e5 0a e4 0a e3 0a e2 0a e1 0a e0 0a\n df 0a de 0a dd 0a dc 0a db 0a da 0a d9 0a d8 0a\n d7 0a d6 0a d5 0a d4 0a d3 0a d2 0a d1 0a d0 0a\n cf 0a ce 0a cd 0a cc 0a cb 0a ca 0a c9 0a c8 0a\n c7 0a c6 0a c5 0a c4 0a c3 0a c2 0a c1 0a c0 0a\n bf 0a be 0a bd 0a bc 0a bb 0a ba 0a b9 0a b8 0a\n b7 0a b6 0a b5 0a b4 0a b3 0a b2 0a b1 0a b0 0a\n af 0a ae 0a ad 0a ac 0a ab 0a aa 0a a9 0a a8 0a\n a7 0a a6 0a a5 0a a4 0a a3 0a a2 0a a1 0a a0 0a\n 9f 0a 9e 0a 9d 0a 9c 0a 9b 0a 9a 0a 99 0a 98 0a\n 97 0a 96 0a 95 0a 94 0a 93 0a 92 0a 91 0a 90 0a\n 8f 0a 8e 0a 8d 0a 8c 0a 8b 0a 8a 0a 89 0a 88 0a\n 87 0a 86 0a 85 0a 84 0a 83 0a 82 0a 81 0a 80 0a\n 7f 0a 7e 0a 7d 0a 7c 0a 7b 0a 7a 0a 79 0a 78 0a\n 77 0a 76 0a 75 0a 74 0a 73 0a 72 0a 71 0a 70 0a\n 6f 0a 6e 0a 6d 0a 6c 0a 6b 0a 6a 0a 69 0a 68 0a\n 67 0a 66 0a 65 0a 64 0a 63 0a 62 0a 61 0a 60 0a\n 5f 0a 5e 0a 5d 0a 5c 0a 5b 0a 5a 0a 59 0a 58 0a\n 57 0a 56 0a 55 0a 54 0a 53 0a 52 0a 51 0a 50 0a\n 4f 0a 4e 0a 4d 0a 4c 0a 4b 0a 4a 0a 49 0a 48 0a\n 47 0a 46 0a 45 0a 44 0a 43 0a 42 0a 41 0a 40 0a\n 3f 0a 3e 0a 3d 0a 3c 0a 3b 0a 3a 0a 2f 0a 2e 0a\n 2d 0a 2c 0a 2b 0a 2a 0a 29 0a 28 0a 27 0a 26 0a\n 25 0a 24 0a 23 0a 22 0a 21 0a 20 0a 1f 0a 1e 0a\n 1d 0a 1c 0a 1b 0a 1a 0a 19 0a 18 0a 17 0a 16 0a\n 15 0a 14 0a 13 0a 12 0a 11 0a 10 0a 0f 0a 0e 0a\n 0d 0a 0c 0a 0b 0a 09 0a 08 0a 07 0a 06 0a 05 0a\n 04 0a 03 0a 02 0a 01 0a 00 0a 30 0a 31 0a 32 0a\n 33 0a 34 0a 35 0a 36 0a 37 0a 38 0a 39 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -M bytes255.txt | od -An -tx1",
+      "stdout": " ff 0a fe 0a fd 0a fc 0a fb 0a fa 0a f9 0a f8 0a\n f7 0a f6 0a f5 0a f4 0a f3 0a f2 0a f1 0a f0 0a\n ef 0a ee 0a ed 0a ec 0a eb 0a ea 0a e9 0a e8 0a\n e7 0a e6 0a e5 0a e4 0a e3 0a e2 0a e1 0a e0 0a\n df 0a de 0a dd 0a dc 0a db 0a da 0a d9 0a d8 0a\n d7 0a d6 0a d5 0a d4 0a d3 0a d2 0a d1 0a d0 0a\n cf 0a ce 0a cd 0a cc 0a cb 0a ca 0a c9 0a c8 0a\n c7 0a c6 0a c5 0a c4 0a c3 0a c2 0a c1 0a c0 0a\n bf 0a be 0a bd 0a bc 0a bb 0a ba 0a b9 0a b8 0a\n b7 0a b6 0a b5 0a b4 0a b3 0a b2 0a b1 0a b0 0a\n af 0a ae 0a ad 0a ac 0a ab 0a aa 0a a9 0a a8 0a\n a7 0a a6 0a a5 0a a4 0a a3 0a a2 0a a1 0a a0 0a\n 9f 0a 9e 0a 9d 0a 9c 0a 9b 0a 9a 0a 99 0a 98 0a\n 97 0a 96 0a 95 0a 94 0a 93 0a 92 0a 91 0a 90 0a\n 8f 0a 8e 0a 8d 0a 8c 0a 8b 0a 8a 0a 89 0a 88 0a\n 87 0a 86 0a 85 0a 84 0a 83 0a 82 0a 81 0a 80 0a\n 7f 0a 7e 0a 7d 0a 7c 0a 7b 0a 7a 0a 79 0a 78 0a\n 77 0a 76 0a 75 0a 74 0a 73 0a 72 0a 71 0a 70 0a\n 6f 0a 6e 0a 6d 0a 6c 0a 6b 0a 6a 0a 69 0a 68 0a\n 67 0a 66 0a 65 0a 64 0a 63 0a 62 0a 61 0a 60 0a\n 5f 0a 5e 0a 5d 0a 5c 0a 5b 0a 5a 0a 59 0a 58 0a\n 57 0a 56 0a 55 0a 54 0a 53 0a 52 0a 51 0a 50 0a\n 4f 0a 4e 0a 4d 0a 4c 0a 4b 0a 4a 0a 49 0a 48 0a\n 47 0a 46 0a 45 0a 44 0a 43 0a 42 0a 41 0a 40 0a\n 3f 0a 3e 0a 3d 0a 3c 0a 3b 0a 3a 0a 39 0a 38 0a\n 37 0a 36 0a 35 0a 34 0a 33 0a 32 0a 31 0a 30 0a\n 2f 0a 2e 0a 2d 0a 2c 0a 2b 0a 2a 0a 29 0a 28 0a\n 27 0a 26 0a 25 0a 24 0a 23 0a 22 0a 21 0a 20 0a\n 1f 0a 1e 0a 1d 0a 1c 0a 1b 0a 1a 0a 19 0a 18 0a\n 17 0a 16 0a 15 0a 14 0a 13 0a 12 0a 11 0a 10 0a\n 0f 0a 0e 0a 0d 0a 0c 0a 0b 0a 09 0a 08 0a 07 0a\n 06 0a 05 0a 04 0a 03 0a 02 0a 01 0a 00 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -s -V bytes255.txt | od -An -tx1",
+      "stdout": " 2e 0a 7e 0a 30 0a 31 0a 32 0a 33 0a 34 0a 35 0a\n 36 0a 37 0a 38 0a 39 0a 41 0a 42 0a 43 0a 44 0a\n 45 0a 46 0a 47 0a 48 0a 49 0a 4a 0a 4b 0a 4c 0a\n 4d 0a 4e 0a 4f 0a 50 0a 51 0a 52 0a 53 0a 54 0a\n 55 0a 56 0a 57 0a 58 0a 59 0a 5a 0a 61 0a 62 0a\n 63 0a 64 0a 65 0a 66 0a 67 0a 68 0a 69 0a 6a 0a\n 6b 0a 6c 0a 6d 0a 6e 0a 6f 0a 70 0a 71 0a 72 0a\n 73 0a 74 0a 75 0a 76 0a 77 0a 78 0a 79 0a 7a 0a\n 00 0a 01 0a 02 0a 03 0a 04 0a 05 0a 06 0a 07 0a\n 08 0a 09 0a 0b 0a 0c 0a 0d 0a 0e 0a 0f 0a 10 0a\n 11 0a 12 0a 13 0a 14 0a 15 0a 16 0a 17 0a 18 0a\n 19 0a 1a 0a 1b 0a 1c 0a 1d 0a 1e 0a 1f 0a 20 0a\n 21 0a 22 0a 23 0a 24 0a 25 0a 26 0a 27 0a 28 0a\n 29 0a 2a 0a 2b 0a 2c 0a 2d 0a 2f 0a 3a 0a 3b 0a\n 3c 0a 3d 0a 3e 0a 3f 0a 40 0a 5b 0a 5c 0a 5d 0a\n 5e 0a 5f 0a 60 0a 7b 0a 7c 0a 7d 0a 7f 0a 80 0a\n 81 0a 82 0a 83 0a 84 0a 85 0a 86 0a 87 0a 88 0a\n 89 0a 8a 0a 8b 0a 8c 0a 8d 0a 8e 0a 8f 0a 90 0a\n 91 0a 92 0a 93 0a 94 0a 95 0a 96 0a 97 0a 98 0a\n 99 0a 9a 0a 9b 0a 9c 0a 9d 0a 9e 0a 9f 0a a0 0a\n a1 0a a2 0a a3 0a a4 0a a5 0a a6 0a a7 0a a8 0a\n a9 0a aa 0a ab 0a ac 0a ad 0a ae 0a af 0a b0 0a\n b1 0a b2 0a b3 0a b4 0a b5 0a b6 0a b7 0a b8 0a\n b9 0a ba 0a bb 0a bc 0a bd 0a be 0a bf 0a c0 0a\n c1 0a c2 0a c3 0a c4 0a c5 0a c6 0a c7 0a c8 0a\n c9 0a ca 0a cb 0a cc 0a cd 0a ce 0a cf 0a d0 0a\n d1 0a d2 0a d3 0a d4 0a d5 0a d6 0a d7 0a d8 0a\n d9 0a da 0a db 0a dc 0a dd 0a de 0a df 0a e0 0a\n e1 0a e2 0a e3 0a e4 0a e5 0a e6 0a e7 0a e8 0a\n e9 0a ea 0a eb 0a ec 0a ed 0a ee 0a ef 0a f0 0a\n f1 0a f2 0a f3 0a f4 0a f5 0a f6 0a f7 0a f8 0a\n f9 0a fa 0a fb 0a fc 0a fd 0a fe 0a ff 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -d bytes255.txt | od -An -tx1",
+      "stdout": " 00 0a 01 0a 02 0a 03 0a 04 0a 05 0a 06 0a 07 0a\n 08 0a 0b 0a 0c 0a 0d 0a 0e 0a 0f 0a 10 0a 11 0a\n 12 0a 13 0a 14 0a 15 0a 16 0a 17 0a 18 0a 19 0a\n 1a 0a 1b 0a 1c 0a 1d 0a 1e 0a 1f 0a 21 0a 22 0a\n 23 0a 24 0a 25 0a 26 0a 27 0a 28 0a 29 0a 2a 0a\n 2b 0a 2c 0a 2d 0a 2e 0a 2f 0a 3a 0a 3b 0a 3c 0a\n 3d 0a 3e 0a 3f 0a 40 0a 5b 0a 5c 0a 5d 0a 5e 0a\n 5f 0a 60 0a 7b 0a 7c 0a 7d 0a 7e 0a 7f 0a 80 0a\n 81 0a 82 0a 83 0a 84 0a 85 0a 86 0a 87 0a 88 0a\n 89 0a 8a 0a 8b 0a 8c 0a 8d 0a 8e 0a 8f 0a 90 0a\n 91 0a 92 0a 93 0a 94 0a 95 0a 96 0a 97 0a 98 0a\n 99 0a 9a 0a 9b 0a 9c 0a 9d 0a 9e 0a 9f 0a a0 0a\n a1 0a a2 0a a3 0a a4 0a a5 0a a6 0a a7 0a a8 0a\n a9 0a aa 0a ab 0a ac 0a ad 0a ae 0a af 0a b0 0a\n b1 0a b2 0a b3 0a b4 0a b5 0a b6 0a b7 0a b8 0a\n b9 0a ba 0a bb 0a bc 0a bd 0a be 0a bf 0a c0 0a\n c1 0a c2 0a c3 0a c4 0a c5 0a c6 0a c7 0a c8 0a\n c9 0a ca 0a cb 0a cc 0a cd 0a ce 0a cf 0a d0 0a\n d1 0a d2 0a d3 0a d4 0a d5 0a d6 0a d7 0a d8 0a\n d9 0a da 0a db 0a dc 0a dd 0a de 0a df 0a e0 0a\n e1 0a e2 0a e3 0a e4 0a e5 0a e6 0a e7 0a e8 0a\n e9 0a ea 0a eb 0a ec 0a ed 0a ee 0a ef 0a f0 0a\n f1 0a f2 0a f3 0a f4 0a f5 0a f6 0a f7 0a f8 0a\n f9 0a fa 0a fb 0a fc 0a fd 0a fe 0a ff 0a 09 0a\n 20 0a 30 0a 31 0a 32 0a 33 0a 34 0a 35 0a 36 0a\n 37 0a 38 0a 39 0a 41 0a 42 0a 43 0a 44 0a 45 0a\n 46 0a 47 0a 48 0a 49 0a 4a 0a 4b 0a 4c 0a 4d 0a\n 4e 0a 4f 0a 50 0a 51 0a 52 0a 53 0a 54 0a 55 0a\n 56 0a 57 0a 58 0a 59 0a 5a 0a 61 0a 62 0a 63 0a\n 64 0a 65 0a 66 0a 67 0a 68 0a 69 0a 6a 0a 6b 0a\n 6c 0a 6d 0a 6e 0a 6f 0a 70 0a 71 0a 72 0a 73 0a\n 74 0a 75 0a 76 0a 77 0a 78 0a 79 0a 7a 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -fu bytes255.txt | od -An -tx1",
+      "stdout": " 00 0a 01 0a 02 0a 03 0a 04 0a 05 0a 06 0a 07 0a\n 08 0a 09 0a 0b 0a 0c 0a 0d 0a 0e 0a 0f 0a 10 0a\n 11 0a 12 0a 13 0a 14 0a 15 0a 16 0a 17 0a 18 0a\n 19 0a 1a 0a 1b 0a 1c 0a 1d 0a 1e 0a 1f 0a 20 0a\n 21 0a 22 0a 23 0a 24 0a 25 0a 26 0a 27 0a 28 0a\n 29 0a 2a 0a 2b 0a 2c 0a 2d 0a 2e 0a 2f 0a 30 0a\n 31 0a 32 0a 33 0a 34 0a 35 0a 36 0a 37 0a 38 0a\n 39 0a 3a 0a 3b 0a 3c 0a 3d 0a 3e 0a 3f 0a 40 0a\n 61 0a 62 0a 63 0a 64 0a 65 0a 66 0a 67 0a 68 0a\n 69 0a 6a 0a 6b 0a 6c 0a 6d 0a 6e 0a 6f 0a 70 0a\n 71 0a 72 0a 73 0a 74 0a 75 0a 76 0a 77 0a 78 0a\n 79 0a 7a 0a 5b 0a 5c 0a 5d 0a 5e 0a 5f 0a 60 0a\n 7b 0a 7c 0a 7d 0a 7e 0a 7f 0a 80 0a 81 0a 82 0a\n 83 0a 84 0a 85 0a 86 0a 87 0a 88 0a 89 0a 8a 0a\n 8b 0a 8c 0a 8d 0a 8e 0a 8f 0a 90 0a 91 0a 92 0a\n 93 0a 94 0a 95 0a 96 0a 97 0a 98 0a 99 0a 9a 0a\n 9b 0a 9c 0a 9d 0a 9e 0a 9f 0a a0 0a a1 0a a2 0a\n a3 0a a4 0a a5 0a a6 0a a7 0a a8 0a a9 0a aa 0a\n ab 0a ac 0a ad 0a ae 0a af 0a b0 0a b1 0a b2 0a\n b3 0a b4 0a b5 0a b6 0a b7 0a b8 0a b9 0a ba 0a\n bb 0a bc 0a bd 0a be 0a bf 0a c0 0a c1 0a c2 0a\n c3 0a c4 0a c5 0a c6 0a c7 0a c8 0a c9 0a ca 0a\n cb 0a cc 0a cd 0a ce 0a cf 0a d0 0a d1 0a d2 0a\n d3 0a d4 0a d5 0a d6 0a d7 0a d8 0a d9 0a da 0a\n db 0a dc 0a dd 0a de 0a df 0a e0 0a e1 0a e2 0a\n e3 0a e4 0a e5 0a e6 0a e7 0a e8 0a e9 0a ea 0a\n eb 0a ec 0a ed 0a ee 0a ef 0a f0 0a f1 0a f2 0a\n f3 0a f4 0a f5 0a f6 0a f7 0a f8 0a f9 0a fa 0a\n fb 0a fc 0a fd 0a fe 0a ff 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B\\na\\nb\\nA\\n' | sort -f",
+      "stdout": "A\na\nB\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B\\na\\nb\\nA\\n' | sort -f -s",
+      "stdout": "a\nA\nB\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B\\na\\nb\\nA\\n' | sort -fu",
+      "stdout": "a\nB\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nA\\nb\\n' | sort -u -f",
+      "stdout": "a\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a-b\\nab\\na_c\\n' | sort -d",
+      "stdout": "a-b\nab\na_c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\na b\\n' | sort -i | od -An -c",
+      "stdout": "   a       b  \\n   a  \\t   b  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0c\\na\\0b\\na\\n' | sort | od -An -c",
+      "stdout": "   a  \\n   a  \\0   b  \\n   a  \\0   c  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1\\0002\\n1\\0001\\n' | sort -n -s | od -An -c",
+      "stdout": "   1  \\0   2  \\n   1  \\0   1  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\0b\\nx\\0a\\n' | sort -s -V | od -An -c",
+      "stdout": "   x  \\0   a  \\n   x  \\0   b  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\0b\\nx\\0a\\n' | sort -s -f | od -An -c",
+      "stdout": "   x  \\0   a  \\n   x  \\0   b  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1\\0002K\\n1\\0001M\\n' | sort -s -h | od -An -c",
+      "stdout": "   1  \\0   2   K  \\n   1  \\0   1   M  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1\\0002\\n1\\0001\\n' | sort -s -g | od -An -c",
+      "stdout": "   1  \\0   2  \\n   1  \\0   1  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'jan\\0x\\nfeb\\0a\\nja\\0n\\n' | sort -s -M | od -An -c",
+      "stdout": "   j   a  \\0   n  \\n   j   a   n  \\0   x  \\n   f   e   b  \\0   a\n  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\0a\\0c\\0' | sort -z | od -An -c",
+      "stdout": "   a  \\0   b  \\0   c  \\0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\0a\\nb\\0' | sort -z | od -An -c",
+      "stdout": "   a  \\n   b  \\0   b  \\n   a  \\0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b 1\\0a 2\\0' | sort -z -k2r | od -An -c",
+      "stdout": "   a       2  \\0   b       1  \\0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\na b\\0x\\na a\\0' | sort -z -k2 | od -An -c",
+      "stdout": "   x  \\n   a       a  \\0   x  \\n   a       b  \\0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '10\\n9\\n100\\n-1\\n0\\n-10\\n' | sort -n",
+      "stdout": "-10\n-1\n0\n9\n10\n100\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1.5\\n1.25\\n.5\\n-0.5\\n-.25\\n0.0\\n-0\\n' | sort -n",
+      "stdout": "-0.5\n-.25\n-0\n0.0\n.5\n1.25\n1.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1.5\\n1.25\\n.5\\n-0.5\\n-.25\\n0.0\\n-0\\n' | sort -n -s",
+      "stdout": "-0.5\n-.25\n0.0\n-0\n.5\n1.25\n1.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '  3\\n2\\n\\t1\\n' | sort -n",
+      "stdout": "\t1\n2\n  3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1,000\\n999\\n' | sort -n",
+      "stdout": "1,000\n999\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n10\\n-\\n.\\n-.\\n5x\\n' | sort -n",
+      "stdout": "-\n-.\n.\nabc\n5x\n10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '007\\n7\\n08\\n' | sort -n",
+      "stdout": "007\n7\n08\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '007\\n7\\n08\\n' | sort -n -s",
+      "stdout": "007\n7\n08\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '3\\n1\\n2\\n' | sort -nr",
+      "stdout": "3\n2\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1\\n01\\n1.0\\n' | sort -nu",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1e3\\n2\\n' | sort -n",
+      "stdout": "1e3\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0.10\\n0.1\\n0.09\\n' | sort -n -s",
+      "stdout": "0.09\n0.10\n0.1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf -- '-1.5\\n-1.50\\n-1.49\\n-2\\n' | sort -n",
+      "stdout": "-2\n-1.5\n-1.50\n-1.49\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '+5\\n4\\n' | sort -n",
+      "stdout": "+5\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf -- '-0.0\\n0\\n-.0\\n.0\\n' | sort -n -s",
+      "stdout": "-0.0\n0\n-.0\n.0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf -- '-5\\n-05\\n-5.0\\n' | sort -n -s",
+      "stdout": "-5\n-05\n-5.0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '12345678901234567890123\\n9\\n' | sort -n",
+      "stdout": "9\n12345678901234567890123\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1.000001\\n1.0000001\\n1.00001\\n' | sort -n",
+      "stdout": "1.0000001\n1.000001\n1.00001\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1K\\n2M\\n3\\n1G\\n500K\\n1k\\n1T\\n' | sort -h",
+      "stdout": "3\n1K\n1k\n500K\n2M\n1G\n1T\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1.5K\\n1K\\n-1K\\n-2M\\n0K\\n' | sort -h",
+      "stdout": "-2M\n-1K\n0K\n1K\n1.5K\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1Q\\n1R\\n1Y\\n1Z\\n1E\\n1P\\n' | sort -h",
+      "stdout": "1P\n1E\n1Z\n1Y\n1R\n1Q\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0M\\n1\\n' | sort -h",
+      "stdout": "0M\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '2K\\n1Kx\\n1 K\\n' | sort -h",
+      "stdout": "1 K\n1Kx\n2K\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1e3\\n2\\n-inf\\ninf\\nnan\\n0x10\\n1.5e-2\\nabc\\n' | sort -g",
+      "stdout": "abc\nnan\n-inf\n1.5e-2\n2\n0x10\n1e3\ninf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'nan\\n-nan\\n1\\n-nan\\nnan\\n' | sort -g -s",
+      "stdout": "-nan\n-nan\nnan\nnan\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf ' 5\\n\\t4\\n+3\\n' | sort -g",
+      "stdout": "+3\n\t4\n 5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0x1p3\\n7\\n0x.8\\n0x\\n' | sort -g",
+      "stdout": "0x\n0x.8\n7\n0x1p3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'INF\\nInfinity\\n1\\n-INFINITY\\ninfx\\n' | sort -g",
+      "stdout": "-INFINITY\n1\nINF\nInfinity\ninfx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1e\\n1e+\\n2\\n0.5e1\\n' | sort -g",
+      "stdout": "1e\n1e+\n2\n0.5e1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '.5\\n5.\\n-.\\n' | sort -g",
+      "stdout": "-.\n.5\n5.\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'nan(123)\\nnan\\nx\\n' | sort -g -s",
+      "stdout": "x\nnan(123)\nnan\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1e10\\n1e9\\n-1e-9\\n' | sort -g",
+      "stdout": "-1e-9\n1e9\n1e10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1.0\\n1\\n1e0\\n' | sort -g -s",
+      "stdout": "1.0\n1\n1e0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'mar\\nJan\\nfeb\\nDEC\\nfoo\\n  apr\\njanuary\\n' | sort -M",
+      "stdout": "foo\nJan\njanuary\nfeb\nmar\n  apr\nDEC\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'Jan\\nxyz\\njan\\n' | sort -M -s",
+      "stdout": "xyz\nJan\njan\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'Ja\\nJ\\nJun\\nJul\\nJUN\\n' | sort -M -s",
+      "stdout": "Ja\nJ\nJun\nJUN\nJul\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'sep\\nSEPT\\noct\\nnov\\nmay\\naug\\n' | sort -M",
+      "stdout": "may\naug\nSEPT\nsep\noct\nnov\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a10\\na2\\na1\\na1.5\\n' | sort -V",
+      "stdout": "a1\na1.5\na2\na10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'file-1.10.tar.gz\\nfile-1.9.tar.gz\\nfile-1.10a.tar.gz\\n' | sort -V",
+      "stdout": "file-1.9.tar.gz\nfile-1.10.tar.gz\nfile-1.10a.tar.gz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '.hidden\\n..\\n.\\nz\\n~a\\na~\\na\\n' | sort -V",
+      "stdout": ".\n..\n.hidden\n~a\na~\na\nz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1.0~rc1\\n1.0\\n1.0.1\\n' | sort -V",
+      "stdout": "1.0~rc1\n1.0\n1.0.1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a01\\na1\\na001\\n' | sort -V -s",
+      "stdout": "a01\na1\na001\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a.b\\na\\nab\\na.b.c\\n' | sort -V",
+      "stdout": "a\na.b\na.b.c\nab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x.tar.gz\\nx.tar\\nx\\n' | sort -V",
+      "stdout": "x\nx.tar\nx.tar.gz\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b 2\\na 3\\nc 1\\n' | sort -k2",
+      "stdout": "c 1\nb 2\na 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b 2\\na 10\\nc 1\\n' | sort -k2n",
+      "stdout": "c 1\nb 2\na 10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x 10\\ny 9\\n' | sort -k2,2n",
+      "stdout": "y 9\nx 10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b c\\na c b\\n' | sort -k3",
+      "stdout": "a c b\na b c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a:3\\nb:1\\nc:2\\n' | sort -t: -k2",
+      "stdout": "b:1\nc:2\na:3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a:3:x\\nb:1:y\\nc:1:x\\n' | sort -t: -k2,2 -k3,3r",
+      "stdout": "b:1:y\nc:1:x\na:3:x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf ' b\\na\\n  c\\n' | sort -b",
+      "stdout": "a\n b\n  c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf ' b\\na\\n  c\\n' | sort -b -s",
+      "stdout": "a\n b\n  c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a  2\\nb 1\\n' | sort -k2",
+      "stdout": "a  2\nb 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a  2\\nb 1\\n' | sort -k2b",
+      "stdout": "b 1\na  2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a  2\\nb 1\\n' | sort -k2 -b",
+      "stdout": "b 1\na  2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcd\\nabce\\nabcz\\n' | sort -k1.4r",
+      "stdout": "abcz\nabce\nabcd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcd\\nabdc\\n' | sort -k1.3,1.3",
+      "stdout": "abcd\nabdc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x ab\\ny aa\\n' | sort -k2.2",
+      "stdout": "y aa\nx ab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x ab\\ny aa\\n' | sort -k2.2b",
+      "stdout": "y aa\nx ab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'xa b\\nxb a\\n' | sort -k1,1.0",
+      "stdout": "xa b\nxb a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\nb 1\\n' | sort -k2,1",
+      "stdout": "a 2\nb 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b z\\na y\\n' | sort -k3",
+      "stdout": "a y\nb z\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\nc a\\n' | sort -t '\t' -k2",
+      "stdout": "c a\na\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\nc\\0a\\n' | sort -t '\\0' -k2 | od -An -c",
+      "stdout": "   c  \\0   a  \\n   a  \\0   b  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1,b\\n2,a\\n2,b\\n' | sort -t, -k2 -k1nr",
+      "stdout": "2,a\n2,b\n1,b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B 1\\na 2\\n' | sort -k1f",
+      "stdout": "a 2\nB 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B 1\\na 2\\n' | sort -f -k1",
+      "stdout": "a 2\nB 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B 1\\na 2\\n' | sort -f -k1b",
+      "stdout": "B 1\na 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1\\nb 2\\n' | sort -r -k2n",
+      "stdout": "a 1\nb 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1\\nb 2\\n' | sort -r -k2",
+      "stdout": "b 2\na 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1\\na 2\\n' | sort -k1,1 -u",
+      "stdout": "a 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\na 1\\n' | sort -k1,1 -s",
+      "stdout": "a 2\na 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\na 1\\n' | sort -k1,1 -r",
+      "stdout": "a 2\na 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\na 1\\n' | sort -k1,1 -sr",
+      "stdout": "a 2\na 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\nb 1\\n' | sort -t ' ' -k2,2 -k1,1",
+      "stdout": "b 1\na 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x:y:z\\nx:a\\n' | sort -t: -k2.1,2.1",
+      "stdout": "x:a\nx:y:z\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a:b\\na:\\n' | sort -t: -k2",
+      "stdout": "a:\na:b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '::b\\n:a\\n' | sort -t: -k3",
+      "stdout": ":a\n::b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '  b  y\\n a  x\\n' | sort -k2,2",
+      "stdout": " a  x\n  b  y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '  b  y\\n a  x\\n' | sort -k1.2,1.3",
+      "stdout": "  b  y\n a  x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '2 b\\n1 a\\n' | sort +1",
+      "stdout": "1 a\n2 b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '2 b c\\n1 a d\\n' | sort +1 -2",
+      "stdout": "1 a d\n2 b c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'xy b\\nxz a\\n' | sort +0.1 -0.2",
+      "stdout": "xy b\nxz a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1 b\\n2 a\\n' | sort +1n",
+      "stdout": "1 b\n2 a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort +1x",
+      "stdout": "",
+      "stderr": "sort: cannot read: +1x: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a 1\\n' | sort +1 -2x",
+      "stdout": "",
+      "stderr": "sort: stray character in field spec: invalid field specification ‘-2x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort -- +1",
+      "stdout": "",
+      "stderr": "sort: cannot read: +1: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k0",
+      "stdout": "",
+      "stderr": "sort: field number is zero: invalid field specification ‘0’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k1.0",
+      "stdout": "",
+      "stderr": "sort: character offset is zero: invalid field specification ‘1.0’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k1,0",
+      "stdout": "",
+      "stderr": "sort: field number is zero: invalid field specification ‘1,0’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -kx",
+      "stdout": "",
+      "stderr": "sort: invalid number at field start: invalid count at start of ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k1.x",
+      "stdout": "",
+      "stderr": "sort: invalid number after '.': invalid count at start of ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k1,x",
+      "stdout": "",
+      "stderr": "sort: invalid number after ',': invalid count at start of ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k1x",
+      "stdout": "",
+      "stderr": "sort: stray character in field spec: invalid field specification ‘1x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k1,2.x",
+      "stdout": "",
+      "stderr": "sort: invalid number after '.': invalid count at start of ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k ''",
+      "stdout": "",
+      "stderr": "sort: invalid number at field start: invalid count at start of ‘’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -k1.",
+      "stdout": "",
+      "stderr": "sort: invalid number after '.': invalid count at start of ‘’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf \"a\\n\" | sort -k \"1'\\\\x\"",
+      "stdout": "",
+      "stderr": "sort: stray character in field spec: invalid field specification ‘1'\\\\x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort -k99999999999999999999",
+      "stdout": "a\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -t ''",
+      "stdout": "",
+      "stderr": "sort: empty tab\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -t ab",
+      "stdout": "",
+      "stderr": "sort: multi-character tab ‘ab’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -t: -t,",
+      "stdout": "",
+      "stderr": "sort: incompatible tabs\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'b:1\\na:2\\n' | sort -t: -t: -k2",
+      "stdout": "b:1\na:2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -t é",
+      "stdout": "",
+      "stderr": "sort: multi-character tab ‘é’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\n' | sort -t \"a'\\\\\"",
+      "stdout": "",
+      "stderr": "sort: multi-character tab ‘a'\\\\’\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\x80b\\nc\\x80a\\n' | sort -t $'\\x80' -k2 | od -An -c",
+      "stdout": "   c 200   a  \\n   a 200   b  \\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '10\\n9\\n' | sort --sort=numeric",
+      "stdout": "9\n10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '10\\n9\\n' | sort --sort=n",
+      "stdout": "9\n10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '10\\n9\\n' | sort --sort=foo",
+      "stdout": "",
+      "stderr": "sort: invalid argument ‘foo’ for ‘--sort’\nValid arguments are:\n  - ‘general-numeric’\n  - ‘human-numeric’\n  - ‘month’\n  - ‘numeric’\n  - ‘random’\n  - ‘version’\nTry 'sort --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf '10\\n9\\n' | sort --sort=",
+      "stdout": "",
+      "stderr": "sort: ambiguous argument ‘’ for ‘--sort’\nValid arguments are:\n  - ‘general-numeric’\n  - ‘human-numeric’\n  - ‘month’\n  - ‘numeric’\n  - ‘random’\n  - ‘version’\nTry 'sort --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sort -n -g < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-gn' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -d -n < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-dn' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -i -M < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-iM' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -R -V < empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -k1ng < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-gn' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -k1bnr -k2gh < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-gh' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -c -C < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-cC' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --check=quiet -c < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-cC' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --check=foo < empty.txt",
+      "stdout": "",
+      "stderr": "sort: invalid argument ‘foo’ for ‘--check’\nValid arguments are:\n  - ‘quiet’, ‘silent’\n  - ‘diagnose-first’\nTry 'sort --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\nb\\nb\\n' | sort -c",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort -c",
+      "stdout": "",
+      "stderr": "sort: -:2: disorder: a\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\nb\\nb\\n' | sort -cu",
+      "stdout": "",
+      "stderr": "sort: -:3: disorder: b\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort -C",
+      "stdout": "",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | sort --check=silent",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na' | sort -c",
+      "stdout": "",
+      "stderr": "sort: -:2: disorder: a\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\nc\\nb\\n' | sort -c -",
+      "stdout": "",
+      "stderr": "sort: -:3: disorder: b\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'b 1\\na 2\\n' | sort -c -k2",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\0a\\0' | sort -cz 2>&1 | od -An -c",
+      "stdout": "   s   o   r   t   :       -   :   2   :       d   i   s   o   r\n   d   e   r   :       a  \\0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -c s1.txt s2.txt",
+      "stdout": "",
+      "stderr": "sort: extra operand 's2.txt' not allowed with -c\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -c -o x.txt s1.txt",
+      "stdout": "",
+      "stderr": "sort: options '-co' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -c nosuch",
+      "stdout": "",
+      "stderr": "sort: open failed: nosuch: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -c s1.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -c u1.txt",
+      "stdout": "",
+      "stderr": "sort: u1.txt:2: disorder: apple\n",
+      "status": 1
+    },
+    {
+      "cmd": "sort -m s1.txt s2.txt",
+      "stdout": "apple\nbanana\ncherry\ncherry\ncherry\ndate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -m u1.txt u2.txt",
+      "stdout": "kiwi\nbanana\napple\npear\napple\nzoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -mu s1.txt s2.txt",
+      "stdout": "apple\nbanana\ncherry\ndate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -m -r u2.txt u1.txt",
+      "stdout": "pear\nkiwi\nbanana\napple\napple\nzoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat s2.txt | sort -m s1.txt -",
+      "stdout": "apple\nbanana\ncherry\ncherry\ncherry\ndate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -m s1.txt empty.txt s2.txt",
+      "stdout": "apple\nbanana\ncherry\ncherry\ncherry\ndate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -m -k1.2 s1.txt s2.txt",
+      "stdout": "banana\ncherry\ndate\napple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\n' > t1.txt; printf 'a 1\\n' > t2.txt; sort -m -s -k1,1 t2.txt t1.txt",
+      "stdout": "a 1\na 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\nb 1\\n' > t3.txt; printf 'a 1\\nb 2\\n' > t4.txt; sort -m -u -k1,1 t3.txt t4.txt",
+      "stdout": "a 2\nb 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 2\\n' > t5.txt; printf 'a 1\\n' > t6.txt; sort -m -k1,1 t5.txt t6.txt",
+      "stdout": "a 1\na 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -o out1.txt words.txt && cat out1.txt",
+      "stdout": "\n\tfour\n  nine\nfive six seven eight\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt > w1.txt && sort -o w1.txt w1.txt && cat w1.txt",
+      "stdout": "\n\tfour\n  nine\nfive six seven eight\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat s1.txt > m1.txt && sort -m -o m1.txt m1.txt s2.txt && cat m1.txt",
+      "stdout": "apple\nbanana\ncherry\ncherry\ncherry\ndate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -o a.txt -o b.txt words.txt",
+      "stdout": "",
+      "stderr": "sort: multiple output files specified\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -o a.txt -o a.txt s1.txt && cat a.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -o sub s1.txt",
+      "stdout": "",
+      "stderr": "sort: open failed: sub: Is a directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -o o2.txt nosuch; cat o2.txt",
+      "stdout": "",
+      "stderr": "sort: cannot read: nosuch: No such file or directory\ncat: o2.txt: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sort nosuch",
+      "stdout": "",
+      "stderr": "sort: cannot read: nosuch: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort s1.txt nosuch",
+      "stdout": "",
+      "stderr": "sort: cannot read: nosuch: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort sub",
+      "stdout": "",
+      "stderr": "sort: read failed: sub: Is a directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort s1.txt sub",
+      "stdout": "",
+      "stderr": "sort: read failed: sub: Is a directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort nonl.txt s1.txt",
+      "stdout": "alpha beta\napple\ncherry\ncherry\nfig\ngamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -x",
+      "stdout": "",
+      "stderr": "sort: invalid option -- 'x'\nTry 'sort --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --foo",
+      "stdout": "",
+      "stderr": "sort: unrecognized option '--foo'\nTry 'sort --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -k",
+      "stdout": "",
+      "stderr": "sort: option requires an argument -- 'k'\nTry 'sort --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -- -r",
+      "stdout": "",
+      "stderr": "sort: cannot read: -r: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'words.txt\\0empty.txt\\0' | sort --files0-from=-",
+      "stdout": "\n\tfour\n  nine\nfive six seven eight\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'words.txt\\0-\\0' | sort --files0-from=-",
+      "stdout": "",
+      "stderr": "sort: when reading file names from standard input, no file name of '-' allowed\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf '' | sort --files0-from=-",
+      "stdout": "",
+      "stderr": "sort: no input from '-'\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'words.txt\\0\\0' | sort --files0-from=-",
+      "stdout": "",
+      "stderr": "sort: -:2: invalid zero-length file name\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 's1.txt\\0s2.txt' | sort --files0-from=-",
+      "stdout": "apple\nbanana\ncherry\ncherry\ncherry\ndate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort --files0-from=nosuch",
+      "stdout": "",
+      "stderr": "sort: open failed: nosuch: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --files0-from=list0.txt",
+      "stdout": "\n\tfour\n  nine\nalpha beta\nfive six seven eight\ngamma\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort --files0-from=- words.txt",
+      "stdout": "",
+      "stderr": "sort: extra operand 'words.txt'\nfile operands cannot be combined with --files0-from\nTry 'sort --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -S 10 s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -S x s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid -S argument ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -S 1x s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid suffix in -S argument ‘1x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -S 99999999999999999999 s1.txt",
+      "stdout": "",
+      "stderr": "sort: -S argument ‘99999999999999999999’ too large\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -S 1Q s1.txt",
+      "stdout": "",
+      "stderr": "sort: -S argument ‘1Q’ too large\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -S 1b s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -S 50% s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -S '' s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid -S argument ‘’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort -S -1 s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid -S argument ‘-1’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --buffer-size=x s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid --buffer-size argument ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --buffer=1y s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid suffix in --buffer-size argument ‘1y’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --parallel=0 s1.txt",
+      "stdout": "",
+      "stderr": "sort: number in parallel must be nonzero\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --parallel=x s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid --parallel argument ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --parallel=2 s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort --batch-size=1 s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid --batch-size argument ‘1’\nsort: minimum --batch-size argument is ‘2’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --batch-size=x s1.txt",
+      "stdout": "",
+      "stderr": "sort: invalid --batch-size argument ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --batch-size=2 s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -T nosuchdir s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort --compress-program=a --compress-program=b s1.txt",
+      "stdout": "",
+      "stderr": "sort: multiple compress programs specified\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --compress-program=a s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -y s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -y5 s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\na\\nc\\nb\\na\\n' | sort -R | sort",
+      "stdout": "a\na\na\nb\nb\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\na\\nc\\nb\\na\\n' | sort -R | uniq | wc -l",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1\\nb 2\\na 3\\n' | sort -R -k1,1 | uniq -w1 | wc -l",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -R --random-source=nosuch < empty.txt",
+      "stdout": "",
+      "stderr": "sort: open failed: nosuch: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'b 2\\na 10\\n' | sort --debug -k2n",
+      "stdout": "b 2\n  _\n___\na 10\n  __\n____\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 is numeric and spans multiple fields\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\nc\\n' | sort --debug",
+      "stdout": "a>b\n___\nc\n_\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort --debug -r",
+      "stdout": "b\n_\na\n_\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort --debug -s -r -k1",
+      "stdout": "b\n_\na\n_\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b\\nc d\\n' | sort --debug +1 -2",
+      "stdout": "a b\n __\n___\nc d\n __\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: obsolescent key ‘+1 -2’ used; consider ‘-k 2,2’ instead\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b\\nc d\\n' | sort --debug +1",
+      "stdout": "a b\n __\n___\nc d\n __\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: obsolescent key ‘+1’ used; consider ‘-k 2’ instead\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "sort --debug -c < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-c --debug' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "sort --debug -o x.txt < empty.txt",
+      "stdout": "",
+      "stderr": "sort: options '-o --debug' are incompatible\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'jan\\n x\\n' | sort --debug -M",
+      "stdout": " x\n ^ no match for key\n__\njan\n___\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'é 1\\nx\\n' | sort --debug -k2",
+      "stdout": "x\n ^ no match for key\n_\né 1\n __\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1K\\nx\\n' | sort --debug -h",
+      "stdout": "x\n^ no match for key\n_\n1K\n__\n__\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf ' 1.5e3x\\nnan\\n' | sort --debug -g",
+      "stdout": "nan\n___\n___\n 1.5e3x\n _____\n_______\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1:2\\n' | sort --debug -t: -k1n,2",
+      "stdout": "1:2\n_\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 is numeric and spans multiple fields\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1-2\\n' | sort --debug -t- -k1n,2",
+      "stdout": "1-2\n_\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 is numeric and spans multiple fields\nsort: field separator ‘-’ is treated as a minus sign in numbers\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1.2\\n' | sort --debug -t. -k1g,2",
+      "stdout": "1.2\n___\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 is numeric and spans multiple fields\nsort: field separator ‘.’ is treated as a decimal point in numbers\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1+2\\n' | sort --debug -t+ -k1g,2",
+      "stdout": "1+2\n_\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 is numeric and spans multiple fields\nsort: field separator ‘+’ is treated as a plus sign in numbers\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf ' a\\n' | sort --debug -k1",
+      "stdout": " a\n__\n__\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b\\n' | sort --debug -k2,1",
+      "stdout": "a b\n ^ no match for key\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 has zero width and will be ignored\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b\\n' | sort --debug -k1.2,1.3 -k2b",
+      "stdout": "a b\n __\n  _\n___\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort --debug -f -d -k1",
+      "stdout": "a\n_\n_\nb\n_\n_\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort --debug -n -k1,1",
+      "stdout": "a\n^ no match for key\n_\nb\n^ no match for key\n_\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' | sort --debug -u -r -k1,1",
+      "stdout": "b\n_\na\n_\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | sort --debug -n",
+      "stdout": "x\n^ no match for key\n_\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: numbers use ‘.’ as a decimal point in this locale\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\x80 1\\n' | sort --debug -k2 | od -An -c",
+      "stdout": " 200       1  \\n       _   _  \\n   _   _   _  \\n\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\0a\\0' | sort --debug -z | od -An -c",
+      "stdout": "   a  \\n   _  \\n   b  \\n   _  \\n\n",
+      "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+      "status": 0
+    }
+  ]
+}

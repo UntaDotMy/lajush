@@ -1189,6 +1189,16 @@ fn tr_stops_when_its_reader_goes() {
     }
 }
 
+/// sort writes only after reading everything, then stops quietly when its
+/// reader goes.
+#[test]
+fn sort_stops_when_its_reader_goes() {
+    let d = tail_fixture("sort_early");
+    let script = "sort big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"";
+    let o = lajush_in(&d, &["run", script]);
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n13\n", ""), "{script}");
+}
+
 /// cut's messages show U+FFFD for a byte that is not UTF-8, in a file name
 /// and in a list (not compared with GNU).
 #[test]
@@ -1248,6 +1258,13 @@ fn tr_runs_in_process() {
     let o = run("tr_help", "help -d tr");
     assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
     assert!(o.stdout.starts_with("tr - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
+}
+
+#[test]
+fn sort_runs_in_process() {
+    let o = run("sort_help", "help -d sort");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("sort - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
 }
 
 #[test]

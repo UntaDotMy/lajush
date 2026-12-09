@@ -3,7 +3,7 @@
     "version": "tr (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tr",
     "locale": "C.UTF-8",
-    "commit": "dda61f29f61b51760207b344e18d57ef50743ff9"
+    "commit": "3ec781a65fde8bb0fe22300a848f75751c685172"
   },
   "cases": [
     {
@@ -820,6 +820,24 @@
       "cmd": "printf 'abc\\n' | tr $'a\\tb'",
       "stdout": "",
       "stderr": "tr: missing operand after ‘a\\tb’\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n' | tr a '[x*18446744073709551614]'",
+      "stdout": "x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | tr a '[x*18446744073709551615]'",
+      "stdout": "",
+      "stderr": "tr: invalid repeat count ‘18446744073709551615’ in [c*n] construct\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n' | tr a '[x*18446744073709551614][y*2]'",
+      "stdout": "",
+      "stderr": "tr: too many characters in set\n",
       "status": 1
     }
   ]
