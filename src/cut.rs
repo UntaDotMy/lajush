@@ -580,27 +580,37 @@ Print selected parts of lines from each FILE to standard output.
 With no FILE, or when FILE is -, read standard input.
 
 Mandatory arguments to long options are mandatory for short options too.
-  -b, --bytes=LIST        select only these bytes
-  -c, --characters=LIST   select only these characters
-  -d, --delimiter=DELIM   use DELIM instead of TAB for field delimiter
-  -f, --fields=LIST       select only these fields;  also print any line
-                            that contains no delimiter character, unless
-                            the -s option is specified
-  -F, --fields=LIST       like -f, but with -w, and a space output delimiter
-  -n, --no-partial        with -b, don't split multibyte characters
-      --complement        complement the set of selected bytes, characters
-                            or fields
-  -s, --only-delimited    do not print lines not containing delimiters
-  -O, --output-delimiter=STRING  use STRING as the output delimiter
-                            the default is to use the input delimiter
-  -w, --whitespace-delimited[=trimmed]  use runs of whitespace as the field
-                            delimiter; with 'trimmed', ignore leading and
-                            trailing whitespace
-  -z, --zero-terminated   line delimiter is NUL, not newline
-      --help              display this help and exit
-      --version           output version information and exit
+  -b, --bytes=LIST
+         select only these byte positions
+  -c, --characters=LIST
+         select only these character positions
+      --complement
+         complement the set of selected bytes, characters or fields
+  -d, --delimiter=DELIM
+         use DELIM instead of TAB for field delimiter
+  -f, --fields=LIST
+         select only these fields;  also print any line that contains
+         no delimiter character, unless the -s option is specified
+  -F LIST
+         like -f, but also implies -w and -O ' '
+  -n, --no-partial
+         with -b, don't output partial multi-byte characters
+  -O, --output-delimiter=STRING
+         use STRING as the output delimiter;
+         the default is to use the input delimiter
+  -s, --only-delimited
+         do not print lines not containing delimiters
+  -w, --whitespace-delimited[=trimmed]
+         use a run of blank characters as the field delimiter;
+         with 'trimmed', ignore leading and trailing blanks
+  -z, --zero-terminated
+         line delimiter is NUL, not newline
+      --help
+         display this help and exit
+      --version
+         output version information and exit
 
-Use one, and only one of -b, -c or -f.  Each LIST is made up of one
+Use one, and only one of -b, -c, -f or -F.  Each LIST is made up of one
 range, or many ranges separated by commas.  Selected input is written
 in the same order that it is read, and is written exactly once.
 Each range is one of:
