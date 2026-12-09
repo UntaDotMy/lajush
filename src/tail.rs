@@ -25,7 +25,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, os_error_text, quote, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, os_error_text, quote, read_some, regular_file};
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
 
@@ -231,16 +231,6 @@ fn obsolete(args: &[&str]) -> Option<(Part, bool, bool)> {
 /// Whether the text after a `-` is no obsolete count: empty, or `c` alone.
 fn rest_is_option(rest: &str) -> bool {
     rest.is_empty() || rest == "c"
-}
-
-/// One read, retried when interrupted.
-fn read_some(from: &mut impl Read, buf: &mut [u8]) -> Result<usize, Failure> {
-    loop {
-        match from.read(buf) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            r => return r.map_err(Failure::Read),
-        }
-    }
 }
 
 /// Where the last `n` lines of `data` start (lines end with `sep`; a final

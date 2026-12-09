@@ -27,6 +27,16 @@ pub(crate) enum Failure {
     Write(io::Error),
 }
 
+/// One read, retried when interrupted.
+pub(crate) fn read_some(from: &mut impl io::Read, buf: &mut [u8]) -> Result<usize, Failure> {
+    loop {
+        match from.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            r => return r.map_err(Failure::Read),
+        }
+    }
+}
+
 /// An OS error's text as GNU tools print it: the common kinds by their
 /// POSIX wording, others as the system words them without ` (os error N)`.
 pub(crate) fn os_error_text(e: &io::Error) -> String {

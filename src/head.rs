@@ -18,7 +18,7 @@ use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use crate::builtin_io::{CHUNK, Failure, describe, os_error_text, quote, regular_file};
+use crate::builtin_io::{CHUNK, Failure, describe, os_error_text, quote, read_some, regular_file};
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
 
@@ -196,16 +196,6 @@ pub(crate) fn copy_part(from: &mut impl Read, to: &mut impl Write, mode: Mode, s
         Mode::FirstBytes(n) => copy_first(from, to, n, None),
         Mode::AllButLastLines(n) => copy_all_but_last(from, to, n, Some(sep)),
         Mode::AllButLastBytes(n) => copy_all_but_last(from, to, n, None),
-    }
-}
-
-/// One read, retried when interrupted.
-fn read_some(from: &mut impl Read, buf: &mut [u8]) -> Result<usize, Failure> {
-    loop {
-        match from.read(buf) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            r => return r.map_err(Failure::Read),
-        }
     }
 }
 

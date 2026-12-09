@@ -20,7 +20,7 @@ use regex_syntax::hir::{Hir, Look};
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, read_some};
 use crate::getopt::{Item, Spec, scan};
 use crate::gnu_regex::{self, Syntax};
 
@@ -464,16 +464,6 @@ fn char_len(hay: &[u8], at: usize) -> usize {
         _ => 1,
     };
     len.min(hay.len().saturating_sub(at)).max(1)
-}
-
-/// One read, retried when interrupted.
-fn read_some(from: &mut impl Read, buf: &mut [u8]) -> Result<usize, Failure> {
-    loop {
-        match from.read(buf) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            r => return r.map_err(Failure::Read),
-        }
-    }
 }
 
 /// The `grep` builtin.
