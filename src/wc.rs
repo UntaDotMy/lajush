@@ -26,7 +26,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use unicode_width::UnicodeWidthChar;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, quote, read_some, regular_file};
-use crate::getopt::{Item, Spec, scan};
+use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::utf8::{Decoded, decode};
 
 const SPEC: Spec = Spec {
@@ -137,19 +137,9 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, UsageText> {
     Ok(Parsed::Run(Options { want, total, files0_from, files }))
 }
 
-/// `--total`'s value: a name or a unique prefix of one, as GNU's argmatch.
+/// `--total`'s value: a name or a unique prefix of one.
 fn total_mode(value: &str) -> Result<Total, UsageText> {
-    if let Some(&(_, mode)) = TOTALS.iter().find(|(name, _)| *name == value) {
-        return Ok(mode);
-    }
-    let matches: Vec<Total> = TOTALS.iter().filter(|(name, _)| name.starts_with(value)).map(|&(_, m)| m).collect();
-    let problem = match matches.as_slice() {
-        [one] => return Ok(*one),
-        [] => "invalid",
-        _ => "ambiguous",
-    };
-    let valid: String = TOTALS.iter().map(|(name, _)| format!("\n  - '{name}'")).collect();
-    Err(UsageText(format!("{problem} argument '{value}' for '--total'\nValid arguments are:{valid}")))
+    argmatch("--total", value, &TOTALS).map_err(UsageText)
 }
 
 /// The counts of one input, or of all; `max_line` is 0 unless `-L` was

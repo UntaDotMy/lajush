@@ -38,6 +38,22 @@ pub(crate) fn scan(args: &[&str], spec: &Spec) -> Vec<Result<Item, String>> {
     items.into_iter().map(Ok).chain(error.map(Err)).collect()
 }
 
+/// `option`'s `value` looked up in `table` as GNU's argmatch does: a name or
+/// a unique prefix of one. The error lists every valid name.
+pub(crate) fn argmatch<T: Copy>(option: &str, value: &str, table: &[(&str, T)]) -> Result<T, String> {
+    if let Some(&(_, found)) = table.iter().find(|(name, _)| *name == value) {
+        return Ok(found);
+    }
+    let matches: Vec<T> = table.iter().filter(|(name, _)| name.starts_with(value)).map(|&(_, t)| t).collect();
+    let problem = match matches.as_slice() {
+        [one] => return Ok(*one),
+        [] => "invalid",
+        _ => "ambiguous",
+    };
+    let valid: String = table.iter().map(|(name, _)| format!("\n  - '{name}'")).collect();
+    Err(format!("{problem} argument '{value}' for '{option}'\nValid arguments are:{valid}"))
+}
+
 fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>) -> Result<(), String> {
     let mut i = 0;
     let mut options_ended = false;
