@@ -1555,7 +1555,7 @@ impl<W: Write> Writer<'_, W> {
             self.out.write_all(line)?;
             return self.out.write_all(&[self.eol]);
         }
-        let shown: Vec<u8> = line.iter().map(|&c| if c == b'\t' { b'>' } else { c }).chain([b'\n']).collect();
+        let shown: Vec<u8> = line.iter().map(|&c| if c == b'\t' { b'>' } else { c }).chain(*b"\n").collect();
         self.out.write_all(&shown)?;
         let o = self.order;
         let mut marks = String::new();
@@ -1751,7 +1751,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         let mut all: Vec<&[u8]> = inputs.iter().flatten().map(text).collect();
         all.sort_by(|a, b| order.compare(a, b));
         if order.unique {
-            all.dedup_by(|later, kept| order.compare(*kept, *later) == Ordering::Equal);
+            all.dedup_by(|later, kept| order.compare(kept, later) == Ordering::Equal);
         }
         all
     };
