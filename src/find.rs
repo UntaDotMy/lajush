@@ -968,12 +968,13 @@ impl Parser<'_> {
         } else if self.toks.iter().any(|t| matches!(&t.kind, Kind::Primary(Some(t)) if t.prints())) {
             self.toks.remove(0);
         } else {
+            // `( expression ) -a -print`: the `-a` comes as after any `)`.
             self.toks.push(Tok::new(Kind::Close, ")", true));
-            self.toks.push(Tok::new(
-                Kind::Primary(Some(Box::new(Test::Print { out: Out::Stdout, zero: false }))),
-                "-print",
-                true,
-            ));
+            self.push(Kind::Primary(Some(Box::new(Test::Print { out: Out::Stdout, zero: false }))));
+            if let Some(last) = self.toks.last_mut() {
+                last.name = "-print".into();
+                last.artificial = true;
+            }
         }
         let has = |toks: &[Tok], f: fn(&Test) -> bool| {
             toks.iter().any(|t| matches!(&t.kind, Kind::Primary(Some(test)) if f(test)))
