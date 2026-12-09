@@ -3,7 +3,7 @@
     "version": "cut (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cut",
     "locale": "C.UTF-8",
-    "commit": "d2cc58488ab4f1c35a98c5392fec4c19f17d5d71"
+    "commit": "91f460b5e41fbdd500829269e6e97e594e9d40db"
   },
   "cases": [
     {
@@ -1025,6 +1025,18 @@
       "stdout": " 61 ff 62 0a\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "cut -f \"1,x'\\\\\" cutf.txt",
+      "stdout": "",
+      "stderr": "cut: invalid field value ‘x'\\\\’\nTry 'cut --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cut -f $'1,\\t' cutf.txt",
+      "stdout": "",
+      "stderr": "cut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+      "status": 1
     }
   ]
 }

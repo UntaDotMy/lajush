@@ -3,7 +3,7 @@
     "version": "uniq (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/uniq",
     "locale": "C.UTF-8",
-    "commit": "7ade845a0de52e0c7bdf46b102c1155dd3834088"
+    "commit": "91f460b5e41fbdd500829269e6e97e594e9d40db"
   },
   "cases": [
     {
@@ -641,6 +641,18 @@
       "stdout": "      1 M-cM-^@\n      1 M-cM-^A\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "uniq a b \"c'\\\\d\"",
+      "stdout": "",
+      "stderr": "uniq: extra operand ‘c'\\\\d’\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'x\\n' | uniq - - $'e\\tf'",
+      "stdout": "",
+      "stderr": "uniq: extra operand ‘e\\tf’\nTry 'uniq --help' for more information.\n",
+      "status": 1
     }
   ]
 }
