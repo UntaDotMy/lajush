@@ -1168,6 +1168,19 @@ fn cut_stops_when_its_reader_goes() {
     }
 }
 
+/// cut's messages show U+FFFD for a byte that is not UTF-8, in a file name
+/// and in a list (not compared with GNU).
+#[test]
+fn cut_messages_show_bad_bytes_as_replacement_characters() {
+    let d = fresh_dir("cut_bad_bytes");
+    let cases = [
+        ("cut -f1 $'no\\x80' 2>&1; echo $?", "cut: no\u{FFFD}: No such file or directory\n1\n"),
+        ("cut -f $'1\\x80' 2>&1; echo $?", "cut: invalid field value '\u{FFFD}'\nTry 'cut --help' for more information.\n1\n"),
+    ];
+    let bad = mismatches(&d, &cases);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// A closed reader ends uniq quietly (status 13, as the in-process cat ends;
 /// GNU dies of SIGPIPE).
 #[test]
