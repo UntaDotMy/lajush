@@ -20,6 +20,7 @@ pub mod sed;
 #[cfg(windows)]
 pub mod mcp;
 pub mod output;
+pub(crate) mod program;
 pub mod proto;
 pub mod sort;
 pub mod tail;

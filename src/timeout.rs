@@ -45,6 +45,7 @@ use std::time::Duration;
 use crate::builtin_io::gnu_quote;
 use crate::getopt::{Item, Spec, scan_to_operand};
 use crate::job::{Job, terminate_process};
+use crate::program::findable;
 
 /// The internal subcommand a timed command runs in: `lajush timeout-run
 /// <job name> <command line>`.
@@ -52,8 +53,6 @@ pub const SUBCOMMAND: &str = "timeout-run";
 
 const TIMED_OUT: u8 = 124;
 const FAILED: u8 = 125;
-const CANNOT_INVOKE: u8 = 126;
-const NOT_FOUND: u8 = 127;
 const KILL: u32 = 9;
 const TERM: u32 = 15;
 /// Linux's `SIGRTMIN` and `SIGRTMAX` as glibc gives them.
@@ -158,17 +157,6 @@ const SIGNALS: &[(&str, u32)] = &[
 
 /// Signals whose default action on Linux does not end a process.
 const NOT_ENDING: &[u32] = &[0, 17, 18, 19, 20, 21, 22, 23, 28];
-
-/// Shell built-ins that are not programs, so GNU's `execvp` does not find
-/// them. (`echo`, `printf`, `test`, `[`, `true`, `false`, `kill` and `pwd`
-/// are programs too.)
-const SHELL_ONLY: &[&str] = &[
-    ".", ":", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen", "complete",
-    "compopt", "continue", "declare", "dirs", "disown", "enable", "eval", "exec", "exit", "export", "fc", "fg",
-    "getopts", "hash", "help", "history", "jobs", "let", "local", "logout", "mapfile", "popd", "pushd", "read",
-    "readarray", "readonly", "return", "set", "shift", "shopt", "source", "suspend", "times", "trap", "type",
-    "typeset", "ulimit", "umask", "unalias", "unset", "wait",
-];
 
 /// What to do, from the arguments.
 #[derive(Debug, PartialEq)]
@@ -485,7 +473,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Timeout {
                 return Ok(ExecutionResult::new(FAILED));
             }
         };
-        if let Err((status, why)) = findable(&mut context, &plan.command[0]) {
+        if let Err((status, why)) = findable(context.shell, &plan.command[0]) {
             let _ = writeln!(
                 context.stderr(),
                 "timeout: failed to run command {}: {why}",
@@ -494,31 +482,6 @@ impl<SE: ShellExtensions> Builtin<SE> for Timeout {
             return Ok(ExecutionResult::new(status));
         }
         Ok(ExecutionResult::new(run(context, &plan).await))
-    }
-}
-
-/// Whether `name` is found as a program: `Err` with GNU's status and reason
-/// when not.
-fn findable<SE: ShellExtensions>(context: &mut ExecutionContext<'_, SE>, name: &str) -> Result<(), (u8, &'static str)> {
-    const MISSING: (u8, &str) = (NOT_FOUND, "No such file or directory");
-    if name.is_empty() {
-        return Err(MISSING);
-    }
-    if name.contains(['/', '\\']) {
-        let text = brush_core::rawbytes::lossy(name).into_owned();
-        return match std::fs::metadata(context.shell.absolute_path(&text)) {
-            Ok(m) if m.is_dir() => Err((CANNOT_INVOKE, "Permission denied")),
-            Ok(_) => Ok(()),
-            Err(_) => Err(MISSING),
-        };
-    }
-    let builtin = context.shell.builtins().get(name).is_some_and(|b| b.is_enabled());
-    if builtin && !SHELL_ONLY.contains(&name) {
-        return Ok(());
-    }
-    match context.shell.resolve_external_command(&brush_core::rawbytes::lossy(name)) {
-        Some(_) => Ok(()),
-        None => Err(MISSING),
     }
 }
 
