@@ -93,3 +93,15 @@ uniq -s 2 -c bytes.txt | cat -v
 uniq -w 2 -c bytes.txt | cat -v
 uniq -s 1 -w 1 -c bytes.txt | cat -v
 uniq -w 1 -c bytes.txt | cat -v
+uniq -- +1
+uniq +x fields.txt
+uniq -1 -2 fields.txt
+uniq -f 3 -1 fields.txt
+uniq -1 -f 3 fields.txt
+uniq --all=sep uniq.txt
+uniq --gr=b uniq.txt
+uniq --all-repeated prepend uniq.txt
+uniq -f +1 fields.txt
+uniq -f ' 1' fields.txt
+uniq -s 1k fields.txt
+uniq -w '' fields.txt
