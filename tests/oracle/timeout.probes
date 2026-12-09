@@ -26,17 +26,18 @@ timeout ' 2' echo space
 timeout 0x10 echo hex
 timeout -- 1 echo dashes
 timeout -k 0 5 echo k0
-# Timing out
+# Timing out. KILL also ends GNU's timeout itself, and bash then reports
+# "Killed" with a process id: those rows send bash's own messages away.
 timeout 0.2 sleep 5; echo $?
 timeout 1e-1 sleep 5; echo $?
 timeout 0x1p-3 sleep 5; echo $?
 timeout 0.003m sleep 5; echo $?
-timeout -s KILL 0.2 sleep 5; echo $?
-timeout -s 9 0.2 sleep 5; echo $?
-timeout -s sigkill 0.2 sleep 5; echo $?
-timeout -s Kill 0.2 sleep 5; echo $?
+exec 2>/dev/null; timeout -s KILL 0.2 sleep 5; echo $?
+exec 2>/dev/null; timeout -s 9 0.2 sleep 5; echo $?
+exec 2>/dev/null; timeout -s sigkill 0.2 sleep 5; echo $?
+exec 2>/dev/null; timeout -s Kill 0.2 sleep 5; echo $?
 timeout -p 0.2 sleep 5; echo $?
-timeout -p -s KILL 0.2 sleep 5; echo $?
+exec 2>/dev/null; timeout -p -s KILL 0.2 sleep 5; echo $?
 timeout -p -s HUP 0.2 sleep 5; echo $?
 timeout --signal=INT --preserve-status 0.2 sleep 5; echo $?
 timeout --signal=USR1 -p 0.2 sleep 5; echo $?
@@ -51,10 +52,10 @@ timeout 0.2 cat; echo $?
 start=$(date +%s); timeout 0.3 sleep 4; end=$(date +%s); [ $((end - start)) -lt 3 ] && echo quick
 # --verbose
 timeout -v 0.2 sleep 5; echo $?
-timeout --verbose -s 9 0.2 sleep 5; echo $?
+exec 3>&2 2>/dev/null; timeout --verbose -s 9 0.2 sleep 5 2>&3; echo $?
 timeout -v -s HUP 0.2 sleep 5; echo $?
-timeout -v -s 0 -k 0.3 0.1 sleep 5; echo $?
-timeout -v -s EXIT -k 0.3 0.1 sleep 5; echo $?
+exec 3>&2 2>/dev/null; timeout -v -s 0 -k 0.3 0.1 sleep 5 2>&3; echo $?
+exec 3>&2 2>/dev/null; timeout -v -s EXIT -k 0.3 0.1 sleep 5 2>&3; echo $?
 timeout -v -k 1 0.2 sleep 5; echo $?
 timeout -v 5 echo quiet; echo $?
 timeout -v 0.2 sleep 5 2>&1 | sed 's/sleep/SLEEP/'
