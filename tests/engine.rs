@@ -359,12 +359,14 @@ fn mismatches(dir: &Path, cases: &[(&str, &str)]) -> Vec<String> {
 /// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
 /// run as a process (`basename` here) gets U+FFFD in their place, as today,
 /// since a Windows command line is UTF-16 text; so do lajush's own builtins
-/// (all six named on one line here), paths, globs and the environment, as
-/// today.
+/// (all six named on one line here), paths, globs, a command run by path and
+/// the environment, as today.
 #[test]
 fn non_utf8_argument_bytes() {
     let d = fresh_dir("non_utf8_args");
     std::fs::write(d.join("no\u{FFFD}.txt"), b"hi\n").unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join("p\u{FFFD}.exe")).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join("p.exe")).unwrap();
     let f = r"$'no\x80.txt'";
     let builtins = format!("cat {f}; head -1 {f}; tail -1 {f}; grep h {f}; uniq {f}; wc -c {f}");
     let bad = mismatches(
@@ -385,6 +387,8 @@ fn non_utf8_argument_bytes() {
             (r"[ -f $'no\x80.txt' ] && echo yes", "yes\n"),
             (r"echo $'no\x80'*.txt", "no\u{FFFD}.txt\n"),
             (r"X=$'a\x80' printenv X | od -An -tx1", " 61 ef bf bd 0a\n"),
+            (r"./p.exe run 'echo hi'", "hi\n"),
+            (r"./$'p\x80.exe' run 'echo hi'", "hi\n"),
         ],
     );
     assert!(bad.is_empty(), "{}", bad.join("\n"));
