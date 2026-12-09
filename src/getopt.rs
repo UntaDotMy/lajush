@@ -4,7 +4,8 @@
 //! options cluster (`-qn5`); one that takes a value uses the rest of its
 //! cluster or the next argument, even one starting with `-`. Long options
 //! match by any unambiguous prefix and take a value after `=` or as the next
-//! argument. Errors are the message after `<command>: `.
+//! argument (an optional value only after `=`). Errors are the message after
+//! `<command>: `.
 
 /// What a builtin accepts.
 pub(crate) struct Spec {
@@ -14,6 +15,9 @@ pub(crate) struct Spec {
     pub valued: &'static str,
     /// Long options: name, and whether it takes a value.
     pub long: &'static [(&'static str, bool)],
+    /// Long options (listed in `long` as taking no value) whose value is
+    /// optional: given only after `=`, never as the next argument.
+    pub optional: &'static [&'static str],
 }
 
 /// One scanned argument.
@@ -66,6 +70,7 @@ fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>) -> Result<(), St
                     i += 1;
                     Some((*v).to_string())
                 }
+                (false, Some(v)) if spec.optional.contains(&full) => Some(v.to_string()),
                 (false, Some(_)) => return Err(format!("option '--{full}' doesn't allow an argument")),
                 (false, None) => None,
             };
@@ -105,6 +110,7 @@ mod tests {
     const SPEC: Spec = Spec {
         flags: "qv",
         valued: "n",
+        optional: &["color"],
         long: &[("color", false), ("lines", true), ("quiet", false), ("verbose", false), ("version", false)],
     };
 

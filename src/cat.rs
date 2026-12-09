@@ -52,6 +52,7 @@ pub(crate) enum Parsed {
 const SPEC: Spec = Spec {
     flags: "AbeEnstTuv",
     valued: "",
+    optional: &[],
     long: &[
         ("show-all", false),
         ("number-nonblank", false),

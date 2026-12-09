@@ -31,6 +31,7 @@ use crate::getopt::{Item, Spec, scan};
 const SPEC: Spec = Spec {
     flags: "clmwL",
     valued: "",
+    optional: &[],
     long: &[
         ("bytes", false),
         ("chars", false),

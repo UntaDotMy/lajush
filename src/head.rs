@@ -55,6 +55,7 @@ pub(crate) enum Parsed {
 const SPEC: Spec = Spec {
     flags: "qvz",
     valued: "nc",
+    optional: &[],
     long: &[
         ("bytes", true),
         ("lines", true),

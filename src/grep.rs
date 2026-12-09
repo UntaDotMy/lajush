@@ -28,6 +28,7 @@ use crate::gnu_regex::{self, Syntax};
 const SPEC: Spec = Spec {
     flags: "EFGPiyvwxclLqsnhHo",
     valued: "efm",
+    optional: &[],
     long: &[
         ("extended-regexp", false),
         ("fixed-strings", false),
