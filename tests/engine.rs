@@ -342,6 +342,25 @@ fn bundled_name_as_first_argument_runs_that_command() {
     assert!(o.stderr.starts_with("ls: cannot access 'C:/no/such/dir'"), "{:?}", o.stderr);
 }
 
+/// What becomes of argument bytes that are not UTF-8 today: brush reads
+/// `$'\x80'` as U+FFFD, and that is what builtins print and what a relaunched
+/// program (`basename` here) receives. Pinned before brush changes.
+#[test]
+fn non_utf8_argument_bytes_today() {
+    for (script, want) in [
+        (r"printf '%s' $'\x80' | od -An -tx1", " ef bf bd\n"),
+        (r"echo -n $'\x80' | od -An -tx1", " ef bf bd\n"),
+        (r"basename $'a\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
+    ] {
+        let o = run("non_utf8_args", script);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
+    }
+    for name in ["echo", "printf"] {
+        let o = run("non_utf8_args_help", &format!("help -d {name}"));
+        assert!(o.stdout.starts_with(&format!("{name} - ")) && !o.stdout.contains("bundled"), "{name}: {:?}", o.stdout);
+    }
+}
+
 /// Commands now built in natively have no bundled copy left to run as
 /// `lajush <name>`: the name is unknown there.
 #[test]
