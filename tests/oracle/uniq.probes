@@ -1,0 +1,89 @@
+# GNU uniq probes: one bash command line per line, run in a copy of fixtures/
+# with stdin from the null device. Probes must not write files: every row of
+# a file shares one fixture copy. Goldens come only from the oracle workflow.
+uniq uniq.txt
+uniq -c uniq.txt
+uniq -d uniq.txt
+uniq -D uniq.txt
+uniq -u uniq.txt
+uniq -i uniq.txt
+uniq -ic uniq.txt
+uniq -di uniq.txt
+uniq -cd uniq.txt
+uniq -c -u uniq.txt
+uniq -uD uniq.txt
+uniq -du uniq.txt
+uniq --all-repeated uniq.txt
+uniq --all-repeated=prepend uniq.txt
+uniq --all-repeated=separate uniq.txt
+uniq --all-repeated=none uniq.txt
+uniq --all-repeated=p uniq.txt
+uniq --all-repeated=bad uniq.txt
+uniq -D -c uniq.txt
+uniq --group uniq.txt
+uniq --group=prepend uniq.txt
+uniq --group=append uniq.txt
+uniq --group=both uniq.txt
+uniq --group=separate uniq.txt
+uniq --group=x uniq.txt
+uniq --group -c uniq.txt
+uniq --group -d uniq.txt
+uniq --group -u uniq.txt
+uniq --group -D uniq.txt
+uniq --group -i uniq.txt
+uniq -f 1 fields.txt
+uniq -f1 -c fields.txt
+uniq -f 2 fields.txt
+uniq -f 3 fields.txt
+uniq -f 5 fields.txt
+uniq -f 1 -i fields.txt
+uniq -s 2 fields.txt
+uniq -s 2 -c fields.txt
+uniq -w 1 fields.txt
+uniq -s 1 -w 2 fields.txt
+uniq -f 1 -s 1 fields.txt
+uniq -f 1 -w 6 fields.txt
+uniq -w 0 fields.txt
+uniq -s 100 fields.txt
+uniq -f x fields.txt
+uniq -s x fields.txt
+uniq -w x fields.txt
+uniq -s -1 fields.txt
+uniq -f 99999999999999999999 fields.txt
+uniq -w 99999999999999999999 fields.txt
+uniq --skip-fields=1 --skip-chars=1 fields.txt
+uniq --check-chars=2 fields.txt
+uniq --count --repeated uniq.txt
+uniq --unique --ignore-case uniq.txt
+uniq -1 fields.txt
+uniq +2 fields.txt
+uniq -1 +1 fields.txt
+uniq mb.txt
+uniq -f 1 mb.txt
+uniq -s 1 mb.txt
+uniq -s 1 -c mb.txt
+uniq -w 1 mb.txt
+uniq -w 3 mb.txt
+uniq -i mb.txt
+uniq -ic mb.txt
+uniq -z z.txt | cat -v
+uniq -z -c z.txt | cat -v
+uniq -z -f 1 z.txt | cat -v
+uniq -z -d -f 1 z.txt | cat -v
+uniq nonl.txt
+printf 'a\na' | uniq
+printf 'a\na' | uniq -c
+printf 'a\nb' | uniq -D
+printf 'a\na\n\n\n' | uniq -c
+uniq empty.txt
+uniq -c empty.txt
+uniq < uniq.txt
+uniq - < uniq.txt
+cat uniq.txt | uniq -c
+uniq uniq.txt -
+uniq nope.txt
+uniq sub
+uniq uniq.txt fields.txt nonl.txt
+uniq -x uniq.txt
+uniq --bogus uniq.txt
+uniq -- uniq.txt

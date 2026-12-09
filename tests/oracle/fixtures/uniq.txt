@@ -1,0 +1,12 @@
+apple
+apple
+Apple
+banana
+banana
+banana
+cherry
+ x apple
+ y apple
+ y apple
+date
+date

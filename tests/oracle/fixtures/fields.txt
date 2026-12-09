@@ -1,0 +1,6 @@
+1 alpha x
+2 alpha x
+3  beta x
+4 beta y
+5	beta y
+6 Beta y
