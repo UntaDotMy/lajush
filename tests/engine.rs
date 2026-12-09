@@ -1284,7 +1284,11 @@ fn uniq_runs_in_process() {
 
 /// The GNU release each tool's goldens must come from.
 fn oracle_version(tool: &str) -> &'static str {
-    if tool == "sed" { "(GNU sed) 4.10" } else { "(GNU coreutils) 9.12" }
+    match tool {
+        "sed" => "(GNU sed) 4.10",
+        "find" => "(GNU findutils) 4.11.0",
+        _ => "(GNU coreutils) 9.12",
+    }
 }
 
 /// GNU quotes some names with U+2018 and U+2019 in UTF-8 locales; lajush
