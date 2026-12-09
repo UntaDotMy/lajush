@@ -171,3 +171,5 @@ cut -w -f 1- --complement ws.txt
 cut -w -s -f 1- --complement ws.txt
 cut -d $'\xe3\x80' -f1 csv.txt
 printf 'a\tb\n' | cut -f1,2 -O $'\xff' | od -An -tx1
+cut -f "1,x'\\" cutf.txt
+cut -f $'1,\t' cutf.txt
