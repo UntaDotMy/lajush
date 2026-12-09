@@ -172,7 +172,7 @@ fn wide_space(c: char) -> bool {
 /// Columns a character takes, as glibc's `wcwidth` in a UTF-8 locale; GNU
 /// adds nothing for characters glibc does not count as printable, which
 /// include the line and paragraph separators.
-fn display_width(c: char) -> u64 {
+pub(crate) fn display_width(c: char) -> u64 {
     if matches!(c, '\u{2028}' | '\u{2029}') {
         return 0;
     }

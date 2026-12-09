@@ -18,6 +18,7 @@ pub mod job;
 pub mod mcp;
 pub mod output;
 pub mod proto;
+pub mod sort;
 pub mod tail;
 pub mod tr;
 pub mod uniq;
