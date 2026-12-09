@@ -1937,6 +1937,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+ "unicode-width",
  "uucore",
  "windows-sys 0.61.2",
 ]

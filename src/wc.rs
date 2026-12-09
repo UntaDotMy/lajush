@@ -1,0 +1,791 @@
+//! In-process `wc`: GNU coreutils 9.12's `wc` in a UTF-8 locale, with
+//! nothing started and no fallback.
+//!
+//! Options: `-c`/`--bytes`, `-m`/`--chars`, `-l`/`--lines`, `-w`/`--words`,
+//! `-L`/`--max-line-length`, `--files0-from=F` (`-` for standard input),
+//! `--total=auto|always|only|never` (or a unique prefix), and `--debug`,
+//! which is accepted but prints nothing (GNU names its CPU acceleration).
+//!
+//! Counting follows GNU: a word is a run of anything but white space, where
+//! bytes that are not UTF-8 and unprintable characters are part of words,
+//! and the no-break spaces U+00A0, U+2007, U+202F and U+2060 separate them;
+//! `-m` does not count bytes that are not UTF-8; `-L` is the widest line in
+//! display columns, with tabs to the next multiple of 8 and CR and FF ending
+//! a line. Only `-l` counts line feeds alone, and `-c` alone on a regular
+//! file reads nothing.
+//!
+//! Known gap: a name holding a line feed is printed as is (GNU quotes it).
+
+use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
+use brush_core::commands::{CommandArg, ExecutionContext};
+use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::OpenFiles;
+use brush_core::ExecutionResult;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use unicode_width::UnicodeWidthChar;
+
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, quote, read_some, regular_file};
+use crate::getopt::{Item, Spec, scan};
+
+const SPEC: Spec = Spec {
+    flags: "clmwL",
+    valued: "",
+    long: &[
+        ("bytes", false),
+        ("chars", false),
+        ("lines", false),
+        ("words", false),
+        ("max-line-length", false),
+        ("files0-from", true),
+        ("total", true),
+        ("debug", false),
+        ("help", false),
+        ("version", false),
+    ],
+};
+
+/// Which counts to print, in GNU's column order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Want {
+    pub lines: bool,
+    pub words: bool,
+    pub chars: bool,
+    pub bytes: bool,
+    pub max_line: bool,
+}
+
+impl Want {
+    fn how_many(self) -> usize {
+        [self.lines, self.words, self.chars, self.bytes, self.max_line].iter().filter(|w| **w).count()
+    }
+
+    /// Whether the input must be decoded, not only scanned for line feeds.
+    fn decodes(self) -> bool {
+        self.words || self.chars || self.max_line
+    }
+}
+
+/// When to print the `total` line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Total {
+    /// With more than one input.
+    Auto,
+    Always,
+    /// The total alone, without a name.
+    Only,
+    Never,
+}
+
+const TOTALS: [(&str, Total); 4] = [("auto", Total::Auto), ("always", Total::Always), ("only", Total::Only), ("never", Total::Never)];
+
+/// A parsed `wc` command line.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Options {
+    pub want: Want,
+    pub total: Total,
+    pub files0_from: Option<String>,
+    /// The operands; none means standard input, unnamed.
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Parsed {
+    Run(Options),
+    Help,
+    Version,
+}
+
+/// A command line `wc` cannot run: the text after `wc: `, followed by a
+/// pointer to `--help`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct UsageText(pub String);
+
+/// Reads `wc`'s arguments.
+pub(crate) fn parse(args: &[&str]) -> Result<Parsed, UsageText> {
+    let mut want = Want::default();
+    let mut total = Total::Auto;
+    let mut files0_from = None;
+    let mut files = Vec::new();
+    for item in scan(args, &SPEC) {
+        match item.map_err(UsageText)? {
+            Item::Operand(file) => files.push(file),
+            Item::Short('c', _) | Item::Long("bytes", _) => want.bytes = true,
+            Item::Short('m', _) | Item::Long("chars", _) => want.chars = true,
+            Item::Short('l', _) | Item::Long("lines", _) => want.lines = true,
+            Item::Short('w', _) | Item::Long("words", _) => want.words = true,
+            Item::Short('L', _) | Item::Long("max-line-length", _) => want.max_line = true,
+            Item::Long("files0-from", Some(v)) => files0_from = Some(v),
+            Item::Long("total", Some(v)) => total = total_mode(&v)?,
+            Item::Long("debug", _) => {}
+            Item::Long("help", _) => return Ok(Parsed::Help),
+            Item::Long("version", _) => return Ok(Parsed::Version),
+            other => unreachable!("{other:?} is in SPEC but not handled"),
+        }
+    }
+    if want.how_many() == 0 {
+        (want.lines, want.words, want.bytes) = (true, true, true);
+    }
+    if let (Some(_), Some(extra)) = (&files0_from, files.first()) {
+        return Err(UsageText(format!(
+            "extra operand {}\nfile operands cannot be combined with --files0-from",
+            quote(extra)
+        )));
+    }
+    Ok(Parsed::Run(Options { want, total, files0_from, files }))
+}
+
+/// `--total`'s value: a name or a unique prefix of one, as GNU's argmatch.
+fn total_mode(value: &str) -> Result<Total, UsageText> {
+    if let Some(&(_, mode)) = TOTALS.iter().find(|(name, _)| *name == value) {
+        return Ok(mode);
+    }
+    let matches: Vec<Total> = TOTALS.iter().filter(|(name, _)| name.starts_with(value)).map(|&(_, m)| m).collect();
+    let problem = match matches.as_slice() {
+        [one] => return Ok(*one),
+        [] => "invalid",
+        _ => "ambiguous",
+    };
+    let valid: String = TOTALS.iter().map(|(name, _)| format!("\n  - '{name}'")).collect();
+    Err(UsageText(format!("{problem} argument '{value}' for '--total'\nValid arguments are:{valid}")))
+}
+
+/// The counts of one input, or of all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counts {
+    pub lines: u64,
+    pub words: u64,
+    pub chars: u64,
+    pub bytes: u64,
+    pub max_line: u64,
+}
+
+impl Counts {
+    fn add(&mut self, other: &Counts) {
+        self.lines += other.lines;
+        self.words += other.words;
+        self.chars += other.chars;
+        self.bytes += other.bytes;
+        self.max_line = self.max_line.max(other.max_line);
+    }
+}
+
+/// White space for words other than ASCII's: glibc's `iswspace` in a UTF-8
+/// locale, plus the no-break spaces GNU `wc` adds (U+0085 is neither).
+fn wide_space(c: char) -> bool {
+    matches!(c, '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{205F}' | '\u{3000}' | '\u{00A0}' | '\u{202F}' | '\u{2060}')
+}
+
+/// Columns a character takes, as glibc's `wcwidth` in a UTF-8 locale; GNU
+/// adds nothing for characters glibc does not count as printable, which
+/// include the line and paragraph separators.
+fn display_width(c: char) -> u64 {
+    if matches!(c, '\u{2028}' | '\u{2029}') {
+        return 0;
+    }
+    c.width().map_or(0, |w| w as u64)
+}
+
+/// Whether an ASCII byte separates words: tab, LF, VT, FF, CR or space.
+fn ascii_space(b: u8) -> bool {
+    b == b' ' || (9..=13).contains(&b)
+}
+
+/// The length of a UTF-8 sequence starting with `lead`, and the range its
+/// second byte must fall in (which rules out overlong forms, surrogates and
+/// code points past U+10FFFF); `None` if `lead` cannot start one.
+fn sequence(lead: u8) -> Option<(usize, u8, u8)> {
+    match lead {
+        0xC2..=0xDF => Some((2, 0x80, 0xBF)),
+        0xE0 => Some((3, 0xA0, 0xBF)),
+        0xE1..=0xEC | 0xEE..=0xEF => Some((3, 0x80, 0xBF)),
+        0xED => Some((3, 0x80, 0x9F)),
+        0xF0 => Some((4, 0x90, 0xBF)),
+        0xF1..=0xF3 => Some((4, 0x80, 0xBF)),
+        0xF4 => Some((4, 0x80, 0x8F)),
+        _ => None,
+    }
+}
+
+/// What a byte sequence at the start of some text decodes to.
+enum Decoded {
+    /// A character and its length in bytes.
+    Char(char, usize),
+    /// One byte that starts no valid character.
+    Invalid,
+    /// A valid start that the text ends in the middle of.
+    Short,
+}
+
+fn decode(text: &[u8]) -> Decoded {
+    let Some((len, low, high)) = sequence(text[0]) else { return Decoded::Invalid };
+    for (i, &b) in text.iter().enumerate().take(len).skip(1) {
+        let (lo, hi) = if i == 1 { (low, high) } else { (0x80, 0xBF) };
+        if !(lo..=hi).contains(&b) {
+            return Decoded::Invalid;
+        }
+    }
+    if text.len() < len {
+        return Decoded::Short;
+    }
+    match std::str::from_utf8(&text[..len]).ok().and_then(|s| s.chars().next()) {
+        Some(c) => Decoded::Char(c, len),
+        None => Decoded::Invalid,
+    }
+}
+
+/// Counts one input as it is fed, in reads of any size.
+pub(crate) struct Counter {
+    want: Want,
+    counts: Counts,
+    in_word: bool,
+    line_pos: u64,
+    /// The start of a character the last read ended in.
+    pending: Vec<u8>,
+}
+
+impl Counter {
+    pub(crate) fn new(want: Want) -> Self {
+        Self { want, counts: Counts::default(), in_word: false, line_pos: 0, pending: Vec::with_capacity(4) }
+    }
+
+    pub(crate) fn feed(&mut self, data: &[u8]) {
+        self.counts.bytes += data.len() as u64;
+        if !self.want.decodes() {
+            self.counts.lines += data.iter().filter(|&&b| b == b'\n').count() as u64;
+            return;
+        }
+        let mut data = data;
+        // Complete the character the last read ended in, a byte at a time.
+        while !self.pending.is_empty() {
+            let Some((&b, rest)) = data.split_first() else { return };
+            self.pending.push(b);
+            data = rest;
+            match decode(&self.pending) {
+                Decoded::Short => {}
+                Decoded::Char(c, _) => {
+                    self.pending.clear();
+                    self.char(c);
+                }
+                // May leave the start of another character pending.
+                Decoded::Invalid => self.flush_pending_invalid(),
+            }
+        }
+        if data.is_ascii() && !self.want.max_line {
+            self.ascii_block(data);
+            return;
+        }
+        let mut at = 0;
+        while at < data.len() {
+            let b = data[at];
+            if b.is_ascii() {
+                self.char(char::from(b));
+                at += 1;
+                continue;
+            }
+            match decode(&data[at..]) {
+                Decoded::Char(c, len) => {
+                    self.char(c);
+                    at += len;
+                }
+                Decoded::Invalid => {
+                    self.invalid();
+                    at += 1;
+                }
+                Decoded::Short => {
+                    self.pending.extend_from_slice(&data[at..]);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The pending bytes do not form a character: the first is invalid, the
+    /// rest are read again.
+    fn flush_pending_invalid(&mut self) {
+        let rest: Vec<u8> = self.pending.drain(..).skip(1).collect();
+        self.invalid();
+        self.feed_again(&rest);
+    }
+
+    /// Feeds bytes already counted in `bytes`.
+    fn feed_again(&mut self, data: &[u8]) {
+        let bytes = self.counts.bytes;
+        self.feed(data);
+        self.counts.bytes = bytes;
+    }
+
+    /// Text that is all ASCII, without `-L`: lines and characters by count,
+    /// words by where white space ends.
+    fn ascii_block(&mut self, data: &[u8]) {
+        let Some((&first, _)) = data.split_first() else { return };
+        self.counts.chars += data.len() as u64;
+        self.counts.lines += data.iter().filter(|&&b| b == b'\n').count() as u64;
+        // A word starts at each byte that is not space after one that is.
+        let starts = data.windows(2).filter(|w| ascii_space(w[0]) && !ascii_space(w[1])).count() as u64;
+        let first_starts = !self.in_word && !ascii_space(first);
+        self.counts.words += starts + u64::from(first_starts);
+        self.in_word = !ascii_space(data[data.len() - 1]);
+    }
+
+    /// A byte that is not UTF-8: part of a word, no column, no character.
+    fn invalid(&mut self) {
+        self.start_word();
+    }
+
+    fn start_word(&mut self) {
+        if !self.in_word {
+            self.counts.words += 1;
+            self.in_word = true;
+        }
+    }
+
+    fn end_line(&mut self) {
+        self.counts.max_line = self.counts.max_line.max(self.line_pos);
+        self.line_pos = 0;
+    }
+
+    fn char(&mut self, c: char) {
+        self.counts.chars += 1;
+        match c {
+            '\n' => {
+                self.counts.lines += 1;
+                self.end_line();
+            }
+            '\r' | '\x0c' => self.end_line(),
+            '\t' => self.line_pos += 8 - self.line_pos % 8,
+            ' ' => self.line_pos += 1,
+            '\x0b' => {}
+            _ => {
+                self.line_pos += display_width(c);
+                if !wide_space(c) {
+                    self.start_word();
+                    return;
+                }
+            }
+        }
+        self.in_word = false;
+    }
+
+    pub(crate) fn finish(mut self) -> Counts {
+        let pending = std::mem::take(&mut self.pending);
+        for _ in pending {
+            self.invalid();
+        }
+        self.end_line();
+        self.counts
+    }
+}
+
+/// Counts what `from` holds from where it stands.
+fn count_stream(from: &mut impl Read, want: Want) -> (Counts, Option<io::Error>) {
+    let mut counter = Counter::new(want);
+    let mut buf = vec![0u8; CHUNK * 4];
+    loop {
+        match read_some(from, &mut buf) {
+            Ok(0) => return (counter.finish(), None),
+            Ok(got) => counter.feed(&buf[..got]),
+            Err(Failure::Read(e) | Failure::Write(e)) => return (counter.finish(), Some(e)),
+        }
+    }
+}
+
+/// Counts a regular file from where it stands; `-c` alone takes the size
+/// and moves to the end, as GNU leaves it.
+fn count_file(file: &mut File, want: Want) -> (Counts, Option<io::Error>) {
+    if want == (Want { bytes: true, ..Want::default() })
+        && let Ok(at) = file.stream_position()
+        && let Ok(end) = file.seek(SeekFrom::End(0))
+    {
+        return (Counts { bytes: end.saturating_sub(at), ..Counts::default() }, None);
+    }
+    count_stream(file, want)
+}
+
+/// The column width, as GNU computes it before counting: one input with one
+/// count, the total alone, and names read from a stream print at width 1.
+/// Otherwise the digits of the size of every regular input that could be
+/// examined, and at least 7 when one of them is something else (a pipe, a
+/// device or a directory).
+pub(crate) fn column_width(want: Want, total: Total, inputs: &[Option<Kind>]) -> usize {
+    if total == Total::Only || (inputs.len() == 1 && want.how_many() == 1) {
+        return 1;
+    }
+    let mut minimum = 1;
+    let mut size: u64 = 0;
+    for kind in inputs.iter().flatten() {
+        match kind {
+            Kind::Regular(len) => size = size.saturating_add(*len),
+            Kind::Other => minimum = 7,
+        }
+    }
+    size.to_string().len().max(minimum)
+}
+
+/// What an input was found to be before counting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A regular file of this many bytes.
+    Regular(u64),
+    Other,
+}
+
+/// One counts line: the selected counts right-aligned, then the name.
+fn line(want: Want, counts: &Counts, width: usize, name: Option<&str>) -> String {
+    let values = [
+        (want.lines, counts.lines),
+        (want.words, counts.words),
+        (want.chars, counts.chars),
+        (want.bytes, counts.bytes),
+        (want.max_line, counts.max_line),
+    ];
+    let mut text = String::new();
+    for (_, value) in values.iter().filter(|(on, _)| *on) {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text += &format!("{value:>width$}");
+    }
+    if let Some(name) = name {
+        text.push(' ');
+        text += name;
+    }
+    text.push('\n');
+    text
+}
+
+/// The `wc` builtin.
+pub struct Wc {
+    args: Vec<CommandArg>,
+}
+
+impl ParseArgs for Wc {
+    fn content(name: &str, content_type: ContentType, _options: &ContentOptions) -> Result<String, brush_core::Error> {
+        Ok(match content_type {
+            ContentType::ShortDescription => format!("{name} - print newline, word, and byte counts for each file\n"),
+            _ => String::new(),
+        })
+    }
+
+    fn parse(invocation: Invocation<'_>) -> Result<Self, UsageError> {
+        Ok(Self { args: invocation.into_args() })
+    }
+}
+
+const USAGE: &str = "Usage: wc [OPTION]... [FILE]...
+  or:  wc [OPTION]... --files0-from=F
+Print newline, word, and byte counts for each FILE, and a total line if
+more than one FILE is specified.  A word is a nonempty sequence of non white
+space delimited by white space characters or by start or end of input.
+
+With no FILE, or when FILE is -, read standard input.
+
+The options below may be used to select which counts are printed, always in
+the following order: newline, word, character, byte, maximum line length.
+  -c, --bytes            print the byte counts
+  -m, --chars            print the character counts
+  -l, --lines            print the newline counts
+      --files0-from=F    read input from the files specified by
+                           NUL-terminated names in file F;
+                           If F is - then read names from standard input
+  -L, --max-line-length  print the maximum display width
+  -w, --words            print the word counts
+      --total=WHEN       when to print a line with total counts;
+                           WHEN can be: auto, always, only, never
+      --debug            accepted; prints nothing
+      --help             display this help and exit
+      --version          output version information and exit
+";
+
+impl<SE: ShellExtensions> Builtin<SE> for Wc {
+    type Error = brush_core::Error;
+
+    async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
+        let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let status = match parse(&args) {
+            Ok(Parsed::Run(o)) => run(&context, &o),
+            Ok(Parsed::Help) => print(&context, USAGE),
+            Ok(Parsed::Version) => print(&context, &format!("wc (lajush) {}\n", env!("CARGO_PKG_VERSION"))),
+            Err(UsageText(message)) => {
+                let _ = writeln!(context.stderr(), "wc: {message}\nTry 'wc --help' for more information.");
+                1
+            }
+        };
+        Ok(ExecutionResult::new(status))
+    }
+}
+
+fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) -> u8 {
+    let mut out = context.stdout();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => 0,
+        Err(e) => write_failed(context, &e),
+    }
+}
+
+/// The inputs: names, and whether a list read from a stream gave them.
+struct Inputs {
+    names: Vec<String>,
+    /// Shown for no operand: standard input, unnamed.
+    unnamed_stdin: bool,
+    streamed: bool,
+}
+
+/// Reads `--files0-from`'s list; `None` after reporting why it cannot.
+fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, status: &mut u8) -> Option<(Vec<String>, bool)> {
+    let mut bytes = Vec::new();
+    let streamed = if from == "-" {
+        match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
+            Some(mut file) => {
+                if let Err(e) = file.read_to_end(&mut bytes) {
+                    let _ = writeln!(context.stderr(), "wc: -: {}", os_error_text(&e));
+                    *status = 1;
+                    return None;
+                }
+                false
+            }
+            None => {
+                if let Err(e) = context.stdin().read_to_end(&mut bytes) {
+                    let _ = writeln!(context.stderr(), "wc: -: {}", os_error_text(&e));
+                    *status = 1;
+                    return None;
+                }
+                true
+            }
+        }
+    } else {
+        let path = context.shell.absolute_path(from);
+        match std::fs::read(&path) {
+            Ok(b) => {
+                bytes = b;
+                !std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+            }
+            Err(e) => {
+                let _ = writeln!(context.stderr(), "wc: cannot open {} for reading: {}", quote(from), os_error_text(&e));
+                *status = 1;
+                return None;
+            }
+        }
+    };
+    if bytes.last() == Some(&0) {
+        bytes.pop();
+    }
+    let names = if bytes.is_empty() { Vec::new() } else { bytes.split(|&b| b == 0).map(|n| String::from_utf8_lossy(n).into_owned()).collect() };
+    Some((names, streamed))
+}
+
+/// What an input is, before counting; `None` if it cannot be examined.
+fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<Kind> {
+    if name == "-" {
+        return Some(match regular_file(context.try_fd(OpenFiles::STDIN_FD)).and_then(|f| f.metadata().ok()) {
+            Some(m) => Kind::Regular(m.len()),
+            None => Kind::Other,
+        });
+    }
+    let m = std::fs::metadata(context.shell.absolute_path(name)).ok()?;
+    Some(if m.is_file() { Kind::Regular(m.len()) } else { Kind::Other })
+}
+
+/// Counts one named input; `None` if it could not be opened (reported).
+fn count_input<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str, want: Want) -> Option<(Counts, Option<String>)> {
+    if name == "-" {
+        let (counts, error) = match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
+            Some(mut file) => count_file(&mut file, want),
+            None => count_stream(&mut context.stdin(), want),
+        };
+        return Some((counts, error.map(|e| os_error_text(&e))));
+    }
+    let path = context.shell.absolute_path(name);
+    match std::fs::metadata(&path) {
+        // Windows will not open a directory; GNU reads it and fails.
+        Ok(m) if m.is_dir() => Some((Counts::default(), Some("Is a directory".into()))),
+        Ok(m) => match File::open(&path) {
+            Ok(mut file) => {
+                let (counts, error) = if m.is_file() { count_file(&mut file, want) } else { count_stream(&mut file, want) };
+                Some((counts, error.map(|e| os_error_text(&e))))
+            }
+            Err(e) => {
+                let _ = writeln!(context.stderr(), "wc: {name}: {}", os_error_text(&e));
+                None
+            }
+        },
+        Err(e) => {
+            let _ = writeln!(context.stderr(), "wc: {name}: {}", os_error_text(&e));
+            None
+        }
+    }
+}
+
+/// Counts every input and prints the lines; returns the status.
+fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> u8 {
+    let mut status = 0;
+    let inputs = match &o.files0_from {
+        Some(from) => match list(context, from, &mut status) {
+            Some((names, streamed)) => Inputs { names, unnamed_stdin: false, streamed },
+            None => return status,
+        },
+        None if o.files.is_empty() => Inputs { names: vec!["-".into()], unnamed_stdin: true, streamed: false },
+        None => Inputs { names: o.files.clone(), unnamed_stdin: false, streamed: false },
+    };
+    let from_stdin = o.files0_from.as_deref() == Some("-");
+    let width = if inputs.streamed {
+        1
+    } else {
+        let kinds: Vec<Option<Kind>> = inputs.names.iter().map(|n| if n.is_empty() { None } else { kind(context, n) }).collect();
+        column_width(o.want, o.total, &kinds)
+    };
+    let mut out = context.stdout();
+    let mut total = Counts::default();
+    for (index, name) in inputs.names.iter().enumerate() {
+        if o.files0_from.is_some() && name.is_empty() {
+            let from = o.files0_from.as_deref().unwrap_or_default();
+            let _ = writeln!(context.stderr(), "wc: {from}:{}: invalid zero-length file name", index + 1);
+            status = 1;
+            continue;
+        }
+        if from_stdin && name == "-" {
+            let _ = writeln!(context.stderr(), "wc: when reading file names from standard input, no file name of '-' allowed");
+            status = 1;
+            continue;
+        }
+        let Some((counts, error)) = count_input(context, name, o.want) else {
+            status = 1;
+            continue;
+        };
+        if let Some(error) = error {
+            let _ = writeln!(context.stderr(), "wc: {name}: {error}");
+            status = 1;
+        }
+        total.add(&counts);
+        if o.total != Total::Only {
+            let shown = (!inputs.unnamed_stdin).then_some(name.as_str());
+            if let Err(e) = out.write_all(line(o.want, &counts, width, shown).as_bytes()) {
+                return write_failed(context, &e);
+            }
+        }
+    }
+    let print_total = match o.total {
+        Total::Auto => inputs.names.len() > 1,
+        Total::Always | Total::Only => true,
+        Total::Never => false,
+    };
+    if print_total {
+        let name = (o.total != Total::Only).then_some("total");
+        if let Err(e) = out.write_all(line(o.want, &total, width, name).as_bytes()) {
+            return write_failed(context, &e);
+        }
+    }
+    match out.flush() {
+        Ok(()) => status,
+        Err(e) => write_failed(context, &e),
+    }
+}
+
+/// The status for a failed write: quiet when the reader went away (as the
+/// in-process `cat` ends), otherwise reported.
+fn write_failed<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, e: &io::Error) -> u8 {
+    if e.kind() == io::ErrorKind::BrokenPipe {
+        return BROKEN_PIPE_STATUS;
+    }
+    let _ = writeln!(context.stderr(), "wc: write error: {}", describe(e));
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEFAULT: Want = Want { lines: true, words: true, chars: false, bytes: true, max_line: false };
+    const LINES: Want = Want { lines: true, words: false, chars: false, bytes: false, max_line: false };
+
+    /// Counts `data` fed in reads of `step` bytes.
+    fn counts_in_steps(data: &[u8], want: Want, step: usize) -> Counts {
+        let mut c = Counter::new(want);
+        for part in data.chunks(step) {
+            c.feed(part);
+        }
+        c.finish()
+    }
+
+    fn all() -> Want {
+        Want { lines: true, words: true, chars: true, bytes: true, max_line: true }
+    }
+
+    /// A word, a multibyte character and a bad sequence split across reads
+    /// count the same as in one read.
+    #[test]
+    fn reads_of_any_size_agree() {
+        let samples: [&[u8]; 6] = [
+            b"one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+            "h\u{e9}llo w\u{f6}rld\n\u{65e5}\u{672c}\u{8a9e} \u{30c6}\u{30ad}\u{30b9}\u{30c8}\ncaf\u{e9}\n".as_bytes(),
+            b"\x00\xff\xfe a\n\x80b c\n",
+            b"a\x80b\na\xe4b\na\xc0\x80b\na\xed\xa0\x80b\na\xf4\x90\x80\x80b\n",
+            b"ab \xe4\xb8",
+            "a\u{a0}b\u{3000}c\u{85}d\n".as_bytes(),
+        ];
+        for data in samples {
+            for want in [all(), DEFAULT, Want { words: true, ..Want::default() }] {
+                let whole = counts_in_steps(data, want, data.len().max(1));
+                for step in 1..=5 {
+                    assert_eq!(counts_in_steps(data, want, step), whole, "{data:?} in reads of {step}");
+                }
+            }
+        }
+    }
+
+    /// Values from GNU wc 9.12 (tests/oracle/wc.json).
+    #[test]
+    fn counts_match_gnu() {
+        let c = counts_in_steps(b"one two  three\n\tfour\nfive six seven eight\n\n  nine\n", all(), 4096);
+        assert_eq!(c, Counts { lines: 5, words: 9, chars: 50, bytes: 50, max_line: 20 });
+        let c = counts_in_steps(b"\x00\xff\xfe a\n\x80b c\n", all(), 4096);
+        assert_eq!(c, Counts { lines: 2, words: 4, chars: 8, bytes: 11, max_line: 3 });
+        let c = counts_in_steps("\u{4e00}\tx\n".as_bytes(), all(), 4096);
+        assert_eq!(c.max_line, 9);
+        let c = counts_in_steps(b"abc\x0bd\n", all(), 4096);
+        assert_eq!((c.max_line, c.words), (4, 2));
+        assert_eq!(counts_in_steps(b"alpha beta\ngamma", LINES, 3).lines, 1);
+    }
+
+    /// The column-width rules, each from a GNU 9.12 golden row.
+    #[test]
+    fn column_widths_match_gnu() {
+        let f50 = Some(Kind::Regular(50));
+        let f16 = Some(Kind::Regular(16));
+        // `wc words.txt`: one input, three counts.
+        assert_eq!(column_width(DEFAULT, Total::Auto, &[f50]), 2);
+        // `wc -l words.txt`: one input, one count.
+        assert_eq!(column_width(LINES, Total::Auto, &[f50]), 1);
+        // `wc -l words.txt nonl.txt`.
+        assert_eq!(column_width(LINES, Total::Auto, &[f50, f16]), 2);
+        // `wc words.txt words.txt`.
+        assert_eq!(column_width(DEFAULT, Total::Auto, &[f50, f50]), 3);
+        // `wc nope.txt words.txt`: a failed input is left out.
+        assert_eq!(column_width(DEFAULT, Total::Auto, &[None, f50]), 2);
+        // `cat words.txt | wc` and `wc sub`: a pipe or directory.
+        assert_eq!(column_width(DEFAULT, Total::Auto, &[Some(Kind::Other)]), 7);
+        // `wc -l sub words.txt`.
+        assert_eq!(column_width(LINES, Total::Auto, &[Some(Kind::Other), f50]), 7);
+        // `wc --total=only words.txt nonl.txt`.
+        assert_eq!(column_width(DEFAULT, Total::Only, &[f50, f16]), 1);
+    }
+
+    #[test]
+    fn options() {
+        let run = |args: &[&str]| match parse(args) {
+            Ok(Parsed::Run(o)) => o,
+            other => panic!("{args:?}: {other:?}"),
+        };
+        assert_eq!(run(&[]).want, DEFAULT);
+        assert_eq!(run(&["--line"]).want, LINES);
+        assert_eq!(run(&["--total=al"]).total, Total::Always);
+        let err = |args: &[&str]| match parse(args) {
+            Err(UsageText(m)) => m,
+            other => panic!("{args:?}: {other:?}"),
+        };
+        assert!(err(&["--total=a"]).starts_with("ambiguous argument 'a' for '--total'\nValid arguments are:\n  - 'auto'"));
+        assert!(err(&["--total=bad"]).starts_with("invalid argument 'bad'"));
+        assert_eq!(err(&["--files0-from=x", "y"]), "extra operand 'y'\nfile operands cannot be combined with --files0-from");
+    }
+}

@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod output;
 pub mod proto;
 pub mod tail;
+pub mod wc;
 #[cfg(windows)]
 pub mod session;
 pub mod winpath;
