@@ -1,0 +1,520 @@
+{
+  "oracle": {
+    "version": "timeout (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/timeout",
+    "locale": "C.UTF-8",
+    "commit": "819373c400a33db0c51259118567f4ea7af13f87"
+  },
+  "cases": [
+    {
+      "cmd": "timeout 5 echo hi; echo $?",
+      "stdout": "hi\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 echo a b 'c  d'",
+      "stdout": "a b c  d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 cat words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'in\\n' | timeout 5 cat",
+      "stdout": "in\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 grep -c o words.txt",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 false; echo $?",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 grep -q zzz words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 ls missing.txt; echo $?",
+      "stdout": "2\n",
+      "stderr": "ls: cannot access 'missing.txt': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 sed -n 2p words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "X=1; export X; timeout 5 printenv X",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "Y=2; timeout 5 printenv Y; echo $?",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p d1 && cd d1 && : > here && timeout 5 ls",
+      "stdout": "here\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5 timeout 5 echo nested",
+      "stdout": "nested\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0 echo zero; echo $?",
+      "stdout": "zero\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0.5m echo m",
+      "stdout": "m\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1h echo h",
+      "stdout": "h\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1d echo d",
+      "stdout": "d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1s echo s",
+      "stdout": "s\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout inf echo inf",
+      "stdout": "inf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout INFINITY echo infinity",
+      "stdout": "infinity\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1e3 echo e3",
+      "stdout": "e3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout .5 echo half",
+      "stdout": "half\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout ' 2' echo space",
+      "stdout": "space\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0x10 echo hex",
+      "stdout": "hex\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -- 1 echo dashes",
+      "stdout": "dashes\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -k 0 5 echo k0",
+      "stdout": "k0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0.2 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1e-1 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0x1p-3 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0.003m sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "exec 2>/dev/null; timeout -s KILL 0.2 sleep 5; echo $?",
+      "stdout": "137\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "exec 2>/dev/null; timeout -s 9 0.2 sleep 5; echo $?",
+      "stdout": "137\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "exec 2>/dev/null; timeout -s sigkill 0.2 sleep 5; echo $?",
+      "stdout": "137\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "exec 2>/dev/null; timeout -s Kill 0.2 sleep 5; echo $?",
+      "stdout": "137\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -p 0.2 sleep 5; echo $?",
+      "stdout": "143\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "exec 2>/dev/null; timeout -p -s KILL 0.2 sleep 5; echo $?",
+      "stdout": "137\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -p -s HUP 0.2 sleep 5; echo $?",
+      "stdout": "129\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout --signal=INT --preserve-status 0.2 sleep 5; echo $?",
+      "stdout": "130\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout --signal=USR1 -p 0.2 sleep 5; echo $?",
+      "stdout": "138\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s 300 -p 0.2 sleep 5; echo $?",
+      "stdout": "172\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s RTMIN -p 0.2 sleep 5; echo $?",
+      "stdout": "162\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s RTMAX-1 -p 0.2 sleep 5; echo $?",
+      "stdout": "191\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -k 1 0.2 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -f 0.2 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout --foreground 0.2 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0.2 sleep 5 | cat; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 0.2 cat; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "start=$(date +%s); timeout 0.3 sleep 4; end=$(date +%s); [ $((end - start)) -lt 3 ] && echo quick",
+      "stdout": "quick\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -v 0.2 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "timeout: sending signal TERM to command ‘sleep’\n",
+      "status": 0
+    },
+    {
+      "cmd": "exec 3>&2 2>/dev/null; timeout --verbose -s 9 0.2 sleep 5 2>&3; echo $?",
+      "stdout": "137\n",
+      "stderr": "timeout: sending signal KILL to command ‘sleep’\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -v -s HUP 0.2 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "timeout: sending signal HUP to command ‘sleep’\n",
+      "status": 0
+    },
+    {
+      "cmd": "exec 3>&2 2>/dev/null; timeout -v -s 0 -k 0.3 0.1 sleep 5 2>&3; echo $?",
+      "stdout": "137\n",
+      "stderr": "timeout: sending signal 0 to command ‘sleep’\ntimeout: sending signal KILL to command ‘sleep’\n",
+      "status": 0
+    },
+    {
+      "cmd": "exec 3>&2 2>/dev/null; timeout -v -s EXIT -k 0.3 0.1 sleep 5 2>&3; echo $?",
+      "stdout": "137\n",
+      "stderr": "timeout: sending signal 0 to command ‘sleep’\ntimeout: sending signal KILL to command ‘sleep’\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -v -k 1 0.2 sleep 5; echo $?",
+      "stdout": "124\n",
+      "stderr": "timeout: sending signal TERM to command ‘sleep’\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -v 5 echo quiet; echo $?",
+      "stdout": "quiet\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -v 0.2 sleep 5 2>&1 | sed 's/sleep/SLEEP/'",
+      "stdout": "timeout: sending signal TERM to command ‘SLEEP’\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout; echo $?",
+      "stdout": "125\n",
+      "stderr": "Try 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 5; echo $?",
+      "stdout": "125\n",
+      "stderr": "Try 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout x echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘x’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1x echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘1x’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1ss echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘1ss’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout '1 ' echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘1 ’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout '' echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout nan echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘nan’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -- -1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘-1’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid option -- '1'\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -k x 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘x’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -k -1 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid time interval ‘-1’\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s FOO 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: ‘FOO’: invalid signal\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s 65 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: ‘65’: invalid signal\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s SIGFOO 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: ‘SIGFOO’: invalid signal\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s '' 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: ‘’: invalid signal\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s 1x 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: ‘1x’: invalid signal\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -s; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: option requires an argument -- 's'\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout -x 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: invalid option -- 'x'\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout --foo 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: unrecognized option '--foo'\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout --kill 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "Try 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout --s=HUP 1 echo x; echo $?",
+      "stdout": "x\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "timeout --verbose=1 1 echo; echo $?",
+      "stdout": "125\n",
+      "stderr": "timeout: option '--verbose' doesn't allow an argument\nTry 'timeout --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1 nosuch; echo $?",
+      "stdout": "127\n",
+      "stderr": "timeout: failed to run command ‘nosuch’: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1 ./nosuch; echo $?",
+      "stdout": "127\n",
+      "stderr": "timeout: failed to run command ‘./nosuch’: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1 sub/nosuch; echo $?",
+      "stdout": "127\n",
+      "stderr": "timeout: failed to run command ‘sub/nosuch’: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1 ./sub; echo $?",
+      "stdout": "126\n",
+      "stderr": "timeout: failed to run command ‘./sub’: Permission denied\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1 -v echo; echo $?",
+      "stdout": "127\n",
+      "stderr": "timeout: failed to run command ‘-v’: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "timeout 1 '' ; echo $?",
+      "stdout": "127\n",
+      "stderr": "timeout: failed to run command ‘’: No such file or directory\n",
+      "status": 0
+    }
+  ]
+}
