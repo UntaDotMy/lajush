@@ -150,7 +150,8 @@ fn total_mode(value: &str) -> Result<Total, UsageText> {
     Err(UsageText(format!("{problem} argument '{value}' for '--total'\nValid arguments are:{valid}")))
 }
 
-/// The counts of one input, or of all.
+/// The counts of one input, or of all; `max_line` is 0 unless `-L` was
+/// asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     pub lines: u64,
@@ -373,6 +374,10 @@ impl Counter {
             self.invalid();
         }
         self.end_line();
+        if !self.want.max_line {
+            // Not tracked on every path without -L.
+            self.counts.max_line = 0;
+        }
         self.counts
     }
 }
@@ -728,7 +733,7 @@ mod tests {
             for want in [all(), DEFAULT, Want { words: true, ..Want::default() }] {
                 let whole = counts_in_steps(data, want, data.len().max(1));
                 for step in 1..=5 {
-                    assert_eq!(counts_in_steps(data, want, step), whole, "{data:?} in reads of {step}");
+                    assert_eq!(counts_in_steps(data, want, step), whole, "{want:?}: {data:?} in reads of {step}");
                 }
             }
         }
