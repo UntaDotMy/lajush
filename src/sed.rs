@@ -9,14 +9,17 @@
 //! groups) from an anchored search that reports every match. A pattern
 //! with a back-reference runs on [`crate::backtrack`] instead.
 //!
-//! Not done: the `e` command and the `s///e` flag (there is no shell to run
-//! them), and `--debug`'s annotations (the option is accepted).
+//! The `e` command and the `s///e` flag run their command in a new lajush
+//! shell in this process, as GNU's `popen` runs `/bin/sh`: it sees only the
+//! exported variables and the working directory, reads nothing, and its
+//! errors go to `sed`'s. `--debug` prints GNU's annotations (`debug.c`).
 
 use crate::backtrack::Backtrack;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, os_error_text};
 use crate::gnu_regex::{self, Syntax};
 use crate::utf8;
-use brush_core::ExecutionResult;
+use brush_core::openfiles::{OpenFile, OpenFiles};
+use brush_core::{ExecutionResult, ShellValue, ShellVariable, rawbytes};
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
@@ -107,10 +110,69 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
         let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
         let path = |name: &str| context.shell.absolute_path(name);
         let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
-        let host = Host { stdin: &stdin, path: &path, env: &env };
+        let exec = |command: &[u8]| run_command(&*context.shell, context.try_fd(OpenFiles::STDERR_FD), command);
+        let host = Host { stdin: &stdin, path: &path, env: &env, exec: &exec };
         let status = sed_main(&args, &host, Box::new(context.stdout()), Box::new(context.stderr()));
         Ok(ExecutionResult::new(status))
     }
+}
+
+/// Runs `command` for `e` and `s///e`, as GNU's `popen` runs it through
+/// `/bin/sh`: in a new shell (here a lajush shell on a thread of its own)
+/// that gets only `shell`'s exported variables and working directory, reads
+/// nothing, and writes its errors to `stderr`. Returns what it wrote to its
+/// standard output; its status is not looked at, as in GNU.
+fn run_command<SE: ShellExtensions>(shell: &brush_core::Shell<SE>, stderr: Option<OpenFile>, command: &[u8]) -> Result<Vec<u8>, String> {
+    let vars: Vec<(String, String)> = shell
+        .env()
+        .iter_exported()
+        .filter_map(|(name, var)| match var.resolve_value(shell) {
+            ShellValue::String(value) => Some((name.clone(), value)),
+            _ => None,
+        })
+        .collect();
+    let cwd = shell.working_dir().to_path_buf();
+    // As written: `/bin/sh` would see no Windows path rewriting either.
+    let command = rawbytes::decode(command);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+                runtime.block_on(run_in_new_shell(vars, cwd, stderr, command))
+            })
+            .join()
+            .unwrap_or_else(|_| Err("the command's thread stopped".into()))
+    })
+}
+
+/// The body of [`run_command`], on its own thread and runtime.
+async fn run_in_new_shell(vars: Vec<(String, String)>, cwd: PathBuf, stderr: Option<OpenFile>, command: String) -> Result<Vec<u8>, String> {
+    let mut shell = crate::engine::new_shell().await.map_err(|e| e.to_string())?;
+    let inherited: Vec<String> = shell.env().iter_exported().map(|(name, _)| name.clone()).collect();
+    for name in inherited {
+        shell.env_mut().unset(&name).map_err(|e| e.to_string())?;
+    }
+    for (name, value) in vars {
+        let mut var = ShellVariable::new(value);
+        var.export();
+        shell.set_env_global(&name, var).map_err(|e| e.to_string())?;
+    }
+    shell.set_working_dir(&cwd).map_err(|e| e.to_string())?;
+    let (mut reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+    let null = brush_core::openfiles::null().map_err(|e| e.to_string())?;
+    let mut files = vec![(OpenFiles::STDIN_FD, null), (OpenFiles::STDOUT_FD, OpenFile::from(writer))];
+    files.extend(stderr.map(|e| (OpenFiles::STDERR_FD, e)));
+    shell.replace_open_files(files.into_iter());
+    let collector = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).map(|_| out)
+    });
+    let params = shell.default_exec_params();
+    let _ = shell.run_string(&command, &brush_core::SourceInfo::default(), &params).await;
+    // The writer's last copies go with the shell, so the reader sees the end.
+    drop(params);
+    drop(shell);
+    collector.join().map_err(|_| "the reader stopped".to_string())?.map_err(|e| e.to_string())
 }
 
 /// What `sed` needs from the shell.
@@ -118,6 +180,8 @@ struct Host<'h> {
     stdin: &'h dyn Fn() -> Box<dyn Read>,
     path: &'h dyn Fn(&str) -> PathBuf,
     env: &'h dyn Fn(&str) -> Option<String>,
+    /// Runs a command for `e`; returns its output.
+    exec: &'h dyn Fn(&[u8]) -> Result<Vec<u8>, String>,
 }
 
 /// Why a run stops early: the status, and what to say (after `sed: `).
@@ -163,6 +227,7 @@ struct Settings {
     sandbox: bool,
     unbuffered: bool,
     follow_symlinks: bool,
+    debug: bool,
 }
 
 /// Runs `sed` with `args`; returns the status.
@@ -680,6 +745,11 @@ fn append_replacement(buf: &mut Vec<u8>, parts: &[Part], regs: &[Option<(usize, 
 
 /// A compiled regular expression.
 struct Regex {
+    /// The pattern as GNU keeps it (after its text conversions), and its
+    /// flags, for `--debug`.
+    source: Vec<u8>,
+    icase: bool,
+    multiline: bool,
     hir: Hir,
     groups: usize,
     engine: Engine,
@@ -707,13 +777,13 @@ struct Longest {
 }
 
 impl Regex {
-    fn new(parsed: gnu_regex::Parsed, icase: bool) -> Result<Regex, String> {
+    fn new(parsed: gnu_regex::Parsed, source: Vec<u8>, icase: bool, multiline: bool) -> Result<Regex, String> {
         let engine = if parsed.backrefs {
             Engine::Backtrack(Backtrack::new(&parsed.hir, icase))
         } else {
             Engine::Automata { meta: meta::Regex::builder().build_from_hir(&parsed.hir).map_err(|e| e.to_string())?, longest: None }
         };
-        Ok(Regex { hir: parsed.hir, groups: parsed.groups as usize, engine })
+        Ok(Regex { source, icase, multiline, hir: parsed.hir, groups: parsed.groups as usize, engine })
     }
 
     fn is_match(&self, hay: &[u8]) -> bool {
@@ -812,8 +882,9 @@ enum Op {
     /// `{`: jumps past its `}` when the address does not match.
     Block(usize),
     EndBlock,
-    Label,
-    /// `b`, `t` or `T`, and the target.
+    /// `:` and its label.
+    Label(Rc<[u8]>),
+    /// `b`, `t` or `T`, and the target (the index of its `:`, or the end).
     Branch(u8, usize),
     Append,
     Insert,
@@ -1096,6 +1167,12 @@ struct Editor<'h> {
     last_regex: Option<usize>,
     regs: Vec<Option<(usize, usize)>>,
     input: Inputs,
+    /// GNU's `s_accum.chomped`: what `e` and `s///e` leave the pattern
+    /// space's flag at (GNU swaps the two buffers).
+    accum_chomped: bool,
+    /// `--debug`'s indent: open blocks, as GNU counts them (also while
+    /// running, where a jump out of a block never closes it).
+    block_level: i64,
 }
 
 impl<'h> Editor<'h> {
@@ -1114,6 +1191,7 @@ impl<'h> Editor<'h> {
                 sandbox: false,
                 unbuffered: false,
                 follow_symlinks: false,
+                debug: false,
             },
             cmds: Vec::new(),
             regexes: Vec::new(),
@@ -1152,6 +1230,8 @@ impl<'h> Editor<'h> {
                 reset_at_next_file: true,
                 target: None,
             },
+            accum_chomped: true,
+            block_level: 0,
         }
     }
 
@@ -1232,7 +1312,8 @@ impl<'h> Editor<'h> {
                 }
                 'l' => self.o.line_len = strtoimax(&value),
                 'p' => self.o.posix = Posix::Basic,
-                'b' | 'D' => {}
+                'b' => {}
+                'D' => self.o.debug = true,
                 'E' | 'r' => self.o.extended = true,
                 's' => self.o.separate = true,
                 'S' => self.o.sandbox = true,
@@ -1259,6 +1340,9 @@ impl<'h> Editor<'h> {
         self.out.delim = self.o.delim;
         self.out.unbuffered = self.o.unbuffered;
         self.input.files = operands.collect();
+        if self.o.debug {
+            self.debug_program()?;
+        }
         self.process_files()
     }
 
@@ -1418,8 +1502,8 @@ impl<'h> Editor<'h> {
                     if label.is_empty() {
                         return Err(src.error("\":\" lacks a label"));
                     }
+                    cmd.op = Op::Label(label.as_slice().into());
                     self.labels.push((label, self.cmds.len()));
-                    cmd.op = Op::Label;
                 }
                 b'T' | b'b' | b't' => {
                     let label = self.read_label(src);
@@ -1747,8 +1831,8 @@ impl<'h> Editor<'h> {
             }
             return Ok(None);
         }
-        let pattern = normalize_text(b, TextKind::Regex, self.o.posix).map_err(|m| src.error(m))?;
-        let pattern = String::from_utf8_lossy(&pattern);
+        let source = normalize_text(b, TextKind::Regex, self.o.posix).map_err(|m| src.error(m))?;
+        let pattern = String::from_utf8_lossy(&source);
         let syntax = if self.o.extended { Syntax::Extended } else { Syntax::Basic };
         let parsed = gnu_regex::parse_sed(&pattern, syntax, icase, multiline).map_err(|m| {
             // dfa's own check, which GNU sed reports as a fatal error.
@@ -1758,7 +1842,7 @@ impl<'h> Editor<'h> {
         if needed_sub > 0 && groups < needed_sub - 1 && self.o.posix == Posix::Extended {
             return Err(src.error(format!("invalid reference \\{} on 's' command's RHS", needed_sub - 1)));
         }
-        let regex = Regex::new(parsed, icase).map_err(|m| src.error(m))?;
+        let regex = Regex::new(parsed, source, icase, multiline).map_err(|m| src.error(m))?;
         self.regexes.push(regex);
         Ok(Some(self.regexes.len() - 1))
     }
@@ -1894,6 +1978,10 @@ impl<'h> Editor<'h> {
         }
         let mut status = 0;
         while self.read_pattern_space(false)? {
+            if self.o.debug {
+                self.debug_input()?;
+                self.debug_line(false)?;
+            }
             if let Some(quit) = self.execute_program()? {
                 status = quit;
                 break;
@@ -2151,6 +2239,10 @@ impl<'h> Editor<'h> {
     fn execute_program(&mut self) -> Res<Option<u8>> {
         let mut pc = 0;
         while pc < self.cmds.len() {
+            if self.o.debug {
+                self.out.raw(b"COMMAND: ", Out::Stdout)?;
+                self.debug_command(pc)?;
+            }
             if self.match_address(pc)? != self.cmds[pc].bang {
                 let op = self.cmds[pc].op.clone();
                 match op {
@@ -2163,42 +2255,52 @@ impl<'h> Editor<'h> {
                         pc = to;
                         continue;
                     }
-                    Op::EndBlock | Op::Label => {}
+                    Op::EndBlock | Op::Label(_) => {}
                     Op::Change => {
                         if self.cmds[pc].range != Range::Active
                             && let Some(text) = self.cmds[pc].text.clone()
                         {
                             self.out.line(&text[..text.len() - 1], true, Out::Main)?;
                         }
+                        self.debug_end_of_cycle()?;
                         return Ok(None);
                     }
-                    Op::Delete => return Ok(None),
+                    Op::Delete => {
+                        self.debug_end_of_cycle()?;
+                        return Ok(None);
+                    }
                     Op::DeleteFirst => match memchr::memchr(self.o.delim, &self.line.text) {
                         Some(i) => {
                             self.line.text.drain(..=i);
+                            self.debug_line(false)?;
                             pc = 0;
                             continue;
                         }
                         None => return Ok(None),
                     },
-                    Op::Exec => return Err(Exit::panic("'e' command not supported")),
+                    Op::Exec => self.exec_command(pc)?,
                     Op::Get => {
                         self.line.text.clone_from(&self.hold.text);
                         self.line.chomped = self.hold.chomped;
+                        // GNU shows the hold space here.
+                        self.debug_line(true)?;
                     }
                     Op::GetAppend => {
                         self.line.text.push(self.o.delim);
                         self.line.text.extend_from_slice(&self.hold.text);
                         self.line.chomped = self.hold.chomped;
+                        self.debug_line(false)?;
                     }
                     Op::Hold => {
                         self.hold.text.clone_from(&self.line.text);
                         self.hold.chomped = self.line.chomped;
+                        self.debug_line(true)?;
                     }
                     Op::HoldAppend => {
                         self.hold.text.push(self.o.delim);
                         self.hold.text.extend_from_slice(&self.line.text);
                         self.hold.chomped = self.line.chomped;
+                        self.debug_line(true)?;
                     }
                     Op::Insert => {
                         if let Some(text) = self.cmds[pc].text.clone() {
@@ -2211,18 +2313,22 @@ impl<'h> Editor<'h> {
                             self.out.line(&self.line.text, self.line.chomped, Out::Main)?;
                         }
                         if self.test_eof()? || !self.read_pattern_space(false)? {
+                            self.debug_end_of_cycle()?;
                             return Ok(None);
                         }
+                        self.debug_line(false)?;
                     }
                     Op::NextAppend => {
                         self.line.text.push(self.o.delim);
                         if self.test_eof()? || !self.read_pattern_space(true)? {
+                            self.debug_end_of_cycle()?;
                             self.line.text.pop();
                             if self.o.posix == Posix::Extended && !self.o.quiet {
                                 self.out.line(&self.line.text, self.line.chomped, Out::Main)?;
                             }
                             return Ok(None);
                         }
+                        self.debug_line(false)?;
                     }
                     Op::Print => self.out.line(&self.line.text, self.line.chomped, Out::Main)?,
                     Op::PrintFirst => self.print_first(Out::Main)?,
@@ -2252,7 +2358,10 @@ impl<'h> Editor<'h> {
                             }
                         }
                     }
-                    Op::Subst(sub) => self.do_subst(&sub)?,
+                    Op::Subst(sub) => {
+                        self.do_subst(&sub)?;
+                        self.debug_line(false)?;
+                    }
                     Op::Branch(b't', to) => {
                         if self.replaced {
                             self.replaced = false;
@@ -2269,9 +2378,19 @@ impl<'h> Editor<'h> {
                     }
                     Op::Write(o) => self.out.line(&self.line.text, self.line.chomped, o)?,
                     Op::WriteFirst(o) => self.print_first(o)?,
-                    Op::Exchange => std::mem::swap(&mut self.line, &mut self.hold),
-                    Op::Translate(pairs) => self.translate(&pairs),
-                    Op::Zap => self.line.text.clear(),
+                    Op::Exchange => {
+                        std::mem::swap(&mut self.line, &mut self.hold);
+                        self.debug_line(false)?;
+                        self.debug_line(true)?;
+                    }
+                    Op::Translate(pairs) => {
+                        self.translate(&pairs);
+                        self.debug_line(false)?;
+                    }
+                    Op::Zap => {
+                        self.line.text.clear();
+                        self.debug_line(false)?;
+                    }
                     Op::LineNumber => {
                         self.out.missing_newline(Out::Main)?;
                         let mut text = self.input.line_number.to_string().into_bytes();
@@ -2288,10 +2407,318 @@ impl<'h> Editor<'h> {
             }
             pc += 1;
         }
+        self.debug_end_of_cycle()?;
         if !self.o.quiet {
             self.out.line(&self.line.text, self.line.chomped, Out::Main)?;
         }
         Ok(None)
+    }
+
+    /// `e`: with no command, runs the pattern space and puts its output
+    /// there (less one final line end); with one, runs it and writes its
+    /// output.
+    fn exec_command(&mut self, pc: usize) -> Res<()> {
+        let fail = |_| Exit::panic("error in subprocess");
+        match self.cmds[pc].text.clone() {
+            None => {
+                let mut out = (self.host.exec)(c_string(&self.line.text)).map_err(fail)?;
+                if out.last() == Some(&self.o.delim) {
+                    out.pop();
+                }
+                self.take_command_output(out);
+            }
+            Some(text) => {
+                self.out.missing_newline(Out::Main)?;
+                let out = (self.host.exec)(c_string(&text[..text.len() - 1])).map_err(fail)?;
+                self.out.raw(&out, Out::Main)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts a command's output in the pattern space as GNU's
+    /// `line_exchange(&line, &s_accum, true)` does, flag included.
+    fn take_command_output(&mut self, out: Vec<u8>) {
+        self.line.text = out;
+        std::mem::swap(&mut self.line.chomped, &mut self.accum_chomped);
+    }
+
+    // `--debug`: a port of GNU's `debug.c`, written to standard output
+    // beside `sed`'s own (never to an in-place file).
+
+    /// GNU's `debug_print_program`.
+    fn debug_program(&mut self) -> Res<()> {
+        self.block_level = 1;
+        self.out.raw(b"SED PROGRAM:\n", Out::Stdout)?;
+        for pc in 0..self.cmds.len() {
+            self.debug_command(pc)?;
+        }
+        self.block_level = 0;
+        Ok(())
+    }
+
+    /// GNU's `debug_print_command`.
+    fn debug_command(&mut self, pc: usize) -> Res<()> {
+        let (opens, closes) = (matches!(self.cmds[pc].op, Op::Block(_)), matches!(self.cmds[pc].op, Op::EndBlock));
+        if closes {
+            self.block_level -= 1;
+        }
+        let mut s = b"  ".repeat(usize::try_from(self.block_level).unwrap_or(0));
+        let cmd = &self.cmds[pc];
+        if let Some(a) = cmd.a1 {
+            self.debug_addr(&mut s, a);
+        }
+        if let Some(a) = cmd.a2 {
+            s.push(b',');
+            self.debug_addr(&mut s, a);
+        }
+        // GNU stores `{`'s `!` inverted, and shows it as written.
+        if cmd.bang != opens {
+            s.push(b'!');
+        }
+        if cmd.a1.is_some() || cmd.a2.is_some() {
+            s.push(b' ');
+        }
+        self.debug_function(&mut s, cmd);
+        s.push(b'\n');
+        if opens {
+            self.block_level += 1;
+        }
+        self.out.raw(&s, Out::Stdout)
+    }
+
+    fn debug_addr(&self, s: &mut Vec<u8>, a: Addr) {
+        match a.kind {
+            AddrKind::Null => s.extend_from_slice(b"[ADDR-NULL]"),
+            AddrKind::Regex(r) => {
+                self.debug_regex(s, r);
+                self.debug_flags(s, r, true);
+            }
+            AddrKind::Num(n) => s.extend_from_slice(n.to_string().as_bytes()),
+            AddrKind::NumMod(first, step) => s.extend_from_slice(format!("{first}~{step}").as_bytes()),
+            AddrKind::Step(step) => s.extend_from_slice(format!("+{step}").as_bytes()),
+            AddrKind::StepMod(step) => s.extend_from_slice(format!("~{step}").as_bytes()),
+            AddrKind::Last => s.push(b'$'),
+        }
+    }
+
+    /// `/pattern/`, or `//` for the last one used.
+    fn debug_regex(&self, s: &mut Vec<u8>, r: Option<usize>) {
+        s.push(b'/');
+        if let Some(r) = r {
+            for &b in &self.regexes[r].source {
+                if b == b'/' {
+                    s.extend_from_slice(b"\\/");
+                } else {
+                    debug_char(s, b);
+                }
+            }
+        }
+        s.push(b'/');
+    }
+
+    /// `I` and `M` after an address, `i` and `m` after `s`.
+    fn debug_flags(&self, s: &mut Vec<u8>, r: Option<usize>, addr: bool) {
+        let Some(r) = r else { return };
+        if self.regexes[r].icase {
+            s.push(if addr { b'I' } else { b'i' });
+        }
+        if self.regexes[r].multiline {
+            s.push(if addr { b'M' } else { b'm' });
+        }
+    }
+
+    /// GNU's `debug_print_function`.
+    fn debug_function(&self, s: &mut Vec<u8>, cmd: &Cmd) {
+        let text = |s: &mut Vec<u8>| s.extend_from_slice(cmd.text.as_deref().unwrap_or_default());
+        let count = |s: &mut Vec<u8>, n: i64| {
+            if n != -1 {
+                s.extend_from_slice(format!(" {n}").as_bytes());
+            }
+        };
+        match &cmd.op {
+            Op::Block(_) => s.push(b'{'),
+            Op::EndBlock => s.push(b'}'),
+            Op::Label(name) => {
+                s.push(b':');
+                s.extend_from_slice(name);
+            }
+            Op::Append | Op::Insert | Op::Change => {
+                s.push(match cmd.op {
+                    Op::Append => b'a',
+                    Op::Insert => b'i',
+                    _ => b'c',
+                });
+                s.push(b'\\');
+                text(s);
+            }
+            Op::Branch(kind, target) => {
+                s.push(*kind);
+                if let Some(Cmd { op: Op::Label(name), .. }) = self.cmds.get(*target) {
+                    s.push(b' ');
+                    s.extend_from_slice(name);
+                }
+            }
+            Op::Exec => {
+                s.extend_from_slice(b"e ");
+                text(s);
+            }
+            Op::Delete => s.push(b'd'),
+            Op::DeleteFirst => s.push(b'D'),
+            Op::Get => s.push(b'g'),
+            Op::GetAppend => s.push(b'G'),
+            Op::Hold => s.push(b'h'),
+            Op::HoldAppend => s.push(b'H'),
+            Op::List(n) => {
+                s.push(b'l');
+                count(s, *n);
+            }
+            Op::Quit(n) => {
+                s.push(b'q');
+                count(s, *n);
+            }
+            Op::QuitSilent(n) => {
+                s.push(b'Q');
+                count(s, *n);
+            }
+            Op::Next => s.push(b'n'),
+            Op::NextAppend => s.push(b'N'),
+            Op::Print => s.push(b'p'),
+            Op::PrintFirst => s.push(b'P'),
+            Op::Read(name, _) => {
+                s.extend_from_slice(b"r ");
+                s.extend_from_slice(name.as_bytes());
+            }
+            Op::ReadLine(i) => {
+                s.extend_from_slice(b"R ");
+                s.extend_from_slice(self.rfiles[*i].name.as_bytes());
+            }
+            Op::Subst(sub) => {
+                s.push(b's');
+                self.debug_subst(s, sub);
+            }
+            Op::Write(o) => {
+                s.push(b'w');
+                self.debug_output_name(s, *o);
+            }
+            Op::WriteFirst(o) => {
+                s.push(b'W');
+                self.debug_output_name(s, *o);
+            }
+            Op::Exchange => s.push(b'x'),
+            Op::Translate(pairs) => {
+                s.extend_from_slice(b"y/");
+                pairs.iter().for_each(|(from, _)| s.extend_from_slice(from));
+                s.push(b'/');
+                pairs.iter().for_each(|(_, to)| s.extend_from_slice(to));
+                s.push(b'/');
+            }
+            Op::Zap => s.push(b'z'),
+            Op::LineNumber => s.push(b'='),
+            Op::FileName => s.push(b'F'),
+        }
+    }
+
+    /// GNU's `debug_print_subst`.
+    fn debug_subst(&self, s: &mut Vec<u8>, sub: &Subst) {
+        self.debug_regex(s, sub.regex);
+        let mut last = 0;
+        for part in &sub.parts {
+            if part.kind != last {
+                // A case conversion, shown before the text it applies to.
+                s.push(b'\\');
+                if part.kind == 0 {
+                    s.push(b'E');
+                } else if part.kind == REPL_UPPERCASE {
+                    s.push(b'U');
+                } else if part.kind == REPL_LOWERCASE {
+                    s.push(b'L');
+                } else if part.kind & REPL_MODIFIERS == REPL_UPPERCASE_FIRST {
+                    s.push(b'u');
+                } else if part.kind & REPL_MODIFIERS == REPL_LOWERCASE_FIRST {
+                    s.push(b'l');
+                }
+                last = part.kind;
+            }
+            s.extend_from_slice(&part.prefix);
+            match part.id {
+                Some(0) => s.push(b'&'),
+                Some(n) => s.extend_from_slice(format!("\\{n}").as_bytes()),
+                None => {}
+            }
+        }
+        s.push(b'/');
+        self.debug_flags(s, sub.regex, false);
+        if sub.global {
+            s.push(b'g');
+        }
+        if sub.eval {
+            s.push(b'e');
+        }
+        if sub.print != 0 {
+            s.push(b'p');
+        }
+        if sub.numb != 0 {
+            s.extend_from_slice(sub.numb.to_string().as_bytes());
+        }
+        if let Some(o) = sub.outf {
+            s.push(b'w');
+            self.debug_output_name(s, o);
+        }
+    }
+
+    /// The name a `w` file was given.
+    fn debug_output_name(&self, s: &mut Vec<u8>, o: Out) {
+        match o {
+            Out::Main => {}
+            Out::Stdout => s.extend_from_slice(b"/dev/stdout"),
+            Out::Stderr => s.extend_from_slice(b"/dev/stderr"),
+            Out::File(i) => s.extend_from_slice(self.out.files[i].name.as_bytes()),
+        }
+    }
+
+    /// GNU's `debug_print_input`.
+    fn debug_input(&mut self) -> Res<()> {
+        let name = if self.input.name == "-" && self.o.in_place.is_none() { "STDIN" } else { self.input.name.as_str() };
+        let text = format!("INPUT:   '{name}' line {}\n", self.input.line_number);
+        self.out.raw(text.as_bytes(), Out::Stdout)
+    }
+
+    /// GNU's `debug_print_line`: the pattern space, or the hold space.
+    fn debug_line(&mut self, hold: bool) -> Res<()> {
+        if !self.o.debug {
+            return Ok(());
+        }
+        let (label, space): (&[u8], _) = if hold { (b"HOLD:    ", &self.hold) } else { (b"PATTERN: ", &self.line) };
+        let mut s = label.to_vec();
+        for &b in &space.text {
+            debug_char(&mut s, b);
+        }
+        s.push(b'\n');
+        self.out.raw(&s, Out::Stdout)
+    }
+
+    fn debug_end_of_cycle(&mut self) -> Res<()> {
+        if !self.o.debug {
+            return Ok(());
+        }
+        self.out.raw(b"END-OF-CYCLE:\n", Out::Stdout)
+    }
+
+    /// The groups of a substitution's first match, up to the first that
+    /// took no part.
+    fn debug_registers(&mut self, regs: &[Option<(usize, usize)>]) -> Res<()> {
+        let mut s = Vec::new();
+        if regs.first().is_some_and(Option::is_some) {
+            s.extend_from_slice(b"MATCHED REGEX REGISTERS\n");
+        }
+        for (i, reg) in regs.iter().enumerate() {
+            let Some((start, end)) = *reg else { break };
+            s.extend_from_slice(format!("  regex[{i}] = {start}-{end} '").as_bytes());
+            s.extend_from_slice(&self.line.text[start..end]);
+            s.extend_from_slice(b"'\n");
+        }
+        self.out.raw(&s, Out::Stdout)
     }
 
     /// `P` and `W`: the pattern space up to its first line end.
@@ -2407,13 +2834,21 @@ impl<'h> Editor<'h> {
     /// GNU's `do_subst`.
     fn do_subst(&mut self, sub: &Subst) -> Res<()> {
         let r = self.resolve_regex(sub.regex)?;
-        let groups = sub.max_id > 0;
+        let groups = sub.max_id > 0 || self.o.debug;
         let mut regs = std::mem::take(&mut self.regs);
         let found = self.regexes[r].search(&self.line.text, 0, groups, &mut regs).map_err(Exit::panic)?;
         if !found {
             self.regs = regs;
             return Ok(());
         }
+        if self.o.debug {
+            self.debug_registers(&regs)?;
+        }
+        // GNU's shortcuts for an empty replacement at either end leave its
+        // accumulator (and so `accum_chomped`) alone.
+        let shortcut = sub.parts.is_empty()
+            && sub.numb <= 1
+            && regs[0].is_some_and(|(s, e)| (s == 0 && !sub.global) || e == self.line.text.len());
         let (mut start, mut last_end, mut count) = (0, 0, 0);
         let line_len = self.line.text.len();
         let mut accum = Vec::with_capacity(line_len);
@@ -2455,6 +2890,9 @@ impl<'h> Editor<'h> {
         }
         self.line.text = accum;
         self.regs = regs;
+        if !shortcut {
+            self.accum_chomped = self.line.chomped;
+        }
         if count < sub.numb {
             return Ok(());
         }
@@ -2462,7 +2900,11 @@ impl<'h> Editor<'h> {
             self.out.line(&self.line.text, self.line.chomped, Out::Main)?;
         }
         if sub.eval {
-            return Err(Exit::panic("option 'e' not supported"));
+            let mut out = (self.host.exec)(c_string(&self.line.text)).map_err(|_| Exit::panic("error in subprocess"))?;
+            if out.last() == Some(&self.o.delim) {
+                out.pop();
+            }
+            self.take_command_output(out);
         }
         if sub.print & 2 != 0 {
             self.out.line(&self.line.text, self.line.chomped, Out::Main)?;
@@ -2590,6 +3032,32 @@ fn follow_symlink(mut path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+/// GNU's `debug_print_char`: printable ASCII as is (but `\`), C escapes,
+/// and any other byte as `\o` and its octal value as a signed `char`
+/// widened to `unsigned int`, as GNU prints it.
+fn debug_char(s: &mut Vec<u8>, b: u8) {
+    if (0x20..0x7f).contains(&b) && b != b'\\' {
+        s.push(b);
+        return;
+    }
+    s.push(b'\\');
+    match b {
+        0x07 => s.push(b'a'),
+        0x0c => s.push(b'f'),
+        b'\r' => s.push(b'r'),
+        b'\t' => s.push(b't'),
+        0x0b => s.push(b'v'),
+        b'\n' => s.push(b'n'),
+        b'\\' => s.push(b'\\'),
+        _ => s.extend_from_slice(format!("o{:03o}", i32::from(b.cast_signed()).cast_unsigned()).as_bytes()),
+    }
+}
+
+/// The text up to its first NUL, as a C string ends (what `popen` runs).
+fn c_string(text: &[u8]) -> &[u8] {
+    &text[..memchr::memchr(0, text).unwrap_or(text.len())]
 }
 
 #[cfg(test)]
