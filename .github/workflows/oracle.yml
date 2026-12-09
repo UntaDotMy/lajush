@@ -1,7 +1,7 @@
 # Records GNU's answers for every tests/oracle/<tool>.probes file, started by
-# hand (gh workflow run oracle.yml). GNU coreutils and sed are built from the
-# official tarballs, each checked against the SHA256 in its GNU release
-# announcement, and put first on PATH. The goldens come back as the run's
+# hand (gh workflow run oracle.yml). GNU coreutils, sed, findutils and gawk
+# (as awk) are built from the official tarballs, each checked against a pinned
+# SHA256, and put first on PATH. The goldens come back as the run's
 # artifact; they are committed as tests/oracle/<tool>.json and replayed through
 # lajush by tests/engine.rs.
 name: oracle
@@ -23,6 +23,15 @@ jobs:
       # sed-4.10 released [stable]: info-gnu 2026-04 msg00009.
       SED: sed-4.10
       SED_SHA256: uOchgrLslqNXTimYxHt6qmTMIM4ADY6awxPMB87PKMc=
+      # findutils-4.11.0 released [stable]: bug-findutils 2026-07, msg07537
+      # (hex bfd19cb06cc71f3352d567e90284d8cdac02ac89774bbeadf0b533b0c11432fd).
+      FINDUTILS: findutils-4.11.0
+      FINDUTILS_SHA256: v9GcsGzHHzNS1WfpAoTYzawCrIl3S76t8LUzsMEUMv0=
+      # Gawk 5.4.2 released: info-gnu 2026-11 msg00004, which gives no
+      # checksum; this one (hex b95e4909533b5f988c6b5e5539b3b3ddf76e7d7d
+      # f02ca2e5b5b7d6f62db78e6a) agrees with the one packagers published.
+      GAWK: gawk-5.4.2
+      GAWK_SHA256: uV5JCVM7X5iMa15VObOz3fdufX3wLKLltbfW9i23jmo=
     steps:
       - uses: actions/checkout@v7
       - name: Download and check the GNU tarballs
@@ -43,20 +52,25 @@ jobs:
           }
           fetch coreutils "$COREUTILS" "$COREUTILS_SHA256"
           fetch sed "$SED" "$SED_SHA256"
+          fetch findutils "$FINDUTILS" "$FINDUTILS_SHA256"
+          fetch gawk "$GAWK" "$GAWK_SHA256"
       - name: Build them (not installed)
         run: |
           set -euo pipefail
           jobs=$(nproc)
-          for name in "$COREUTILS" "$SED"; do
+          for name in "$COREUTILS" "$SED" "$FINDUTILS" "$GAWK"; do
             (cd "$RUNNER_TEMP/gnu/$name" && ./configure --quiet --disable-nls && make -s -j"$jobs")
           done
+          # gawk answers to awk.
+          mkdir -p "$RUNNER_TEMP/gnu/bin"
+          ln -s "$RUNNER_TEMP/gnu/$GAWK/gawk" "$RUNNER_TEMP/gnu/bin/awk"
       - name: Run the probes
         env:
           LC_ALL: C.UTF-8
           TZ: UTC
         run: |
           set -euo pipefail
-          export PATH="$RUNNER_TEMP/gnu/$COREUTILS/src:$RUNNER_TEMP/gnu/$SED/sed:$PATH"
+          export PATH="$RUNNER_TEMP/gnu/$COREUTILS/src:$RUNNER_TEMP/gnu/$SED/sed:$RUNNER_TEMP/gnu/$FINDUTILS/find:$RUNNER_TEMP/gnu/bin:$PATH"
           out="$RUNNER_TEMP/goldens"
           mkdir -p "$out"
           for probes in tests/oracle/*.probes; do
