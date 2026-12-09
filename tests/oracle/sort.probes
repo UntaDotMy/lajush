@@ -1,0 +1,260 @@
+printf 'b\na\nc\n' | sort
+printf 'b\na\nc' | sort
+sort empty.txt
+printf '\n\nb\n\na\n' | sort
+printf 'B\na\nb\nA\n' | sort
+printf 'b\na\nc\n' | sort -r
+printf 'b\na\nb\na\n' | sort -u
+printf 'é\ne\nz\nÉ\n' | sort
+printf '\xff\n\x80\na\n\xc3\xa9\n' | sort | od -An -tx1
+printf 'ab\na\nabc\n' | sort
+sort words.txt
+sort words.txt -r
+sort fields.txt ws.txt | od -An -c
+sort bytes255.txt | od -An -tx1
+sort -s -d bytes255.txt | od -An -tx1
+sort -s -i bytes255.txt | od -An -tx1
+sort -s -f bytes255.txt | od -An -tx1
+sort -s -b bytes255.txt | od -An -tx1
+sort -s -n bytes255.txt | od -An -tx1
+sort -s -h bytes255.txt | od -An -tx1
+sort -s -g bytes255.txt | od -An -tx1
+sort -s -M bytes255.txt | od -An -tx1
+sort -s -V bytes255.txt | od -An -tx1
+sort -d bytes255.txt | od -An -tx1
+sort -fu bytes255.txt | od -An -tx1
+printf 'B\na\nb\nA\n' | sort -f
+printf 'B\na\nb\nA\n' | sort -f -s
+printf 'B\na\nb\nA\n' | sort -fu
+printf 'a\nA\nb\n' | sort -u -f
+printf 'a-b\nab\na_c\n' | sort -d
+printf 'a\tb\na b\n' | sort -i | od -An -c
+printf 'a\0c\na\0b\na\n' | sort | od -An -c
+printf '1\0002\n1\0001\n' | sort -n -s | od -An -c
+printf 'x\0b\nx\0a\n' | sort -s -V | od -An -c
+printf 'x\0b\nx\0a\n' | sort -s -f | od -An -c
+printf '1\0002K\n1\0001M\n' | sort -s -h | od -An -c
+printf '1\0002\n1\0001\n' | sort -s -g | od -An -c
+printf 'jan\0x\nfeb\0a\nja\0n\n' | sort -s -M | od -An -c
+printf 'b\0a\0c\0' | sort -z | od -An -c
+printf 'b\na\0a\nb\0' | sort -z | od -An -c
+printf 'b 1\0a 2\0' | sort -z -k2r | od -An -c
+printf 'x\na b\0x\na a\0' | sort -z -k2 | od -An -c
+printf '10\n9\n100\n-1\n0\n-10\n' | sort -n
+printf '1.5\n1.25\n.5\n-0.5\n-.25\n0.0\n-0\n' | sort -n
+printf '1.5\n1.25\n.5\n-0.5\n-.25\n0.0\n-0\n' | sort -n -s
+printf '  3\n2\n\t1\n' | sort -n
+printf '1,000\n999\n' | sort -n
+printf 'abc\n10\n-\n.\n-.\n5x\n' | sort -n
+printf '007\n7\n08\n' | sort -n
+printf '007\n7\n08\n' | sort -n -s
+printf '3\n1\n2\n' | sort -nr
+printf '1\n01\n1.0\n' | sort -nu
+printf '1e3\n2\n' | sort -n
+printf '0.10\n0.1\n0.09\n' | sort -n -s
+printf '-1.5\n-1.50\n-1.49\n-2\n' | sort -n
+printf '+5\n4\n' | sort -n
+printf '-0.0\n0\n-.0\n.0\n' | sort -n -s
+printf '-5\n-05\n-5.0\n' | sort -n -s
+printf '12345678901234567890123\n9\n' | sort -n
+printf '1.000001\n1.0000001\n1.00001\n' | sort -n
+printf '1K\n2M\n3\n1G\n500K\n1k\n1T\n' | sort -h
+printf '1.5K\n1K\n-1K\n-2M\n0K\n' | sort -h
+printf '1Q\n1R\n1Y\n1Z\n1E\n1P\n' | sort -h
+printf '0M\n1\n' | sort -h
+printf '2K\n1Kx\n1 K\n' | sort -h
+printf '1e3\n2\n-inf\ninf\nnan\n0x10\n1.5e-2\nabc\n' | sort -g
+printf 'nan\n-nan\n1\n-nan\nnan\n' | sort -g -s
+printf ' 5\n\t4\n+3\n' | sort -g
+printf '0x1p3\n7\n0x.8\n0x\n' | sort -g
+printf 'INF\nInfinity\n1\n-INFINITY\ninfx\n' | sort -g
+printf '1e\n1e+\n2\n0.5e1\n' | sort -g
+printf '.5\n5.\n-.\n' | sort -g
+printf 'nan(123)\nnan\nx\n' | sort -g -s
+printf '1e10\n1e9\n-1e-9\n' | sort -g
+printf '1.0\n1\n1e0\n' | sort -g -s
+printf 'mar\nJan\nfeb\nDEC\nfoo\n  apr\njanuary\n' | sort -M
+printf 'Jan\nxyz\njan\n' | sort -M -s
+printf 'Ja\nJ\nJun\nJul\nJUN\n' | sort -M -s
+printf 'sep\nSEPT\noct\nnov\nmay\naug\n' | sort -M
+printf 'a10\na2\na1\na1.5\n' | sort -V
+printf 'file-1.10.tar.gz\nfile-1.9.tar.gz\nfile-1.10a.tar.gz\n' | sort -V
+printf '.hidden\n..\n.\nz\n~a\na~\na\n' | sort -V
+printf '1.0~rc1\n1.0\n1.0.1\n' | sort -V
+printf 'a01\na1\na001\n' | sort -V -s
+printf 'a.b\na\nab\na.b.c\n' | sort -V
+printf 'x.tar.gz\nx.tar\nx\n' | sort -V
+printf 'b 2\na 3\nc 1\n' | sort -k2
+printf 'b 2\na 10\nc 1\n' | sort -k2n
+printf 'x 10\ny 9\n' | sort -k2,2n
+printf 'a b c\na c b\n' | sort -k3
+printf 'a:3\nb:1\nc:2\n' | sort -t: -k2
+printf 'a:3:x\nb:1:y\nc:1:x\n' | sort -t: -k2,2 -k3,3r
+printf ' b\na\n  c\n' | sort -b
+printf ' b\na\n  c\n' | sort -b -s
+printf 'a  2\nb 1\n' | sort -k2
+printf 'a  2\nb 1\n' | sort -k2b
+printf 'a  2\nb 1\n' | sort -k2 -b
+printf 'abcd\nabce\nabcz\n' | sort -k1.4r
+printf 'abcd\nabdc\n' | sort -k1.3,1.3
+printf 'x ab\ny aa\n' | sort -k2.2
+printf 'x ab\ny aa\n' | sort -k2.2b
+printf 'xa b\nxb a\n' | sort -k1,1.0
+printf 'a 2\nb 1\n' | sort -k2,1
+printf 'b z\na y\n' | sort -k3
+printf 'a\tb\nc a\n' | sort -t '	' -k2
+printf 'a\0b\nc\0a\n' | sort -t '\0' -k2 | od -An -c
+printf '1,b\n2,a\n2,b\n' | sort -t, -k2 -k1nr
+printf 'B 1\na 2\n' | sort -k1f
+printf 'B 1\na 2\n' | sort -f -k1
+printf 'B 1\na 2\n' | sort -f -k1b
+printf 'a 1\nb 2\n' | sort -r -k2n
+printf 'a 1\nb 2\n' | sort -r -k2
+printf 'a 1\na 2\n' | sort -k1,1 -u
+printf 'a 2\na 1\n' | sort -k1,1 -s
+printf 'a 2\na 1\n' | sort -k1,1 -r
+printf 'a 2\na 1\n' | sort -k1,1 -sr
+printf 'a 2\nb 1\n' | sort -t ' ' -k2,2 -k1,1
+printf 'x:y:z\nx:a\n' | sort -t: -k2.1,2.1
+printf 'a:b\na:\n' | sort -t: -k2
+printf '::b\n:a\n' | sort -t: -k3
+printf '  b  y\n a  x\n' | sort -k2,2
+printf '  b  y\n a  x\n' | sort -k1.2,1.3
+printf '2 b\n1 a\n' | sort +1
+printf '2 b c\n1 a d\n' | sort +1 -2
+printf 'xy b\nxz a\n' | sort +0.1 -0.2
+printf '1 b\n2 a\n' | sort +1n
+printf 'b\na\n' | sort +1x
+printf 'a 1\n' | sort +1 -2x
+printf 'b\na\n' | sort -- +1
+printf 'a\n' | sort -k0
+printf 'a\n' | sort -k1.0
+printf 'a\n' | sort -k1,0
+printf 'a\n' | sort -kx
+printf 'a\n' | sort -k1.x
+printf 'a\n' | sort -k1,x
+printf 'a\n' | sort -k1x
+printf 'a\n' | sort -k1,2.x
+printf 'a\n' | sort -k ''
+printf 'a\n' | sort -k1.
+printf "a\n" | sort -k "1'\\x"
+printf 'b\na\n' | sort -k99999999999999999999
+printf 'a\n' | sort -t ''
+printf 'a\n' | sort -t ab
+printf 'a\n' | sort -t: -t,
+printf 'b:1\na:2\n' | sort -t: -t: -k2
+printf 'a\n' | sort -t é
+printf 'a\n' | sort -t "a'\\"
+printf 'a\x80b\nc\x80a\n' | sort -t $'\x80' -k2 | od -An -c
+printf '10\n9\n' | sort --sort=numeric
+printf '10\n9\n' | sort --sort=n
+printf '10\n9\n' | sort --sort=foo
+printf '10\n9\n' | sort --sort=
+sort -n -g < empty.txt
+sort -d -n < empty.txt
+sort -i -M < empty.txt
+sort -R -V < empty.txt
+sort -k1ng < empty.txt
+sort -k1bnr -k2gh < empty.txt
+sort -c -C < empty.txt
+sort --check=quiet -c < empty.txt
+sort --check=foo < empty.txt
+printf 'a\nb\nb\n' | sort -c
+printf 'b\na\n' | sort -c
+printf 'a\nb\nb\n' | sort -cu
+printf 'b\na\n' | sort -C
+printf 'a\nb\n' | sort --check=silent
+printf 'b\na' | sort -c
+printf 'a\nc\nb\n' | sort -c -
+printf 'b 1\na 2\n' | sort -c -k2
+printf 'b\0a\0' | sort -cz 2>&1 | od -An -c
+sort -c s1.txt s2.txt
+sort -c -o x.txt s1.txt
+sort -c nosuch
+sort -c s1.txt
+sort -c u1.txt
+sort -m s1.txt s2.txt
+sort -m u1.txt u2.txt
+sort -mu s1.txt s2.txt
+sort -m -r u2.txt u1.txt
+cat s2.txt | sort -m s1.txt -
+sort -m s1.txt empty.txt s2.txt
+sort -m -k1.2 s1.txt s2.txt
+printf 'a 2\n' > t1.txt; printf 'a 1\n' > t2.txt; sort -m -s -k1,1 t2.txt t1.txt
+printf 'a 2\nb 1\n' > t3.txt; printf 'a 1\nb 2\n' > t4.txt; sort -m -u -k1,1 t3.txt t4.txt
+printf 'a 2\n' > t5.txt; printf 'a 1\n' > t6.txt; sort -m -k1,1 t5.txt t6.txt
+sort -o out1.txt words.txt && cat out1.txt
+cat words.txt > w1.txt && sort -o w1.txt w1.txt && cat w1.txt
+cat s1.txt > m1.txt && sort -m -o m1.txt m1.txt s2.txt && cat m1.txt
+sort -o a.txt -o b.txt words.txt
+sort -o a.txt -o a.txt s1.txt && cat a.txt
+sort -o sub s1.txt
+sort -o o2.txt nosuch; cat o2.txt
+sort nosuch
+sort s1.txt nosuch
+sort sub
+sort s1.txt sub
+sort nonl.txt s1.txt
+sort -x
+sort --foo
+sort -k
+sort -- -r
+printf 'words.txt\0empty.txt\0' | sort --files0-from=-
+printf 'words.txt\0-\0' | sort --files0-from=-
+printf '' | sort --files0-from=-
+printf 'words.txt\0\0' | sort --files0-from=-
+printf 's1.txt\0s2.txt' | sort --files0-from=-
+sort --files0-from=nosuch
+sort --files0-from=list0.txt
+sort --files0-from=- words.txt
+sort -S 10 s1.txt
+sort -S x s1.txt
+sort -S 1x s1.txt
+sort -S 99999999999999999999 s1.txt
+sort -S 1Q s1.txt
+sort -S 1b s1.txt
+sort -S 50% s1.txt
+sort -S '' s1.txt
+sort -S -1 s1.txt
+sort --buffer-size=x s1.txt
+sort --buffer=1y s1.txt
+sort --parallel=0 s1.txt
+sort --parallel=x s1.txt
+sort --parallel=2 s1.txt
+sort --batch-size=1 s1.txt
+sort --batch-size=x s1.txt
+sort --batch-size=2 s1.txt
+sort -T nosuchdir s1.txt
+sort --compress-program=a --compress-program=b s1.txt
+sort --compress-program=a s1.txt
+sort -y s1.txt
+sort -y5 s1.txt
+printf 'a\nb\na\nc\nb\na\n' | sort -R | sort
+printf 'a\nb\na\nc\nb\na\n' | sort -R | uniq | wc -l
+printf 'a 1\nb 2\na 3\n' | sort -R -k1,1 | uniq -w1 | wc -l
+sort -R --random-source=nosuch < empty.txt
+printf 'b 2\na 10\n' | sort --debug -k2n
+printf 'a\tb\nc\n' | sort --debug
+printf 'b\na\n' | sort --debug -r
+printf 'b\na\n' | sort --debug -s -r -k1
+printf 'a b\nc d\n' | sort --debug +1 -2
+printf 'a b\nc d\n' | sort --debug +1
+sort --debug -c < empty.txt
+sort --debug -o x.txt < empty.txt
+printf 'jan\n x\n' | sort --debug -M
+printf 'é 1\nx\n' | sort --debug -k2
+printf '1K\nx\n' | sort --debug -h
+printf ' 1.5e3x\nnan\n' | sort --debug -g
+printf '1:2\n' | sort --debug -t: -k1n,2
+printf '1-2\n' | sort --debug -t- -k1n,2
+printf '1.2\n' | sort --debug -t. -k1g,2
+printf '1+2\n' | sort --debug -t+ -k1g,2
+printf ' a\n' | sort --debug -k1
+printf 'a b\n' | sort --debug -k2,1
+printf 'a b\n' | sort --debug -k1.2,1.3 -k2b
+printf 'b\na\n' | sort --debug -f -d -k1
+printf 'b\na\n' | sort --debug -n -k1,1
+printf 'b\na\n' | sort --debug -u -r -k1,1
+printf 'x\n' | sort --debug -n
+printf '\x80 1\n' | sort --debug -k2 | od -An -c
+printf 'b\0a\0' | sort --debug -z | od -An -c

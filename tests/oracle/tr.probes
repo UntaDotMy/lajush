@@ -134,3 +134,6 @@ printf 'x\n' | tr x $'\xe3\x80' | od -An -tx1
 printf 'abc\n' | tr -d $'\x80' $'\x81'
 printf 'abc\n' | tr $'a\x80'
 printf 'abc\n' | tr $'a\tb'
+printf 'a\n' | tr a '[x*18446744073709551614]'
+printf 'a\n' | tr a '[x*18446744073709551615]'
+printf 'a\n' | tr a '[x*18446744073709551614][y*2]'
