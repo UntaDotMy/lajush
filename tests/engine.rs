@@ -895,3 +895,170 @@ fn grep_stops_its_writer_early() {
         assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
     }
 }
+
+// ---- in-process `tail`: GNU coreutils 9.12's behaviour, checked against ----
+// ---- literal expectations typed from GNU's own output                   ----
+
+#[test]
+fn tail_runs_in_process() {
+    let o = run("tail_help", "help -d tail");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("tail - "), "{:?}", o.stdout);
+}
+
+/// Files for `tail`: numbered lines, no final newline, empty, NUL-ended, a
+/// line longer than a read, and a directory.
+fn tail_fixture(name: &str) -> TempDir {
+    let d = fresh_dir(name);
+    std::fs::create_dir(d.join("sub")).unwrap();
+    let numbered = |n: usize| (1..=n).map(|i| format!("line {i}\n")).collect::<String>();
+    std::fs::write(d.join("f300.txt"), numbered(300)).unwrap();
+    std::fs::write(d.join("big.txt"), numbered(105_000)).unwrap();
+    std::fs::write(d.join("nonl.txt"), "a\nb\nc").unwrap();
+    std::fs::write(d.join("empty.txt"), "").unwrap();
+    std::fs::write(d.join("z.txt"), "a\0b\0c\0").unwrap();
+    std::fs::write(d.join("long.txt"), format!("{}\nx\n", "y".repeat(200_000))).unwrap();
+    std::fs::write(d.join("a b"), "x\n").unwrap();
+    std::fs::write(d.join("it's"), "x\n").unwrap();
+    d
+}
+
+#[test]
+fn tail_prints_the_end_as_gnu_tail_does() {
+    let d = tail_fixture("tail_end");
+    let last5 = "line 296\nline 297\nline 298\nline 299\nline 300\n";
+    for (script, want) in [
+        ("tail f300.txt", "line 291\nline 292\nline 293\nline 294\nline 295\nline 296\nline 297\nline 298\nline 299\nline 300\n"),
+        ("tail -5 f300.txt", last5),
+        ("tail -n 5 f300.txt", last5),
+        ("tail -n5 f300.txt", last5),
+        ("tail --lines=5 f300.txt", last5),
+        ("tail --l 5 f300.txt", last5),
+        ("tail -n -5 f300.txt", last5),
+        ("tail -n ' 5' f300.txt", last5),
+        ("tail -n 3 -n 5 f300.txt", last5),
+        ("tail -s 1 -n 5 f300.txt", last5),
+        ("tail -n +295 f300.txt", "line 295\nline 296\nline 297\nline 298\nline 299\nline 300\n"),
+        ("tail +299 f300.txt", "line 299\nline 300\n"),
+        ("tail -n +0 f300.txt | head -2", "line 1\nline 2\n"),
+        ("tail -n +1 f300.txt | head -2", "line 1\nline 2\n"),
+        ("tail -n 0 f300.txt", ""),
+        ("tail -c 10 f300.txt", "\nline 300\n"),
+        ("tail -5c f300.txt", " 300\n"),
+        ("tail --bytes=3 f300.txt", "00\n"),
+        ("tail -c -3 f300.txt", "00\n"),
+        ("tail -c +2990 f300.txt", ""),
+        ("tail -c +2583 f300.txt", "\nline 300\n"),
+        ("tail -c 0 f300.txt", ""),
+        ("tail -c 1K big.txt | head -c 20", "915\nline 104916\nline"),
+        ("tail -n 1b big.txt | wc -l", "512\n"),
+        ("tail -n 2 nonl.txt", "b\nc"),
+        ("tail -c 2 nonl.txt", "\nc"),
+        ("tail -n 1 nonl.txt", "c"),
+        ("tail -n +5 nonl.txt", ""),
+        ("tail -n +0 nonl.txt", "a\nb\nc"),
+        ("tail -n 1 empty.txt", ""),
+        ("tail -n 1 long.txt", "x\n"),
+        ("tail -n 2 long.txt | wc -c", "200003\n"),
+        ("tail -n 500 f300.txt | wc -l", "300\n"),
+        ("tail -z -n 2 z.txt | od -c", "0000000   b  \\0   c  \\0\n0000004\n"),
+        // Counts too large to hold mean everything (GNU coreutils 9.6+).
+        ("tail -n 99999999999999999999999 f300.txt | wc -l", "300\n"),
+        ("tail -c 99999999999999999999999 nonl.txt", "a\nb\nc"),
+        ("tail -n +99999999999999999999999 f300.txt | wc -l", "0\n"),
+        ("tail -10000000000000000000000 f300.txt | wc -l", "300\n"),
+        ("tail -n 1Q f300.txt | wc -l", "300\n"),
+        // Pipes and standard input.
+        ("cat f300.txt | tail -3", "line 298\nline 299\nline 300\n"),
+        ("cat f300.txt | tail -n +299", "line 299\nline 300\n"),
+        ("cat nonl.txt | tail -1", "c"),
+        ("cat big.txt | tail -n 2", "line 104999\nline 105000\n"),
+        ("cat long.txt | tail -n 1", "x\n"),
+        ("cat big.txt | tail -c 12", "line 105000\n"),
+        ("cat z.txt | tail -z -n 1 | od -c", "0000000   c  \\0\n0000002\n"),
+        ("printf 'a\\nb\\n\\n' | tail -2", "b\n\n"),
+        ("echo x | tail", "x\n"),
+        ("tail -3 < f300.txt", "line 298\nline 299\nline 300\n"),
+        // A regular-file input is read from where it stands.
+        ("{ head -n 2 >/dev/null; tail -n 500; } < f300.txt | wc -l", "298\n"),
+        ("{ head -n 2 >/dev/null; tail -n 500; } < f300.txt | head -2", "line 3\nline 4\n"),
+        ("{ head -n 2 >/dev/null; tail -c 20; } < f300.txt", "8\nline 299\nline 300\n"),
+        // Large inputs.
+        ("tail -5 big.txt", "line 104996\nline 104997\nline 104998\nline 104999\nline 105000\n"),
+        ("tail -n 50000 big.txt | grep -c 1", "20112\n"),
+        ("tail -n +100000 big.txt | wc -l", "5001\n"),
+        ("tail -c 100 big.txt", "992\nline 104993\nline 104994\nline 104995\nline 104996\nline 104997\nline 104998\nline 104999\nline 105000\n"),
+        // Headers, quoted when needed (GNU coreutils 9.12).
+        ("tail -n 1 f300.txt f300.txt", "==> f300.txt <==\nline 300\n\n==> f300.txt <==\nline 300\n"),
+        ("tail -q -n 1 f300.txt nonl.txt", "line 300\nc"),
+        ("tail -v -n 1 f300.txt", "==> f300.txt <==\nline 300\n"),
+        ("tail -n 1 'a b' nonl.txt", "==> 'a b' <==\nx\n\n==> nonl.txt <==\nc"),
+        ("tail -n 1 \"it's\" nonl.txt", "==> \"it's\" <==\nx\n\n==> nonl.txt <==\nc"),
+        ("tail -n 1 - nonl.txt < f300.txt", "==> 'standard input' <==\nline 300\n\n==> nonl.txt <==\nc"),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
+    }
+}
+
+/// Errors: status 1 and GNU's message. Quotes are ASCII, as GNU's in the C
+/// locale; follow mode is not supported (it would never end) and says so.
+#[test]
+fn tail_reports_errors_as_gnu_tail_does() {
+    let d = tail_fixture("tail_errors");
+    let invalid_context = |c: char| format!("tail: option used in invalid context -- {c}\n");
+    for (script, want, stderr) in [
+        ("tail -n 1 nope 'a b'", "==> 'a b' <==\nx\n", "tail: cannot open 'nope' for reading: No such file or directory\n".to_string()),
+        ("tail -2 sub", "", "tail: error reading 'sub': Is a directory\n".into()),
+        ("tail -n 1 sub nonl.txt", "==> sub <==\n\n==> nonl.txt <==\nc", "tail: error reading 'sub': Is a directory\n".into()),
+        ("tail -n x f300.txt", "", "tail: invalid number of lines: 'x'\n".into()),
+        ("tail -n 5x f300.txt", "", "tail: invalid number of lines: '5x'\n".into()),
+        ("tail -n '5 ' f300.txt", "", "tail: invalid number of lines: '5 '\n".into()),
+        ("tail -c y f300.txt", "", "tail: invalid number of bytes: 'y'\n".into()),
+        ("tail --foo f300.txt", "", "tail: unrecognized option '--foo'\nTry 'tail --help' for more information.\n".into()),
+        // The obsolete -NUM form only as the one option, with at most one file.
+        ("tail -2 f300.txt nonl.txt", "", invalid_context('2')),
+        ("tail -v -2 f300.txt", "", invalid_context('2')),
+        ("tail -1 -q f300.txt", "", invalid_context('1')),
+        ("tail -s 1 -5 f300.txt", "", invalid_context('5')),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(1), want, stderr.as_str()), "{script}");
+    }
+    // Options that matter only when following: GNU warns and goes on.
+    for (script, stderr) in [
+        ("tail --pid=1 -n 1 f300.txt", "tail: warning: PID ignored; --pid=PID is useful only when following\n"),
+        ("tail --retry -n 1 f300.txt", "tail: warning: --retry ignored; --retry is useful only when following\n"),
+        ("tail --max-unchanged-stats=3 -n 1 f300.txt", ""),
+        ("tail --debug -n 1 f300.txt", ""),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 300\n", stderr), "{script}");
+    }
+    for (script, stderr) in [
+        ("tail -s x -n 1 f300.txt", "tail: invalid number of seconds: 'x'\n"),
+        ("tail --pid=x -n 1 f300.txt", "tail: invalid PID: 'x'\n"),
+        ("tail -c", "tail: option requires an argument -- 'c'\nTry 'tail --help' for more information.\n"),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(1), "", stderr), "{script}");
+    }
+    for (script, named) in [("tail -f f300.txt", "-f"), ("tail -F f300.txt", "-F"), ("tail --follow f300.txt", "--follow"), ("tail --follow=name f300.txt", "--follow"), ("tail -5f f300.txt", "-f")] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(1), ""), "{script}: stderr {}", o.stderr);
+        assert!(o.stderr.starts_with("tail: ") && o.stderr.contains(named) && o.stderr.contains("follow"), "{script}: {:?}", o.stderr);
+    }
+}
+
+/// tail +N streams, and a closed reader ends tail quietly (status 13, as
+/// the in-process cat ends; GNU dies of SIGPIPE).
+#[test]
+fn tail_stops_when_its_reader_goes() {
+    let d = tail_fixture("tail_early");
+    for (script, want) in [("yes | tail -n +2 | head -n 1", "y\n"), ("tail -n +1 big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")] {
+        let start = Instant::now();
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
+        assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
+    }
+}

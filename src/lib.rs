@@ -17,6 +17,7 @@ pub mod job;
 pub mod mcp;
 pub mod output;
 pub mod proto;
+pub mod tail;
 #[cfg(windows)]
 pub mod session;
 pub mod winpath;
