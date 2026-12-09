@@ -38,3 +38,5 @@ jobs:
           "FASTSH_EXE=$PWD\fastsh\fastsh-windows-x86_64.exe" | Add-Content $env:GITHUB_ENV
       - name: Bench
         run: cargo bench --locked --bench calls
+      - name: Stages of one call
+        run: cargo bench --locked --bench stages

@@ -106,6 +106,10 @@ uucore = { version = "0.12.0", default-features = false }
 name = "calls"
 harness = false
 
+[[bench]]
+name = "stages"
+harness = false
+
 [profile.release]
 opt-level = 3
 lto = "fat"
