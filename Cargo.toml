@@ -49,7 +49,6 @@ brush-coreutils-builtins = { version = "0.2", features = [
     "coreutils.join",
     "coreutils.link",
     "coreutils.ln",
-    "coreutils.ls",
     "coreutils.mkdir",
     "coreutils.mktemp",
     "coreutils.more",

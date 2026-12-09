@@ -355,7 +355,6 @@ dependencies = [
  "uu_join",
  "uu_link",
  "uu_ln",
- "uu_ls",
  "uu_md5sum",
  "uu_mkdir",
  "uu_mktemp",
