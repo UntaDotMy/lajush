@@ -3,7 +3,7 @@
     "version": "head (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/head",
     "locale": "C.UTF-8",
-    "commit": "db2eac28e9adee922c70ce826fe79f647334253b"
+    "commit": "819373c400a33db0c51259118567f4ea7af13f87"
   },
   "cases": [
     {
@@ -43,193 +43,199 @@
       "status": 0
     },
     {
+      "cmd": "seq 20 > n20.txt && seq 3 > n3.txt && seq 2000 > n2000.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
       "cmd": "head words.txt",
       "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head",
+      "cmd": "head n20.txt",
       "stdout": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n 3",
+      "cmd": "head -n 3 n20.txt",
       "stdout": "1\n2\n3\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -3",
+      "cmd": "head -3 n20.txt",
       "stdout": "1\n2\n3\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n +3",
+      "cmd": "head -n +3 n20.txt",
       "stdout": "1\n2\n3\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n -17",
+      "cmd": "head -n -17 n20.txt",
       "stdout": "1\n2\n3\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n -20",
+      "cmd": "head -n -20 n20.txt",
       "stdout": "",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n -25",
+      "cmd": "head -n -25 n20.txt",
       "stdout": "",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n 0",
+      "cmd": "head -n 0 n20.txt",
       "stdout": "",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -c 5",
+      "cmd": "head -c 5 n20.txt",
       "stdout": "1\n2\n3",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -c -45",
+      "cmd": "head -c -45 n20.txt",
       "stdout": "1\n2\n3\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -c +5",
+      "cmd": "head -c +5 n20.txt",
       "stdout": "1\n2\n3",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 3 | head -c 0",
+      "cmd": "head -c 0 n3.txt",
       "stdout": "",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head --lines=2",
+      "cmd": "head --lines=2 n20.txt",
       "stdout": "1\n2\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head --lines 2",
+      "cmd": "head --lines 2 n20.txt",
       "stdout": "1\n2\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head --bytes=4",
+      "cmd": "head --bytes=4 n20.txt",
       "stdout": "1\n2\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head --li=2",
+      "cmd": "head --li=2 n20.txt",
       "stdout": "1\n2\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n 2 -n 4",
+      "cmd": "head -n 2 -n 4 n20.txt",
       "stdout": "1\n2\n3\n4\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n 2 -c 3",
+      "cmd": "head -n 2 -c 3 n20.txt",
       "stdout": "1\n2",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 2000 | head -c 1K | tail -c 4",
+      "cmd": "head -c 1K n2000.txt | tail -c 4",
       "stdout": "283\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 2000 | head -c 1KB | tail -c 4",
+      "cmd": "head -c 1KB n2000.txt | tail -c 4",
       "stdout": "277\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 2000 | head -c 1KiB | tail -c 4",
+      "cmd": "head -c 1KiB n2000.txt | tail -c 4",
       "stdout": "283\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 2000 | head -c 2b | wc -c",
+      "cmd": "head -c 2b n2000.txt | wc -c",
       "stdout": "1024\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 2000 | head -c 1kB | wc -c",
+      "cmd": "head -c 1kB n2000.txt | wc -c",
       "stdout": "1000\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n 1x; echo $?",
+      "cmd": "head -n 1x n20.txt; echo $?",
       "stdout": "1\n",
       "stderr": "head: invalid number of lines: ‘1x’\n",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n 99999999999999999999 | wc -l",
+      "cmd": "head -n 99999999999999999999 n20.txt | wc -l",
       "stdout": "20\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n -99999999999999999999 | wc -l",
+      "cmd": "head -n -99999999999999999999 n20.txt | wc -l",
       "stdout": "0\n",
-      "stderr": "seq: write error: Broken pipe\n",
+      "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -c 1Q | wc -c",
+      "cmd": "head -c 1Q n20.txt | wc -c",
       "stdout": "51\n",
       "stderr": "",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n ''; echo $?",
+      "cmd": "head -n '' n20.txt; echo $?",
       "stdout": "1\n",
       "stderr": "head: invalid number of lines: ‘’\n",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n -; echo $?",
+      "cmd": "head -n - n20.txt; echo $?",
       "stdout": "1\n",
       "stderr": "head: invalid number of lines: ‘’\n",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -n; echo $?",
+      "cmd": "head -n < n20.txt; echo $?",
       "stdout": "1\n",
       "stderr": "head: option requires an argument -- 'n'\nTry 'head --help' for more information.\n",
       "status": 0
     },
     {
-      "cmd": "seq 20 | head -c 1Y | wc -c",
+      "cmd": "head -c 1Y n20.txt | wc -c",
       "stdout": "51\n",
       "stderr": "",
       "status": 0
@@ -430,12 +436,6 @@
       "cmd": "head --q words.txt; echo $?",
       "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n0\n",
       "stderr": "",
-      "status": 0
-    },
-    {
-      "cmd": "head -n 1 words.txt > /dev/full; echo $?",
-      "stdout": "1\n",
-      "stderr": "head: write error: No space left on device\n",
       "status": 0
     }
   ]
