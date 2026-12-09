@@ -525,8 +525,8 @@ fn human(n: u64, opts: u32, from: u64, to: u64) -> String {
     let mut exponent: i32 = -1;
     let mut digits = String::new();
     let exact = if to <= from {
-        if from % to == 0 { n.checked_mul(from / to).map(|amt| (amt, 0, 0)) } else { None }
-    } else if from != 0 && to % from == 0 {
+        if from.is_multiple_of(to) { n.checked_mul(from / to).map(|amt| (amt, 0, 0)) } else { None }
+    } else if from != 0 && to.is_multiple_of(from) {
         let divisor = to / from;
         let r10 = (n % divisor) * 10;
         let r2 = (r10 % divisor) * 2;
@@ -942,10 +942,11 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(Optio
     o.format = format_opt.unwrap_or(Format::OnePerLine);
     let needs_width = matches!(o.format, Format::ManyPerLine | Format::Horizontal | Format::Commas);
     let mut linelen = width_opt;
-    if needs_width && linelen.is_none() {
-        if let Some(p) = env("COLUMNS").filter(|p| !p.is_empty()) {
-            linelen = line_length(&p);
-        }
+    if needs_width
+        && linelen.is_none()
+        && let Some(p) = env("COLUMNS").filter(|p| !p.is_empty())
+    {
+        linelen = line_length(&p);
     }
     o.line_length = linelen.unwrap_or(80);
     if needs_width {
@@ -1595,11 +1596,11 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         }
         let (name, mut width) = self.quote_name(&f.bytes, &o.filename_too, f.quoted, true);
         out.extend_from_slice(&name);
-        if o.indicator != Indicator::None {
-            if let Some(c) = type_indicator(f.stat_ok, f, o.indicator, false) {
-                out.push(c);
-                width += 1;
-            }
+        if o.indicator != Indicator::None
+            && let Some(c) = type_indicator(f.stat_ok, f, o.indicator, false)
+        {
+            out.push(c);
+            width += 1;
         }
         (out, width)
     }
@@ -1646,7 +1647,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     fn print_many_per_line(&mut self) -> io::Result<()> {
         let n = self.files.len();
         let (cols, col_arr) = self.calculate_columns(true);
-        let rows = n / cols + usize::from(n % cols != 0);
+        let rows = n.div_ceil(cols);
         for row in 0..rows {
             let mut col = 0;
             let mut filesno = row;
@@ -1726,7 +1727,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         let n = self.files.len();
         let line_length = self.o.line_length;
         let mut max_idx = line_length / MIN_COLUMN_WIDTH;
-        max_idx += usize::from(line_length % MIN_COLUMN_WIDTH != 0);
+        max_idx += usize::from(!line_length.is_multiple_of(MIN_COLUMN_WIDTH));
         let max_cols = if 0 < max_idx && max_idx < n { max_idx } else { n };
         struct Info {
             valid: bool,
@@ -1836,16 +1837,16 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 line.extend_from_slice(b" -> ");
                 let (target, _) = self.quote_name(link.as_bytes(), &o.filename_too, f.quoted, false);
                 line.extend_from_slice(&target);
-                if o.indicator != Indicator::None {
-                    if let Some(c) = link_indicator(f, o.indicator) {
-                        line.push(c);
-                    }
+                if o.indicator != Indicator::None
+                    && let Some(c) = link_indicator(f, o.indicator)
+                {
+                    line.push(c);
                 }
             }
-        } else if o.indicator != Indicator::None {
-            if let Some(c) = type_indicator(f.stat_ok, f, o.indicator, false) {
-                line.push(c);
-            }
+        } else if o.indicator != Indicator::None
+            && let Some(c) = type_indicator(f.stat_ok, f, o.indicator, false)
+        {
+            line.push(c);
         }
         line
     }
