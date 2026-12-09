@@ -8,6 +8,8 @@ pub mod cut;
 pub(crate) mod backtrack;
 pub(crate) mod count;
 pub mod engine;
+#[cfg(windows)]
+pub mod find;
 pub mod frame;
 pub(crate) mod getopt;
 pub(crate) mod gnu_regex;

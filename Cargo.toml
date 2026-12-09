@@ -92,6 +92,7 @@ brush-coreutils-builtins = { version = "0.2", features = [
 brush-parser = "0.5.0"
 jiff = "0.2.46"
 memchr = "2"
+parse_datetime = "0.16.0"
 regex-automata = "0.4"
 regex-syntax = "0.8"
 same-file = "1.0.6"

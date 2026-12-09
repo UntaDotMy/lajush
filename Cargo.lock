@@ -1756,6 +1756,7 @@ dependencies = [
  "brush-parser",
  "jiff",
  "memchr",
+ "parse_datetime",
  "regex-automata",
  "regex-syntax",
  "same-file",

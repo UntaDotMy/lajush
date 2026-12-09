@@ -298,14 +298,6 @@ fn failing_bundled_command_reports_on_stderr_under_its_own_name() {
 }
 
 #[test]
-fn not_yet_built_in_names_never_reach_system32() {
-    let o = run("find", "find .");
-    assert_eq!(o.code, Some(127));
-    assert_eq!(o.stdout, "");
-    assert!(o.stderr.contains("lajush: find is not built in yet"), "{:?}", o.stderr);
-}
-
-#[test]
 fn exit_status_passes_through() {
     assert_eq!(run("exit7", "exit 7").code, Some(7));
 }
