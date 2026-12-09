@@ -59,5 +59,4 @@ cat --n words.txt; echo $?
 cat --show-all=1 words.txt; echo $?
 cat out.txt > out.txt; echo $?
 cp words.txt w2.txt && cat w2.txt >> w2.txt; echo $?; cat w2.txt
-cat words.txt > /dev/full; echo $?
-cat empty.txt > /dev/full; echo $?
+# Not probed: > /dev/full, which Windows does not have.

@@ -4,39 +4,40 @@ head -n '5 ' u1.txt
 head -5x u1.txt
 head -1lc u1.txt
 head -1cl u1.txt
-# Counts
+# Counts (from files: a pipe's writer may see it close early, which is timing)
+seq 20 > n20.txt && seq 3 > n3.txt && seq 2000 > n2000.txt
 head words.txt
-seq 20 | head
-seq 20 | head -n 3
-seq 20 | head -3
-seq 20 | head -n +3
-seq 20 | head -n -17
-seq 20 | head -n -20
-seq 20 | head -n -25
-seq 20 | head -n 0
-seq 20 | head -c 5
-seq 20 | head -c -45
-seq 20 | head -c +5
-seq 3 | head -c 0
-seq 20 | head --lines=2
-seq 20 | head --lines 2
-seq 20 | head --bytes=4
-seq 20 | head --li=2
-seq 20 | head -n 2 -n 4
-seq 20 | head -n 2 -c 3
-seq 2000 | head -c 1K | tail -c 4
-seq 2000 | head -c 1KB | tail -c 4
-seq 2000 | head -c 1KiB | tail -c 4
-seq 2000 | head -c 2b | wc -c
-seq 2000 | head -c 1kB | wc -c
-seq 20 | head -n 1x; echo $?
-seq 20 | head -n 99999999999999999999 | wc -l
-seq 20 | head -n -99999999999999999999 | wc -l
-seq 20 | head -c 1Q | wc -c
-seq 20 | head -n ''; echo $?
-seq 20 | head -n -; echo $?
-seq 20 | head -n; echo $?
-seq 20 | head -c 1Y | wc -c
+head n20.txt
+head -n 3 n20.txt
+head -3 n20.txt
+head -n +3 n20.txt
+head -n -17 n20.txt
+head -n -20 n20.txt
+head -n -25 n20.txt
+head -n 0 n20.txt
+head -c 5 n20.txt
+head -c -45 n20.txt
+head -c +5 n20.txt
+head -c 0 n3.txt
+head --lines=2 n20.txt
+head --lines 2 n20.txt
+head --bytes=4 n20.txt
+head --li=2 n20.txt
+head -n 2 -n 4 n20.txt
+head -n 2 -c 3 n20.txt
+head -c 1K n2000.txt | tail -c 4
+head -c 1KB n2000.txt | tail -c 4
+head -c 1KiB n2000.txt | tail -c 4
+head -c 2b n2000.txt | wc -c
+head -c 1kB n2000.txt | wc -c
+head -n 1x n20.txt; echo $?
+head -n 99999999999999999999 n20.txt | wc -l
+head -n -99999999999999999999 n20.txt | wc -l
+head -c 1Q n20.txt | wc -c
+head -n '' n20.txt; echo $?
+head -n - n20.txt; echo $?
+head -n < n20.txt; echo $?
+head -c 1Y n20.txt | wc -c
 # Line ends
 printf 'a\nb' | head -n 5
 printf 'a\nb' | head -n -1
@@ -74,4 +75,4 @@ head -x words.txt; echo $?
 head --nonsense words.txt; echo $?
 head --lines words.txt; echo $?
 head --q words.txt; echo $?
-head -n 1 words.txt > /dev/full; echo $?
+# Not probed: > /dev/full, which Windows does not have.
