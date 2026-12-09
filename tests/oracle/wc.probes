@@ -1,0 +1,65 @@
+# GNU wc probes: one bash command line per line, run in a copy of fixtures/
+# with stdin from the null device. Probes must not write files: every row of
+# a file shares one fixture copy. Goldens come only from the oracle workflow.
+wc words.txt
+wc -l words.txt
+wc -w words.txt
+wc -c words.txt
+wc -m words.txt
+wc -L words.txt
+wc -lw words.txt
+wc -cl words.txt
+wc -m utf8.txt
+wc -L utf8.txt
+wc -w utf8.txt
+wc utf8.txt
+wc -L tabs.txt
+wc -m binary.dat
+wc -w binary.dat
+wc -L binary.dat
+wc binary.dat
+wc nonl.txt
+wc -l nonl.txt
+wc empty.txt
+wc -L empty.txt
+wc words.txt nonl.txt
+wc words.txt nonl.txt empty.txt
+wc -l words.txt nonl.txt
+wc -c words.txt utf8.txt
+wc 'a b.txt'
+wc < words.txt
+wc -l < words.txt
+wc -c < utf8.txt
+cat words.txt | wc
+cat words.txt | wc -l
+cat words.txt | wc -c
+wc - < words.txt
+wc words.txt - < nonl.txt
+wc nope.txt
+wc nope.txt words.txt
+wc sub
+wc -l sub words.txt
+wc --total=never words.txt nonl.txt
+wc --total=only words.txt nonl.txt
+wc --total=always words.txt
+wc --total=auto words.txt nonl.txt
+wc --total=al words.txt
+wc --total=bad words.txt
+wc --total words.txt
+wc --bytes --lines words.txt
+wc --chars utf8.txt
+wc --words words.txt
+wc --max-line-length tabs.txt
+wc --lines --max-line-length words.txt nonl.txt
+wc --files0-from=list0.txt
+wc -l --files0-from=list0.txt
+wc --files0-from=list0.txt words.txt
+wc --files0-from=nope.txt
+wc --files0-from=- < list0.txt
+wc -x words.txt
+wc --bogus words.txt
+wc -- words.txt
+wc -l -- -
+{ head -c 5 > /dev/null; wc -c; } < words.txt
+cat nonl.txt | wc -l words.txt -
+wc words.txt words.txt
