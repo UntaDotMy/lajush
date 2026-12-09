@@ -1,0 +1,26 @@
+# Builds and tests lajush on GitHub's Windows runners, so nothing heavy runs
+# on the developer's PC. The toolchain is pinned to the one used locally, so
+# clippy's verdict does not change with the runner's default Rust.
+name: ci
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust 1.99.0 with clippy
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --component clippy
+          rustup default 1.99.0
+          rustc --version
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --no-fail-fast
