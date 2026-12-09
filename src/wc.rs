@@ -11,8 +11,8 @@
 //! and the no-break spaces U+00A0, U+2007, U+202F and U+2060 separate them;
 //! `-m` does not count bytes that are not UTF-8; `-L` is the widest line in
 //! display columns, with tabs to the next multiple of 8 and CR and FF ending
-//! a line. Only `-l` counts line feeds alone, and `-c` alone on a regular
-//! file reads nothing.
+//! a line. Only `-l` counts line feeds alone (vectorized, by memchr), and
+//! `-c` alone on a regular file reads nothing.
 //!
 //! Known gap: a name holding a line feed is printed as is (GNU quotes it).
 
@@ -253,7 +253,7 @@ impl Counter {
     pub(crate) fn feed(&mut self, data: &[u8]) {
         self.counts.bytes += data.len() as u64;
         if !self.want.decodes() {
-            self.counts.lines += data.iter().filter(|&&b| b == b'\n').count() as u64;
+            self.counts.lines += memchr::memchr_iter(b'\n', data).count() as u64;
             return;
         }
         let mut data = data;
@@ -321,7 +321,7 @@ impl Counter {
     fn ascii_block(&mut self, data: &[u8]) {
         let Some((&first, _)) = data.split_first() else { return };
         self.counts.chars += data.len() as u64;
-        self.counts.lines += data.iter().filter(|&&b| b == b'\n').count() as u64;
+        self.counts.lines += memchr::memchr_iter(b'\n', data).count() as u64;
         // A word starts at each byte that is not space after one that is.
         let starts = data.windows(2).filter(|w| ascii_space(w[0]) && !ascii_space(w[1])).count() as u64;
         let first_starts = !self.in_word && !ascii_space(first);
