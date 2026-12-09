@@ -346,7 +346,7 @@ fn bundled_name_as_first_argument_runs_that_command() {
 /// `lajush <name>`: the name is unknown there.
 #[test]
 fn replaced_bundled_copies_are_gone() {
-    for name in ["wc", "tail"] {
+    for name in ["wc", "tail", "uniq"] {
         let o = lajush_in(&fresh_dir(&format!("gone_{name}")), &[name, "--version"]);
         assert_eq!(o.code, Some(2), "{name}: {:?}", o.stdout);
         assert!(o.stderr.contains("usage: lajush"), "{name}: {:?}", o.stderr);
