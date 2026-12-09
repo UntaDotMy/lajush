@@ -795,7 +795,7 @@ fn head_usage_errors_name_the_problem() {
         ("head -n", "-- 'n'"),
         ("head -x lines.txt", "-- 'x'"),
         ("head --foo lines.txt", "'--foo'"),
-        ("head -5x lines.txt", "'-5x'"),
+        ("head -5x lines.txt", "-- x"),
         ("head lines.txt -3", "-- '3'"),
         ("head --quiet=1 lines.txt", "'--quiet'"),
     ] {

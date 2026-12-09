@@ -488,7 +488,10 @@ mod tests {
             (&["-n", "0K"], FirstLines(0)),
             (&["-c", "3Q"], FirstBytes(u64::MAX)),
             (&["-n", "99999999999999999999999"], FirstLines(u64::MAX)),
-            (&["-n", " 3 "], FirstLines(3)),
+            (&["-n", " 3"], FirstLines(3)),
+            (&["-1kl"], FirstLines(1024)),
+            (&["-1lc"], FirstBytes(1)),
+            (&["-1cl"], FirstLines(1)),
             (&["-5c"], FirstBytes(5)),
             (&["-2b"], FirstBytes(1024)),
             (&["-1k"], FirstBytes(1024)),
@@ -542,7 +545,8 @@ mod tests {
             (&["--foo"], "unrecognized option '--foo'"),
             (&["--quiet=1"], "option '--quiet' doesn't allow an argument"),
             (&["--ver"], "option '--ver' is ambiguous"),
-            (&["-5x", "f"], "bad argument format: '-5x'"),
+            (&["-5x", "f"], "invalid trailing option -- x"),
+            (&["-n", "3 "], "invalid number of lines: '3 '"),
         ] {
             let want = if want.starts_with("invalid number") {
                 ParseError::Count(want.to_string())
