@@ -52,10 +52,10 @@ printf '3\n1\n2\n' | sort -nr
 printf '1\n01\n1.0\n' | sort -nu
 printf '1e3\n2\n' | sort -n
 printf '0.10\n0.1\n0.09\n' | sort -n -s
-printf '-1.5\n-1.50\n-1.49\n-2\n' | sort -n
+printf -- '-1.5\n-1.50\n-1.49\n-2\n' | sort -n
 printf '+5\n4\n' | sort -n
-printf '-0.0\n0\n-.0\n.0\n' | sort -n -s
-printf '-5\n-05\n-5.0\n' | sort -n -s
+printf -- '-0.0\n0\n-.0\n.0\n' | sort -n -s
+printf -- '-5\n-05\n-5.0\n' | sort -n -s
 printf '12345678901234567890123\n9\n' | sort -n
 printf '1.000001\n1.0000001\n1.00001\n' | sort -n
 printf '1K\n2M\n3\n1G\n500K\n1k\n1T\n' | sort -h
