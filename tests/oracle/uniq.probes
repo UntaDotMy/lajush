@@ -87,7 +87,7 @@ uniq uniq.txt fields.txt nonl.txt
 uniq -x uniq.txt
 uniq --bogus uniq.txt
 uniq -- uniq.txt
-uniq -f 1 -c blanks.txt
+uniq -f 1 -c blanks.txt | cat -v
 uniq -s 3 bytes.txt | cat -v
 uniq -s 2 -c bytes.txt | cat -v
 uniq -w 2 -c bytes.txt | cat -v
