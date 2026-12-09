@@ -14,13 +14,14 @@ use crate::bundled;
 pub type Shell = brush_core::Shell<brush_core::extensions::DefaultShellExtensions>;
 
 /// GNU names with a different Windows program on PATH that lajush does not
-/// provide yet. They fail clearly instead of running the System32 program.
+/// provide yet (`timeout` outside Windows). They fail clearly instead of
+/// running the System32 program.
 const NOT_YET_BUILT_IN: &[&str] = &["find", "timeout"];
 
 /// Builds a shell with bash built-ins, the in-process `cat`, `cut`, `head`, `grep`,
 /// `sort`, `ls`, `sed`, `tail`, `tr`, `uniq` and `wc` ([`crate::cat`], [`crate::cut`], [`crate::head`],
 /// [`crate::grep`], [`crate::sort`], [`crate::ls`], [`crate::sed`], [`crate::tail`], [`crate::tr`], [`crate::uniq`],
-/// [`crate::wc`]), the bundled coreutils
+/// [`crate::wc`]), `timeout` on Windows (`crate::timeout`), the bundled coreutils
 /// (except [`bundled::NATIVE_NAMES`]) and placeholders for
 /// [`NOT_YET_BUILT_IN`].
 pub async fn new_shell() -> Result<Shell, brush_core::Error> {
@@ -38,6 +39,8 @@ pub async fn new_shell() -> Result<Shell, brush_core::Error> {
     builtins.register_if_absent("tr", Registration::of::<crate::tr::Tr>());
     builtins.register_if_absent("uniq", Registration::of::<crate::uniq::Uniq>());
     builtins.register_if_absent("wc", Registration::of::<crate::wc::Wc>());
+    #[cfg(windows)]
+    builtins.register_if_absent("timeout", Registration::of::<crate::timeout::Timeout>());
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }

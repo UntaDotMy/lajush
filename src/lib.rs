@@ -23,6 +23,8 @@ pub mod output;
 pub mod proto;
 pub mod sort;
 pub mod tail;
+#[cfg(windows)]
+pub mod timeout;
 pub mod tr;
 pub mod uniq;
 pub(crate) mod utf8;
@@ -36,4 +38,5 @@ pub mod worker;
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command
 /// name must never be one of these (checked by a test in [`bundled`]); the
 /// CLI rejects any other first argument that is not a bundled name.
-pub const SUBCOMMANDS: &[&str] = &["--version", "mcp", "run", "worker"];
+/// `worker` and `timeout-run` are internal: lajush starts itself with them.
+pub const SUBCOMMANDS: &[&str] = &["--version", "mcp", "run", "timeout-run", "worker"];

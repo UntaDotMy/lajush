@@ -14,9 +14,12 @@ use windows_sys::Win32::Foundation::{
     INVALID_HANDLE_VALUE, SetHandleInformation,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
+    WaitForSingleObject,
+};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, OpenJobObjectW,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
@@ -54,6 +57,19 @@ impl Job {
         Ok(job)
     }
 
+    /// Creates a job named `name`, which a process joins with
+    /// [`join_named`]. Unlike [`Job::new`]'s, its processes outlive it.
+    pub fn named(name: &str) -> io::Result<Self> {
+        let name = wide(name);
+        // SAFETY: null attributes are allowed, `name` is NUL-terminated and
+        // outlives the call; the handle is checked.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(handle))
+    }
+
     /// Puts `child` (and the processes it starts from now on) in the job.
     pub fn assign(&self, child: &std::process::Child) -> io::Result<()> {
         // SAFETY: both handles are open for the duration of the call.
@@ -88,6 +104,46 @@ impl Job {
         check(ok)?;
         Ok(info.ActiveProcesses)
     }
+}
+
+/// Puts this process, and the processes it starts from now on, in the job
+/// named `name` (made by [`Job::named`]).
+pub fn join_named(name: &str) -> io::Result<()> {
+    // winnt.h's JOB_OBJECT_ASSIGN_PROCESS, not in windows-sys's JobObjects.
+    const JOB_OBJECT_ASSIGN_PROCESS: u32 = 1;
+    let name = wide(name);
+    // SAFETY: `name` is NUL-terminated and outlives the call; the handle is
+    // checked, then owned (and closed) by `job`.
+    let job = Job(unsafe { OpenJobObjectW(JOB_OBJECT_ASSIGN_PROCESS, 0, name.as_ptr()) });
+    if job.0.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: both handles are open for the duration of the call.
+    check(unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) })
+}
+
+/// Ends process `pid` with `exit_code` and waits until it has ended, so it
+/// starts nothing more. The caller must keep `pid` from being reused (by
+/// holding a handle to the process, as an unwaited child does).
+pub fn terminate_process(pid: u32, exit_code: u32) -> io::Result<()> {
+    // SAFETY: plain arguments; the handle is checked.
+    let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `process` is open until it is closed below, once.
+    let ended = check(unsafe { TerminateProcess(process, exit_code) });
+    // SAFETY: as above.
+    unsafe {
+        WaitForSingleObject(process, INFINITE);
+        CloseHandle(process);
+    }
+    ended
+}
+
+/// `text` as a NUL-terminated UTF-16 string.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
 }
 
 /// The ids of the running processes in this process's own job: the innermost

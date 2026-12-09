@@ -34,3 +34,15 @@ fn non_utf8_command_is_a_usage_error_not_an_empty_command() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage: lajush"));
 }
+
+/// `timeout` ends everything its command started, not just the command: the
+/// inner `timeout`'s own lajush and its `sleep` hold the output pipe, so it
+/// closes early only if they end with the outer deadline.
+#[test]
+fn timeout_ends_the_whole_process_tree() {
+    let start = std::time::Instant::now();
+    let out = lajush().args(["run", "timeout 0.5 timeout 60 sleep 60; echo $?"]).output().expect("run lajush");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "124\n");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(start.elapsed() < std::time::Duration::from_secs(30), "took {:?}", start.elapsed());
+}

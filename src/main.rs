@@ -30,6 +30,9 @@ fn main() -> ExitCode {
         ["mcp"] => ExitCode::from(lajush::mcp::main()),
         #[cfg(windows)]
         ["worker"] => ExitCode::from(lajush::worker::main()),
+        // Internal: a command `timeout` runs (see lajush::timeout).
+        #[cfg(windows)]
+        [lajush::timeout::SUBCOMMAND, job, command] => ExitCode::from(lajush::timeout::run_in_job(job, command)),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
