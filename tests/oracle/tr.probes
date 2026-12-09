@@ -131,5 +131,6 @@ printf 'a\200b\n' | tr -d $'\x80' | od -An -tx1
 printf 'abc\n' | tr abc $'\xff\xfe\xfd' | od -An -tx1
 printf '\303\251\n' | tr é e
 printf 'x\n' | tr x $'\xe3\x80' | od -An -tx1
-printf 'abc\n' | tr -d $'\x80' $'\x81' 2>&1 | od -An -c
-printf 'abc\n' | tr $'a\x80' 2>&1 | od -An -c
+printf 'abc\n' | tr -d $'\x80' $'\x81'
+printf 'abc\n' | tr $'a\x80'
+printf 'abc\n' | tr $'a\tb'
