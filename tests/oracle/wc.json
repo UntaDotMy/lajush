@@ -3,7 +3,7 @@
     "version": "wc (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/wc",
     "locale": "C.UTF-8",
-    "commit": "d35935302b65666eb38fe665fa60b551ebaa9dc5"
+    "commit": "3b15987e3197a4f1a6b829028f8f47f1c9ddb7af"
   },
   "cases": [
     {
@@ -779,6 +779,12 @@
       "stdout": "5 cut.txt\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "wc --files0-from=list0.txt \"a'\\\\b\"",
+      "stdout": "",
+      "stderr": "wc: extra operand 'a'\\''\\b'\nfile operands cannot be combined with --files0-from\nTry 'wc --help' for more information.\n",
+      "status": 1
     }
   ]
 }

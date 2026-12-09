@@ -1,0 +1,34 @@
+{
+  "oracle": {
+    "version": "tail (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tail",
+    "locale": "C.UTF-8",
+    "commit": "3b15987e3197a4f1a6b829028f8f47f1c9ddb7af"
+  },
+  "cases": [
+    {
+      "cmd": "tail -n \"1'\\\\\" u1.txt",
+      "stdout": "",
+      "stderr": "tail: invalid number of lines: ‘1'\\\\’\n",
+      "status": 1
+    },
+    {
+      "cmd": "tail -c $'1\\t' u1.txt",
+      "stdout": "",
+      "stderr": "tail: invalid number of bytes: ‘1\\t’\n",
+      "status": 1
+    },
+    {
+      "cmd": "tail -s \"x'\\\\\" -n 1 u1.txt",
+      "stdout": "",
+      "stderr": "tail: invalid number of seconds: ‘x'\\\\’\n",
+      "status": 1
+    },
+    {
+      "cmd": "tail --pid=$'x\\t' -n 1 u1.txt",
+      "stdout": "",
+      "stderr": "tail: invalid PID: ‘x\\t’\n",
+      "status": 1
+    }
+  ]
+}

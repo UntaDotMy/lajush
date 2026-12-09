@@ -1,0 +1,34 @@
+{
+  "oracle": {
+    "version": "head (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/head",
+    "locale": "C.UTF-8",
+    "commit": "3b15987e3197a4f1a6b829028f8f47f1c9ddb7af"
+  },
+  "cases": [
+    {
+      "cmd": "head -n \"1'\\\\\" u1.txt",
+      "stdout": "",
+      "stderr": "head: invalid number of lines: ‘1'\\\\’\n",
+      "status": 1
+    },
+    {
+      "cmd": "head -c $'1\\t' u1.txt",
+      "stdout": "",
+      "stderr": "head: invalid number of bytes: ‘1\\t’\n",
+      "status": 1
+    },
+    {
+      "cmd": "head -n '5 ' u1.txt",
+      "stdout": "",
+      "stderr": "head: invalid number of lines: ‘5 ’\n",
+      "status": 1
+    },
+    {
+      "cmd": "head -5x u1.txt",
+      "stdout": "",
+      "stderr": "head: invalid trailing option -- x\nTry 'head --help' for more information.\n",
+      "status": 1
+    }
+  ]
+}
