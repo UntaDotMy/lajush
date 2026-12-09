@@ -80,7 +80,6 @@ brush-coreutils-builtins = { version = "0.2", features = [
     "coreutils.tee",
     "coreutils.test",
     "coreutils.touch",
-    "coreutils.tr",
     "coreutils.true",
     "coreutils.truncate",
     "coreutils.tsort",
