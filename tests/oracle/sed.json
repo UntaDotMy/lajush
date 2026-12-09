@@ -3,7 +3,7 @@
     "version": "sed (GNU sed) 4.10",
     "path": "/home/runner/work/_temp/gnu/sed-4.10/sed/sed",
     "locale": "C.UTF-8",
-    "commit": "c17c5584ace46c27f4d66f8587510e59910adb25"
+    "commit": "c4a0232f3e78c3bbc6e748c76af31b549cc42156"
   },
   "cases": [
     {
@@ -1345,8 +1345,8 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p d1 && cd d1 && printf 'pwd\\n' | sed e | sed 's,.*/,,'",
-      "stdout": "d1\n",
+      "cmd": "mkdir -p d1 && cd d1 && : > here && printf 'ls\\n' | sed e",
+      "stdout": "here\n",
       "stderr": "",
       "status": 0
     },
