@@ -339,12 +339,10 @@ fn fnmatch(pattern: &[char], name: &[char], fold: bool) -> bool {
                         continue;
                     }
                 }
-                c if n < name.len() && c != '?' && c != '[' => {
-                    if same(c, name[n]) {
-                        p += 1;
-                        n += 1;
-                        continue;
-                    }
+                c if n < name.len() && c != '?' && c != '[' && same(c, name[n]) => {
+                    p += 1;
+                    n += 1;
+                    continue;
                 }
                 _ => {}
             }
@@ -2401,7 +2399,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             }
             Test::Size { cmp, n, unit } => {
                 let size = e.meta().len();
-                cmp.holds(*n, size / *unit + u64::from(size % *unit != 0))
+                cmp.holds(*n, size / *unit + u64::from(!size.is_multiple_of(*unit)))
             }
             Test::Window { which, cmp, reference, window } => {
                 let t = e.time(*which);
