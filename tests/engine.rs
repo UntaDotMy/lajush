@@ -342,6 +342,17 @@ fn bundled_name_as_first_argument_runs_that_command() {
     assert!(o.stderr.starts_with("ls: cannot access 'C:/no/such/dir'"), "{:?}", o.stderr);
 }
 
+/// Commands now built in natively have no bundled copy left to run as
+/// `lajush <name>`: the name is unknown there.
+#[test]
+fn replaced_bundled_copies_are_gone() {
+    for name in ["wc", "tail"] {
+        let o = lajush_in(&fresh_dir(&format!("gone_{name}")), &[name, "--version"]);
+        assert_eq!(o.code, Some(2), "{name}: {:?}", o.stdout);
+        assert!(o.stderr.contains("usage: lajush"), "{name}: {:?}", o.stderr);
+    }
+}
+
 #[test]
 fn unknown_first_argument_prints_usage() {
     let o = lajush_in(&fresh_dir("unknown_arg"), &["nosuch"]);
