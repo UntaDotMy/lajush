@@ -20,10 +20,12 @@ Build from source with `cargo build --release` (Rust 1.99.0).
 
 | Commands | How they run today |
 |---|---|
-| `cat`, `cut`, `head`, `tail`, `grep`, `sort`, `tr`, `uniq`, `wc` | Built in, no new process per command. `tail` is compared against GNU coreutils 9.12 and `grep` against GNU grep 3.11; every CI run replays answers recorded from GNU coreutils 9.12 for `wc`, `uniq`, `cut`, `tr` and `sort`; `cat` and `head` are not yet compared against coreutils 9.12. Known gaps: `grep` has no `-r`, context lines or binary-file handling yet; `tail` has no follow mode (`-f`); `head` does not yet quote file names in headers as coreutils 9.12 does; `tail` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; `wc` prints a file name holding a line feed as is (GNU quotes it) and prints nothing for `--debug`; `uniq` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; `cut` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; its error messages show U+FFFD for a byte that is not UTF-8 (not compared with GNU); with the delimiter equal to the line end, `cut` stops reading once nothing more is selected, where GNU reads to the end; `cut --help` and `--version` are not compared against GNU; `tr` quotes with `'` where GNU uses curly quotes in UTF-8 locales and exits 13 instead of 141 when its reader closes; `tr --help` and `--version` are not compared against GNU; `sort` quotes with `'` where GNU uses curly quotes in UTF-8 locales and exits 13 instead of 141 when its reader closes; it orders text as GNU does in the `C.UTF-8` locale (byte order, ASCII-only classes), and its `--debug` names that locale; it holds all input in memory and uses no temporary files, so `-S`, `-T`, `--parallel`, `--batch-size` and `--compress-program` are checked and then change nothing (`--batch-size` has no open-file limit); `-g` reads numbers as `f64` where GNU uses `long double`, so numbers past about 1e308 or differing only after 17 significant digits can order differently; `-R` keeps equal keys together but its order, even with `--random-source`, is not GNU's; `POSIXLY_CORRECT` and `_POSIX2_VERSION` are not read; `sort --help` and `--version` are not compared against GNU. |
-| Other coreutils (`ls`, `seq`, …) | A bundled uutils copy started as a new process, so slow (see below). Being replaced one by one. |
+| `cat`, `cut`, `head`, `tail`, `grep`, `sort`, `tr`, `uniq`, `wc` | Built in, no new process per command. `tail` is compared against GNU coreutils 9.12 and `grep` against GNU grep 3.11; every CI run replays answers recorded from GNU coreutils 9.12 for `wc`, `uniq`, `cut`, `tr` and `sort`; `cat` and `head` are not yet compared against coreutils 9.12. Known gaps: `grep` has no `-r`, context lines or binary-file handling yet, and its back-references (`\1` to `\9`, run by the same matcher as `sed`'s) are not compared against GNU grep; `tail` has no follow mode (`-f`); `head` does not yet quote file names in headers as coreutils 9.12 does; `tail` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; `wc` prints a file name holding a line feed as is (GNU quotes it) and prints nothing for `--debug`; `uniq` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; `cut` quotes with `'` where GNU uses curly quotes in UTF-8 locales, and exits 13 instead of 141 when its reader closes; its error messages show U+FFFD for a byte that is not UTF-8 (not compared with GNU); with the delimiter equal to the line end, `cut` stops reading once nothing more is selected, where GNU reads to the end; `cut --help` and `--version` are not compared against GNU; `tr` quotes with `'` where GNU uses curly quotes in UTF-8 locales and exits 13 instead of 141 when its reader closes; `tr --help` and `--version` are not compared against GNU; `sort` quotes with `'` where GNU uses curly quotes in UTF-8 locales and exits 13 instead of 141 when its reader closes; it orders text as GNU does in the `C.UTF-8` locale (byte order, ASCII-only classes), and its `--debug` names that locale; it holds all input in memory and uses no temporary files, so `-S`, `-T`, `--parallel`, `--batch-size` and `--compress-program` are checked and then change nothing (`--batch-size` has no open-file limit); `-g` reads numbers as `f64` where GNU uses `long double`, so numbers past about 1e308 or differing only after 17 significant digits can order differently; `-R` keeps equal keys together but its order, even with `--random-source`, is not GNU's; `POSIXLY_CORRECT` and `_POSIX2_VERSION` are not read; `sort --help` and `--version` are not compared against GNU. |
+| Other coreutils (`seq`, …) | A bundled uutils copy started as a new process, so slow (about 10 ms a call). Being replaced one by one. |
 | `find`, `timeout` | Not yet: they fail with an error that says so. |
-| `sed`, `awk` | Not built in yet: today they run whatever is on `PATH`. |
+| `ls` | Built in. Every CI run replays answers recorded from GNU coreutils 9.12. Known gaps: no colors or hyperlinks; `-Z` prints `?`; the long format's mode, owner, group and link count are made from Windows file data, so they are not what a Linux `ls` would show. |
+| `sed` | Built in: a port of GNU sed 4.10, and every CI run replays 309 answers recorded from it (back-references, `e`, `s///e` and `--debug` included). `e` and `s///e` run their command in a new lajush shell (bash, where GNU uses `/bin/sh`) that gets only exported variables and the working directory. Deliberate differences: `--version` names lajush, and `--help` leaves out GNU's home-page and bug-report lines. |
+| `awk` | Not built in yet: today it runs whatever is on `PATH`. |
 
 ### Bytes that are not UTF-8
 
@@ -35,8 +37,8 @@ lajush runs on [a fork of brush](https://github.com/UntaDotMy/brush/tree/lajush)
 
 ## Benchmark
 
-[Run 48368331412](https://github.com/UntaDotMy/lajush/actions/runs/48368331412) of [`bench.yml`](.github/workflows/bench.yml) on 2026-12-09.
-- **Machine:** GitHub-hosted `windows-latest` runner (image windows-2025-vs2026 20261129.326.1), commit 91f460b.
+[Run 48409716759](https://github.com/UntaDotMy/lajush/actions/runs/48409716759) of [`bench.yml`](.github/workflows/bench.yml) on 2026-12-09.
+- **Machine:** GitHub-hosted `windows-latest` runner (image windows-2025-vs2026 20261207.335), commit c81c724.
 - **Contenders:**
   - lajush 0.0.1;
   - [fastsh](https://github.com/QwinkleTee/fastsh) v1.4.2, the release exe with its checksum checked;
@@ -44,29 +46,29 @@ lajush runs on [a fork of brush](https://github.com/UntaDotMy/brush/tree/lajush)
 
 | bash command | PowerShell command | lajush | fastsh | pwsh 7 | PowerShell 5.1 | verdict |
 |---|---|---|---|---|---|---|
-| `true` | `$null` | 0.412 (0.376–0.418) | 0.343 (0.309–0.344) | 0.971 (0.820–1.106) | 1.409 (1.382–1.672) | lost |
-| `head -5 f300.txt` | `Get-Content f300.txt -TotalCount 5` | 0.532 (0.515–0.560) | 0.871 (0.861–0.879) | 1.677 (1.544–1.861) | 2.795 (2.532–3.355) | won |
-| `cat f300.txt` | `Get-Content f300.txt` | 0.504 (0.492–0.610) | 0.754 (0.739–0.861) | 21.846 (21.673–22.826) | 35.244 (31.390–40.189) | won |
-| `tail -5 f300.txt` | `Get-Content f300.txt -Tail 5` | 0.502 (0.494–0.529) | 0.786 (0.744–0.848) | 1.318 (1.294–1.371) | 2.633 (2.585–2.730) | won |
-| `tail -5 big.txt` | `Get-Content big.txt -Tail 5` | 0.491 (0.488–0.507) | 0.743 (0.737–0.780) | 1.300 (1.283–1.329) | 2.586 (2.560–2.691) | won |
-| `cat f300.txt \| tail -5` | `Get-Content f300.txt \| Select-Object -Last 5` | 0.682 (0.660–0.690) | 0.977 (0.943–1.037) | 2.063 (2.038–2.169) | 4.390 (4.286–4.631) | won |
-| `cat big.txt \| tail -5` | `Get-Content big.txt \| Select-Object -Last 5` | 1.266 (1.226–1.594) | 6.761 (6.684–6.848) | 490.769 (365.354–647.076) | 609.832 (598.990–619.413) | won |
-| `tail -c 100 big.txt` | `Get-Content big.txt -Tail 9` | 0.481 (0.479–0.490) | 0.736 (0.732–0.751) | 1.590 (1.564–1.629) | 2.976 (2.966–3.509) | won |
-| `tail -n 50000 big.txt \| grep -c 7` | `(Get-Content big.txt -Tail 50000 \| Select-String 7).Count` | 1.683 (1.672–1.839) | 3.259 (3.239–3.445) | 244.416 (230.573–251.081) | 432.439 (408.943–462.781) | won |
-| `tail -n +100000 big.txt \| grep -c 7` | `(Get-Content big.txt \| Select-Object -Skip 99999 \| Select-String 7).Count` | 1.335 (1.329–1.426) | 7.952 (7.591–10.667) | 529.740 (373.931–695.566) | 630.267 (622.923–651.784) | won |
-| `grep -n 'line 29' f300.txt` | `Select-String 'line 29' f300.txt` | 0.542 (0.502–0.608) | 3.102 (2.957–3.130) | 3.024 (2.537–3.435) | 7.595 (7.033–9.216) | won |
-| `grep -c . big.txt` | `(Select-String . big.txt).Count` | 4.467 (4.430–8.005) | 9.250 (8.854–11.048) | 173.426 (156.716–241.546) | 142.909 (107.792–183.569) | won |
-| `grep -n 'line 1049' big.txt \| tail -1` | `Select-String 'line 1049' big.txt \| Select-Object -Last 1` | 0.866 (0.857–1.042) | 3.415 (3.270–4.638) | 10.986 (10.785–14.177) | 22.191 (21.884–30.122) | won |
-| `wc -l big.txt` | `(Get-Content big.txt).Count` | 0.595 (0.587–0.623) | 0.929 (0.909–1.005) | 797.556 (693.534–868.310) | 799.084 (705.966–854.870) | won |
-| `wc big.txt` | `Get-Content big.txt \| Measure-Object -Line -Word -Character` | 0.698 (0.676–0.749) | 1.808 (1.759–1.849) | 679.489 (520.627–770.514) | 641.181 (617.116–668.895) | won |
-| `sed -n 5p f300.txt` | `(Get-Content f300.txt)[4]` | 21.177 (20.332–21.543) | 0.796 (0.791–0.817) | 1.575 (1.541–1.746) | 3.242 (3.230–3.389) | lost |
-| `ls` | `Get-ChildItem -Name` | 11.244 (11.072–12.048) | 0.453 (0.452–0.472) | 1.597 (1.588–1.614) | 2.206 (2.191–2.502) | lost |
-| `sort f300.txt \| head -3` | `Get-Content f300.txt \| Sort-Object \| Select-Object -First 3` | 0.715 (0.707–0.743) | 1.049 (1.043–1.073) | 2.411 (2.360–2.553) | 4.793 (4.763–5.401) | won |
-| `cut -c1-6 f300.txt \| tail -1` | `(Get-Content f300.txt -Tail 1).Substring(0, 6)` | 0.658 (0.644–0.663) | 1.041 (1.021–1.088) | 1.025 (1.008–1.032) | 2.210 (2.201–2.248) | won |
-| `cut -d' ' -f2 big.txt \| tail -1` | `Get-Content big.txt \| ForEach-Object { $_.Split(' ')[1] } \| Select-Object -Last 1` | 4.519 (4.486–4.590) | 30.603 (30.016–31.642) | 1399.531 (1277.822–1416.230) | 1209.373 (1196.531–1234.880) | won |
-| `uniq f300.txt \| wc -l` | `(Get-Content f300.txt \| Get-Unique).Count` | 0.652 (0.647–0.683) | 1.026 (1.017–1.102) | 1.933 (1.895–1.965) | 4.164 (4.137–4.293) | won |
-| `uniq big.txt \| tail -1` | `Get-Content big.txt \| Get-Unique \| Select-Object -Last 1` | 4.001 (3.942–4.399) | 30.216 (29.920–31.209) | 1307.184 (1139.060–1397.044) | 921.321 (905.345–929.331) | won |
-| `tr a-z A-Z < f300.txt \| head -1` | `(Get-Content f300.txt -TotalCount 1).ToUpper()` | 0.617 (0.614–0.634) | 0.924 (0.917–0.966) | 1.006 (0.998–1.073) | 2.187 (2.153–2.246) | won |
+| `true` | `$null` | 0.172 (0.168–0.176) | 0.242 (0.208–0.245) | 0.674 (0.566–0.805) | 1.066 (0.953–1.210) | won |
+| `head -5 f300.txt` | `Get-Content f300.txt -TotalCount 5` | 0.278 (0.227–0.299) | 0.614 (0.522–0.627) | 1.053 (0.893–1.283) | 1.708 (1.691–2.178) | won |
+| `cat f300.txt` | `Get-Content f300.txt` | 0.252 (0.246–0.258) | 0.546 (0.541–0.550) | 12.629 (12.372–12.802) | 17.075 (16.631–18.215) | won |
+| `tail -5 f300.txt` | `Get-Content f300.txt -Tail 5` | 0.246 (0.244–0.258) | 0.533 (0.529–0.548) | 0.916 (0.909–0.950) | 1.715 (1.711–1.903) | won |
+| `tail -5 big.txt` | `Get-Content big.txt -Tail 5` | 0.249 (0.247–0.254) | 0.530 (0.528–0.542) | 0.912 (0.909–0.933) | 1.718 (1.709–1.750) | won |
+| `cat f300.txt \| tail -5` | `Get-Content f300.txt \| Select-Object -Last 5` | 0.366 (0.363–0.386) | 0.693 (0.674–0.753) | 1.612 (1.604–1.667) | 2.978 (2.956–3.044) | won |
+| `cat big.txt \| tail -5` | `Get-Content big.txt \| Select-Object -Last 5` | 0.854 (0.846–0.882) | 5.247 (5.226–5.356) | 470.880 (341.706–674.553) | 453.174 (448.402–462.865) | won |
+| `tail -c 100 big.txt` | `Get-Content big.txt -Tail 9` | 0.240 (0.239–0.242) | 0.518 (0.515–0.535) | 1.081 (1.075–1.128) | 1.933 (1.927–1.986) | won |
+| `tail -n 50000 big.txt \| grep -c 7` | `(Get-Content big.txt -Tail 50000 \| Select-String 7).Count` | 1.167 (1.163–1.187) | 2.553 (2.538–2.647) | 220.545 (210.529–225.063) | 328.048 (319.534–344.340) | won |
+| `tail -n +100000 big.txt \| grep -c 7` | `(Get-Content big.txt \| Select-Object -Skip 99999 \| Select-String 7).Count` | 0.889 (0.884–0.908) | 6.467 (6.360–6.495) | 500.780 (324.991–682.915) | 468.657 (460.069–474.573) | won |
+| `grep -n 'line 29' f300.txt` | `Select-String 'line 29' f300.txt` | 0.257 (0.254–0.338) | 2.615 (2.526–3.115) | 1.719 (1.708–1.955) | 4.983 (4.845–5.429) | won |
+| `grep -c . big.txt` | `(Select-String . big.txt).Count` | 3.437 (3.429–3.456) | 6.976 (6.665–7.240) | 174.655 (154.057–191.767) | 108.673 (79.576–129.000) | won |
+| `grep -n 'line 1049' big.txt \| tail -1` | `Select-String 'line 1049' big.txt \| Select-Object -Last 1` | 0.517 (0.504–0.566) | 2.836 (2.753–3.034) | 10.517 (10.224–10.608) | 14.327 (14.106–20.427) | won |
+| `wc -l big.txt` | `(Get-Content big.txt).Count` | 0.325 (0.324–0.333) | 0.665 (0.663–0.680) | 694.297 (650.601–729.024) | 615.891 (574.385–687.124) | won |
+| `wc big.txt` | `Get-Content big.txt \| Measure-Object -Line -Word -Character` | 0.406 (0.405–0.414) | 1.436 (1.416–1.447) | 629.849 (447.269–804.509) | 473.865 (470.125–481.410) | won |
+| `sed -n 5p f300.txt` | `(Get-Content f300.txt)[4]` | 0.249 (0.248–0.250) | 0.554 (0.549–0.570) | 1.250 (1.235–1.258) | 2.327 (2.262–2.357) | won |
+| `ls` | `Get-ChildItem -Name` | 0.239 (0.237–0.284) | 0.321 (0.321–0.334) | 1.080 (1.064–1.134) | 1.525 (1.512–1.534) | won |
+| `sort f300.txt \| head -3` | `Get-Content f300.txt \| Sort-Object \| Select-Object -First 3` | 0.393 (0.389–0.402) | 0.746 (0.742–0.756) | 1.893 (1.874–1.971) | 3.423 (3.403–3.480) | won |
+| `cut -c1-6 f300.txt \| tail -1` | `(Get-Content f300.txt -Tail 1).Substring(0, 6)` | 0.360 (0.354–0.371) | 0.735 (0.728–0.777) | 0.761 (0.759–0.771) | 1.522 (1.515–1.590) | won |
+| `cut -d' ' -f2 big.txt \| tail -1` | `Get-Content big.txt \| ForEach-Object { $_.Split(' ')[1] } \| Select-Object -Last 1` | 3.170 (3.153–3.175) | 25.100 (24.089–25.765) | 1773.983 (1485.585–2038.680) | 871.891 (857.606–897.995) | won |
+| `uniq f300.txt \| wc -l` | `(Get-Content f300.txt \| Get-Unique).Count` | 0.360 (0.352–0.373) | 0.755 (0.731–0.812) | 1.627 (1.613–1.667) | 2.954 (2.939–3.028) | won |
+| `uniq big.txt \| tail -1` | `Get-Content big.txt \| Get-Unique \| Select-Object -Last 1` | 2.740 (2.712–2.781) | 25.651 (25.472–26.323) | 1644.730 (1534.455–1872.299) | 678.003 (674.060–690.081) | won |
+| `tr a-z A-Z < f300.txt \| head -1` | `(Get-Content f300.txt -TotalCount 1).ToUpper()` | 0.336 (0.332–0.342) | 0.663 (0.660–0.687) | 0.747 (0.742–0.756) | 1.498 (1.490–1.519) | won |
 
 **How to read the table**
 - **Times** are ms per call: lajush and fastsh over MCP, PowerShell over stdin with an end marker after each command. Each is the median of 7 rounds, with the fastest and slowest round in brackets. Each round's value is its median call.
@@ -77,7 +79,7 @@ lajush runs on [a fork of brush](https://github.com/UntaDotMy/brush/tree/lajush)
 - **Input files:** `f300.txt` holds 300 lines; `big.txt` holds 105,000 lines.
 - **Shared runners vary.** Read the numbers as a comparison within this one run.
 
-**Why the lost rows lose:** `ls` and `sed` still start a new process for every call, which costs 11.2 ms in this run (21.2 ms for `sed`, which runs from `PATH`); each is lined up to become an in-process built-in. `true` measures the cost of a call itself. lajush's is 0.412 ms here against fastsh v1.4.2's 0.343 ms. Commit 26df4c1, which won this row against fastsh v1.4.0 (0.276 ms against 0.596 ms, [run 48349469703](https://github.com/UntaDotMy/lajush/actions/runs/48349469703)), loses it against v1.4.2 on the same runner image ([run 48368310860](https://github.com/UntaDotMy/lajush/actions/runs/48368310860)), so the change is on fastsh's side: between those runs fastsh's `true` fell from 0.596 ms to 0.343 ms while every other contender's got slower (pwsh 7 from 0.659 ms to 0.971 ms). Where lajush's own 0.4 ms per call goes is not yet measured; cutting it is open work.
+**No row is lost in this run.** `ls` and `sed`, which lost while they started a new process per call (11.2 ms and 21.2 ms in [run 48368331412](https://github.com/UntaDotMy/lajush/actions/runs/48368331412)), are now built in. `true` measures the cost of a call itself: 0.172 ms here against fastsh v1.4.2's 0.242 ms, since lajush serves MCP on its own threads.
 
 ## License
 
