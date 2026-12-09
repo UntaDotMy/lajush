@@ -1,0 +1,63 @@
+# Plain copies
+cat words.txt
+cat nonl.txt words.txt
+cat empty.txt
+printf 'in\n' | cat
+printf 'in\n' | cat -
+printf 'in\n' | cat words.txt - nonl.txt
+printf 'a\n' | cat - -
+cat -- words.txt
+cat -u words.txt
+# Numbering
+cat -n words.txt
+cat -n nonl.txt words.txt
+printf 'a\n\nb\n\n\nc\n' | cat -b
+printf 'a\n\nb\n' | cat -bn
+printf 'a\n\nb\n' | cat -nb
+printf 'a\n\nb' | cat -n
+printf '\n' | cat -n
+seq 1 100005 | cat -n | tail -n 2
+cat --number words.txt
+cat --number-nonblank blanks.txt
+cat --num words.txt
+# Squeezing
+printf 'a\n\n\n\nb\n\n' | cat -s
+printf '\n\n\na\n' | cat -s
+printf 'a\n\n\nb\n' | cat -sn
+printf 'a\n\n\nb\n' | cat -sb
+printf '\n\n' | cat -s - empty.txt -
+cat --squeeze-blank blanks.txt
+# Showing characters
+printf 'a\tb\n' | cat -T
+printf 'a\tb\n' | cat -t
+printf 'a b\n' | cat -E
+printf 'a\r\nb\r\n' | cat -E
+printf 'a\r\n' | cat -A
+printf 'a\r' | cat -E
+printf 'a\rb\n' | cat -E
+printf 'a\r' | cat -E - nonl.txt
+printf 'x\x01\x1f\x7f\x80\x9f\xa0\xfe\xff\n' | cat -v
+printf 'x\x01\x7f\x80\xff\n' | cat -e
+printf 'x\t\x01\n' | cat -A
+cat -v binary.dat | od -c | head -n 5
+cat -A all.bin | od -c | tail -n 3
+cat -v utf8.txt
+cat --show-all tabs.txt
+cat --show-ends nonl.txt
+cat --show-tabs tabs.txt
+cat --show-nonprinting bytes255.txt | od -c | tail -n 2
+cat -vET tabs.txt
+cat -nA tabs.txt
+# Errors
+cat missing.txt; echo $?
+cat words.txt missing.txt nonl.txt; echo $?
+cat sub; echo $?
+cat 'a b.txt' sub missing.txt 2>&1; echo $?
+cat -x words.txt; echo $?
+cat --nonsense words.txt; echo $?
+cat --n words.txt; echo $?
+cat --show-all=1 words.txt; echo $?
+cat out.txt > out.txt; echo $?
+cp words.txt w2.txt && cat w2.txt >> w2.txt; echo $?; cat w2.txt
+cat words.txt > /dev/full; echo $?
+cat empty.txt > /dev/full; echo $?

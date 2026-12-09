@@ -4,3 +4,74 @@ head -n '5 ' u1.txt
 head -5x u1.txt
 head -1lc u1.txt
 head -1cl u1.txt
+# Counts
+head words.txt
+seq 20 | head
+seq 20 | head -n 3
+seq 20 | head -3
+seq 20 | head -n +3
+seq 20 | head -n -17
+seq 20 | head -n -20
+seq 20 | head -n -25
+seq 20 | head -n 0
+seq 20 | head -c 5
+seq 20 | head -c -45
+seq 20 | head -c +5
+seq 3 | head -c 0
+seq 20 | head --lines=2
+seq 20 | head --lines 2
+seq 20 | head --bytes=4
+seq 20 | head --li=2
+seq 20 | head -n 2 -n 4
+seq 20 | head -n 2 -c 3
+seq 2000 | head -c 1K | tail -c 4
+seq 2000 | head -c 1KB | tail -c 4
+seq 2000 | head -c 1KiB | tail -c 4
+seq 2000 | head -c 2b | wc -c
+seq 2000 | head -c 1kB | wc -c
+seq 20 | head -n 1x; echo $?
+seq 20 | head -n 99999999999999999999 | wc -l
+seq 20 | head -n -99999999999999999999 | wc -l
+seq 20 | head -c 1Q | wc -c
+seq 20 | head -n ''; echo $?
+seq 20 | head -n -; echo $?
+seq 20 | head -n; echo $?
+seq 20 | head -c 1Y | wc -c
+# Line ends
+printf 'a\nb' | head -n 5
+printf 'a\nb' | head -n -1
+printf 'a\nb\n' | head -n -1
+printf 'a\0b\0c\0' | head -z -n 2 | tr '\0' '@'
+printf 'a\0b\0c' | head -z -n -1 | tr '\0' '@'
+printf 'a\nb\0c\n' | head --zero-terminated -n 1 | tr '\0' '@'
+# Several files and headers
+head -n 1 words.txt nonl.txt
+head -n 1 -q words.txt nonl.txt
+head -n 1 --quiet words.txt nonl.txt
+head -n 1 --silent words.txt nonl.txt
+head -n 1 -v words.txt
+head -n 1 --verbose words.txt
+head -n 1 -v -q words.txt nonl.txt
+head -n 1 -q -v words.txt nonl.txt
+head -n 2 nonl.txt words.txt
+head -c 3 nonl.txt words.txt
+head -n 1 empty.txt words.txt
+printf 'in\n' | head -n 1 - words.txt
+printf 'in\n' | head -n 1 words.txt -
+printf 'in\n' | head -v -n 1
+head -n 1 'a b.txt' words.txt
+head -n 1 -- words.txt
+# Standard input left after what was read
+{ head -n 1; head -n 1; } < words.txt
+{ head -c 2; echo; head -n 1; } < words.txt
+{ head -n -2 > /dev/null; cat; } < words.txt
+# Errors
+head missing.txt; echo $?
+head -n 1 words.txt missing.txt nonl.txt; echo $?
+head sub; echo $?
+head -n 1 sub words.txt; echo $?
+head -x words.txt; echo $?
+head --nonsense words.txt; echo $?
+head --lines words.txt; echo $?
+head --q words.txt; echo $?
+head -n 1 words.txt > /dev/full; echo $?
