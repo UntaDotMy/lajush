@@ -18,8 +18,8 @@ use crate::backtrack::Backtrack;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, os_error_text};
 use crate::gnu_regex::{self, Syntax};
 use crate::utf8;
-use brush_core::openfiles::{OpenFile, OpenFiles};
-use brush_core::{ExecutionResult, ShellValue, ShellVariable, rawbytes};
+use brush_core::ExecutionResult;
+use brush_core::openfiles::OpenFiles;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
@@ -110,69 +110,11 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
         let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
         let path = |name: &str| context.shell.absolute_path(name);
         let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
-        let exec = |command: &[u8]| run_command(&*context.shell, context.try_fd(OpenFiles::STDERR_FD), command);
+        let exec = |command: &[u8]| crate::popen::run_command(&*context.shell, context.try_fd(OpenFiles::STDERR_FD), command);
         let host = Host { stdin: &stdin, path: &path, env: &env, exec: &exec };
         let status = sed_main(&args, &host, Box::new(context.stdout()), Box::new(context.stderr()));
         Ok(ExecutionResult::new(status))
     }
-}
-
-/// Runs `command` for `e` and `s///e`, as GNU's `popen` runs it through
-/// `/bin/sh`: in a new shell (here a lajush shell on a thread of its own)
-/// that gets only `shell`'s exported variables and working directory, reads
-/// nothing, and writes its errors to `stderr`. Returns what it wrote to its
-/// standard output; its status is not looked at, as in GNU.
-fn run_command<SE: ShellExtensions>(shell: &brush_core::Shell<SE>, stderr: Option<OpenFile>, command: &[u8]) -> Result<Vec<u8>, String> {
-    let vars: Vec<(String, String)> = shell
-        .env()
-        .iter_exported()
-        .filter_map(|(name, var)| match var.resolve_value(shell) {
-            ShellValue::String(value) => Some((name.clone(), value)),
-            _ => None,
-        })
-        .collect();
-    let cwd = shell.working_dir().to_path_buf();
-    // As written: `/bin/sh` would see no Windows path rewriting either.
-    let command = rawbytes::decode(command);
-    std::thread::scope(|scope| {
-        scope
-            .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-                runtime.block_on(run_in_new_shell(vars, cwd, stderr, command))
-            })
-            .join()
-            .unwrap_or_else(|_| Err("the command's thread stopped".into()))
-    })
-}
-
-/// The body of [`run_command`], on its own thread and runtime.
-async fn run_in_new_shell(vars: Vec<(String, String)>, cwd: PathBuf, stderr: Option<OpenFile>, command: String) -> Result<Vec<u8>, String> {
-    let mut shell = crate::engine::new_shell().await.map_err(|e| e.to_string())?;
-    let inherited: Vec<String> = shell.env().iter_exported().map(|(name, _)| name.clone()).collect();
-    for name in inherited {
-        shell.env_mut().unset(&name).map_err(|e| e.to_string())?;
-    }
-    for (name, value) in vars {
-        let mut var = ShellVariable::new(value);
-        var.export();
-        shell.set_env_global(&name, var).map_err(|e| e.to_string())?;
-    }
-    shell.set_working_dir(&cwd).map_err(|e| e.to_string())?;
-    let (mut reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
-    let null = brush_core::openfiles::null().map_err(|e| e.to_string())?;
-    let mut files = vec![(OpenFiles::STDIN_FD, null), (OpenFiles::STDOUT_FD, OpenFile::from(writer))];
-    files.extend(stderr.map(|e| (OpenFiles::STDERR_FD, e)));
-    shell.replace_open_files(files.into_iter());
-    let collector = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        reader.read_to_end(&mut out).map(|_| out)
-    });
-    let params = shell.default_exec_params();
-    let _ = shell.run_string(&command, &brush_core::SourceInfo::default(), &params).await;
-    // The writer's last copies go with the shell, so the reader sees the end.
-    drop(params);
-    drop(shell);
-    collector.join().map_err(|_| "the reader stopped".to_string())?.map_err(|e| e.to_string())
 }
 
 /// What `sed` needs from the shell.
