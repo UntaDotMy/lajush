@@ -5,6 +5,7 @@ pub mod bundled;
 pub mod cat;
 pub mod config;
 pub mod cut;
+pub(crate) mod backtrack;
 pub(crate) mod count;
 pub mod engine;
 pub mod frame;

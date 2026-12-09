@@ -6,6 +6,11 @@
 //! `grep` in a UTF-8 locale: `.` and the classes match whole characters,
 //! never a line end, so a match never spans two lines; `[[:alpha:]]`,
 //! `\w` and `-i` are Unicode-aware. Errors are GNU's messages.
+//!
+//! A back-reference (`\1` to `\9`) has no [`Hir`] form: it is written as a
+//! capture with a reserved name and nothing inside (see [`backref_of`]).
+//! Such a pattern comes back with [`Parsed::backrefs`] set and must go to
+//! [`crate::backtrack`], never to regex-automata.
 
 use regex_syntax::hir::{Capture, Class, ClassUnicode, ClassUnicodeRange, Dot, Hir, HirKind, Look, Repetition};
 use std::sync::OnceLock;
@@ -22,14 +27,43 @@ pub(crate) enum Syntax {
 /// The largest repetition count GNU accepts (`RE_DUP_MAX`).
 const DUP_MAX: u32 = 32767;
 
+/// The name a back-reference's capture carries (no real group has a name).
+const BACKREF: &str = "\0backref";
+
+/// Not an error: the pattern holds a back-reference, so its groups must
+/// capture after all (`grep` reads without them first).
+const NEEDS_CAPTURES: &str = "\0captures";
+
+/// A pattern read.
+pub(crate) struct Parsed {
+    pub(crate) hir: Hir,
+    /// Capturing groups in it.
+    pub(crate) groups: u32,
+    /// Whether it holds a back-reference (see [`backref_of`]).
+    pub(crate) backrefs: bool,
+}
+
+/// The group a back-reference stands for, if `cap` is one.
+pub(crate) fn backref_of(cap: &Capture) -> Option<u32> {
+    (cap.name.as_deref() == Some(BACKREF)).then_some(cap.index)
+}
+
 /// Reads `pattern`; with `ignore_case`, letters match either case. GNU's
 /// warnings about the pattern (without the `grep: warning: ` prefix) are
-/// added to `warnings`, in pattern order.
-pub(crate) fn parse(pattern: &str, syntax: Syntax, ignore_case: bool, warnings: &mut Vec<String>) -> Result<Hir, String> {
+/// added to `warnings`, in pattern order. Groups capture only when the
+/// pattern holds a back-reference.
+pub(crate) fn parse(pattern: &str, syntax: Syntax, ignore_case: bool, warnings: &mut Vec<String>) -> Result<Parsed, String> {
     let mut p = Parser::new(pattern, syntax, ignore_case, None);
-    let hir = p.whole()?;
+    let hir = match p.whole() {
+        Err(e) if e == NEEDS_CAPTURES => {
+            p = Parser::new(pattern, syntax, ignore_case, None);
+            p.capture = true;
+            p.whole()?
+        }
+        other => other?,
+    };
     warnings.append(&mut p.warnings);
-    Ok(hir)
+    Ok(Parsed { hir, groups: p.groups, backrefs: p.backrefs })
 }
 
 /// Reads a `sed` pattern, as GNU sed compiles it: the pattern space may hold
@@ -38,10 +72,11 @@ pub(crate) fn parse(pattern: &str, syntax: Syntax, ignore_case: bool, warnings: 
 /// makes them line-wise. Groups capture, numbered by their opening; the
 /// count of groups comes back with the pattern. An ERE repetition with
 /// nothing to repeat, or a `)` with no group, is an error, as in glibc.
-pub(crate) fn parse_sed(pattern: &str, syntax: Syntax, ignore_case: bool, multiline: bool) -> Result<(Hir, u32), String> {
+pub(crate) fn parse_sed(pattern: &str, syntax: Syntax, ignore_case: bool, multiline: bool) -> Result<Parsed, String> {
     let mut p = Parser::new(pattern, syntax, ignore_case, Some(SedMode { multiline }));
+    p.capture = true;
     let hir = p.whole()?;
-    Ok((hir, p.groups))
+    Ok(Parsed { hir, groups: p.groups, backrefs: p.backrefs })
 }
 
 /// How `sed` matches differ from `grep`'s (see [`parse_sed`]).
@@ -85,13 +120,33 @@ struct Parser {
     warnings: Vec<String>,
     /// Set for `sed`.
     sed: Option<SedMode>,
-    /// Capturing groups opened so far (`sed` only).
+    /// Groups opened so far.
     groups: u32,
+    /// Whether groups capture (always for `sed`; for `grep` only when a
+    /// back-reference needs them).
+    capture: bool,
+    /// Groups closed so far, by number (bit N for group N, up to 63): a
+    /// back-reference may name only these.
+    closed: u64,
+    /// Whether a back-reference was read.
+    backrefs: bool,
 }
 
 impl Parser {
     fn new(pattern: &str, syntax: Syntax, ignore_case: bool, sed: Option<SedMode>) -> Parser {
-        Parser { chars: pattern.chars().collect(), at: 0, syntax, ignore_case, depth: 0, warnings: Vec::new(), sed, groups: 0 }
+        Parser {
+            chars: pattern.chars().collect(),
+            at: 0,
+            syntax,
+            ignore_case,
+            depth: 0,
+            warnings: Vec::new(),
+            sed,
+            groups: 0,
+            capture: false,
+            closed: 0,
+            backrefs: false,
+        }
     }
 
     /// The whole pattern.
@@ -269,7 +324,10 @@ impl Parser {
         }
         self.at += if self.basic() { 2 } else { 1 };
         self.depth -= 1;
-        if self.sed.is_none() {
+        if index < 64 {
+            self.closed |= 1 << index;
+        }
+        if !self.capture {
             return Ok(inner);
         }
         Ok(Hir::capture(Capture { index, name: None, sub: Box::new(inner) }))
@@ -303,7 +361,17 @@ impl Parser {
             '}' if basic => char_hir('}', false),
             '+' | '?' if basic && only_anchors => char_hir(c, false),
             '+' | '?' if basic => return Err("Invalid preceding regular expression".into()),
-            '1'..='9' => return Err("back-references (\\1 to \\9) are not supported".into()),
+            '1'..='9' => {
+                let n = u32::from(c) - u32::from('0');
+                if !self.capture {
+                    return Err(NEEDS_CAPTURES.into());
+                }
+                if self.closed & (1 << n) == 0 {
+                    return Err("Invalid back reference".into());
+                }
+                self.backrefs = true;
+                Hir::capture(Capture { index: n, name: Some(BACKREF.into()), sub: Box::new(Hir::empty()) })
+            }
             'w' => self.class(word_class(), false),
             'W' => self.class(word_class(), true),
             's' => self.class(named_class("space").expect("space"), false),
@@ -587,7 +655,7 @@ mod tests {
     use regex_automata::meta::Regex;
 
     fn re(pattern: &str, syntax: Syntax) -> Regex {
-        Regex::builder().build_from_hir(&parse(pattern, syntax, false, &mut Vec::new()).unwrap()).unwrap()
+        Regex::builder().build_from_hir(&parse(pattern, syntax, false, &mut Vec::new()).unwrap().hir).unwrap()
     }
 
     fn matches(pattern: &str, syntax: Syntax, line: &str) -> bool {
@@ -692,9 +760,9 @@ mod tests {
 
     #[test]
     fn ignoring_case() {
-        let r = Regex::builder().build_from_hir(&parse("caf\u{e9}[x-z]", Syntax::Basic, true, &mut Vec::new()).unwrap()).unwrap();
+        let r = Regex::builder().build_from_hir(&parse("caf\u{e9}[x-z]", Syntax::Basic, true, &mut Vec::new()).unwrap().hir).unwrap();
         assert!(r.is_match("CAF\u{c9}Y"));
-        let r = Regex::builder().build_from_hir(&parse("[^a]", Syntax::Basic, true, &mut Vec::new()).unwrap()).unwrap();
+        let r = Regex::builder().build_from_hir(&parse("[^a]", Syntax::Basic, true, &mut Vec::new()).unwrap().hir).unwrap();
         assert!(!r.is_match("A"));
         let r = Regex::builder().build_from_hir(&literal("a.B", true)).unwrap();
         assert!(r.is_match("A.b") && !r.is_match("AxB"));
@@ -714,7 +782,9 @@ mod tests {
             ("a\\{2", Syntax::Basic, "Unmatched \\{"),
             ("a{99999}", Syntax::Extended, "Regular expression too big"),
             ("a\\", Syntax::Basic, "Trailing backslash"),
-            ("\\(a\\)\\1", Syntax::Basic, "back-references (\\1 to \\9) are not supported"),
+            ("\\1\\(a\\)", Syntax::Basic, "Invalid back reference"),
+            ("\\(a\\1\\)", Syntax::Basic, "Invalid back reference"),
+            ("(a)\\2", Syntax::Extended, "Invalid back reference"),
             ("[:alpha:]", Syntax::Basic, "character class syntax is [[:space:]], not [:space:]"),
             ("x[^:aa:]", Syntax::Extended, "character class syntax is [[:space:]], not [:space:]"),
         ] {
@@ -747,14 +817,32 @@ mod tests {
         }
     }
 
+    /// Groups capture only for a back-reference, which names a closed
+    /// group; the warnings come once, from the reading that stands.
+    #[test]
+    fn back_references_mark_the_pattern() {
+        let mut warnings = Vec::new();
+        let p = parse("*(a)x\\1", Syntax::Extended, false, &mut warnings).unwrap();
+        assert!(p.backrefs);
+        assert_eq!(warnings, ["* at start of expression"]);
+        let p = parse("\\(a\\)x", Syntax::Basic, false, &mut Vec::new()).unwrap();
+        assert!(!p.backrefs);
+        assert!(!matches!(p.hir.kind(), HirKind::Capture(_)), "no capture without a back-reference");
+        let p = parse_sed("\\(a\\)\\1", Syntax::Basic, false, false).unwrap();
+        assert!(p.backrefs);
+        let HirKind::Concat(items) = p.hir.kind() else { panic!("{:?}", p.hir) };
+        let HirKind::Capture(cap) = items[1].kind() else { panic!("{:?}", items[1]) };
+        assert_eq!(backref_of(cap), Some(1));
+    }
+
     /// `sed` matches the whole pattern space: `.` and `[^...]` cross a line
     /// end and `^`/`$` anchor at its ends, unless `M` makes them line-wise;
     /// groups capture in the order they open.
     #[test]
     fn sed_patterns_span_lines_unless_multiline() {
         let sed = |pattern: &str, multiline: bool| {
-            let (hir, groups) = parse_sed(pattern, Syntax::Basic, false, multiline).unwrap();
-            (Regex::builder().build_from_hir(&hir).unwrap(), groups)
+            let p = parse_sed(pattern, Syntax::Basic, false, multiline).unwrap();
+            (Regex::builder().build_from_hir(&p.hir).unwrap(), p.groups)
         };
         for (pattern, multiline, hay, want) in [
             ("e.t", false, "one\ntwo", true),

@@ -6,12 +6,13 @@
 //! UTF-8 locale. Regular expressions are read by
 //! [`gnu_regex::parse_sed`]; a match is POSIX's leftmost-longest: the
 //! leftmost start from a fast search, then the longest match there (and its
-//! groups) from an anchored search that reports every match.
+//! groups) from an anchored search that reports every match. A pattern
+//! with a back-reference runs on [`crate::backtrack`] instead.
 //!
 //! Not done: the `e` command and the `s///e` flag (there is no shell to run
-//! them), back-references inside a regular expression, and `--debug`'s
-//! annotations (the option is accepted).
+//! them), and `--debug`'s annotations (the option is accepted).
 
+use crate::backtrack::Backtrack;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, os_error_text};
 use crate::gnu_regex::{self, Syntax};
 use crate::utf8;
@@ -681,9 +682,18 @@ fn append_replacement(buf: &mut Vec<u8>, parts: &[Part], regs: &[Option<(usize, 
 struct Regex {
     hir: Hir,
     groups: usize,
-    meta: meta::Regex,
-    /// Built when a substitution first needs it.
-    longest: Option<Longest>,
+    engine: Engine,
+}
+
+/// What runs a pattern.
+enum Engine {
+    Automata {
+        meta: meta::Regex,
+        /// Built when a substitution first needs it.
+        longest: Option<Box<Longest>>,
+    },
+    /// For a pattern with a back-reference.
+    Backtrack(Backtrack),
 }
 
 /// Finds the longest match at a start: a lazy DFA for its end, a PikeVM
@@ -697,20 +707,37 @@ struct Longest {
 }
 
 impl Regex {
-    fn new(hir: Hir, groups: usize) -> Result<Regex, String> {
-        let meta = meta::Regex::builder().build_from_hir(&hir).map_err(|e| e.to_string())?;
-        Ok(Regex { hir, groups, meta, longest: None })
+    fn new(parsed: gnu_regex::Parsed, icase: bool) -> Result<Regex, String> {
+        let engine = if parsed.backrefs {
+            Engine::Backtrack(Backtrack::new(&parsed.hir, icase))
+        } else {
+            Engine::Automata { meta: meta::Regex::builder().build_from_hir(&parsed.hir).map_err(|e| e.to_string())?, longest: None }
+        };
+        Ok(Regex { hir: parsed.hir, groups: parsed.groups as usize, engine })
     }
 
     fn is_match(&self, hay: &[u8]) -> bool {
-        self.meta.is_match(hay)
+        match &self.engine {
+            Engine::Automata { meta, .. } => meta.is_match(hay),
+            Engine::Backtrack(b) => b.search(hay, 0, hay.len()).is_some(),
+        }
     }
 
     /// The leftmost-longest match at or after `from`, into `regs` (group 0
     /// first; every group when `groups`). False with no match.
     fn search(&mut self, hay: &[u8], from: usize, groups: bool, regs: &mut Vec<Option<(usize, usize)>>) -> Result<bool, String> {
-        let Some(m) = self.meta.search(&Input::new(hay).range(from..hay.len())) else { return Ok(false) };
-        if self.longest.is_none() {
+        let count = if groups { self.groups + 1 } else { 1 };
+        let (meta, longest) = match &mut self.engine {
+            Engine::Automata { meta, longest } => (meta, longest),
+            Engine::Backtrack(b) => {
+                let Some(slots) = b.search(hay, from, hay.len()) else { return Ok(false) };
+                regs.clear();
+                regs.extend((0..count).map(|g| slots.get(2 * g).copied().flatten().zip(slots.get(2 * g + 1).copied().flatten())));
+                return Ok(true);
+            }
+        };
+        let Some(m) = meta.search(&Input::new(hay).range(from..hay.len())) else { return Ok(false) };
+        if longest.is_none() {
             let nfa = thompson::Compiler::new().build_from_hir(&self.hir).map_err(|e| e.to_string())?;
             let config = hybrid::dfa::Config::new().match_kind(MatchKind::All).unicode_word_boundary(true);
             let dfa = hybrid::dfa::DFA::builder().configure(config).build_from_nfa(nfa.clone()).map_err(|e| e.to_string())?;
@@ -719,9 +746,9 @@ impl Regex {
                 .build_from_nfa(nfa)
                 .map_err(|e| e.to_string())?;
             let (dfa_cache, pike_cache, caps) = (dfa.create_cache(), pike.create_cache(), pike.create_captures());
-            self.longest = Some(Longest { dfa, dfa_cache, pike, pike_cache, caps });
+            *longest = Some(Box::new(Longest { dfa, dfa_cache, pike, pike_cache, caps }));
         }
-        let longest = self.longest.as_mut().expect("built above");
+        let longest = longest.as_mut().expect("built above");
         let input = Input::new(hay).range(m.start()..hay.len()).anchored(Anchored::Yes);
         regs.clear();
         let dfa_end = if groups { Err(()) } else { longest.dfa.try_search_fwd(&mut longest.dfa_cache, &input).map_err(drop) };
@@ -732,7 +759,6 @@ impl Regex {
                 if !longest.caps.is_match() {
                     regs.push(Some((m.start(), m.end())));
                 } else {
-                    let count = if groups { self.groups + 1 } else { 1 };
                     regs.extend((0..count).map(|i| longest.caps.get_group(i).map(|s| (s.start, s.end))));
                 }
             }
@@ -1724,15 +1750,15 @@ impl<'h> Editor<'h> {
         let pattern = normalize_text(b, TextKind::Regex, self.o.posix).map_err(|m| src.error(m))?;
         let pattern = String::from_utf8_lossy(&pattern);
         let syntax = if self.o.extended { Syntax::Extended } else { Syntax::Basic };
-        let (hir, groups) = gnu_regex::parse_sed(&pattern, syntax, icase, multiline).map_err(|m| {
+        let parsed = gnu_regex::parse_sed(&pattern, syntax, icase, multiline).map_err(|m| {
             // dfa's own check, which GNU sed reports as a fatal error.
             if m.starts_with("character class syntax is") { Exit::panic(m) } else { src.error(m) }
         })?;
-        let groups = groups as usize;
+        let groups = parsed.groups as usize;
         if needed_sub > 0 && groups < needed_sub - 1 && self.o.posix == Posix::Extended {
             return Err(src.error(format!("invalid reference \\{} on 's' command's RHS", needed_sub - 1)));
         }
-        let regex = Regex::new(hir, groups).map_err(|m| src.error(m))?;
+        let regex = Regex::new(parsed, icase).map_err(|m| src.error(m))?;
         self.regexes.push(regex);
         Ok(Some(self.regexes.len() - 1))
     }

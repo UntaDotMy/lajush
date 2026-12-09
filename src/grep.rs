@@ -1,14 +1,15 @@
 //! In-process `grep`: GNU `grep` with nothing started and no fallback.
 //!
 //! Patterns are GNU basic (`-G`, the default), extended (`-E`) or fixed
-//! strings (`-F`), read by [`crate::gnu_regex`] and run by regex-automata.
+//! strings (`-F`), read by [`crate::gnu_regex`] and run by regex-automata,
+//! or by [`crate::backtrack`] when one holds a back-reference.
 //! Lines are found by searching each block of input as a whole and then
 //! finding the line around a match, so a file costs one pass. Input is read
 //! in blocks of whole lines, so a pipe's output appears as it comes and an
 //! endless writer stops once the answer is known (`-q`, `-m`, `-l`).
 //!
-//! Options not handled yet (`-P`, back-references, and any option not in
-//! [`SPEC`]) are errors naming them, before anything is read.
+//! Options not handled yet (`-P`, and any option not in [`SPEC`]) are
+//! errors naming them, before anything is read.
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
@@ -20,6 +21,7 @@ use regex_syntax::hir::{Hir, Look};
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 
+use crate::backtrack::Backtrack;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, read_some};
 use crate::getopt::{Item, Spec, scan};
 use crate::gnu_regex::{self, Syntax};
@@ -198,10 +200,17 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
 
 /// The compiled patterns.
 pub(crate) struct Matcher {
-    re: meta::Regex,
+    re: Engine,
     /// For `-o`: finds the longest match at a start, as POSIX asks (the
     /// regex crate prefers the first alternative).
     longest: Option<Longest>,
+}
+
+/// What runs the patterns.
+enum Engine {
+    Automata(meta::Regex),
+    /// For back-references; its matches are already leftmost-longest.
+    Backtrack(Backtrack),
 }
 
 impl Matcher {
@@ -209,12 +218,19 @@ impl Matcher {
     /// about them are added to `warnings`.
     pub(crate) fn new(o: &Options, patterns: &[String], warnings: &mut Vec<String>) -> Result<Matcher, String> {
         let mut branches = Vec::with_capacity(patterns.len());
+        let mut backrefs = false;
         for p in patterns {
-            branches.push(match o.kind {
-                Kind::Fixed => gnu_regex::literal(p, o.ignore_case),
-                Kind::Basic => gnu_regex::parse(p, Syntax::Basic, o.ignore_case, warnings)?,
-                Kind::Extended => gnu_regex::parse(p, Syntax::Extended, o.ignore_case, warnings)?,
-            });
+            let syntax = match o.kind {
+                Kind::Fixed => {
+                    branches.push(gnu_regex::literal(p, o.ignore_case));
+                    continue;
+                }
+                Kind::Basic => Syntax::Basic,
+                Kind::Extended => Syntax::Extended,
+            };
+            let parsed = gnu_regex::parse(p, syntax, o.ignore_case, warnings)?;
+            backrefs |= parsed.backrefs;
+            branches.push(parsed.hir);
         }
         let mut hir = if branches.is_empty() { Hir::fail() } else { Hir::alternation(branches) };
         if o.line {
@@ -223,7 +239,10 @@ impl Matcher {
             // GNU's -w: no word character just before or just after.
             hir = Hir::concat(vec![Hir::look(Look::WordStartHalfUnicode), hir, Hir::look(Look::WordEndHalfUnicode)]);
         }
-        let re = meta::Regex::builder().build_from_hir(&hir).map_err(|e| e.to_string())?;
+        if backrefs {
+            return Ok(Matcher { re: Engine::Backtrack(Backtrack::new(&hir, o.ignore_case)), longest: None });
+        }
+        let re = Engine::Automata(meta::Regex::builder().build_from_hir(&hir).map_err(|e| e.to_string())?);
         let longest = if o.only_matching && !o.invert {
             let nfa = thompson::Compiler::new().build_from_hir(&hir).map_err(|e| e.to_string())?;
             let config = hybrid::dfa::Config::new().match_kind(MatchKind::All).unicode_word_boundary(true);
@@ -241,18 +260,27 @@ impl Matcher {
 
     /// The first match in `hay[range]`, as (start, end).
     fn find(&self, hay: &[u8], from: usize, to: usize) -> Option<(usize, usize)> {
-        self.re.search(&Input::new(hay).range(from..to)).map(|m| (m.start(), m.end()))
+        match &self.re {
+            Engine::Automata(re) => re.search(&Input::new(hay).range(from..to)).map(|m| (m.start(), m.end())),
+            Engine::Backtrack(b) => b.search(hay, from, to).and_then(|slots| slots[0].zip(slots[1])),
+        }
     }
 
     /// Where some match in `hay[range]` ends, the first such place: enough
     /// to find the first line with a match, since none crosses a line end.
     /// One forward scan that stops early, with no search for the start.
     fn first_end(&self, hay: &[u8], from: usize, to: usize) -> Option<usize> {
-        self.re.search_half(&Input::new(hay).range(from..to).earliest(true)).map(|m| m.offset())
+        match &self.re {
+            Engine::Automata(re) => re.search_half(&Input::new(hay).range(from..to).earliest(true)).map(|m| m.offset()),
+            Engine::Backtrack(_) => self.find(hay, from, to).map(|(_, end)| end),
+        }
     }
 
     fn is_match(&self, hay: &[u8], from: usize, to: usize) -> bool {
-        self.re.is_match(Input::new(hay).range(from..to))
+        match &self.re {
+            Engine::Automata(re) => re.is_match(Input::new(hay).range(from..to)),
+            Engine::Backtrack(_) => self.find(hay, from, to).is_some(),
+        }
     }
 
     /// The end of the longest match starting at `start`, no later than `to`

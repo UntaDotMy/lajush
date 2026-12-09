@@ -915,6 +915,14 @@ fn grep_selects_lines_as_gnu_grep_does() {
         ("printf 'x\\ny\\n' | grep -n y", "2:y\n", 0),
         ("printf 'x\\n' | grep -H x", "(standard input):x\n", 0),
         ("printf 'x\\n' | grep -c x - b.txt", "(standard input):1\nb.txt:0\n", 0),
+        // Back-references: what the group matched, again.
+        ("printf 'aa\\nab\\nabab\\n' | grep '\\(.\\)\\1'", "aa\n", 0),
+        ("printf 'abab\\nabba\\n' | grep -E '(ab)\\1'", "abab\n", 0),
+        ("printf 'xAa\\nxa\\n' | grep -i '\\(a\\)\\1'", "xAa\n", 0),
+        ("printf 'x abcabc y\\n' | grep -o '\\(abc\\)\\1'", "abcabc\n", 0),
+        ("printf 'the the\\nthe then\\n' | grep -w '\\(the\\) \\1'", "the the\n", 0),
+        ("printf 'aa\\nbb\\ncd\\n' | grep -c '\\(.\\)\\1'", "2\n", 0),
+        ("printf 'aa\\nbb\\ncd\\n' | grep -v -e '\\(.\\)\\1' -e x", "cd\n", 0),
     ] {
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str()), (Some(code), want), "{script}: stderr {}", o.stderr);
@@ -934,6 +942,7 @@ fn grep_reports_errors_as_gnu_grep_does() {
         ("grep -q apple nope a.txt", "", "grep: nope: No such file or directory\n", 0),
         ("grep -E 'a(' a.txt", "", "grep: Unmatched ( or \\(\n", 2),
         ("grep 'a\\(' a.txt", "", "grep: Unmatched ( or \\(\n", 2),
+        ("grep '\\1\\(a\\)' a.txt", "", "grep: Invalid back reference\n", 2),
         ("grep '[a' a.txt", "", "grep: Unmatched [, [^, [:, [., or [=\n", 2),
         ("grep '[[:foo:]]' a.txt", "", "grep: Invalid character class name\n", 2),
         ("grep -E 'a{2,1}' a.txt", "", "grep: Invalid content of \\{\\}\n", 2),
@@ -960,7 +969,7 @@ fn grep_reports_errors_as_gnu_grep_does() {
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(code), want, stderr), "{script}");
     }
     // Not supported yet: named, before any output, status 2.
-    for (script, named) in [("grep -P x a.txt", "-P"), ("grep 'a\\(b\\)\\1' a.txt", "back-reference"), ("grep --foo x a.txt", "'--foo'")] {
+    for (script, named) in [("grep -P x a.txt", "-P"), ("grep --foo x a.txt", "'--foo'")] {
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str()), (Some(2), ""), "{script}: stderr {}", o.stderr);
         assert!(o.stderr.starts_with("grep: ") && o.stderr.contains(named), "{script}: {:?}", o.stderr);
