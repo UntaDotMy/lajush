@@ -450,7 +450,7 @@ impl ParseArgs for Timeout {
 impl<SE: ShellExtensions> Builtin<SE> for Timeout {
     type Error = brush_core::Error;
 
-    async fn execute(self, mut context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
+    async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         // The command's own words keep the shell's stand-ins for bytes that
         // are not UTF-8; only `timeout`'s options are read as text.
         let raw: Vec<String> = self.args.iter().map(ToString::to_string).collect();
