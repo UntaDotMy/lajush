@@ -1010,6 +1010,9 @@ fn tail_fixture(name: &str) -> TempDir {
     std::fs::write(d.join("empty.txt"), "").unwrap();
     std::fs::write(d.join("z.txt"), "a\0b\0c\0").unwrap();
     std::fs::write(d.join("long.txt"), format!("{}\nx\n", "y".repeat(200_000))).unwrap();
+    // The last two lines' separators lie in different 64 KiB reads, read
+    // backwards or kept from a pipe, so a line count must carry across reads.
+    std::fs::write(d.join("deep.txt"), format!("{}\n{}\nx\n", "a".repeat(100_000), "y".repeat(100_000))).unwrap();
     std::fs::write(d.join("a b"), "x\n").unwrap();
     std::fs::write(d.join("it's"), "x\n").unwrap();
     d
@@ -1052,6 +1055,8 @@ fn tail_prints_the_end_as_gnu_tail_does() {
         ("tail -n 1 empty.txt", ""),
         ("tail -n 1 long.txt", "x\n"),
         ("tail -n 2 long.txt | wc -c", "200003\n"),
+        ("tail -n 2 deep.txt | wc -c", "100003\n"),
+        ("tail -n 2 deep.txt | head -c 2", "yy"),
         ("tail -n 500 f300.txt | wc -l", "300\n"),
         ("tail -z -n 2 z.txt | od -c", "0000000   b  \\0   c  \\0\n0000004\n"),
         // Counts too large to hold mean everything (GNU coreutils 9.6+).
@@ -1066,6 +1071,8 @@ fn tail_prints_the_end_as_gnu_tail_does() {
         ("cat nonl.txt | tail -1", "c"),
         ("cat big.txt | tail -n 2", "line 104999\nline 105000\n"),
         ("cat long.txt | tail -n 1", "x\n"),
+        ("cat deep.txt | tail -n 2 | wc -c", "100003\n"),
+        ("cat deep.txt | tail -n 2 | head -c 2", "yy"),
         ("cat big.txt | tail -c 12", "line 105000\n"),
         ("cat z.txt | tail -z -n 1 | od -c", "0000000   c  \\0\n0000002\n"),
         ("printf 'a\\nb\\n\\n' | tail -2", "b\n\n"),
