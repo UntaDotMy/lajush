@@ -41,6 +41,7 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("sort f300.txt | head -3", "Get-Content f300.txt | Sort-Object | Select-Object -First 3", "line 10"),
     ("cut -c1-6 f300.txt | tail -1", "(Get-Content f300.txt -Tail 1).Substring(0, 6)", "line 3"),
     ("uniq f300.txt | wc -l", "(Get-Content f300.txt | Get-Unique).Count", "300"),
+    ("uniq big.txt | tail -1", "Get-Content big.txt | Get-Unique | Select-Object -Last 1", "line 105000"),
     ("tr a-z A-Z < f300.txt | head -1", "(Get-Content f300.txt -TotalCount 1).ToUpper()", "LINE 1"),
 ];
 
