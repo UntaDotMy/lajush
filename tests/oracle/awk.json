@@ -1,0 +1,1168 @@
+{
+  "oracle": {
+    "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
+    "path": "/home/runner/work/_temp/gnu/bin/awk",
+    "locale": "C.UTF-8",
+    "commit": "c6a686076295950ead0b844ee746bcf4896e5c8b"
+  },
+  "cases": [
+    {
+      "cmd": "printf 'a 1\\nb 2\\nc 3\\na 4\\n' > kv.txt && printf 'x:y:z\\n1:2:3\\n' > colon.txt && printf 'p1 l1\\np1 l2\\n\\n\\np2 l1\\n' > para.txt && printf 'name,age\\nann,30\\nbob,25\\n' > people.csv",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $1}' fields.txt",
+      "stdout": "1\n2\n3\n4\n5\n6\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $2, $1}' fields.txt",
+      "stdout": "alpha 1\nalpha 2\nbeta 3\nbeta 4\nbeta 5\nBeta 6\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $NF}' fields.txt",
+      "stdout": "x\nx\nx\ny\ny\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $(NF-1)}' fields.txt",
+      "stdout": "alpha\nalpha\nbeta\nbeta\nbeta\nBeta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print NF}' words.txt",
+      "stdout": "3\n1\n4\n0\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print NR\": \"$0}' kv.txt",
+      "stdout": "1: a 1\n2: b 2\n3: c 3\n4: a 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'END{print NR}' kv.txt fields.txt",
+      "stdout": "10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print FNR, NR, FILENAME}' kv.txt colon.txt",
+      "stdout": "1 1 kv.txt\n2 2 kv.txt\n3 3 kv.txt\n4 4 kv.txt\n1 5 colon.txt\n2 6 colon.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $0}' nonl.txt",
+      "stdout": "alpha beta\ngamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print}' empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -F: '{print $2}' colon.txt",
+      "stdout": "y\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -F, '{print NF\": \"$2}' csv.txt",
+      "stdout": "3: b\n3: 2\n1: \n3: \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -F'\\t' '{print $1\"|\"$2}' tabs.txt",
+      "stdout": "a|b\n|\nabcdefghij|\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -F '[:]' '{print $3}' colon.txt",
+      "stdout": "z\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -F 'y' '{print $1}' colon.txt",
+      "stdout": "x:\n1:2:3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -F '' '{print $2}' colon.txt",
+      "stdout": ":\n:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{FS=\":\"} {print $1}' colon.txt",
+      "stdout": "x\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v FS=: -v OFS=- '{$1=$1; print}' colon.txt",
+      "stdout": "x-y-z\n1-2-3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{OFS=\"-\"} {print $1, $2}' kv.txt",
+      "stdout": "a-1\nb-2\nc-3\na-4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{ORS=\"|\"} {print $1}' kv.txt",
+      "stdout": "a|b|c|a|",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{$2=\"\"; print}' kv.txt",
+      "stdout": "a \nb \nc \na \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{$5=\"e\"; print; print NF}' kv.txt",
+      "stdout": "a 1   e\n5\nb 2   e\n5\nc 3   e\n5\na 4   e\n5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{NF=1; print}' words.txt",
+      "stdout": "one\nfour\nfive\n\nnine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{$0=\"x y\"; print $2}' kv.txt",
+      "stdout": "y\ny\ny\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{RS=\"\"} {print NR\": \"$0}' para.txt",
+      "stdout": "1: p1 l1\np1 l2\n2: p2 l1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{RS=\"\"; FS=\"\\n\"} {print $1}' para.txt",
+      "stdout": "p1 l1\np2 l1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{RS=\":\"} {print}' colon.txt",
+      "stdout": "x\ny\nz\n1\n2\n3\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{RS=\"[0-9]\"} {print RT\"|\"$0}' kv.txt",
+      "stdout": "1|a \n2|\nb \n3|\nc \n4|\na \n|\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -F, 'NR>1{print $1}' people.csv",
+      "stdout": "ann\nbob\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/alpha/' fields.txt",
+      "stdout": "1 alpha x\n2 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '!/alpha/' fields.txt",
+      "stdout": "3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '$1 == \"a\"' kv.txt",
+      "stdout": "a 1\na 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '$2 > 2' kv.txt",
+      "stdout": "c 3\na 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NR==2, NR==3' kv.txt",
+      "stdout": "b 2\nc 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/b/,/c/' kv.txt",
+      "stdout": "b 2\nc 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NR%2' kv.txt",
+      "stdout": "a 1\nc 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '$1 ~ /^[ab]$/ {print $2}' kv.txt",
+      "stdout": "1\n2\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '$1 !~ \"a\"' kv.txt",
+      "stdout": "b 2\nc 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'length > 3' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print \"start\"} END{print \"end\"}' kv.txt",
+      "stdout": "start\nend\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'END{print $0}' kv.txt",
+      "stdout": "a 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NF' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{s += $2} END{print s}' kv.txt",
+      "stdout": "10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{s += $2} END{print s/NR}' kv.txt",
+      "stdout": "2.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 1/3}'",
+      "stdout": "0.333333\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 2^10, 2**3, 7%3, -7%3}'",
+      "stdout": "1024 8 1 -1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 1e6, 1e7, 123456789, 0.1+0.2}'",
+      "stdout": "1000000 10000000 123456789 0.3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 100000 * 100000}'",
+      "stdout": "10000000000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{x = 3; x += 2; x *= 4; x /= 2; x -= 1; x %= 4; x ^= 3; print x}'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{i = 5; print i++, i, ++i, i--, --i}'",
+      "stdout": "5 6 7 7 5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print \"a\" \"b\", \"a\" 1 + 2}'",
+      "stdout": "ab a3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 1 \" \" 2, 1 2}'",
+      "stdout": "1 2 12\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print -\"3x\", +\"0x10\", \"1e2\" + 0, \".5\" + 0}'",
+      "stdout": "-3 0 100 0.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print (10 > 9) ? \"yes\" : \"no\"}'",
+      "stdout": "yes\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print (\"10\" < \"9\"), (10 < 9)}'",
+      "stdout": "1 0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print ($2 < 10)}' kv.txt",
+      "stdout": "1\n1\n1\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print !0, !1, !\"\", !\"a\", !\"0\"}'",
+      "stdout": "1 0 1 0 0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 1 && 0, 1 || 0, (2 > 1) && (3 > 2)}'",
+      "stdout": "0 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{x; print length(x), x == 0, x == \"\"}'",
+      "stdout": "0 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{CONVFMT=\"%.2g\"; a = 3.14159; b = a \"\"; print b; print a}'",
+      "stdout": "3.1\n3.14159\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{OFMT=\"%.2f\"; print 3.14159, 3.14159 \"\"}'",
+      "stdout": "3.14 3.14159\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print int(3.9), int(-3.9), int(\"4x\")}'",
+      "stdout": "3 -3 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%.4f %.4f %.4f\\n\", sqrt(2), exp(1), log(10)}'",
+      "stdout": "1.4142 2.7183 2.3026\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%.4f %.4f %.4f\\n\", sin(1), cos(1), atan2(1, 1)}'",
+      "stdout": "0.8415 0.5403 0.7854\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{srand(1); a = rand(); srand(1); b = rand(); print (a == b), (a >= 0 && a < 1)}'",
+      "stdout": "1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print srand(5); print srand()}'",
+      "stdout": "1\n5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print length($0)}' words.txt",
+      "stdout": "14\n5\n20\n0\n6\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print length}' kv.txt",
+      "stdout": "3\n3\n3\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print length(\"héllo\")}'",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print substr(\"hello\", 2, 3), substr(\"hello\", 0), substr(\"hello\", -1, 3), substr(\"hello\", 4, 100)}'",
+      "stdout": "ell hello hel lo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print index(\"hello\", \"ll\"), index(\"hello\", \"z\")}'",
+      "stdout": "3 0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print toupper(\"abc é\"), tolower(\"ABC\")}'",
+      "stdout": "ABC É abc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{n = split(\"a:b:c\", arr, \":\"); print n, arr[1], arr[3]}'",
+      "stdout": "3 a c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{n = split(\"a1b22c\", arr, /[0-9]+/); print n, arr[2], arr[3]}'",
+      "stdout": "3 b c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{n = split(\"  a  b \", arr); print n, arr[1]}'",
+      "stdout": "2 a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{n = split(\"\", arr); print n, length(arr)}'",
+      "stdout": "0 0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"hello world\"; n = sub(/o/, \"0\", s); print n, s}'",
+      "stdout": "1 hell0 world\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"hello world\"; n = gsub(/o/, \"0\", s); print n, s}'",
+      "stdout": "2 hell0 w0rld\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{gsub(/a/, \"A\"); print}' kv.txt",
+      "stdout": "A 1\nb 2\nc 3\nA 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{gsub(/[0-9]/, \"<&>\"); print}' kv.txt",
+      "stdout": "a <1>\nb <2>\nc <3>\na <4>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"aaa\"; gsub(/a/, \"\\\\&\", s); print s}'",
+      "stdout": "&&&\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"abc\"; gsub(//, \"-\", s); print s}'",
+      "stdout": "-a-b-c-\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"abc\"; gsub(/x*/, \"-\", s); print s}'",
+      "stdout": "-a-b-c-\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print match(\"foobar\", /o+/), RSTART, RLENGTH}'",
+      "stdout": "2 2 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print match(\"foobar\", /z/), RSTART, RLENGTH}'",
+      "stdout": "0 0 -1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{match(\"ab12cd\", /([a-z]+)([0-9]+)/, m); print m[0], m[1], m[2], m[2, \"start\"]}'",
+      "stdout": "ab12 ab 12 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print gensub(/([a-z])([0-9])/, \"\\\\2\\\\1\", \"g\", \"a1b2c3\")}'",
+      "stdout": "1a2b3c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print gensub(/o/, \"0\", 2, \"foo boo\")}'",
+      "stdout": "fo0 boo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%s|%5s|%-5s|%.2s\\n\", \"abc\", \"abc\", \"abc\", \"abc\"}'",
+      "stdout": "abc|  abc|abc  |ab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%d|%5d|%-5d|%05d|%+d|% d\\n\", 42, 42, 42, 42, 42, 42}'",
+      "stdout": "42|   42|42   |00042|+42| 42\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%x %X %o %c %c %e %g %G\\n\", 255, 255, 8, 65, \"hello\", 1234.5, 0.0001, 1e20}'",
+      "stdout": "ff FF 10 A h 1.234500e+03 0.0001 1E+20\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%5.1f%%\\n\", 99.44}'",
+      "stdout": " 99.4%\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%*d|%-*d|\\n\", 4, 7, 3, 8}'",
+      "stdout": "   7|8  |\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%i %u\\n\", -3.9, 3}'",
+      "stdout": "-3 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%d %d\\n\", \"0x11\", 1e3}'",
+      "stdout": "0 1000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%s\\n\"}'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: fatal: not enough arguments to satisfy format string\n\t`%s\n'\n\t ^ ran out for this one\n",
+      "status": 2
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"a\\tb\\\\n\\n\"}'",
+      "stdout": "a\tb\\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{x = sprintf(\"%03d-%s\", 7, \"z\"); print x}'",
+      "stdout": "007-z\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print \"a\\tb\\nc\\\\d\\\"e\\/f\\101\\x41\"}'",
+      "stdout": "a\tb\nc\\d\"e/fAA\n",
+      "stderr": "awk: cmd. line:1: warning: escape sequence `\\/' treated as plain `/'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print substr(\"hello\", 2)}' | awk '{print toupper($0)}'",
+      "stdout": "ELLO\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{count[$1]++} END{for (k in count) print k, count[k]}' kv.txt | sort",
+      "stdout": "a 2\nb 1\nc 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{sum[$1] += $2} END{for (k in sum) print k, sum[k]}' kv.txt | sort",
+      "stdout": "a 5\nb 2\nc 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{a[\"x\"] = 1; delete a[\"x\"]; print length(a), (\"x\" in a)}'",
+      "stdout": "0 0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{a[1]; a[2]; delete a; print length(a)}'",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{a[1, 2] = 3; for (k in a) {split(k, p, SUBSEP); print p[1], p[2]}}'",
+      "stdout": "1 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{a[1, 2] = 3; print ((1, 2) in a), ((2, 1) in a)}'",
+      "stdout": "1 0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '!seen[$1]++' kv.txt",
+      "stdout": "a 1\nb 2\nc 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NR == FNR {m[$1] = $2; next} $1 in m {print $0, m[$1]}' kv.txt kv.txt",
+      "stdout": "a 1 4\nb 2 2\nc 3 3\na 4 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{n = split(\"c b a\", v); asort(v); for (i = 1; i <= n; i++) printf \"%s \", v[i]; print \"\"}'",
+      "stdout": "a b c \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{a[\"b\"] = 1; a[\"a\"] = 2; n = asorti(a, k); print n, k[1], k[2]}'",
+      "stdout": "2 a b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{PROCINFO[\"sorted_in\"] = \"@ind_str_asc\"; a[\"b\"]; a[\"a\"]; a[\"c\"]; for (k in a) printf \"%s\", k; print \"\"}'",
+      "stdout": "abc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{a[1] = 1; a[10] = 2; a[2] = 3; PROCINFO[\"sorted_in\"] = \"@ind_num_desc\"; for (k in a) printf \"%s \", k; print \"\"}'",
+      "stdout": "10 2 1 \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{for (i = 1; i <= 3; i++) print i}'",
+      "stdout": "1\n2\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{i = 0; while (i < 3) print i++}'",
+      "stdout": "0\n1\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{i = 0; do print i++; while (i < 2)}'",
+      "stdout": "0\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{for (i = 0; i < 10; i++) {if (i == 2) continue; if (i == 4) break; print i}}'",
+      "stdout": "0\n1\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{if (1) print \"a\"; else print \"b\"}'",
+      "stdout": "a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{x = 2; if (x == 1) print \"one\"; else if (x == 2) print \"two\"; else print \"many\"}'",
+      "stdout": "two\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NR == 2 {next} {print}' kv.txt",
+      "stdout": "a 1\nc 3\na 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'FNR == 2 {nextfile} {print FILENAME, $0}' kv.txt colon.txt",
+      "stdout": "kv.txt a 1\ncolon.txt x:y:z\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print; exit} END{print \"end\"}' kv.txt",
+      "stdout": "a 1\nend\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{exit 3} END{print \"end\"}'; echo $?",
+      "stdout": "end\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{exit 2} END{exit}' kv.txt; echo $?",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{switch (2) {case 1: print \"one\"; break; case 2: print \"two\"; break; default: print \"other\"}}'",
+      "stdout": "two\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{switch (\"abc\") {case /b/: print \"has b\"; break; default: print \"no\"}}'",
+      "stdout": "has b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'function f(x) {return x * 2} BEGIN{print f(21)}'",
+      "stdout": "42\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'function fact(n) {return n <= 1 ? 1 : n * fact(n - 1)} BEGIN{print fact(10)}'",
+      "stdout": "3628800\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'function g(a) {a[\"k\"] = 1} BEGIN{g(arr); print arr[\"k\"]}'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'function h(x, y) {y = x + 1; return y} BEGIN{y = 5; print h(1), y}'",
+      "stdout": "2 5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'function nothing() {} BEGIN{x = nothing(); print \"[\" x \"]\"}'",
+      "stdout": "[]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'func short(x) {return x} BEGIN{print short(3)}'",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{f = \"toupper\"; print @f(\"indirect\")}'",
+      "stdout": "INDIRECT\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{while ((getline line < \"kv.txt\") > 0) n++; print n}'",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{getline; print \"first:\", $0} {print \"rest:\", $0}' kv.txt",
+      "stdout": "first: a 1\nrest: b 2\nrest: c 3\nrest: a 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NR == 1 {getline x; print \"got\", x} {print}' kv.txt",
+      "stdout": "got b 2\na 1\nc 3\na 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{\"echo hi\" | getline v; print v}'",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{while ((\"printf \\\"a\\\\nb\\\\n\\\"\" | getline l) > 0) print \"<\" l \">\"}'",
+      "stdout": "<a>\n<b>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print (getline line < \"missing.txt\")}'",
+      "stdout": "-1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $1 > \"out1.txt\"} END{close(\"out1.txt\"); while ((getline l < \"out1.txt\") > 0) print \"read\", l}' kv.txt",
+      "stdout": "read a\nread b\nread c\nread a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $2 >> \"out2.txt\"}' kv.txt && awk '{print $2 >> \"out2.txt\"}' kv.txt && cat out2.txt",
+      "stdout": "1\n2\n3\n4\n1\n2\n3\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $1 | \"sort -r\"}' kv.txt",
+      "stdout": "c\nb\na\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $1 | \"sort\"} END{close(\"sort\"); print \"after\"}' kv.txt",
+      "stdout": "a\na\nb\nc\nafter\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print \"to err\" > \"/dev/stderr\"}'",
+      "stdout": "",
+      "stderr": "to err\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print \"to out\" > \"/dev/stdout\"}'",
+      "stdout": "to out\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"x\" | \"cat\"; close(\"cat\"); print \"\"}'",
+      "stdout": "x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{r = system(\"exit 3\"); print \"r=\" r}'",
+      "stdout": "r=3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{system(\"echo from system\"); print \"after\"}'",
+      "stdout": "from system\nafter\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print \"a\"; fflush(); system(\"echo b\"); print \"c\"}'",
+      "stdout": "a\nb\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'l1\\nl2\\n' | awk '{print NR, $0}'",
+      "stdout": "1 l1\n2 l2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'l1\\nl2\\n' | awk '{print}' -",
+      "stdout": "l1\nl2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'in\\n' | awk '{print FILENAME \"|\" $0}' - kv.txt",
+      "stdout": "-|in\nkv.txt|a 1\nkv.txt|b 2\nkv.txt|c 3\nkv.txt|a 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print}' missing.txt; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: fatal: cannot open file `missing.txt' for reading: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print}' kv.txt missing.txt; echo $?",
+      "stdout": "a 1\nb 2\nc 3\na 4\n2\n",
+      "stderr": "awk: cmd. line:1: fatal: cannot open file `missing.txt' for reading: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print v, $1}' v=1 kv.txt v=2 colon.txt",
+      "stdout": "1 a\n1 b\n1 c\n1 a\n2 x:y:z\n2 1:2:3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v x=5 'BEGIN{print x + 1}'",
+      "stdout": "6\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v 's=a\\tb' 'BEGIN{print s}'",
+      "stdout": "a\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print ARGC; for (i = 0; i < ARGC; i++) print i, ARGV[i]}' a b",
+      "stdout": "3\n0 awk\n1 a\n2 b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{ARGV[1] = \"\"} {print}' missing.txt kv.txt",
+      "stdout": "a 1\nb 2\nc 3\na 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'BEGIN{print \"from file\"}\\n' > prog.awk && awk -f prog.awk",
+      "stdout": "from file\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'function f(){return 7}\\n' > lib.awk && awk -f lib.awk -e 'BEGIN{print f()}'",
+      "stdout": "7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -- '{print $1}' kv.txt",
+      "stdout": "a\nb\nc\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { getline < \"kv.txt\"; print $2 }'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{IGNORECASE = 1} /A/' kv.txt",
+      "stdout": "a 1\na 4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print strftime(\"%Y-%m-%d\", 0, 1)}'",
+      "stdout": "1970-01-01\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print strftime(\"%H:%M\", 3600, 1)}'",
+      "stdout": "01:00\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print mktime(\"2020 01 02 03 04 05\")}'",
+      "stdout": "1577934245\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{t = systime(); print (t > 1600000000)}'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{FIELDWIDTHS = \"2 3\"} {print $2}' tabs.txt",
+      "stdout": "b\nx\ncde\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{FPAT = \"[^,]*\"} {print $2}' csv.txt",
+      "stdout": "b\n2\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk --csv '{print $2}' people.csv",
+      "stdout": "age\n30\n25\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print and(12, 10), or(12, 10), xor(12, 10), lshift(1, 4), rshift(16, 2), compl(0) > 0}'",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print typeof(1), typeof(\"a\"), typeof(x), typeof(a[1]), typeof(a)}'",
+      "stdout": "number string untyped untyped array\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print length(\"abc\") ; print tolower(1E2)}'",
+      "stdout": "3\n100\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGINFILE{print \"begin\", FILENAME} ENDFILE{print \"end\", FILENAME, FNR}' kv.txt colon.txt",
+      "stdout": "begin kv.txt\nend kv.txt 4\nbegin colon.txt\nend colon.txt 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print strtonum(\"0x1F\"), strtonum(\"017\"), strtonum(\"9\")}' colon.txt",
+      "stdout": "31 15 9\n31 15 9\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print substr(\"hello\", 1.5, 2.3)}'",
+      "stdout": "he\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{n = patsplit(\"a1b22c333\", p, /[0-9]+/, s); print n, p[1], p[3], s[0], s[1]}'",
+      "stdout": "3 1 333 a b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk; echo $?",
+      "stdout": "1\n",
+      "stderr": "Usage: awk [POSIX or GNU style options] -f progfile [--] file ...\nUsage: awk [POSIX or GNU style options] [--] 'program' file ...\nPOSIX options:\t\tGNU long options: (standard)\n\t-f progfile\t\t--file=progfile\n\t-F fs\t\t\t--field-separator=fs\n\t-v var=val\t\t--assign=var=val\nShort options:\t\tGNU long options: (extensions)\n\t-b\t\t\t--characters-as-bytes\n\t-c\t\t\t--traditional\n\t-C\t\t\t--copyright\n\t-d[file]\t\t--dump-variables[=file]\n\t-D[file]\t\t--debug[=file]\n\t-e 'program-text'\t--source='program-text'\n\t-E file\t\t\t--exec=file\n\t-g\t\t\t--gen-pot\n\t-h\t\t\t--help\n\t-i includefile\t\t--include=includefile\n\t-I\t\t\t--trace\n\t-k\t\t\t--csv\n\t-l library\t\t--load=library\n\t-L[fatal|invalid|no-ext]\t--lint[=fatal|invalid|no-ext]\n\t-M\t\t\t--bignum\n\t-N\t\t\t--use-lc-numeric\n\t-n\t\t\t--non-decimal-data\n\t-o[file]\t\t--pretty-print[=file]\n\t-O\t\t\t--optimize\n\t-p[file]\t\t--profile[=file]\n\t-P\t\t\t--posix\n\t-r\t\t\t--re-interval\n\t-s\t\t\t--no-optimize\n\t-S\t\t\t--sandbox\n\t-t\t\t\t--lint-old\n\t-V\t\t\t--version\n\nTo report bugs, use the `gawkbug' program.\nFor full instructions, see the node `Bugs' in `gawk.info'\nwhich is section `Reporting Problems and Bugs' in the\nprinted version.  This same information may be found at\nhttps://www.gnu.org/software/gawk/manual/html_node/Bugs.html.\nPLEASE do NOT try to report bugs by posting in comp.lang.awk,\nor by using a web forum such as Stack Overflow.\n\nSource code for gawk formal releases may be obtained from\nhttps://ftp.gnu.org/gnu/gawk/.\n\nSource code for gawk beta releases may be obtained from\nhttps://www.skeeve.com/gawk/.\n\nAlpha and beta releases have a version number >= 60 or that end in a letter.\n\ngawk is a pattern scanning and processing language.\nBy default it reads standard input and writes standard output.\n\nExamples:\n\tawk '{ sum += $1 }; END { print sum }' file\n\tawk -F: '{ print $1 }' /etc/passwd\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print $1' kv.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "awk: cmd. line:1: {print $1\nawk: cmd. line:1:          ^ unexpected newline or end of string\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 1/0}'; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: cmd. line:1: fatal: division by zero attempted\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print 1%0}'; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: cmd. line:1: fatal: division by zero attempted in `%'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{x = \"a\"; x[1] = 2}'; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: cmd. line:1: fatal: attempt to use scalar `x' as an array\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{f()}'; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: cmd. line:1: fatal: function `f' not defined\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print length(}'; echo $?",
+      "stdout": "1\n",
+      "stderr": "awk: cmd. line:1: BEGIN{print length(}\nawk: cmd. line:1:                    ^ syntax error\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -f missing.awk; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: fatal: cannot open source file `missing.awk' for reading: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk --nosuch 'BEGIN{}'; echo $?",
+      "stdout": "1\n",
+      "stderr": "Usage: awk [POSIX or GNU style options] -f progfile [--] file ...\nUsage: awk [POSIX or GNU style options] [--] 'program' file ...\nPOSIX options:\t\tGNU long options: (standard)\n\t-f progfile\t\t--file=progfile\n\t-F fs\t\t\t--field-separator=fs\n\t-v var=val\t\t--assign=var=val\nShort options:\t\tGNU long options: (extensions)\n\t-b\t\t\t--characters-as-bytes\n\t-c\t\t\t--traditional\n\t-C\t\t\t--copyright\n\t-d[file]\t\t--dump-variables[=file]\n\t-D[file]\t\t--debug[=file]\n\t-e 'program-text'\t--source='program-text'\n\t-E file\t\t\t--exec=file\n\t-g\t\t\t--gen-pot\n\t-h\t\t\t--help\n\t-i includefile\t\t--include=includefile\n\t-I\t\t\t--trace\n\t-k\t\t\t--csv\n\t-l library\t\t--load=library\n\t-L[fatal|invalid|no-ext]\t--lint[=fatal|invalid|no-ext]\n\t-M\t\t\t--bignum\n\t-N\t\t\t--use-lc-numeric\n\t-n\t\t\t--non-decimal-data\n\t-o[file]\t\t--pretty-print[=file]\n\t-O\t\t\t--optimize\n\t-p[file]\t\t--profile[=file]\n\t-P\t\t\t--posix\n\t-r\t\t\t--re-interval\n\t-s\t\t\t--no-optimize\n\t-S\t\t\t--sandbox\n\t-t\t\t\t--lint-old\n\t-V\t\t\t--version\n\nTo report bugs, use the `gawkbug' program.\nFor full instructions, see the node `Bugs' in `gawk.info'\nwhich is section `Reporting Problems and Bugs' in the\nprinted version.  This same information may be found at\nhttps://www.gnu.org/software/gawk/manual/html_node/Bugs.html.\nPLEASE do NOT try to report bugs by posting in comp.lang.awk,\nor by using a web forum such as Stack Overflow.\n\nSource code for gawk formal releases may be obtained from\nhttps://ftp.gnu.org/gnu/gawk/.\n\nSource code for gawk beta releases may be obtained from\nhttps://www.skeeve.com/gawk/.\n\nAlpha and beta releases have a version number >= 60 or that end in a letter.\n\ngawk is a pattern scanning and processing language.\nBy default it reads standard input and writes standard output.\n\nExamples:\n\tawk '{ sum += $1 }; END { print sum }' file\n\tawk -F: '{ print $1 }' /etc/passwd\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v 'bad' 'BEGIN{}'; echo $?",
+      "stdout": "1\n",
+      "stderr": "awk: `bad' argument to `-v' not in `var=value' form\n\nUsage: awk [POSIX or GNU style options] -f progfile [--] file ...\nUsage: awk [POSIX or GNU style options] [--] 'program' file ...\nPOSIX options:\t\tGNU long options: (standard)\n\t-f progfile\t\t--file=progfile\n\t-F fs\t\t\t--field-separator=fs\n\t-v var=val\t\t--assign=var=val\nShort options:\t\tGNU long options: (extensions)\n\t-b\t\t\t--characters-as-bytes\n\t-c\t\t\t--traditional\n\t-C\t\t\t--copyright\n\t-d[file]\t\t--dump-variables[=file]\n\t-D[file]\t\t--debug[=file]\n\t-e 'program-text'\t--source='program-text'\n\t-E file\t\t\t--exec=file\n\t-g\t\t\t--gen-pot\n\t-h\t\t\t--help\n\t-i includefile\t\t--include=includefile\n\t-I\t\t\t--trace\n\t-k\t\t\t--csv\n\t-l library\t\t--load=library\n\t-L[fatal|invalid|no-ext]\t--lint[=fatal|invalid|no-ext]\n\t-M\t\t\t--bignum\n\t-N\t\t\t--use-lc-numeric\n\t-n\t\t\t--non-decimal-data\n\t-o[file]\t\t--pretty-print[=file]\n\t-O\t\t\t--optimize\n\t-p[file]\t\t--profile[=file]\n\t-P\t\t\t--posix\n\t-r\t\t\t--re-interval\n\t-s\t\t\t--no-optimize\n\t-S\t\t\t--sandbox\n\t-t\t\t\t--lint-old\n\t-V\t\t\t--version\n\nTo report bugs, use the `gawkbug' program.\nFor full instructions, see the node `Bugs' in `gawk.info'\nwhich is section `Reporting Problems and Bugs' in the\nprinted version.  This same information may be found at\nhttps://www.gnu.org/software/gawk/manual/html_node/Bugs.html.\nPLEASE do NOT try to report bugs by posting in comp.lang.awk,\nor by using a web forum such as Stack Overflow.\n\nSource code for gawk formal releases may be obtained from\nhttps://ftp.gnu.org/gnu/gawk/.\n\nSource code for gawk beta releases may be obtained from\nhttps://www.skeeve.com/gawk/.\n\nAlpha and beta releases have a version number >= 60 or that end in a letter.\n\ngawk is a pattern scanning and processing language.\nBy default it reads standard input and writes standard output.\n\nExamples:\n\tawk '{ sum += $1 }; END { print sum }' file\n\tawk -F: '{ print $1 }' /etc/passwd\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/[/' kv.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "awk: cmd. line:1: /[/\nawk: cmd. line:1:  ^ unterminated regexp\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%d\\n\"}'; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: cmd. line:1: fatal: not enough arguments to satisfy format string\n\t`%d\n'\n\t ^ ran out for this one\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{next}'; echo $?",
+      "stdout": "1\n",
+      "stderr": "awk: cmd. line:1: error: `next' used in BEGIN action\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print > \"/no/such/dir/f\"}' kv.txt; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=kv.txt FNR=1) fatal: cannot redirect to `/no/such/dir/f': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{exit -1}'; echo $?",
+      "stdout": "255\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

@@ -1278,7 +1278,7 @@ fn uniq_runs_in_process() {
 fn oracle_version(tool: &str) -> &'static str {
     match tool {
         "sed" => "(GNU sed) 4.10",
-        "find" => "(GNU findutils) 4.11.0",
+        "find" => "(GNU findutils) 4.11.0", "awk" => "GNU Awk 5.4.2",
         _ => "(GNU coreutils) 9.12",
     }
 }
