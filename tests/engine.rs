@@ -1168,6 +1168,18 @@ fn cut_stops_when_its_reader_goes() {
     }
 }
 
+/// A closed reader ends uniq quietly (status 13, as the in-process cat ends;
+/// GNU dies of SIGPIPE).
+#[test]
+fn uniq_stops_when_its_reader_goes() {
+    let d = tail_fixture("uniq_early");
+    let script = "uniq big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"";
+    let start = Instant::now();
+    let o = lajush_in(&d, &["run", script]);
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n13\n", ""), "{script}");
+    assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
+}
+
 #[test]
 fn wc_runs_in_process() {
     let o = run("wc_help", "help -d wc");
