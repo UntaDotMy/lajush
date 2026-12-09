@@ -3,7 +3,7 @@
 //! Options follow GNU `head`: `-c`/`--bytes` and `-n`/`--lines` with an
 //! optional sign (`-` for all but the last) and size suffix (`b`, `K`, `KB`,
 //! `KiB`, ... up to `Q`); `-q`/`--quiet`/`--silent`, `-v`/`--verbose`,
-//! `-z`/`--zero-terminated`; the obsolete `-NUM[bkm][cqvz]` as the first
+//! `-z`/`--zero-terminated`; the obsolete `-NUM[bcklmqvz]...` as the first
 //! argument; options anywhere before `--`, the last count winning; long
 //! options by any unambiguous prefix. Several files get `==> name <==`
 //! headers. Standard input that is a regular file is left positioned just
@@ -18,7 +18,7 @@ use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use crate::builtin_io::{CHUNK, Failure, describe, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{CHUNK, Failure, describe, gnu_quote, os_error_text, quote, read_some, regular_file};
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
 
@@ -95,7 +95,10 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     if let Some(first) = args.first()
         && let Some(obsolete) = obsolete(first)
     {
-        let Some(o) = obsolete else { return usage(format!("bad argument format: {}", quote(first))) };
+        let o = match obsolete {
+            Ok(o) => o,
+            Err(c) => return usage(format!("invalid trailing option -- {c}")),
+        };
         quiet = o.quiet;
         verbose = o.verbose;
         zero = o.zero;
@@ -124,7 +127,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         Some((kind, text)) => {
             let what = if kind == 'c' { "bytes" } else { "lines" };
             let (value, all_but_last) =
-                signed_count(&text).ok_or_else(|| ParseError::Count(format!("invalid number of {what}: {}", quote(text.trim()))))?;
+                signed_count(&text).ok_or_else(|| ParseError::Count(format!("invalid number of {what}: {}", gnu_quote(text.as_bytes()))))?;
             match (kind, all_but_last) {
                 ('c', false) => Mode::FirstBytes(value),
                 ('c', true) => Mode::AllButLastBytes(value),
@@ -139,7 +142,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     Ok(Parsed::Run(Options { mode, quiet, verbose, zero, files }))
 }
 
-/// The settings carried by an obsolete `-NUM[bkm][cqvz]` argument.
+/// The settings carried by an obsolete `-NUM[bcklmqvz]...` argument.
 struct Obsolete {
     count: (char, String),
     quiet: bool,
@@ -148,38 +151,41 @@ struct Obsolete {
 }
 
 /// `None` if `arg` is not an obsolete count (no digits after the dash);
-/// `Some(None)` if it starts like one but has a letter that is not allowed.
-fn obsolete(arg: &str) -> Option<Option<Obsolete>> {
+/// `Some(Err(c))` if it starts like one but `c` is a letter GNU does not allow.
+/// As in GNU, `c` counts bytes and drops a multiplier, `b`/`k`/`m` count bytes
+/// with that multiplier, and `l` counts lines, keeping any multiplier.
+fn obsolete(arg: &str) -> Option<Result<Obsolete, char>> {
     let body = arg.strip_prefix('-')?;
     let digits = body.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
         return None;
     }
     let num = body[..digits].parse::<u64>().unwrap_or(u64::MAX);
-    let mut o = Obsolete { count: ('n', num.to_string()), quiet: false, verbose: false, zero: false };
-    let mut multiplier = None;
+    let mut o = Obsolete { count: ('n', String::new()), quiet: false, verbose: false, zero: false };
+    let (mut lines, mut multiplier) = (true, 1u64);
     for c in body[digits..].chars() {
         match c {
             'q' => (o.quiet, o.verbose) = (true, false),
             'v' => (o.quiet, o.verbose) = (false, true),
             'z' => o.zero = true,
-            'c' => multiplier = Some(1),
-            'b' => multiplier = Some(512),
-            'k' => multiplier = Some(1024),
-            'm' => multiplier = Some(1024 * 1024),
-            _ => return Some(None),
+            'l' => lines = true,
+            'c' => (lines, multiplier) = (false, 1),
+            'b' => (lines, multiplier) = (false, 512),
+            'k' => (lines, multiplier) = (false, 1024),
+            'm' => (lines, multiplier) = (false, 1024 * 1024),
+            _ => return Some(Err(c)),
         }
     }
-    if let Some(m) = multiplier {
-        o.count = ('c', num.saturating_mul(m).to_string());
-    }
-    Some(Some(o))
+    o.count = (if lines { 'n' } else { 'c' }, num.saturating_mul(multiplier).to_string());
+    Some(Ok(o))
 }
 
 /// A count with an optional sign and a size as [`count::size`] reads it;
 /// `true` when the sign is `-` (all but the last).
 fn signed_count(text: &str) -> Option<(u64, bool)> {
-    let text = text.trim();
+    // Leading blanks only, as strtoumax skips them; trailing ones are not a
+    // valid suffix in GNU.
+    let text = text.trim_start();
     let (all_but_last, size) = match text.as_bytes().first() {
         Some(b'+') => (false, &text[1..]),
         Some(b'-') => (true, &text[1..]),

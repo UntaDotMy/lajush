@@ -25,7 +25,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file};
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
 
@@ -136,12 +136,12 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                 Item::Long("follow", _) => return Err(follow_error("--follow")),
                 Item::Short('s', Some(v)) | Item::Long("sleep-interval", Some(v)) => {
                     if !v.trim().parse::<f64>().is_ok_and(|s| s >= 0.0) {
-                        return Err(ParseError::Plain(format!("invalid number of seconds: {}", quote(&v))));
+                        return Err(ParseError::Plain(format!("invalid number of seconds: {}", gnu_quote(v.as_bytes()))));
                     }
                 }
                 Item::Long("pid", Some(v)) => {
                     if v.trim().parse::<u64>().is_err() {
-                        return Err(ParseError::Plain(format!("invalid PID: {}", quote(&v))));
+                        return Err(ParseError::Plain(format!("invalid PID: {}", gnu_quote(v.as_bytes()))));
                     }
                     pid = true;
                 }
@@ -161,7 +161,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         if let Some((lines, text)) = count {
             o.lines = lines;
             o.part = signed_count(&text).ok_or_else(|| {
-                ParseError::Plain(format!("invalid number of {}: {}", if lines { "lines" } else { "bytes" }, quote(&text)))
+                ParseError::Plain(format!("invalid number of {}: {}", if lines { "lines" } else { "bytes" }, gnu_quote(text.as_bytes())))
             })?;
         }
     }
