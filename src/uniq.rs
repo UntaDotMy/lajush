@@ -23,7 +23,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::ops::Range;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, os_error_text, quote, read_some};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, maybe_quote, os_error_text, quote};
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
 use crate::utf8::{Decoded, decode};
@@ -262,61 +262,6 @@ impl Compare {
 
     fn same(&self, a: &[u8], b: &[u8]) -> bool {
         if self.ignore_case { a.eq_ignore_ascii_case(b) } else { a == b }
-    }
-}
-
-/// Lines read in chunks, each with its separator (added to a last line
-/// that lacks one).
-struct Lines<'r, R> {
-    from: &'r mut R,
-    buf: Vec<u8>,
-    start: usize,
-    end: usize,
-    eof: bool,
-    sep: u8,
-}
-
-impl<'r, R: Read> Lines<'r, R> {
-    fn new(from: &'r mut R, sep: u8) -> Self {
-        Self { from, buf: vec![0; CHUNK], start: 0, end: 0, eof: false, sep }
-    }
-
-    fn next_line(&mut self) -> Result<Option<&[u8]>, Failure> {
-        let mut searched = self.start;
-        loop {
-            if let Some(i) = memchr::memchr(self.sep, &self.buf[searched..self.end]) {
-                let line = self.start..searched + i + 1;
-                self.start = line.end;
-                return Ok(Some(&self.buf[line]));
-            }
-            if self.eof {
-                if self.start == self.end {
-                    return Ok(None);
-                }
-                if self.end == self.buf.len() {
-                    self.buf.push(self.sep);
-                } else {
-                    self.buf[self.end] = self.sep;
-                }
-                self.end += 1;
-                let line = self.start..self.end;
-                self.start = self.end;
-                return Ok(Some(&self.buf[line]));
-            }
-            if self.start > 0 {
-                self.buf.copy_within(self.start..self.end, 0);
-                self.end -= self.start;
-                self.start = 0;
-            }
-            searched = self.end;
-            if self.end == self.buf.len() {
-                self.buf.resize(self.buf.len() * 2, 0);
-            }
-            match read_some(self.from, &mut self.buf[self.end..])? {
-                0 => self.eof = true,
-                n => self.end += n,
-            }
-        }
     }
 }
 
