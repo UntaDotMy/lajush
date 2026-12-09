@@ -427,7 +427,7 @@ fn non_utf8_round_trips() {
 /// `lajush <name>`: the name is unknown there.
 #[test]
 fn replaced_bundled_copies_are_gone() {
-    for name in ["wc", "tail", "uniq"] {
+    for name in ["wc", "tail", "uniq", "cut"] {
         let o = lajush_in(&fresh_dir(&format!("gone_{name}")), &[name, "--version"]);
         assert_eq!(o.code, Some(2), "{name}: {:?}", o.stdout);
         assert!(o.stderr.contains("usage: lajush"), "{name}: {:?}", o.stderr);
