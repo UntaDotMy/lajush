@@ -1,0 +1,646 @@
+{
+  "oracle": {
+    "version": "uniq (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/uniq",
+    "locale": "C.UTF-8",
+    "commit": "7ade845a0de52e0c7bdf46b102c1155dd3834088"
+  },
+  "cases": [
+    {
+      "cmd": "uniq uniq.txt",
+      "stdout": "apple\nApple\nbanana\ncherry\n x apple\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -c uniq.txt",
+      "stdout": "      2 apple\n      1 Apple\n      3 banana\n      1 cherry\n      1  x apple\n      2  y apple\n      2 date\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -d uniq.txt",
+      "stdout": "apple\nbanana\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -D uniq.txt",
+      "stdout": "apple\napple\nbanana\nbanana\nbanana\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -u uniq.txt",
+      "stdout": "Apple\ncherry\n x apple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -i uniq.txt",
+      "stdout": "apple\nbanana\ncherry\n x apple\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -ic uniq.txt",
+      "stdout": "      3 apple\n      3 banana\n      1 cherry\n      1  x apple\n      2  y apple\n      2 date\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -di uniq.txt",
+      "stdout": "apple\nbanana\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -cd uniq.txt",
+      "stdout": "      2 apple\n      3 banana\n      2  y apple\n      2 date\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -c -u uniq.txt",
+      "stdout": "      1 Apple\n      1 cherry\n      1  x apple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -uD uniq.txt",
+      "stdout": "apple\nbanana\nbanana\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -du uniq.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all-repeated uniq.txt",
+      "stdout": "apple\napple\nbanana\nbanana\nbanana\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all-repeated=prepend uniq.txt",
+      "stdout": "\napple\napple\n\nbanana\nbanana\nbanana\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all-repeated=separate uniq.txt",
+      "stdout": "apple\napple\n\nbanana\nbanana\nbanana\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all-repeated=none uniq.txt",
+      "stdout": "apple\napple\nbanana\nbanana\nbanana\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all-repeated=p uniq.txt",
+      "stdout": "\napple\napple\n\nbanana\nbanana\nbanana\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all-repeated=bad uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: invalid argument ‘bad’ for ‘--all-repeated’\nValid arguments are:\n  - ‘none’\n  - ‘prepend’\n  - ‘separate’\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -D -c uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: printing all duplicated lines and repeat counts is meaningless\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq --group uniq.txt",
+      "stdout": "apple\napple\n\nApple\n\nbanana\nbanana\nbanana\n\ncherry\n\n x apple\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --group=prepend uniq.txt",
+      "stdout": "\napple\napple\n\nApple\n\nbanana\nbanana\nbanana\n\ncherry\n\n x apple\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --group=append uniq.txt",
+      "stdout": "apple\napple\n\nApple\n\nbanana\nbanana\nbanana\n\ncherry\n\n x apple\n\n y apple\n y apple\n\ndate\ndate\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --group=both uniq.txt",
+      "stdout": "\napple\napple\n\nApple\n\nbanana\nbanana\nbanana\n\ncherry\n\n x apple\n\n y apple\n y apple\n\ndate\ndate\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --group=separate uniq.txt",
+      "stdout": "apple\napple\n\nApple\n\nbanana\nbanana\nbanana\n\ncherry\n\n x apple\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --group=x uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: invalid argument ‘x’ for ‘--group’\nValid arguments are:\n  - ‘prepend’\n  - ‘append’\n  - ‘separate’\n  - ‘both’\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq --group -c uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq --group -d uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq --group -u uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq --group -D uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq --group -i uniq.txt",
+      "stdout": "apple\napple\nApple\n\nbanana\nbanana\nbanana\n\ncherry\n\n x apple\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 1 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f1 -c fields.txt",
+      "stdout": "      2 1 alpha x\n      1 3  beta x\n      1 4 beta y\n      1 5\tbeta y\n      1 6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 2 fields.txt",
+      "stdout": "1 alpha x\n4 beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 3 fields.txt",
+      "stdout": "1 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 5 fields.txt",
+      "stdout": "1 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 1 -i fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 2 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 2 -c fields.txt",
+      "stdout": "      2 1 alpha x\n      1 3  beta x\n      2 4 beta y\n      1 6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -w 1 fields.txt",
+      "stdout": "1 alpha x\n2 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 1 -w 2 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 1 -s 1 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 1 -w 6 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -w 0 fields.txt",
+      "stdout": "1 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 100 fields.txt",
+      "stdout": "1 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f x fields.txt",
+      "stdout": "",
+      "stderr": "uniq: x: invalid number of fields to skip\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -s x fields.txt",
+      "stdout": "",
+      "stderr": "uniq: x: invalid number of bytes to skip\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -w x fields.txt",
+      "stdout": "",
+      "stderr": "uniq: x: invalid number of bytes to compare\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -s -1 fields.txt",
+      "stdout": "",
+      "stderr": "uniq: -1: invalid number of bytes to skip\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -f 99999999999999999999 fields.txt",
+      "stdout": "1 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -w 99999999999999999999 fields.txt",
+      "stdout": "1 alpha x\n2 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --skip-fields=1 --skip-chars=1 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --check-chars=2 fields.txt",
+      "stdout": "1 alpha x\n2 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --count --repeated uniq.txt",
+      "stdout": "      2 apple\n      3 banana\n      2  y apple\n      2 date\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --unique --ignore-case uniq.txt",
+      "stdout": "cherry\n x apple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -1 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq +2 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -1 +1 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq mb.txt",
+      "stdout": "x　a\ny　a\néa\nea\nÉa\néb\nzzé\nzzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 1 mb.txt",
+      "stdout": "x　a\néa\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 1 mb.txt",
+      "stdout": "x　a\néa\néb\nzzé\nzzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 1 -c mb.txt",
+      "stdout": "      2 x　a\n      3 éa\n      1 éb\n      1 zzé\n      1 zzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -w 1 mb.txt",
+      "stdout": "x　a\ny　a\néa\nea\nÉa\néb\nzzé\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -w 3 mb.txt",
+      "stdout": "x　a\ny　a\néa\nea\nÉa\néb\nzzé\nzzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -i mb.txt",
+      "stdout": "x　a\ny　a\néa\nea\nÉa\néb\nzzé\nzzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -ic mb.txt",
+      "stdout": "      1 x　a\n      1 y　a\n      1 éa\n      1 ea\n      1 Éa\n      1 éb\n      1 zzé\n      1 zzè\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -z z.txt | cat -v",
+      "stdout": "a 1\nb 1^@c 1\nd 1^@e 2^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -z -c z.txt | cat -v",
+      "stdout": "      1 a 1\nb 1^@      1 c 1\nd 1^@      1 e 2^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -z -f 1 z.txt | cat -v",
+      "stdout": "a 1\nb 1^@c 1\nd 1^@e 2^@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -z -d -f 1 z.txt | cat -v",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq nonl.txt",
+      "stdout": "alpha beta\ngamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\na' | uniq",
+      "stdout": "a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\na' | uniq -c",
+      "stdout": "      2 a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb' | uniq -D",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\na\\n\\n\\n' | uniq -c",
+      "stdout": "      2 a\n      2 \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -c empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq < uniq.txt",
+      "stdout": "apple\nApple\nbanana\ncherry\n x apple\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq - < uniq.txt",
+      "stdout": "apple\nApple\nbanana\ncherry\n x apple\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat uniq.txt | uniq -c",
+      "stdout": "      2 apple\n      1 Apple\n      3 banana\n      1 cherry\n      1  x apple\n      2  y apple\n      2 date\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq uniq.txt -",
+      "stdout": "apple\nApple\nbanana\ncherry\n x apple\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq nope.txt",
+      "stdout": "",
+      "stderr": "uniq: nope.txt: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq sub",
+      "stdout": "",
+      "stderr": "uniq: error reading 'sub': Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq uniq.txt fields.txt nonl.txt",
+      "stdout": "",
+      "stderr": "uniq: extra operand ‘nonl.txt’\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -x uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: invalid option -- 'x'\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq --bogus uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: unrecognized option '--bogus'\nTry 'uniq --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -- uniq.txt",
+      "stdout": "apple\nApple\nbanana\ncherry\n x apple\n y apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 1 -c blanks.txt | cat -v",
+      "stdout": "      1 = 1\n      1 a\tx\n      1 a\ty\n      1 = 2\n      2 a^Kx\n      1 = 3\n      2 a^Lx\n      1 = 4\n      2 a^Mx\n      1 = 5\n      2 a^\\x\n      1 = 6\n      2 a^_x\n      1 = 7\n      2 aM-BM-^Ex\n      1 = 8\n      2 aM-BM- x\n      1 = 9\n      1 aM-aM-^ZM-^@x\n      1 aM-aM-^ZM-^@y\n      1 = 10\n      2 aM-aM- M-^Nx\n      1 = 11\n      1 aM-bM-^@M-^@x\n      1 aM-bM-^@M-^@y\n      1 = 12\n      1 aM-bM-^@M-^Fx\n      1 aM-bM-^@M-^Fy\n      1 = 13\n      2 aM-bM-^@M-^Gx\n      1 = 14\n      1 aM-bM-^@M-^Hx\n      1 aM-bM-^@M-^Hy\n      1 = 15\n      1 aM-bM-^@M-^Jx\n      1 aM-bM-^@M-^Jy\n      1 = 16\n      2 aM-bM-^@M-^Kx\n      1 = 17\n      2 aM-bM-^@M-(x\n      1 = 18\n      2 aM-bM-^@M-)x\n      1 = 19\n      2 aM-bM-^@M-/x\n      1 = 20\n      1 aM-bM-^AM-^_x\n      1 aM-bM-^AM-^_y\n      1 = 21\n      2 aM-bM-^AM- x\n      1 = 22\n      1 aM-cM-^@M-^@x\n      1 aM-cM-^@M-^@y\n      1 = 23\n      2 aM-oM-;M-?x\n      1 = 24\n      2 aM-^?x\n      1 = 25\n      2 aM-^@x\n      1 = 26\n      1 aM-bM-^@M-^Ax\n      1 aM-bM-^@M-^Ay\n      1 = 27\n      1 aM-bM-^@M-^Bx\n      1 aM-bM-^@M-^By\n      1 = 28\n      1 aM-bM-^@M-^Cx\n      1 aM-bM-^@M-^Cy\n      1 = 29\n      1 aM-bM-^@M-^Dx\n      1 aM-bM-^@M-^Dy\n      1 = 30\n      1 aM-bM-^@M-^Ex\n      1 aM-bM-^@M-^Ey\n      1 = 31\n      1 aM-bM-^@M-^Ix\n      1 aM-bM-^@M-^Iy\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 3 bytes.txt | cat -v",
+      "stdout": "xxM-^?ab\nM-cM-^@a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 2 -c bytes.txt | cat -v",
+      "stdout": "      1 xxM-^?ab\n      1 yyM-~ab\n      2 M-cM-^@a\n      1 z^@b\n      1 z^@c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -w 2 -c bytes.txt | cat -v",
+      "stdout": "      1 xxM-^?ab\n      1 yyM-~ab\n      1 M-cM-^@a\n      1 M-cM-^Aa\n      2 z^@b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 1 -w 1 -c bytes.txt | cat -v",
+      "stdout": "      1 xxM-^?ab\n      1 yyM-~ab\n      1 M-cM-^@a\n      1 M-cM-^Aa\n      2 z^@b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -w 1 -c bytes.txt | cat -v",
+      "stdout": "      1 xxM-^?ab\n      1 yyM-~ab\n      2 M-cM-^@a\n      2 z^@b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -- +1",
+      "stdout": "",
+      "stderr": "uniq: +1: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq +x fields.txt",
+      "stdout": "",
+      "stderr": "uniq: +x: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -1 -2 fields.txt",
+      "stdout": "1 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f 3 -1 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -1 -f 3 fields.txt",
+      "stdout": "1 alpha x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all=sep uniq.txt",
+      "stdout": "apple\napple\n\nbanana\nbanana\nbanana\n\n y apple\n y apple\n\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --gr=b uniq.txt",
+      "stdout": "\napple\napple\n\nApple\n\nbanana\nbanana\nbanana\n\ncherry\n\n x apple\n\n y apple\n y apple\n\ndate\ndate\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq --all-repeated prepend uniq.txt",
+      "stdout": "",
+      "stderr": "uniq: prepend: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -f +1 fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -f ' 1' fields.txt",
+      "stdout": "1 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 1k fields.txt",
+      "stdout": "",
+      "stderr": "uniq: 1k: invalid number of bytes to skip\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -w '' fields.txt",
+      "stdout": "",
+      "stderr": "uniq: : invalid number of bytes to compare\n",
+      "status": 1
+    },
+    {
+      "cmd": "uniq -w 1 -c cutoff.txt | cat -v",
+      "stdout": "      2 M-cM-^@\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uniq -s 1 -c cutoff.txt | cat -v",
+      "stdout": "      1 M-cM-^@\n      1 M-cM-^A\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

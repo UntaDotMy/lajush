@@ -1081,6 +1081,13 @@ fn wc_runs_in_process() {
     assert!(o.stdout.starts_with("wc - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
 }
 
+#[test]
+fn uniq_runs_in_process() {
+    let o = run("uniq_help", "help -d uniq");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("uniq - ") && !o.stdout.contains("bundled"), "{:?}", o.stdout);
+}
+
 /// The GNU release each tool's goldens must come from.
 fn oracle_version(tool: &str) -> &'static str {
     if tool == "sed" { "(GNU sed) 4.10" } else { "(GNU coreutils) 9.12" }
