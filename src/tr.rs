@@ -23,9 +23,9 @@ const SPEC: Spec = Spec {
     long: &[
         ("complement", false),
         ("delete", false),
-        ("help", false),
         ("squeeze-repeats", false),
         ("truncate-set1", false),
+        ("help", false),
         ("version", false),
     ],
 };

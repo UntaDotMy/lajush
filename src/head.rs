@@ -59,11 +59,11 @@ const SPEC: Spec = Spec {
     long: &[
         ("bytes", true),
         ("lines", true),
+        ("presume-input-pipe", false),
         ("quiet", false),
         ("silent", false),
         ("verbose", false),
         ("zero-terminated", false),
-        ("presume-input-pipe", false),
         ("help", false),
         ("version", false),
     ],

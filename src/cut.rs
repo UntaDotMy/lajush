@@ -27,16 +27,16 @@ const SPEC: Spec = Spec {
     long: &[
         ("bytes", true),
         ("characters", true),
-        ("complement", false),
-        ("delimiter", true),
         ("fields", true),
-        ("help", false),
+        ("delimiter", true),
         ("no-partial", false),
+        ("whitespace-delimited", false),
         ("only-delimited", false),
         ("output-delimiter", true),
-        ("version", false),
-        ("whitespace-delimited", false),
+        ("complement", false),
         ("zero-terminated", false),
+        ("help", false),
+        ("version", false),
     ],
 };
 
