@@ -153,7 +153,7 @@ fn parse_list(text: &str, positions: bool, complement: bool) -> Result<Ranges, S
                     Some(v) if v != u64::MAX => value = v,
                     _ => {
                         let digits = bytes[num_start..].iter().take_while(|b| b.is_ascii_digit()).count();
-                        let number = gnu_quote(text[num_start..num_start + digits].as_bytes());
+                        let number = gnu_quote(&text.as_bytes()[num_start..num_start + digits]);
                         return Err(if positions {
                             format!("byte/character offset {number} is too large")
                         } else {
@@ -163,7 +163,7 @@ fn parse_list(text: &str, positions: bool, complement: bool) -> Result<Ranges, S
                 }
             }
             Some(_) => {
-                let rest = gnu_quote(text[i..].as_bytes());
+                let rest = gnu_quote(&text.as_bytes()[i..]);
                 return Err(if positions {
                     format!("invalid byte/character position {rest}")
                 } else {
