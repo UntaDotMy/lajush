@@ -1,0 +1,1414 @@
+{
+  "oracle": {
+    "version": "sed (GNU sed) 4.10",
+    "path": "/home/runner/work/_temp/gnu/sed-4.10/sed/sed",
+    "locale": "C.UTF-8",
+    "commit": "5bafcb1a1f51fc10729e4c24b6e750444ebf8042"
+  },
+  "cases": [
+    {
+      "cmd": "sed -n 2p words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '$p' words.txt",
+      "stdout": "  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 2,4p words.txt",
+      "stdout": "\tfour\nfive six seven eight\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '$!p' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '2!d' words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 3,1p words.txt",
+      "stdout": "five six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 2,+2p words.txt",
+      "stdout": "\tfour\nfive six seven eight\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 2,~4p uniq.txt",
+      "stdout": "apple\nApple\nbanana\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 1~3p uniq.txt",
+      "stdout": "apple\nbanana\ncherry\n y apple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 0~4p uniq.txt",
+      "stdout": "banana\n x apple\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed -n 0~3p",
+      "stdout": "3\n6\n9\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed 2~3d",
+      "stdout": "1\n3\n4\n6\n7\n9\n10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed -n 3,~4p",
+      "stdout": "3\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed -n 7,3p",
+      "stdout": "7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed -n '/5/,3p'",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed -n '2,/[0-9]/p'",
+      "stdout": "2\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed -n '0,/1/p'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed -n '1,/1/p'",
+      "stdout": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 | sed '5,$d'",
+      "stdout": "1\n2\n3\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 12 | sed -n '/1/{/2/p}'",
+      "stdout": "12\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/two/,/six/p' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/apple/Ip' uniq.txt",
+      "stdout": "apple\napple\nApple\n x apple\n y apple\n y apple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '\\%an%p' uniq.txt",
+      "stdout": "banana\nbanana\nbanana\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '\\,a\\,b,p' csv.txt",
+      "stdout": "a,b,c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/two/,/six/{/four/!p}' words.txt",
+      "stdout": "one two  three\nfive six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '$p' words.txt empty.txt",
+      "stdout": "  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -s -n '$p' words.txt nonl.txt",
+      "stdout": "  nine\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '$=' words.txt uniq.txt",
+      "stdout": "17\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -s -n '$=' words.txt uniq.txt",
+      "stdout": "5\n12\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed = nonl.txt",
+      "stdout": "1\nalpha beta\n2\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/one/=' words.txt",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed F words.txt",
+      "stdout": "words.txt\none two  three\nwords.txt\n\tfour\nwords.txt\nfive six seven eight\nwords.txt\n\nwords.txt\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed -s F",
+      "stdout": "-\n1\n-\n2\n-\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '1d' words.txt uniq.txt",
+      "stdout": "\tfour\nfive six seven eight\n\n  nine\napple\napple\nApple\nbanana\nbanana\nbanana\ncherry\n x apple\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -s '1d' words.txt uniq.txt",
+      "stdout": "\tfour\nfive six seven eight\n\n  nine\napple\nApple\nbanana\nbanana\nbanana\ncherry\n x apple\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 2p - < words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt | sed -n '$p'",
+      "stdout": "  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 3q words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 3Q words.txt",
+      "stdout": "one two  three\n\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 2q5 words.txt",
+      "stdout": "one two  three\n\tfour\n",
+      "stderr": "",
+      "status": 5
+    },
+    {
+      "cmd": "sed 2Q7 words.txt",
+      "stdout": "one two  three\n",
+      "stderr": "",
+      "status": 7
+    },
+    {
+      "cmd": "seq 3 | sed 'q 3'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 3
+    },
+    {
+      "cmd": "sed 2q words.txt nonl.txt",
+      "stdout": "one two  three\n\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed -n '2{p;q}'",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed '$Q'",
+      "stdout": "1\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed p nonl.txt",
+      "stdout": "alpha beta\nalpha beta\ngamma\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n p nonl.txt",
+      "stdout": "alpha beta\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '$d' nonl.txt",
+      "stdout": "alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '$a end' nonl.txt",
+      "stdout": "alpha beta\ngamma\nend\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed G nonl.txt",
+      "stdout": "alpha beta\n\ngamma\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'H;${x;p}' nonl.txt",
+      "stdout": "\nalpha beta\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed s/a/A/ uniq.txt",
+      "stdout": "Apple\nApple\nApple\nbAnana\nbAnana\nbAnana\ncherry\n x Apple\n y Apple\n y Apple\ndAte\ndAte\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed s/a/A/g uniq.txt",
+      "stdout": "Apple\nApple\nApple\nbAnAnA\nbAnAnA\nbAnAnA\ncherry\n x Apple\n y Apple\n y Apple\ndAte\ndAte\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed s/a/A/2 uniq.txt",
+      "stdout": "apple\napple\nApple\nbanAna\nbanAna\nbanAna\ncherry\n x apple\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed s/a/A/2g uniq.txt",
+      "stdout": "apple\napple\nApple\nbanAnA\nbanAnA\nbanAnA\ncherry\n x apple\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n s/apple/X/p uniq.txt",
+      "stdout": "X\nX\n x X\n y X\n y X\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed s/APPLE/x/I uniq.txt",
+      "stdout": "x\nx\nx\nbanana\nbanana\nbanana\ncherry\n x x\n y x\n y x\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed s/APPLE/x/gi uniq.txt",
+      "stdout": "x\nx\nx\nbanana\nbanana\nbanana\ncherry\n x x\n y x\n y x\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\(.\\)\\(.\\)/\\2\\1/' words.txt",
+      "stdout": "noe two  three\nf\tour\nifve six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -E 's/(.)(.)/\\2\\1/g' words.txt",
+      "stdout": "no ewt ot rhee\nf\tuor\nifevs xis venee gith\n\n  inen\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -r 's/(x)?y/[\\1]/' fields.txt",
+      "stdout": "1 alpha x\n2 alpha x\n3  beta x\n4 beta []\n5\tbeta []\n6 Beta []\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/[aeiou]/<&>/g' words.txt",
+      "stdout": "<o>n<e> tw<o>  thr<e><e>\n\tf<o><u>r\nf<i>v<e> s<i>x s<e>v<e>n <e><i>ght\n\n  n<i>n<e>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/one/a\\&b/' words.txt",
+      "stdout": "a&b two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/one/[\\0]/' words.txt",
+      "stdout": "[one] two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/a*/x/g' uniq.txt",
+      "stdout": "xpxpxlxex\nxpxpxlxex\nxAxpxpxlxex\nxbxnxnx\nxbxnxnx\nxbxnxnx\nxcxhxexrxrxyx\nx xxx xpxpxlxex\nx xyx xpxpxlxex\nx xyx xpxpxlxex\nxdxtxex\nxdxtxex\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/b*/-/g' csv.txt",
+      "stdout": "-a-,-,-c-\n-1-,-2-,-3-\n-n-o- -c-o-m-m-a-\n-,-,-\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/x*/-/2' csv.txt",
+      "stdout": "a-,b,c\n1-,2,3\nn-o comma\n,-,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'hello\\n' | sed 's/l*/X/g'",
+      "stdout": "XhXeXoX\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | sed 's/b*/X/2'",
+      "stdout": "aXc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | sed -E 's/b?/X/g'",
+      "stdout": "XaXcX\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aaa\\n' | sed s/a/b/3",
+      "stdout": "aab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a.b.c\\n' | sed 's/\\./-/2g'",
+      "stdout": "a.b-c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a/b/c\\n' | sed 's|/|:|g'",
+      "stdout": "a:b:c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a/b\\n' | sed 's/[/]/X/'",
+      "stdout": "aXb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a|b\\n' | sed 's|a\\|b|X|'",
+      "stdout": "X\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\n' | sed 's/a\\|b/X/g'",
+      "stdout": "XX\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aXb\\n' | sed s/x/-/I",
+      "stdout": "a-b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'foo bar\\n' | sed 's/\\(foo\\) \\(bar\\)/\\2 \\1/'",
+      "stdout": "bar foo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\w\\+/\\u&/g' words.txt",
+      "stdout": "One Two  Three\n\tFour\nFive Six Seven Eight\n\n  Nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/.*/\\U&/' words.txt",
+      "stdout": "ONE TWO  THREE\n\tFOUR\nFIVE SIX SEVEN EIGHT\n\n  NINE\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\(\\w\\+\\) \\(\\w\\+\\)/\\U\\1\\E \\2/' words.txt",
+      "stdout": "ONE two  three\n\tfour\nFIVE six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -E 's/(\\w)(\\w*)/\\U\\1\\L\\2/g' uniq.txt",
+      "stdout": "Apple\nApple\nApple\nBanana\nBanana\nBanana\nCherry\n X Apple\n Y Apple\n Y Apple\nDate\nDate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\w\\+/\\L\\u&/g' uniq.txt",
+      "stdout": "Apple\nApple\nApple\nBanana\nBanana\nBanana\nCherry\n X Apple\n Y Apple\n Y Apple\nDate\nDate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\w\\+/\\U\\l&/g' uniq.txt",
+      "stdout": "aPPLE\naPPLE\naPPLE\nbANANA\nbANANA\nbANANA\ncHERRY\n x aPPLE\n y aPPLE\n y aPPLE\ndATE\ndATE\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/e/\\n/g' words.txt",
+      "stdout": "on\n two  thr\n\n\n\tfour\nfiv\n six s\nv\nn \night\n\n  nin\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/e/\\t/' words.txt | sed -n l",
+      "stdout": "on\\t two  three$\n\\tfour$\nfiv\\t six seven eight$\n$\n  nin\\t$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\x41/Z/' uniq.txt",
+      "stdout": "apple\napple\nZpple\nbanana\nbanana\nbanana\ncherry\n x apple\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/a/\\x26/' uniq.txt",
+      "stdout": "&pple\n&pple\nApple\nb&nana\nb&nana\nb&nana\ncherry\n x &pple\n y &pple\n y &pple\nd&te\nd&te\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\o141/Q/' uniq.txt",
+      "stdout": "Qpple\nQpple\nApple\nbQnana\nbQnana\nbQnana\ncherry\n x Qpple\n y Qpple\n y Qpple\ndQte\ndQte\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/\\d97/Q/' uniq.txt",
+      "stdout": "Qpple\nQpple\nApple\nbQnana\nbQnana\nbQnana\ncherry\n x Qpple\n y Qpple\n y Qpple\ndQte\ndQte\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/p/\\cA/' uniq.txt | sed -n l",
+      "stdout": "a\\001ple$\na\\001ple$\nA\\001ple$\nbanana$\nbanana$\nbanana$\ncherry$\n x a\\001ple$\n y a\\001ple$\n y a\\001ple$\ndate$\ndate$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/a/b/;s/b/c/' csv.txt",
+      "stdout": "c,b,c\n1,2,3\nno commc\n,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -e s/a/1/ -e s/b/2/ csv.txt",
+      "stdout": "1,2,c\n1,2,3\nno comm1\n,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed --expression=s/a/z/ csv.txt",
+      "stdout": "z,b,c\n1,2,3\nno commz\n,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 's/x/X/w out1.txt' fields.txt && cat out1.txt",
+      "stdout": "1 alpha X\n2 alpha X\n3  beta X\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/é/E/g' utf8.txt",
+      "stdout": "hEllo wörld\n日本語 テキスト\ncafE\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/./[&]/3' utf8.txt",
+      "stdout": "hé[l]lo wörld\n日本[語] テキスト\nca[f]é\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -E 's/[[:upper:]]+/U/' uniq.txt",
+      "stdout": "apple\napple\nUpple\nbanana\nbanana\nbanana\ncherry\n x apple\n y apple\n y apple\ndate\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/^\\s/p' words.txt",
+      "stdout": "\tfour\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/\\bfive\\b/p' words.txt",
+      "stdout": "five six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/\\<s/p' words.txt",
+      "stdout": "five six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/e\\>/p' words.txt",
+      "stdout": "one two  three\nfive six seven eight\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n -E '/p{2}/p' uniq.txt",
+      "stdout": "apple\napple\nApple\n x apple\n y apple\n y apple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/p\\{2\\}/p' uniq.txt",
+      "stdout": "apple\napple\nApple\n x apple\n y apple\n y apple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/^$/=' words.txt",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/^two/2/M'",
+      "stdout": "one\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/one$/1/M'",
+      "stdout": "1\ntwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/^two/2/'",
+      "stdout": "one\ntwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/e.t/X/'",
+      "stdout": "onXwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/e[^a]t/X/'",
+      "stdout": "onXwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/e.t/X/M'",
+      "stdout": "one\ntwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/$/!/Mg'",
+      "stdout": "one!\ntwo!\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/^/>/Mg'",
+      "stdout": ">one\n>two\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed 'N;s/\\`/>/Mg'",
+      "stdout": ">one\ntwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\n' | sed -n 'N;/^two/Mp'",
+      "stdout": "one\ntwo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed N words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '$!N;s/\\n/ /' words.txt",
+      "stdout": "one two  three \tfour\nfive six seven eight \n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'N;P;D' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'N;N;s/\\n/+/g' words.txt",
+      "stdout": "one two  three+\tfour+five six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed ':a;N;$!ba;s/\\n/,/g' words.txt",
+      "stdout": "one two  three,\tfour,five six seven eight,,  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '$!N;$!D' words.txt",
+      "stdout": "\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'n;d' words.txt",
+      "stdout": "one two  three\nfive six seven eight\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'n;p' words.txt",
+      "stdout": "\tfour\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 5 | sed 'n;n;s/$/x/'",
+      "stdout": "1\n2\n3x\n4\n5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 6 | sed -n 'p;n'",
+      "stdout": "1\n3\n5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'h;n;G;p' words.txt",
+      "stdout": "\tfour\none two  three\n\nfive six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'H;${x;s/\\n/,/g;p}' words.txt",
+      "stdout": ",one two  three,\tfour,five six seven eight,,  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '1!G;h;$!d' words.txt",
+      "stdout": "  nine\n\nfive six seven eight\n\tfour\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed G",
+      "stdout": "1\n\n2\n\n3\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed 'x;G'",
+      "stdout": "\n1\n1\n2\n2\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed -n 'x;p'",
+      "stdout": "\n1\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'z;s/^$/empty/' words.txt",
+      "stdout": "empty\nempty\nempty\nempty\nempty\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed ':a;s/o/0/;ta' words.txt",
+      "stdout": "0ne tw0  three\n\tf0ur\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/o/0/;t;s/e/3/' words.txt",
+      "stdout": "0ne two  three\n\tf0ur\nfiv3 six seven eight\n\n  nin3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/o/0/;T;s/e/3/' words.txt",
+      "stdout": "0n3 two  three\n\tf0ur\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'b end;s/o/0/;:end' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1234567\\n' | sed -E ':a;s/^([0-9]+)([0-9]{3})/\\1,\\2/;ta'",
+      "stdout": "1,234,567\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/two/{n;p}' words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '2{p;p}' words.txt",
+      "stdout": "one two  three\n\tfour\n\tfour\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '/^$/d' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '2a hello' words.txt",
+      "stdout": "one two  three\n\tfour\nhello\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '2i\\  hello' words.txt",
+      "stdout": "one two  three\n  hello\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed '2a   two-a'",
+      "stdout": "1\n2\ntwo-a\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '2c changed' words.txt",
+      "stdout": "one two  three\nchanged\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '2,3c changed' words.txt",
+      "stdout": "one two  three\nchanged\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '2,3!c changed' words.txt",
+      "stdout": "changed\n\tfour\nfive six seven eight\nchanged\nchanged\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '$!a ---' words.txt",
+      "stdout": "one two  three\n---\n\tfour\n---\nfive six seven eight\n---\n\n---\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 7 | sed '0~3a ---'",
+      "stdout": "1\n2\n3\n---\n4\n5\n6\n---\n7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -e '1a\\' -e 'x\\' -e y words.txt",
+      "stdout": "one two  three\nx\ny\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed '1d;a x'",
+      "stdout": "2\nx\n3\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | sed '2{=;p}'",
+      "stdout": "1\n2\n2\n2\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '1r nonl.txt' words.txt",
+      "stdout": "one two  three\nalpha beta\ngamma\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'r nofile' fields.txt",
+      "stdout": "1 alpha x\n2 alpha x\n3  beta x\n4 beta y\n5\tbeta y\n6 Beta y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'R uniq.txt' words.txt",
+      "stdout": "one two  three\napple\n\tfour\napple\nfive six seven eight\nApple\n\nbanana\n  nine\nbanana\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '2w out2.txt' words.txt && cat out2.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'W out3.txt' words.txt && cat out3.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '1w /dev/stdout' words.txt",
+      "stdout": "one two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed y/abc/xyz/ csv.txt",
+      "stdout": "x,y,z\n1,2,3\nno zommx\n,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 'y/é/E/' utf8.txt",
+      "stdout": "hEllo wörld\n日本語 テキスト\ncafE\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\n' | sed 'y/abc/\\n\\t\\\\/' | sed -n l",
+      "stdout": "$\n\\t\\\\$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a/b\\n' | sed 'y,/,|,'",
+      "stdout": "a|b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n l tabs.txt",
+      "stdout": "a\\tb$\n\\t\\tx$\nabcdefghij$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n l utf8.txt",
+      "stdout": "h\\303\\251llo w\\303\\266rld$\n\\346\\227\\245\\346\\234\\254\\350\\252\\236 \\343\\203\\206\\343\\202\\255\\343\\202\\\n\\271\\343\\203\\210$\ncaf\\303\\251$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'l 5' words.txt",
+      "stdout": "one \\\ntwo \\\n thr\\\nee$\n\\tfo\\\nur$\nfive\\\n six\\\n sev\\\nen e\\\night$\n$\n  ni\\\nne$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -l 6 -n l words.txt",
+      "stdout": "one t\\\nwo  t\\\nhree$\n\\tfou\\\nr$\nfive \\\nsix s\\\neven \\\neight$\n$\n  nin\\\ne$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n --line-length=5 l words.txt",
+      "stdout": "one \\\ntwo \\\n thr\\\nee$\n\\tfo\\\nur$\nfive\\\n six\\\n sev\\\nen e\\\night$\n$\n  ni\\\nne$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'l 0' words.txt",
+      "stdout": "one two  three$\n\\tfour$\nfive six seven eight$\n$\n  nine$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n 'l 1' words.txt",
+      "stdout": "\\\no\\\nn\\\ne\\\n \\\nt\\\nw\\\no\\\n \\\n \\\nt\\\nh\\\nr\\\ne\\\ne$\n\\\n\\t\\\nf\\\no\\\nu\\\nr$\n\\\nf\\\ni\\\nv\\\ne\\\n \\\ns\\\ni\\\nx\\\n \\\ns\\\ne\\\nv\\\ne\\\nn\\\n \\\ne\\\ni\\\ng\\\nh\\\nt$\n$\n\\\n \\\n \\\nn\\\ni\\\nn\\\ne$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n l nonl.txt",
+      "stdout": "alpha beta$\ngamma$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -z 's/\\n/,/g' words.txt",
+      "stdout": "one two  three,\tfour,five six seven eight,,  nine,",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | sed -z 's/^./X/'",
+      "stdout": "X\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '2p\\n' > sc.sed && sed -n -f sc.sed words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 's/one/1/\\n$a\\\\\\nlast\\n' > sc2.sed && sed -f sc2.sed words.txt",
+      "stdout": "1 two  three\n\tfour\nfive six seven eight\n\n  nine\nlast\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '#n\\n2p\\n' > sc3.sed && sed -f sc3.sed words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -e '#n' -e 2p words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed '#n' words.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '2p # comment' words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n --posix 2p words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -u -n 2p words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed --quiet 2p words.txt",
+      "stdout": "\tfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt > w1 && sed -i 's/o/0/' w1 && cat w1",
+      "stdout": "0ne two  three\n\tf0ur\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt > w2 && sed -i.bak '1d' w2 && cat w2 w2.bak",
+      "stdout": "\tfour\nfive six seven eight\n\n  nine\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt > w3 && cat csv.txt > w4 && sed -i '$d' w3 w4 && cat w3 w4",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\na,b,c\n1,2,3\nno comma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt > w5 && sed -n -i '$=' w5 && cat w5",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -i p nofile",
+      "stdout": "",
+      "stderr": "sed: can't read nofile: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sed",
+      "stdout": "",
+      "stderr": "Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the 'l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -n",
+      "stdout": "",
+      "stderr": "Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the 'l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed --bogus words.txt",
+      "stdout": "",
+      "stderr": "sed: unrecognized option '--bogus'\nUsage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the 'l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -x words.txt",
+      "stdout": "",
+      "stderr": "sed: invalid option -- 'x'\nUsage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the 'l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed k words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 1: unknown command: 'k'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed s/a/b words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 5: unterminated 's' command\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed s/a/b/q words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 7: unknown option to 's'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed s/a/b/gg words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 8: multiple 'g' options to 's' command\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed s/a/b/pp words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 8: multiple 'p' options to 's' command\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed s/a/b/2p3 words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 9: multiple number options to 's' command\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed s/a/b/0 words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 7: number option to 's' command may not be zero\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/\\(a/b/' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 8: Unmatched ( or \\(\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -E 's/a/\\1/' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 7: invalid reference \\1 on 's' command's RHS\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/a/\\1/' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 7: invalid reference \\1 on 's' command's RHS\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '/a/,p' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 5: unexpected ','\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 0p words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 2: invalid usage of line address 0\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '0,5p' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 4: invalid usage of line address 0\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed +1p words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 2: invalid usage of +N or ~N as first address\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 1,2,3p words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 4: unknown command: ','\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '1!!p' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 3: multiple '!'s\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '1#x' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 2: comments don't accept any addresses\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '1:a' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 2: : doesn't want any addresses\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed : words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 1: \":\" lacks a label\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 1,2q words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 4: command only uses one address\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 1,2= words.txt",
+      "stdout": "1\none two  three\n2\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed r words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 1: missing filename in r/R/w/W commands\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed y/abc/ words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 6: unterminated 'y' command\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed y/abc/xy/ words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 9: 'y' command strings have different lengths\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed /x words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 2: unterminated address regex\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 'p x' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 3: extra characters after command\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '{p' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 0: unmatched '{'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 'p}' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 2: unexpected '}'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '1}' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 2: unexpected '}'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed bx words.txt",
+      "stdout": "",
+      "stderr": "sed: can't find label for jump to 'x'\n",
+      "status": 4
+    },
+    {
+      "cmd": "sed a words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 1: expected \\ after 'a', 'c' or 'i'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed '//p' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 0: no previous regular expression\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -n '/one/{//p}' words.txt",
+      "stdout": "one two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n '/one/,//p' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/[/x/' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 6: unterminated 's' command\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -e 's/a/b/' -e words.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed -n -e p -e '}' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #2, char 1: unexpected '}'\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed --sandbox 'r x' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed --sandbox 'w x' words.txt",
+      "stdout": "",
+      "stderr": "sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed -f nofile.sed words.txt",
+      "stdout": "",
+      "stderr": "sed: couldn't open file nofile.sed: No such file or directory\n",
+      "status": 4
+    },
+    {
+      "cmd": "sed -n p nofile words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "sed: can't read nofile: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sed -n p sub words.txt",
+      "stdout": "",
+      "stderr": "sed: read error on sub: Is a directory\n",
+      "status": 4
+    },
+    {
+      "cmd": "sed -n '$p' words.txt nofile",
+      "stdout": "  nine\n",
+      "stderr": "sed: can't read nofile: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "sed --help",
+      "stdout": "Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the 'l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\nE-mail bug reports to: <bug-sed@gnu.org>.\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed --version",
+      "stdout": "sed (GNU sed) 4.10\nCopyright (C) 2026 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>.\nThis is free software: you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.\n\nWritten by Jay Fenlason, Tom Lord, Ken Pizzini,\nPaolo Bonzini, Jim Meyering, and Assaf Gordon.\n\nThis sed program was built without SELinux support.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\nE-mail bug reports to: <bug-sed@gnu.org>.\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
