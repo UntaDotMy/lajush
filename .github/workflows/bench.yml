@@ -1,0 +1,40 @@
+# Times lajush against the latest fastsh release and PowerShell 7 and 5.1 on
+# a GitHub Windows runner; started by hand (gh workflow run bench.yml). The
+# table lands in the run's summary.
+name: bench
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust 1.99.0
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+          rustc --version
+      - name: Download the latest fastsh release and check it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = gh release view -R QwinkleTee/fastsh --json tagName --jq .tagName
+          if ($LASTEXITCODE -or -not $tag) { throw "no fastsh release tag" }
+          New-Item -ItemType Directory fastsh | Out-Null
+          gh release download $tag -R QwinkleTee/fastsh --dir fastsh --pattern fastsh-windows-x86_64.exe --pattern SHA256SUMS.txt
+          if ($LASTEXITCODE) { exit 1 }
+          $want = (Select-String -Path fastsh/SHA256SUMS.txt -Pattern 'fastsh-windows-x86_64\.exe' | Select-Object -First 1).Line.Split(' ')[0]
+          $got = (Get-FileHash fastsh/fastsh-windows-x86_64.exe -Algorithm SHA256).Hash
+          if (-not $want -or $got -ne $want.ToUpper()) { throw "fastsh checksum mismatch: $got vs $want" }
+          "fastsh $tag, sha256 $got" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "FASTSH_EXE=$PWD\fastsh\fastsh-windows-x86_64.exe" | Add-Content $env:GITHUB_ENV
+      - name: Bench
+        run: cargo bench --locked --bench calls
