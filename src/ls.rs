@@ -1065,25 +1065,25 @@ enum FileType {
     Symlink,
 }
 
-/// What `stat` gives for one file.
+/// What `stat` gives for one file (also read by `find`).
 #[derive(Clone, Default, Debug)]
-struct Stat {
-    is_dir: bool,
-    is_symlink: bool,
-    readonly: bool,
-    size: u64,
-    blocks: u64,
-    nlink: u64,
-    ino: u64,
-    dev: u64,
-    mtime: Option<SystemTime>,
-    atime: Option<SystemTime>,
-    ctime: Option<SystemTime>,
-    btime: Option<SystemTime>,
-    owner: Option<String>,
-    group: Option<String>,
-    owner_id: u64,
-    group_id: u64,
+pub(crate) struct Stat {
+    pub(crate) is_dir: bool,
+    pub(crate) is_symlink: bool,
+    pub(crate) readonly: bool,
+    pub(crate) size: u64,
+    pub(crate) blocks: u64,
+    pub(crate) nlink: u64,
+    pub(crate) ino: u64,
+    pub(crate) dev: u64,
+    pub(crate) mtime: Option<SystemTime>,
+    pub(crate) atime: Option<SystemTime>,
+    pub(crate) ctime: Option<SystemTime>,
+    pub(crate) btime: Option<SystemTime>,
+    pub(crate) owner: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) owner_id: u64,
+    pub(crate) group_id: u64,
 }
 
 struct FileInfo {
@@ -2158,7 +2158,7 @@ fn fnmatch(pattern: &[u8], name: &[u8]) -> bool {
 // ---- Windows file information ----
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use super::Stat;
     use std::collections::HashMap;
     use std::io;
@@ -2218,7 +2218,7 @@ mod win {
 
     /// The file's information; `follow` follows a link; `owner` reads its
     /// owner and group too.
-    pub(super) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
+    pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
         let (h, with_owner) = if owner {
             match open(path, follow, FILE_READ_ATTRIBUTES | READ_CONTROL) {
                 Ok(h) => (h, true),
@@ -2342,12 +2342,12 @@ mod win {
 }
 
 #[cfg(not(windows))]
-mod win {
+pub(crate) mod win {
     use super::Stat;
     use std::io;
     use std::path::Path;
 
-    pub(super) fn stat(path: &Path, follow: bool, _owner: bool) -> io::Result<Stat> {
+    pub(crate) fn stat(path: &Path, follow: bool, _owner: bool) -> io::Result<Stat> {
         let m = if follow { std::fs::metadata(path)? } else { std::fs::symlink_metadata(path)? };
         Ok(Stat {
             is_dir: m.is_dir(),
