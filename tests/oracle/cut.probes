@@ -1,0 +1,146 @@
+# GNU cut probes: one bash command line per line, run in a copy of fixtures/
+# with stdin from the null device. Probes must not write files: every row of
+# a file shares one fixture copy. Goldens come only from the oracle workflow.
+cut -f1 cutf.txt
+cut -f2 cutf.txt
+cut -f1,3 cutf.txt
+cut -f2- cutf.txt
+cut -f-2 cutf.txt
+cut -f3,1 cutf.txt
+cut -f1-2,2-3 cutf.txt
+cut -f5 cutf.txt
+cut -f2-,1 cutf.txt
+cut -f-1,3- cutf.txt
+cut -f '1 2' cutf.txt
+cut -s -f2 cutf.txt
+cut -s -f1 cutf.txt
+cut -f2 --complement cutf.txt
+cut -s -f1 --complement cutf.txt
+cut -f1-2 --complement cutf.txt
+cut -f2 --output-delimiter=: cutf.txt
+cut -f1,3 -O '::' cutf.txt
+cut -f1,3 --output-delimiter= cutf.txt | cat -v
+cut -f1,3 -O € cutf.txt
+cut -d, -f2 csv.txt
+cut -d, -f1,3 csv.txt
+cut -d , -s -f2 csv.txt
+cut -d, -f2- --output-delimiter=' | ' csv.txt
+cut -d, -f4 csv.txt
+cut -d, -f1 --complement csv.txt
+cut -d € -f2 euro.txt
+cut -d € -f1,3 euro.txt
+cut -d € -s -f1 euro.txt
+cut -d € -f2 -O - euro.txt
+cut -d é -f2 mb.txt
+cut -d ab -f1 csv.txt
+cut -d '' -f1 z.txt | cat -v
+cut -d '' -f2 z.txt | cat -v
+cut -d $'\n' -f1 cutf.txt
+cut -d $'\n' -f2 cutf.txt
+cut -d $'\n' -f1,3 csv.txt
+cut -d $'\x80' -f1 bytes.txt | cat -v
+cut -b1-3 mb.txt | cat -v
+cut -b2 mb.txt | cat -v
+cut -b1-2 -n mb.txt | cat -v
+cut -b2 -n mb.txt | cat -v
+cut -b3- -n mb.txt | cat -v
+cut -b1,3-4 --output-delimiter=: csv.txt
+cut -b2 --complement csv.txt
+cut -b1-2 bytes.txt | cat -v
+cut -c1 mb.txt
+cut -c2-3 mb.txt
+cut -c2- mb.txt
+cut -c-2 mb.txt
+cut -c1,3 mb.txt
+cut -c2 --complement mb.txt
+cut -c1-2 --output-delimiter=: mb.txt
+cut -c1,3 --output-delimiter=: mb.txt
+cut -c1,2,3 -O '|' csv.txt
+cut -c1-2,2-3 csv.txt
+cut -c2 -n mb.txt
+cut -c1-2 bytes.txt | cat -v
+cut -c3 bytes.txt | cat -v
+cut -c1 cutoff.txt | cat -v
+cut -c1 cutf.txt
+cut -w -f1 ws.txt
+cut -w -f2 ws.txt
+cut -w -f1,3 ws.txt
+cut -w -f2- ws.txt
+cut -w -s -f2 ws.txt
+cut -w -f2 --complement ws.txt
+cut -w -f2 -O , ws.txt
+cut --whitespace-delimited=trimmed -f1 ws.txt
+cut --whitespace-delimited=trimmed -f2 ws.txt
+cut --whitespace-delimited=trimmed -s -f1 ws.txt
+cut --whitespace-delimited=t -f2- ws.txt
+cut --whitespace-delimited=x -f1 ws.txt
+cut --whitespace-delimited -f2 ws.txt
+cut -F 2 ws.txt
+cut -F 1,2 ws.txt
+cut -F 1,2 -O : ws.txt
+cut -F2 cutf.txt
+cut -w -f2 blanks.txt | cat -v
+cut -w -d, -f1 ws.txt
+cut -d, -w -f1 ws.txt
+cut -F 1 -d, csv.txt
+cut -z -f2 zt.txt | cat -v
+cut -z -c1 z.txt | cat -v
+cut -z -d ' ' -f2 z.txt | cat -v
+cut -c1 nonl.txt
+cut -f1 nonl.txt
+cut -c1 empty.txt
+cut -f1 empty.txt
+printf 'a\tb' | cut -f2
+printf 'abc' | cut -c2
+printf '\n\n' | cut -f1
+printf 'a\tb\n' | cut -f1 -s --complement
+cut -c1 < mb.txt
+cut -f1 - < cutf.txt
+cut -f1 cutf.txt - < csv.txt
+cut -f1 cutf.txt nope.txt
+cut -f1 nope.txt cutf.txt
+cut -f1 sub
+cut cutf.txt
+cut
+cut -f
+cut -f0 cutf.txt
+cut -c0 mb.txt
+cut -b0 mb.txt
+cut -f 2-1 cutf.txt
+cut -c 3-1 mb.txt
+cut -f - cutf.txt
+cut -c - mb.txt
+cut -f x cutf.txt
+cut -c x mb.txt
+cut -f '' cutf.txt
+cut -c '' mb.txt
+cut -f 1,,2 cutf.txt
+cut -f 1, cutf.txt
+cut -f ,1 cutf.txt
+cut -f 1-2-3 cutf.txt
+cut -f 0-2 cutf.txt
+cut -f -0 cutf.txt
+cut -f 1- -f 2 cutf.txt
+cut -b1 -c1 mb.txt
+cut -c1 -d, mb.txt
+cut -c1 -s mb.txt
+cut -b1 -w mb.txt
+cut -b1 -O : csv.txt
+cut -f 99999999999999999999 cutf.txt
+cut -c 99999999999999999999 mb.txt
+cut -f 1-99999999999999999999 cutf.txt
+cut -f 18446744073709551615 cutf.txt
+cut -f 18446744073709551614 cutf.txt
+cut --fields=1 --delimiter=, csv.txt
+cut --bytes=1-2 csv.txt
+cut --characters=2 mb.txt
+cut --only-delimited -f1 cutf.txt
+cut --zero-terminated -c1 z.txt | cat -v
+cut --no-partial -b1 mb.txt | cat -v
+cut --comp -f1 cutf.txt
+cut --output-d=: -f1,2 cutf.txt
+cut -n -f1 cutf.txt
+cut -x cutf.txt
+cut --bogus cutf.txt
+cut -f1 -- cutf.txt
+cut -f1 -- -
