@@ -13,9 +13,8 @@ use brush_core::rawbytes;
 use brush_core::ExecutionResult;
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, read_some};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, os_error_text, read_some};
 use crate::getopt::{Item, Spec, scan};
-use crate::utf8::step;
 
 const SPEC: Spec = Spec {
     flags: "AcCdst",
@@ -271,32 +270,6 @@ fn printable_str(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Text quoted as GNU's `quote` does in a UTF-8 locale, with `'` for its
-/// curly quotes: a backslash doubled, control characters escaped, and a
-/// byte that is not UTF-8 in octal.
-fn quote(bytes: &[u8]) -> String {
-    let mut out = String::from("'");
-    let mut at = 0;
-    while at < bytes.len() {
-        let (n, c) = step(&bytes[at..]);
-        match c {
-            Some('\\') => out.push_str("\\\\"),
-            Some('\u{7}') => out.push_str("\\a"),
-            Some('\u{8}') => out.push_str("\\b"),
-            Some('\u{c}') => out.push_str("\\f"),
-            Some('\n') => out.push_str("\\n"),
-            Some('\r') => out.push_str("\\r"),
-            Some('\t') => out.push_str("\\t"),
-            Some('\u{b}') => out.push_str("\\v"),
-            Some(c) if !c.is_control() => out.push(c),
-            _ => bytes[at..at + n].iter().for_each(|b| out.push_str(&format!("\\{b:03o}"))),
-        }
-        at += n;
-    }
-    out.push('\'');
-    out
-}
-
 /// An argument with its escapes read: the bytes, and which came from an
 /// escape.
 struct Unquoted {
@@ -407,7 +380,7 @@ fn bracketed_repeat(es: &Unquoted, start: usize) -> Result<Option<(u8, u64, usiz
                 let base = if digits[0] == b'0' { 8 } else { 10 };
                 match parse_count(&es.s[start + 2..], base) {
                     Some((n, end)) if end == digits.len() && n <= MAX_COUNT => n,
-                    _ => return Err(format!("invalid repeat count {} in [c*n] construct", quote(printable_str(digits).as_bytes()))),
+                    _ => return Err(format!("invalid repeat count {} in [c*n] construct", gnu_quote(printable_str(digits).as_bytes()))),
                 }
             };
             return Ok(Some((es.s[start], count, i)));
@@ -461,7 +434,7 @@ fn build(es: &Unquoted) -> Result<Set, String> {
                         }
                         None if star_digits_closebracket(es, i + 2) => {}
                         None if delim == b':' => {
-                            return Err(format!("invalid character class {}", quote(printable_str(operand).as_bytes())));
+                            return Err(format!("invalid character class {}", gnu_quote(printable_str(operand).as_bytes())));
                         }
                         None => {
                             return Err(format!("{}: equivalence class operand must be a single character", printable_str(operand)));
@@ -688,7 +661,7 @@ fn parse(args: &[Vec<u8>], warn: &mut impl FnMut(String)) -> Result<Plan, Stop> 
             None => "missing operand".to_string(),
             Some(last) => format!(
                 "missing operand after {}\n{}",
-                quote(last),
+                gnu_quote(last),
                 if o.squeeze {
                     "Two strings must be given when both deleting and squeezing repeats."
                 } else {
@@ -698,7 +671,7 @@ fn parse(args: &[Vec<u8>], warn: &mut impl FnMut(String)) -> Result<Plan, Stop> 
         }));
     }
     if n > max {
-        let extra = quote(&operands[max]);
+        let extra = gnu_quote(&operands[max]);
         return Err(Stop::Usage(if n == 2 {
             format!("extra operand {extra}\nOnly one string may be given when deleting without squeezing repeats.")
         } else {
@@ -937,14 +910,5 @@ mod tests {
             let (whole, trickled) = both_ways(args, input);
             assert_eq!((whole.as_slice(), trickled.as_slice()), (want, want), "{args:?}");
         }
-    }
-
-    #[test]
-    fn quotes_as_gnu_quote_does() {
-        assert_eq!(quote(b"a'b"), "'a'b'");
-        assert_eq!(quote(b"a\\b"), "'a\\\\b'");
-        assert_eq!(quote(b"a\tb"), "'a\\tb'");
-        assert_eq!(quote(b"a\x80"), "'a\\200'");
-        assert_eq!(quote("é".as_bytes()), "'é'");
     }
 }

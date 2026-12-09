@@ -118,6 +118,32 @@ pub(crate) fn os_error_text(e: &io::Error) -> String {
     .to_string()
 }
 
+/// Text quoted as GNU's `quote` does in a UTF-8 locale, with `'` for its
+/// curly quotes: a backslash doubled, control characters escaped, and a
+/// byte that is not UTF-8 in octal.
+pub(crate) fn gnu_quote(bytes: &[u8]) -> String {
+    let mut out = String::from("'");
+    let mut at = 0;
+    while at < bytes.len() {
+        let (n, c) = crate::utf8::step(&bytes[at..]);
+        match c {
+            Some('\\') => out.push_str("\\\\"),
+            Some('\u{7}') => out.push_str("\\a"),
+            Some('\u{8}') => out.push_str("\\b"),
+            Some('\u{c}') => out.push_str("\\f"),
+            Some('\n') => out.push_str("\\n"),
+            Some('\r') => out.push_str("\\r"),
+            Some('\t') => out.push_str("\\t"),
+            Some('\u{b}') => out.push_str("\\v"),
+            Some(c) if !c.is_control() => out.push(c),
+            _ => bytes[at..at + n].iter().for_each(|b| out.push_str(&format!("\\{b:03o}"))),
+        }
+        at += n;
+    }
+    out.push('\'');
+    out
+}
+
 /// `name` quoted for a message, as GNU tools quote file names.
 pub(crate) fn quote(name: &str) -> String {
     if !name.contains('\'') {
@@ -256,5 +282,14 @@ mod tests {
         let e = io::Error::from_raw_os_error(123);
         assert_eq!(os_error_text(&e), describe(&e));
         assert_eq!(os_error_text(&io::Error::other("custom")), "custom");
+    }
+
+    #[test]
+    fn quotes_as_gnu_quote_does() {
+        assert_eq!(gnu_quote(b"a'b"), "'a'b'");
+        assert_eq!(gnu_quote(b"a\\b"), "'a\\\\b'");
+        assert_eq!(gnu_quote(b"a\tb"), "'a\\tb'");
+        assert_eq!(gnu_quote(b"a\x80"), "'a\\200'");
+        assert_eq!(gnu_quote("é".as_bytes()), "'é'");
     }
 }
