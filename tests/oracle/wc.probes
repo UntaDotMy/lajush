@@ -94,7 +94,39 @@ wc -lw
 wc --total=a words.txt
 wc --total= words.txt
 wc --line words.txt
-wc --debug -l words.txt
+wc --debug -l words.txt 2>/dev/null
 wc --files0-from=list0e.txt
 printf 'words.txt\0-\0' | wc --files0-from=-
 wc --files0-from=empty.txt
+head -n 1 seps.txt | tail -n 1 | wc -L
+head -n 2 seps.txt | tail -n 1 | wc -L
+head -n 3 seps.txt | tail -n 1 | wc -L
+head -n 4 seps.txt | tail -n 1 | wc -L
+head -n 5 seps.txt | tail -n 1 | wc -L
+head -n 6 seps.txt | tail -n 1 | wc -L
+head -n 7 seps.txt | tail -n 1 | wc -L
+head -n 8 seps.txt | tail -n 1 | wc -L
+head -n 9 seps.txt | tail -n 1 | wc -L
+wc -c sub
+wc --total=always -l words.txt
+printf 'words.txt' | wc --files0-from=-
+wc --files0-from=list0dash.txt < nonl.txt
+head -n 1 bad.txt | tail -n 1 | wc -m
+head -n 1 bad.txt | tail -n 1 | wc -w
+head -n 1 bad.txt | tail -n 1 | wc -L
+head -n 2 bad.txt | tail -n 1 | wc -m
+head -n 2 bad.txt | tail -n 1 | wc -w
+head -n 2 bad.txt | tail -n 1 | wc -L
+head -n 3 bad.txt | tail -n 1 | wc -m
+head -n 3 bad.txt | tail -n 1 | wc -w
+head -n 3 bad.txt | tail -n 1 | wc -L
+head -n 4 bad.txt | tail -n 1 | wc -m
+head -n 4 bad.txt | tail -n 1 | wc -w
+head -n 4 bad.txt | tail -n 1 | wc -L
+head -n 5 bad.txt | tail -n 1 | wc -m
+head -n 5 bad.txt | tail -n 1 | wc -w
+head -n 5 bad.txt | tail -n 1 | wc -L
+wc -m cut.txt
+wc -w cut.txt
+wc -L cut.txt
+wc -c cut.txt
