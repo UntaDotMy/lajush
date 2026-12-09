@@ -130,3 +130,4 @@ wc -m cut.txt
 wc -w cut.txt
 wc -L cut.txt
 wc -c cut.txt
+wc --files0-from=list0.txt "a'\\b"

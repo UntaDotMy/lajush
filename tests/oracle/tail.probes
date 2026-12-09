@@ -1,0 +1,4 @@
+tail -n "1'\\" u1.txt
+tail -c $'1\t' u1.txt
+tail -s "x'\\" -n 1 u1.txt
+tail --pid=$'x\t' -n 1 u1.txt

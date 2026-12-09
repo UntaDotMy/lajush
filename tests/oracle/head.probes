@@ -1,0 +1,4 @@
+head -n "1'\\" u1.txt
+head -c $'1\t' u1.txt
+head -n '5 ' u1.txt
+head -5x u1.txt
