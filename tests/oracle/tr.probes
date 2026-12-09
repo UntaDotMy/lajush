@@ -1,0 +1,135 @@
+tr -d '' < all.bin | od -An -tx1
+printf 'hello world\n' | tr a-z A-Z
+printf 'Hello World\n' | tr A-Z a-z
+printf 'abc\n' | tr abc xyz
+printf 'abc\n' | tr abc x
+printf 'abc\n' | tr -t abc x
+printf 'abc\n' | tr -t abc xy
+printf 'abc\n' | tr -t a xyz
+printf 'abc\n' | tr a xyz
+printf 'aabbcc\n' | tr aa xy
+printf 'abc\n' | tr abc ''
+printf 'abc\n' | tr -t abc ''
+printf 'abc\n' | tr '' x
+printf 'abc\n' | tr -c '' x
+printf 'hello\n' | tr -d l
+printf 'hello\n' | tr -d -c 'lo\n'
+printf 'hello\n' | tr -cd lo
+printf 'hello\n' | tr -c -d ''
+printf 'abc\n' | tr -d ''
+printf 'heLLo\n' | tr -C '[:lower:]' X
+printf 'abc\n' | tr -c a X
+printf 'abc\n' | tr -c a XY
+printf 'abc\n' | tr -ct a XY
+printf 'abc\n' | tr -c a-b XY
+printf 'aaabbbccc\n' | tr -s a
+printf 'aaabbbccc\n' | tr -s ab
+printf 'aaabbbccc\n' | tr -s a-c x-z
+printf 'a  b   c\n' | tr -s ' '
+printf 'a\n\n\nb\n' | tr -s '\n'
+printf 'aXXbXXc\n' | tr -s X Y
+printf 'abcabc\n' | tr -s abc xxx
+printf 'aaa bbb\n' | tr -ds a b
+printf 'AAbbAA\n' | tr -ds b A
+printf 'hello   world\n' | tr -cs '[:alpha:]' '\n'
+printf 'one two\n' | tr -cs a-z '\n'
+printf 'a1b2\n' | tr '[:digit:]' '[x*]'
+printf 'abcdef\n' | tr a-f '[x*2]yz'
+printf 'abcdef\n' | tr a-f 'x[y*]z'
+printf 'abcdef\n' | tr a-f '[y*0]z'
+printf 'abcdefghij\n' | tr a-j '[x*010]yz'
+printf 'abc\n' | tr a-c '[x*08]'
+printf 'abc\n' | tr a-c '[x*1z]'
+printf 'abc\n' | tr a-c "[x*1']"
+printf 'abc\n' | tr a-c '[x*]y[z*]'
+printf 'abc\n' | tr '[a*]' x
+printf 'abc\n' | tr -ds a '[x*]'
+printf 'abc\n' | tr a-c '[:*2]'
+printf 'abc\n' | tr a-c '[=*2]'
+printf 'a:b\n' | tr '[:]' x
+printf 'abc\n' | tr '[:foo:]' x
+printf 'abc\n' | tr '[::]' x
+printf 'abc\n' | tr '[==]' x
+printf 'abc\n' | tr '[=ab=]' x
+printf 'abc\n' | tr '[=a=]' x
+printf 'abc\n' | tr a '[=b=]'
+printf 'abc\n' | tr a '[:digit:]'
+printf 'abc\n' | tr a-c '[:upper:]'
+printf 'abc\n' | tr a-c 'x[:upper:]'
+printf 'ABC abc\n' | tr '[:upper:][:lower:]' '[:lower:][:upper:]'
+printf 'abc\n' | tr '[:lower:]' '[:upper:]'
+printf 'abcXYZ\n' | tr '[:lower:]' A-Z
+printf 'abc\n' | tr -c '[:lower:]' '[:upper:]'
+printf 'abc\n' | tr -c '[:lower:]' X
+printf 'abc\n' | tr -c '[:lower:]' XY
+printf 'abc\n' | tr c-a x
+printf 'abc\n' | tr '\n-\001' x
+printf 'a-b\n' | tr a- x
+printf 'a-b\n' | tr - x
+printf 'a\0b\n' | tr '\0' x
+printf 'a\0b\n' | tr a '\0' | od -An -tx1
+printf 'abc\n' | tr '[a*2]b' xyz
+printf 'a-z\n' | tr 'a\-z' 123
+printf '[ab\n' | tr '[a' xy
+printf 'a[b:\n' | tr '\[:alpha:]' 1234567
+printf 'abc\n' | tr
+printf 'abc\n' | tr a
+printf 'abc\n' | tr -ds a
+printf 'abc\n' | tr -d a b
+printf 'abc\n' | tr a b c
+printf 'abc\n' | tr -s a b c
+printf 'abc\n' | tr a -d
+printf 'abc\n' | tr -- -a xy
+printf 'abc\n' | tr a -- b
+printf 'abc\n' | tr -A a x
+printf 'abc\n' | tr -x a b
+printf 'abc\n' | tr --delete a
+printf 'abc\n' | tr --del a
+printf 'aabb\n' | tr --squeeze-repeats ab
+printf 'abc\n' | tr --complement --delete b
+printf 'abc\n' | tr --truncate-set1 abc x
+printf 'abc\n' | tr --foo a
+printf 'abc\n' | tr '\141' x
+printf 'a1\n' | tr '\61' x
+printf 'a1\n' | tr '\0611' xy
+printf 'a b0\n' | tr '\400' xy
+printf 'a\\b\n' | tr 'a\' xy
+printf 'aqb\n' | tr '\q' x
+printf 'a\tb\n' | tr '\t' ' '
+printf 'a\tb\n' | tr '\a\b\f\n\r\t\v' 1234567 | od -c
+printf 'a\\b\n' | tr '\\' /
+printf 'abc\n' | tr "a'b"
+printf 'abc\n' | tr 'a\b'
+printf 'abc\n' | tr 'a"b'
+printf 'abc\n' | tr -d a "x'y"
+printf 'abc\n' | tr -d a 'x\y'
+printf 'abc\n' | tr '[:x\\y:]' z
+printf 'abc\n' | tr "[:x'y:]" z
+printf 'abc\n' | tr '[:x"y:]' z
+tr -d '[:alnum:]' < all.bin | od -An -tx1
+tr -d '[:alpha:]' < all.bin | od -An -tx1
+tr -d '[:blank:]' < all.bin | od -An -tx1
+tr -d '[:cntrl:]' < all.bin | od -An -tx1
+tr -d '[:digit:]' < all.bin | od -An -tx1
+tr -d '[:graph:]' < all.bin | od -An -tx1
+tr -d '[:lower:]' < all.bin | od -An -tx1
+tr -d '[:print:]' < all.bin | od -An -tx1
+tr -d '[:punct:]' < all.bin | od -An -tx1
+tr -d '[:space:]' < all.bin | od -An -tx1
+tr -d '[:upper:]' < all.bin | od -An -tx1
+tr -d '[:xdigit:]' < all.bin | od -An -tx1
+tr '[:lower:]' '[:upper:]' < all.bin | od -An -tx1
+tr '[:upper:]' '[:lower:]' < all.bin | od -An -tx1
+tr -s '\000-\377' < all.bin | od -An -tx1
+tr '\000-\177' '\200-\377' < all.bin | od -An -tx1
+tr -c '\000-\177' X < all.bin | od -An -tx1
+tr -d '\200-\377' < all.bin | od -An -tx1
+tr '\000-\377' '\377-\000' < all.bin | od -An -tx1
+printf 'caf\303\251\n' | tr '\303\251' eE | od -c
+printf 'a\200b\n' | tr $'\x80' X
+printf 'a\200b\n' | tr -d $'\x80' | od -An -tx1
+printf 'abc\n' | tr abc $'\xff\xfe\xfd' | od -An -tx1
+printf '\303\251\n' | tr é e
+printf 'x\n' | tr x $'\xe3\x80' | od -An -tx1
+printf 'abc\n' | tr -d $'\x80' $'\x81' 2>&1 | od -An -c
+printf 'abc\n' | tr $'a\x80' 2>&1 | od -An -c
