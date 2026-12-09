@@ -455,7 +455,7 @@ mod tests {
             (&["-x"][..], "invalid option -- 'x'"),
             (&["-nx"], "invalid option -- 'x'"),
             (&["--foo"], "unrecognized option '--foo'"),
-            (&["--num"], "option '--num' is ambiguous"),
+            (&["--num"], "option '--num' is ambiguous; possibilities: '--number-nonblank' '--number'"),
             (&["--number=1"], "option '--number' doesn't allow an argument"),
         ] {
             assert_eq!(parse(args), Err(want.to_string()), "{args:?}");

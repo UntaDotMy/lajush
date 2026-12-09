@@ -544,7 +544,7 @@ mod tests {
             (&["-qx"], "invalid option -- 'x'"),
             (&["--foo"], "unrecognized option '--foo'"),
             (&["--quiet=1"], "option '--quiet' doesn't allow an argument"),
-            (&["--ver"], "option '--ver' is ambiguous"),
+            (&["--ver"], "option '--ver' is ambiguous; possibilities: '--verbose' '--version'"),
             (&["-5x", "f"], "invalid trailing option -- x"),
             (&["-n", "3 "], "invalid number of lines: '3 '"),
         ] {

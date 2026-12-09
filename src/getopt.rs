@@ -5,7 +5,8 @@
 //! cluster or the next argument, even one starting with `-`. Long options
 //! match by any unambiguous prefix and take a value after `=` or as the next
 //! argument (an optional value only after `=`). Errors are the message after
-//! `<command>: `.
+//! `<command>: `; an ambiguous prefix lists its possibilities in [`Spec::long`]'s
+//! order, as glibc lists them in the order of a tool's `long_options`.
 
 /// What a builtin accepts.
 pub(crate) struct Spec {
@@ -13,7 +14,8 @@ pub(crate) struct Spec {
     pub flags: &'static str,
     /// Short options that take a value.
     pub valued: &'static str,
-    /// Long options: name, and whether it takes a value.
+    /// Long options: name, and whether it takes a value; in the order of the
+    /// GNU tool's `long_options`, which ambiguity errors list them in.
     pub long: &'static [(&'static str, bool)],
     /// Long options (listed in `long` as taking no value) whose value is
     /// optional: given only after `=`, never as the next argument.
@@ -112,7 +114,10 @@ fn scan_into(
                 (Some(exact), _) => exact,
                 (None, [one]) => *one,
                 (None, []) => return Err(format!("unrecognized option '--{name}'")),
-                (None, _) => return Err(format!("option '--{name}' is ambiguous")),
+                (None, _) => {
+                    let list: String = matches.iter().map(|(l, _)| format!(" '--{l}'")).collect();
+                    return Err(format!("option '--{name}' is ambiguous; possibilities:{list}"));
+                }
             };
             let value = match (takes_value, inline) {
                 (true, Some(v)) => Some(v.to_string()),
@@ -271,7 +276,7 @@ mod tests {
             (&["-qx"], "invalid option -- 'x'"),
             (&["--lines"], "option '--lines' requires an argument"),
             (&["--foo"], "unrecognized option '--foo'"),
-            (&["--ver"], "option '--ver' is ambiguous"),
+            (&["--ver"], "option '--ver' is ambiguous; possibilities: '--verbose' '--version'"),
             (&["--quiet=1"], "option '--quiet' doesn't allow an argument"),
         ] {
             assert_eq!(all(args), Err(want.to_string()), "{args:?}");
