@@ -144,3 +144,26 @@ cut -x cutf.txt
 cut --bogus cutf.txt
 cut -f1 -- cutf.txt
 cut -f1 -- -
+printf 'a\nb\n' | cut -d $'\n' -f2- | cat -A
+printf 'a\nb' | cut -d $'\n' -f2- | cat -A
+printf 'a' | cut -d $'\n' -f1 | cat -A
+printf 'a' | cut -d $'\n' -s -f1 | cat -A
+printf '' | cut -d $'\n' -f1 | cat -A
+printf 'a\n' | cut -d $'\n' -f1 | cat -A
+printf '  z  \n' | cut --whitespace-delimited=trimmed -f2 | cat -A
+printf 'z  \n' | cut -w -f1 | cat -A
+printf 'z  \n' | cut --whitespace-delimited=trimmed -s -f1 | cat -A
+printf 'a\tb\n' | cut -z -f2 | cat -A
+printf 'a b\nc\n' | cut -z -w -f2 | cat -A
+printf 'a\377b' | cut -z -c2 | cat -A
+cut -f1 -d $'\t' cutf.txt
+cut -c1-3,5- --complement mb.txt
+cut -b1-2 -n --complement mb.txt | cat -v
+cut -b2,4 -n -O : mb.txt | cat -v
+cut -b1,3 -n -O : mb.txt | cat -v
+cut -f 3-,1-2 --complement cutf.txt
+cut -s -f 1- --complement cutf.txt
+cut -c 1- --complement mb.txt
+cut -f 1x cutf.txt
+cut -f 1,x2 cutf.txt
+cut -c 2,y mb.txt
