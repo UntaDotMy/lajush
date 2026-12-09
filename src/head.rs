@@ -19,6 +19,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use crate::builtin_io::{CHUNK, Failure, describe, os_error_text, quote, regular_file};
+use crate::count;
 use crate::getopt::{Item, Spec, scan};
 
 /// What to print of each input.
@@ -174,8 +175,8 @@ fn obsolete(arg: &str) -> Option<Option<Obsolete>> {
     Some(Some(o))
 }
 
-/// A count with an optional sign and size suffix; `true` when the sign is
-/// `-` (all but the last). Values too large become `u64::MAX`.
+/// A count with an optional sign and a size as [`count::size`] reads it;
+/// `true` when the sign is `-` (all but the last).
 fn signed_count(text: &str) -> Option<(u64, bool)> {
     let text = text.trim();
     let (all_but_last, size) = match text.as_bytes().first() {
@@ -183,53 +184,7 @@ fn signed_count(text: &str) -> Option<(u64, bool)> {
         Some(b'-') => (true, &text[1..]),
         _ => (false, text),
     };
-    if size.is_empty() {
-        return None;
-    }
-    let trimmed = size.trim_start_matches('0');
-    if trimmed.is_empty() {
-        return Some((0, all_but_last));
-    }
-    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-    let factor = suffix_factor(&trimmed[digits..])?;
-    if digits == 0 && trimmed.len() < size.len() {
-        // Leading zeros then only a suffix ("0K"): zero.
-        return Some((0, all_but_last));
-    }
-    let number: u128 = if digits == 0 { 1 } else { trimmed[..digits].parse().unwrap_or(u128::MAX) };
-    let value = number.checked_mul(factor).map_or(u64::MAX, |v| u64::try_from(v).unwrap_or(u64::MAX));
-    Some((value, all_but_last))
-}
-
-/// The multiplier a size suffix stands for; `None` if it is not one.
-fn suffix_factor(suffix: &str) -> Option<u128> {
-    if suffix.is_empty() {
-        return Some(1);
-    }
-    if suffix == "b" {
-        return Some(512);
-    }
-    let mut chars = suffix.chars();
-    let unit = chars.next()?;
-    let power = match unit {
-        'k' | 'K' => 1,
-        'm' | 'M' => 2,
-        'G' => 3,
-        'T' => 4,
-        'P' => 5,
-        'E' => 6,
-        'Z' => 7,
-        'Y' => 8,
-        'R' => 9,
-        'Q' => 10,
-        _ => return None,
-    };
-    let base: u128 = match chars.as_str() {
-        "" | "iB" => 1024,
-        "B" | "D" => 1000,
-        _ => return None,
-    };
-    Some(base.pow(power))
+    Some((count::size(size)?, all_but_last))
 }
 
 /// Prints the part of `from` that `mode` selects to `to`, lines ending in

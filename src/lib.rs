@@ -4,6 +4,7 @@ pub mod builtin_io;
 pub mod bundled;
 pub mod cat;
 pub mod config;
+pub(crate) mod count;
 pub mod engine;
 pub mod frame;
 pub(crate) mod getopt;
