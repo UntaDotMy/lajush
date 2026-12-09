@@ -7,7 +7,7 @@
 //! never a line end, so a match never spans two lines; `[[:alpha:]]`,
 //! `\w` and `-i` are Unicode-aware. Errors are GNU's messages.
 
-use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Dot, Hir, HirKind, Look, Repetition};
+use regex_syntax::hir::{Capture, Class, ClassUnicode, ClassUnicodeRange, Dot, Hir, HirKind, Look, Repetition};
 use std::sync::OnceLock;
 
 /// Which GNU syntax a pattern is in.
@@ -26,14 +26,29 @@ const DUP_MAX: u32 = 32767;
 /// warnings about the pattern (without the `grep: warning: ` prefix) are
 /// added to `warnings`, in pattern order.
 pub(crate) fn parse(pattern: &str, syntax: Syntax, ignore_case: bool, warnings: &mut Vec<String>) -> Result<Hir, String> {
-    let mut p = Parser { chars: pattern.chars().collect(), at: 0, syntax, ignore_case, depth: 0, warnings: Vec::new() };
-    let hir = p.alternation()?;
-    if p.at < p.chars.len() {
-        // Only an unmatched close can stop the top level early.
-        return Err("Unmatched ) or \\)".into());
-    }
+    let mut p = Parser::new(pattern, syntax, ignore_case, None);
+    let hir = p.whole()?;
     warnings.append(&mut p.warnings);
     Ok(hir)
+}
+
+/// Reads a `sed` pattern, as GNU sed compiles it: the pattern space may hold
+/// several lines, so `.` and negated classes match a newline and `^` and `$`
+/// anchor at the ends of the whole space, unless `multiline` (the `M` flag)
+/// makes them line-wise. Groups capture, numbered by their opening; the
+/// count of groups comes back with the pattern. An ERE repetition with
+/// nothing to repeat, or a `)` with no group, is an error, as in glibc.
+pub(crate) fn parse_sed(pattern: &str, syntax: Syntax, ignore_case: bool, multiline: bool) -> Result<(Hir, u32), String> {
+    let mut p = Parser::new(pattern, syntax, ignore_case, Some(SedMode { multiline }));
+    let hir = p.whole()?;
+    Ok((hir, p.groups))
+}
+
+/// How `sed` matches differ from `grep`'s (see [`parse_sed`]).
+#[derive(Clone, Copy)]
+struct SedMode {
+    /// The `M` flag.
+    multiline: bool,
 }
 
 /// What an atom is, for the repetition operators after it.
@@ -68,9 +83,64 @@ struct Parser {
     depth: usize,
     /// GNU's warnings so far.
     warnings: Vec<String>,
+    /// Set for `sed`.
+    sed: Option<SedMode>,
+    /// Capturing groups opened so far (`sed` only).
+    groups: u32,
 }
 
 impl Parser {
+    fn new(pattern: &str, syntax: Syntax, ignore_case: bool, sed: Option<SedMode>) -> Parser {
+        Parser { chars: pattern.chars().collect(), at: 0, syntax, ignore_case, depth: 0, warnings: Vec::new(), sed, groups: 0 }
+    }
+
+    /// The whole pattern.
+    fn whole(&mut self) -> Result<Hir, String> {
+        let hir = self.alternation()?;
+        if self.at < self.chars.len() {
+            // Only an unmatched close can stop the top level early.
+            return Err("Unmatched ) or \\)".into());
+        }
+        Ok(hir)
+    }
+
+    /// Whether the pattern space is matched as one string (`sed` without
+    /// the `M` flag) rather than line by line.
+    fn whole_space(&self) -> bool {
+        self.sed.is_some_and(|m| !m.multiline)
+    }
+
+    /// The anchor `^` stands for.
+    fn start_look(&self) -> Look {
+        if self.whole_space() { Look::Start } else { Look::StartLF }
+    }
+
+    /// The anchor `$` stands for.
+    fn end_look(&self) -> Look {
+        if self.whole_space() { Look::End } else { Look::EndLF }
+    }
+
+    /// A repetition operator with nothing to repeat: `grep` warns and
+    /// ignores it, glibc (for `sed`) rejects it.
+    fn nothing_to_repeat(&mut self, name: &str) -> Result<(), String> {
+        if self.sed.is_some() {
+            return Err("Invalid preceding regular expression".into());
+        }
+        self.warnings.push(format!("{name} at start of expression"));
+        Ok(())
+    }
+
+    /// A class as a matcher: folded first when ignoring case, then negated.
+    /// It never matches a line end in `grep` (lines hold none), nor when
+    /// negated under `sed`'s `M` flag.
+    fn class(&self, set: ClassUnicode, negated: bool) -> Hir {
+        let strip_newline = match self.sed {
+            None => true,
+            Some(m) => negated && m.multiline,
+        };
+        class_hir(set, negated, self.ignore_case, strip_newline)
+    }
+
     fn peek(&self) -> Option<char> {
         self.chars.get(self.at).copied()
     }
@@ -120,6 +190,9 @@ impl Parser {
                 break;
             }
             if self.syntax == Syntax::Extended && self.peek() == Some(')') {
+                if self.sed.is_some() {
+                    return Err("Unmatched ) or \\)".into());
+                }
                 // A `)` with no open group is an ordinary character in ERE.
                 self.at += 1;
                 items.push(char_hir(')', false));
@@ -154,13 +227,13 @@ impl Parser {
         self.at += 1;
         let plain = |hir| Ok((hir, Atom::Plain));
         match c {
-            '.' => plain(Hir::dot(Dot::AnyCharExceptLF)),
+            '.' => plain(Hir::dot(if self.whole_space() { Dot::AnyChar } else { Dot::AnyCharExceptLF })),
             '[' => plain(self.bracket()?),
-            '^' if !self.basic() || first => Ok((Hir::look(Look::StartLF), Atom::Anchor(Look::StartLF))),
-            '$' if !self.basic() || self.at_branch_end() => Ok((Hir::look(Look::EndLF), Atom::Anchor(Look::EndLF))),
+            '^' if !self.basic() || first => Ok((Hir::look(self.start_look()), Atom::Anchor(self.start_look()))),
+            '$' if !self.basic() || self.at_branch_end() => Ok((Hir::look(self.end_look()), Atom::Anchor(self.end_look()))),
             // GNU ERE ignores a repetition with nothing to repeat, and warns.
             '*' | '+' | '?' if !self.basic() && only_anchors => {
-                self.warnings.push(format!("{c} at start of expression"));
+                self.nothing_to_repeat(&c.to_string())?;
                 Ok((Hir::empty(), Atom::Nothing))
             }
             // BRE reads such a `*` as itself.
@@ -169,7 +242,7 @@ impl Parser {
             '{' if !self.basic() && only_anchors => {
                 let save = self.at;
                 if self.interval()?.is_some() {
-                    self.warnings.push("{...} at start of expression".into());
+                    self.nothing_to_repeat("{...}")?;
                     return Ok((Hir::empty(), Atom::Nothing));
                 }
                 self.at = save;
@@ -188,13 +261,18 @@ impl Parser {
 
     fn group(&mut self) -> Result<Hir, String> {
         self.depth += 1;
+        self.groups += 1;
+        let index = self.groups;
         let inner = self.alternation()?;
         if !self.at_close() {
             return Err("Unmatched ( or \\(".into());
         }
         self.at += if self.basic() { 2 } else { 1 };
         self.depth -= 1;
-        Ok(inner)
+        if self.sed.is_none() {
+            return Ok(inner);
+        }
+        Ok(Hir::capture(Capture { index, name: None, sub: Box::new(inner) }))
     }
 
     /// An escape, after its backslash; `only_anchors` as for [`Self::atom`].
@@ -209,6 +287,8 @@ impl Parser {
             '>' => Some(Look::WordEndUnicode),
             'b' => Some(Look::WordUnicode),
             'B' => Some(Look::WordUnicodeNegate),
+            '`' if self.sed.is_some() => Some(Look::Start),
+            '\'' if self.sed.is_some() => Some(Look::End),
             '`' => Some(Look::StartLF),
             '\'' => Some(Look::EndLF),
             _ => None,
@@ -224,10 +304,10 @@ impl Parser {
             '+' | '?' if basic && only_anchors => char_hir(c, false),
             '+' | '?' if basic => return Err("Invalid preceding regular expression".into()),
             '1'..='9' => return Err("back-references (\\1 to \\9) are not supported".into()),
-            'w' => class_hir(word_class(), false, self.ignore_case),
-            'W' => class_hir(word_class(), true, self.ignore_case),
-            's' => class_hir(named_class("space").expect("space"), false, false),
-            'S' => class_hir(named_class("space").expect("space"), true, false),
+            'w' => self.class(word_class(), false),
+            'W' => self.class(word_class(), true),
+            's' => self.class(named_class("space").expect("space"), false),
+            'S' => self.class(named_class("space").expect("space"), true),
             c => char_hir(c, self.ignore_case),
         };
         Ok((hir, Atom::Plain))
@@ -279,7 +359,7 @@ impl Parser {
                 _ => return Ok(atom),
             };
             if warn {
-                self.warnings.push(format!("{name} at start of expression"));
+                self.nothing_to_repeat(name)?;
                 warn = false;
             }
             if !ignore {
@@ -394,7 +474,7 @@ impl Parser {
         if starts_colon && ends_colon && not_colon && !not_plain {
             return Err("character class syntax is [[:space:]], not [:space:]".into());
         }
-        Ok(class_hir(set, negated, self.ignore_case))
+        Ok(self.class(set, negated))
     }
 
     /// Whether a `-` starting a range follows (not `-]`).
@@ -443,15 +523,17 @@ fn char_hir(c: char, ignore_case: bool) -> Hir {
 }
 
 /// A class as a matcher: folded first when ignoring case, then negated,
-/// and never matching a line end.
-fn class_hir(mut set: ClassUnicode, negated: bool, ignore_case: bool) -> Hir {
+/// then without the line end if `strip_newline`.
+fn class_hir(mut set: ClassUnicode, negated: bool, ignore_case: bool, strip_newline: bool) -> Hir {
     if ignore_case {
         set.case_fold_simple();
     }
     if negated {
         set.negate();
     }
-    set.difference(&ClassUnicode::new([ClassUnicodeRange::new('\n', '\n')]));
+    if strip_newline {
+        set.difference(&ClassUnicode::new([ClassUnicodeRange::new('\n', '\n')]));
+    }
     if set.ranges().is_empty() {
         return Hir::fail();
     }
@@ -662,6 +744,45 @@ mod tests {
             let mut warnings = Vec::new();
             parse(pattern, syntax, false, &mut warnings).unwrap();
             assert_eq!(warnings, want, "{pattern}");
+        }
+    }
+
+    /// `sed` matches the whole pattern space: `.` and `[^...]` cross a line
+    /// end and `^`/`$` anchor at its ends, unless `M` makes them line-wise;
+    /// groups capture in the order they open.
+    #[test]
+    fn sed_patterns_span_lines_unless_multiline() {
+        let sed = |pattern: &str, multiline: bool| {
+            let (hir, groups) = parse_sed(pattern, Syntax::Basic, false, multiline).unwrap();
+            (Regex::builder().build_from_hir(&hir).unwrap(), groups)
+        };
+        for (pattern, multiline, hay, want) in [
+            ("e.t", false, "one\ntwo", true),
+            ("e.t", true, "one\ntwo", false),
+            ("e[^a]t", false, "one\ntwo", true),
+            ("e[^a]t", true, "one\ntwo", false),
+            ("^two", false, "one\ntwo", false),
+            ("^two", true, "one\ntwo", true),
+            ("one$", false, "one\ntwo", false),
+            ("one$", true, "one\ntwo", true),
+            ("\\`two", true, "one\ntwo", false),
+        ] {
+            assert_eq!(sed(pattern, multiline).0.is_match(hay), want, "{pattern} M={multiline}");
+        }
+        let (re, groups) = sed("\\(a\\(b\\)\\)\\(c\\)", false);
+        assert_eq!(groups, 3);
+        let mut caps = re.create_captures();
+        re.captures("abc", &mut caps);
+        let spans: Vec<_> = (1..=3).map(|i| caps.get_group(i).map(|s| s.range())).collect();
+        assert_eq!(spans, [Some(0..2), Some(1..2), Some(2..3)]);
+    }
+
+    /// glibc, unlike `grep`'s dfa, rejects ERE repetitions with nothing to
+    /// repeat and a `)` with no group.
+    #[test]
+    fn sed_rejects_what_grep_warns_of() {
+        for pattern in ["*a", "a|+b", "^{2}a", "a)"] {
+            assert!(parse_sed(pattern, Syntax::Extended, false, false).is_err(), "{pattern}");
         }
     }
 }
