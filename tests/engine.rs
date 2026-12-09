@@ -714,3 +714,184 @@ fn head_usage_errors_name_the_problem() {
     assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
     assert!(o.stdout.starts_with("Usage: head "), "{:?}", o.stdout);
 }
+
+// ---- in-process `grep`: GNU grep's behaviour, checked against literal ----
+// ---- expectations (there is no bundled grep to compare with)           ----
+
+#[test]
+fn grep_runs_in_process() {
+    let o = run("grep_help", "help -d grep");
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.starts_with("grep - "), "{:?}", o.stdout);
+}
+
+/// Files for `grep`: words, regex characters, CRLF, UTF-8, no final newline.
+fn grep_fixture(name: &str) -> TempDir {
+    let d = fresh_dir(name);
+    std::fs::create_dir(d.join("sub")).unwrap();
+    for (file, bytes) in [
+        ("a.txt", &b"apple\nBanana\ncherry pie\napple pie\n\nfoo@bar\nx @foo\n"[..]),
+        ("b.txt", b"one\ntwo\nthree"),
+        ("crlf.txt", b"abc\r\nabd\r\n"),
+        ("utf8.txt", "caf\u{e9}\nna\u{ef}ve\nCAF\u{c9}\n".as_bytes()),
+        ("re.txt", b"a+b\na(b)\nab\naab\na{2}\nabcd\n"),
+        ("wide.txt", "ab\u{e9}\na b \u{e9}\n".as_bytes()),
+    ] {
+        std::fs::write(d.join(file), bytes).unwrap();
+    }
+    d
+}
+
+#[test]
+fn grep_selects_lines_as_gnu_grep_does() {
+    let d = grep_fixture("grep_lines");
+    for (script, want, code) in [
+        ("grep apple a.txt", "apple\napple pie\n", 0),
+        ("grep -n pie a.txt", "3:cherry pie\n4:apple pie\n", 0),
+        ("grep -c a a.txt", "4\n", 0),
+        ("grep -v a a.txt", "cherry pie\n\nx @foo\n", 0),
+        ("grep -vc a a.txt", "3\n", 0),
+        ("grep -i APPLE a.txt", "apple\napple pie\n", 0),
+        ("grep -i banana a.txt", "Banana\n", 0),
+        ("grep -w pie a.txt", "cherry pie\napple pie\n", 0),
+        ("grep -w '@foo' a.txt", "x @foo\n", 0),
+        ("grep -w app a.txt", "", 1),
+        ("grep -x apple a.txt", "apple\n", 0),
+        ("grep -xF ab re.txt", "ab\n", 0),
+        ("grep -o 'p[a-z]*' a.txt", "pple\npie\npple\npie\n", 0),
+        ("grep -ow pie a.txt", "pie\npie\n", 0),
+        // -o prints the longest match, as POSIX asks.
+        ("grep -oE 'a|ab|abc' re.txt", "a\na\nab\na\nab\na\nabc\n", 0),
+        // ... also on lines with non-ASCII text, and with word assertions.
+        ("grep -oE '\\<(a|ab)' wide.txt", "ab\na\n", 0),
+        ("grep -owE 'a|a b' wide.txt", "a b\n", 0),
+        // ... even when the first alternative matches the empty string.
+        ("echo a | grep -oE 'x*|a'", "a\n", 0),
+        ("echo ab | grep -oE '(x)?|ab'", "ab\n", 0),
+        // BRE: + ( ) { } are literal unless escaped.
+        ("grep 'a+b' re.txt", "a+b\n", 0),
+        ("grep 'a\\+b' re.txt", "ab\naab\nabcd\n", 0),
+        ("grep 'a(b)' re.txt", "a(b)\n", 0),
+        ("grep 'a{2}' re.txt", "a{2}\n", 0),
+        ("grep 'a\\{2\\}' re.txt", "aab\n", 0),
+        ("grep 'p\\|B' a.txt", "apple\nBanana\ncherry pie\napple pie\n", 0),
+        // ERE.
+        ("grep -E 'a+b' re.txt", "ab\naab\nabcd\n", 0),
+        ("grep -E 'a\\(b\\)' re.txt", "a(b)\n", 0),
+        ("grep -E 'a{2}' re.txt", "aab\n", 0),
+        ("grep -E '^(ab|abcd)$' re.txt", "ab\nabcd\n", 0),
+        // -F and several patterns.
+        ("grep -F 'a(b)' re.txt", "a(b)\n", 0),
+        ("grep -F -e ab -e '{2' re.txt", "ab\naab\na{2}\nabcd\n", 0),
+        ("grep -e apple -e cherry a.txt", "apple\ncherry pie\napple pie\n", 0),
+        ("grep \"$(printf 'one\\ntwo')\" b.txt", "one\ntwo\n", 0),
+        // Words, classes and anchors.
+        ("grep '\\<pie' a.txt", "cherry pie\napple pie\n", 0),
+        ("grep 'e\\>' a.txt", "apple\ncherry pie\napple pie\n", 0),
+        ("grep '[[:upper:]]' a.txt", "Banana\n", 0),
+        ("grep '[]x]' a.txt", "x @foo\n", 0),
+        ("grep -c '[\\]' a.txt", "0\n", 1),
+        ("grep -c '' b.txt", "3\n", 0),
+        ("grep -n '' b.txt", "1:one\n2:two\n3:three\n", 0),
+        // A match never crosses a line end; $ sees the \r of a CRLF line.
+        ("printf 'a\\nc\\n' | grep 'a[^b]*c'", "", 1),
+        ("grep 'abc$' crlf.txt", "", 1),
+        ("grep -c 'ab.' crlf.txt", "2\n", 0),
+        // UTF-8: . is one character; -i folds beyond ASCII.
+        ("grep -c '^.....$' utf8.txt", "1\n", 0),
+        ("grep -i 'CAF\u{c9}' utf8.txt", "caf\u{e9}\nCAF\u{c9}\n", 0),
+        // Several files, names and counts.
+        ("grep -n o a.txt b.txt", "a.txt:6:foo@bar\na.txt:7:x @foo\nb.txt:1:one\nb.txt:2:two\n", 0),
+        ("grep -h o a.txt b.txt", "foo@bar\nx @foo\none\ntwo\n", 0),
+        ("grep -H apple a.txt", "a.txt:apple\na.txt:apple pie\n", 0),
+        ("grep -c o a.txt b.txt", "a.txt:2\nb.txt:2\n", 0),
+        ("grep -l pie a.txt b.txt", "a.txt\n", 0),
+        ("grep -L pie a.txt b.txt", "b.txt\n", 0),
+        // -l and -L win over -c, in either order.
+        ("grep -lc pie a.txt b.txt", "a.txt\n", 0),
+        ("grep -cl pie a.txt b.txt", "a.txt\n", 0),
+        ("grep -Lc pie a.txt b.txt", "b.txt\n", 0),
+        // -L succeeds when a line is selected, not when a file is listed
+        // (GNU grep 3.5 NEWS: the 3.2-3.4 rule was reverted).
+        ("grep -L pie b.txt", "b.txt\n", 1),
+        ("grep -L pie a.txt", "", 0),
+        ("grep -q -L pie b.txt", "", 1),
+        ("grep -q apple a.txt", "", 0),
+        ("grep -q zzz a.txt", "", 1),
+        ("grep -m 1 apple a.txt", "apple\n", 0),
+        ("grep -c x b.txt", "0\n", 1),
+        ("printf 'x\\ny\\n' | grep -n y", "2:y\n", 0),
+        ("printf 'x\\n' | grep -H x", "(standard input):x\n", 0),
+        ("printf 'x\\n' | grep -c x - b.txt", "(standard input):1\nb.txt:0\n", 0),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(code), want), "{script}: stderr {}", o.stderr);
+        assert_eq!(o.stderr, "", "{script}");
+    }
+}
+
+/// File and pattern errors: status 2, the problem named on stderr; -s hides
+/// file errors but not the status; -q with a match succeeds anyway.
+#[test]
+fn grep_reports_errors_as_gnu_grep_does() {
+    let d = grep_fixture("grep_errors");
+    for (script, want, stderr, code) in [
+        ("grep apple nope", "", "grep: nope: No such file or directory\n", 2),
+        ("grep apple sub", "", "grep: sub: Is a directory\n", 2),
+        ("grep -s apple nope a.txt", "a.txt:apple\na.txt:apple pie\n", "", 2),
+        ("grep -q apple nope a.txt", "", "grep: nope: No such file or directory\n", 0),
+        ("grep -E 'a(' a.txt", "", "grep: Unmatched ( or \\(\n", 2),
+        ("grep 'a\\(' a.txt", "", "grep: Unmatched ( or \\(\n", 2),
+        ("grep '[a' a.txt", "", "grep: Unmatched [, [^, [:, [., or [=\n", 2),
+        ("grep '[[:foo:]]' a.txt", "", "grep: Invalid character class name\n", 2),
+        ("grep -E 'a{2,1}' a.txt", "", "grep: Invalid content of \\{\\}\n", 2),
+        // A class written without its outer brackets.
+        ("grep '[:space:]' a.txt", "", "grep: character class syntax is [[:space:]], not [:space:]\n", 2),
+        ("grep -E '[^:a:]' a.txt", "", "grep: character class syntax is [[:space:]], not [:space:]\n", 2),
+        ("printf ':a\\n' | grep '[:a-z:]'", ":a\n", "", 0),
+        ("printf ':a\\n' | grep '[:a:b]'", ":a\n", "", 0),
+        // ERE warns of a repetition with nothing before it but anchors, once
+        // per operator, even with -s or -q; it makes ^ and $ optional and is
+        // ignored after a word assertion. BRE reads such a * as itself.
+        ("printf 'ba\\n*a\\na\\n' | grep -E '\\<*a'", "*a\na\n", "grep: warning: * at start of expression\n", 0),
+        ("printf 'ba\\n*a\\na\\n' | grep -E '^*a'", "ba\n*a\na\n", "grep: warning: * at start of expression\n", 0),
+        ("printf 'ba\\n*a\\na\\n' | grep -E 'a\\>*'", "ba\n*a\na\n", "", 0),
+        ("printf 'ba\\n*a\\na\\n' | grep '\\<*a'", "", "", 1),
+        ("printf 'a*b\\n' | grep -E -e '*a' -e '+b'", "a*b\n", "grep: warning: * at start of expression\ngrep: warning: + at start of expression\n", 0),
+        ("printf 'a*b\\n' | grep -E '(*a)|x|{1}b'", "a*b\n", "grep: warning: * at start of expression\ngrep: warning: {...} at start of expression\n", 0),
+        ("printf 'a*b\\n' | grep -sqE '?a'", "", "grep: warning: ? at start of expression\n", 0),
+        ("printf 'a\\n' | grep -E '()*a'", "a\n", "", 0),
+        // An error is reported alone.
+        ("printf 'a\\n' | grep -E -e '*a' -e 'a('", "", "grep: Unmatched ( or \\(\n", 2),
+    ] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(code), want, stderr), "{script}");
+    }
+    // Not supported yet: named, before any output, status 2.
+    for (script, named) in [("grep -P x a.txt", "-P"), ("grep 'a\\(b\\)\\1' a.txt", "back-reference"), ("grep --foo x a.txt", "'--foo'")] {
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(2), ""), "{script}: stderr {}", o.stderr);
+        assert!(o.stderr.starts_with("grep: ") && o.stderr.contains(named), "{script}: {:?}", o.stderr);
+    }
+}
+
+/// grep passes on what it found in a pipe before the pipe ends: the writer
+/// reads grep's output file while still writing.
+#[test]
+fn grep_passes_pipe_output_on_as_it_comes() {
+    let d = fresh_dir("grep_streams");
+    let o = lajush_in(&d, &["run", "{ echo hit; sleep 1; cat seen.txt >&2; } | grep hit > seen.txt"]);
+    assert_eq!((o.code, o.stderr.as_str()), (Some(0), "hit\n"), "stdout {}", o.stdout);
+}
+
+/// grep stops reading once the answer is known, so an endless writer ends.
+#[test]
+fn grep_stops_its_writer_early() {
+    let d = fresh_dir("grep_early");
+    for (script, want) in [("yes | grep -q y", ""), ("yes | grep -m 1 y", "y\n"), ("yes | grep -l y", "(standard input)\n"), ("yes | grep y | head -n 1", "y\n")] {
+        let start = Instant::now();
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(0), want), "{script}: stderr {}", o.stderr);
+        assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
+    }
+}

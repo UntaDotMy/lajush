@@ -1930,6 +1930,8 @@ dependencies = [
  "brush-coreutils-builtins",
  "brush-parser",
  "memchr",
+ "regex-automata",
+ "regex-syntax",
  "rmcp",
  "same-file",
  "serde_json",

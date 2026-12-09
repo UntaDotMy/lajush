@@ -7,6 +7,8 @@ pub mod config;
 pub mod engine;
 pub mod frame;
 pub(crate) mod getopt;
+pub(crate) mod gnu_regex;
+pub mod grep;
 pub mod head;
 #[cfg(windows)]
 pub mod job;
