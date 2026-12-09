@@ -163,7 +163,7 @@ find t -name one.txt -exec grep -c l {} \;
 find t -name one.txt -exec sed s/h/H/ {} \;
 find t -name one.txt -execdir echo {} \;
 find t -name one.txt -execdir ls \;
-find t -name '*.txt' -type f -execdir echo {} + | sort
+find t -name '*.txt' -type f -execdir echo {} + | tr ' ' '\n' | sort
 find t -exec; echo $?
 find t -exec echo {}; echo $?
 find t -name one.txt -exec echo {} {} +; echo $?
