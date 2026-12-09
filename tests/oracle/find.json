@@ -3,7 +3,7 @@
     "version": "find (GNU findutils) 4.11.0",
     "path": "/home/runner/work/_temp/gnu/findutils-4.11.0/find/find",
     "locale": "C.UTF-8",
-    "commit": "819373c400a33db0c51259118567f4ea7af13f87"
+    "commit": "7a5ef7b5ba5134190c46d8c39440e609ad5a51ff"
   },
   "cases": [
     {
@@ -463,8 +463,8 @@
       "status": 0
     },
     {
-      "cmd": "find t -type f -size 1G",
-      "stdout": "t/a/one.txt\nt/a/b/deep.txt\nt/a/b/big.dat\nt/c/Two.TXT\nt/sp ace.txt\nt/.hid/h.txt\n",
+      "cmd": "find t -type f -size 1G | sort",
+      "stdout": "t/.hid/h.txt\nt/a/b/big.dat\nt/a/b/deep.txt\nt/a/one.txt\nt/c/Two.TXT\nt/sp ace.txt\n",
       "stderr": "",
       "status": 0
     },
@@ -619,8 +619,8 @@
       "status": 0
     },
     {
-      "cmd": "find t \\); echo $?",
-      "stdout": "t\nt/a\nt/a/one.txt\nt/a/b\nt/a/b/deep.txt\nt/a/b/big.dat\nt/a/empty.txt\nt/e\nt/c\nt/c/Two.TXT\nt/sp ace.txt\nt/.hid\nt/.hid/h.txt\n1\n",
+      "cmd": "find t \\) > paren.txt; echo $?; sort paren.txt",
+      "stdout": "1\nt\nt/.hid\nt/.hid/h.txt\nt/a\nt/a/b\nt/a/b/big.dat\nt/a/b/deep.txt\nt/a/empty.txt\nt/a/one.txt\nt/c\nt/c/Two.TXT\nt/e\nt/sp ace.txt\n",
       "stderr": "find: ‘)’: No such file or directory\n",
       "status": 0
     },
@@ -913,8 +913,8 @@
       "status": 0
     },
     {
-      "cmd": "find t -name '*.txt' -type f -execdir echo {} + | sort",
-      "stdout": "./deep.txt\n./empty.txt\n./h.txt\n./one.txt\n./sp ace.txt\n",
+      "cmd": "find t -name '*.txt' -type f -execdir echo {} + | tr ' ' '\\n' | sort",
+      "stdout": "./deep.txt\n./empty.txt\n./h.txt\n./one.txt\n./sp\nace.txt\n",
       "stderr": "",
       "status": 0
     },
