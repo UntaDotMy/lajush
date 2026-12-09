@@ -238,7 +238,7 @@ fn word_starts(data: &[u8], prev_space: bool) -> (u64, bool) {
         let mut acc = _mm_setzero_si128();
         let mut seen = _mm_setzero_si128();
         let mut in_acc = 0u32;
-        for (cur, prev) in body.chunks_exact(16).zip(before.chunks_exact(16)) {
+        for (cur, prev) in body.as_chunks::<16>().0.iter().zip(before.as_chunks::<16>().0) {
             let c = _mm_loadu_si128(cur.as_ptr().cast());
             let p = _mm_loadu_si128(prev.as_ptr().cast());
             // A lane is all ones where a word starts; subtracting adds one.
