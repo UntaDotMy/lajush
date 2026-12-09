@@ -386,6 +386,7 @@ fn non_utf8_argument_bytes() {
             (r"echo hi > $'o\x80.txt'; cat $'o\x80.txt'", "hi\n"),
             (r"[ -f $'no\x80.txt' ] && echo yes", "yes\n"),
             (r"echo $'no\x80'*.txt", "no\u{FFFD}.txt\n"),
+            (r"printf '%s' $'zz\x80'* | od -An -tx1", " 7a 7a 80 2a\n"),
             (r"X=$'a\x80' printenv X | od -An -tx1", " 61 ef bf bd 0a\n"),
             (r"./p.exe run 'echo hi'", "hi\n"),
             (r"./$'p\x80.exe' run 'echo hi'", "hi\n"),
