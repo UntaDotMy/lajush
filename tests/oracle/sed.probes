@@ -195,11 +195,15 @@ cat words.txt > w2 && sed -i.bak '1d' w2 && cat w2 w2.bak
 cat words.txt > w3 && cat csv.txt > w4 && sed -i '$d' w3 w4 && cat w3 w4
 cat words.txt > w5 && sed -n -i '$=' w5 && cat w5
 sed -i p nofile
-# Errors
-sed
-sed -n
-sed --bogus words.txt
-sed -x words.txt
+# Errors (the usage text that follows is checked by --help)
+sed 2>e0; echo $?; head -n 1 e0
+sed -n 2>e1; echo $?; head -n 1 e1
+sed --bogus words.txt 2>e2; echo $?; head -n 2 e2
+sed -x words.txt 2>e3; echo $?; head -n 2 e3
+sed --s p words.txt 2>e4; echo $?; head -n 2 e4
+sed -n -e 2>e5; echo $?; head -n 2 e5
+sed --expression 2>e6; echo $?; head -n 2 e6
+sed --posix=x p words.txt 2>e7; echo $?; head -n 2 e7
 sed k words.txt
 sed s/a/b words.txt
 sed s/a/b/q words.txt
@@ -243,6 +247,5 @@ sed -f nofile.sed words.txt
 sed -n p nofile words.txt
 sed -n p sub words.txt
 sed -n '$p' words.txt nofile
-# Help and version
-sed --help
-sed --version
+# Help (lajush names itself in --version, and points nobody at GNU's bug list)
+sed --help | sed '/^GNU sed home page/,$d'
