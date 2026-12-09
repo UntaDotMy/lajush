@@ -16,6 +16,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 
 use crate::builtin_io::{CHUNK, Failure, describe, maybe_quote, os_error_text, regular_file};
+use crate::getopt::{Item, Spec, scan};
 
 /// Status of `cat` when its reader closes the pipe early, as the bundled
 /// `cat` gave it.
@@ -51,66 +52,56 @@ pub(crate) enum Parsed {
     Version,
 }
 
-/// Long options, for prefix matching, with the short letters they stand for.
-const LONG: &[(&str, &str)] = &[
-    ("show-all", "A"),
-    ("number-nonblank", "b"),
-    ("show-ends", "E"),
-    ("number", "n"),
-    ("squeeze-blank", "s"),
-    ("show-tabs", "T"),
-    ("show-nonprinting", "v"),
-    ("help", ""),
-    ("version", ""),
-];
+/// `cat`'s options.
+const SPEC: Spec = Spec {
+    flags: "AbeEnstTuv",
+    valued: "",
+    long: &[
+        ("show-all", false),
+        ("number-nonblank", false),
+        ("show-ends", false),
+        ("number", false),
+        ("squeeze-blank", false),
+        ("show-tabs", false),
+        ("show-nonprinting", false),
+        ("help", false),
+        ("version", false),
+    ],
+};
 
 /// Reads `cat`'s arguments; the error is the message after `cat: `.
 pub(crate) fn parse(args: &[&str]) -> Result<Parsed, String> {
     let mut show = Show::PLAIN;
     let (mut number, mut nonblank) = (false, false);
     let mut files = Vec::new();
-    let mut options_ended = false;
-    for &arg in args {
-        let letters = if options_ended || arg == "-" || !arg.starts_with('-') {
-            files.push(arg.to_string());
-            continue;
-        } else if arg == "--" {
-            options_ended = true;
-            continue;
-        } else if let Some(long) = arg.strip_prefix("--") {
-            if let Some((name, _)) = long.split_once('=') {
-                return Err(format!("option '--{name}' doesn't allow an argument"));
+    for item in scan(args, &SPEC) {
+        let c = match item? {
+            Item::Operand(file) => {
+                files.push(file);
+                continue;
             }
-            let exact = LONG.iter().find(|(l, _)| *l == long);
-            let matches: Vec<_> = LONG.iter().filter(|(l, _)| l.starts_with(long)).collect();
-            let &(full, letters) = match (exact, matches.as_slice()) {
-                (Some(exact), _) => exact,
-                (None, [one]) => *one,
-                (None, []) => return Err(format!("unrecognized option '--{long}'")),
-                (None, _) => return Err(format!("option '--{long}' is ambiguous")),
-            };
-            match full {
-                "help" => return Ok(Parsed::Help),
-                "version" => return Ok(Parsed::Version),
-                _ => letters,
-            }
-        } else {
-            &arg[1..]
+            Item::Short(c, _) => c,
+            Item::Long("show-all", _) => 'A',
+            Item::Long("number-nonblank", _) => 'b',
+            Item::Long("show-ends", _) => 'E',
+            Item::Long("number", _) => 'n',
+            Item::Long("squeeze-blank", _) => 's',
+            Item::Long("show-tabs", _) => 'T',
+            Item::Long("show-nonprinting", _) => 'v',
+            Item::Long("help", _) => return Ok(Parsed::Help),
+            Item::Long(_, _) => return Ok(Parsed::Version),
         };
-        for c in letters.chars() {
-            match c {
-                'A' => (show.nonprinting, show.ends, show.tabs) = (true, true, true),
-                'b' => nonblank = true,
-                'e' => (show.nonprinting, show.ends) = (true, true),
-                'E' => show.ends = true,
-                'n' => number = true,
-                's' => show.squeeze_blank = true,
-                't' => (show.nonprinting, show.tabs) = (true, true),
-                'T' => show.tabs = true,
-                'u' => {}
-                'v' => show.nonprinting = true,
-                _ => return Err(format!("invalid option -- '{c}'")),
-            }
+        match c {
+            'A' => (show.nonprinting, show.ends, show.tabs) = (true, true, true),
+            'b' => nonblank = true,
+            'e' => (show.nonprinting, show.ends) = (true, true),
+            'E' => show.ends = true,
+            'n' => number = true,
+            's' => show.squeeze_blank = true,
+            't' => (show.nonprinting, show.tabs) = (true, true),
+            'T' => show.tabs = true,
+            'v' => show.nonprinting = true,
+            _ => {} // -u: ignored, as in GNU cat.
         }
     }
     show.number = if nonblank {

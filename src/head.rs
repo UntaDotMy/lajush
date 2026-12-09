@@ -19,6 +19,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use crate::builtin_io::{CHUNK, Failure, describe, os_error_text, quote, regular_file};
+use crate::getopt::{Item, Spec, scan};
 
 /// What to print of each input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,18 +50,22 @@ pub(crate) enum Parsed {
     Version,
 }
 
-/// Long options, for prefix matching: name and whether it takes a value.
-const LONG: &[(&str, bool)] = &[
-    ("bytes", true),
-    ("lines", true),
-    ("quiet", false),
-    ("silent", false),
-    ("verbose", false),
-    ("zero-terminated", false),
-    ("presume-input-pipe", false),
-    ("help", false),
-    ("version", false),
-];
+/// `head`'s options.
+const SPEC: Spec = Spec {
+    flags: "qvz",
+    valued: "nc",
+    long: &[
+        ("bytes", true),
+        ("lines", true),
+        ("quiet", false),
+        ("silent", false),
+        ("verbose", false),
+        ("zero-terminated", false),
+        ("presume-input-pipe", false),
+        ("help", false),
+        ("version", false),
+    ],
+};
 
 /// A command line `head` cannot run; the text is the message after `head: `.
 #[derive(Debug, PartialEq, Eq)]
@@ -96,73 +101,19 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         rest = &args[1..];
     }
 
-    let mut i = 0;
-    let mut options_ended = false;
-    while i < rest.len() {
-        let arg = rest[i];
-        i += 1;
-        if options_ended || arg == "-" || !arg.starts_with('-') {
-            files.push(arg.to_string());
-        } else if arg == "--" {
-            options_ended = true;
-        } else if let Some(long) = arg.strip_prefix("--") {
-            let (name, inline) = match long.split_once('=') {
-                Some((n, v)) => (n, Some(v)),
-                None => (long, None),
-            };
-            let matches: Vec<_> = LONG.iter().filter(|(l, _)| l.starts_with(name)).collect();
-            let exact = LONG.iter().find(|(l, _)| *l == name);
-            let &(full, takes_value) = match (exact, matches.as_slice()) {
-                (Some(exact), _) => exact,
-                (None, [one]) => *one,
-                (None, []) => return usage(format!("unrecognized option '--{name}'")),
-                (None, _) => return usage(format!("option '--{name}' is ambiguous")),
-            };
-            if takes_value {
-                let value = match inline {
-                    Some(v) => v.to_string(),
-                    None => {
-                        let Some(v) = rest.get(i) else { return usage(format!("option '--{full}' requires an argument")) };
-                        i += 1;
-                        v.to_string()
-                    }
-                };
-                count = Some((if full == "bytes" { 'c' } else { 'n' }, value));
-            } else {
-                if inline.is_some() {
-                    return usage(format!("option '--{full}' doesn't allow an argument"));
-                }
-                match full {
-                    "quiet" | "silent" => (quiet, verbose) = (true, false),
-                    "verbose" => (quiet, verbose) = (false, true),
-                    "zero-terminated" => zero = true,
-                    "help" => return Ok(Parsed::Help),
-                    "version" => return Ok(Parsed::Version),
-                    _ => {} // presume-input-pipe: changes only how input is read.
-                }
-            }
-        } else {
-            let cluster = &arg[1..];
-            for (at, c) in cluster.char_indices() {
-                match c {
-                    'q' => (quiet, verbose) = (true, false),
-                    'v' => (quiet, verbose) = (false, true),
-                    'z' => zero = true,
-                    'n' | 'c' => {
-                        let attached = &cluster[at + 1..];
-                        let value = if attached.is_empty() {
-                            let Some(v) = rest.get(i) else { return usage(format!("option requires an argument -- '{c}'")) };
-                            i += 1;
-                            v.to_string()
-                        } else {
-                            attached.to_string()
-                        };
-                        count = Some((c, value));
-                        break;
-                    }
-                    _ => return usage(format!("invalid option -- '{c}'")),
-                }
-            }
+    for item in scan(rest, &SPEC) {
+        match item.map_err(ParseError::Usage)? {
+            Item::Operand(file) => files.push(file),
+            Item::Short(c @ ('n' | 'c'), Some(value)) => count = Some((c, value)),
+            Item::Long("lines", Some(value)) => count = Some(('n', value)),
+            Item::Long("bytes", Some(value)) => count = Some(('c', value)),
+            Item::Short('q', _) | Item::Long("quiet" | "silent", _) => (quiet, verbose) = (true, false),
+            Item::Short('v', _) | Item::Long("verbose", _) => (quiet, verbose) = (false, true),
+            Item::Short('z', _) | Item::Long("zero-terminated", _) => zero = true,
+            Item::Long("help", _) => return Ok(Parsed::Help),
+            Item::Long("version", _) => return Ok(Parsed::Version),
+            // presume-input-pipe: changes only how input is read.
+            _ => {}
         }
     }
 

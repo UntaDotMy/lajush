@@ -1,0 +1,161 @@
+//! GNU-style option scanning for the in-process builtins.
+//!
+//! Options may come anywhere before `--`; `-` alone is an operand. Short
+//! options cluster (`-qn5`); one that takes a value uses the rest of its
+//! cluster or the next argument, even one starting with `-`. Long options
+//! match by any unambiguous prefix and take a value after `=` or as the next
+//! argument. Errors are the message after `<command>: `.
+
+/// What a builtin accepts.
+pub(crate) struct Spec {
+    /// Short options that take no value.
+    pub flags: &'static str,
+    /// Short options that take a value.
+    pub valued: &'static str,
+    /// Long options: name, and whether it takes a value.
+    pub long: &'static [(&'static str, bool)],
+}
+
+/// One scanned argument.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Item {
+    Short(char, Option<String>),
+    /// The long option's full name, and its value if it takes one.
+    Long(&'static str, Option<String>),
+    Operand(String),
+}
+
+/// Scans `args` by `spec`, in order. Scanning stops at the first error,
+/// which comes last, so a caller acting in order sees what came before it
+/// (GNU tools act on `--help` even when a bad option follows).
+pub(crate) fn scan(args: &[&str], spec: &Spec) -> Vec<Result<Item, String>> {
+    let mut items = Vec::with_capacity(args.len());
+    let error = scan_into(args, spec, &mut items).err();
+    items.into_iter().map(Ok).chain(error.map(Err)).collect()
+}
+
+fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>) -> Result<(), String> {
+    let mut i = 0;
+    let mut options_ended = false;
+    while i < args.len() {
+        let arg = args[i];
+        i += 1;
+        if options_ended || arg == "-" || !arg.starts_with('-') {
+            items.push(Item::Operand(arg.to_string()));
+        } else if arg == "--" {
+            options_ended = true;
+        } else if let Some(long) = arg.strip_prefix("--") {
+            let (name, inline) = match long.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None => (long, None),
+            };
+            let exact = spec.long.iter().find(|(l, _)| *l == name);
+            let matches: Vec<_> = spec.long.iter().filter(|(l, _)| l.starts_with(name)).collect();
+            let &(full, takes_value) = match (exact, matches.as_slice()) {
+                (Some(exact), _) => exact,
+                (None, [one]) => *one,
+                (None, []) => return Err(format!("unrecognized option '--{name}'")),
+                (None, _) => return Err(format!("option '--{name}' is ambiguous")),
+            };
+            let value = match (takes_value, inline) {
+                (true, Some(v)) => Some(v.to_string()),
+                (true, None) => {
+                    let Some(v) = args.get(i) else {
+                        return Err(format!("option '--{full}' requires an argument"));
+                    };
+                    i += 1;
+                    Some((*v).to_string())
+                }
+                (false, Some(_)) => return Err(format!("option '--{full}' doesn't allow an argument")),
+                (false, None) => None,
+            };
+            items.push(Item::Long(full, value));
+        } else {
+            let cluster = &arg[1..];
+            for (at, c) in cluster.char_indices() {
+                if spec.valued.contains(c) {
+                    let attached = &cluster[at + c.len_utf8()..];
+                    let value = if attached.is_empty() {
+                        let Some(v) = args.get(i) else {
+                            return Err(format!("option requires an argument -- '{c}'"));
+                        };
+                        i += 1;
+                        (*v).to_string()
+                    } else {
+                        attached.to_string()
+                    };
+                    items.push(Item::Short(c, Some(value)));
+                    break;
+                } else if spec.flags.contains(c) {
+                    items.push(Item::Short(c, None));
+                } else {
+                    return Err(format!("invalid option -- '{c}'"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Item::{Long, Operand, Short};
+
+    const SPEC: Spec = Spec {
+        flags: "qv",
+        valued: "n",
+        long: &[("lines", true), ("quiet", false), ("verbose", false), ("version", false)],
+    };
+
+    fn s(c: char, v: Option<&str>) -> Item {
+        Short(c, v.map(String::from))
+    }
+
+    fn all(args: &[&str]) -> Result<Vec<Item>, String> {
+        scan(args, &SPEC).into_iter().collect()
+    }
+
+    #[test]
+    fn scans_gnu_forms() {
+        assert_eq!(
+            all(&["-qn5", "f", "-n", "-2", "--lines=3", "--lin", "4", "--quiet", "-", "--", "-v"]),
+            Ok(vec![
+                s('q', None),
+                s('n', Some("5")),
+                Operand("f".into()),
+                s('n', Some("-2")),
+                Long("lines", Some("3".into())),
+                Long("lines", Some("4".into())),
+                Long("quiet", None),
+                Operand("-".into()),
+                Operand("-v".into()),
+            ])
+        );
+        assert_eq!(all(&["--verbose"]), Ok(vec![Long("verbose", None)]));
+    }
+
+    /// What came before an error is kept, in order, with the error last.
+    #[test]
+    fn stops_at_the_first_error() {
+        assert_eq!(
+            scan(&["-q", "f", "-x", "-v"], &SPEC),
+            vec![Ok(s('q', None)), Ok(Operand("f".into())), Err("invalid option -- 'x'".to_string())]
+        );
+    }
+
+    #[test]
+    fn errors_name_the_problem() {
+        for (args, want) in [
+            (&["-n"][..], "option requires an argument -- 'n'"),
+            (&["-x"], "invalid option -- 'x'"),
+            (&["-qx"], "invalid option -- 'x'"),
+            (&["--lines"], "option '--lines' requires an argument"),
+            (&["--foo"], "unrecognized option '--foo'"),
+            (&["--ver"], "option '--ver' is ambiguous"),
+            (&["--quiet=1"], "option '--quiet' doesn't allow an argument"),
+        ] {
+            assert_eq!(all(args), Err(want.to_string()), "{args:?}");
+        }
+    }
+}
