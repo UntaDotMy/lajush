@@ -47,18 +47,23 @@ pub(crate) fn scan_with_end(args: &[&str], spec: &Spec) -> (Vec<Result<Item, Str
 }
 
 /// `option`'s `value` looked up in `table` as GNU's argmatch does: a name or
-/// a unique prefix of one. The error lists every valid name.
-pub(crate) fn argmatch<T: Copy>(option: &str, value: &str, table: &[(&str, T)]) -> Result<T, String> {
+/// a prefix of names that all mean the same. The error lists every valid
+/// name, synonyms (neighbours with the same meaning) on one line.
+pub(crate) fn argmatch<T: Copy + PartialEq>(option: &str, value: &str, table: &[(&str, T)]) -> Result<T, String> {
     if let Some(&(_, found)) = table.iter().find(|(name, _)| *name == value) {
         return Ok(found);
     }
-    let matches: Vec<T> = table.iter().filter(|(name, _)| name.starts_with(value)).map(|&(_, t)| t).collect();
-    let problem = match matches.as_slice() {
-        [one] => return Ok(*one),
-        [] => "invalid",
-        _ => "ambiguous",
+    let mut matches = table.iter().filter(|(name, _)| name.starts_with(value)).map(|&(_, t)| t);
+    let problem = match matches.next() {
+        Some(first) if matches.all(|t| t == first) => return Ok(first),
+        Some(_) => "ambiguous",
+        None => "invalid",
     };
-    let valid: String = table.iter().map(|(name, _)| format!("\n  - '{name}'")).collect();
+    let mut valid = String::new();
+    for (i, (name, t)) in table.iter().enumerate() {
+        let synonym = i > 0 && table[i - 1].1 == *t;
+        valid.push_str(&if synonym { format!(", '{name}'") } else { format!("\n  - '{name}'") });
+    }
     Err(format!("{problem} argument '{value}' for '{option}'\nValid arguments are:{valid}"))
 }
 
@@ -145,6 +150,25 @@ mod tests {
 
     fn all(args: &[&str]) -> Result<Vec<Item>, String> {
         scan(args, &SPEC).into_iter().collect()
+    }
+
+    /// Synonyms share a line in the error and do not make a prefix
+    /// ambiguous; different meanings do.
+    #[test]
+    fn argmatch_groups_synonyms_as_gnu_does() {
+        let table = [("quiet", 'C'), ("silent", 'C'), ("diagnose-first", 'c')];
+        assert_eq!(argmatch("--check", "s", &table), Ok('C'));
+        assert_eq!(argmatch("--check", "quiet", &table), Ok('C'));
+        let both = [("silent", 'C'), ("sullen", 'C'), ("strict", 's')];
+        assert_eq!(argmatch("--x", "su", &both), Ok('C'));
+        assert_eq!(
+            argmatch("--x", "s", &both),
+            Err("ambiguous argument 's' for '--x'\nValid arguments are:\n  - 'silent', 'sullen'\n  - 'strict'".to_string())
+        );
+        assert_eq!(
+            argmatch("--check", "foo", &table),
+            Err("invalid argument 'foo' for '--check'\nValid arguments are:\n  - 'quiet', 'silent'\n  - 'diagnose-first'".to_string())
+        );
     }
 
     #[test]
