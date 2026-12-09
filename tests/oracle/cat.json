@@ -1,0 +1,358 @@
+{
+  "oracle": {
+    "version": "cat (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cat",
+    "locale": "C.UTF-8",
+    "commit": "db2eac28e9adee922c70ce826fe79f647334253b"
+  },
+  "cases": [
+    {
+      "cmd": "cat words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat nonl.txt words.txt",
+      "stdout": "alpha beta\ngammaone two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat empty.txt",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'in\\n' | cat",
+      "stdout": "in\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'in\\n' | cat -",
+      "stdout": "in\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'in\\n' | cat words.txt - nonl.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\nin\nalpha beta\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | cat - -",
+      "stdout": "a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -- words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -u words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -n words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n     4\t\n     5\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -n nonl.txt words.txt",
+      "stdout": "     1\talpha beta\n     2\tgammaone two  three\n     3\t\tfour\n     4\tfive six seven eight\n     5\t\n     6\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\nb\\n\\n\\nc\\n' | cat -b",
+      "stdout": "     1\ta\n\n     2\tb\n\n\n     3\tc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\nb\\n' | cat -bn",
+      "stdout": "     1\ta\n\n     2\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\nb\\n' | cat -nb",
+      "stdout": "     1\ta\n\n     2\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\nb' | cat -n",
+      "stdout": "     1\ta\n     2\t\n     3\tb",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\n' | cat -n",
+      "stdout": "     1\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 100005 | cat -n | tail -n 2",
+      "stdout": "100004\t100004\n100005\t100005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat --number words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n     4\t\n     5\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\nb\\n' | cat --number-nonblank",
+      "stdout": "     1\ta\n\n     2\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat --num words.txt",
+      "stdout": "",
+      "stderr": "cat: option '--num' is ambiguous; possibilities: '--number-nonblank' '--number'\nTry 'cat --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n\\n\\n\\nb\\n\\n' | cat -s",
+      "stdout": "a\n\nb\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\n\\n\\na\\n' | cat -s",
+      "stdout": "\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\n\\nb\\n' | cat -sn",
+      "stdout": "     1\ta\n     2\t\n     3\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\n\\nb\\n' | cat -sb",
+      "stdout": "     1\ta\n\n     2\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\n\\n' | cat -s - empty.txt -",
+      "stdout": "\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\n\\nb\\n' | cat --squeeze-blank",
+      "stdout": "a\n\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\n' | cat -T",
+      "stdout": "a^Ib\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\n' | cat -t",
+      "stdout": "a^Ib\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b\\n' | cat -E",
+      "stdout": "a b$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\r\\nb\\r\\n' | cat -E",
+      "stdout": "a^M$\nb^M$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\r\\n' | cat -A",
+      "stdout": "a^M$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\r' | cat -E",
+      "stdout": "a\r",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\rb\\n' | cat -E",
+      "stdout": "a\rb$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\r' | cat -E - nonl.txt",
+      "stdout": "a\ralpha beta$\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\x01\\x1f\\x7f\\x80\\x9f\\xa0\\xfe\\xff\\n' | cat -v",
+      "stdout": "x^A^_^?M-^@M-^_M- M-~M-^?\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\x01\\x7f\\x80\\xff\\n' | cat -e",
+      "stdout": "x^A^?M-^@M-^?$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\t\\x01\\n' | cat -A",
+      "stdout": "x^I^A$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -v binary.dat | od -c | head -n 5",
+      "stdout": "0000000   ^   @   M   -   ^   ?   M   -   ~       a  \\n   M   -   ^   @\n0000020   b       c  \\n\n0000024\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -A all.bin | od -c | tail -n 3",
+      "stdout": "0001060   -   z   M   -   {   M   -   |   M   -   }   M   -   ~   M   -\n0001100   ^   ?\n0001102\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -v utf8.txt",
+      "stdout": "hM-CM-)llo wM-CM-6rld\nM-fM-^WM-%M-fM-^\\M-,M-hM-*M-^^ M-cM-^CM-^FM-cM-^BM--M-cM-^BM-9M-cM-^CM-^H\ncafM-CM-)\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat --show-all tabs.txt",
+      "stdout": "a^Ib$\n^I^Ix$\nabcdefghij$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat --show-ends nonl.txt",
+      "stdout": "alpha beta$\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat --show-tabs tabs.txt",
+      "stdout": "a^Ib\n^I^Ix\nabcdefghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat --show-nonprinting bytes255.txt | od -c | tail -n 2",
+      "stdout": "0001460   D  \\n   ^   C  \\n   ^   B  \\n   ^   A  \\n   ^   @  \\n\n0001476\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -vET tabs.txt",
+      "stdout": "a^Ib$\n^I^Ix$\nabcdefghij$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -nA tabs.txt",
+      "stdout": "     1\ta^Ib$\n     2\t^I^Ix$\n     3\tabcdefghij$\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat missing.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "cat: missing.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt missing.txt nonl.txt; echo $?",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\nalpha beta\ngamma1\n",
+      "stderr": "cat: missing.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "cat: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat 'a b.txt' sub missing.txt 2>&1; echo $?",
+      "stdout": "x y\ncat: sub: Is a directory\ncat: missing.txt: No such file or directory\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat -x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "cat: invalid option -- 'x'\nTry 'cat --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat --nonsense words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "cat: unrecognized option '--nonsense'\nTry 'cat --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat --n words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "cat: option '--n' is ambiguous; possibilities: '--number-nonblank' '--number'\nTry 'cat --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat --show-all=1 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "cat: option '--show-all' doesn't allow an argument\nTry 'cat --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat out.txt > out.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt w2.txt && cat w2.txt >> w2.txt; echo $?; cat w2.txt",
+      "stdout": "1\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "cat: w2.txt: input file is output file\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat words.txt > /dev/full; echo $?",
+      "stdout": "1\n",
+      "stderr": "cat: write error: No space left on device\n",
+      "status": 0
+    },
+    {
+      "cmd": "cat empty.txt > /dev/full; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
