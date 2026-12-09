@@ -27,6 +27,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, quote, read_some, regular_file};
 use crate::getopt::{Item, Spec, scan};
+use crate::utf8::{Decoded, decode};
 
 const SPEC: Spec = Spec {
     flags: "clmwL",
@@ -264,49 +265,6 @@ fn word_starts(data: &[u8], prev_space: bool) -> (u64, bool) {
 #[cfg(not(target_arch = "x86_64"))]
 fn word_starts(data: &[u8], prev_space: bool) -> (u64, bool) {
     word_starts_scalar(data, prev_space)
-}
-
-/// The length of a UTF-8 sequence starting with `lead`, and the range its
-/// second byte must fall in (which rules out overlong forms, surrogates and
-/// code points past U+10FFFF); `None` if `lead` cannot start one.
-fn sequence(lead: u8) -> Option<(usize, u8, u8)> {
-    match lead {
-        0xC2..=0xDF => Some((2, 0x80, 0xBF)),
-        0xE0 => Some((3, 0xA0, 0xBF)),
-        0xE1..=0xEC | 0xEE..=0xEF => Some((3, 0x80, 0xBF)),
-        0xED => Some((3, 0x80, 0x9F)),
-        0xF0 => Some((4, 0x90, 0xBF)),
-        0xF1..=0xF3 => Some((4, 0x80, 0xBF)),
-        0xF4 => Some((4, 0x80, 0x8F)),
-        _ => None,
-    }
-}
-
-/// What a byte sequence at the start of some text decodes to.
-enum Decoded {
-    /// A character and its length in bytes.
-    Char(char, usize),
-    /// One byte that starts no valid character.
-    Invalid,
-    /// A valid start that the text ends in the middle of.
-    Short,
-}
-
-fn decode(text: &[u8]) -> Decoded {
-    let Some((len, low, high)) = sequence(text[0]) else { return Decoded::Invalid };
-    for (i, &b) in text.iter().enumerate().take(len).skip(1) {
-        let (lo, hi) = if i == 1 { (low, high) } else { (0x80, 0xBF) };
-        if !(lo..=hi).contains(&b) {
-            return Decoded::Invalid;
-        }
-    }
-    if text.len() < len {
-        return Decoded::Short;
-    }
-    match std::str::from_utf8(&text[..len]).ok().and_then(|s| s.chars().next()) {
-        Some(c) => Decoded::Char(c, len),
-        None => Decoded::Invalid,
-    }
 }
 
 /// Counts one input as it is fed, in reads of any size.
