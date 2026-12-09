@@ -359,7 +359,8 @@ fn mismatches(dir: &Path, cases: &[(&str, &str)]) -> Vec<String> {
 /// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
 /// run as a process (`basename` here) gets U+FFFD in their place, as today,
 /// since a Windows command line is UTF-16 text; so do lajush's own builtins
-/// (all six named on one line here) and paths, as today.
+/// (all six named on one line here), paths, globs and the environment, as
+/// today.
 #[test]
 fn non_utf8_argument_bytes() {
     let d = fresh_dir("non_utf8_args");
@@ -382,6 +383,8 @@ fn non_utf8_argument_bytes() {
             (builtins.as_str(), "hi\nhi\nhi\nhi\nhi\n3 no\u{FFFD}.txt\n"),
             (r"echo hi > $'o\x80.txt'; cat $'o\x80.txt'", "hi\n"),
             (r"[ -f $'no\x80.txt' ] && echo yes", "yes\n"),
+            (r"echo $'no\x80'*.txt", "no\u{FFFD}.txt\n"),
+            (r"X=$'a\x80' printenv X | od -An -tx1", " 61 ef bf bd 0a\n"),
         ],
     );
     assert!(bad.is_empty(), "{}", bad.join("\n"));
