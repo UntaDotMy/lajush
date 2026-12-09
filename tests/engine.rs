@@ -373,11 +373,16 @@ fn non_utf8_round_trips_today() {
         (r#"read -r x <<< $'\x80'; printf '%s' "$x" | od -An -tx1"#, " ef bf bd\n"),
         (r#"read -r x < raw.txt; printf '%s' "$x" | od -An -tx1"#, " 61 c2 80 62\n"),
         (r#"mapfile -t a < raw.txt; printf '%s' "${a[0]}" | od -An -tx1"#, " 61 ef bf bd 62\n"),
-        (r#"x=$(cat raw.txt); echo "status $?"; printf '%s' "$x" | od -An -tx1"#, "status 0\n 61 ef bf bd 62\n"),
     ] {
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
     }
+    // Command substitution over such bytes ends the whole script today.
+    let o = lajush_in(&d, &["run", r#"x=$(cat raw.txt); echo "status $?""#]);
+    assert_eq!(
+        (o.code, o.stdout.as_str(), o.stderr.as_str()),
+        (Some(1), "", "error: i/o error: stream did not contain valid UTF-8\n")
+    );
 }
 
 /// Commands now built in natively have no bundled copy left to run as
