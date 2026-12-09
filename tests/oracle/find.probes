@@ -1,0 +1,181 @@
+# A tree to search. Directory order is the file system's, so output with
+# more than one entry is sorted.
+mkdir -p t/a/b t/c t/.hid t/e && printf 'hello\n' > t/a/one.txt && : > t/a/empty.txt && seq 1000 > t/a/b/big.dat && printf 'two\n' > t/c/Two.TXT && printf 'h\n' > t/.hid/h.txt && printf 'd\n' > t/a/b/deep.txt && printf 's\n' > 't/sp ace.txt'
+touch -d '2020-01-02 03:04:05' t/a/one.txt && touch -d '2021-06-01 00:00:00' t/c/Two.TXT && touch -d '2030-01-01 00:00:00' t/a/b/deep.txt
+# Starting points
+find t | sort
+find t -print | sort
+find t/ | sort
+find t//a | sort
+find ./t -maxdepth 1 | sort
+find t/a/one.txt
+find t/a/one.txt -name one.txt
+find t/a/one.txt/; echo $?
+find t/c t/e | sort
+cd t && find | sort
+cd t && find -name one.txt
+cd t && find . -maxdepth 1 -name a
+find . -maxdepth 1 -name t
+find -L t -name one.txt
+find -H t -name one.txt
+find -P t -name one.txt
+find -O3 t -name one.txt
+find missing; echo $?
+find missing t/c; echo $?
+find ''; echo $?
+# Names and paths
+find t -name '*.txt' | sort
+find t -name '*.TXT'
+find t -iname '*.txt' | sort
+find t -name '.*' | sort
+find t -name t
+find . -maxdepth 0 -name .
+find t -name '[ot]*' | sort
+find t -name 'sp*'
+find t -name '*\*'
+find t -name 'one*' -o -name 'Two*' | sort
+find t -name '*/*'
+find t -path '*b*' | sort
+find t -path 't/a/*' | sort
+find t -ipath '*TWO*'
+find t -wholename '*deep*'
+find t -iwholename '*DEEP*'
+find t -regex '.*\.txt' | sort
+find t -regex 't/a.*' | sort
+find t -regex 'a.*'
+find t -regex '.*/\(one\|deep\)\.txt' | sort
+find t -regex '.*/b/.+' | sort
+find t -regextype posix-extended -regex '.*/(one|deep)\.txt' | sort
+find t -regextype posix-basic -regex '.*/b/.*' | sort
+find t -regextype egrep -regex '.*/[a-z]{3}\.txt' | sort
+find t -iregex '.*two.*'
+find t -regextype nonsense -regex x; echo $?
+# Types
+find t -type f | sort
+find t -type d | sort
+find t -type f,d | wc -l
+find t -type l
+find t -type x; echo $?
+find t -type; echo $?
+find t -xtype f | wc -l
+# Depth
+find t -maxdepth 1 | sort
+find t -mindepth 2 | sort
+find t -mindepth 1 -maxdepth 1 -type d | sort
+find t -maxdepth 0
+find t -maxdepth -1; echo $?
+find t -maxdepth x; echo $?
+find t -name one.txt -maxdepth 5
+find t/a/b -depth | tail -n 1
+find t/a -depth -type d | tail -n 1
+find t -d -name e
+# Sizes and emptiness
+find t -empty | sort
+find t -empty -type d
+find t -type f -size 0
+find t -type f -size -2 | sort
+find t -type f -size 6c
+find t -type f -size +5c -size -7c
+find t -type f -size 4k
+find t -type f -size +1k
+find t -type f -size 3893c
+find t -type f -size +3892c -size -3894c
+find t -type f -size -1M | wc -l
+find t -type f -size 1G
+find t -size x; echo $?
+find t -size 5q; echo $?
+# Times
+find t -type f -newer t/a/one.txt | sort
+find t -type f ! -newer t/c/Two.TXT | sort
+find t -type f -mtime +1000 | sort
+find t -type f -mtime -1 | sort
+find t -type f -mmin -60 | sort
+find t -type f -mtime 0 | sort
+find t -type f -mmin +1 | sort
+find t -type f -newermt '2020-06-01' | sort
+find t -type f ! -newermt '2020-06-01 00:00:00' | sort
+find t -mtime x; echo $?
+find t -newer missing; echo $?
+find t -daystart -type f -mtime +1000 | sort
+# Operators
+find t \( -name '*.txt' -o -name '*.dat' \) -type f | sort
+find t ! -name '*.txt' -type f | sort
+find t -not -type d | sort
+find t -name one.txt -a -type f
+find t -name one.txt -and -type f
+find t -name one.txt -or -name nothing
+find t -name one.txt , -name Two.TXT
+find t -name one.txt -print , -name Two.TXT -print | sort
+find t -true | wc -l
+find t -false
+find t \(; echo $?
+find t \); echo $?
+find t -o -print; echo $?
+find t -name one.txt -o; echo $?
+find t !; echo $?
+find t \( \); echo $?
+find t -name; echo $?
+find t -bogus; echo $?
+find t -name x extra; echo $?
+# Pruning and stopping
+find t -name b -prune -o -type f -print | sort
+find t -path t/a -prune -o -print | sort
+find t -type f -print -quit | wc -l
+find t -name one.txt -quit
+# Access and identity
+find t -name one.txt -readable
+find t -name one.txt -writable
+find t -type f -executable
+find t -name one.txt -links 1
+find t -samefile t/a/one.txt
+find t -samefile missing; echo $?
+find t -name one.txt -nouser
+# -printf
+find t -name one.txt -printf '%p|%f|%h|%P|%H|%d|%s|%y\n'
+find t/ -name one.txt -printf '%p|%h|%P|%H\n'
+find t -maxdepth 0 -printf '%p|%f|%h|%P|%H|%d\n'
+find t/a -maxdepth 1 -printf '%f %y %d\n' | sort
+find t -name one.txt -printf '%TY-%Tm-%Td %TH:%TM:%TS|%Tj|%Ta %Tb|%TT|%T+\n'
+find t -name one.txt -printf '%t\n'
+find t -name one.txt -printf '%T@\n'
+find t -name one.txt -printf '%-10f|%10f|%.2f|%5s|%-5s|%05s|\n'
+find t -name one.txt -printf 'a\tb\\c\101\n'
+find t -name one.txt -printf '%%|%z|\n'; echo $?
+find t -name one.txt -printf 'no newline'; echo
+find t -name one.txt -printf 'cut\c after'; echo
+find t -name one.txt -printf '%'; echo $?
+find t -name one.txt -printf '\q'; echo $?
+find t -type f -printf '%s %P\n' | sort -k2
+find t -printf '%y\n' | sort | uniq -c
+# Other outputs
+find t -name one.txt -print0 | tr '\0' '@'
+find t -name one.txt -fprint out.txt; cat out.txt
+find t -name one.txt -fprint0 out0.txt; tr '\0' '@' < out0.txt
+find t -name one.txt -fprintf out2.txt '%f\n'; cat out2.txt
+# -exec and friends
+find t -type f -name '*.txt' -exec cat {} \; | sort
+find t -type f -name one.txt -exec echo found {} \;
+find t -type f -name '*.txt' -exec echo {} + | tr ' ' '\n' | sort
+find t -name one.txt -exec echo '{}' x{}y \;
+find t -name one.txt -exec false \; -print; echo $?
+find t -name '*.txt' -exec false {} +; echo $?
+find t -name one.txt -exec grep -c l {} \;
+find t -name one.txt -exec sed s/h/H/ {} \;
+find t -name one.txt -execdir echo {} \;
+find t -name one.txt -execdir ls \;
+find t -name '*.txt' -type f -execdir echo {} + | sort
+find t -exec; echo $?
+find t -exec echo {}; echo $?
+find t -name one.txt -exec echo {} {} +; echo $?
+find t -name one.txt -exec nosuch {} \;; echo $?
+find t -name one.txt -exec cd {} \;; echo $?
+X=1; export X; find t -name one.txt -exec printenv X \;
+Y=2; find t -name one.txt -exec printenv Y \;; echo $?
+printf 'y\n' | find t -name one.txt -ok echo yes {} \;
+printf 'n\n' | find t -name one.txt -ok echo yes {} \;; echo $?
+# Deleting (last: these change the tree)
+find t -name one.txt -delete; find t -name one.txt; echo $?
+find t -name e -delete; ls t | sort
+find t/c -delete; ls t | sort
+find t -name a -delete; echo $?
+find t -delete; ls t; echo $?
