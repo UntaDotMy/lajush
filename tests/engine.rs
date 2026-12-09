@@ -359,8 +359,9 @@ fn mismatches(dir: &Path, cases: &[(&str, &str)]) -> Vec<String> {
 /// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
 /// run as a process (`basename` here) gets U+FFFD in their place, as today,
 /// since a Windows command line is UTF-16 text; so do lajush's own builtins
-/// other than `cut` (the six others, named on one line here; `cut` takes the
-/// bytes for `-d` and `-O`, checked by its oracle rows), paths, globs, a command run by path and
+/// other than `cut` and `tr` (the six others, named on one line here; `cut`
+/// takes the bytes for `-d` and `-O`, and `tr` for its sets, checked by their
+/// oracle rows), paths, globs, a command run by path and
 /// the environment, as today.
 #[test]
 fn non_utf8_argument_bytes() {
@@ -1168,6 +1169,19 @@ fn tail_stops_when_its_reader_goes() {
 fn cut_stops_when_its_reader_goes() {
     let d = tail_fixture("cut_early");
     for (script, want) in [("yes | cut -c1 | head -n 1", "y\n"), ("cut -c1- big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")] {
+        let start = Instant::now();
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
+        assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
+    }
+}
+
+/// A closed reader ends tr quietly (status 13, as the in-process cat ends;
+/// GNU dies of SIGPIPE).
+#[test]
+fn tr_stops_when_its_reader_goes() {
+    let d = tail_fixture("tr_early");
+    for (script, want) in [("yes | tr y n | head -n 1", "n\n"), ("tr a-z A-Z < big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "LINE 1\n13\n")] {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");

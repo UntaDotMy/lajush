@@ -19,6 +19,7 @@ pub mod mcp;
 pub mod output;
 pub mod proto;
 pub mod tail;
+pub mod tr;
 pub mod uniq;
 pub(crate) mod utf8;
 pub mod wc;
