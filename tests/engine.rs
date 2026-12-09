@@ -1155,6 +1155,19 @@ fn tail_stops_when_its_reader_goes() {
     }
 }
 
+/// A closed reader ends cut quietly (status 13, as the in-process cat ends;
+/// GNU dies of SIGPIPE).
+#[test]
+fn cut_stops_when_its_reader_goes() {
+    let d = tail_fixture("cut_early");
+    for (script, want) in [("yes | cut -c1 | head -n 1", "y\n"), ("cut -c1- big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")] {
+        let start = Instant::now();
+        let o = lajush_in(&d, &["run", script]);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
+        assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
+    }
+}
+
 #[test]
 fn wc_runs_in_process() {
     let o = run("wc_help", "help -d wc");
