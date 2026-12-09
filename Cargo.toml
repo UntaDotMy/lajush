@@ -29,7 +29,6 @@ brush-coreutils-builtins = { version = "0.2", features = [
     "coreutils.comm",
     "coreutils.cp",
     "coreutils.csplit",
-    "coreutils.cut",
     "coreutils.date",
     "coreutils.dd",
     "coreutils.df",

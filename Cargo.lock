@@ -344,7 +344,6 @@ dependencies = [
  "uu_comm",
  "uu_cp",
  "uu_csplit",
- "uu_cut",
  "uu_date",
  "uu_dd",
  "uu_df",
@@ -3383,19 +3382,6 @@ dependencies = [
  "fluent",
  "regex",
  "thiserror 2.0.21",
- "uucore",
-]
-
-[[package]]
-name = "uu_cut"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2087dececd3be61b5671c0978605e0fa9ecbe707294137896efdb2848094326"
-dependencies = [
- "bstr",
- "clap",
- "fluent",
- "memchr",
  "uucore",
 ]
 
