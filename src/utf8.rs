@@ -1,7 +1,7 @@
 //! Strict UTF-8 stepping for the in-process builtins, as GNU coreutils'
 //! `mcel` reads text: a byte that starts no valid character (or whose
-//! sequence breaks off) is one encoding error, one byte long. Callers step
-//! over ASCII bytes themselves; [`decode`] reads only the rest.
+//! sequence breaks off) is one encoding error, one byte long. [`step`] takes
+//! any byte; [`decode`] reads only bytes of 0x80 or more.
 
 /// The length of a UTF-8 sequence starting with `lead`, and the range its
 /// second byte must fall in (which rules out overlong forms, surrogates and
@@ -46,6 +46,24 @@ pub(crate) fn decode(text: &[u8]) -> Decoded {
         Some(c) => Decoded::Char(c, len),
         None => Decoded::Invalid,
     }
+}
+
+/// One step through `text` (non-empty): its length, and the character, if
+/// the bytes are one.
+pub(crate) fn step(text: &[u8]) -> (usize, Option<char>) {
+    let b = text[0];
+    if b.is_ascii() {
+        return (1, Some(char::from(b)));
+    }
+    match decode(text) {
+        Decoded::Char(c, n) => (n, Some(c)),
+        Decoded::Invalid | Decoded::Short => (1, None),
+    }
+}
+
+/// glibc's `blank` class in a UTF-8 locale.
+pub(crate) fn blank(c: Option<char>) -> bool {
+    matches!(c, Some(' ' | '\t' | '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200A}' | '\u{205F}' | '\u{3000}'))
 }
 
 #[cfg(test)]

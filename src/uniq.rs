@@ -26,7 +26,7 @@ use std::ops::Range;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, maybe_quote, os_error_text, quote};
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
-use crate::utf8::{Decoded, decode};
+use crate::utf8::{self, step};
 
 const SPEC: Spec = Spec {
     flags: "0123456789cdDiuz",
@@ -200,23 +200,10 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     Ok(Parsed::Run(Options { compare, count, unique, first_repeated, later_repeated, delimit, group, zero, input, output }))
 }
 
-/// One step through `text` (non-empty): its length, and the character, if
-/// the bytes are one.
-fn step(text: &[u8]) -> (usize, Option<char>) {
-    let b = text[0];
-    if b.is_ascii() {
-        return (1, Some(char::from(b)));
-    }
-    match decode(text) {
-        Decoded::Char(c, n) => (n, Some(c)),
-        Decoded::Invalid | Decoded::Short => (1, None),
-    }
-}
-
 /// glibc's `blank` class in a UTF-8 locale, plus the line feed that `-z`
 /// leaves inside lines.
 fn blank(c: Option<char>) -> bool {
-    matches!(c, Some(' ' | '\t' | '\n' | '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200A}' | '\u{205F}' | '\u{3000}'))
+    c == Some('\n') || utf8::blank(c)
 }
 
 impl Compare {
