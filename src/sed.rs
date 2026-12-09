@@ -2402,11 +2402,10 @@ impl<'h> Editor<'h> {
             if counts {
                 count += 1;
             }
-            let again;
-            if counts && count >= sub.numb {
+            let again = if counts && count >= sub.numb {
                 self.replaced = true;
                 append_replacement(&mut accum, &sub.parts, &regs, &self.line.text);
-                again = sub.global;
+                sub.global
             } else {
                 if matched == 0 {
                     if start < line_len {
@@ -2416,8 +2415,8 @@ impl<'h> Editor<'h> {
                     }
                 }
                 accum.extend_from_slice(&self.line.text[offset..offset + matched]);
-                again = true;
-            }
+                true
+            };
             start = offset + matched;
             last_end = end;
             if !(again && start <= line_len && self.regexes[r].search(&self.line.text, start, groups, &mut regs).map_err(Exit::panic)?)
