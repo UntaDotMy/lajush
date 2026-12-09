@@ -6,7 +6,8 @@
 //! `-z`/`--zero-terminated`; the obsolete `-NUM[bcklmqvz]...` as the first
 //! argument; options anywhere before `--`, the last count winning; long
 //! options by any unambiguous prefix. Several files get `==> name <==`
-//! headers. Standard input that is a regular file is left positioned just
+//! headers, the name quoted when the shell would need it (as GNU's `quotef`
+//! does: `==> 'standard input' <==`). Standard input that is a regular file is left positioned just
 //! after what was printed, as GNU leaves it, so `{ head -1; head -1; } < f`
 //! prints two lines. A usage error is reported before anything is written.
 
@@ -18,7 +19,7 @@ use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use crate::builtin_io::{CHUNK, Failure, describe, gnu_quote, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{CHUNK, Failure, describe, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file};
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
 
@@ -126,8 +127,8 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         None => Mode::FirstLines(10),
         Some((kind, text)) => {
             let what = if kind == 'c' { "bytes" } else { "lines" };
-            let (value, all_but_last) =
-                signed_count(&text).ok_or_else(|| ParseError::Count(format!("invalid number of {what}: {}", gnu_quote(text.as_bytes()))))?;
+            let (value, all_but_last) = signed_count(&text)
+                .map_err(|shown| ParseError::Count(format!("invalid number of {what}: {}", gnu_quote(shown.as_bytes()))))?;
             match (kind, all_but_last) {
                 ('c', false) => Mode::FirstBytes(value),
                 ('c', true) => Mode::AllButLastBytes(value),
@@ -180,18 +181,20 @@ fn obsolete(arg: &str) -> Option<Result<Obsolete, char>> {
     Some(Ok(o))
 }
 
-/// A count with an optional sign and a size as [`count::size`] reads it;
-/// `true` when the sign is `-` (all but the last).
-fn signed_count(text: &str) -> Option<(u64, bool)> {
+/// A count as GNU `head` reads it: a first `-` means all but the last, then
+/// a size as `strtoumax` and [`count::size`] read it (blanks and a `+`
+/// first). `true` with the `-`; the error is the text after that `-`, which
+/// GNU's message shows.
+fn signed_count(text: &str) -> Result<(u64, bool), &str> {
+    let (all_but_last, rest) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
     // Leading blanks only, as strtoumax skips them; trailing ones are not a
     // valid suffix in GNU.
-    let text = text.trim_start();
-    let (all_but_last, size) = match text.as_bytes().first() {
-        Some(b'+') => (false, &text[1..]),
-        Some(b'-') => (true, &text[1..]),
-        _ => (false, text),
-    };
-    Some((count::size(size)?, all_but_last))
+    let body = rest.trim_start();
+    let body = body.strip_prefix('+').unwrap_or(body);
+    count::size(body).map(|n| (n, all_but_last)).ok_or(rest)
 }
 
 /// Prints the part of `from` that `mode` selects to `to`, lines ending in
@@ -372,7 +375,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
                 if !*first {
                     out.write_all(b"\n")?;
                 }
-                writeln!(out, "==> {shown} <==")?;
+                writeln!(out, "==> {} <==", maybe_quote(shown))?;
             }
             *first = false;
             Ok(())
@@ -489,6 +492,9 @@ mod tests {
             (&["-c", "3Q"], FirstBytes(u64::MAX)),
             (&["-n", "99999999999999999999999"], FirstLines(u64::MAX)),
             (&["-n", " 3"], FirstLines(3)),
+            (&["-n", "+3"], FirstLines(3)),
+            (&["-n", "- 3"], AllButLastLines(3)),
+            (&["-n", "-+3"], AllButLastLines(3)),
             (&["-1kl"], FirstLines(1024)),
             (&["-1lc"], FirstBytes(1)),
             (&["-1cl"], FirstLines(1)),
@@ -535,7 +541,10 @@ mod tests {
             (&["-n", "x"], "invalid number of lines: 'x'"),
             (&["-c", "x"], "invalid number of bytes: 'x'"),
             (&["-n", ""], "invalid number of lines: ''"),
-            (&["-n", "-"], "invalid number of lines: '-'"),
+            (&["-n", "-"], "invalid number of lines: ''"),
+            (&["-n", "-x"], "invalid number of lines: 'x'"),
+            (&["-n", " -3"], "invalid number of lines: ' -3'"),
+            (&["-n", "--3"], "invalid number of lines: '-3'"),
             (&["-n", "3g"], "invalid number of lines: '3g'"),
             (&["-n", "3KX"], "invalid number of lines: '3KX'"),
             (&["-n", "0x10"], "invalid number of lines: '0x10'"),
