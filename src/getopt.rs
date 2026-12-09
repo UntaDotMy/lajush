@@ -105,7 +105,7 @@ mod tests {
     const SPEC: Spec = Spec {
         flags: "qv",
         valued: "n",
-        long: &[("lines", true), ("quiet", false), ("verbose", false), ("version", false)],
+        long: &[("color", false), ("lines", true), ("quiet", false), ("verbose", false), ("version", false)],
     };
 
     fn s(c: char, v: Option<&str>) -> Item {
@@ -133,6 +133,21 @@ mod tests {
             ])
         );
         assert_eq!(all(&["--verbose"]), Ok(vec![Long("verbose", None)]));
+    }
+
+    /// An optional value comes only after `=`; the next argument stays an
+    /// operand.
+    #[test]
+    fn optional_values_need_an_equals_sign() {
+        assert_eq!(
+            all(&["--color", "v", "--col=x", "--color="]),
+            Ok(vec![
+                Long("color", None),
+                Operand("v".into()),
+                Long("color", Some("x".into())),
+                Long("color", Some(String::new())),
+            ])
+        );
     }
 
     /// What came before an error is kept, in order, with the error last.
