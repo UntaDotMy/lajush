@@ -195,6 +195,81 @@ cat words.txt > w2 && sed -i.bak '1d' w2 && cat w2 w2.bak
 cat words.txt > w3 && cat csv.txt > w4 && sed -i '$d' w3 w4 && cat w3 w4
 cat words.txt > w5 && sed -n -i '$=' w5 && cat w5
 sed -i p nofile
+# Back-references in patterns
+printf 'aa\nab\nabab\nxyzxyz\n' | sed -n '/\(.\)\1/p'
+printf 'aa\nab\nabab\nxyzxyz\n' | sed -n '/\(..*\)\1/p'
+printf 'abcabc\nabcab\n' | sed -E 's/(abc)\1/[\1]/'
+printf 'hello hello world\n' | sed 's/\([a-z]*\) \1/<\1>/'
+printf 'aaaa\n' | sed 's/\(a*\)\1/<\1>/'
+printf 'aaaaa\n' | sed 's/\(a*\)\1/<\1>/'
+printf 'abab\n' | sed 's/\(a\|ab\)\1/<&>/'
+printf 'Aa\nab\naA\n' | sed -n '/\(a\)\1/Ip'
+printf 'aabbcdd\n' | sed 's/\(.\)\1/<\1>/g'
+printf 'aa bb cc\n' | sed 's/\(.\)\1/X/2'
+printf 'b\nab\naba\n' | sed -n '/\(a\)*b\1/p'
+printf 'xyzxyz\nxyzxy\n' | sed -E 's/^(.+)\1$/\1/'
+printf 'ab\nab\n' | sed 'N;s/^\(.*\)\n\1$/dup:\1/'
+printf 'ab\nab\nc\n' | sed 'N;N;s/^\(.*\)$\n^\1$/dup:\1/M'
+printf 'aa\nb\ncc\n' | sed -n '/\(.\)\1/='
+printf 'éé\néa\n' | sed -n '/\(.\)\1/p'
+printf 'the the cat\n' | sed -E 's/\b(\w+) \1\b/\1/'
+printf 'abcba\n' | sed -E 's/(a)(b)(c)\2\1/[\3]/'
+printf 'aXbXc\n' | sed 's/\(X\).*\1/-/'
+printf '11 22 33\n' | sed -E 's/([0-9])\1/<&>/g'
+printf 'ab\n' | sed -n '/\(a\)\(b\)\?\2/p;/\(x\)*\1/p'
+sed 's/\1\(a\)/x/' words.txt
+sed -E 's/(a)\2/x/' words.txt
+sed 's/\(a\1\)/x/' words.txt
+sed -n '/\(a\)\{2\}\1/p' words.txt
+# The e command and the e flag
+printf 'echo hi\nprintf x\n' | sed e
+printf 'true\nb\n' | sed '1e'
+sed '1e echo before' words.txt
+printf 'a\n' | sed 'e printf X'
+printf 'a' | sed 'p;e echo z'
+printf 'x y\n' | sed 's/\(.*\) \(.*\)/echo \2 \1/e'
+printf 'a\n' | sed 's/a/echo A/ep'
+printf 'a\n' | sed 's/a/echo A/pe'
+printf 'b\n' | sed 's/a/echo A/e'
+printf 'a\n' | sed 's/a/printf "%s-%s\\n" 1 2/e'
+X=1 sed '1e echo "[$X]"' words.txt | head -n 2
+Y=2; sed '1e echo "[$Y]"' words.txt | head -n 2
+sed '1e exit 3' words.txt | head -n 2; echo $?
+mkdir -p d1 && cd d1 && printf 'pwd\n' | sed e | sed 's,.*/,,'
+sed -n -e '1{e echo one' -e 'p}' words.txt
+sed --posix 's/a/b/e' words.txt
+sed --sandbox e words.txt
+sed --sandbox 's/a/b/e' words.txt
+# --debug
+sed --debug -n 2p words.txt
+printf 'a\nb\n' | sed --debug 's/a/x/g'
+printf 'ab\n' | sed --debug 's/\(a\)\(b\)/\2\1/'
+printf 'one\ntwo\n' | sed --debug -n '/o/{s/o/0/gp;}'
+printf 'a\nb\n' | sed --debug '1!G;h;$!d'
+printf 'x\n' | sed --debug -e 'a\' -e 'foo' -e 'i bar' -e 'c baz'
+printf 'x\n' | sed --debug ':a;s/x/y/;ta;tb;Tc;b;:b;:c'
+printf 'x\ty\n' | sed --debug 'l;l 5;q 3'; echo $?
+printf 'x\n' | sed --debug -n '0~2p;2~3p;1,~4p;$p;/x/,+1p;/x/M!p;/x/I,/y/p;\,x,p'
+printf 'x\n' | sed --debug 'y/xé/éx/;s/\//\\\n/;s/x/\L&\E\u&/'
+printf 'x\n' | sed --debug 's/x/\Ua\lB&\U\1/' 2>&1
+printf 'x\n' | sed --debug -E 's/(x)/\U\1-\uab\E-\l&/3w /dev/stdout'
+printf 'x\n' | sed --debug 'r words.txt' | head -n 6
+printf 'x\n' | sed --debug 'R csv.txt' | head -n 6
+printf 'x\n' | sed --debug -n 'w /dev/stdout'
+printf 'x\n' | sed --debug -n 'W /dev/stdout'
+printf 'a\nb\nc\n' | sed --debug 'N;P;D'
+printf '\x80\n' | sed --debug -n l
+printf 'a\0b\0' | sed --debug -z p | tr '\0' '@'
+sed --debug -n '$=' words.txt nonl.txt
+printf 'a\n' | sed --debug 'x;g;G;H;h;z;F;='
+printf 'a\n' | sed --debug 's/a/b/;s//c/;/b/!s//d/'
+printf 'a\n' | sed --debug -n '/a/{p;/b/{p};p}'
+printf 'a\n' | sed --debug -n '1!{p};$!{p}'
+printf 'a\n' | sed --debug 'e echo hi'
+printf 'a\nb\n' | sed --debug 'n;Q'
+printf 'a\nb\n' | sed --debug -s 'N;q'
+printf 'a\\b\n' | sed --debug 's/\\/\//2'
+printf 'a\n' | sed --debug 's/a/b/I;s/a/c/M;s/a/d/mi;/a/Ip'
 # Errors (the usage text that follows is checked by --help)
 sed 2>e0; echo $?; head -n 1 e0
 sed -n 2>e1; echo $?; head -n 1 e1
