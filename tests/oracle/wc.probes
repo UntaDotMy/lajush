@@ -63,3 +63,38 @@ wc -l -- -
 { head -c 5 > /dev/null; wc -c; } < words.txt
 cat nonl.txt | wc -l words.txt -
 wc words.txt words.txt
+head -n 1 seps.txt | tail -n 1 | wc -w
+head -n 2 seps.txt | tail -n 1 | wc -w
+head -n 3 seps.txt | tail -n 1 | wc -w
+head -n 4 seps.txt | tail -n 1 | wc -w
+head -n 5 seps.txt | tail -n 1 | wc -w
+head -n 6 seps.txt | tail -n 1 | wc -w
+head -n 7 seps.txt | tail -n 1 | wc -w
+head -n 8 seps.txt | tail -n 1 | wc -w
+head -n 9 seps.txt | tail -n 1 | wc -w
+wc seps.txt
+wc -m seps.txt
+wc -L seps.txt
+head -n 1 widths.txt | tail -n 1 | wc -L
+head -n 2 widths.txt | tail -n 1 | wc -L
+head -n 3 widths.txt | tail -n 1 | wc -L
+head -n 4 widths.txt | tail -n 1 | wc -L
+head -n 5 widths.txt | tail -n 1 | wc -L
+head -n 6 widths.txt | tail -n 1 | wc -L
+head -n 7 widths.txt | tail -n 1 | wc -L
+head -n 1 widths.txt | wc -m
+head -n 2 widths.txt | tail -n 1 | wc -w
+wc widths.txt
+wc -m widths.txt
+wc -L widths.txt
+wc
+wc -lw
+{ head -c 45 > /dev/null; wc; } < words.txt
+{ wc -c; cat; } < words.txt
+wc --total=a words.txt
+wc --total= words.txt
+wc --line words.txt
+wc --debug -l words.txt
+wc --files0-from=list0e.txt
+printf 'words.txt\0-\0' | wc --files0-from=-
+wc --files0-from=empty.txt
