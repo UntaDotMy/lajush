@@ -278,10 +278,10 @@ fn strtod(text: &str) -> Option<(f64, usize)> {
         }
         return Some((f64::NAN, end));
     }
-    if lower.starts_with("0x") {
-        if let Some((value, end)) = hex_float(b, i + 2) {
-            return Some((sign * value, end));
-        }
+    if lower.starts_with("0x")
+        && let Some((value, end)) = hex_float(b, i + 2)
+    {
+        return Some((sign * value, end));
     }
     let start = i;
     let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
