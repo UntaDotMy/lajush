@@ -15,6 +15,7 @@ pub mod head;
 #[cfg(windows)]
 pub mod job;
 pub mod ls;
+pub mod sed;
 #[cfg(windows)]
 pub mod mcp;
 pub mod output;
