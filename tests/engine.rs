@@ -717,7 +717,9 @@ fn head_matches_bundled_head() {
         ("head -0 sub nonl.txt", &["-0", "sub", "nonl.txt"]),
         ("head -z -n 1 bin.dat", &["-z", "-n", "1", "bin.dat"]),
         ("head -z -n -1 bin.dat", &["-z", "-n", "-1", "bin.dat"]),
-        ("head -2 lines.txt -", &["-2", "lines.txt", "-"]),
+        // Not `head -2 lines.txt -`: GNU quotes the stdin header
+        // (`==> 'standard input' <==`) and uutils does not; GNU's own answer
+        // is in tests/oracle/head.json.
         // Names in messages, quoted as GNU tools quote them.
         ("head \"it's\"", &["it's"]),
         ("head 'no pe'", &["no pe"]),
