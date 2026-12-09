@@ -181,8 +181,11 @@ struct Host<'h> {
     path: &'h dyn Fn(&str) -> PathBuf,
     env: &'h dyn Fn(&str) -> Option<String>,
     /// Runs a command for `e`; returns its output.
-    exec: &'h dyn Fn(&[u8]) -> Result<Vec<u8>, String>,
+    exec: &'h RunCommand,
 }
+
+/// How `e` runs a command: its text in, its standard output back.
+type RunCommand = dyn Fn(&[u8]) -> Result<Vec<u8>, String>;
 
 /// Why a run stops early: the status, and what to say (after `sed: `).
 struct Exit {
