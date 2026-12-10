@@ -15,7 +15,7 @@ const EXE: &str = env!("CARGO_BIN_EXE_lajush");
 const DAY: u64 = 24 * 60 * 60;
 
 /// Variables that move a client's folder; unset unless a test sets them.
-const MOVERS: [&str; 5] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"];
+const MOVERS: [&str; 6] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME"];
 
 /// A fresh, empty profile folder for one test. It is under the build folder,
 /// not the system temporary folder, whose path may hold 8.3 short names that
@@ -61,6 +61,7 @@ fn marks(home: &Path) -> Vec<(&'static str, PathBuf)> {
         ("pi", home.join(".pi")),
         ("codex", home.join(".codex")),
         ("grok", home.join(".grok")),
+        ("opencode", home.join(".config").join("opencode")),
     ]
 }
 
@@ -138,6 +139,7 @@ fn installs_in_every_client_found_and_makes_no_client_folder() {
     );
     assert_eq!(std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap(), toml_table(EXE));
     assert_eq!(std::fs::read_to_string(home.join(".grok").join("config.toml")).unwrap(), toml_table(EXE));
+    assert_eq!(json_at(&opencode(&home).join("opencode.json"))["mcp"]["lajush"], opencode_entry(EXE));
 
     // Where no client is installed, nothing is made.
     let bare = profile("bare");
@@ -1049,4 +1051,94 @@ fn the_zcode_hook_is_left_out_of_a_config_with_comments() {
     assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
     assert_eq!(std::fs::read_to_string(zcode_config(&home)).unwrap(), mine);
     assert!(!backup(&zcode_config(&home)).exists());
+}
+
+fn opencode(home: &Path) -> PathBuf {
+    home.join(".config").join("opencode")
+}
+
+/// OpenCode's V1 entry, which V2 reads too; its `timeout` covers tool calls.
+fn opencode_entry(exe: &str) -> Value {
+    json!({"type": "local", "command": [exe, "mcp"], "enabled": true, "timeout": DAY * 1000})
+}
+
+#[test]
+fn opencode_gets_the_server_and_the_rule_and_is_told_its_shell_stays_on() {
+    let home = profile("opencode");
+    mark(&home, &["opencode"]);
+    let before = tree(&home);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(json_at(&opencode(&home).join("opencode.json"))["mcp"]["lajush"], opencode_entry(EXE));
+    assert!(has_rule(&opencode(&home).join("AGENTS.md")));
+    let said = text(&out.stdout);
+    assert!(said.contains("no hook") && said.contains("plugin"), "the user is told the shell is not blocked: {said}");
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(tree(&home), before, "uninstall takes away the files install made");
+}
+
+#[test]
+fn opencode_uses_its_jsonc_file_beside_v2_servers_and_gives_it_back() {
+    let home = profile("opencodejsonc");
+    mark(&home, &["opencode"]);
+    let file = opencode(&home).join("opencode.jsonc");
+    let mine = "{\n  // mine\n  \"mcp\": {\"servers\": {\"o\": {\"type\": \"local\", \"command\": [\"x\"]}}},\n}\n";
+    std::fs::write(&file, mine).unwrap();
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert!(!opencode(&home).join("opencode.json").exists(), "the file there is the one used");
+    let got = std::fs::read_to_string(&file).unwrap();
+    assert!(got.contains("// mine") && got.contains("\"lajush\"") && got.contains("\"servers\""), "{got}");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), mine);
+    assert!(!backup(&file).exists());
+}
+
+#[test]
+fn opencode_keeps_reading_claude_md_when_it_has_no_agents_md() {
+    let home = profile("opencodeclaudemd");
+    mark(&home, &["opencode"]);
+    // Without a global AGENTS.md, OpenCode reads this; making one would stop that.
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude").join("CLAUDE.md"), "# Mine\n").unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("rule left out") && said.contains("CLAUDE.md"), "{said}");
+    assert!(said.contains("no hook"), "said even with the rule left out: {said}");
+    assert!(!opencode(&home).join("AGENTS.md").exists());
+
+    // With an AGENTS.md of the user's, the rule goes in it.
+    std::fs::write(opencode(&home).join("AGENTS.md"), "# Also mine\n").unwrap();
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert!(has_rule(&opencode(&home).join("AGENTS.md")));
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(opencode(&home).join("AGENTS.md")).unwrap(), "# Also mine\n");
+}
+
+#[test]
+fn opencode_is_left_alone_with_both_config_files_or_a_moved_config_folder() {
+    let home = profile("opencodeboth");
+    mark(&home, &["opencode"]);
+    // The documentation does not say which of the two OpenCode reads.
+    for name in ["opencode.json", "opencode.jsonc"] {
+        std::fs::write(opencode(&home).join(name), "{}").unwrap();
+    }
+    let before = tree(&home);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("skipped") && said.contains("opencode.jsonc"), "{said}");
+    assert_eq!(tree(&home), before);
+
+    let home = profile("opencodexdg");
+    mark(&home, &["opencode"]);
+    let before = tree(&home);
+    let out = command(Path::new(EXE), &home, &["install"]).env("XDG_CONFIG_HOME", home.join("xdg")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("skipped") && said.contains("XDG_CONFIG_HOME"), "{said}");
+    assert_eq!(tree(&home), before);
 }
