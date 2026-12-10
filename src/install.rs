@@ -174,9 +174,7 @@ fn cursor_version_1(text: &str) -> Result<(), String> {
 /// from wherever lajush was.
 fn claude_hook_is_ours(value: &serde_json::Value) -> bool {
     value["hooks"].as_array().is_some_and(|hooks| {
-        hooks.iter().any(|h| {
-            h["args"].get(0).and_then(|a| a.as_str()) == Some("hook") && h["command"].as_str().is_some_and(is_lajush_exe)
-        })
+        hooks.iter().any(|h| h["args"].get(0).and_then(|a| a.as_str()) == Some("hook") && h["command"].as_str().is_some_and(is_lajush_exe))
     })
 }
 
