@@ -30,6 +30,7 @@ pub mod mcp;
 #[cfg(windows)]
 pub mod update;
 pub mod output;
+pub mod pathname;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;

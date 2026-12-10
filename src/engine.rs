@@ -39,7 +39,9 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
         .await?;
     let builtins = shell.builtins_mut();
     // In-process versions first: the shim loop only fills names still free.
+    builtins.register_if_absent("basename", Registration::of::<crate::pathname::Basename>());
     builtins.register_if_absent("cat", Registration::of::<crate::cat::Cat>());
+    builtins.register_if_absent("dirname", Registration::of::<crate::pathname::Dirname>());
     builtins.register_if_absent("cut", Registration::of::<crate::cut::Cut>());
     builtins.register_if_absent("head", Registration::of::<crate::head::Head>());
     builtins.register_if_absent("grep", Registration::of::<crate::grep::Grep>());
