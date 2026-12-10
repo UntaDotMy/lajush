@@ -597,7 +597,9 @@ fn kept_ends(text: &str) -> (&str, &str) {
 fn long_output_is_cut_by_lines_and_kept_whole_in_a_file() {
     let dir = scratch("spill");
     let dir_text = dir.to_str().unwrap();
-    let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", dir_text), ("LAJUSH_OUTPUT_CAP", "1000")]);
+    // Repeats here are cut again, not answered from the cache or named in a note.
+    let vars = [("LAJUSH_OUTPUT_DIR", dir_text), ("LAJUSH_OUTPUT_CAP", "1000"), ("LAJUSH_CACHE", "off"), ("LAJUSH_SAME_MIN", "off")];
+    let mut c = Client::start_env(0, &vars);
     let full: String = (1..=2000).map(|i| format!("{i}\n")).collect();
     let (text, error) = c.call(json!({"command": "seq 1 2000"}));
     assert!(!error && text.starts_with("1\n2\n") && mask(&text).ends_with("\n2000\n[exit 0 · N ms]"), "{text}");
