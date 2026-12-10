@@ -22,6 +22,7 @@ pub mod grep;
 pub mod head;
 #[cfg(windows)]
 pub mod job;
+pub mod jsonc;
 pub(crate) mod ldouble;
 pub mod ls;
 #[cfg(windows)]
@@ -41,6 +42,7 @@ pub mod stamp;
 pub mod tail;
 #[cfg(windows)]
 pub mod timeout;
+pub mod toml_text;
 pub mod tr;
 pub mod uniq;
 #[cfg(windows)]
