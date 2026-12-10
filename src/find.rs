@@ -2763,10 +2763,6 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
 mod tests {
     use super::*;
 
-    fn chars(s: &str) -> Vec<char> {
-        s.chars().collect()
-    }
-
     #[test]
     fn emacs_patterns_become_gnu_bre() {
         assert_eq!(emacs_to_basic(".*/b/.+"), ".*/b/.\\+");
