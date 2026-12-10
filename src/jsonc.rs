@@ -655,7 +655,8 @@ mod tests {
         item_round_trip("{\"hooks\": {\"PreToolUse\": []}}");
         item_round_trip("{\"hooks\": {\"Stop\": []}}");
         item_round_trip("{\n  // mine\n  \"hooks\": {\"PreToolUse\": [/* a */ {\"id\": \"other\"},],},\n}\n");
-        let with = item_round_trip("\u{feff}{\r\n  \"hooks\": {\r\n    \"PreToolUse\": [\r\n      {\"id\": \"other\"}\r\n    ]\r\n  }\r\n}\r\n");
+        let with =
+            item_round_trip("\u{feff}{\r\n  \"hooks\": {\r\n    \"PreToolUse\": [\r\n      {\"id\": \"other\"}\r\n    ]\r\n  }\r\n}\r\n");
         assert!(with.contains("[\r\n      {\"id\": \"lajush\", \"run\": \"x\"},\r\n      {\"id\": \"other\"}"), "{with:?}");
     }
 
