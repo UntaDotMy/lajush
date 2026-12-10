@@ -19,11 +19,12 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::OpenFile;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::ops::Range;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, gnu_quote, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, maybe_quote, os_error_text, quote};
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
 use crate::utf8::{self, step};
@@ -435,6 +436,8 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
 enum Input {
     Stdin,
     File(File),
+    /// A device name such as `/dev/null` or `/dev/fd/63`: see [`device`].
+    Device(OpenFile),
     /// A directory, which opens but cannot be read.
     Directory,
 }
@@ -448,6 +451,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     };
     let input = if o.input == "-" {
         Input::Stdin
+    } else if let Some(file) = device(context, &o.input) {
+        Input::Device(file)
     } else {
         let path = context.shell.absolute_path(&o.input);
         match std::fs::metadata(&path) {
@@ -460,6 +465,9 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     };
     let result = if o.output == "-" {
         let mut out = BufWriter::with_capacity(CHUNK, context.stdout());
+        read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
+    } else if let Some(file) = device(context, &o.output) {
+        let mut out = BufWriter::with_capacity(CHUNK, file);
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
     } else {
         match File::create(context.shell.absolute_path(&o.output)) {
@@ -489,6 +497,7 @@ fn read_into<SE: ShellExtensions>(
     match input {
         Input::Stdin => filter(&mut context.stdin(), out, o),
         Input::File(mut file) => filter(&mut file, out, o),
+        Input::Device(mut file) => filter(&mut file, out, o),
         // GNU opens a directory, then fails to read it.
         Input::Directory => Err(Failure::Read(io::Error::other("Is a directory"))),
     }

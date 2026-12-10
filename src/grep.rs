@@ -29,7 +29,7 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, read_some};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, os_error_text, read_some};
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
@@ -995,6 +995,9 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
                 let read = if name == "-" {
                     let mut text = String::new();
                     context.stdin().read_to_string(&mut text).map(|_| text)
+                } else if let Some(mut file) = device(context, name) {
+                    let mut text = String::new();
+                    file.read_to_string(&mut text).map(|_| text)
                 } else {
                     std::fs::read_to_string(context.shell.absolute_path(name))
                 };
@@ -1041,6 +1044,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         for &file in &files {
             let searched = if file == "-" {
                 search.whole_input(&mut context.stdin(), STDIN_NAME)
+            } else if let Some(mut input) = device(context, file) {
+                if search.skipped(file, true, false) { Ok(()) } else { search.whole_input(&mut input, file) }
             } else {
                 search.operand(&context.shell.absolute_path(file), file)
             };

@@ -1,5 +1,8 @@
 //! Pieces shared by the in-process builtins.
 
+use brush_core::ShellFd;
+use brush_core::commands::ExecutionContext;
+use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFile;
 use std::fs::File;
 use std::io;
@@ -173,6 +176,30 @@ pub(crate) fn regular_file(file: Option<OpenFile>) -> Option<File> {
         _ => return None,
     };
     file.metadata().ok()?.is_file().then_some(file)
+}
+
+/// The open file a device name stands for, as bash on Linux reads these
+/// names: `/dev/null` is the null device, and `/dev/stdin`, `/dev/stdout`,
+/// `/dev/stderr` and `/dev/fd/N` are the shell's descriptor 0, 1, 2 or N
+/// (`/dev/fd/N` is the name `<(…)` and `>(…)` pass). Windows has no such
+/// files, so a built-in asks here before it opens a file operand. `None` for
+/// any other name, and for a descriptor the shell does not have open, which
+/// then fails as a missing file, as on Linux.
+pub(crate) fn device<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<OpenFile> {
+    let fd: ShellFd = match name {
+        "/dev/null" => return brush_core::sys::fs::open_null_file().ok().map(OpenFile::from),
+        "/dev/stdin" => 0,
+        "/dev/stdout" => 1,
+        "/dev/stderr" => 2,
+        _ => {
+            let n = name.strip_prefix("/dev/fd/")?;
+            if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            n.parse().ok()?
+        }
+    };
+    context.try_fd(fd)
 }
 
 #[cfg(windows)]

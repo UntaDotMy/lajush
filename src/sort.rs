@@ -11,6 +11,7 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::OpenFile;
 use brush_core::rawbytes;
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -18,7 +19,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, maybe_quote, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, scan};
 
 const SPEC: Spec = Spec {
@@ -1593,6 +1594,14 @@ fn add_lines(buf: &mut Vec<u8>, data: &[u8], eol: u8, lines: &mut Lines) {
 /// A failure reported as `sort: <message>`, exiting with [`FAILURE`].
 struct Fatal(String);
 
+/// Where `-o` writes.
+enum Output {
+    /// A file, emptied only once every input is read.
+    File(File),
+    /// A device name such as `/dev/null`: see [`device`].
+    Device(OpenFile),
+}
+
 /// Everything `run` needs from the shell.
 struct Io<'c, 'a, SE: ShellExtensions> {
     context: &'c ExecutionContext<'a, SE>,
@@ -1609,6 +1618,10 @@ impl<SE: ShellExtensions> Io<'_, '_, SE> {
         let failed = |e: io::Error| Fatal(format!("{what}: {}: {}", maybe_quote(name), os_error_text(&e)));
         if name == "-" {
             self.context.stdin().read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: -: {}", os_error_text(&e))))?;
+            return Ok(data);
+        }
+        if let Some(mut file) = device(self.context, name) {
+            file.read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
             return Ok(data);
         }
         let path = self.path(name);
@@ -1707,7 +1720,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         }
         return check(&io, &o.files[0], c == b'c', o.eol, &order).map_err(|Fatal(m)| Stop::Fatal(m));
     }
-    for name in o.files.iter().filter(|n| *n != "-") {
+    for name in o.files.iter().filter(|n| *n != "-" && device(io.context, n).is_none()) {
         let path = io.path(name);
         let readable = match std::fs::metadata(&path) {
             Ok(m) if m.is_dir() => Ok(()),
@@ -1719,15 +1732,19 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
     }
     let output = match &o.output {
         None => None,
-        Some(name) => {
-            let path = io.path(name);
-            let opened = if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
-                Err(io::Error::other("Is a directory"))
-            } else {
-                OpenOptions::new().write(true).create(true).truncate(false).open(&path)
-            };
-            Some((name.clone(), opened.map_err(|e| Stop::Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?))
-        }
+        Some(name) => match device(io.context, name) {
+            Some(file) => Some((name.clone(), Output::Device(file))),
+            None => {
+                let path = io.path(name);
+                let opened = if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+                    Err(io::Error::other("Is a directory"))
+                } else {
+                    OpenOptions::new().write(true).create(true).truncate(false).open(&path)
+                };
+                let file = opened.map_err(|e| Stop::Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
+                Some((name.clone(), Output::File(file)))
+            }
+        },
     };
     let mut buf = Vec::new();
     let mut inputs: Vec<Lines> = Vec::new();
@@ -1750,7 +1767,10 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         all
     };
     let written = match output {
-        Some((name, file)) => {
+        Some((name, Output::Device(file))) => {
+            write_all(BufWriter::with_capacity(CHUNK, file), &order, o.eol, false, &ordered).map_err(|e| (name, e))
+        }
+        Some((name, Output::File(file))) => {
             let result = file.set_len(0).and_then(|()| write_all(BufWriter::with_capacity(CHUNK, &file), &order, o.eol, false, &ordered));
             result.map_err(|e| (name, e))
         }

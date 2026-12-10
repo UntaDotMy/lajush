@@ -15,7 +15,7 @@ use brush_core::openfiles::OpenFiles;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, os_error_text, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, maybe_quote, os_error_text, regular_file};
 use crate::getopt::{Item, Spec, scan};
 
 /// Which lines get numbers.
@@ -329,6 +329,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
                 continue;
             }
             print(&mut context.stdin(), &mut out, lines.as_mut())
+        } else if let Some(mut file) = device(context, name) {
+            print(&mut file, &mut out, lines.as_mut())
         } else {
             let path = context.shell.absolute_path(name);
             let opened = match std::fs::metadata(&path) {

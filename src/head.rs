@@ -19,7 +19,7 @@ use brush_core::openfiles::OpenFiles;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use crate::builtin_io::{CHUNK, Failure, describe, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{CHUNK, Failure, describe, device, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file};
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
 
@@ -393,6 +393,11 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
                 },
                 None => copy_part(&mut context.stdin(), &mut out, options.mode, sep).map(drop),
             }
+        } else if let Some(mut file) = device(context, name) {
+            if let Err(e) = header(&mut out, &mut first) {
+                return write_failed(context, &e).exit_code.into();
+            }
+            copy_part(&mut file, &mut out, options.mode, sep).map(drop)
         } else {
             let path = context.shell.absolute_path(name);
             let opened = File::open(&path).and_then(|f| f.metadata().map(|m| (f, m.is_dir())));

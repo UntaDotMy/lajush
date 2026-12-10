@@ -25,7 +25,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use unicode_width::UnicodeWidthChar;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, os_error_text, quote, read_some, regular_file};
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::utf8::{Decoded, decode};
 
@@ -583,6 +583,13 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
                 true
             }
         }
+    } else if let Some(mut file) = device(context, from) {
+        if let Err(e) = file.read_to_end(&mut bytes) {
+            let _ = writeln!(context.stderr(), "wc: {from}: {}", os_error_text(&e));
+            *status = 1;
+            return None;
+        }
+        true
     } else {
         let path = context.shell.absolute_path(from);
         match std::fs::read(&path) {
@@ -613,7 +620,10 @@ fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> 
             None => Kind::Other,
         });
     }
-    let m = std::fs::metadata(context.shell.absolute_path(name)).ok()?;
+    if device(context, name).is_some() {
+        return Some(Kind::Other);
+    }
+    let m =std::fs::metadata(context.shell.absolute_path(name)).ok()?;
     Some(if m.is_file() { Kind::Regular(m.len()) } else { Kind::Other })
 }
 
@@ -624,6 +634,10 @@ fn count_input<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &s
             Some(mut file) => count_file(&mut file, want),
             None => count_stream(&mut context.stdin(), want),
         };
+        return Some((counts, error.map(|e| os_error_text(&e))));
+    }
+    if let Some(mut file) = device(context, name) {
+        let (counts, error) = count_stream(&mut file, want);
         return Some((counts, error.map(|e| os_error_text(&e))));
     }
     let path = context.shell.absolute_path(name);

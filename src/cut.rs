@@ -16,7 +16,7 @@ use brush_core::rawbytes;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, gnu_quote, maybe_quote, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, maybe_quote, os_error_text};
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::utf8::{blank, step};
 
@@ -659,6 +659,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     for name in &o.files {
         let result = if name == "-" {
             cut(&mut context.stdin(), o, &mut out)
+        } else if let Some(mut file) = device(context, name) {
+            cut(&mut file, o, &mut out)
         } else {
             let path = context.shell.absolute_path(name);
             match std::fs::metadata(&path) {

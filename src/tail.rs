@@ -37,7 +37,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file,
+    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file,
 };
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan};
@@ -590,6 +590,9 @@ fn run<SE: ShellExtensions>(
                 },
                 None => stream_part(&mut context.stdin(), o, sep, &mut out),
             }
+        } else if let Some(mut file) = device(context, name) {
+            header(&mut out).map_err(|e| write_failed(context, &e))?;
+            stream_part(&mut file, o, sep, &mut out)
         } else {
             match std::fs::metadata(&follow.path) {
                 Ok(m) if m.is_dir() => {

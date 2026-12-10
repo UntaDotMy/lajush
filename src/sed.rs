@@ -14,7 +14,7 @@
 //! exported variables and the working directory, reads nothing, and its
 //! errors go to `sed`'s. `--debug` prints GNU's annotations (`debug.c`).
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, os_error_text};
 use crate::gnu_regex::{self, Syntax};
 use crate::posix_match::Regex;
 use crate::utf8;
@@ -22,7 +22,7 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::openfiles::OpenFiles;
+use brush_core::openfiles::{OpenFile, OpenFiles};
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::PathBuf;
@@ -105,9 +105,10 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
         let args = crate::builtin_io::arg_texts(&self.args);
         let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
         let path = |name: &str| context.shell.absolute_path(name);
+        let device = |name: &str| device(&context, name);
         let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
         let exec = |command: &[u8]| crate::popen::run_command(&*context.shell, context.try_fd(OpenFiles::STDERR_FD), command);
-        let host = Host { stdin: &stdin, path: &path, env: &env, exec: &exec };
+        let host = Host { stdin: &stdin, path: &path, device: &device, env: &env, exec: &exec };
         let status = sed_main(&args, &host, Box::new(context.stdout()), Box::new(context.stderr()));
         Ok(ExecutionResult::new(status))
     }
@@ -117,6 +118,9 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
 struct Host<'h> {
     stdin: &'h dyn Fn() -> Box<dyn Read>,
     path: &'h dyn Fn(&str) -> PathBuf,
+    /// The open file a device name such as `/dev/null` stands for: see
+    /// [`device`].
+    device: &'h dyn Fn(&str) -> Option<OpenFile>,
     env: &'h dyn Fn(&str) -> Option<String>,
     /// Runs a command for `e`; returns its output.
     exec: &'h RunCommand<'h>,
@@ -879,7 +883,7 @@ struct ReadFile {
 /// A `w` file.
 struct WriteFile {
     name: String,
-    w: BufWriter<File>,
+    w: BufWriter<Box<dyn Write>>,
     missing_newline: bool,
 }
 
@@ -1206,6 +1210,9 @@ impl<'h> Editor<'h> {
         let read = if name == "-" {
             let mut text = Vec::new();
             (self.host.stdin)().read_to_end(&mut text).map(|_| text)
+        } else if let Some(mut file) = (self.host.device)(name) {
+            let mut text = Vec::new();
+            file.read_to_end(&mut text).map(|_| text)
         } else {
             std::fs::read((self.host.path)(name))
         };
@@ -1536,8 +1543,14 @@ impl<'h> Editor<'h> {
         if let Some(i) = self.out.files.iter().position(|f| f.name == name) {
             return Ok(Out::File(i));
         }
-        let file =
-            File::create((self.host.path)(&name)).map_err(|e| Exit::panic(format!("couldn't open file {name}: {}", os_error_text(&e))))?;
+        let file: Box<dyn Write> = match (self.host.device)(&name) {
+            Some(file) => Box::new(file),
+            None => {
+                let file = File::create((self.host.path)(&name))
+                    .map_err(|e| Exit::panic(format!("couldn't open file {name}: {}", os_error_text(&e))))?;
+                Box::new(file)
+            }
+        };
         self.out.files.push(WriteFile { name, w: BufWriter::with_capacity(CHUNK, file), missing_newline: false });
         Ok(Out::File(self.out.files.len() - 1))
     }
@@ -1902,6 +1915,12 @@ impl<'h> Editor<'h> {
         self.input.name = name.clone();
         if (name == "-" && self.o.in_place.is_none()) || name == "/dev/stdin" {
             self.input.reader = Some(Reader::new((self.host.stdin)()));
+            return Ok(());
+        }
+        if self.o.in_place.is_none()
+            && let Some(file) = (self.host.device)(&name)
+        {
+            self.input.reader = Some(Reader::new(Box::new(file)));
             return Ok(());
         }
         let mut path = (self.host.path)(&name);
@@ -2591,6 +2610,8 @@ impl<'h> Editor<'h> {
     fn print_file(&mut self, name: &str) -> Res<()> {
         let mut src: Box<dyn Read> = if name == "/dev/stdin" {
             (self.host.stdin)()
+        } else if let Some(file) = (self.host.device)(name) {
+            Box::new(file)
         } else {
             match File::open((self.host.path)(name)) {
                 Ok(f) => Box::new(f),
@@ -2764,6 +2785,9 @@ impl<'h> Editor<'h> {
 fn open_reader(host: &Host<'_>, name: &str) -> Option<Reader> {
     if name == "/dev/stdin" {
         return Some(Reader::new((host.stdin)()));
+    }
+    if let Some(file) = (host.device)(name) {
+        return Some(Reader::new(Box::new(file)));
     }
     File::open((host.path)(name)).ok().map(|f| Reader::new(Box::new(f)))
 }

@@ -31,7 +31,7 @@ use std::path::PathBuf;
 use brush_core::builtins::{ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::openfiles::OpenFiles;
+use brush_core::openfiles::{OpenFile, OpenFiles};
 use brush_core::{ExecutionResult, ShellValue, rawbytes};
 
 use crate::builtin_io::os_error_text;
@@ -218,6 +218,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
         let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
         let path = |name: &str| context.shell.absolute_path(name);
+        let device = |name: &str| crate::builtin_io::device(&context, name);
         let shell = &*context.shell;
         let env: Vec<(String, String)> = shell
             .env()
@@ -232,7 +233,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
             crate::popen::run(shell, command, input, stdout, context.try_fd(OpenFiles::STDERR_FD))
         };
         let tz = shell.env_str("TZ").map(std::borrow::Cow::into_owned);
-        let shell_io = ShellIo { stdin: &stdin, path: &path, env, exec: &exec, tz };
+        let shell_io = ShellIo { stdin: &stdin, path: &path, device: &device, env, exec: &exec, tz };
         let status = awk_main(&args, shell_io, Box::new(context.stdout()), Box::new(context.stderr()));
         Ok(ExecutionResult::new(status))
     }
@@ -242,6 +243,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
 struct ShellIo<'h> {
     stdin: &'h dyn Fn() -> Box<dyn Read>,
     path: &'h dyn Fn(&str) -> PathBuf,
+    device: &'h dyn Fn(&str) -> Option<OpenFile>,
     env: Vec<(String, String)>,
     exec: &'h run::Exec<'h>,
     tz: Option<String>,
@@ -597,6 +599,9 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
                 let bytes = if name == "-" || name == "/dev/stdin" {
                     let mut b = Vec::new();
                     (io.stdin)().read_to_end(&mut b).map(|_| b)
+                } else if let Some(mut file) = (io.device)(name) {
+                    let mut b = Vec::new();
+                    file.read_to_end(&mut b).map(|_| b)
                 } else {
                     let first = std::fs::read((io.path)(name));
                     match first {
@@ -637,7 +642,7 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
         let _ = writeln!(err, "awk: {}: {message}", sources.place(*at));
     }
     let place = |at: usize| sources.place(at);
-    let host = Host { stdin: io.stdin, path: io.path, env: io.env, exec: io.exec, place: &place, tz: io.tz };
+    let host = Host { stdin: io.stdin, path: io.path, device: io.device, env: io.env, exec: io.exec, place: &place, tz: io.tz };
     let mut interp = Interp::new(&prog, &host, out, err, o.csv);
     let mut argv = vec!["awk".to_string()];
     argv.extend(o.operands.iter().cloned());

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use brush_core::openfiles::OpenFile;
 use brush_core::rawbytes;
 
 use super::Builtin;
@@ -56,6 +57,9 @@ pub(super) struct Host<'h> {
     pub(super) stdin: &'h dyn Fn() -> Box<dyn Read>,
     /// A file name as the shell resolves it.
     pub(super) path: &'h dyn Fn(&str) -> PathBuf,
+    /// The open file a device name such as `/dev/null` stands for: see
+    /// [`crate::builtin_io::device`].
+    pub(super) device: &'h dyn Fn(&str) -> Option<OpenFile>,
     /// The exported variables, for `ENVIRON`.
     pub(super) env: Vec<(String, String)>,
     /// Runs a command in a new shell: what it reads (nothing when `None`),
@@ -371,7 +375,7 @@ impl Reader {
 
 /// An output stream other than standard output and error.
 enum Output {
-    File(BufWriter<File>),
+    File(BufWriter<Box<dyn Write>>),
     /// A command's input, gathered until it is closed.
     Pipe(Vec<u8>),
 }
@@ -1534,11 +1538,13 @@ impl<'p> Interp<'p> {
             None => {
                 let output = if pipe {
                     Output::Pipe(Vec::new())
+                } else if let Some(file) = (self.host.device)(&name) {
+                    Output::File(BufWriter::new(Box::new(file)))
                 } else {
                     let path = (self.host.path)(&name);
                     let file = if append { File::options().append(true).create(true).open(&path) } else { File::create(&path) };
                     match file {
-                        Ok(f) => Output::File(BufWriter::new(f)),
+                        Ok(f) => Output::File(BufWriter::new(Box::new(f))),
                         Err(e) => return fatal(format!("cannot redirect to `{name}': {}", os_error_text(&e))),
                     }
                 };
@@ -1716,6 +1722,8 @@ impl<'p> Interp<'p> {
             self.fnr = 0.0;
             if &*arg == "-" || &*arg == "/dev/stdin" {
                 self.main = Some(Main::Stdin);
+            } else if let Some(file) = (self.host.device)(&arg) {
+                self.main = Some(Main::File(Reader::new(Box::new(file))));
             } else {
                 let path = (self.host.path)(&arg);
                 if path.is_dir() {
@@ -1766,6 +1774,8 @@ impl<'p> Interp<'p> {
                                 Ok((status, out)) => Input { reader: Reader::new(Box::new(io::Cursor::new(out))), status },
                                 Err(_) => return Ok(Value::Num(-1.0)),
                             }
+                        } else if let Some(file) = (self.host.device)(&name) {
+                            Input { reader: Reader::new(Box::new(file)), status: 0 }
                         } else {
                             match File::open((self.host.path)(&name)) {
                                 Ok(f) if !(self.host.path)(&name).is_dir() => Input { reader: Reader::new(Box::new(f)), status: 0 },
