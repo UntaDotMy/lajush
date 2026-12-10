@@ -492,7 +492,13 @@ fn told(text: String) -> Result<Done, String> {
 /// runs a hook command gets: `<lajush> hook <client>`, or `None` when this
 /// program's path could be read otherwise by some shell.
 pub fn hook_command(exe: &str, client: &str) -> Option<String> {
-    Some(format!("{exe} hook {client}"))
+    // A drive letter, then only letters, digits, `-`, `_`, `.` and slashes:
+    // nothing cmd, PowerShell or bash would split, quote or expand. Bash
+    // drops backslashes, so the line has forward ones, which all three take.
+    let b = exe.as_bytes();
+    let drive = b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    let plain = drive && exe[3..].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '\\' | '/'));
+    plain.then(|| format!("{} hook {client}", exe.replace('\\', "/")))
 }
 
 /// Whether a client is installed here and lajush does not leave it alone.
