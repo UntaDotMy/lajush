@@ -814,6 +814,24 @@ fn process_alive(pid: u32) -> bool {
     std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
+/// Whether standard output is a pipe whose reader has gone (GNU's
+/// `check_output_alive`), asked without writing to it.
+#[cfg(windows)]
+fn reader_gone<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> bool {
+    use brush_core::openfiles::OpenFile;
+    use std::os::windows::io::AsRawHandle;
+    match context.try_fd(OpenFiles::STDOUT_FD) {
+        Some(OpenFile::PipeWriter(pipe)) => crate::job::pipe_reader_gone(pipe.as_raw_handle()),
+        Some(OpenFile::Stdout(stdout)) => crate::job::pipe_reader_gone(stdout.as_raw_handle()),
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn reader_gone<SE: ShellExtensions>(_context: &ExecutionContext<'_, SE>) -> bool {
+    false
+}
+
 /// Follows `files` (GNU `tail_forever`, as when polling) until the processes
 /// `--pid` names have ended or no file is left; `first` says whether no
 /// header was printed yet. Returns `status`, or a failed write's.
@@ -914,6 +932,12 @@ async fn follow<SE: ShellExtensions>(
             }
             if writer_ended {
                 break;
+            }
+            // GNU checks that its reader is still there each time it would
+            // sleep, so an idle `tail -f | head -1` ends; quietly, as a failed
+            // write ends it.
+            if reader_gone(context) {
+                return BROKEN_PIPE_STATUS;
             }
             writer_ended = !o.pids.is_empty() && !o.pids.iter().any(|&pid| process_alive(pid));
             if !writer_ended {

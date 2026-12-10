@@ -13,6 +13,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED, ERROR_MORE_DATA, HANDLE, HANDLE_FLAG_INHERIT,
     INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0,
 };
+use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -158,6 +159,44 @@ pub fn process_alive(pid: u32) -> bool {
         CloseHandle(process);
         !ended
     }
+}
+
+/// `FilePipeLocalInformation` in `FILE_INFORMATION_CLASS`.
+const FILE_PIPE_LOCAL_INFORMATION: i32 = 24;
+/// The pipe state once the other end has closed its handle.
+const FILE_PIPE_CLOSING_STATE: u32 = 4;
+/// Where `NamedPipeState` is among the ten `ULONG`s of
+/// `FILE_PIPE_LOCAL_INFORMATION`.
+const NAMED_PIPE_STATE: usize = 8;
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQueryInformationFile(file: HANDLE, status: *mut [usize; 2], info: *mut core::ffi::c_void, length: u32, class: i32) -> i32;
+}
+
+/// Whether the reading end of the pipe `handle` writes into has been closed,
+/// asked of the pipe without writing to it (a zero-byte write would reach a
+/// reader as the end of its input). False for anything that is not a pipe,
+/// and when the pipe does not say.
+pub fn pipe_reader_gone(handle: std::os::windows::io::RawHandle) -> bool {
+    let handle: HANDLE = handle;
+    // SAFETY: plain arguments; a handle that is not open makes the call fail.
+    if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+        return false;
+    }
+    let mut info = [0u32; 10];
+    let mut status = [0usize; 2];
+    // SAFETY: `status` and `info` are writable and as large as the call is told.
+    let result = unsafe {
+        NtQueryInformationFile(
+            handle,
+            &mut status,
+            (&raw mut info).cast(),
+            size_of_val(&info) as u32,
+            FILE_PIPE_LOCAL_INFORMATION,
+        )
+    };
+    result >= 0 && info[NAMED_PIPE_STATE] == FILE_PIPE_CLOSING_STATE
 }
 
 /// `text` as a NUL-terminated UTF-16 string.
