@@ -55,6 +55,20 @@ An MCP client starts it as `lajush.exe mcp`. The `run` tool takes `command`, and
 
 Build from source with `cargo build --release` (Rust 1.99.0).
 
+## With and without lajush
+
+Times from [one benchmark run](docs/benchmark.md) on a GitHub Windows runner, ms per command, tool time only. Without lajush, an agent client's own shell tool starts a new process for each command; these columns are the least that costs.
+
+| | Without: new Git Bash process | Without: new `pwsh` process | With lajush |
+|---|---|---|---|
+| `true` (the cost of a call) | 36.8 | 275 | 0.25 |
+| Small commands (`head`, `tail`, `grep`, `sed -n 5p`, `ls`) | 43–122 | 340–435 | 0.35–0.44 |
+| Over 105,000 lines (`wc`, `grep -c`, `awk`) | 45–64 | 590–1,600 | 0.5–30 |
+
+lajush won all 28 rows of that run, against fastsh v1.4.2 and warm PowerShell too. `run_batch` also runs several commands side by side in one tool call.
+
+What it costs you: each call gets a fresh shell, so `cd` and variables do not carry to the next call (pass `cwd`); permission rules written for the client's own shell tool do not apply to lajush's `run`; it is an alpha for Windows only; and some coreutils (`cp`, `mkdir`, …) still start a bundled process of about 10 ms.
+
 ## Documentation
 
 - [Agent clients](docs/clients.md): what `lajush install` changes in each client, the rules and the hooks.
