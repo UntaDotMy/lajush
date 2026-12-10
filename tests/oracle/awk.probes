@@ -212,3 +212,5 @@ awk -f 2>&1 | head -1
 awk -h | head -1
 awk -e 'BEGIN{x=1}' -e 'BEGIN{print 1/0}'; echo $?
 printf 'BEGIN{\nprint (}\n' > bad.awk && awk -f bad.awk; echo $?
+awk --file 2>&1 | head -1
+awk -f 2>&1 | tail -1
