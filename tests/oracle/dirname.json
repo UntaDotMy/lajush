@@ -1,0 +1,136 @@
+{
+  "oracle": {
+    "version": "dirname (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/dirname",
+    "locale": "C.UTF-8",
+    "commit": "3fc06a2280d98d024659812720c033dd68fd5ede"
+  },
+  "cases": [
+    {
+      "cmd": "dirname /a/b/c",
+      "stdout": "/a/b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname /a/b/",
+      "stdout": "/a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname a",
+      "stdout": ".\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname a/",
+      "stdout": ".\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname /",
+      "stdout": "/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname //",
+      "stdout": "/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname ///",
+      "stdout": "/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname //a",
+      "stdout": "/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname //a//b//",
+      "stdout": "//a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname ''",
+      "stdout": ".\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname .",
+      "stdout": ".\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname ..",
+      "stdout": ".\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname a/b c/d /e",
+      "stdout": "a\nc\n/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname -z a/b c | tr '\\0' @",
+      "stdout": "a@.@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname --zero x/y | tr '\\0' @",
+      "stdout": "x@",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname -- -a/b",
+      "stdout": "-a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname; echo $?",
+      "stdout": "1\n",
+      "stderr": "dirname: missing operand\nTry 'dirname --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "dirname -q x; echo $?",
+      "stdout": "1\n",
+      "stderr": "dirname: invalid option -- 'q'\nTry 'dirname --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "dirname 'a b/c d'",
+      "stdout": "a b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname C:/dir/f.txt",
+      "stdout": "C:/dir\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dirname --help | head -1",
+      "stdout": "Usage: dirname [OPTION] NAME...\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

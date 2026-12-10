@@ -1,0 +1,388 @@
+{
+  "oracle": {
+    "version": "seq (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/seq",
+    "locale": "C.UTF-8",
+    "commit": "3fc06a2280d98d024659812720c033dd68fd5ede"
+  },
+  "cases": [
+    {
+      "cmd": "seq 5",
+      "stdout": "1\n2\n3\n4\n5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 2 5",
+      "stdout": "2\n3\n4\n5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 2 10",
+      "stdout": "1\n3\n5\n7\n9\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 -3 1",
+      "stdout": "10\n7\n4\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 5 1",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 0",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -3; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -- -3 -1",
+      "stdout": "-3\n-2\n-1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1.5 3",
+      "stdout": "1.5\n2.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 0.1 0.1 0.5",
+      "stdout": "0.1\n0.2\n0.3\n0.4\n0.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 0.5 3",
+      "stdout": "1.0\n1.5\n2.0\n2.5\n3.0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 -0.5 0",
+      "stdout": "1.0\n0.5\n0.0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq .5 2",
+      "stdout": "0.5\n1.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 5.",
+      "stdout": "1\n2\n3\n4\n5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -0 2",
+      "stdout": "-0\n1\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1e2 1e2 3e2",
+      "stdout": "100\n200\n300\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 0x10 0x12",
+      "stdout": "16\n17\n18\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 0x1p1 4",
+      "stdout": "2\n3\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 9999999999999999999 10000000000000000001",
+      "stdout": "9999999999999999999\n10000000000000000000\n10000000000000000001\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 18446744073709551614 18446744073709551616",
+      "stdout": "18446744073709551614\n18446744073709551615\n18446744073709551616\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -w 8 11",
+      "stdout": "08\n09\n10\n11\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -w 1 10",
+      "stdout": "01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -w -1 1",
+      "stdout": "-1\n00\n01\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -w 0.5 1.5",
+      "stdout": "0.5\n1.5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -w 1 0.5 2",
+      "stdout": "1.0\n1.5\n2.0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -w 09 11",
+      "stdout": "09\n10\n11\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq --equal-width 9 10",
+      "stdout": "09\n10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -s, 5",
+      "stdout": "1,2,3,4,5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -s ', ' 1 3",
+      "stdout": "1, 2, 3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -s '' 3",
+      "stdout": "123\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq --separator=: 3",
+      "stdout": "1:2:3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -s, -w 8 10",
+      "stdout": "08,09,10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %03g 3",
+      "stdout": "001\n002\n003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f 'x%gy' 2",
+      "stdout": "x1y\nx2y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %.2f 1 0.5 2",
+      "stdout": "1.00\n1.50\n2.00\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %e 2",
+      "stdout": "1.000000e+00\n2.000000e+00\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %G 0.00001 1 2",
+      "stdout": "1E-05\n1.00001\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %a 1",
+      "stdout": "0x8p-3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f '%%%g' 2",
+      "stdout": "%1\n%2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq --format=%g 2",
+      "stdout": "1\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %5.1f -s, 3",
+      "stdout": "  1.0,  2.0,  3.0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 1000000 | tail -1",
+      "stdout": "1000000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3 | head -1",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq inf 2>/dev/null | head -2",
+      "stdout": "1\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 inf 2>/dev/null | head -3",
+      "stdout": "1\n2\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq -inf 2>&1 | head -1",
+      "stdout": "seq: invalid option -- 'i'\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 0 5 | head -3; echo $?",
+      "stdout": "0\n",
+      "stderr": "seq: invalid Zero increment value: ‘0’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 0 0 0 | head -2",
+      "stdout": "",
+      "stderr": "seq: invalid Zero increment value: ‘0’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq nan; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: invalid ‘not-a-number’ argument: ‘nan’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 nan 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: invalid ‘not-a-number’ argument: ‘nan’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq a; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: invalid floating point argument: ‘a’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 a; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: invalid floating point argument: ‘a’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq ''; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: invalid floating point argument: ‘’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: missing operand\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1 2 3 4; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: extra operand ‘4’\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %d 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: format ‘%d’ has unknown %d directive\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f '%g %g' 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: format ‘%g %g’ has too many % directives\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f '' 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: format ‘’ has no % directive\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f %s 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: format ‘%s’ has unknown %s directive\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq -f 'no directive' 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: format ‘no directive’ has no % directive\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq -w -f %g 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: format string may not be specified when printing equal width strings\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq -x 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "seq: invalid option -- 'x'\nTry 'seq --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq --help | head -1",
+      "stdout": "Usage: seq [OPTION]... LAST\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
