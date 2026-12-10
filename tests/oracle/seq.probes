@@ -42,8 +42,8 @@ seq --format=%g 2
 seq -f %5.1f -s, 3
 seq 1 1000000 | tail -1
 seq 3 | head -1
-seq inf | head -2
-seq 1 inf | head -3
+seq inf 2>/dev/null | head -2
+seq 1 inf 2>/dev/null | head -3
 seq -inf 2>&1 | head -1
 seq 1 0 5 | head -3; echo $?
 seq 0 0 0 | head -2
