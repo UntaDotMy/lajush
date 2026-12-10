@@ -608,6 +608,7 @@ fn one(
 /// in a file `id` reads (its own, or one it reads too) is still there. The
 /// hooks of the clients in `hooks_out` are out already.
 fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
+    let (mut files, mut owners) = (Vec::new(), Vec::new());
     for owner in CLIENTS.iter().filter(|c| !hooks_out.contains(&c.id)) {
         let Some(hook) = owner.hook.as_ref().filter(|h| owner.id == id || h.readers.contains(&id)) else { continue };
         let Ok((file, _)) = (hook.at)(places) else { continue };
@@ -623,9 +624,8 @@ fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
                 return Some(format!("{file} still holds lajush's hook, which could not be taken out, so {id} keeps lajush's server"));
             }
             Ok(true) => {
-                return Some(format!(
-                    "{file} holds lajush's hook for {owner}, which {id} reads, so {id} keeps its server; run lajush uninstall {owner} {id}"
-                ));
+                files.push(file.to_string());
+                owners.push(owner);
             }
             Err(e) => {
                 return Some(format!(
@@ -634,7 +634,12 @@ fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
             }
         }
     }
-    None
+    if owners.is_empty() {
+        return None;
+    }
+    let hold = if owners.len() == 1 { "holds" } else { "hold" };
+    let (files, list, run) = (files.join(" and "), owners.join(" and "), owners.join(" "));
+    Some(format!("{files} {hold} lajush's hook for {list}, which {id} reads, so {id} keeps its server; run lajush uninstall {run} {id}"))
 }
 
 /// Does `action` to a client's hook, if it has one and is installed here.
