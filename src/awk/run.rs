@@ -1648,6 +1648,8 @@ impl<'p> Interp<'p> {
                     return Ok(false);
                 }
                 self.any_file = true;
+                // gawk names standard input `-` when no file was given.
+                self.globals[FILENAME] = Cell::Val(Value::str("-"));
                 self.main = Some(Main::Stdin);
                 self.fnr = 0.0;
                 self.begin_file()?;
