@@ -501,7 +501,8 @@ impl Big {
     fn any_below(&self, i: u64) -> bool {
         let limb = (i / 32) as usize;
         let full = limb.min(self.0.len());
-        self.0[..full].iter().any(|&l| l != 0) || self.0.get(limb).is_some_and(|&l| !i.is_multiple_of(32) && l & ((1u32 << (i % 32)) - 1) != 0)
+        self.0[..full].iter().any(|&l| l != 0)
+            || self.0.get(limb).is_some_and(|&l| !i.is_multiple_of(32) && l & ((1u32 << (i % 32)) - 1) != 0)
     }
 
     fn mul_small(&mut self, k: u32) {
