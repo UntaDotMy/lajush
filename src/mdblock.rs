@@ -11,23 +11,86 @@ pub const START: &str = "<!-- lajush:start -->";
 /// The line a block ends with.
 pub const END: &str = "<!-- lajush:end -->";
 
+fn newline(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
+/// The block's text, from the start of its [`START`] line to the end of its
+/// [`END`] line (without that line's line end), if it is there; an error if
+/// the markers are not one pair in order.
+fn find(text: &str) -> Result<Option<(usize, usize)>, String> {
+    let mut starts = Vec::new();
+    let mut ends = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+        let line = text[at..end].strip_suffix('\r').unwrap_or(&text[at..end]);
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if line == START {
+            starts.push(at + text[at..].len() - text[at..].trim_start_matches('\u{feff}').len());
+        } else if line == END {
+            ends.push(at + text[at..end].strip_suffix('\r').unwrap_or(&text[at..end]).len());
+        }
+        at = end + 1;
+    }
+    match (starts.as_slice(), ends.as_slice()) {
+        ([], []) => Ok(None),
+        ([start], [end]) if start < end => Ok(Some((*start, *end))),
+        _ => Err(format!("the lajush markers ({START} … {END}) are not one pair in order; fix them by hand")),
+    }
+}
+
+/// The block holding `body` (lines separated by `\n`), with `nl` line ends.
+fn block(body: &str, nl: &str) -> String {
+    format!("{START}{nl}{}{nl}{END}", body.lines().collect::<Vec<_>>().join(nl))
+}
+
 /// Makes the file's block hold `body`: replaces the block that is there, or
 /// adds one at the end. Returns the new text, which is `text` itself when
 /// nothing needed to change.
-pub fn set_block(text: &str, _body: &str) -> Result<String, String> {
-    Ok(text.to_owned())
+pub fn set_block(text: &str, body: &str) -> Result<String, String> {
+    let nl = newline(text);
+    let new = block(body, nl);
+    if let Some((start, end)) = find(text)? {
+        let mut out = text.to_owned();
+        out.replace_range(start..end, &new);
+        return Ok(out);
+    }
+    Ok(if text.is_empty() {
+        format!("{new}{nl}")
+    } else if text.ends_with('\n') {
+        format!("{text}{nl}{new}{nl}")
+    } else {
+        // No line end at the end: none after the block either, so taking it
+        // out gives back the same bytes.
+        format!("{text}{nl}{nl}{new}")
+    })
 }
 
 /// Takes the block out. If it ran to the end of the file, the blank line
 /// [`set_block`] put before it goes too. Returns the new text, which is
 /// `text` itself when there is no block.
 pub fn remove_block(text: &str) -> Result<String, String> {
-    Ok(text.to_owned())
+    let Some((start, end)) = find(text)? else { return Ok(text.to_owned()) };
+    let nl = newline(text);
+    let line_end = if text[end..].starts_with(nl) { end + nl.len() } else { end };
+    let mut out = text.to_owned();
+    out.replace_range(start..line_end, "");
+    if line_end == text.len() {
+        let doubled = format!("{nl}{nl}");
+        if out.ends_with(&doubled) {
+            // One line end for the blank line, and the one install added when
+            // the file had none at its end.
+            let cut = if line_end == end { 2 * nl.len() } else { nl.len() };
+            out.truncate(out.len() - cut);
+        }
+    }
+    Ok(out)
 }
 
 /// Whether the file has a block.
-pub fn has_block(_text: &str) -> Result<bool, String> {
-    Ok(false)
+pub fn has_block(text: &str) -> Result<bool, String> {
+    Ok(find(text)?.is_some())
 }
 
 #[cfg(test)]
