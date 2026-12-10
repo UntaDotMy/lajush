@@ -723,12 +723,19 @@ fn a_repeated_output_is_named_not_sent_again() {
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3000, "{line}");
     }
 
+    // A cut stdout's note leaves stderr that was not cut in the reply.
+    let warned = "seq 1 3000; echo warn >&2";
+    expect("warn 1", &call(warned), false);
+    let warn = call(warned);
+    expect("warn 2", &warn, true);
+    assert!(warn.contains("]\n[stderr]\nwarn\n[exit 0 · "), "{warn}");
+
     // Another folder is another command; a batch counts as calls do.
     expect("no cwd", &c.call(json!({"command": "seq 1 500"})).0, false);
     let (batch, _) = c.batch(json!({"commands": ["seq 1 500", "echo x"], "cwd": cwd}));
     expect("batch", &batch, true);
-    assert!(batch.contains("[1] seq 1 500\n[same output as "), "{batch}");
     assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    assert!(batch.contains("[1] seq 1 500\n[same output as "), "{batch}");
 
     // Turned off, and a bad value.
     let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", out.to_str().unwrap()), ("LAJUSH_SAME_MIN", "off")]);
