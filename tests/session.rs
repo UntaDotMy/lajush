@@ -53,8 +53,8 @@ fn a_timeout_returns_the_output_so_far_and_the_next_call_works() {
     for command in [
         "echo before; sleep 10",
         "echo before; while :; do :; done",
-        // brush waits on a capture pipe that the background loop holds.
-        "echo before; x=$(while :; do :; done >/dev/null 2>&1 &)",
+        // As in bash, the substitution waits for its pipe, which the background loop holds.
+        "echo before; x=$(while :; do :; done &)",
     ] {
         let first = worker_pid(&mut s);
         let start = Instant::now();
@@ -63,6 +63,17 @@ fn a_timeout_returns_the_output_so_far_and_the_next_call_works() {
         assert!(start.elapsed() < Duration::from_secs(3), "{command}: {:?}", start.elapsed());
         assert_ne!(worker_pid(&mut s), first, "{command}: a new worker runs the next call");
     }
+}
+
+/// A background job whose own redirections replace its output leaves a command
+/// substitution's pipe alone, as in bash: the substitution ends at once.
+#[test]
+fn a_substitution_does_not_wait_for_a_job_that_redirected_its_output() {
+    let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
+    let start = Instant::now();
+    let o = s.run("echo before; x=$(while :; do :; done >/dev/null 2>&1 &); echo after", None, None, None);
+    assert_eq!((o.stdout.as_str(), &o.status), ("before\nafter\n", &Status::Background { exit: 0 }));
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
 }
 
 #[test]
