@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -203,11 +204,38 @@ struct Reader {
     buf: Vec<u8>,
     pos: usize,
     eof: bool,
+    /// The last record terminator's bytes and its text, kept so the usual
+    /// unchanging terminator is not decoded again for every record.
+    last_rt: (Vec<u8>, Rc<str>),
+}
+
+/// Text from input bytes, as [`rawbytes::decode`] gives it, with no
+/// intermediate copy for ASCII.
+fn decode_rc(bytes: &[u8]) -> Rc<str> {
+    if bytes.is_ascii()
+        && let Ok(text) = std::str::from_utf8(bytes)
+    {
+        return Rc::from(text);
+    }
+    Rc::from(rawbytes::decode(bytes).as_str())
 }
 
 impl Reader {
     fn new(src: Box<dyn Read>) -> Reader {
-        Reader { src, buf: Vec::new(), pos: 0, eof: false }
+        Reader { src, buf: Vec::new(), pos: 0, eof: false, last_rt: (Vec::new(), Rc::from("")) }
+    }
+
+    /// The next record and what ended it (`RT`), as text.
+    fn record(&mut self, rs: &Rs) -> io::Result<Option<(Rc<str>, Rc<str>)>> {
+        let Some((rec, rt)) = self.next_ranges(rs)? else {
+            return Ok(None);
+        };
+        let text = decode_rc(&self.buf[rec]);
+        let rt = &self.buf[rt];
+        if rt != self.last_rt.0.as_slice() {
+            self.last_rt = (rt.to_vec(), decode_rc(rt));
+        }
+        Ok(Some((text, self.last_rt.1.clone())))
     }
 
     /// Reads more; false at the end.
@@ -238,15 +266,16 @@ impl Reader {
         Ok(n > 0)
     }
 
-    /// The next record and what ended it.
-    fn record(&mut self, rs: &Rs) -> io::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    /// Where the next record and what ended it are in `buf`, valid until
+    /// the next read.
+    fn next_ranges(&mut self, rs: &Rs) -> io::Result<Option<(Range<usize>, Range<usize>)>> {
         match rs {
             Rs::Text(sep) => loop {
                 let rest = &self.buf[self.pos..];
                 if let Some(i) = memchr::memmem::find(rest, sep) {
-                    let rec = rest[..i].to_vec();
+                    let start = self.pos;
                     self.pos += i + sep.len();
-                    return Ok(Some((rec, sep.clone())));
+                    return Ok(Some((start..start + i, start + i..self.pos)));
                 }
                 if !self.fill()? {
                     return Ok(self.rest());
@@ -272,10 +301,9 @@ impl Reader {
                             self.fill()?;
                             continue;
                         }
-                        let rec = rest[..i].to_vec();
-                        let rt = rest[i..end].to_vec();
+                        let start = self.pos;
                         self.pos += end;
-                        return Ok(Some((rec, rt)));
+                        return Ok(Some((start..start + i, start + i..self.pos)));
                     }
                     if !self.fill()? {
                         let rest = &self.buf[self.pos..];
@@ -286,10 +314,9 @@ impl Reader {
                         while end > 0 && rest[end - 1] == b'\n' {
                             end -= 1;
                         }
-                        let rec = rest[..end].to_vec();
-                        let rt = rest[end..].to_vec();
+                        let start = self.pos;
                         self.pos = self.buf.len();
-                        return Ok(Some((rec, rt)));
+                        return Ok(Some((start..start + end, start + end..self.pos)));
                     }
                 }
             }
@@ -314,10 +341,9 @@ impl Reader {
                 let len = self.buf.len() - self.pos;
                 match found {
                     Some((s, e)) if e < len || self.eof => {
-                        let rec = self.buf[self.pos..self.pos + s].to_vec();
-                        let rt = self.buf[self.pos + s..self.pos + e].to_vec();
+                        let start = self.pos;
                         self.pos += e;
-                        return Ok(Some((rec, rt)));
+                        return Ok(Some((start..start + s, start + s..self.pos)));
                     }
                     _ => {
                         if !self.fill()? && found.is_none() {
@@ -330,13 +356,13 @@ impl Reader {
     }
 
     /// The text after the last separator, at the end.
-    fn rest(&mut self) -> Option<(Vec<u8>, Vec<u8>)> {
+    fn rest(&mut self) -> Option<(Range<usize>, Range<usize>)> {
         if self.pos >= self.buf.len() {
             return None;
         }
-        let rec = self.buf[self.pos..].to_vec();
+        let start = self.pos;
         self.pos = self.buf.len();
-        Some((rec, Vec::new()))
+        Some((start..self.pos, self.pos..self.pos))
     }
 }
 
@@ -478,6 +504,8 @@ pub(super) struct Interp<'p> {
     nr: f64,
     fnr: f64,
     regexes: HashMap<(Rc<str>, bool), Rc<RefCell<Regex>>>,
+    /// `RS` and `IGNORECASE` as last read, and how they end records.
+    rs_cache: Option<((Rc<str>, bool), Rc<Rs>)>,
     outputs: Vec<(String, Output)>,
     inputs: HashMap<String, Input>,
     stdin: Option<Reader>,
@@ -545,6 +573,7 @@ impl<'p> Interp<'p> {
             nr: 0.0,
             fnr: 0.0,
             regexes: HashMap::new(),
+            rs_cache: None,
             outputs: Vec::new(),
             inputs: HashMap::new(),
             stdin: None,
@@ -1582,15 +1611,25 @@ impl<'p> Interp<'p> {
 
     // Input.
 
-    fn rs(&mut self) -> R<Rs> {
-        let rs = self.gstr(RS);
-        if rs.is_empty() {
-            return Ok(Rs::Paragraph);
+    /// How `RS` ends records, worked out again only when `RS` or
+    /// `IGNORECASE` changed.
+    fn rs(&mut self) -> R<Rc<Rs>> {
+        let key = (self.gstr(RS), self.icase());
+        if let Some((k, rs)) = &self.rs_cache
+            && *k == key
+        {
+            return Ok(rs.clone());
         }
-        if rs.chars().count() == 1 {
-            return Ok(Rs::Text(rawbytes::encode(&rs).into_owned()));
-        }
-        Ok(Rs::Regex(self.regex(&rs)?))
+        let rs = &key.0;
+        let made = Rc::new(if rs.is_empty() {
+            Rs::Paragraph
+        } else if rs.chars().count() == 1 {
+            Rs::Text(rawbytes::encode(rs).into_owned())
+        } else {
+            Rs::Regex(self.regex(rs)?)
+        });
+        self.rs_cache = Some((key, made.clone()));
+        Ok(made)
     }
 
     fn stdin_reader(&mut self) -> &mut Reader {
@@ -1611,10 +1650,10 @@ impl<'p> Interp<'p> {
             };
             match read {
                 Ok(Some((rec, rt))) => {
-                    self.globals[RT] = Cell::Val(Value::Str(Rc::from(rawbytes::decode(&rt).as_str())));
+                    self.globals[RT] = Cell::Val(Value::Str(rt));
                     self.nr += 1.0;
                     self.fnr += 1.0;
-                    return Ok(Some(Rc::from(rawbytes::decode(&rec).as_str())));
+                    return Ok(Some(rec));
                 }
                 Ok(None) => self.end_file()?,
                 Err(e) => {
@@ -1734,11 +1773,11 @@ impl<'p> Interp<'p> {
                 };
                 match read {
                     Ok(Some((rec, rt))) => {
-                        self.globals[RT] = Cell::Val(Value::Str(Rc::from(rawbytes::decode(&rt).as_str())));
+                        self.globals[RT] = Cell::Val(Value::Str(rt));
                         if command {
                             self.nr += 1.0;
                         }
-                        Rc::from(rawbytes::decode(&rec).as_str())
+                        rec
                     }
                     Ok(None) => return Ok(Value::Num(0.0)),
                     Err(_) => return Ok(Value::Num(-1.0)),
