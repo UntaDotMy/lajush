@@ -28,6 +28,7 @@ pub(crate) mod ldouble;
 pub mod ls;
 #[cfg(windows)]
 pub mod mcp;
+pub mod mdblock;
 pub mod output;
 pub mod pathname;
 pub(crate) mod popen;
