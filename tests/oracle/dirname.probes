@@ -1,0 +1,22 @@
+# GNU dirname (coreutils 9.12).
+dirname /a/b/c
+dirname /a/b/
+dirname a
+dirname a/
+dirname /
+dirname //
+dirname ///
+dirname //a
+dirname //a//b//
+dirname ''
+dirname .
+dirname ..
+dirname a/b c/d /e
+dirname -z a/b c | tr '\0' @
+dirname --zero x/y | tr '\0' @
+dirname -- -a/b
+dirname; echo $?
+dirname -q x; echo $?
+dirname 'a b/c d'
+dirname C:/dir/f.txt
+dirname --help | head -1

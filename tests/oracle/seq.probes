@@ -1,0 +1,64 @@
+# GNU seq (coreutils 9.12): counts, steps, floats, widths, formats, errors.
+seq 5
+seq 2 5
+seq 1 2 10
+seq 10 -3 1
+seq 5 1
+seq 0
+seq -3; echo $?
+seq -- -3 -1
+seq 1.5 3
+seq 0.1 0.1 0.5
+seq 1 0.5 3
+seq 1 -0.5 0
+seq .5 2
+seq 5.
+seq -0 2
+seq 1e2 1e2 3e2
+seq 0x10 0x12
+seq 0x1p1 4
+seq 9999999999999999999 10000000000000000001
+seq 18446744073709551614 18446744073709551616
+seq -w 8 11
+seq -w 1 10
+seq -w -1 1
+seq -w 0.5 1.5
+seq -w 1 0.5 2
+seq -w 09 11
+seq --equal-width 9 10
+seq -s, 5
+seq -s ', ' 1 3
+seq -s '' 3
+seq --separator=: 3
+seq -s, -w 8 10
+seq -f %03g 3
+seq -f 'x%gy' 2
+seq -f %.2f 1 0.5 2
+seq -f %e 2
+seq -f %G 0.00001 1 2
+seq -f %a 1
+seq -f '%%%g' 2
+seq --format=%g 2
+seq -f %5.1f -s, 3
+seq 1 1000000 | tail -1
+seq 3 | head -1
+seq inf | head -2
+seq 1 inf | head -3
+seq -inf 2>&1 | head -1
+seq 1 0 5 | head -3; echo $?
+seq 0 0 0 | head -2
+seq nan; echo $?
+seq 1 nan 3; echo $?
+seq a; echo $?
+seq 1 a; echo $?
+seq ''; echo $?
+seq; echo $?
+seq 1 2 3 4; echo $?
+seq -f %d 3; echo $?
+seq -f '%g %g' 3; echo $?
+seq -f '' 3; echo $?
+seq -f %s 3; echo $?
+seq -f 'no directive' 3; echo $?
+seq -w -f %g 3; echo $?
+seq -x 3; echo $?
+seq --help | head -1
