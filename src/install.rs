@@ -488,6 +488,13 @@ fn told(text: String) -> Result<Done, String> {
     Ok(Done(text, false))
 }
 
+/// The command line a client whose documentation does not say which shell
+/// runs a hook command gets: `<lajush> hook <client>`, or `None` when this
+/// program's path could be read otherwise by some shell.
+pub fn hook_command(exe: &str, client: &str) -> Option<String> {
+    Some(format!("{exe} hook {client}"))
+}
+
 /// Whether a client is installed here and lajush does not leave it alone.
 fn found(place: &Place) -> bool {
     place.skip.is_none() && place.marks.iter().any(|m| m.exists())

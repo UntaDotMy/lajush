@@ -93,3 +93,77 @@ fn an_unknown_or_missing_client_is_never_denied() {
         assert!(out.stdout.is_empty(), "{args:?}: {}", text(&out.stdout));
     }
 }
+
+/// Starts `command` with the event on stdin and waits up to a minute: its
+/// exit status, stdout and stderr, or why there are none.
+fn shell(mut command: Command) -> Result<Output, String> {
+    let mut child =
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("not started: {e}"))?;
+    // A shell that exits before reading its input is reported by its output.
+    let _ = child.stdin.take().unwrap().write_all(EVENT.as_bytes());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(child.wait_with_output()));
+    match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(out) => out.map_err(|e| format!("not waited for: {e}")),
+        Err(_) => Err("did not finish in a minute".to_owned()),
+    }
+}
+
+/// Whether `out` is lajush's denial for grok, run as a hook command.
+fn denied(out: &Output) -> bool {
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    out.status.code() == Some(0) && v["decision"] == "deny" && v["reason"].as_str().is_some_and(|r| r.contains("`run`"))
+}
+
+#[test]
+fn the_hook_command_line_runs_alike_in_cmd_powershell_git_bash_and_with_no_shell() {
+    use std::os::windows::process::CommandExt;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-shell_{}.d", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("lajush.exe");
+    std::fs::copy(EXE, &exe).unwrap();
+    let line = lajush::install::hook_command(exe.to_str().unwrap(), "grok").expect("a path of letters, digits, - _ . is safe");
+    // Git for Windows in its usual folder, as on the CI runners.
+    let bash = r"C:\Program Files\Git\bin\bash.exe";
+    let mut cmd = Command::new("cmd");
+    cmd.raw_arg(format!("/d /c {line}"));
+    let mut powershell = Command::new("powershell");
+    powershell.args(["-NoProfile", "-NonInteractive", "-Command", &line]);
+    let mut git_bash = Command::new(bash);
+    git_bash.args(["-c", &line]);
+    let mut words = line.split(' ');
+    let mut direct = Command::new(words.next().unwrap());
+    direct.args(words);
+    let mut report = String::new();
+    let mut all = true;
+    for (name, command) in [("cmd", cmd), ("powershell", powershell), ("git bash", git_bash), ("no shell", direct)] {
+        let result = shell(command);
+        let ok = result.as_ref().is_ok_and(denied);
+        all &= ok;
+        let seen = match &result {
+            Ok(out) => format!("exit {:?}, stdout {:?}, stderr {:?}", out.status.code(), text(&out.stdout), text(&out.stderr)),
+            Err(why) => why.clone(),
+        };
+        report.push_str(&format!("\n{name}: {} ({seen})", if ok { "denied" } else { "NOT DENIED" }));
+    }
+    assert!(all, "the line {line:?}:{report}");
+}
+
+#[test]
+fn a_hook_command_line_is_written_for_a_safe_path() {
+    let line = lajush::install::hook_command(r"D:\a-b_c.d\lajush.exe", "codex");
+    assert_eq!(line.as_deref(), Some("D:/a-b_c.d/lajush.exe hook codex"));
+}
+
+#[test]
+fn no_hook_command_line_is_written_for_a_path_a_shell_could_read_otherwise() {
+    use lajush::install::hook_command;
+    let mut unsafe_paths: Vec<String> = (' '..='~')
+        .filter(|c| !c.is_ascii_alphanumeric() && !matches!(*c, '-' | '_' | '.' | '\\' | '/'))
+        .map(|c| format!(r"C:\a{c}b\x"))
+        .collect();
+    unsafe_paths.extend([r"\\s\h\x", "x.exe", r"C:\é\x", "C:x", r"C:\a\b:c"].map(String::from));
+    for path in unsafe_paths {
+        assert_eq!(hook_command(&path, "codex"), None, "{path}");
+    }
+}
