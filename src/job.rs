@@ -14,9 +14,12 @@ use windows_sys::Win32::Foundation::{
     INVALID_HANDLE_VALUE, SetHandleInformation,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
-    WaitForSingleObject,
+    GetCurrentProcess, GetCurrentProcessId, INFINITE, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, OpenJobObjectW,
@@ -210,6 +213,52 @@ pub fn make_uninheritable(handle: &impl AsRawHandle) -> io::Result<()> {
     check(unsafe { SetHandleInformation(handle.as_raw_handle() as HANDLE, HANDLE_FLAG_INHERIT, 0) })
 }
 
+/// Whether a process other than this one runs the program at `exe` (compared
+/// without case). A process whose program cannot be read (another user's, a
+/// protected one) does not count.
+pub fn others_running(exe: &std::path::Path) -> io::Result<bool> {
+    let exe = exe.as_os_str().to_string_lossy().to_lowercase();
+    // SAFETY: no preconditions; the snapshot handle is closed below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: no preconditions.
+    let me = unsafe { GetCurrentProcessId() };
+    // SAFETY: PROCESSENTRY32W is plain data, valid when zeroed.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+    let mut found = false;
+    // SAFETY: the snapshot is open and `entry` is a PROCESSENTRY32W with its size set.
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    while more && !found {
+        if entry.th32ProcessID != me {
+            found = image_of(entry.th32ProcessID).is_some_and(|image| image.to_lowercase() == exe);
+        }
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: the snapshot is open and closed once.
+    unsafe { CloseHandle(snapshot) };
+    Ok(found)
+}
+
+/// The full path of process `pid`'s program, if it can be read.
+fn image_of(pid: u32) -> Option<String> {
+    // SAFETY: no preconditions; a null result is checked.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut buf = vec![0u16; 32768];
+    let mut len = buf.len() as u32;
+    // SAFETY: the process handle is open; `buf` holds `len` units.
+    let ok = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
+    // SAFETY: the handle is open and closed once.
+    unsafe { CloseHandle(process) };
+    (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+}
+
 /// Stops this process's standard input, output and error from being inherited
 /// by processes started later, as a forked Unix child holds only the
 /// descriptors it is given: a program started with other streams
@@ -268,6 +317,17 @@ mod tests {
     use super::*;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn processes_are_found_by_their_program() {
+        let cmd = std::env::var("ComSpec").unwrap();
+        let mut child = Command::new(&cmd).args(["/c", "ping -n 30 127.0.0.1 >nul"]).stdout(Stdio::null()).spawn().unwrap();
+        // ComSpec's case may differ from the image name Windows reports.
+        assert!(others_running(std::path::Path::new(&cmd.to_uppercase())).unwrap());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!others_running(&std::env::temp_dir().join("lajush_no_such_program.exe")).unwrap());
+    }
 
     /// `cmd` that waits at a gate (a line on stdin), then runs a few-second
     /// `ping` and writes `file`: a small process tree that starts nothing

@@ -22,8 +22,11 @@ pub mod head;
 pub mod job;
 pub mod ls;
 pub mod sed;
+pub mod stamp;
 #[cfg(windows)]
 pub mod mcp;
+#[cfg(windows)]
+pub mod update;
 pub mod output;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
@@ -47,4 +50,4 @@ pub mod worker;
 /// name must never be one of these (checked by a test in [`bundled`]); the
 /// CLI rejects any other first argument that is not a bundled name.
 /// `worker` and `timeout-run` are internal: lajush starts itself with them.
-pub const SUBCOMMANDS: &[&str] = &["--version", "mcp", "run", "timeout-run", "worker"];
+pub const SUBCOMMANDS: &[&str] = &["--version", "mcp", "run", "timeout-run", "update", "worker"];

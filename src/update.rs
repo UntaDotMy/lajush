@@ -1,0 +1,318 @@
+//! Automatic updates within a release lane (see [`crate::stamp`]).
+//!
+//! Releases are the GitHub releases of `UntaDotMy/lajush`, each carrying
+//! `lajush.exe` and `SHA256SUMS`. A build updates only to a later release of
+//! its own lane; a `dev` build never updates.
+//!
+//! The MCP server checks for one in the background at most once a day
+//! ([`CHECK_EVERY`]), downloads it with Windows' own `curl.exe`, checks it
+//! against the release's `SHA256SUMS`, and keeps it next to the program as
+//! `lajush.exe.update`. The program in use is never replaced while it runs:
+//! the next server start puts the update in place (the old program is kept as
+//! `lajush.exe.old` until a later start removes it) and runs it in its own
+//! place, once no other process runs the same program file. `lajush update`
+//! does the same at once. `LAJUSH_UPDATE=off` turns automatic updates off.
+//!
+//! Only the program file that runs the server (or `lajush update`) is updated:
+//! a copy such as `bash.exe` is not; copy it again after an update.
+//!
+//! The checksums come from the same release as the program, so they catch a
+//! damaged download, not a forged release: the release itself is trusted.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use crate::stamp::Release;
+
+/// Where the releases are listed.
+const RELEASES: &str = "https://api.github.com/repos/UntaDotMy/lajush/releases?per_page=100";
+/// The program's asset name in a release.
+const PROGRAM: &str = "lajush.exe";
+/// The checksums' asset name in a release.
+const SUMS: &str = "SHA256SUMS";
+/// How often the MCP server looks for an update.
+pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether automatic updates are on: `LAJUSH_UPDATE` is `on` (the default)
+/// or `off`.
+pub fn enabled(lookup: impl Fn(&str) -> Option<String>) -> Result<bool, String> {
+    match lookup("LAJUSH_UPDATE").as_deref() {
+        None | Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        Some(other) => Err(format!("LAJUSH_UPDATE must be on or off, not {other:?}")),
+    }
+}
+
+/// `exe` with `suffix` added to its file name (`lajush.exe.update`).
+fn beside(exe: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(exe.as_os_str());
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Windows' own `curl.exe`, by full path so no other `curl` on PATH stands in.
+fn curl() -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    Path::new(&root).join("System32").join("curl.exe")
+}
+
+/// Fetches `url` over HTTPS: its body, or into `to` if given.
+fn fetch(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new(curl());
+    cmd.args(["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "300"]);
+    if let Some(to) = to {
+        cmd.arg("--output").arg(to);
+    }
+    let out = cmd.arg(url).stdin(Stdio::null()).output().map_err(|e| format!("cannot run curl.exe: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("cannot fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(out.stdout)
+}
+
+/// A release to update to, and where its files are.
+#[derive(Debug, PartialEq, Eq)]
+struct Found {
+    release: Release,
+    program: String,
+    sums: String,
+}
+
+/// The newest release after `current` on its lane in GitHub's list of
+/// `releases`, if it has both files. Drafts don't count.
+fn newest(current: &Release, releases: &serde_json::Value) -> Option<Found> {
+    let mut best: Option<Found> = None;
+    for r in releases.as_array()? {
+        if r["draft"].as_bool() != Some(false) {
+            continue;
+        }
+        let Some(release) = r["tag_name"].as_str().and_then(Release::from_tag) else { continue };
+        if !current.is_older_than(&release) || best.as_ref().is_some_and(|b| !b.release.is_older_than(&release)) {
+            continue;
+        }
+        let url = |name: &str| {
+            r["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?["browser_download_url"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        if let (Some(program), Some(sums)) = (url(PROGRAM), url(SUMS)) {
+            best = Some(Found { release, program, sums });
+        }
+    }
+    best
+}
+
+/// The checksum `sums` (`sha256sum` output) gives for `name`.
+fn sum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (sum, file) = line.split_once(' ')?;
+        let file = file.strip_prefix(['*', ' ']).unwrap_or(file);
+        (file == name && sum.len() == 64).then(|| sum.to_ascii_lowercase())
+    })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Looks for a later release of `current`'s lane and, if there is one,
+/// downloads and checks it, leaving it beside `exe` as `<exe>.update`.
+fn check_and_stage(exe: &Path, current: &Release) -> Result<Option<Release>, String> {
+    let list = fetch(RELEASES, None)?;
+    let list: serde_json::Value = serde_json::from_slice(&list).map_err(|e| format!("cannot read the release list: {e}"))?;
+    let Some(found) = newest(current, &list) else { return Ok(None) };
+    let sums = fetch(&found.sums, None)?;
+    let want = sum_for(&String::from_utf8_lossy(&sums), PROGRAM)
+        .ok_or_else(|| format!("{} lists no checksum for {PROGRAM}", found.release.tag()))?;
+    let part = beside(exe, ".part");
+    fetch(&found.program, Some(&part))?;
+    let got = std::fs::read(&part).map(|bytes| sha256_hex(&bytes));
+    if got.as_deref().ok() != Some(want.as_str()) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("the download of {} does not match its checksum", found.release.tag()));
+    }
+    std::fs::rename(&part, beside(exe, ".update")).map_err(|e| format!("cannot keep the update: {e}"))?;
+    Ok(Some(found.release))
+}
+
+/// Puts a downloaded update in `exe`'s place, unless there is none or
+/// another process runs `exe`. Returns whether it did.
+fn apply_staged(exe: &Path) -> Result<bool, String> {
+    let staged = beside(exe, ".update");
+    if !staged.is_file() || crate::job::others_running(exe).unwrap_or(true) {
+        return Ok(false);
+    }
+    let old = beside(exe, ".old");
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(exe, &old).map_err(|e| format!("cannot move the old program aside: {e}"))?;
+    if let Err(e) = std::fs::rename(&staged, exe) {
+        let _ = std::fs::rename(&old, exe);
+        return Err(format!("cannot put the update in place: {e}"));
+    }
+    Ok(true)
+}
+
+/// `lajush update`: updates now, if a later release of this build's lane
+/// exists and no other process runs this program. Returns the exit status.
+pub fn update_now() -> u8 {
+    let Some(current) = crate::stamp::this_release() else {
+        eprintln!("lajush: a dev build does not update itself; builds of a release lane (alpha, beta, release) do");
+        return 1;
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            eprintln!("lajush: cannot find this program: {e}");
+            return 1;
+        }
+    };
+    let release = match check_and_stage(&exe, &current) {
+        Ok(Some(release)) => release,
+        Ok(None) => {
+            println!("lajush {} is the latest {} release", current.tag(), current.lane.name());
+            return 0;
+        }
+        Err(e) => {
+            eprintln!("lajush: {e}");
+            return 1;
+        }
+    };
+    match apply_staged(&exe) {
+        Ok(true) => println!("lajush updated to {}", release.tag()),
+        Ok(false) => println!("lajush {} is downloaded; it takes over once no other process runs this program", release.tag()),
+        Err(e) => {
+            eprintln!("lajush: {e}");
+            return 1;
+        }
+    }
+    0
+}
+
+/// At the MCP server's start: puts a downloaded update in place and runs it
+/// with `args` in this process's place, returning its exit status; otherwise
+/// starts the daily check in the background and returns `None`.
+pub fn at_server_start(args: &[&str]) -> Option<u8> {
+    let current = crate::stamp::this_release()?;
+    match enabled(|name| std::env::var(name).ok()) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(e) => {
+            eprintln!("lajush: {e}");
+            return None;
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let _ = std::fs::remove_file(beside(&exe, ".old"));
+    match apply_staged(&exe) {
+        Ok(true) => return Some(run_in_place(&exe, args)),
+        Ok(false) => {}
+        Err(e) => eprintln!("lajush: {e}"),
+    }
+    std::thread::spawn(move || {
+        let marker = beside(&exe, ".update-check");
+        let checked = std::fs::metadata(&marker).and_then(|m| m.modified()).ok();
+        let due = checked.is_none_or(|t| !matches!(t.elapsed(), Ok(age) if age < CHECK_EVERY));
+        if due {
+            let _ = std::fs::write(&marker, b"");
+            if let Err(e) = check_and_stage(&exe, &current) {
+                eprintln!("lajush: update check: {e}");
+            }
+        }
+    });
+    None
+}
+
+/// Runs `exe` with `args` and this process's standard streams, tied to this
+/// process's life; returns its exit status.
+fn run_in_place(exe: &Path, args: &[&str]) -> u8 {
+    let job = crate::job::Job::new();
+    let mut child = match Command::new(exe).args(args).spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("lajush: cannot start the updated program: {e}");
+            return 1;
+        }
+    };
+    if let Ok(job) = &job {
+        let _ = job.assign(&child);
+    }
+    match child.wait() {
+        Ok(status) => status.code().map_or(1, |c| c as u8),
+        Err(_) => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tag(t: &str) -> Release {
+        Release::from_tag(t).unwrap()
+    }
+
+    fn release(tag: &str, draft: bool, files: &[&str]) -> serde_json::Value {
+        let assets: Vec<_> = files.iter().map(|f| json!({"name": f, "browser_download_url": format!("https://x/{tag}/{f}")})).collect();
+        json!({"tag_name": tag, "draft": draft, "assets": assets})
+    }
+
+    #[test]
+    fn the_newest_later_release_of_the_lane_wins() {
+        let both = [PROGRAM, SUMS];
+        let list = json!([
+            release("v0.0.1-alpha.9", false, &both),
+            release("v0.0.1-alpha.12", true, &both),
+            release("v0.0.1-alpha.11", false, &[PROGRAM]),
+            release("v0.0.1-alpha.10", false, &both),
+            release("v0.0.2-beta.1", false, &both),
+            release("v0.0.1-alpha.3", false, &both),
+            release("not-a-tag", false, &both),
+        ]);
+        let found = newest(&tag("v0.0.1-alpha.4"), &list).unwrap();
+        assert_eq!(found.release, tag("v0.0.1-alpha.10"));
+        assert_eq!(found.program, "https://x/v0.0.1-alpha.10/lajush.exe");
+        assert_eq!(found.sums, "https://x/v0.0.1-alpha.10/SHA256SUMS");
+        assert_eq!(newest(&tag("v0.0.1-alpha.10"), &list), None);
+        assert_eq!(newest(&tag("v0.0.1"), &list), None);
+    }
+
+    #[test]
+    fn checksums_are_read_as_sha256sum_writes_them() {
+        let a = "a".repeat(64);
+        let b = "B".repeat(64);
+        let sums = format!("{a}  other.exe\n{b} *lajush.exe\n");
+        assert_eq!(sum_for(&sums, "lajush.exe"), Some("b".repeat(64)));
+        assert_eq!(sum_for(&sums, "other.exe"), Some(a));
+        assert_eq!(sum_for(&sums, "missing.exe"), None);
+        assert_eq!(sum_for("abc  lajush.exe\n", "lajush.exe"), None);
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn the_setting_is_on_or_off() {
+        assert_eq!(enabled(|_| None), Ok(true));
+        assert_eq!(enabled(|_| Some("on".into())), Ok(true));
+        assert_eq!(enabled(|_| Some("off".into())), Ok(false));
+        assert!(enabled(|_| Some("no".into())).unwrap_err().contains("LAJUSH_UPDATE"));
+    }
+
+    #[test]
+    fn a_staged_update_takes_the_program_s_place() {
+        let dir = std::env::temp_dir().join(format!("lajush_update_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("lajush.exe");
+        std::fs::write(&exe, "old").unwrap();
+        assert_eq!(apply_staged(&exe), Ok(false), "nothing staged");
+        std::fs::write(beside(&exe, ".update"), "new").unwrap();
+        assert_eq!(apply_staged(&exe), Ok(true));
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(beside(&exe, ".old")).unwrap(), "old");
+        assert!(!beside(&exe, ".update").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

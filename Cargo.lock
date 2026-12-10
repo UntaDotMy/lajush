@@ -1761,6 +1761,7 @@ dependencies = [
  "regex-syntax",
  "same-file",
  "serde_json",
+ "sha2",
  "tokio",
  "unicode-width",
  "uucore",

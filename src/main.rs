@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: lajush --version\n       lajush mcp\n       lajush run <command>";
+const USAGE: &str = "usage: lajush --version\n       lajush mcp\n       lajush run <command>\n       lajush update";
 
 fn main() -> ExitCode {
     let mut argv = std::env::args_os();
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     }
     match args.as_slice() {
         ["--version"] => {
-            println!("lajush {}", env!("CARGO_PKG_VERSION"));
+            println!("{}", lajush::stamp::version_line());
             ExitCode::SUCCESS
         }
         ["run", command] => {
@@ -42,7 +42,14 @@ fn main() -> ExitCode {
             ExitCode::from(lajush::engine::run(command))
         }
         #[cfg(windows)]
-        ["mcp"] => ExitCode::from(lajush::mcp::main()),
+        ["mcp"] => {
+            if let Some(code) = lajush::update::at_server_start(&args) {
+                return ExitCode::from(code);
+            }
+            ExitCode::from(lajush::mcp::main())
+        }
+        #[cfg(windows)]
+        ["update"] => ExitCode::from(lajush::update::update_now()),
         #[cfg(windows)]
         ["worker"] => ExitCode::from(lajush::worker::main()),
         // Internal: a command `timeout` runs (see lajush::timeout).

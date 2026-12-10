@@ -117,7 +117,9 @@ strip = true
 # panic stays "unwind": a panicking job must not kill the server
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# Checks downloaded updates (crate::update); already in the tree through uucore.
+sha2 = "0.11"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # brush from the fork that carries lajush's changes, pinned by commit. The
 # commit is upstream's brush-shell-v0.5.0 tag (brush-core 0.6.0) plus the fork's
