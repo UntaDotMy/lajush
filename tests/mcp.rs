@@ -657,3 +657,88 @@ fn the_output_file_is_bounded() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(name), "{out:?}");
     }
 }
+
+/// The note a repeated output gets instead of the output, and the file it
+/// names: `[same output as …: … in "<path>" …]`.
+fn same_note(text: &str) -> Option<(String, PathBuf)> {
+    let start = text.find("[same output as ")?;
+    let line = text[start..].lines().next()?;
+    let path = line.split_once(" \"")?.1.split_once('"')?.0;
+    assert!(!path.contains('\\'), "{path}");
+    Some((line.to_owned(), PathBuf::from(path)))
+}
+
+/// An output the same command in the same folder gave last time, past
+/// `LAJUSH_SAME_MIN` bytes (1024 by default), is not sent again: a note
+/// names a file holding it. The command still runs every time. A cut output
+/// counts as the same only when all of it is.
+#[test]
+fn a_repeated_output_is_named_not_sent_again() {
+    let dir = scratch("same");
+    let out = scratch("same_out");
+    let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", out.to_str().unwrap()), ("LAJUSH_OUTPUT_CAP", "4000")]);
+    let cwd = dir.to_str().unwrap();
+    let mut call = |command: &str| c.call(json!({"command": command, "cwd": cwd})).0;
+    let seq500: String = (1..=500).map(|i| format!("{i}\n")).collect();
+    let mut bad = Vec::new();
+    let mut expect = |what: &str, text: &str, noted: bool| {
+        if same_note(text).is_some() != noted {
+            bad.push(format!("{what}: {}", &text[..text.len().min(300)]));
+        }
+    };
+
+    let first = call("seq 1 500");
+    expect("first run", &first, false);
+    let second = call("seq 1 500");
+    expect("second run", &second, true);
+    if let Some((line, path)) = same_note(&second) {
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), seq500, "{line}");
+        assert!(mask(&second).ends_with("]\n[exit 0 · N ms]") && second.lines().count() == 2, "{second}");
+    }
+    expect("third run", &call("seq 1 500"), true);
+
+    std::fs::write(dir.join("f.txt"), "a".repeat(2000)).unwrap();
+    expect("a file's first read", &call("cat f.txt"), false);
+    expect("the same file again", &call("cat f.txt"), true);
+    std::fs::write(dir.join("f.txt"), "b".repeat(2000)).unwrap();
+    let changed = call("cat f.txt");
+    expect("the file changed", &changed, false);
+    assert!(changed.starts_with("bbb"), "{changed}");
+
+    expect("short", &call("echo hi"), false);
+    expect("short again", &call("echo hi"), false);
+    expect("status 1", &call("seq 1 500; test -e flag"), false);
+    std::fs::write(dir.join("flag"), "").unwrap();
+    expect("status 0", &call("seq 1 500; test -e flag"), false);
+
+    // Cut, with the same first and last lines but a different middle.
+    let middle = "n=$(cat n.txt 2>/dev/null || echo 0); echo $((n+1)) > n.txt; seq 1 3000 | sed \"1500s/.*/x$n/\"";
+    expect("middle 1", &call(middle), false);
+    expect("middle 2", &call(middle), false);
+    // Cut and all the same.
+    expect("cut 1", &call("seq 1 3000"), false);
+    let cut = call("seq 1 3000");
+    expect("cut 2", &cut, true);
+    if let Some((line, path)) = same_note(&cut) {
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3000, "{line}");
+    }
+
+    // Another folder is another command; a batch counts as calls do.
+    expect("no cwd", &c.call(json!({"command": "seq 1 500"})).0, false);
+    let (batch, _) = c.batch(json!({"commands": ["seq 1 500", "echo x"], "cwd": cwd}));
+    expect("batch", &batch, true);
+    assert!(batch.contains("[1] seq 1 500\n[same output as "), "{batch}");
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+
+    // Turned off, and a bad value.
+    let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", out.to_str().unwrap()), ("LAJUSH_SAME_MIN", "off")]);
+    c.call(json!({"command": "seq 1 500", "cwd": cwd}));
+    let (text, _) = c.call(json!({"command": "seq 1 500", "cwd": cwd}));
+    assert!(same_note(&text).is_none() && text.starts_with("1\n2\n"), "{text}");
+    let name = "LAJUSH_SAME_MIN";
+    for value in ["lots", "0", ""] {
+        let out = Command::new(env!("CARGO_BIN_EXE_lajush")).arg("mcp").env(name, value).stdin(Stdio::null()).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{name}={value}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name), "{out:?}");
+    }
+}
