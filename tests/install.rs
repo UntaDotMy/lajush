@@ -944,3 +944,109 @@ fn an_antigravity_hook_file_with_comments_or_an_unsafe_path_leaves_the_hook_out(
     assert!(said.contains("hook left out") && said.contains("folder") && !said.contains("not lajush.exe"), "{said}");
     assert!(!antigravity_hooks(&home).exists());
 }
+
+fn zcode_config(home: &Path) -> PathBuf {
+    home.join(".zcode").join("cli").join("config.json")
+}
+
+#[test]
+fn the_zcode_hook_shares_the_servers_file_and_both_come_out_byte_for_byte() {
+    let home = profile("hookzcode");
+    mark(&home, &["zcode"]);
+    std::fs::create_dir_all(zcode_config(&home).parent().unwrap()).unwrap();
+    let mine = "{\r\n  \"theme\": \"dark\",\r\n  \"hooks\": {\r\n    \"enabled\": true\r\n  }\r\n}\r\n";
+    std::fs::write(zcode_config(&home), mine).unwrap();
+    let before = tree(&home);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("Bash") && said.contains("documentation"), "the unconfirmed matcher is said: {said}");
+    let config = json_at(&zcode_config(&home));
+    assert!(config["mcp"]["servers"]["lajush"].is_object(), "{config}");
+    let group = config["hooks"]["events"]["PreToolUse"][0].clone();
+    assert_eq!(group["matcher"], "Bash", "{group}");
+    let hook = &group["hooks"][0];
+    assert_eq!(hook["type"], "process");
+    assert_eq!(hook["enabled"], true);
+    assert_eq!(hook["args"], serde_json::json!(["hook", "zcode"]));
+    let ran = std::process::Command::new(hook["command"].as_str().unwrap())
+        .args(["hook", "zcode"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let decided: Value = serde_json::from_slice(&ran.stdout).unwrap();
+    assert_eq!(decided["hookSpecificOutput"]["permissionDecision"], "deny", "{decided}");
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(!said.contains("other changes"), "the hook and server share one copy from before install: {said}");
+    assert_eq!(tree(&home), before, "uninstall gives the file back as it was, and takes its copy away");
+}
+
+#[test]
+fn the_zcode_hook_is_left_out_while_zcode_hooks_are_off() {
+    for (name, mine) in [("off", "{\n  \"hooks\": {\"enabled\": false}\n}\n"), ("none", "{\n  \"theme\": \"dark\"\n}\n")] {
+        let home = profile(&format!("hookzcode{name}"));
+        mark(&home, &["zcode"]);
+        std::fs::create_dir_all(zcode_config(&home).parent().unwrap()).unwrap();
+        std::fs::write(zcode_config(&home), mine).unwrap();
+        let out = run(&home, &["install"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let said = text(&out.stdout);
+        assert!(said.contains("hook left out") && said.contains("hooks.enabled"), "{name}: {said}");
+        let config = json_at(&zcode_config(&home));
+        assert!(config["mcp"]["servers"]["lajush"].is_object() && config["hooks"].get("events").is_none(), "{name}: {config}");
+        assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+        assert_eq!(std::fs::read_to_string(zcode_config(&home)).unwrap(), mine, "{name}");
+        assert!(!backup(&zcode_config(&home)).exists(), "{name}");
+    }
+}
+
+#[test]
+fn the_zcode_hook_in_a_file_lajush_made_comes_out_with_no_copy_left() {
+    let home = profile("hookzcodemade");
+    mark(&home, &["zcode"]);
+    // With no file there are no hooks turned on: a dry run says so too.
+    let out = run(&home, &["install", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("hook left out") && said.contains("hooks.enabled"), "dry run: {said}");
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("hook left out") && said.contains("hooks.enabled"), "{said}");
+
+    // The user turns hooks on in the file lajush made, and installs again.
+    let mut config = json_at(&zcode_config(&home));
+    config["hooks"] = json!({"enabled": true});
+    std::fs::write(zcode_config(&home), config.to_string()).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(json_at(&zcode_config(&home))["hooks"]["events"]["PreToolUse"][0].is_object());
+    assert!(!backup(&zcode_config(&home)).exists(), "lajush made the file, so there is nothing to keep a copy of");
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!text(&out.stdout).contains("other changes"), "{}", text(&out.stdout));
+    assert!(!backup(&zcode_config(&home)).exists());
+    assert_eq!(json_at(&zcode_config(&home)), json!({"hooks": {"enabled": true}}));
+}
+
+#[test]
+fn the_zcode_hook_is_left_out_of_a_config_with_comments() {
+    let home = profile("hookzcodecomments");
+    mark(&home, &["zcode"]);
+    std::fs::create_dir_all(zcode_config(&home).parent().unwrap()).unwrap();
+    let mine = "{\n  // mine\n  \"hooks\": {\"enabled\": true}\n}\n";
+    std::fs::write(zcode_config(&home), mine).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("hook left out") && said.contains("plain JSON"), "{said}");
+    assert!(!std::fs::read_to_string(zcode_config(&home)).unwrap().contains("PreToolUse"));
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(zcode_config(&home)).unwrap(), mine);
+    assert!(!backup(&zcode_config(&home)).exists());
+}
