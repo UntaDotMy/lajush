@@ -132,7 +132,8 @@ type HookEntry = fn(&str) -> Option<Vec<(&'static str, String)>>;
 /// uses lajush's tools (see [`crate::hook`]).
 struct Hook {
     at: HookAt,
-    /// The array the entry goes in, and how lajush's entry is told apart.
+    /// Where the entry goes: an element of an array, told apart by the
+    /// program it runs ([`Format::Hook`]), or a member named `lajush`.
     format: Format,
     /// The entry's fields, given lajush's path (for [`Format::Hook`], one:
     /// the element, as JSON text), or `None` if lajush cannot write one for
@@ -171,6 +172,16 @@ fn group_runs_lajush(value: &serde_json::Value) -> bool {
 /// Whether `value` is a Cursor hook that runs `lajush hook`.
 fn cursor_hook_is_ours(value: &serde_json::Value) -> bool {
     value["command"].as_str().is_some_and(line_is_ours)
+}
+
+/// Antigravity skips a named hook whose `enabled` is false; lajush leaves
+/// such a `lajush` hook as the user set it, rather than call it in.
+fn antigravity_hook_on(text: &str) -> Result<(), String> {
+    match serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
+        Ok(v) if v[NAME]["enabled"] == false => Err(format!("its `{NAME}` hook has \"enabled\": false; set it to true or take it out")),
+        Ok(_) => Ok(()),
+        Err(e) => Err(format!("it is not plain JSON ({e}), so lajush cannot tell whether its hook would be turned off")),
+    }
 }
 
 /// Cursor's documentation describes hook files of `"version": 1` only.
@@ -357,7 +368,25 @@ const CLIENTS: &[Client] = &[
             let home = p.profile.join(".gemini");
             Ok(Rules { file: home.join("config").join("AGENTS.md"), doc: "https://antigravity.google/docs/rules", home, note: None })
         }),
-        hook: None,
+        hook: Some(Hook {
+            at: |p| {
+                let home = p.profile.join(".gemini");
+                Ok((home.join("config").join("hooks.json"), home))
+            },
+            // The file maps hook names to their events: lajush's is the one named `lajush`.
+            format: Format::Json(&[]),
+            // `matcher` is a regex on the tool name, `run_command` for shell
+            // commands; the page does not say which shell runs a hook command.
+            entry: |exe| {
+                let line = hook_command(exe, "antigravity")?;
+                let groups = serde_json::json!([{"matcher": "^run_command$", "hooks": [{"type": "command", "command": line}]}]);
+                Some(vec![("PreToolUse", groups.to_string())])
+            },
+            readers: &[],
+            doc: "https://antigravity.google/docs/hooks",
+            fits: antigravity_hook_on,
+            note: None,
+        }),
     },
     Client {
         id: "zcode",
