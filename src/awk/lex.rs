@@ -1,0 +1,502 @@
+//! The awk program's words, as gawk's `yylex` reads them.
+//!
+//! A `/` is division or the start of a regular expression depending on
+//! where it stands, so the parser asks for a regular expression itself
+//! ([`Lexer::regex`]) when it expects an operand.
+
+use super::Builtin;
+
+/// A word of the program.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Tok {
+    Newline,
+    Eof,
+    LBrace,
+    RBrace,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    Semi,
+    Comma,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Caret,
+    Not,
+    Gt,
+    Lt,
+    Pipe,
+    PipeAmp,
+    Question,
+    Colon,
+    Tilde,
+    NoMatch,
+    Dollar,
+    Incr,
+    Decr,
+    AddAssign,
+    SubAssign,
+    MulAssign,
+    DivAssign,
+    ModAssign,
+    PowAssign,
+    Assign,
+    Eq,
+    Ne,
+    Le,
+    Ge,
+    And,
+    Or,
+    Append,
+    At,
+    Number(f64),
+    Str(String),
+    Regex(String),
+    /// A name; `call` when `(` follows with no space, as a call needs.
+    Name { name: String, call: bool },
+    Builtin(Builtin),
+    Begin,
+    End,
+    BeginFile,
+    EndFile,
+    Function,
+    If,
+    Else,
+    While,
+    For,
+    Do,
+    Break,
+    Continue,
+    Next,
+    NextFile,
+    Exit,
+    Return,
+    Delete,
+    Getline,
+    Print,
+    Printf,
+    In,
+    Switch,
+    Case,
+    Default,
+}
+
+/// A word and where it starts.
+#[derive(Clone, Debug)]
+pub(super) struct Word {
+    pub(super) tok: Tok,
+    /// Its first character's index in the source.
+    pub(super) start: usize,
+    /// One past its last character.
+    pub(super) end: usize,
+}
+
+/// A program's text, read word by word.
+pub(super) struct Lexer {
+    pub(super) src: Vec<char>,
+    pub(super) at: usize,
+    /// Warnings about escapes, and where each is.
+    pub(super) warnings: Vec<(usize, String)>,
+}
+
+/// A lexical error: the message and where.
+#[derive(Debug)]
+pub(super) struct LexError {
+    pub(super) message: String,
+    pub(super) at: usize,
+}
+
+fn keyword(name: &str) -> Option<Tok> {
+    Some(match name {
+        "BEGIN" => Tok::Begin,
+        "END" => Tok::End,
+        "BEGINFILE" => Tok::BeginFile,
+        "ENDFILE" => Tok::EndFile,
+        "function" | "func" => Tok::Function,
+        "if" => Tok::If,
+        "else" => Tok::Else,
+        "while" => Tok::While,
+        "for" => Tok::For,
+        "do" => Tok::Do,
+        "break" => Tok::Break,
+        "continue" => Tok::Continue,
+        "next" => Tok::Next,
+        "nextfile" => Tok::NextFile,
+        "exit" => Tok::Exit,
+        "return" => Tok::Return,
+        "delete" => Tok::Delete,
+        "getline" => Tok::Getline,
+        "print" => Tok::Print,
+        "printf" => Tok::Printf,
+        "in" => Tok::In,
+        "switch" => Tok::Switch,
+        "case" => Tok::Case,
+        "default" => Tok::Default,
+        _ => return Builtin::named(name).map(Tok::Builtin),
+    })
+}
+
+impl Lexer {
+    pub(super) fn new(src: &str) -> Lexer {
+        Lexer { src: src.chars().collect(), at: 0, warnings: Vec::new() }
+    }
+
+    fn peek(&self, ahead: usize) -> Option<char> {
+        self.src.get(self.at + ahead).copied()
+    }
+
+    /// The next word.
+    pub(super) fn next(&mut self) -> Result<Word, LexError> {
+        // Blanks, comments and escaped line ends.
+        loop {
+            match self.peek(0) {
+                Some(' ' | '\t' | '\r') => self.at += 1,
+                Some('\\') if self.peek(1) == Some('\n') => self.at += 2,
+                Some('\\') if self.peek(1) == Some('\r') && self.peek(2) == Some('\n') => self.at += 3,
+                Some('#') => {
+                    while self.peek(0).is_some_and(|c| c != '\n') {
+                        self.at += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        let start = self.at;
+        let Some(c) = self.peek(0) else { return Ok(Word { tok: Tok::Eof, start, end: start }) };
+        self.at += 1;
+        let two = |l: &mut Lexer, next: char, yes: Tok, no: Tok| {
+            if l.peek(0) == Some(next) {
+                l.at += 1;
+                yes
+            } else {
+                no
+            }
+        };
+        let tok = match c {
+            '\n' => Tok::Newline,
+            '{' => Tok::LBrace,
+            '}' => Tok::RBrace,
+            '(' => Tok::LParen,
+            ')' => Tok::RParen,
+            '[' => Tok::LBracket,
+            ']' => Tok::RBracket,
+            ';' => Tok::Semi,
+            ',' => Tok::Comma,
+            '?' => Tok::Question,
+            ':' => Tok::Colon,
+            '~' => Tok::Tilde,
+            '$' => Tok::Dollar,
+            '@' => Tok::At,
+            '+' => match self.peek(0) {
+                Some('+') => {
+                    self.at += 1;
+                    Tok::Incr
+                }
+                Some('=') => {
+                    self.at += 1;
+                    Tok::AddAssign
+                }
+                _ => Tok::Plus,
+            },
+            '-' => match self.peek(0) {
+                Some('-') => {
+                    self.at += 1;
+                    Tok::Decr
+                }
+                Some('=') => {
+                    self.at += 1;
+                    Tok::SubAssign
+                }
+                _ => Tok::Minus,
+            },
+            '*' => match (self.peek(0), self.peek(1)) {
+                (Some('*'), Some('=')) => {
+                    self.at += 2;
+                    Tok::PowAssign
+                }
+                (Some('*'), _) => {
+                    self.at += 1;
+                    Tok::Caret
+                }
+                (Some('='), _) => {
+                    self.at += 1;
+                    Tok::MulAssign
+                }
+                _ => Tok::Star,
+            },
+            '/' => two(self, '=', Tok::DivAssign, Tok::Slash),
+            '%' => two(self, '=', Tok::ModAssign, Tok::Percent),
+            '^' => two(self, '=', Tok::PowAssign, Tok::Caret),
+            '=' => two(self, '=', Tok::Eq, Tok::Assign),
+            '!' => match self.peek(0) {
+                Some('=') => {
+                    self.at += 1;
+                    Tok::Ne
+                }
+                Some('~') => {
+                    self.at += 1;
+                    Tok::NoMatch
+                }
+                _ => Tok::Not,
+            },
+            '<' => two(self, '=', Tok::Le, Tok::Lt),
+            '>' => match self.peek(0) {
+                Some('=') => {
+                    self.at += 1;
+                    Tok::Ge
+                }
+                Some('>') => {
+                    self.at += 1;
+                    Tok::Append
+                }
+                _ => Tok::Gt,
+            },
+            '|' => match self.peek(0) {
+                Some('|') => {
+                    self.at += 1;
+                    Tok::Or
+                }
+                Some('&') => {
+                    self.at += 1;
+                    Tok::PipeAmp
+                }
+                _ => Tok::Pipe,
+            },
+            '&' if self.peek(0) == Some('&') => {
+                self.at += 1;
+                Tok::And
+            }
+            '"' => Tok::Str(self.string(start)?),
+            c if c.is_ascii_digit() || (c == '.' && self.peek(0).is_some_and(|d| d.is_ascii_digit())) => {
+                self.at -= 1;
+                Tok::Number(self.number())
+            }
+            c if c.is_ascii_alphabetic() || c == '_' => {
+                while self.peek(0).is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    self.at += 1;
+                }
+                let name: String = self.src[start..self.at].iter().collect();
+                match keyword(&name) {
+                    Some(t) => t,
+                    None => Tok::Name { name, call: self.peek(0) == Some('(') },
+                }
+            }
+            _ => {
+                return Err(LexError { message: format!("invalid char '{c}' in expression"), at: start });
+            }
+        };
+        Ok(Word { tok, start, end: self.at })
+    }
+
+    /// A number constant: decimal, or gawk's `0x` hexadecimal and leading-zero
+    /// octal.
+    fn number(&mut self) -> f64 {
+        let start = self.at;
+        if self.peek(0) == Some('0') && matches!(self.peek(1), Some('x' | 'X')) && self.peek(2).is_some_and(|c| c.is_ascii_hexdigit()) {
+            self.at += 2;
+            let digits = self.at;
+            while self.peek(0).is_some_and(|c| c.is_ascii_hexdigit()) {
+                self.at += 1;
+            }
+            let text: String = self.src[digits..self.at].iter().collect();
+            return u64::from_str_radix(&text, 16).map_or(f64::INFINITY, |v| v as f64);
+        }
+        while self.peek(0).is_some_and(|c| c.is_ascii_digit()) {
+            self.at += 1;
+        }
+        let mut float = false;
+        if self.peek(0) == Some('.') {
+            float = true;
+            self.at += 1;
+            while self.peek(0).is_some_and(|c| c.is_ascii_digit()) {
+                self.at += 1;
+            }
+        }
+        if matches!(self.peek(0), Some('e' | 'E')) {
+            let sign = usize::from(matches!(self.peek(1), Some('+' | '-')));
+            if self.peek(1 + sign).is_some_and(|c| c.is_ascii_digit()) {
+                float = true;
+                self.at += 1 + sign;
+                while self.peek(0).is_some_and(|c| c.is_ascii_digit()) {
+                    self.at += 1;
+                }
+            }
+        }
+        let text: String = self.src[start..self.at].iter().collect();
+        if !float && text.len() > 1 && text.starts_with('0') && text.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+            return u64::from_str_radix(&text, 8).map_or(f64::INFINITY, |v| v as f64);
+        }
+        text.parse().unwrap_or(0.0)
+    }
+
+    /// A string constant after its `"`, escapes done.
+    fn string(&mut self, start: usize) -> Result<String, LexError> {
+        let mut out = String::new();
+        loop {
+            let Some(c) = self.peek(0) else {
+                return Err(LexError { message: "unterminated string".into(), at: start });
+            };
+            self.at += 1;
+            match c {
+                '"' => return Ok(out),
+                '\n' => return Err(LexError { message: "unterminated string".into(), at: start }),
+                '\\' => {
+                    let Some(e) = self.peek(0) else {
+                        return Err(LexError { message: "unterminated string".into(), at: start });
+                    };
+                    self.at += 1;
+                    match e {
+                        '\n' => {}
+                        '\r' if self.peek(0) == Some('\n') => self.at += 1,
+                        _ => self.escape(e, &mut out),
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+    }
+
+    /// The character `\e` stands for in a string, after its backslash.
+    fn escape(&mut self, e: char, out: &mut String) {
+        match e {
+            '"' | '\\' => out.push(e),
+            'a' => out.push('\x07'),
+            'b' => out.push('\x08'),
+            'f' => out.push('\x0c'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'v' => out.push('\x0b'),
+            '0'..='7' => {
+                let mut n = e.to_digit(8).unwrap_or(0);
+                for _ in 0..2 {
+                    match self.peek(0).and_then(|c| c.to_digit(8)) {
+                        Some(d) => {
+                            n = n * 8 + d;
+                            self.at += 1;
+                        }
+                        None => break,
+                    }
+                }
+                push_byte(out, (n & 0xff) as u8);
+            }
+            'x' if self.peek(0).is_some_and(|c| c.is_ascii_hexdigit()) => {
+                let mut n = 0;
+                for _ in 0..2 {
+                    match self.peek(0).and_then(|c| c.to_digit(16)) {
+                        Some(d) => {
+                            n = n * 16 + d;
+                            self.at += 1;
+                        }
+                        None => break,
+                    }
+                }
+                push_byte(out, n as u8);
+            }
+            c => {
+                self.warnings.push((self.at, format!("warning: escape sequence `\\{c}' treated as plain `{c}'")));
+                out.push(c);
+            }
+        }
+    }
+
+    /// `text` with its escapes done as in a string constant, for `-v`
+    /// and command-line assignments; warnings are dropped.
+    pub(super) fn unescape(text: &str) -> String {
+        let mut l = Lexer::new(text);
+        let mut out = String::new();
+        while let Some(c) = l.peek(0) {
+            l.at += 1;
+            if c == '\\'
+                && let Some(e) = l.peek(0)
+            {
+                l.at += 1;
+                l.escape(e, &mut out);
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// A regular expression after its `/`, up to the closing `/`, with its
+    /// escapes left for [`super::run::gnu_text`].
+    pub(super) fn regex(&mut self, slash: usize) -> Result<Word, LexError> {
+        self.at = slash + 1;
+        let mut out = String::new();
+        let mut bracket = false;
+        loop {
+            let Some(c) = self.peek(0) else {
+                return Err(LexError { message: "unterminated regexp".into(), at: slash + 1 });
+            };
+            self.at += 1;
+            match c {
+                '\n' => return Err(LexError { message: "unterminated regexp".into(), at: slash + 1 }),
+                '/' if !bracket => break,
+                '[' if !bracket => {
+                    bracket = true;
+                    out.push(c);
+                    // `[]...]` and `[^]...]` hold a `]`.
+                    if self.peek(0) == Some('^') {
+                        out.push('^');
+                        self.at += 1;
+                    }
+                    if self.peek(0) == Some(']') {
+                        out.push(']');
+                        self.at += 1;
+                    }
+                }
+                '[' if bracket && matches!(self.peek(0), Some(':' | '.' | '=')) => {
+                    let close = self.peek(0).unwrap_or(':');
+                    out.push('[');
+                    out.push(close);
+                    self.at += 1;
+                    while let Some(d) = self.peek(0) {
+                        if d == '\n' {
+                            break;
+                        }
+                        out.push(d);
+                        self.at += 1;
+                        if d == close && self.peek(0) == Some(']') {
+                            out.push(']');
+                            self.at += 1;
+                            break;
+                        }
+                    }
+                }
+                ']' if bracket => {
+                    bracket = false;
+                    out.push(c);
+                }
+                '\\' => match self.peek(0) {
+                    Some('\n') => self.at += 1,
+                    Some('/') => {
+                        out.push('/');
+                        self.at += 1;
+                    }
+                    Some(d) => {
+                        out.push('\\');
+                        out.push(d);
+                        self.at += 1;
+                    }
+                    None => out.push('\\'),
+                },
+                c => out.push(c),
+            }
+        }
+        Ok(Word { tok: Tok::Regex(out), start: slash, end: self.at })
+    }
+}
+
+/// Adds a byte a `\ooo` or `\xhh` escape gives: a character below 128 as
+/// itself, any other as the stand-in for that raw byte.
+pub(super) fn push_byte(out: &mut String, b: u8) {
+    if b < 0x80 {
+        out.push(char::from(b));
+    } else {
+        out.push_str(&brush_core::rawbytes::decode(&[b]));
+    }
+}

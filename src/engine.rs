@@ -21,7 +21,7 @@ const NOT_YET_BUILT_IN: &[&str] = &["find", "timeout"];
 /// Builds a shell with bash built-ins, the in-process `cat`, `cut`, `head`, `grep`,
 /// `sort`, `ls`, `sed`, `tail`, `tr`, `uniq` and `wc` ([`crate::cat`], [`crate::cut`], [`crate::head`],
 /// [`crate::grep`], [`crate::sort`], [`crate::ls`], [`crate::sed`], [`crate::tail`], [`crate::tr`], [`crate::uniq`],
-/// [`crate::wc`]), `find` and `timeout` on Windows (`crate::find`, `crate::timeout`), the bundled coreutils
+/// [`crate::wc`]), `awk`, `find` and `timeout` on Windows (`crate::awk`, `crate::find`, `crate::timeout`), the bundled coreutils
 /// (except [`bundled::NATIVE_NAMES`]) and placeholders for
 /// [`NOT_YET_BUILT_IN`].
 pub async fn new_shell() -> Result<Shell, brush_core::Error> {
@@ -43,6 +43,8 @@ pub async fn new_shell() -> Result<Shell, brush_core::Error> {
     builtins.register_if_absent("find", Registration::of::<crate::find::Find>());
     #[cfg(windows)]
     builtins.register_if_absent("timeout", Registration::of::<crate::timeout::Timeout>());
+    #[cfg(windows)]
+    builtins.register_if_absent("awk", Registration::of::<crate::awk::Awk>());
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }
