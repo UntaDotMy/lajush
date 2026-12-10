@@ -4,14 +4,18 @@
 use brush_builtins::ShellBuilderExt;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
 use brush_core::commands::ExecutionContext;
-use brush_core::extensions::ShellExtensions;
+use brush_core::extensions::{DefaultErrorFormatter, DefaultTaskSpawner, ShellExtensions, ShellExtensionsImpl};
 use brush_core::{ExecutionExitCode, ExecutionResult};
 use std::io::Write;
 
 use crate::bundled;
 
 /// The shell type lajush runs commands in.
-pub type Shell = brush_core::Shell<brush_core::extensions::DefaultShellExtensions>;
+pub type Shell = brush_core::Shell<Extensions>;
+
+/// brush's defaults, but programs start through [`crate::psub::Launcher`], so
+/// they can read `<(…)` and `/dev/null`.
+pub type Extensions = ShellExtensionsImpl<DefaultErrorFormatter, crate::psub::Launcher, DefaultTaskSpawner>;
 
 /// GNU names with a different Windows program on PATH that lajush does not
 /// provide yet (`find` and `timeout` outside Windows). They fail clearly instead of

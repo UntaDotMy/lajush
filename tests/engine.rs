@@ -439,7 +439,8 @@ fn dev_files_name_the_null_device_and_shell_descriptors() {
 
 /// A started program can read `<(…)`: it gets the path of a temporary file
 /// holding the command's whole output, removed once the program ends, as
-/// Windows programs cannot open `/dev/fd/N`. This is lajush's choice, not an
+/// Windows programs cannot open `/dev/fd/N`; and `/dev/null` reaches it as
+/// `NUL`, as Git Bash passes it. This is lajush's choice, not an
 /// oracle answer: Git Bash passes `/proc/<pid>/fd/63`, which a Windows program
 /// such as `findstr` cannot open either. Built-ins still read the pipe as it
 /// fills.
@@ -454,6 +455,9 @@ fn started_programs_read_process_substitutions() {
         ("findstr /n . <(echo a) <(echo b) | cut -d: -f3-", "1:a\n1:b\n"),
         ("cp <(echo hi) out.txt && cat out.txt", "hi\n"),
         ("head -1 <(seq 1 1000000)", "1\n"),
+        ("seq 1 200000 | findstr . <(echo hi)", "hi\n"),
+        ("paste <(echo a) <(echo b)", "a\tb\n"),
+        ("cp /dev/null e.txt && wc -c < e.txt", "0\n"),
     ];
     let mut bad = Vec::new();
     for (script, want) in cases {
@@ -463,7 +467,7 @@ fn started_programs_read_process_substitutions() {
         }
     }
     let left: Vec<_> = std::fs::read_dir(&*temp).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert!(bad.is_empty() && left.is_empty(), "{} of 5 differ:\n{}\nleft in the temporary folder: {left:?}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty() && left.is_empty(), "{} of 8 differ:\n{}\nleft in the temporary folder: {left:?}", bad.len(), bad.join("\n"));
 }
 
 /// Bytes that are not UTF-8 stay those bytes inside the shell, as in bash:
