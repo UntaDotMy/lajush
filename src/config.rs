@@ -4,7 +4,10 @@
 //! variable; a value that does not parse or is out of range is an error that
 //! names the variable, never a silent fallback.
 
+use std::path::PathBuf;
 use std::time::Duration;
+
+use crate::output::OutputFiles;
 
 /// Validated runtime settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +19,9 @@ pub struct Config {
     /// Most bytes of each output stream (stdout, stderr) returned to the
     /// client per call (`LAJUSH_OUTPUT_CAP`).
     pub output_cap: usize,
+    /// Where cut output is kept whole (`LAJUSH_OUTPUT_DIR`), and the most
+    /// bytes one such file holds (`LAJUSH_OUTPUT_FILE_CAP`).
+    pub output_files: OutputFiles,
     /// How long to wait for output pipes to close after a command ends
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is
     /// reported, not waited for.
@@ -82,7 +88,8 @@ impl Default for Config {
         Self {
             frame_limit: 16 * 1024 * 1024,
             timeout: CallTimeout(Duration::from_secs(120)),
-            output_cap: 32 * 1024,
+            output_cap: 8 * 1024,
+            output_files: OutputFiles { dir: std::env::temp_dir().join("lajush-output"), file_cap: 16 * 1024 * 1024 },
             drain: Duration::from_millis(200),
             ready: Duration::from_secs(10),
             max_calls: std::thread::available_parallelism().map_or(1, usize::from).min(MAX_CALLS),
@@ -110,6 +117,10 @@ impl Config {
                 number(&lookup, "LAJUSH_TIMEOUT_MS", ms(d.timeout.get()), 0, u64::MAX)?,
             )?,
             output_cap: number(&lookup, "LAJUSH_OUTPUT_CAP", d.output_cap as u64, 1, usize::MAX as u64)? as usize,
+            output_files: OutputFiles {
+                dir: folder(&lookup, "LAJUSH_OUTPUT_DIR", d.output_files.dir)?,
+                file_cap: number(&lookup, "LAJUSH_OUTPUT_FILE_CAP", d.output_files.file_cap, 1, u64::MAX)?,
+            },
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
             max_calls: number(&lookup, "LAJUSH_MAX_CALLS", d.max_calls as u64, 1, MAX_CALLS as u64)? as usize,
@@ -126,6 +137,21 @@ fn number(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: u64, mi
         Ok(n) => Ok(n),
         Err(_) => Err(ConfigError(format!("{name}={raw} is not a whole number"))),
     }
+}
+
+/// The folder in `name`, `default` when unset: not empty, and not a file.
+/// A relative one is made absolute, so a path built from it names the same
+/// place from any working directory.
+fn folder(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: PathBuf) -> Result<PathBuf, ConfigError> {
+    let Some(raw) = lookup(name) else { return Ok(default) };
+    if raw.trim().is_empty() {
+        return Err(ConfigError(format!("{name} is set but empty")));
+    }
+    let path = std::path::absolute(&raw).map_err(|e| ConfigError(format!("{name}={raw} cannot be used: {e}")))?;
+    if path.exists() && !path.is_dir() {
+        return Err(ConfigError(format!("{name}={raw} is a file, not a folder")));
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -152,6 +178,8 @@ mod tests {
             ("LAJUSH_DRAIN_MS", "0"),
             ("LAJUSH_READY_MS", "1"),
             ("LAJUSH_MAX_CALLS", "3"),
+            ("LAJUSH_OUTPUT_DIR", r"Z:\not\made\yet"),
+            ("LAJUSH_OUTPUT_FILE_CAP", "1"),
         ])
         .unwrap();
         assert_eq!(
@@ -160,6 +188,7 @@ mod tests {
                 frame_limit: 1_048_576,
                 timeout: CallTimeout(Duration::from_millis(2500)),
                 output_cap: 4096,
+                output_files: OutputFiles { dir: r"Z:\not\made\yet".into(), file_cap: 1 },
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
                 max_calls: 3,
@@ -208,6 +237,11 @@ mod tests {
             ("LAJUSH_MAX_CALLS", "0"),
             ("LAJUSH_MAX_CALLS", "1025"),
             ("LAJUSH_MAX_CALLS", "many"),
+            ("LAJUSH_OUTPUT_FILE_CAP", "0"),
+            ("LAJUSH_OUTPUT_FILE_CAP", "lots"),
+            ("LAJUSH_OUTPUT_DIR", ""),
+            ("LAJUSH_OUTPUT_DIR", " "),
+            ("LAJUSH_OUTPUT_DIR", file!()),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");

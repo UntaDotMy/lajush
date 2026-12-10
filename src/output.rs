@@ -1,31 +1,184 @@
-//! A command's output as the server keeps it: raw bytes with a size cap.
+//! A command's output as the server keeps it for a reply.
 //!
-//! Up to the cap everything is kept. Past it the first half and the last
-//! half are kept and the middle is dropped, so an agent still sees how the
-//! output started and how it ended. Bytes are decoded only at the end, so a
-//! character split across chunks is never broken.
+//! What a terminal would not show is left out first: escape sequences
+//! (colour, cursor moves, titles) and, on each line, everything before its
+//! last carriage return, which a progress display overwrites. A line's own
+//! `\r\n` stays.
+//!
+//! Up to the cap all of that is kept. Past it the first and the last whole
+//! lines that fit in half the cap each are kept, and a line naming the lines
+//! cut stands between them; one line longer than the cap is cut by bytes
+//! instead. All the raw bytes then go to a file the line names, removed when
+//! the server ends ([`remove_kept_files`]), so the agent can read exactly the
+//! part it needs. Bytes are decoded only at the end, so a character split
+//! across chunks is never broken.
 
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
-/// One output stream, capped at a fixed number of bytes.
+/// Where cut output is kept whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputFiles {
+    /// The folder for the files; made when first needed.
+    pub dir: PathBuf,
+    /// Most bytes one file holds; output past it is not kept.
+    pub file_cap: u64,
+}
+
+/// Start of every kept file's name.
+const PREFIX: &str = "lajush-output-";
+
+/// Raw bytes held in memory before a file is started even with nothing cut
+/// yet: a progress display can write far more than it leaves on screen.
+const RAW_HOLD: usize = 1024 * 1024;
+
+/// Longest unfinished line held back for a carriage return that may yet
+/// overwrite it; past it the line is kept as it stands.
+const LINE_HOLD: usize = 64 * 1024;
+
+/// Age past which a kept file left by a server that ended without removing
+/// its files is removed by [`sweep`].
+const STALE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Files kept by this process and not yet removed.
+static KEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Removes every file this process kept.
+pub fn remove_kept_files() {
+    for path in KEPT.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Removes kept files in `dir` older than a day: those of a server that was
+/// stopped before it could remove them.
+pub fn sweep(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > STALE));
+        if old && entry.file_name().to_string_lossy().starts_with(PREFIX) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// One output stream, cleaned and capped at a fixed number of bytes.
 pub struct Capped {
     head: Vec<u8>,
     tail: VecDeque<u8>,
     head_cap: usize,
     tail_cap: usize,
+    /// Bytes after cleaning, kept or not.
     total: u64,
+    /// Line ends after cleaning.
+    newlines: u64,
+    last: Option<u8>,
+    clean: Cleaner,
+    raw: Raw,
+}
+
+/// The raw bytes, for the file a cut names.
+enum Raw {
+    /// No file is wanted.
+    Off,
+    /// Held until it is clear whether a file is needed.
+    Held(Vec<u8>, OutputFiles),
+    /// Going to a file.
+    File { file: File, path: PathBuf, written: u64, total: u64, cap: u64 },
+    /// The file could not be made or written.
+    Failed(String),
 }
 
 impl Capped {
-    /// Keeps at most `cap` bytes (at least one).
+    /// Keeps at most `cap` bytes (at least one), with no file for the rest.
     pub fn new(cap: usize) -> Self {
         let head_cap = cap.max(1).div_ceil(2);
-        Self { head: Vec::new(), tail: VecDeque::new(), head_cap, tail_cap: cap.max(1) - head_cap, total: 0 }
+        Self {
+            head: Vec::new(),
+            tail: VecDeque::new(),
+            head_cap,
+            tail_cap: cap.max(1) - head_cap,
+            total: 0,
+            newlines: 0,
+            last: None,
+            clean: Cleaner::default(),
+            raw: Raw::Off,
+        }
+    }
+
+    /// Keeps at most `cap` bytes, and all the raw bytes in a file under
+    /// `files` once some are cut.
+    pub fn with_files(cap: usize, files: &OutputFiles) -> Self {
+        Self { raw: Raw::Held(Vec::new(), files.clone()), ..Self::new(cap) }
     }
 
     /// Adds bytes the command wrote.
-    pub fn push(&mut self, mut bytes: &[u8]) {
+    pub fn push(&mut self, bytes: &[u8]) {
+        let mut clean = std::mem::take(&mut self.clean);
+        clean.feed(bytes, &mut |b| self.keep(b));
+        self.clean = clean;
+        let over = self.total > (self.head_cap + self.tail_cap) as u64;
+        match &mut self.raw {
+            Raw::Held(held, _) => {
+                held.extend_from_slice(bytes);
+                if over || held.len() > RAW_HOLD {
+                    self.start_file();
+                }
+            }
+            Raw::File { file, written, total, cap, .. } => {
+                *total += bytes.len() as u64;
+                let room = usize::try_from(cap.saturating_sub(*written)).unwrap_or(usize::MAX).min(bytes.len());
+                if room > 0 {
+                    match file.write_all(&bytes[..room]) {
+                        Ok(()) => *written += room as u64,
+                        Err(e) => self.raw = Raw::Failed(e.to_string()),
+                    }
+                }
+            }
+            Raw::Off | Raw::Failed(_) => {}
+        }
+    }
+
+    /// Moves the held raw bytes to a new file.
+    fn start_file(&mut self) {
+        if !matches!(self.raw, Raw::Held(..)) {
+            return;
+        }
+        let Raw::Held(held, files) = std::mem::replace(&mut self.raw, Raw::Off) else { return };
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!("{PREFIX}{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let path = files.dir.join(name);
+        let made = std::fs::create_dir_all(&files.dir).and_then(|()| File::options().write(true).create_new(true).open(&path));
+        let mut file = match made {
+            Ok(file) => file,
+            Err(e) => {
+                self.raw = Raw::Failed(e.to_string());
+                return;
+            }
+        };
+        KEPT.lock().unwrap_or_else(PoisonError::into_inner).push(path.clone());
+        let room = usize::try_from(files.file_cap).unwrap_or(usize::MAX).min(held.len());
+        if let Err(e) = file.write_all(&held[..room]) {
+            self.raw = Raw::Failed(e.to_string());
+            return;
+        }
+        self.raw = Raw::File { file, path, written: room as u64, total: held.len() as u64, cap: files.file_cap };
+    }
+
+    /// Adds cleaned bytes.
+    fn keep(&mut self, mut bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
         self.total += bytes.len() as u64;
+        self.newlines += bytes.iter().filter(|&&b| b == b'\n').count() as u64;
+        self.last = bytes.last().copied();
         let room = self.head_cap - self.head.len();
         let (to_head, rest) = bytes.split_at(room.min(bytes.len()));
         self.head.extend_from_slice(to_head);
@@ -40,33 +193,196 @@ impl Capped {
         self.tail.extend(bytes);
     }
 
-    /// Bytes written so far, kept or not.
+    /// Bytes after cleaning so far, cut or not, counting a line still held
+    /// back for a carriage return that may overwrite it.
     pub fn total(&self) -> u64 {
-        self.total
+        self.total + self.clean.line.len() as u64
     }
 
-    /// Bytes held now; never more than the cap.
+    /// Cleaned bytes held now; never more than the cap.
     pub fn held(&self) -> usize {
         self.head.len() + self.tail.len()
     }
 
     /// The kept output as text. Invalid UTF-8 becomes U+FFFD. When bytes were
-    /// dropped, a line saying how many stands where they were; the cut is
-    /// moved to character boundaries on both sides.
-    pub fn finish(self) -> String {
-        let Self { mut head, tail, total, .. } = self;
+    /// cut, a line naming them, and the file holding them all, stands where
+    /// they were.
+    pub fn finish(mut self) -> String {
+        let mut clean = std::mem::take(&mut self.clean);
+        clean.end(&mut |b| self.keep(b));
+        let dropped = self.total - self.held() as u64;
+        if dropped > 0 {
+            self.start_file();
+        }
+        let Self { mut head, tail, total, newlines, last, raw, .. } = self;
         let mut tail = Vec::from(tail);
-        let dropped = total - (head.len() + tail.len()) as u64;
         if dropped == 0 {
+            if let Raw::File { path, .. } = raw {
+                forget(&path);
+            }
             head.append(&mut tail);
             return String::from_utf8_lossy(&head).into_owned();
+        }
+        let raw = match raw {
+            Raw::File { mut file, path, written, total, .. } => {
+                let _ = file.flush();
+                Ok((path.to_string_lossy().replace('\\', "/"), written, total))
+            }
+            Raw::Failed(e) => Err(e),
+            Raw::Off | Raw::Held(..) => Err(String::new()),
+        };
+        // Whole lines: the head up to its last line end, the tail from its first.
+        let head_lines = head.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let tail_from = tail.iter().position(|&b| b == b'\n').map_or(tail.len(), |i| i + 1);
+        let unended = u64::from(last != Some(b'\n'));
+        if head_lines > 0 || tail_from < tail.len() {
+            head.truncate(head_lines);
+            let tail = &tail[tail_from..];
+            let lines = newlines + unended;
+            let kept_after = tail.iter().filter(|&&b| b == b'\n').count() as u64 + if tail.is_empty() { 0 } else { unended };
+            let first = head.iter().filter(|&&b| b == b'\n').count() as u64 + 1;
+            let end = lines - kept_after;
+            let read = |path: &str| format!("sed -n '{first},{end}p' \"{path}\"");
+            let marker = marker(&format!("lines {first}-{end} of {lines}"), &raw, &format!("all {lines} lines"), read);
+            return format!("{}{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail));
         }
         let head_cut = incomplete_end(&head);
         head.truncate(head.len() - head_cut);
         let tail_cut = tail.iter().take(3).take_while(|&&b| is_continuation(b)).count();
         let tail = &tail[tail_cut..];
-        let cut = dropped + (head_cut + tail_cut) as u64;
-        format!("{}\n[... {cut} bytes cut ...]\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail))
+        let first = head.len() as u64 + 1;
+        let end = total - tail.len() as u64;
+        let read = |path: &str| format!("head -c {end} \"{path}\" | tail -c +{first}");
+        let marker = marker(&format!("bytes {first}-{end} of {total}"), &raw, &format!("all {total} bytes"), read);
+        format!("{}\n{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail))
+    }
+}
+
+/// The line standing for a cut: what was cut, where all of it is, and how
+/// to read just that part.
+fn marker(cut: &str, raw: &Result<(String, u64, u64), String>, all: &str, read: impl Fn(&str) -> String) -> String {
+    match raw {
+        Ok((path, written, total)) if written < total => format!("[... {cut} cut; the first {written} bytes are in \"{path}\" ...]"),
+        Ok((path, ..)) => format!("[... {cut} cut; {all} are in \"{path}\": {} ...]", read(path)),
+        Err(e) if e.is_empty() => format!("[... {cut} cut ...]"),
+        Err(e) => format!("[... {cut} cut; the whole output could not be kept: {e} ...]"),
+    }
+}
+
+/// Stops tracking a file no reply names, and removes it.
+fn forget(path: &Path) {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).retain(|p| p != path);
+    let _ = std::fs::remove_file(path);
+}
+
+/// Where the cleaner is inside an escape sequence.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Escape {
+    #[default]
+    None,
+    /// After ESC.
+    Start,
+    /// A control sequence: ESC `[`, up to a final byte.
+    Csi,
+    /// ESC and intermediate bytes (as in ESC `(` `B`), up to a final byte.
+    Intermediate,
+    /// A string: ESC `]`, `P`, `X`, `^` or `_`, up to BEL or ESC `\`.
+    Text,
+    /// ESC inside a string.
+    TextEsc,
+}
+
+/// Leaves out escape sequences and overwritten text, a byte at a time.
+#[derive(Default)]
+struct Cleaner {
+    /// The line so far, held back while a carriage return may overwrite it.
+    line: Vec<u8>,
+    escape: Escape,
+    /// A carriage return was the last byte; what follows decides its meaning.
+    cr: bool,
+}
+
+impl Cleaner {
+    fn feed(&mut self, bytes: &[u8], out: &mut impl FnMut(&[u8])) {
+        // The common case, plain lines, goes out whole.
+        if self.escape == Escape::None && !self.cr && !bytes.iter().any(|&b| b == 0x1b || b == b'\r') {
+            match bytes.iter().rposition(|&b| b == b'\n') {
+                Some(i) if self.line.is_empty() => out(&bytes[..=i]),
+                Some(i) => {
+                    self.line.extend_from_slice(&bytes[..=i]);
+                    out(&self.line);
+                    self.line.clear();
+                }
+                None => {}
+            }
+            let rest = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+            self.line.extend_from_slice(&bytes[rest..]);
+        } else {
+            for &b in bytes {
+                self.byte(b, out);
+            }
+        }
+        if self.escape == Escape::None && !self.cr && self.line.len() > LINE_HOLD {
+            out(&self.line);
+            self.line.clear();
+        }
+    }
+
+    fn byte(&mut self, b: u8, out: &mut impl FnMut(&[u8])) {
+        const ESC: u8 = 0x1b;
+        self.escape = match (self.escape, b) {
+            (Escape::Start, b'[') => Escape::Csi,
+            (Escape::Start, b']' | b'P' | b'X' | b'^' | b'_') => Escape::Text,
+            (Escape::Start | Escape::Intermediate, 0x20..=0x2f) => Escape::Intermediate,
+            (Escape::Start | Escape::Intermediate, _)
+            | (Escape::Csi, 0x40..=0x7e)
+            | (Escape::Text, 0x07)
+            | (Escape::TextEsc, _) => Escape::None,
+            (Escape::Csi, _) => Escape::Csi,
+            (Escape::Text, ESC) => Escape::TextEsc,
+            (Escape::Text, _) => Escape::Text,
+            (Escape::None, _) => {
+                self.plain(b, out);
+                return;
+            }
+        };
+    }
+
+    fn plain(&mut self, b: u8, out: &mut impl FnMut(&[u8])) {
+        if self.cr {
+            match b {
+                b'\n' => {
+                    self.cr = false;
+                    self.line.extend_from_slice(b"\r\n");
+                    out(&self.line);
+                    self.line.clear();
+                    return;
+                }
+                b'\r' => return,
+                _ => {
+                    self.cr = false;
+                    self.line.clear();
+                }
+            }
+        }
+        match b {
+            0x1b => self.escape = Escape::Start,
+            b'\r' => self.cr = true,
+            b'\n' => {
+                self.line.push(b'\n');
+                out(&self.line);
+                self.line.clear();
+            }
+            _ => self.line.push(b),
+        }
+    }
+
+    /// Gives out the last line; a carriage return at the very end
+    /// overwrote nothing.
+    fn end(&mut self, out: &mut impl FnMut(&[u8])) {
+        self.cr = false;
+        out(&self.line);
+        self.line.clear();
     }
 }
 
@@ -122,10 +438,18 @@ mod tests {
     }
 
     #[test]
-    fn output_over_the_cap_keeps_both_ends() {
+    fn output_over_the_cap_keeps_whole_lines_from_both_ends() {
+        let c = feed(10, &[b"1\n2\n3\n4\n5\n6\n", b"7\n8\n9\n"]);
+        assert_eq!(c.finish(), "1\n2\n[... lines 3-7 of 9 cut ...]\n8\n9\n");
+        // An unended last line counts as a line.
+        assert_eq!(feed(10, &[b"1\n2\n3\n4\n5\n6\n7\n8\n9"]).finish(), "1\n2\n[... lines 3-7 of 9 cut ...]\n8\n9");
+    }
+
+    #[test]
+    fn a_line_longer_than_the_cap_is_cut_by_bytes() {
         let c = feed(10, &[b"0123456789", b"abcdefghij"]);
         assert_eq!(c.total(), 20);
-        assert_eq!(c.finish(), "01234\n[... 10 bytes cut ...]\nfghij");
+        assert_eq!(c.finish(), "01234\n[... bytes 6-15 of 20 cut ...]\nfghij");
     }
 
     #[test]
@@ -133,13 +457,13 @@ mod tests {
         // A 6-byte cap over "ééé…" keeps 3 + 3 bytes: the head would end and
         // the tail start inside a character.
         let text = "é".repeat(20);
-        let c = feed(6, &[text.as_bytes()]);
-        let out = c.finish();
+        let out = feed(6, &[text.as_bytes()]).finish();
         assert!(!out.contains('\u{fffd}'), "{out:?}");
-        let (head, rest) = out.split_once("\n[... ").unwrap();
-        let (cut, tail) = rest.split_once(" bytes cut ...]\n").unwrap();
+        let (head, rest) = out.split_once("\n[... bytes ").unwrap();
+        let (range, tail) = rest.split_once(" of 40 cut ...]\n").unwrap();
+        let (first, end) = range.split_once('-').unwrap();
         assert!(head.chars().all(|ch| ch == 'é') && tail.chars().all(|ch| ch == 'é'));
-        assert_eq!(head.len() + tail.len() + cut.parse::<usize>().unwrap(), 40);
+        assert_eq!((first.parse::<usize>().unwrap(), end.parse::<usize>().unwrap()), (head.len() + 1, 40 - tail.len()));
     }
 
     #[test]
@@ -158,5 +482,36 @@ mod tests {
         assert_eq!(c.total(), 65_527 * 1600);
         let out = c.finish();
         assert!(out.len() < 33 * 1024 && out.ends_with('x'));
+    }
+
+    #[test]
+    fn escape_sequences_and_overwritten_text_are_left_out() {
+        let cases: [(&[&str], &str); 11] = [
+            (&["\x1b[31mred\x1b[0m plain\n"], "red plain\n"),
+            (&["\x1b[3", "1mred\x1b", "[0m\n"], "red\n"),
+            (&["\x1b]0;title\x07x\n"], "x\n"),
+            (&["\x1b]0;title\x1b\\x\n"], "x\n"),
+            (&["\x1b(Bx\n"], "x\n"),
+            (&["get 10%\rget 50%\r", "get 100%\n"], "get 100%\n"),
+            (&["abcdef\rxy\n"], "xy\n"),
+            (&["abcdef\r\x1b[Kxy\n"], "xy\n"),
+            (&["a\r", "\nb\r\n"], "a\r\nb\r\n"),
+            (&["a\r\r\n"], "a\r\n"),
+            (&["done\r"], "done"),
+        ];
+        for (pieces, want) in cases {
+            let bytes: Vec<&[u8]> = pieces.iter().map(|p| p.as_bytes()).collect();
+            assert_eq!(feed(1000, &bytes).finish(), want, "{pieces:?}");
+        }
+    }
+
+    #[test]
+    fn overwritten_text_does_not_count_against_the_cap() {
+        let mut c = Capped::new(100);
+        for i in 0..10_000 {
+            c.push(format!("\rprogress {i}").as_bytes());
+        }
+        c.push(b"\n");
+        assert_eq!(c.finish(), "progress 9999\n");
     }
 }

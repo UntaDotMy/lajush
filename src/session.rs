@@ -121,8 +121,20 @@ impl Session {
 
     /// Runs `command` in `cwd` (the worker's own when `None`), stopping it
     /// after `timeout` (the configured one when `None`) or once `cancel` is
-    /// set.
+    /// set. Each output stream is kept to the configured cap.
     pub fn run(&mut self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: Option<&AtomicBool>) -> Outcome {
+        self.run_capped(command, cwd, timeout, cancel, self.config.output_cap)
+    }
+
+    /// [`Session::run`], with each output stream kept to `cap` bytes.
+    pub fn run_capped(
+        &mut self,
+        command: &str,
+        cwd: Option<&str>,
+        timeout: Option<CallTimeout>,
+        cancel: Option<&AtomicBool>,
+        cap: usize,
+    ) -> Outcome {
         let start = Instant::now();
         self.reap();
         let deadline = start + timeout.unwrap_or(self.config.timeout).get();
@@ -167,7 +179,8 @@ impl Session {
             return failed(Status::WorkerDied, start);
         }
 
-        let (mut stdout, mut stderr) = (Capped::new(self.config.output_cap), Capped::new(self.config.output_cap));
+        let files = &self.config.output_files;
+        let (mut stdout, mut stderr) = (Capped::with_files(cap, files), Capped::with_files(cap, files));
         let events = worker.events.as_ref().expect("a live worker has its events");
         let status = loop {
             // Checked on every pass: a command that prints steadily never

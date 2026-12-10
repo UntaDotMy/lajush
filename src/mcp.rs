@@ -31,20 +31,22 @@ use std::time::Instant;
 use serde_json::{Map, Value, json};
 
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
-use crate::output::Capped;
+use crate::output;
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
 const DESCRIPTION: &str = "Run a bash command line on Windows and return its output. \
 Each call runs in a fresh shell: variables, functions, aliases and `cd` do not carry over, and stdin is empty. \
 The reply is stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`; \
-long output is cut in the middle. \
+colour codes and text a carriage return overwrites are left out (pipe through `od -c` for raw bytes). \
+Long output keeps its first and last lines; a `[... lines A-B of N cut ...]` line names a file holding all of it and the command that prints the part cut. \
 Calls sent together run side by side, up to the server's limit (LAJUSH_MAX_CALLS, else one per processor); later ones wait their turn. \
 Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
 
 const BATCH_DESCRIPTION: &str = "Run several bash command lines side by side on Windows, each in its own fresh shell, \
 and return every one's output in the order given: a `[n] command` line, its stdout, its stderr after a `[stderr]` line \
 and its status line, then a `[batch: ...]` summary. \
-Commands start as soon as the server has room (LAJUSH_MAX_CALLS); long output is cut in the middle. \
+Commands start as soon as the server has room (LAJUSH_MAX_CALLS). Output is cleaned and cut as `run` does, \
+each command's to its share of the cap. \
 The result is an error only when no command exited 0.";
 
 /// Protocol versions with an `initialize` handshake that this server speaks,
@@ -78,10 +80,13 @@ pub fn main() -> u8 {
             return 1;
         }
     };
+    output::sweep(&config.output_files.dir);
     let server = Arc::new(Server::new(config, program));
     server.spawn_follower(&mut server.state());
     server.serve();
     server.join_threads();
+    // Replies named these files; nobody can ask for them once stdin has ended.
+    output::remove_kept_files();
     // Dropping the last handle drops every session, which closes every job.
     0
 }
@@ -308,9 +313,9 @@ impl Server {
     }
 
     /// Runs one command in a session of its own.
-    fn run_command(&self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: &AtomicBool) -> Outcome {
+    fn run_command(&self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: &AtomicBool, cap: usize) -> Outcome {
         let mut session = self.take_session();
-        let outcome = session.run(command, cwd, timeout, Some(cancel));
+        let outcome = session.run_capped(command, cwd, timeout, Some(cancel), cap);
         self.give_session(session);
         outcome
     }
@@ -335,7 +340,7 @@ impl Server {
             Err(message) => return send(&reply(&id, tool_result(&message, true))),
         };
         let Some(flag) = self.begin(&id) else { return };
-        let outcome = self.run_command(&run.command, run.cwd.as_deref(), run.timeout, &flag);
+        let outcome = self.run_command(&run.command, run.cwd.as_deref(), run.timeout, &flag, self.config.output_cap);
         self.end(&flag);
         // A cancelled request gets no reply.
         if outcome.status != Status::Cancelled {
@@ -352,6 +357,7 @@ impl Server {
         let Some(flag) = self.begin(&id) else { return };
         let start = Instant::now();
         let count = batch.commands.len();
+        let share = (self.config.output_cap.saturating_mul(2) / count).max(MIN_BATCH_SHARE);
         // This call's own place, and more while they are free.
         let extra = self.take_places(count.min(self.config.max_calls) - 1);
         let next = AtomicUsize::new(0);
@@ -368,7 +374,7 @@ impl Server {
                         if batch.fail_fast && failed.load(Ordering::Acquire) {
                             continue;
                         }
-                        let outcome = self.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, &flag);
+                        let outcome = self.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, &flag, share);
                         if !exited_zero(&outcome.status) {
                             failed.store(true, Ordering::Release);
                         }
@@ -384,7 +390,7 @@ impl Server {
         if flag.load(Ordering::Acquire) && outcomes.iter().any(|o| o.as_ref().is_none_or(|o| o.status == Status::Cancelled)) {
             return;
         }
-        let (text, is_error) = render_batch(&batch.commands, &outcomes, start.elapsed().as_millis(), self.config.output_cap);
+        let (text, is_error) = render_batch(&batch.commands, &outcomes, start.elapsed().as_millis());
         send(&reply(&id, tool_result(&text, is_error)));
     }
 
@@ -620,10 +626,10 @@ fn exited_zero(status: &Status) -> bool {
 }
 
 /// The text a batch returns, and whether it is a tool error: each command's
-/// part in the order given, cut to its share of twice `output_cap`, then a
-/// summary. It is an error when no command exited 0.
-fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], ms: u128, output_cap: usize) -> (String, bool) {
-    let share = (output_cap.saturating_mul(2) / commands.len()).max(MIN_BATCH_SHARE);
+/// part in the order given (each already cut to its share of twice the cap,
+/// at least [`MIN_BATCH_SHARE`]), then a summary. It is an error when no
+/// command exited 0.
+fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], ms: u128) -> (String, bool) {
     let mut text = String::new();
     let mut zero = 0;
     for (i, (command, outcome)) in commands.iter().zip(outcomes).enumerate() {
@@ -631,16 +637,7 @@ fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], ms: u128, out
         match outcome {
             Some(outcome) => {
                 zero += usize::from(exited_zero(&outcome.status));
-                let (part, _) = render(outcome);
-                // The status line is kept whole; the output before it is cut.
-                let (output, status) = part.rsplit_once('\n').unwrap_or(("", part.as_str()));
-                if !output.is_empty() {
-                    let mut kept = Capped::new(share);
-                    kept.push(output.as_bytes());
-                    text.push_str(&kept.finish());
-                    text.push('\n');
-                }
-                text.push_str(status);
+                text.push_str(&render(outcome).0);
             }
             None => text.push_str("[not run: an earlier command failed]"),
         }
@@ -683,17 +680,13 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_cuts_long_output_but_keeps_every_status() {
-        let long = "x".repeat(10_000);
-        let outcomes = [Some(outcome(&long, "", Status::Done { exit: 0 })), None];
-        let (text, error) = render_batch(&["a".into(), "b".into()], &outcomes, 9, 1000);
+    fn a_batch_keeps_every_part_and_status() {
+        let outcomes = [Some(outcome("x\n", "", Status::Done { exit: 0 })), None];
+        let (text, error) = render_batch(&["a".into(), "b".into()], &outcomes, 9);
         assert!(!error);
-        assert!(text.starts_with("[1] a\nxxx"), "{text}");
-        assert!(text.contains("bytes cut ...]"), "{text}");
-        let end = "x\n[exit 0 · 7 ms]\n\n[2] b\n[not run: an earlier command failed]\n\n\
-                   [batch: 2 commands, 1 exited 0 · 9 ms]";
-        assert!(text.ends_with(end), "{text}");
-        assert!(text.len() < MIN_BATCH_SHARE + 200, "{}", text.len());
+        let want = "[1] a\nx\n[exit 0 · 7 ms]\n\n[2] b\n[not run: an earlier command failed]\n\n\
+                    [batch: 2 commands, 1 exited 0 · 9 ms]";
+        assert_eq!(text, want);
     }
 
     fn args(value: Value) -> Result<RunArgs, String> {

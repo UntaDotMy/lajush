@@ -136,12 +136,20 @@ fn a_command_over_the_frame_limit_is_refused_and_the_worker_kept() {
 
 #[test]
 fn huge_output_is_cut_and_returns() {
-    let mut s = session(&[]);
+    let dir = std::env::temp_dir().join(format!("lajush_session_huge_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut s = session(&[("LAJUSH_OUTPUT_DIR", dir.to_str().unwrap())]);
     let o = s.run("yes | head -c 100000000", None, None, None);
     assert!(matches!(o.status, Status::Done { .. }), "{o:?}");
-    let cut: u64 = o.stdout.split("[... ").nth(1).and_then(|r| r.split(' ').next()).unwrap().parse().unwrap();
-    assert!(cut > 99_000_000, "{cut}");
-    assert!(o.stdout.len() < 40 * 1024);
+    // `[... lines A-B of 50000000 cut; the first 16777216 bytes are in "…" ...]`
+    let marker = o.stdout.split("[... lines ").nth(1).unwrap_or_else(|| panic!("{}", &o.stdout[..200]));
+    let (range, rest) = marker.split_once(" of 50000000 cut; the first 16777216 bytes are in \"").unwrap();
+    let (a, b) = range.split_once('-').unwrap();
+    assert!(b.parse::<u64>().unwrap() - a.parse::<u64>().unwrap() > 49_000_000, "{range}");
+    let path = rest.split_once('"').unwrap().0;
+    assert_eq!(std::fs::metadata(path).unwrap().len(), 16 * 1024 * 1024);
+    assert!(o.stdout.len() < 9 * 1024);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
