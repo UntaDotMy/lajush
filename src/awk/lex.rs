@@ -90,8 +90,6 @@ pub(super) struct Word {
     pub(super) tok: Tok,
     /// Its first character's index in the source.
     pub(super) start: usize,
-    /// One past its last character.
-    pub(super) end: usize,
 }
 
 /// A program's text, read word by word.
@@ -165,7 +163,7 @@ impl Lexer {
             }
         }
         let start = self.at;
-        let Some(c) = self.peek(0) else { return Ok(Word { tok: Tok::Eof, start, end: start }) };
+        let Some(c) = self.peek(0) else { return Ok(Word { tok: Tok::Eof, start }) };
         self.at += 1;
         let two = |l: &mut Lexer, next: char, yes: Tok, no: Tok| {
             if l.peek(0) == Some(next) {
@@ -288,7 +286,7 @@ impl Lexer {
                 return Err(LexError { message: format!("invalid char '{c}' in expression"), at: start });
             }
         };
-        Ok(Word { tok, start, end: self.at })
+        Ok(Word { tok, start })
     }
 
     /// A number constant: decimal, or gawk's `0x` hexadecimal and leading-zero
@@ -487,7 +485,7 @@ impl Lexer {
                 c => out.push(c),
             }
         }
-        Ok(Word { tok: Tok::Regex(out), start: slash, end: self.at })
+        Ok(Word { tok: Tok::Regex(out), start: slash })
     }
 }
 

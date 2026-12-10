@@ -243,7 +243,7 @@ struct ShellIo<'h> {
     stdin: &'h dyn Fn() -> Box<dyn Read>,
     path: &'h dyn Fn(&str) -> PathBuf,
     env: Vec<(String, String)>,
-    exec: &'h dyn Fn(&str, Option<Vec<u8>>, bool) -> Result<(u8, Vec<u8>), String>,
+    exec: &'h run::Exec<'h>,
     tz: Option<String>,
 }
 

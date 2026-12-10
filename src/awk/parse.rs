@@ -71,8 +71,8 @@ pub(super) enum Expr {
     In(Vec<Expr>, Var),
     Concat(Box<Expr>, Box<Expr>),
     Incr { pre: bool, delta: f64, target: Box<Expr> },
-    /// A user function, by its index, and where the call is.
-    Call(usize, Vec<Expr>, usize),
+    /// A user function, by its index.
+    Call(usize, Vec<Expr>),
     /// `@name(...)`: the function the variable names.
     Indirect(Var, Vec<Expr>),
     Builtin(Builtin, Vec<Expr>),
@@ -1108,7 +1108,7 @@ impl Parser {
                 self.advance()?;
                 let args = self.args()?;
                 let slot = self.func_slot(&name, at);
-                Ok(Expr::Call(slot, args, at))
+                Ok(Expr::Call(slot, args))
             }
             Tok::Name { name, call: false } => {
                 self.advance()?;

@@ -40,6 +40,16 @@ const FIELDWIDTHS: usize = 18;
 const FPAT: usize = 19;
 const PROCINFO: usize = 20;
 
+/// How a command runs: its text, what it reads, and whether its output
+/// comes back; gives its status and that output.
+pub(super) type Exec<'h> = dyn Fn(&str, Option<Vec<u8>>, bool) -> Result<(u8, Vec<u8>), String> + 'h;
+
+/// Pieces of a split text and the separators between them.
+type Pieces = (Vec<Rc<str>>, Vec<Rc<str>>);
+
+/// A match's groups: where each matched, if it did.
+type Groups = Vec<Option<(usize, usize)>>;
+
 /// What the program needs from the shell.
 pub(super) struct Host<'h> {
     pub(super) stdin: &'h dyn Fn() -> Box<dyn Read>,
@@ -50,7 +60,7 @@ pub(super) struct Host<'h> {
     /// Runs a command in a new shell: what it reads (nothing when `None`),
     /// and whether its output comes back (else it goes to standard output).
     /// Returns its status and output.
-    pub(super) exec: &'h dyn Fn(&str, Option<Vec<u8>>, bool) -> Result<(u8, Vec<u8>), String>,
+    pub(super) exec: &'h Exec<'h>,
     /// `cmd. line:1` or `prog.awk:3` for a place in the program text.
     pub(super) place: &'h dyn Fn(usize) -> String,
     /// The `TZ` the shell has, for `strftime` and `mktime`.
@@ -754,7 +764,7 @@ impl<'p> Interp<'p> {
     }
 
     /// `text` split as `mode` says; with `seps`, the separators too.
-    fn split_text(&mut self, text: &str, mode: &Split, paragraph: bool, seps: bool) -> R<(Vec<Rc<str>>, Vec<Rc<str>>)> {
+    fn split_text(&mut self, text: &str, mode: &Split, paragraph: bool, seps: bool) -> R<Pieces> {
         let mut fields: Vec<Rc<str>> = Vec::new();
         let mut separators: Vec<Rc<str>> = Vec::new();
         if text.is_empty() {
@@ -890,7 +900,7 @@ impl<'p> Interp<'p> {
     }
 
     /// `patsplit` and `FPAT`: the matches, and the text around them.
-    fn pattern_split(&mut self, re: &Rc<RefCell<Regex>>, text: &str) -> R<(Vec<Rc<str>>, Vec<Rc<str>>)> {
+    fn pattern_split(&mut self, re: &Rc<RefCell<Regex>>, text: &str) -> R<Pieces> {
         let mut fields = Vec::new();
         let mut seps = Vec::new();
         let mut pos = 0;
@@ -972,7 +982,7 @@ impl<'p> Interp<'p> {
     }
 
     /// The first match with its groups.
-    fn find_groups(&mut self, re: &Rc<RefCell<Regex>>, text: &str, from: usize) -> R<Option<Vec<Option<(usize, usize)>>>> {
+    fn find_groups(&mut self, re: &Rc<RefCell<Regex>>, text: &str, from: usize) -> R<Option<Groups>> {
         let mut regs = Vec::new();
         match re.borrow_mut().search(text.as_bytes(), from, true, &mut regs) {
             Ok(true) => Ok(Some(regs)),
@@ -1173,7 +1183,7 @@ impl<'p> Interp<'p> {
                 self.set_place(&place, Value::Num(new))?;
                 Value::Num(if *pre { new } else { old })
             }
-            Expr::Call(f, args, _) => self.call(*f, args)?,
+            Expr::Call(f, args) => self.call(*f, args)?,
             Expr::Indirect(v, args) => {
                 let name = self.get_var(*v)?;
                 let name = self.text(&name);
@@ -2616,7 +2626,7 @@ impl Scan<'_> {
                 self.expr(b);
                 self.expr(c);
             }
-            Expr::Call(f, args, _) => {
+            Expr::Call(f, args) => {
                 for (pos, a) in args.iter().enumerate() {
                     if let Expr::Var(Var::Local(l)) = a {
                         self.calls.push((*f, pos, *l));

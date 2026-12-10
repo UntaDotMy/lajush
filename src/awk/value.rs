@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(num_to_str(1e20, "%.6g"), "100000000000000000000");
         assert_eq!(num_to_str(0.1 + 0.2, "%.6g"), "0.3");
         assert_eq!(num_to_str(2.5, "%.6g"), "2.5");
-        assert_eq!(num_to_str(3.14159, "%.2g"), "3.1");
+        assert_eq!(num_to_str(1.23456, "%.2g"), "1.2");
         assert_eq!(num_to_str(1e-5, "%.6g"), "1e-05");
     }
 
