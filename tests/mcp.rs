@@ -676,7 +676,8 @@ fn same_note(text: &str) -> Option<(String, PathBuf)> {
 fn a_repeated_output_is_named_not_sent_again() {
     let dir = scratch("same");
     let out = scratch("same_out");
-    let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", out.to_str().unwrap()), ("LAJUSH_OUTPUT_CAP", "4000")]);
+    let vars = [("LAJUSH_OUTPUT_DIR", out.to_str().unwrap()), ("LAJUSH_OUTPUT_CAP", "4000"), ("LAJUSH_CACHE", "off")];
+    let mut c = Client::start_env(0, &vars);
     let cwd = dir.to_str().unwrap();
     let mut call = |command: &str| c.call(json!({"command": command, "cwd": cwd})).0;
     let seq500: String = (1..=500).map(|i| format!("{i}\n")).collect();
@@ -801,6 +802,16 @@ fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
         check("first", command, false, true);
         check("again", command, true, true);
     }
+    // Renamed over by a file of the same size and write time.
+    let h = dir.join("h.txt");
+    std::fs::write(&h, "a\nb\nb\n").unwrap();
+    let written = std::fs::metadata(&f).unwrap().modified().unwrap();
+    std::fs::File::options().write(true).open(&h).unwrap().set_modified(written).unwrap();
+    std::fs::rename(&h, &f).unwrap();
+    check("renamed over", sort, false, true);
+    age(&f, 55);
+    check("renamed, kept", sort, false, true);
+    check("renamed, again", sort, true, true);
     // Changed (another length), then rewritten with the same length.
     std::fs::write(&f, "c\na\nb\nd\n").unwrap();
     age(&f, 50);
