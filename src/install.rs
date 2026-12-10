@@ -125,6 +125,9 @@ type RulesAt = fn(&Places) -> Result<Rules, String>;
 /// which must exist; an error says why the hook is left out.
 type HookAt = fn(&Places) -> Result<(PathBuf, PathBuf), String>;
 
+/// Makes a hook entry's fields from lajush's path (see [`Hook::entry`]).
+type HookEntry = fn(&str) -> Option<Vec<(&'static str, String)>>;
+
 /// The hook lajush puts in a client to deny its own shell tool, so the agent
 /// uses lajush's tools (see [`crate::hook`]).
 struct Hook {
@@ -134,7 +137,7 @@ struct Hook {
     /// The entry's fields, given lajush's path (for [`Format::Hook`], one:
     /// the element, as JSON text), or `None` if lajush cannot write one for
     /// that path.
-    entry: fn(&str) -> Option<Vec<(&'static str, String)>>,
+    entry: HookEntry,
     /// Other clients documented to read the same file: each one installed
     /// must have lajush's server, or the hook would leave it no shell.
     readers: &'static [&'static str],
