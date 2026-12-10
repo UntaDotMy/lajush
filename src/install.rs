@@ -156,6 +156,12 @@ fn line_is_ours(line: &str) -> bool {
     words.next().is_some_and(is_lajush_exe) && words.next() == Some("hook")
 }
 
+/// Whether `value` is a hook group (a matcher and its `hooks`) one of whose
+/// command lines runs `lajush hook`.
+fn group_runs_lajush(value: &serde_json::Value) -> bool {
+    value["hooks"].as_array().is_some_and(|hooks| hooks.iter().any(|h| h["command"].as_str().is_some_and(line_is_ours)))
+}
+
 /// Whether `value` is a Cursor hook that runs `lajush hook`.
 fn cursor_hook_is_ours(value: &serde_json::Value) -> bool {
     value["command"].as_str().is_some_and(line_is_ours)
@@ -405,7 +411,25 @@ const CLIENTS: &[Client] = &[
             Some(_) => Err("GROK_HOME is set, and the documentation names only ~/.grok for global rules".to_owned()),
             None => rules_in(p.profile.join(".grok"), "AGENTS.md", "https://docs.x.ai/build/features/project-rules"),
         }),
-        hook: None,
+        hook: Some(Hook {
+            at: |p| match p.grok_home {
+                Some(_) => Err("GROK_HOME is set, and the documentation names only ~/.grok/hooks for personal hooks".to_owned()),
+                None => {
+                    let home = p.profile.join(".grok");
+                    Ok((home.join("hooks").join("lajush.json"), home))
+                }
+            },
+            format: Format::Hook(&["hooks", "PreToolUse"], group_runs_lajush, "{\n}\n"),
+            // Grok maps the `Bash` matcher to its own shell tool; its page does
+            // not say which shell runs a hook command on Windows.
+            entry: |exe| {
+                let line = hook_command(exe, "grok")?;
+                Some(serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": line}]}).to_string())
+            },
+            readers: &[],
+            doc: "https://docs.x.ai/build/features/hooks",
+            fits: |_| Ok(()),
+        }),
     },
 ];
 
