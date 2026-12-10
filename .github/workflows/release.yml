@@ -1,0 +1,81 @@
+# Publishes a release of one lane as a GitHub release: lajush.exe with its
+# lane, build number and commit stamped in (src/stamp.rs), and SHA256SUMS.
+# alpha and beta releases are prereleases. Installed builds update only to
+# later releases of their own lane (src/update.rs). Only a commit that passed
+# the ci workflow is released.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: Release lane
+        type: choice
+        options: [alpha, beta, release]
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      LANE: ${{ inputs.lane }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require a passing ci run on this commit
+        shell: bash
+        run: |
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --json conclusion \
+            -q 'map(select(.conclusion == "success")) | length')
+          if [ "${passed:-0}" -eq 0 ]; then
+            echo "ci has not passed on $GITHUB_SHA"
+            exit 1
+          fi
+      - name: Name the release
+        id: name
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "$LANE" = release ]; then tag="v$version"; else tag="v$version-$LANE.$GITHUB_RUN_NUMBER"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Install Rust 1.99.0
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+      - name: Build
+        env:
+          LAJUSH_LANE: ${{ inputs.lane }}
+          LAJUSH_BUILD: ${{ github.run_number }}
+          LAJUSH_COMMIT: ${{ github.sha }}
+        run: cargo build --release --locked
+      - name: Check the stamp
+        shell: bash
+        run: |
+          line=$(target/release/lajush.exe --version)
+          echo "$line"
+          case "$line" in
+            *"($LANE "* | *"($LANE,"*) ;;
+            *) echo "the program is not stamped with the $LANE lane"; exit 1 ;;
+          esac
+      - name: Package
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/lajush.exe dist/
+          cd dist
+          sha256sum lajush.exe > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish
+        shell: bash
+        env:
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          prerelease=--prerelease
+          if [ "$LANE" = release ]; then prerelease=; fi
+          gh release create "$TAG" dist/lajush.exe dist/SHA256SUMS $prerelease \
+            --target "$GITHUB_SHA" --title "lajush $TAG" \
+            --notes "lajush $TAG, $LANE lane, built from $GITHUB_SHA. Builds of the $LANE lane update themselves to it; check lajush.exe against SHA256SUMS."
