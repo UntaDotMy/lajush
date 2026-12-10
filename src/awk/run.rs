@@ -2367,11 +2367,13 @@ fn fs_split(fs: &str) -> Split {
 }
 
 /// `name=value` if `arg` is a command-line assignment.
-fn assignment(arg: &str) -> Option<(&str, &str)> {
+pub(super) fn assignment(arg: &str) -> Option<(&str, &str)> {
     let (name, value) = arg.split_once('=')?;
     let mut chars = name.chars();
     let first = chars.next()?;
-    (first.is_ascii_alphabetic() || first == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_').then_some(())?;
+    if !((first.is_ascii_alphabetic() || first == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+        return None;
+    }
     Some((name, value))
 }
 

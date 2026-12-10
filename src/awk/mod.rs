@@ -634,14 +634,13 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
     for pre in &o.preassigns {
         let r = match pre {
             Preassign::Fs(fs) => interp.assign_text("FS", fs),
-            Preassign::Var(text) => {
-                let (name, value) = text.split_once('=').unwrap_or((text.as_str(), ""));
-                if is_name(name) {
-                    interp.assign_text(name, value)
-                } else {
+            Preassign::Var(text) => match run::assignment(text) {
+                Some((name, value)) => interp.assign_text(name, value),
+                None => {
+                    let name = text.split_once('=').map_or(text.as_str(), |(n, _)| n);
                     Err(Jump::Fatal(format!("`{name}' is not a legal variable name")))
                 }
-            }
+            },
         };
         if let Err(Jump::Fatal(m)) = r {
             result = Err(m);
@@ -661,12 +660,6 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
             EXIT_FATAL
         }
     }
-}
-
-/// Whether `name` can be a variable's name.
-fn is_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]

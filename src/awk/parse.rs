@@ -618,8 +618,8 @@ impl Parser {
                         Tok::Slash | Tok::DivAssign if !negative => {
                             let start = self.tok.start;
                             let w = self.lex.regex(start)?;
-                            let Tok::Regex(text) = w.tok else { unreachable!() };
-                            self.regexes.push(text);
+                            let Tok::Regex(text) = &w.tok else { unreachable!() };
+                            self.regexes.push(text.clone());
                             self.tok = w;
                             Label::Regex(self.regexes.len() - 1)
                         }
