@@ -30,9 +30,9 @@ use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
+use crate::cache::Cache;
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
 use crate::output;
-use crate::cache::Cache;
 use crate::same::{Note, Same};
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
