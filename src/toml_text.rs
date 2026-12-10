@@ -54,7 +54,10 @@ mod tests {
     #[test]
     fn adds_a_table_and_takes_it_out_unchanged() {
         let with = round_trip("model = \"x\"\n\n[mcp_servers.other]\ncommand = \"npx\"\n");
-        assert!(with.ends_with("command = \"npx\"\n\n[mcp_servers.lajush]\ncommand = \"C:\\\\it's here\\\\lajush.exe\"\nargs = [\"mcp\"]\n"), "{with}");
+        assert!(
+            with.ends_with("command = \"npx\"\n\n[mcp_servers.lajush]\ncommand = \"C:\\\\it's here\\\\lajush.exe\"\nargs = [\"mcp\"]\n"),
+            "{with}"
+        );
         assert_eq!(round_trip(""), "[mcp_servers.lajush]\ncommand = \"C:\\\\it's here\\\\lajush.exe\"\nargs = [\"mcp\"]\n");
         round_trip("a = 1\r\n[b]\r\nc = 2\r\n");
         round_trip("\u{feff}[mcp_servers]\nother = { command = \"x\" }\n\n");

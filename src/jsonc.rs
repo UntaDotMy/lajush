@@ -94,7 +94,8 @@ mod tests {
 
     #[test]
     fn changes_only_the_top_level_member_of_that_name() {
-        let text = "{\n  \"projects\": {\n    \"D:/p\": {\"mcpServers\": {\"lajush\": {\"command\": \"old\"}}}\n  },\n  \"mcpServers\": {}\n}\n";
+        let text =
+            "{\n  \"projects\": {\n    \"D:/p\": {\"mcpServers\": {\"lajush\": {\"command\": \"old\"}}}\n  },\n  \"mcpServers\": {}\n}\n";
         let with = round_trip(text, &["mcpServers"]);
         assert!(with.contains("{\"mcpServers\": {\"lajush\": {\"command\": \"old\"}}}"), "{with}");
     }
