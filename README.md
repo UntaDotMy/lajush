@@ -1,6 +1,6 @@
 # lajush
 
-> **Work in progress (v0.0.1).** There are no releases yet. Interfaces, output and numbers below may change.
+> **Work in progress (v0.0.1).** Only alpha prereleases exist so far ([releases](https://github.com/UntaDotMy/lajush/releases)). Interfaces, output and numbers below may change.
 
 A fast, native Windows command runner for AI agents. One Rust executable runs bash command lines in a bash-compatible shell kept warm in a worker process, with built-ins that start no new process per command, and serves them over MCP as two tools, `run` and `run_batch`.
 
