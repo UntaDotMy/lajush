@@ -356,6 +356,9 @@ fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, n
         return if named { Err(why) } else { told(format!("skipped: {why}")) };
     }
     let file = &place.file;
+    if std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} is a link; lajush does not edit through it (to add lajush by hand, see {})", file.display(), client.doc));
+    }
     let shown = file.display();
     let left = |e: String| format!("{e}; {shown} was left as it was");
     let cannot_edit = |e: String| left(format!("cannot edit {shown}: {e} (to add lajush by hand, see {})", client.doc));
