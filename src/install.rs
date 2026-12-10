@@ -38,6 +38,9 @@ enum Format {
     Toml,
     /// Markdown: [`RULE`] between the [`mdblock`] markers.
     Rule,
+    /// JSON (comments allowed): the element of the array at this path (keys
+    /// from the top object) that the function picks as lajush's.
+    Hook(&'static [&'static str], fn(&serde_json::Value) -> bool),
 }
 
 /// The name of lajush's entry in every client.
@@ -117,6 +120,39 @@ struct Rules {
 /// Finds where a client reads the rule from; an error says why it is left out.
 type RulesAt = fn(&Places) -> Result<Rules, String>;
 
+/// Finds the file a client reads its hooks from and the client's folder,
+/// which must exist; an error says why the hook is left out.
+type HookAt = fn(&Places) -> Result<(PathBuf, PathBuf), String>;
+
+/// The hook lajush puts in a client to deny its own shell tool, so the agent
+/// uses lajush's tools (see [`crate::hook`]).
+struct Hook {
+    at: HookAt,
+    /// The array the entry goes in, and how lajush's entry is told apart.
+    format: Format,
+    /// The entry, given lajush's path, as JSON text.
+    entry: fn(&str) -> String,
+    /// Other clients documented to read the same file: each one installed
+    /// must have lajush's server, or the hook would leave it no shell.
+    readers: &'static [&'static str],
+    /// The documentation for the client's hooks.
+    doc: &'static str,
+}
+
+/// Whether `value` is a Claude Code hook group that runs `lajush hook`,
+/// from wherever lajush was.
+fn claude_hook_is_ours(value: &serde_json::Value) -> bool {
+    value["hooks"].as_array().is_some_and(|hooks| {
+        hooks.iter().any(|h| {
+            h["args"].get(0).and_then(|a| a.as_str()) == Some("hook")
+                && h["command"]
+                    .as_str()
+                    .and_then(|c| Path::new(c).file_name())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe"))
+        })
+    })
+}
+
 /// An agent client lajush can be put in.
 struct Client {
     id: &'static str,
@@ -131,6 +167,8 @@ struct Client {
     /// Where the client reads instructions for every project from, if
     /// anywhere lajush knows; an error says why the rule is left out.
     rules: Option<RulesAt>,
+    /// The hook that denies the client's own shell tool, if lajush has one for it.
+    hook: Option<Hook>,
 }
 
 fn rules_in(home: PathBuf, file: &str, doc: &'static str) -> Result<Rules, String> {
@@ -180,6 +218,22 @@ const CLIENTS: &[Client] = &[
                 Ok(Rules { file: home.join("rules").join("lajush.md"), doc: "https://code.claude.com/docs/en/memory", home, note: None })
             }
         }),
+        hook: Some(Hook {
+            at: |p| match p.claude_config_dir {
+                Some(_) => Err("CLAUDE_CONFIG_DIR is set, and the clients that read Claude Code's hooks look in ~/.claude".to_owned()),
+                None => {
+                    let home = p.profile.join(".claude");
+                    Ok((home.join("settings.json"), home))
+                }
+            },
+            format: Format::Hook(&["hooks", "PreToolUse"], claude_hook_is_ours),
+            entry: |exe| {
+                serde_json::json!({"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": exe, "args": ["hook", "claude-code"]}]})
+                    .to_string()
+            },
+            readers: &["cursor", "devin", "grok"],
+            doc: "https://code.claude.com/docs/en/hooks",
+        }),
     },
     Client {
         id: "claude-desktop",
@@ -191,6 +245,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: None,
+        hook: None,
     },
     Client {
         id: "cursor",
@@ -202,6 +257,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_stdio_fields,
         rules: None,
+        hook: None,
     },
     Client {
         id: "devin",
@@ -213,6 +269,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: Some(|p| rules_in(p.roaming.join("devin"), "AGENTS.md", "https://docs.devin.ai/cli/extensibility/rules")),
+        hook: None,
     },
     Client {
         id: "antigravity",
@@ -232,6 +289,7 @@ const CLIENTS: &[Client] = &[
             let home = p.profile.join(".gemini");
             Ok(Rules { file: home.join("config").join("AGENTS.md"), doc: "https://antigravity.google/docs/rules", home, note: None })
         }),
+        hook: None,
     },
     Client {
         id: "zcode",
@@ -243,6 +301,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: None,
+        hook: None,
     },
     Client {
         id: "omp",
@@ -258,6 +317,7 @@ const CLIENTS: &[Client] = &[
             fields
         },
         rules: None,
+        hook: None,
     },
     Client {
         id: "pi",
@@ -273,6 +333,7 @@ const CLIENTS: &[Client] = &[
             fields
         },
         rules: None,
+        hook: None,
     },
     Client {
         id: "codex",
@@ -291,6 +352,7 @@ const CLIENTS: &[Client] = &[
                 .then(|| format!(" (note: Codex reads {} instead of AGENTS.md while it is there)", over.display()));
             Ok(Rules { file: home.join("AGENTS.md"), doc: "https://developers.openai.com/codex/guides/agents-md", home, note })
         }),
+        hook: None,
     },
     Client {
         id: "grok",
@@ -305,6 +367,7 @@ const CLIENTS: &[Client] = &[
             Some(_) => Err("GROK_HOME is set, and the documentation names only ~/.grok for global rules".to_owned()),
             None => rules_in(p.profile.join(".grok"), "AGENTS.md", "https://docs.x.ai/build/features/project-rules"),
         }),
+        hook: None,
     },
 ];
 
@@ -339,6 +402,7 @@ fn has_entry(format: Format, text: &str) -> Result<bool, String> {
         }
         Format::Toml => Ok(toml_text::remove_table(text, TOML_TABLE)? != text),
         Format::Rule => mdblock::has_block(text),
+        Format::Hook(path, ours) => jsonc::has_item(text, path, ours),
     }
 }
 
@@ -348,6 +412,7 @@ fn with_entry(format: Format, old: Option<&str>, fields: &[(&str, String)]) -> R
         Format::Json(path) => jsonc::set_entry(old.unwrap_or("{\n}\n"), path, NAME, fields),
         Format::Toml => toml_text::set_table(old.unwrap_or(""), TOML_TABLE, fields),
         Format::Rule => mdblock::set_block(old.unwrap_or(""), RULE),
+        Format::Hook(path, ours) => jsonc::set_item(old.unwrap_or("{\n}\n"), path, ours, &fields[0].1),
     }
 }
 
@@ -363,6 +428,18 @@ fn without_entry(format: Format, old: &str, backup: Option<&str>) -> Result<Opti
                 None => 0,
             };
             let new = jsonc::remove_entry(old, path, NAME, keep)?;
+            if backup.is_none() && jsonc::is_empty(&new)? {
+                return Ok(None);
+            }
+            new
+        }
+        Format::Hook(path, ours) => {
+            let keep = match backup.map(|b| jsonc::array_depth_present(b, path)) {
+                Some(Ok(depth)) => depth,
+                Some(Err(_)) => path.len(),
+                None => 0,
+            };
+            let new = jsonc::remove_items(old, path, ours, keep)?;
             if backup.is_none() && jsonc::is_empty(&new)? {
                 return Ok(None);
             }
@@ -414,20 +491,48 @@ fn told(text: String) -> Result<Done, String> {
     Ok(Done(text, false))
 }
 
-/// Does `action` for one client: its server entry, then its rule.
-fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, named: bool) -> Vec<Result<Done, String>> {
+/// Whether a client is installed here and lajush does not leave it alone.
+fn found(place: &Place) -> bool {
+    place.skip.is_none() && place.marks.iter().any(|m| m.exists())
+}
+
+/// Whether lajush's server entry is in a client's settings file now.
+fn server_on_disk(client: &Client, places: &Places) -> bool {
+    let place = (client.place)(places);
+    matches!(read(&place.file), Ok(Some(text)) if has_entry(client.format, &text).unwrap_or(false))
+}
+
+/// Does `action` for one client: its server entry, then its rule. Also
+/// says whether the server entry is in (or, in a dry run, would be).
+/// On uninstall, `hooks_out` names the clients whose hook is out (or, in a
+/// dry run, would be).
+fn one(
+    client: &Client,
+    places: &Places,
+    exe: &str,
+    action: Action,
+    dry: bool,
+    named: bool,
+    hooks_out: &[&str],
+) -> (bool, Vec<Result<Done, String>>) {
     let place = (client.place)(places);
     if let Some(why) = place.skip {
-        return vec![if named { Err(why) } else { told(format!("skipped: {why}")) }];
+        return (false, vec![if named { Err(why) } else { told(format!("skipped: {why}")) }]);
     }
-    if !place.marks.iter().any(|m| m.exists()) {
+    if !found(&place) {
         let looked = place.marks.iter().map(|m| m.display().to_string()).collect::<Vec<_>>().join(" or ");
         let why = format!("not installed here (no {looked})");
-        return vec![if named { Err(why) } else { told(format!("skipped: {why}")) }];
+        return (false, vec![if named { Err(why) } else { told(format!("skipped: {why}")) }]);
+    }
+    if action == Action::Uninstall
+        && let Some(why) = hook_held(client.id, places, hooks_out)
+    {
+        return (false, vec![Err(why)]);
     }
     let fields = (client.fields)(exe);
     let server = edit(&place.file, client.format, &fields, NAME, client.doc, action, dry);
-    let Some(rules) = client.rules else { return vec![server] };
+    let server_in = action == Action::Install && server.is_ok();
+    let Some(rules) = client.rules else { return (server_in, vec![server]) };
     let mut done = vec![server];
     match rules(places) {
         Err(why) if action == Action::Install => done.push(told(format!("rule left out: {why}; add it by hand if you want it"))),
@@ -447,7 +552,73 @@ fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, n
             done.push(rule);
         }
     }
-    done
+    (server_in, done)
+}
+
+/// On uninstall: why client `id` keeps lajush's server, if a hook lajush put
+/// in a file `id` reads (its own, or one it reads too) is still there. The
+/// hooks of the clients in `hooks_out` are out already.
+fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
+    for owner in CLIENTS.iter().filter(|c| !hooks_out.contains(&c.id)) {
+        let Some(hook) = owner.hook.as_ref().filter(|h| owner.id == id || h.readers.contains(&id)) else { continue };
+        let Ok((file, _)) = (hook.at)(places) else { continue };
+        let held = match read(&file) {
+            Ok(Some(text)) => has_entry(hook.format, &text),
+            Ok(None) => Ok(false),
+            Err(e) => Err(e),
+        };
+        let (owner, file) = (owner.id, file.display());
+        match held {
+            Ok(false) => {}
+            Ok(true) => {
+                return Some(format!(
+                    "{file} still holds lajush's hook for {owner}, which {id} reads, so {id} keeps lajush's server; take the hook out first"
+                ));
+            }
+            Err(e) => return Some(format!("cannot tell whether {file} holds lajush's hook, which {id} reads ({e}), so {id} keeps lajush's server")),
+        }
+    }
+    None
+}
+
+/// Does `action` to a client's hook, if it has one and is installed here.
+/// On install, `has_server` says whether a client's server entry is in: the
+/// hook goes in only beside its own client's server and those of the other
+/// clients installed here that read the same file.
+fn hook(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, has_server: &dyn Fn(&Client) -> bool) -> Option<Result<Done, String>> {
+    let hook = client.hook.as_ref()?;
+    if !found(&(client.place)(places)) {
+        return None;
+    }
+    let left_out = |why: String| (action == Action::Install).then(|| told(format!("hook left out: {why}")));
+    let (file, home) = match (hook.at)(places) {
+        Ok(at) => at,
+        Err(why) => return left_out(why),
+    };
+    if !home.exists() {
+        return left_out(format!("there is no {}", home.display()));
+    }
+    if action == Action::Install {
+        // A hook beside no server would leave the client no shell at all.
+        if !has_server(client) {
+            return None;
+        }
+        let missing: Vec<&str> = hook
+            .readers
+            .iter()
+            .copied()
+            .filter(|id| CLIENTS.iter().find(|c| c.id == *id).is_some_and(|c| found(&(c.place)(places)) && !has_server(c)))
+            .collect();
+        if !missing.is_empty() {
+            let (read, have) = if missing.len() == 1 { ("reads", "has") } else { ("read", "have") };
+            return left_out(format!(
+                "{} {read} {} too and {have} no lajush server yet; put it in, then run again",
+                missing.join(", "),
+                file.display()
+            ));
+        }
+    }
+    Some(edit(&file, hook.format, &[("item", (hook.entry)(exe))], "the lajush hook", hook.doc, action, dry))
 }
 
 /// Does `action` to `what` (lajush's server entry, or its rule) in `file`.
@@ -566,17 +737,45 @@ pub fn main(action: Action, args: &[&str]) -> u8 {
     };
     let mut failed = false;
     let mut changed = false;
-    for client in CLIENTS.iter().filter(|c| named.is_empty() || named.contains(&c.id)) {
-        for result in one(client, &places, exe, action, dry, !named.is_empty()) {
-            match result {
-                Ok(Done(text, did)) => {
-                    println!("{}: {text}", client.id);
-                    changed |= did;
+    let mut show = |id: &str, result: Result<Done, String>| match result {
+        Ok(Done(text, did)) => {
+            println!("{id}: {text}");
+            changed |= did;
+        }
+        Err(e) => {
+            eprintln!("{id}: {e}");
+            failed = true;
+        }
+    };
+    let chosen: Vec<&Client> = CLIENTS.iter().filter(|c| named.is_empty() || named.contains(&c.id)).collect();
+    // Hooks come out before the servers the clients reading them need, and
+    // go in after them.
+    let mut hooks_out: Vec<&str> = Vec::new();
+    if action == Action::Uninstall {
+        for client in &chosen {
+            if let Some(result) = hook(client, &places, exe, action, dry, &|_| false) {
+                if result.is_ok() {
+                    hooks_out.push(client.id);
                 }
-                Err(e) => {
-                    eprintln!("{}: {e}", client.id);
-                    failed = true;
-                }
+                show(client.id, result);
+            }
+        }
+    }
+    let mut server_in: Vec<&str> = Vec::new();
+    for client in &chosen {
+        let (is_in, results) = one(client, &places, exe, action, dry, !named.is_empty(), &hooks_out);
+        if is_in {
+            server_in.push(client.id);
+        }
+        for result in results {
+            show(client.id, result);
+        }
+    }
+    if action == Action::Install {
+        let has_server = |c: &Client| server_in.contains(&c.id) || server_on_disk(c, &places);
+        for client in &chosen {
+            if let Some(result) = hook(client, &places, exe, action, dry, &has_server) {
+                show(client.id, result);
             }
         }
     }
