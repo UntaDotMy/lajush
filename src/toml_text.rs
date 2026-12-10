@@ -376,6 +376,8 @@ mod tests {
         );
         assert_eq!(round_trip(""), "[mcp_servers.lajush]\ncommand = \"C:\\\\it's here\\\\lajush.exe\"\nargs = [\"mcp\"]\n");
         round_trip("a = 1\r\n[b]\r\nc = 2\r\n");
+        // A file without a line end at its end gets none after the table either.
+        round_trip("a = 1");
         round_trip("\u{feff}[mcp_servers]\nother = { command = \"x\" }\n\n");
         round_trip("s = '''\n[mcp_servers.lajush]\n'''\n");
         round_trip("[mcp_servers.other]\nargs = [\n  \"-y\", # first\n  \"[x]\",\n]\nenv = { A = \"}\" }\n");
