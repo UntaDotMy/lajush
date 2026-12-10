@@ -681,8 +681,8 @@ fn the_cursor_hook_waits_for_grok_which_reads_its_file() {
 #[test]
 fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
     let home = profile("hookpath");
-    // codex and devin rows: characterisation, they pass with their hooks.
-    mark(&home, &["cursor", "grok", "codex", "devin"]);
+    // The codex and devin rows are characterisation: they passed with their hooks.
+    mark(&home, &["cursor", "grok", "codex", "devin", "antigravity"]);
     assert_eq!(run(&home, &["install"]).status.code(), Some(0));
     assert!(line_hooks(&home).iter().all(|f| f.exists()), "{:?}", line_hooks(&home));
     let spaced = home.join("a b");
@@ -827,7 +827,7 @@ fn devin_config(home: &Path) -> PathBuf {
 
 /// The files the hooks written as a command line go in.
 fn line_hooks(home: &Path) -> Vec<PathBuf> {
-    vec![cursor_hooks(home), grok_hook(home), codex_hooks(&home.join(".codex")), devin_config(home)]
+    vec![cursor_hooks(home), grok_hook(home), codex_hooks(&home.join(".codex")), devin_config(home), antigravity_hooks(home)]
 }
 
 #[test]
@@ -858,4 +858,64 @@ fn the_devin_hook_goes_in_its_config_and_comes_out_byte_for_byte() {
     assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
     assert_eq!(std::fs::read_to_string(devin_config(&home)).unwrap(), mine);
     assert!(!backup(&devin_config(&home)).exists());
+}
+
+fn antigravity_hooks(home: &Path) -> PathBuf {
+    home.join(".gemini").join("config").join("hooks.json")
+}
+
+#[test]
+fn the_antigravity_hook_is_a_named_hook_that_comes_out_byte_for_byte() {
+    let home = profile("hookag");
+    mark(&home, &["antigravity"]);
+    // The server's file is in this folder too; uninstall leaves the folder.
+    std::fs::create_dir_all(home.join(".gemini").join("config")).unwrap();
+    let before = tree(&home);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let group = json_at(&antigravity_hooks(&home))["lajush"]["PreToolUse"][0].clone();
+    assert_eq!(group["matcher"], "^run_command$", "{group}");
+    assert_eq!(group["hooks"][0]["type"], "command");
+    let line = group["hooks"][0]["command"].as_str().unwrap().to_owned();
+    assert_eq!(line, hook_line(EXE, "antigravity"));
+    assert_eq!(run_line(&line)["decision"], "deny");
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(tree(&home), before, "uninstall takes away the files install made");
+
+    // The user's own named hooks stay, and the bytes come back.
+    let mine = "{\n  \"my-linter\": {\"PostToolUse\": []}\n}\n";
+    std::fs::write(antigravity_hooks(&home), mine).unwrap();
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(json_at(&antigravity_hooks(&home))["lajush"]["PreToolUse"][0]["hooks"][0]["command"], line.as_str());
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(antigravity_hooks(&home)).unwrap(), mine);
+    assert!(!backup(&antigravity_hooks(&home)).exists());
+
+    // A hook found by its name: a copy under another name on a safe path may write it.
+    let renamed = home.join("lajush-2.exe");
+    std::fs::copy(EXE, &renamed).unwrap();
+    let out = command(&renamed, &home, &["install"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let renamed = renamed.to_str().unwrap();
+    let got = json_at(&antigravity_hooks(&home))["lajush"]["PreToolUse"][0]["hooks"][0]["command"].clone();
+    assert_eq!(got, hook_line(renamed, "antigravity").as_str());
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(antigravity_hooks(&home)).unwrap(), mine);
+}
+
+#[test]
+fn an_antigravity_hook_turned_off_stays_off() {
+    let home = profile("hookagoff");
+    mark(&home, &["antigravity"]);
+    std::fs::create_dir_all(home.join(".gemini").join("config")).unwrap();
+    let off = "{\"lajush\": {\"enabled\": false, \"PreToolUse\": []}}";
+    std::fs::write(antigravity_hooks(&home), off).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("hook left out") && said.contains("enabled"), "{said}");
+    assert_eq!(std::fs::read_to_string(antigravity_hooks(&home)).unwrap(), off);
 }
