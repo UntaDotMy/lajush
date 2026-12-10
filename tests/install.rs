@@ -341,3 +341,93 @@ fn a_settings_file_that_is_a_link_is_left_alone() {
     assert_eq!(std::fs::read_to_string(&real).unwrap(), "{}");
     assert_eq!(std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap(), toml_table(EXE));
 }
+
+const START: &str = "<!-- lajush:start -->";
+
+/// The rule lajush adds, between its markers, as a file ends with it.
+fn has_rule(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|t| t.contains(START) && t.contains("run_batch") && t.trim_end().ends_with("<!-- lajush:end -->"))
+}
+
+#[test]
+fn adds_the_rule_where_each_client_reads_it_and_uninstall_takes_it_out() {
+    let home = profile("rules");
+    mark(&home, &["claude-code", "codex", "devin", "grok", "antigravity", "cursor"]);
+    let codex = home.join(".codex").join("AGENTS.md");
+    std::fs::write(&codex, "# Mine\n").unwrap();
+    let devin = appdata(&home).join("devin").join("AGENTS.md");
+    std::fs::write(&devin, "no line end").unwrap();
+    let made = [
+        home.join(".claude").join("rules").join("lajush.md"),
+        home.join(".grok").join("AGENTS.md"),
+        home.join(".gemini").join("config").join("AGENTS.md"),
+    ];
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    for file in made.iter().chain([&codex, &devin]) {
+        assert!(has_rule(file), "{} has the rule", file.display());
+    }
+    assert!(std::fs::read_to_string(&codex).unwrap().starts_with(&format!("# Mine\n\n{START}\n")));
+    assert!(!home.join(".cursor").join("rules").exists(), "cursor keeps rules in its settings, not a file");
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&codex).unwrap(), "# Mine\n");
+    assert_eq!(std::fs::read_to_string(&devin).unwrap(), "no line end");
+    for file in &made {
+        assert!(!file.exists(), "{} was made by install and goes again", file.display());
+    }
+}
+
+#[test]
+fn the_rule_waits_for_the_server_entry() {
+    let home = profile("rulewait");
+    mark(&home, &["codex"]);
+    std::fs::write(home.join(".codex").join("config.toml"), "a = [\n").unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!home.join(".codex").join("AGENTS.md").exists(), "no rule without the server it names");
+}
+
+#[test]
+fn the_rule_is_left_out_where_its_folder_is_not_known() {
+    let home = profile("rulemoved");
+    let claude = home.join("cc");
+    let grok = home.join("gk");
+    let codex = home.join("cx");
+    for dir in [&claude, &grok, &codex] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let out = command(Path::new(EXE), &home, &["install"])
+        .env("CLAUDE_CONFIG_DIR", &claude)
+        .env("GROK_HOME", &grok)
+        .env("CODEX_HOME", &codex)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("CLAUDE_CONFIG_DIR") && said.contains("GROK_HOME"), "{said}");
+    assert!(!claude.join("rules").exists() && !home.join(".claude").exists());
+    assert!(!grok.join("AGENTS.md").exists() && !home.join(".grok").exists());
+    // Codex documents that it reads AGENTS.md from CODEX_HOME.
+    assert!(has_rule(&codex.join("AGENTS.md")));
+
+    // Found only by its settings file, the client's folder is not made for a rule.
+    let bare = profile("ruleclaudefile");
+    std::fs::write(bare.join(".claude.json"), "{}").unwrap();
+    let out = run(&bare, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!bare.join(".claude").exists());
+}
+
+#[test]
+fn codex_says_when_an_override_file_hides_the_rule() {
+    let home = profile("override");
+    mark(&home, &["codex"]);
+    std::fs::write(home.join(".codex").join("AGENTS.override.md"), "# Override\n").unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(has_rule(&home.join(".codex").join("AGENTS.md")));
+    assert!(text(&out.stdout).contains("AGENTS.override.md"), "{}", text(&out.stdout));
+}
