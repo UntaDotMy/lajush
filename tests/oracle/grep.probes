@@ -38,6 +38,11 @@ grep -B2 match ctx.txt
 grep -C1 match ctx.txt
 grep -2 match ctx.txt
 grep -12 'match b' ctx.txt
+grep -1 -2 'match b' ctx.txt
+grep -2 -1 'match b' ctx.txt
+grep -1n2 'match b' ctx.txt
+grep -1 -n -2 'match b' ctx.txt
+grep -01 'match b' ctx.txt
 grep -n -C1 match ctx.txt
 grep -A1 -B3 match ctx.txt
 grep -C1 -A0 match ctx.txt

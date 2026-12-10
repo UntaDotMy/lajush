@@ -61,4 +61,17 @@ seq -f %s 3; echo $?
 seq -f 'no directive' 3; echo $?
 seq -w -f %g 3; echo $?
 seq -x 3; echo $?
+# long double: GNU computes in x87 80-bit precision.
+seq -f %.20g 0.1 0.1 0.3
+seq -f %.18f 1.1 1
+seq -f %a 0.1 1
+seq -f %La 3 3
+seq -f %.0f 9007199254740993 9007199254740995
+seq -f %.0f 18446744073709551615 18446744073709551617
+seq -f %.25e 0.3 0.3
+seq -f %.30g 1e-30 1e-30
+seq 0 0.000001 0.000003
+seq 0.1 0.1 1 | tail -2
+seq -f %.17g 1 0.1 1.5
+seq 1e4000 1e4000 | head -c 20; echo
 seq --help | head -1
