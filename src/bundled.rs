@@ -79,7 +79,36 @@ pub fn dispatch(args: &[OsString]) -> Option<i32> {
     let func = registry().get(name)?;
     // Must run before the command first asks uucore for its name (it is cached).
     uucore::set_utility_is_second_arg();
+    if name == "cp" && args.iter().any(|a| a.eq_ignore_ascii_case("NUL")) {
+        return Some(cp_with_null(*func, args));
+    }
     Some(func(args.to_vec()))
+}
+
+/// Runs `cp` with each `NUL` source operand (what `/dev/null` reaches a
+/// started program as) taken by an empty file named `null` in a temporary
+/// folder of its own, removed afterwards: Windows cannot copy from its null
+/// device. A `NUL` destination is left alone: copying into it works.
+fn cp_with_null(func: BundledFn, args: &[OsString]) -> i32 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("lajush-null-{}-{n}", std::process::id()));
+    let empty = dir.join("null");
+    if let Err(e) = std::fs::create_dir(&dir).and_then(|()| std::fs::File::create(&empty)) {
+        eprintln!("cp: cannot stand in for the null device: {e}");
+        return 1;
+    }
+    // With a target-directory option every operand is a source; else the last is the destination.
+    let targeted = args.iter().map(|a| a.to_string_lossy()).any(|a| a.starts_with("-t") || a.starts_with("--target-directory"));
+    let last = args.len() - 1;
+    let args = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| if a.eq_ignore_ascii_case("NUL") && (targeted || i != last) { empty.clone().into_os_string() } else { a.clone() })
+        .collect();
+    let code = func(args);
+    let _ = std::fs::remove_dir_all(&dir);
+    code
 }
 
 /// The builtin behind every bundled name: relaunches this binary to run it.
