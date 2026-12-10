@@ -26,6 +26,10 @@ pub struct Config {
     /// in the same folder gave it last time (`LAJUSH_SAME_MIN`, `off` for
     /// never).
     pub same_min: Option<usize>,
+    /// Whether answers to read-only built-in commands are kept and used
+    /// again while the files they name are unchanged (`LAJUSH_CACHE`, `on`
+    /// or `off`).
+    pub cache: bool,
     /// How long to wait for output pipes to close after a command ends
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is
     /// reported, not waited for.
@@ -95,6 +99,7 @@ impl Default for Config {
             output_cap: 8 * 1024,
             output_files: OutputFiles { dir: std::env::temp_dir().join("lajush-output"), file_cap: 16 * 1024 * 1024 },
             same_min: Some(1024),
+            cache: true,
             drain: Duration::from_millis(200),
             ready: Duration::from_secs(10),
             max_calls: std::thread::available_parallelism().map_or(1, usize::from).min(MAX_CALLS),
@@ -129,6 +134,12 @@ impl Config {
             same_min: match lookup("LAJUSH_SAME_MIN") {
                 Some(raw) if raw.trim() == "off" => None,
                 _ => Some(number(&lookup, "LAJUSH_SAME_MIN", d.same_min.unwrap_or(1024) as u64, 1, usize::MAX as u64)? as usize),
+            },
+            cache: match lookup("LAJUSH_CACHE").as_deref().map(str::trim) {
+                None => d.cache,
+                Some("on") => true,
+                Some("off") => false,
+                Some(other) => return Err(ConfigError(format!("LAJUSH_CACHE={other} must be on or off"))),
             },
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
@@ -190,6 +201,7 @@ mod tests {
             ("LAJUSH_OUTPUT_DIR", r"Z:\not\made\yet"),
             ("LAJUSH_OUTPUT_FILE_CAP", "1"),
             ("LAJUSH_SAME_MIN", "1"),
+            ("LAJUSH_CACHE", "off"),
         ])
         .unwrap();
         assert_eq!(
@@ -200,6 +212,7 @@ mod tests {
                 output_cap: 4096,
                 output_files: OutputFiles { dir: r"Z:\not\made\yet".into(), file_cap: 1 },
                 same_min: Some(1),
+                cache: false,
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
                 max_calls: 3,
@@ -262,6 +275,7 @@ mod tests {
             ("LAJUSH_SAME_MIN", "0"),
             ("LAJUSH_SAME_MIN", "lots"),
             ("LAJUSH_SAME_MIN", ""),
+            ("LAJUSH_CACHE", "maybe"),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");

@@ -75,7 +75,7 @@ pub enum Status {
 }
 
 /// What a call returns.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Outcome {
     pub stdout: String,
     pub stderr: String,
@@ -84,6 +84,8 @@ pub struct Outcome {
     pub stderr_file: Option<KeptFile>,
     pub status: Status,
     pub elapsed: Duration,
+    /// The answer was kept from an earlier run (see [`crate::cache`]).
+    pub cached: bool,
 }
 
 /// Runs commands in a warm worker process.
@@ -218,7 +220,7 @@ impl Session {
         }
         self.replace();
         let ((stdout, stdout_file), (stderr, stderr_file)) = (stdout.finish_kept(), stderr.finish_kept());
-        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed() }
+        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed(), cached: false }
     }
 
     /// Retired workers whose work has not ended yet.
@@ -255,7 +257,15 @@ impl Session {
 }
 
 fn failed(status: Status, start: Instant) -> Outcome {
-    Outcome { stdout: String::new(), stderr: String::new(), stdout_file: None, stderr_file: None, status, elapsed: start.elapsed() }
+    Outcome {
+        stdout: String::new(),
+        stderr: String::new(),
+        stdout_file: None,
+        stderr_file: None,
+        status,
+        elapsed: start.elapsed(),
+        cached: false,
+    }
 }
 
 /// Why a worker is not ready.

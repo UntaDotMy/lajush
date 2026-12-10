@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
 use crate::output;
+use crate::cache::Cache;
 use crate::same::{Note, Same};
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
@@ -41,6 +42,7 @@ The reply is stdout, then stderr after a `[stderr]` line, then a status line suc
 colour codes and text a carriage return overwrites are left out (pipe through `od -c` for raw bytes). \
 Long output keeps its first and last lines; a `[... lines A-B of N cut ...]` line names a file holding all of it and the command that prints the part cut. \
 Output the same command in the same folder gave last time comes as a `[same output as ...]` note naming a file that holds it. \
+A read-only pipeline of built-ins over unchanged files may be answered from memory (`· cached` in the status line). \
 Calls sent together run side by side, up to the server's limit (LAJUSH_MAX_CALLS, else one per processor); later ones wait their turn. \
 Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
 
@@ -98,6 +100,8 @@ struct Server {
     config: Config,
     /// What each command gave last time, for notes in place of output sent before.
     same: Same,
+    /// Answers kept for read-only commands.
+    cache: Cache,
     program: WorkerProgram,
     /// Sessions not in use.
     idle: Mutex<Vec<Session>>,
@@ -144,6 +148,7 @@ impl Server {
         let first = Session::new(config.clone(), program.clone());
         Self {
             same: Same::new(config.same_min, config.output_files.clone()),
+            cache: Cache::new(config.cache),
             config,
             program,
             idle: Mutex::new(vec![first]),
@@ -318,11 +323,14 @@ impl Server {
     }
 
     /// Runs one command in a session of its own.
+    /// Runs one command in a session of its own, or answers it from the cache.
     fn run_command(&self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: &AtomicBool, cap: usize) -> Outcome {
-        let mut session = self.take_session();
-        let outcome = session.run_capped(command, cwd, timeout, Some(cancel), cap);
-        self.give_session(session);
-        outcome
+        self.cache.answer(command, cwd, cancel, || {
+            let mut session = self.take_session();
+            let outcome = session.run_capped(command, cwd, timeout, Some(cancel), cap);
+            self.give_session(session);
+            outcome
+        })
     }
 
     /// Runs one `tools/call` and sends its reply, unless it was cancelled.
@@ -621,7 +629,7 @@ fn render(outcome: &Outcome, note: Option<&Note>) -> (String, bool) {
     end_line(&mut text);
     let ms = outcome.elapsed.as_millis();
     let (status, error) = match &outcome.status {
-        Status::Done { exit } => (format!("[exit {exit} · {ms} ms]"), false),
+        Status::Done { exit } => (format!("[exit {exit} · {ms} ms{}]", if outcome.cached { " · cached" } else { "" }), false),
         Status::Background { exit } => (format!("[exit {exit} · {ms} ms · background work still running]"), false),
         Status::Timeout => (format!("[timed out after {ms} ms]"), true),
         Status::Cancelled => (format!("[cancelled after {ms} ms]"), true),
@@ -678,6 +686,7 @@ mod tests {
             stderr_file: None,
             status,
             elapsed: Duration::from_millis(7),
+            cached: false,
         }
     }
 

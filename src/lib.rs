@@ -6,6 +6,8 @@ pub(crate) mod backtrack;
 pub mod bash_cli;
 pub mod builtin_io;
 pub mod bundled;
+#[cfg(windows)]
+pub mod cache;
 pub mod cat;
 pub(crate) mod cfmt;
 pub mod config;
