@@ -212,9 +212,9 @@ pub fn make_uninheritable(handle: &impl AsRawHandle) -> io::Result<()> {
 
 /// Stops this process's standard input, output and error from being inherited
 /// by processes started later, as a forked Unix child holds only the
-/// descriptors it is given: a program started with other streams (`sleep 9
-/// >/dev/null 2>&1 &`) no longer keeps this process's own output open after
-/// this process ends. A program given one of these streams still gets it: the
+/// descriptors it is given: a program started with other streams
+/// (`sleep 9 >/dev/null 2>&1 &`) no longer keeps this process's own output
+/// open after this process ends. A program given one of these streams still gets it: the
 /// standard library hands each child an inheritable copy of its own. A handle
 /// that cannot change stays inheritable, as before.
 pub fn keep_std_handles_private() {
