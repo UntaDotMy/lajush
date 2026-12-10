@@ -384,11 +384,42 @@ fn adds_the_rule_where_each_client_reads_it_and_uninstall_takes_it_out() {
 #[test]
 fn the_rule_waits_for_the_server_entry() {
     let home = profile("rulewait");
-    mark(&home, &["codex"]);
+    mark(&home, &["codex", "devin"]);
     std::fs::write(home.join(".codex").join("config.toml"), "a = [\n").unwrap();
     let out = run(&home, &["install"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(!home.join(".codex").join("AGENTS.md").exists(), "no rule without the server it names");
+    assert!(has_rule(&appdata(&home).join("devin").join("AGENTS.md")), "a client whose server entry went in gets the rule");
+}
+
+#[test]
+fn uninstall_takes_the_rule_out_even_when_the_server_file_cannot_be_edited() {
+    let home = profile("ruleout");
+    mark(&home, &["codex"]);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    let rule = home.join(".codex").join("AGENTS.md");
+    assert!(has_rule(&rule));
+    std::fs::write(home.join(".codex").join("config.toml"), "a = [\n").unwrap();
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!rule.exists(), "{}", text(&out.stdout));
+}
+
+#[test]
+fn a_rules_file_that_is_a_link_is_left_alone() {
+    let home = profile("rulelink");
+    mark(&home, &["grok"]);
+    let real = home.join("dotfiles").join("AGENTS.md");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::write(&real, "# Mine\n").unwrap();
+    let link = home.join(".grok").join("AGENTS.md");
+    std::os::windows::fs::symlink_file(&real, &link).expect("make a file link (the CI runner may make links)");
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("link"), "{}", text(&out.stderr));
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "# Mine\n");
+    assert_eq!(std::fs::read_to_string(home.join(".grok").join("config.toml")).unwrap(), toml_table(EXE));
 }
 
 #[test]
