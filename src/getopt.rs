@@ -44,8 +44,18 @@ pub(crate) fn scan(args: &[&str], spec: &Spec) -> Vec<Result<Item, String>> {
 pub(crate) fn scan_with_end(args: &[&str], spec: &Spec) -> (Vec<Result<Item, String>>, Option<usize>) {
     let mut items = Vec::with_capacity(args.len());
     let mut end = None;
-    let error = scan_into(args, spec, &mut items, &mut end, false).err();
+    let error = scan_into(args, spec, &mut items, &mut Vec::new(), &mut end, false).err();
     (items.into_iter().map(Ok).chain(error.map(Err)).collect(), end)
+}
+
+/// [`scan`], each item with the index in `args` of the argument it starts
+/// in (`-12` gives two items from one argument; `-n 5` one item).
+pub(crate) fn scan_with_origins(args: &[&str], spec: &Spec) -> Vec<Result<(usize, Item), String>> {
+    let mut items = Vec::with_capacity(args.len());
+    let mut origins = Vec::with_capacity(args.len());
+    let error = scan_into(args, spec, &mut items, &mut origins, &mut None, false).err();
+    origins.resize(items.len(), args.len());
+    origins.into_iter().zip(items).map(Ok).chain(error.map(Err)).collect()
 }
 
 /// [`scan`] for a command whose options end at its first operand, as a
@@ -54,7 +64,7 @@ pub(crate) fn scan_with_end(args: &[&str], spec: &Spec) -> (Vec<Result<Item, Str
 /// `--` that ended the options), or `args.len()`.
 pub(crate) fn scan_to_operand(args: &[&str], spec: &Spec) -> (Vec<Result<Item, String>>, usize) {
     let mut items = Vec::with_capacity(args.len());
-    let (first, error) = match scan_into(args, spec, &mut items, &mut None, true) {
+    let (first, error) = match scan_into(args, spec, &mut items, &mut Vec::new(), &mut None, true) {
         Ok(first) => (first, None),
         Err(e) => (args.len(), Some(e)),
     };
@@ -82,12 +92,23 @@ pub(crate) fn argmatch<T: Copy + PartialEq>(option: &str, value: &str, table: &[
     Err(format!("{problem} argument '{value}' for '{option}'\nValid arguments are:{valid}"))
 }
 
-/// Scans into `items`; returns the index of the first operand when `stop`
+/// Scans into `items`, and into `origins` the index of the argument each
+/// item starts in; returns the index of the first operand when `stop`
 /// (ending the scan there), else `args.len()`.
-fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>, end: &mut Option<usize>, stop: bool) -> Result<usize, String> {
+fn scan_into(
+    args: &[&str],
+    spec: &Spec,
+    items: &mut Vec<Item>,
+    origins: &mut Vec<usize>,
+    end: &mut Option<usize>,
+    stop: bool,
+) -> Result<usize, String> {
     let mut i = 0;
+    let mut start = 0;
     let mut options_ended = false;
     while i < args.len() {
+        origins.resize(items.len(), start);
+        start = i;
         let arg = args[i];
         i += 1;
         if stop && (options_ended || arg == "-" || !arg.starts_with('-')) {
@@ -151,6 +172,7 @@ fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>, end: &mut Option
             }
         }
     }
+    origins.resize(items.len(), start);
     Ok(args.len())
 }
 
@@ -246,6 +268,25 @@ mod tests {
         assert_eq!(scan_with_end(&["-n", "--", "a"], &SPEC).1, None);
         assert_eq!(scan_with_end(&["a", "--", "--"], &SPEC).1, Some(1));
         assert_eq!(scan_with_end(&["a"], &SPEC).1, None);
+    }
+
+    /// Each item names the argument it starts in; a value taken from the next
+    /// argument belongs to its option's.
+    #[test]
+    fn reports_which_argument_each_item_came_from() {
+        let got: Vec<_> = scan_with_origins(&["-qv", "-n", "5", "a", "--color=x", "-qn6"], &SPEC).into_iter().map(Result::unwrap).collect();
+        assert_eq!(
+            got,
+            [
+                (0, Short('q', None)),
+                (0, Short('v', None)),
+                (1, Short('n', Some("5".into()))),
+                (3, Operand("a".into())),
+                (4, Long("color", Some("x".into()))),
+                (5, Short('q', None)),
+                (5, Short('n', Some("6".into()))),
+            ]
+        );
     }
 
     /// What came before an error is kept, in order, with the error last.

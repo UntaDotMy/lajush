@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use crate::backtrack::Backtrack;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, os_error_text, read_some};
 use crate::fnmatch::fnmatch;
-use crate::getopt::{Item, Spec, scan};
+use crate::getopt::{Item, Spec, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
 
 /// `grep`'s options.
@@ -187,19 +187,19 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     let (mut quiet, mut count) = (false, false);
     let (mut before, mut after, mut context) = (None, None, None);
     let mut separator = Some("--".to_string());
-    // GNU joins the digits of one argument (`-12`); scanned options do not
-    // say which argument they came from, so digits in a row are joined
-    // (`-1 -2` is 12 here, 2 in GNU grep).
-    let mut digits: Option<String> = None;
-    for item in scan(args, &SPEC) {
-        let item = item.map_err(ParseError::Usage)?;
-        if !matches!(item, Item::Short('0'..='9', _)) {
+    // GNU's get_nondigit_option joins digits in a row within one argument
+    // (`-12` is 12); a new argument or another option starts afresh (`-1 -2`
+    // and `-1n2` are 2). The run holds the argument it came from.
+    let mut digits: Option<(usize, String)> = None;
+    for item in scan_with_origins(args, &SPEC) {
+        let (origin, item) = item.map_err(ParseError::Usage)?;
+        if !matches!(item, Item::Short('0'..='9', _)) || digits.as_ref().is_some_and(|(from, _)| *from != origin) {
             digits = None;
         }
         match item {
             Item::Operand(s) => operands.push(s),
             Item::Short(d @ '0'..='9', _) => {
-                let run = digits.get_or_insert_with(String::new);
+                let (_, run) = digits.get_or_insert_with(|| (origin, String::new()));
                 if run == "0" {
                     run.clear();
                 }
@@ -1131,6 +1131,10 @@ mod tests {
         assert_eq!((o.before, o.after), (1, 0));
         assert_eq!((options(&["-12", "x"]).before, options(&["-n2", "x"]).after), (12, 2));
         assert_eq!(options(&["-007", "x"]).after, 7);
+        // Digits join only within one argument, with nothing between them.
+        assert_eq!(options(&["-1", "-2", "x"]).after, 2);
+        assert_eq!(options(&["-1n2", "x"]).after, 2);
+        assert_eq!(options(&["-1", "-n", "-2", "x"]).after, 2);
         assert_eq!(options(&["-C", " +3", "x"]).after, 3);
         assert_eq!(options(&["-C", "-0", "x"]).after, 0);
         assert_eq!(options(&["-C", "99999999999999999999999", "x"]).after, usize::MAX);
