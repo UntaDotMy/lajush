@@ -1399,3 +1399,104 @@ fn oracle_goldens_match() {
     assert!(goldens > 0, "no goldens in {}", root.display());
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
 }
+
+/// Starts `lajush sleep SECS`: a process whose id `tail --pid` can wait for.
+fn sleeper(secs: &str) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_lajush"))
+        .args(["sleep", secs])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn sleeper")
+}
+
+/// Runs `change` on a thread after `ms` milliseconds.
+fn later(ms: u64, change: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+        change();
+    })
+}
+
+fn append(path: &Path, bytes: &[u8]) {
+    std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(bytes).unwrap();
+}
+
+/// `tail -f` prints the last lines, then what is added, until the process
+/// named by --pid ends.
+#[test]
+fn tail_f_follows_a_file_until_its_writer_ends() {
+    let dir = fresh_dir("tail_f");
+    let f = dir.join("f");
+    std::fs::write(&f, "a\nb\n").unwrap();
+    let mut writer = sleeper("3");
+    let change = later(800, move || append(&f, b"c\n"));
+    let start = Instant::now();
+    let got = lajush_raw(&dir, &["run", &format!("tail -f -s 0.1 --pid={} -n1 f; echo status $?", writer.id())], &[], None);
+    change.join().unwrap();
+    writer.wait().unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    assert_eq!((text(&got.stdout), text(&got.stderr)), ("b\nc\nstatus 0\n".into(), String::new()));
+    assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
+}
+
+/// With several files, a header shows which one grew (none for the last
+/// one shown); a file that shrinks is reported and read from its start.
+#[test]
+fn tail_f_names_the_file_that_grew_and_reports_truncation() {
+    let dir = fresh_dir("tail_f_two");
+    let (f1, f2) = (dir.join("f1"), dir.join("f2"));
+    std::fs::write(&f1, "one one\n").unwrap();
+    std::fs::write(&f2, "2\n").unwrap();
+    let mut writer = sleeper("3");
+    let change = later(800, move || {
+        append(&f2, b"x\n");
+        std::thread::sleep(Duration::from_millis(600));
+        std::fs::write(&f1, "n\n").unwrap();
+    });
+    let got = lajush_raw(&dir, &["run", &format!("tail -f -s 0.1 --pid={} f1 f2", writer.id())], &[], None);
+    change.join().unwrap();
+    writer.wait().unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    assert_eq!(text(&got.stdout), "==> f1 <==\none one\n\n==> f2 <==\n2\nx\n\n==> f1 <==\nn\n");
+    assert_eq!((text(&got.stderr), got.code), ("tail: f1: file truncated\n".into(), Some(0)));
+}
+
+/// A pipe is not followed (POSIX), and a file that cannot be opened leaves
+/// nothing to follow.
+#[test]
+fn tail_f_does_not_follow_a_pipe_or_a_missing_file() {
+    let dir = fresh_dir("tail_f_pipe");
+    let got = lajush_raw(&dir, &["run", "printf 'a\\nb\\n' | tail -f -n1; echo status $?; tail -f nosuch; echo status $?"], &[], None);
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    assert_eq!(text(&got.stdout), "b\nstatus 0\nstatus 1\n");
+    assert_eq!(text(&got.stderr), "tail: cannot open 'nosuch' for reading: No such file or directory\ntail: no files remaining\n");
+}
+
+/// `tail -F` follows a name: it waits for the file to appear, and follows a
+/// new file put in its place.
+#[test]
+fn tail_capital_f_waits_for_a_file_and_follows_its_replacement() {
+    let dir = fresh_dir("tail_capital_f");
+    let (f, new) = (dir.join("f"), dir.join("f.new"));
+    let mut writer = sleeper("4");
+    let change = later(800, move || {
+        std::fs::write(&f, "first\n").unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        std::fs::write(&new, "second\n").unwrap();
+        std::fs::rename(&new, &f).unwrap();
+    });
+    let got = lajush_raw(&dir, &["run", &format!("tail -F -s 0.1 --pid={} f", writer.id())], &[], None);
+    change.join().unwrap();
+    writer.wait().unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    assert_eq!(text(&got.stdout), "first\nsecond\n");
+    assert_eq!(
+        text(&got.stderr),
+        "tail: cannot open 'f' for reading: No such file or directory\n\
+         tail: 'f' has appeared;  following new file\n\
+         tail: 'f' has been replaced;  following new file\n"
+    );
+    assert_eq!(got.code, Some(0));
+}
