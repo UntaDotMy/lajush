@@ -3,7 +3,7 @@
 //! prints a `double`: used by `awk`'s `printf` and `seq -f`.
 
 /// A conversion's flags, width and precision.
-#[derive(Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Spec {
     pub(crate) left: bool,
     pub(crate) plus: bool,

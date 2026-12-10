@@ -48,6 +48,7 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("sort", Registration::of::<crate::sort::Sort>());
     builtins.register_if_absent("ls", Registration::of::<crate::ls::Ls>());
     builtins.register_if_absent("sed", Registration::of::<crate::sed::Sed>());
+    builtins.register_if_absent("seq", Registration::of::<crate::seq::Seq>());
     builtins.register_if_absent("tail", Registration::of::<crate::tail::Tail>());
     builtins.register_if_absent("tr", Registration::of::<crate::tr::Tr>());
     builtins.register_if_absent("uniq", Registration::of::<crate::uniq::Uniq>());
