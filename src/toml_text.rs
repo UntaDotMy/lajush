@@ -254,8 +254,11 @@ pub fn set_table(text: &str, table: &[&str], fields: &[(&str, String)]) -> Resul
     let header = own.iter().copied().find(|&n| all[n].header.as_ref().is_some_and(|(k, _)| k.len() == table.len()));
     let Some(header) = header else {
         let mut out = text.to_owned();
+        // No line end at the end of the file: none after the table either, so
+        // taking it out gives back the same bytes.
+        let bare = !out.is_empty() && !out.ends_with('\n');
         if !out.is_empty() {
-            if !out.ends_with('\n') {
+            if bare {
                 out.push_str(nl);
             }
             out.push_str(nl);
@@ -263,6 +266,9 @@ pub fn set_table(text: &str, table: &[&str], fields: &[(&str, String)]) -> Resul
         out.push_str(&format!("[{}]{nl}", table.join(".")));
         for (key, value) in fields {
             out.push_str(&format!("{key} = {value}{nl}"));
+        }
+        if bare {
+            out.truncate(out.len() - nl.len());
         }
         return Ok(out);
     };
@@ -309,7 +315,8 @@ fn strip_comment(value: &str) -> &str {
 
 /// Takes out table `table` and the tables below it. If what was taken out
 /// ran to the end of the file, the blank line [`set_table`] put before a
-/// table it added goes too. Returns the new text, which is `text` itself
+/// table it added goes too (and the line end it added before that, when the
+/// file ends without one). Returns the new text, which is `text` itself
 /// when the table is not there.
 pub fn remove_table(text: &str, table: &[&str]) -> Result<String, String> {
     let (all, own) = find(text, table)?;
@@ -324,7 +331,9 @@ pub fn remove_table(text: &str, table: &[&str]) -> Result<String, String> {
         let nl = newline(text);
         let doubled = format!("{nl}{nl}");
         if out.ends_with(&doubled) {
-            out.truncate(out.len() - nl.len());
+            // The blank line, and the line end added when the file had none.
+            let cut = if text.ends_with('\n') { nl.len() } else { 2 * nl.len() };
+            out.truncate(out.len() - cut);
         }
     }
     Ok(out)
