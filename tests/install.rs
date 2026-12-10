@@ -546,8 +546,15 @@ fn a_client_that_reads_the_hook_keeps_its_server_until_the_hook_is_out() {
     let out = run(&home, &["uninstall", "cursor"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
-    assert!(err.contains("settings.json") && err.contains("claude-code"), "{err}");
+    assert!(err.contains("settings.json") && err.contains("uninstall claude-code cursor"), "{err}");
     assert_eq!(json_at(&cursor)["mcpServers"]["lajush"]["command"], EXE, "cursor keeps its server");
+
+    // A reader that lost its server some other way is named, not passed over.
+    std::fs::remove_file(&cursor).unwrap();
+    let out = run(&home, &["install", "claude-code"]);
+    let said = text(&out.stdout);
+    assert!(said.contains("cursor") && said.contains("no shell"), "{said}");
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
 
     let out = run(&home, &["uninstall", "cursor", "claude-code"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
