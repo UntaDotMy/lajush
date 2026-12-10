@@ -120,12 +120,14 @@ strip = true
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # brush from the fork that carries lajush's changes, pinned by commit. The
-# commit is upstream's brush-shell-v0.5.0 tag (brush-core 0.6.0) plus one change:
-# bytes that are not UTF-8 travel through the shell as stand-in characters
-# (brush_core::rawbytes). Every brush crate must come from the same source.
+# commit is upstream's brush-shell-v0.5.0 tag (brush-core 0.6.0) plus the fork's
+# `lajush` branch: bytes that are not UTF-8 travel through the shell as stand-in
+# characters (brush_core::rawbytes), and bash and Git Bash behaviours brush lacked
+# on Windows (MSYS drive paths, `pwd -W`, parser and background-job fixes); the
+# branch's log lists each. Every brush crate must come from the same source.
 [patch.crates-io]
-brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "83cdec542ca4a22e9bc73dbdba1e214caa41b203" }
-brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "83cdec542ca4a22e9bc73dbdba1e214caa41b203" }
-brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "83cdec542ca4a22e9bc73dbdba1e214caa41b203" }
-brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "83cdec542ca4a22e9bc73dbdba1e214caa41b203" }
-brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "83cdec542ca4a22e9bc73dbdba1e214caa41b203" }
+brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
+brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
+brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
+brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
+brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
