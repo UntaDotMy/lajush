@@ -47,6 +47,6 @@
   - **undecided:** anything else.
 - **Input files:** `f300.txt` holds 300 lines; `big.txt` holds 105,000 lines.
 - **Shared runners vary.** Read the numbers as a comparison within this one run.
-- **Tool time only.** The new-process columns are the least a client's own shell tool pays per command; a client may add its own work around each call, and none of these times include the agent's round trip.
+- **Tool time only.** The new-process columns time starting the process and running the command, nothing around it; none of these times include the agent's round trip.
 
 **No row is lost in this run:** lajush wins all 28. `true` measures the cost of a call itself: 0.246 ms here, against fastsh v1.4.2's 0.301 ms, 36.8 ms for a new Git Bash process and 275 ms for a new `pwsh` process.

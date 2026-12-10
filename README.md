@@ -57,12 +57,12 @@ Build from source with `cargo build --release` (Rust 1.99.0).
 
 ## With and without lajush
 
-Times from [one benchmark run](docs/benchmark.md) on a GitHub Windows runner, ms per command, tool time only. Without lajush, an agent client's own shell tool starts a new process for each command; these columns are the least that costs.
+Times from [one benchmark run](docs/benchmark.md) on a GitHub Windows runner, ms per command, tool time only. The two "without" columns start a new Git Bash or `pwsh` process for each command and time it to its exit.
 
 | | Without: new Git Bash process | Without: new `pwsh` process | With lajush |
 |---|---|---|---|
 | `true` (the cost of a call) | 36.8 | 275 | 0.25 |
-| Small commands (`head`, `tail`, `grep`, `sed -n 5p`, `ls`) | 43–122 | 340–435 | 0.35–0.44 |
+| Small commands (`head`, `grep`, `sed -n 5p`, `ls`) | 43–56 | 340–410 | 0.35–0.40 |
 | Over 105,000 lines (`wc`, `grep -c`, `awk`) | 45–64 | 590–1,600 | 0.5–30 |
 
 lajush won all 28 rows of that run, against fastsh v1.4.2 and warm PowerShell too. `run_batch` also runs several commands side by side in one tool call.
