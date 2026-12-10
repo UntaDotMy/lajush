@@ -290,9 +290,9 @@ const CLIENTS: &[Client] = &[
             format: Format::Hook(&["hooks", "beforeShellExecution"], cursor_hook_is_ours, "{\n  \"version\": 1\n}\n"),
             // Cursor runs a hook's command through PowerShell on Windows.
             entry: |exe| Some(serde_json::json!({"command": hook_command(exe, "cursor")?}).to_string()),
-            readers: &[],
+            readers: &["grok"],
             doc: "https://cursor.com/docs/hooks",
-            fits: |text| cursor_version_1(text).or(Ok(())),
+            fits: cursor_version_1,
         }),
     },
     Client {
