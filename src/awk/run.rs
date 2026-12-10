@@ -198,6 +198,9 @@ enum Rs {
     Regex(Rc<RefCell<Regex>>),
 }
 
+/// `RS` and `IGNORECASE` as last read, and how they end records.
+type RsCache = ((Rc<str>, bool), Rc<Rs>);
+
 /// Buffered input, read record by record.
 struct Reader {
     src: Box<dyn Read>,
@@ -504,8 +507,7 @@ pub(super) struct Interp<'p> {
     nr: f64,
     fnr: f64,
     regexes: HashMap<(Rc<str>, bool), Rc<RefCell<Regex>>>,
-    /// `RS` and `IGNORECASE` as last read, and how they end records.
-    rs_cache: Option<((Rc<str>, bool), Rc<Rs>)>,
+    rs_cache: Option<RsCache>,
     outputs: Vec<(String, Output)>,
     inputs: HashMap<String, Input>,
     stdin: Option<Reader>,
