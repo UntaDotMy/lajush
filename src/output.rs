@@ -253,7 +253,8 @@ impl Capped {
             let end = lines - kept_after;
             let read = |path: &str| format!("sed -n '{first},{end}p' \"{path}\"");
             let marker = marker(&format!("lines {first}-{end} of {lines}"), &raw, &format!("all {lines} lines"), read);
-            return (format!("{}{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept);
+            let summary = kept.as_ref().map(|k| summarize(&k.path)).unwrap_or_default();
+            return (format!("{}{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept);
         }
         let head_cut = incomplete_end(&head);
         head.truncate(head.len() - head_cut);
@@ -263,7 +264,89 @@ impl Capped {
         let end = total - tail.len() as u64;
         let read = |path: &str| format!("head -c {end} \"{path}\" | tail -c +{first}");
         let marker = marker(&format!("bytes {first}-{end} of {total}"), &raw, &format!("all {total} bytes"), read);
-        (format!("{}\n{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept)
+        let summary = kept.as_ref().map(|k| summarize(&k.path)).unwrap_or_default();
+        (format!("{}\n{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept)
+    }
+}
+
+/// Most error and warning lines a summary quotes.
+const QUOTED: usize = 5;
+
+/// Most files a summary names.
+const NAMED: usize = 8;
+
+/// Lines summing up a cut output, read from its kept file; empty when there
+/// is nothing to say. When most lines start with a file name (as `grep -n`
+/// and compilers print them), the files most named, with their counts; and
+/// the error and warning lines, counted, the first few quoted with their
+/// line numbers.
+fn summarize(path: &Path) -> String {
+    let Ok(file) = File::open(path) else { return String::new() };
+    let mut files: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
+    let (mut lines, mut named, mut errors, mut warnings) = (0, 0, 0, 0);
+    let mut quoted = Vec::new();
+    for (n, line) in std::io::BufRead::split(std::io::BufReader::new(file), b'\n').enumerate() {
+        let Ok(line) = line else { break };
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim_end_matches('\r');
+        lines += 1;
+        if let Some(name) = file_named(line) {
+            named += 1;
+            let first = files.len();
+            files.entry(name.to_owned()).or_insert((first, 0)).1 += 1;
+        }
+        match issue(line) {
+            Some(true) => errors += 1,
+            Some(false) => warnings += 1,
+            None => continue,
+        }
+        if quoted.len() < QUOTED {
+            let shown: String = line.trim().chars().take(160).collect();
+            quoted.push(format!("[line {}: {shown}]\n", n + 1));
+        }
+    }
+    let mut out = String::new();
+    if files.len() >= 2 && named * 2 >= lines {
+        let mut most: Vec<(String, (usize, usize))> = files.into_iter().collect();
+        most.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.1.0.cmp(&b.1.0)));
+        let list: Vec<String> = most.iter().take(NAMED).map(|(name, (_, count))| format!("{name} ({count})")).collect();
+        let more = if most.len() > NAMED { ", …" } else { "" };
+        out.push_str(&format!("[summary: {named} lines name {} files: {}{more}]\n", most.len(), list.join(", ")));
+    }
+    if errors + warnings > 0 {
+        let count = |n: usize, what: &str| format!("{n} {what} line{}", if n == 1 { "" } else { "s" });
+        let kinds = [(errors, "error"), (warnings, "warning")];
+        let counts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|&(n, w)| count(n, w)).collect();
+        out.push_str(&format!("[summary: {}]\n", counts.join(", ")));
+        out.extend(quoted);
+    }
+    out
+}
+
+/// The file a line starts with, as in `src/a.rs:12:…`: a name with no
+/// spaces holding a `.` or `/`, before a `:`; a drive letter's colon is
+/// part of the name.
+fn file_named(line: &str) -> Option<&str> {
+    let mut end = line.find(':')?;
+    if end == 1 && line[2..].starts_with(['/', '\\']) {
+        end = 2 + line[2..].find(':')?;
+    }
+    let name = &line[..end];
+    let plain = !name.is_empty() && !name.contains([' ', '\t']) && name.contains(['.', '/', '\\']);
+    plain.then_some(name)
+}
+
+/// Whether a line reports an error (`Some(true)`) or a warning
+/// (`Some(false)`), as compilers, test runners and tools print them.
+fn issue(line: &str) -> Option<bool> {
+    const ERRORS: [&str; 4] = ["error:", "error[", "panicked at", "fatal:"];
+    let lower = line.to_ascii_lowercase();
+    if ERRORS.iter().any(|e| lower.contains(e)) || line.contains("FAILED") {
+        Some(true)
+    } else if lower.contains("warning:") || lower.contains("warning[") {
+        Some(false)
+    } else {
+        None
     }
 }
 
