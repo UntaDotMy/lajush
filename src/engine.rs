@@ -35,7 +35,7 @@ pub async fn new_shell() -> Result<Shell, brush_core::Error> {
 /// Like [`new_shell`], with `$0` set to `name` (if given) and the positional
 /// parameters to `args`.
 pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<Shell, brush_core::Error> {
-    let mut shell = brush_core::Shell::builder()
+    let mut shell = brush_core::Shell::builder_with_extensions::<Extensions>()
         .default_builtins(brush_builtins::BuiltinSet::BashMode)
         .maybe_shell_name(name)
         .shell_args(args)
