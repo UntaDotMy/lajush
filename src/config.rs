@@ -97,7 +97,11 @@ impl Default for Config {
             frame_limit: 16 * 1024 * 1024,
             timeout: CallTimeout(Duration::from_secs(120)),
             output_cap: 8 * 1024,
-            output_files: OutputFiles { dir: std::env::temp_dir().join("lajush-output"), file_cap: 16 * 1024 * 1024 },
+            output_files: OutputFiles {
+                dir: std::env::temp_dir().join("lajush-output"),
+                file_cap: 16 * 1024 * 1024,
+                total_cap: 256 * 1024 * 1024,
+            },
             same_min: Some(1024),
             cache: true,
             drain: Duration::from_millis(200),
@@ -130,6 +134,7 @@ impl Config {
             output_files: OutputFiles {
                 dir: folder(&lookup, "LAJUSH_OUTPUT_DIR", d.output_files.dir)?,
                 file_cap: number(&lookup, "LAJUSH_OUTPUT_FILE_CAP", d.output_files.file_cap, 1, u64::MAX)?,
+                total_cap: number(&lookup, "LAJUSH_OUTPUT_TOTAL_CAP", d.output_files.total_cap, 1, u64::MAX)?,
             },
             same_min: match lookup("LAJUSH_SAME_MIN") {
                 Some(raw) if raw.trim() == "off" => None,
@@ -200,6 +205,7 @@ mod tests {
             ("LAJUSH_MAX_CALLS", "3"),
             ("LAJUSH_OUTPUT_DIR", r"Z:\not\made\yet"),
             ("LAJUSH_OUTPUT_FILE_CAP", "1"),
+            ("LAJUSH_OUTPUT_TOTAL_CAP", "2"),
             ("LAJUSH_SAME_MIN", "1"),
             ("LAJUSH_CACHE", "off"),
         ])
@@ -210,7 +216,7 @@ mod tests {
                 frame_limit: 1_048_576,
                 timeout: CallTimeout(Duration::from_millis(2500)),
                 output_cap: 4096,
-                output_files: OutputFiles { dir: r"Z:\not\made\yet".into(), file_cap: 1 },
+                output_files: OutputFiles { dir: r"Z:\not\made\yet".into(), file_cap: 1, total_cap: 2 },
                 same_min: Some(1),
                 cache: false,
                 drain: Duration::ZERO,
@@ -269,6 +275,7 @@ mod tests {
             ("LAJUSH_MAX_CALLS", "many"),
             ("LAJUSH_OUTPUT_FILE_CAP", "0"),
             ("LAJUSH_OUTPUT_FILE_CAP", "lots"),
+            ("LAJUSH_OUTPUT_TOTAL_CAP", "0"),
             ("LAJUSH_OUTPUT_DIR", ""),
             ("LAJUSH_OUTPUT_DIR", " "),
             ("LAJUSH_OUTPUT_DIR", file!()),

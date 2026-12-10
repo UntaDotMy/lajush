@@ -28,6 +28,9 @@ pub struct OutputFiles {
     pub dir: PathBuf,
     /// Most bytes one file holds; output past it is not kept.
     pub file_cap: u64,
+    /// Most bytes all of this server's files in the folder hold; past it the
+    /// oldest are removed as new ones are made.
+    pub total_cap: u64,
 }
 
 /// Start of every kept file's name.
@@ -623,7 +626,7 @@ mod tests {
     fn files_in(name: &str) -> OutputFiles {
         let dir = std::env::temp_dir().join(format!("lajush_output_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        OutputFiles { dir, file_cap: 1 << 30 }
+        OutputFiles { dir, file_cap: 1 << 30, total_cap: 1 << 30 }
     }
 
     /// The `[summary: …]` and `[line N: …]` lines after a cut's marker.
@@ -672,6 +675,20 @@ mod tests {
             ],
             "{out}"
         );
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
+    fn kept_files_past_the_total_cap_go_oldest_first() {
+        let files = OutputFiles { total_cap: 5000, ..files_in("total_cap") };
+        let mut paths = Vec::new();
+        for _ in 0..4 {
+            let mut c = Capped::with_files(100, &files);
+            c.push("x\n".repeat(1000).as_bytes());
+            paths.push(c.finish_kept().1.unwrap().path);
+        }
+        let left: Vec<bool> = paths.iter().map(|p| p.exists()).collect();
+        assert_eq!(left, [false, false, true, true]);
         let _ = std::fs::remove_dir_all(&files.dir);
     }
 
