@@ -261,7 +261,9 @@ impl Server {
     fn give_places(self: &Arc<Self>, count: usize) {
         let mut state = self.state();
         state.places -= count;
-        while state.places < self.config.max_calls && let Some((id, params)) = state.queue.pop_front() {
+        while state.places < self.config.max_calls
+            && let Some((id, params)) = state.queue.pop_front()
+        {
             state.places += 1;
             let server = self.clone();
             self.track(std::thread::spawn(move || {
