@@ -139,6 +139,30 @@ struct Hook {
     readers: &'static [&'static str],
     /// The documentation for the client's hooks.
     doc: &'static str,
+    /// Checks the file the client already has: an error says why the hook
+    /// would not work there.
+    fits: fn(&str) -> Result<(), String>,
+}
+
+/// Whether a hook command line runs `lajush hook`, from wherever lajush was.
+fn line_is_ours(line: &str) -> bool {
+    let mut words = line.split(' ');
+    let program = words.next().and_then(|w| Path::new(w).file_name());
+    program.is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe")) && words.next() == Some("hook")
+}
+
+/// Whether `value` is a Cursor hook that runs `lajush hook`.
+fn cursor_hook_is_ours(value: &serde_json::Value) -> bool {
+    value["command"].as_str().is_some_and(line_is_ours)
+}
+
+/// Cursor's documentation describes hook files of `"version": 1` only.
+fn cursor_version_1(text: &str) -> Result<(), String> {
+    match serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
+        Ok(v) if v["version"] == 1 => Ok(()),
+        Ok(_) => Err("its \"version\" is not 1, the one Cursor's documentation describes".to_owned()),
+        Err(e) => Err(format!("it is not plain JSON ({e})")),
+    }
 }
 
 /// Whether `value` is a Claude Code hook group that runs `lajush hook`,
@@ -233,6 +257,7 @@ const CLIENTS: &[Client] = &[
             },
             readers: &["cursor", "devin", "grok"],
             doc: "https://code.claude.com/docs/en/hooks",
+            fits: |_| Ok(()),
         }),
     },
     Client {
@@ -257,7 +282,18 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_stdio_fields,
         rules: None,
-        hook: None,
+        hook: Some(Hook {
+            at: |p| {
+                let home = p.profile.join(".cursor");
+                Ok((home.join("hooks.json"), home))
+            },
+            format: Format::Hook(&["hooks", "beforeShellExecution"], cursor_hook_is_ours, "{\n  \"version\": 1\n}\n"),
+            // Cursor runs a hook's command through PowerShell on Windows.
+            entry: |exe| Some(serde_json::json!({"command": hook_command(exe, "cursor")?}).to_string()),
+            readers: &["grok"],
+            doc: "https://cursor.com/docs/hooks",
+            fits: cursor_version_1,
+        }),
     },
     Client {
         id: "devin",
@@ -632,7 +668,15 @@ fn hook(
         if !has_server(client) {
             return None;
         }
+        let renamed = || {
+            left_out(format!(
+                "this program is {exe}, not lajush.exe, so uninstall could not find the hook again; name it lajush.exe and install again"
+            ))
+        };
         let Some(made) = (hook.entry)(exe) else {
+            if !Path::new(exe).file_name().is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe")) {
+                return renamed();
+            }
             return left_out(format!(
                 "this program's path, {exe}, has characters a shell could read otherwise; put lajush in a folder whose path has only letters, digits, -, _ and ., then install again"
             ));
@@ -642,9 +686,12 @@ fn hook(
         if let Format::Hook(_, ours, _) = hook.format
             && !serde_json::from_str(&entry).is_ok_and(|v: serde_json::Value| ours(&v))
         {
-            return left_out(format!(
-                "this program is {exe}, not lajush.exe, so uninstall could not find the hook again; name it lajush.exe and install again"
-            ));
+            return renamed();
+        }
+        if let Ok(Some(text)) = read(&file)
+            && let Err(why) = (hook.fits)(&text)
+        {
+            return left_out(format!("{} cannot take it: {why}", file.display()));
         }
         let missing: Vec<&str> = hook
             .readers
