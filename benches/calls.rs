@@ -45,6 +45,8 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("uniq big.txt | tail -1", "Get-Content big.txt | Get-Unique | Select-Object -Last 1", "line 105000"),
     ("tr a-z A-Z < f300.txt | head -1", "(Get-Content f300.txt -TotalCount 1).ToUpper()", "LINE 1"),
     ("find . -name '*.txt'", "Get-ChildItem -Recurse -Filter *.txt -Name", "f300.txt"),
+    ("awk 'BEGIN{}'", "$null", ""),
+    ("awk 'END{print NR}' big.txt", "(Get-Content big.txt).Count", "105000"),
     ("awk '{print $2}' f300.txt | tail -1", "(Get-Content f300.txt -Tail 1).Split(' ')[1]", "300"),
     ("awk '{s += length($0)} END {print s}' big.txt", "(Get-Content big.txt | Measure-Object -Property Length -Sum).Sum", "1043895"),
 ];
