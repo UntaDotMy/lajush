@@ -317,7 +317,23 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: Some(|p| rules_in(p.roaming.join("devin"), "AGENTS.md", "https://docs.devin.ai/cli/extensibility/rules")),
-        hook: None,
+        hook: Some(Hook {
+            at: |p| {
+                let home = p.roaming.join("devin");
+                Ok((home.join("config.json"), home))
+            },
+            format: Format::Hook(&["hooks", "PreToolUse"], group_runs_lajush, "{\n}\n"),
+            // `matcher` is a regex on the tool name, `exec` for shell commands;
+            // the page does not say which shell runs a hook command.
+            entry: |exe| {
+                let line = hook_command(exe, "devin")?;
+                Some(serde_json::json!({"matcher": "^exec$", "hooks": [{"type": "command", "command": line}]}).to_string())
+            },
+            readers: &[],
+            doc: "https://docs.devin.ai/cli/extensibility/hooks/overview",
+            fits: |_| Ok(()),
+            note: None,
+        }),
     },
     Client {
         id: "antigravity",
