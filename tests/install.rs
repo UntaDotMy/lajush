@@ -704,3 +704,16 @@ fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
     let said = text(&command(&renamed, &home, &["install"]).output().unwrap().stdout);
     assert!(said.contains("not lajush.exe"), "{said}");
 }
+
+#[test]
+fn a_refused_uninstall_names_every_hook_the_client_reads() {
+    let home = profile("hookholders");
+    mark(&home, &["claude-code", "cursor", "grok"]);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert!(claude_settings(&home).exists() && cursor_hooks(&home).exists());
+    let out = run(&home, &["uninstall", "grok"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(err.contains("settings.json") && err.contains("hooks.json") && err.contains("uninstall claude-code cursor grok"), "{err}");
+    assert_eq!(run(&home, &["uninstall", "claude-code", "cursor", "grok"]).status.code(), Some(0));
+}
