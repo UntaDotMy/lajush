@@ -365,6 +365,15 @@ enum Usage {
     Plain,
     /// A `-v` without `=`: its message, a blank line, then the usage.
     BadAssign(String),
+    /// An option without its argument: getopt's message (after `awk: `),
+    /// then the usage.
+    Missing(String),
+}
+
+/// gawk's getopt complaint about an option missing its argument: it names
+/// the short option even when the long one was given.
+fn missing(c: char) -> Usage {
+    Usage::Missing(format!("option requires an argument -- {c}"))
 }
 
 /// Reads the command line as gawk does: options up to the first operand,
@@ -418,7 +427,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, Usage> {
                 (Arg::No, Some(_)) => return Err(Usage::Plain),
                 (Arg::Required, None) => {
                     i += 1;
-                    Some(args.get(i).ok_or(Usage::Plain)?.clone())
+                    Some(args.get(i).ok_or_else(|| missing(c))?.clone())
                 }
                 (_, v) => v,
             };
@@ -451,7 +460,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, Usage> {
                     k = chars.len();
                     if rest.is_empty() {
                         i += 1;
-                        Some(args.get(i).ok_or(Usage::Plain)?.clone())
+                        Some(args.get(i).ok_or_else(|| missing(c))?.clone())
                     } else {
                         Some(rest)
                     }
@@ -469,7 +478,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, Usage> {
                     (Arg::No, Some(_)) => return Err(Usage::Plain),
                     (Arg::Required, None) => {
                         i += 1;
-                        Some(args.get(i).ok_or(Usage::Plain)?.clone())
+                        Some(args.get(i).ok_or_else(|| missing(wc))?.clone())
                     }
                     (_, v) => v,
                 };
@@ -566,6 +575,10 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
         Ok(Cmd::Run(o)) => o,
         Err(Usage::Plain) => {
             let _ = err.write_all(USAGE.as_bytes());
+            return EXIT_FAILURE;
+        }
+        Err(Usage::Missing(text)) => {
+            let _ = write!(err, "awk: {text}\n{USAGE}");
             return EXIT_FAILURE;
         }
         Err(Usage::BadAssign(text)) => {
@@ -737,7 +750,8 @@ mod tests {
         assert_eq!(parse_args(&args(&[])), Err(Usage::Plain));
         assert_eq!(parse_args(&args(&["--nosuch", "{}"])), Err(Usage::Plain));
         assert_eq!(parse_args(&args(&["-q", "{}"])), Err(Usage::Plain));
-        assert_eq!(parse_args(&args(&["-f"])), Err(Usage::Plain));
+        assert_eq!(parse_args(&args(&["-f"])), Err(Usage::Missing("option requires an argument -- f".into())));
+        assert_eq!(parse_args(&args(&["--fil"])), Err(Usage::Missing("option requires an argument -- f".into())));
         assert_eq!(parse_args(&args(&["-v", "bad", "{}"])), Err(Usage::BadAssign("bad".into())));
         assert_eq!(parse_args(&args(&["-h"])), Ok(Cmd::Help));
         assert_eq!(parse_args(&args(&["--version"])), Ok(Cmd::Version));
