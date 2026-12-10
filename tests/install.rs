@@ -919,3 +919,28 @@ fn an_antigravity_hook_turned_off_stays_off() {
     assert!(said.contains("hook left out") && said.contains("enabled"), "{said}");
     assert_eq!(std::fs::read_to_string(antigravity_hooks(&home)).unwrap(), off);
 }
+
+#[test]
+fn an_antigravity_hook_file_with_comments_or_an_unsafe_path_leaves_the_hook_out() {
+    let home = profile("hookagodd");
+    mark(&home, &["antigravity"]);
+    std::fs::create_dir_all(home.join(".gemini").join("config")).unwrap();
+    let mine = "{\n  // mine\n  \"my-linter\": {\"PostToolUse\": []}\n}\n";
+    std::fs::write(antigravity_hooks(&home), mine).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("hook left out") && said.contains("plain JSON"), "{said}");
+    assert_eq!(std::fs::read_to_string(antigravity_hooks(&home)).unwrap(), mine);
+    assert!(!backup(&antigravity_hooks(&home)).exists());
+    std::fs::remove_file(antigravity_hooks(&home)).unwrap();
+
+    // A hook found by its name: a renamed copy is told about its path, not its name.
+    let spaced = home.join("a b");
+    std::fs::create_dir_all(&spaced).unwrap();
+    let renamed = spaced.join("lajush (1).exe");
+    std::fs::copy(EXE, &renamed).unwrap();
+    let said = text(&command(&renamed, &home, &["install"]).output().unwrap().stdout);
+    assert!(said.contains("hook left out") && said.contains("folder") && !said.contains("not lajush.exe"), "{said}");
+    assert!(!antigravity_hooks(&home).exists());
+}
