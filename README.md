@@ -4,6 +4,28 @@
 
 A fast, native Windows command runner for AI agents. One Rust executable runs bash command lines in a bash-compatible shell kept warm in a worker process, with built-ins that start no new process per command, and serves them over MCP as two tools, `run` and `run_batch`.
 
+## Install
+
+Windows only: the release exe is built on GitHub's `windows-latest` runner (x64). Only alpha prereleases exist so far, so name a tag from the [releases page](https://github.com/UntaDotMy/lajush/releases): GitHub's "latest release" skips prereleases and finds none.
+
+1. Download `lajush.exe` and `SHA256SUMS` into the folder it will stay in, such as `C:\tools\lajush`: install writes this path into every client, so moving the exe later breaks them. The hooks need a path of only a drive letter, letters, digits, `-`, `_`, `.` and slashes (no spaces). Get them from the release page or with the GitHub CLI:
+   ```
+   gh release download v0.0.1-alpha.2 -R UntaDotMy/lajush -D C:\tools\lajush
+   ```
+2. Check the download. In PowerShell, in that folder, this prints `True`:
+   ```
+   (Get-FileHash lajush.exe -Algorithm SHA256).Hash -eq ((Get-Content SHA256SUMS | Select-String lajush.exe).Line -split " ")[0]
+   ```
+3. Close your agent clients. A running Claude Code obeys the new hook at once, so its own shell is denied, but it loads lajush's tools only when it starts again.
+4. See what install would change, then install (both name every client found; add client names to limit it):
+   ```
+   C:\tools\lajush\lajush.exe install --dry-run
+   C:\tools\lajush\lajush.exe install
+   ```
+5. Start the clients again. In Codex, trust the lajush hook in `/hooks`. In ZCode, turn hooks on (`hooks.enabled`) and run `lajush.exe install zcode` again.
+
+The hook is in the user settings, so it applies to every project. `lajush.exe uninstall` takes everything out again and gives each file back as it was. [In agent clients](#in-agent-clients) says what each client gets.
+
 ## Use
 
 ```
