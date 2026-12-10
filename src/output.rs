@@ -537,6 +537,73 @@ mod tests {
         }
     }
 
+    fn files_in(name: &str) -> OutputFiles {
+        let dir = std::env::temp_dir().join(format!("lajush_output_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        OutputFiles { dir, file_cap: 1 << 30 }
+    }
+
+    /// The `[summary: …]` and `[line N: …]` lines after a cut's marker.
+    fn summary(out: &str) -> Vec<&str> {
+        out.lines().filter(|l| l.starts_with("[summary: ") || l.starts_with("[line ")).collect()
+    }
+
+    #[test]
+    fn a_cut_search_output_is_summarised_by_file() {
+        let files = files_in("summary_search");
+        let mut c = Capped::with_files(200, &files);
+        let mut text = String::new();
+        for (file, n) in [("src/a.rs", 40), ("src/b.rs", 12), ("lib/c.go", 3)] {
+            for i in 0..n {
+                text.push_str(&format!("{file}:{}:    let x = {i};\n", i + 1));
+            }
+        }
+        c.push(text.as_bytes());
+        let out = c.finish();
+        assert_eq!(summary(&out), ["[summary: 55 lines name 3 files: src/a.rs (40), src/b.rs (12), lib/c.go (3)]"], "{out}");
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
+    fn a_cut_output_names_its_error_and_warning_lines() {
+        let files = files_in("summary_errors");
+        let mut c = Capped::with_files(200, &files);
+        let mut text = String::new();
+        for i in 1..=300 {
+            match i {
+                120 => text.push_str("error[E0308]: mismatched types\n"),
+                130 => text.push_str("warning: unused variable: `x`\n"),
+                200 => text.push_str("test parse::tests::bad ... FAILED\n"),
+                _ => text.push_str(&format!("   Compiling crate{i} v0.1.0\n")),
+            }
+        }
+        c.push(text.as_bytes());
+        let out = c.finish();
+        assert_eq!(
+            summary(&out),
+            [
+                "[summary: 2 error lines, 1 warning line]",
+                "[line 120: error[E0308]: mismatched types]",
+                "[line 130: warning: unused variable: `x`]",
+                "[line 200: test parse::tests::bad ... FAILED]",
+            ],
+            "{out}"
+        );
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
+    fn plain_or_uncut_output_has_no_summary() {
+        let files = files_in("summary_none");
+        let mut c = Capped::with_files(200, &files);
+        c.push((1..=500).map(|i| format!("{i}\n")).collect::<String>().as_bytes());
+        assert!(summary(&c.finish()).is_empty());
+        let mut c = Capped::with_files(2000, &files);
+        c.push(b"src/a.rs:1:error: x\n");
+        assert_eq!(c.finish(), "src/a.rs:1:error: x\n");
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
     #[test]
     fn overwritten_text_does_not_count_against_the_cap() {
         let mut c = Capped::new(100);
