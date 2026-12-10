@@ -13,10 +13,7 @@ use std::io::{self, ErrorKind, Read, Write};
 /// `max_len` is refused with `InvalidInput` and nothing is written.
 pub fn write_frame(w: &mut impl Write, payload: &[u8], max_len: u32) -> io::Result<()> {
     let len = u32::try_from(payload.len()).ok().filter(|&n| n <= max_len).ok_or_else(|| {
-        io::Error::new(
-            ErrorKind::InvalidInput,
-            format!("frame of {} bytes is over the {max_len}-byte limit", payload.len()),
-        )
+        io::Error::new(ErrorKind::InvalidInput, format!("frame of {} bytes is over the {max_len}-byte limit", payload.len()))
     })?;
     let mut frame = Vec::with_capacity(4 + payload.len());
     frame.extend_from_slice(&len.to_le_bytes());
@@ -37,10 +34,7 @@ pub fn read_frame(r: &mut impl Read, max_len: u32) -> io::Result<Option<Vec<u8>>
         match r.read(&mut header[got..]) {
             Ok(0) if got == 0 => return Ok(None),
             Ok(0) => {
-                return Err(io::Error::new(
-                    ErrorKind::UnexpectedEof,
-                    format!("stream ended inside a frame header ({got} of 4 bytes)"),
-                ));
+                return Err(io::Error::new(ErrorKind::UnexpectedEof, format!("stream ended inside a frame header ({got} of 4 bytes)")));
             }
             Ok(n) => got += n,
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -49,10 +43,7 @@ pub fn read_frame(r: &mut impl Read, max_len: u32) -> io::Result<Option<Vec<u8>>
     }
     let len = u32::from_le_bytes(header);
     if len > max_len {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            format!("frame of {len} bytes is over the {max_len}-byte limit"),
-        ));
+        return Err(io::Error::new(ErrorKind::InvalidData, format!("frame of {len} bytes is over the {max_len}-byte limit")));
     }
     let mut body = vec![0; len as usize];
     r.read_exact(&mut body).map_err(|e| match e.kind() {

@@ -2,20 +2,20 @@
 
 #[cfg(windows)]
 pub mod awk;
+pub(crate) mod backtrack;
 pub mod bash_cli;
 pub mod builtin_io;
 pub mod bundled;
 pub mod cat;
+pub(crate) mod cfmt;
 pub mod config;
-pub mod cut;
-pub(crate) mod backtrack;
 pub(crate) mod count;
+pub mod cut;
 pub mod engine;
 #[cfg(windows)]
 pub mod find;
-pub mod frame;
-pub(crate) mod cfmt;
 pub(crate) mod fnmatch;
+pub mod frame;
 pub(crate) mod getopt;
 pub(crate) mod gnu_regex;
 pub mod grep;
@@ -23,29 +23,29 @@ pub mod head;
 #[cfg(windows)]
 pub mod job;
 pub mod ls;
-pub mod sed;
-pub mod stamp;
 #[cfg(windows)]
 pub mod mcp;
-#[cfg(windows)]
-pub mod update;
 pub mod output;
 pub mod pathname;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;
 pub mod proto;
+pub mod sed;
 pub mod seq;
+#[cfg(windows)]
+pub mod session;
 pub mod sort;
+pub mod stamp;
 pub mod tail;
 #[cfg(windows)]
 pub mod timeout;
 pub mod tr;
 pub mod uniq;
+#[cfg(windows)]
+pub mod update;
 pub(crate) mod utf8;
 pub mod wc;
-#[cfg(windows)]
-pub mod session;
 pub mod winpath;
 #[cfg(windows)]
 pub mod worker;

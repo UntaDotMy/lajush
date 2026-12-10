@@ -508,8 +508,7 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
         Err(e) => return fail(&mut stderr, format!("cannot make a job: {e}")),
     };
     // args[0] is dropped by the external-command path.
-    let args =
-        [String::new(), SUBCOMMAND.to_string(), name.clone(), command_line(&plan.command)].map(CommandArg::String);
+    let args = [String::new(), SUBCOMMAND.to_string(), name.clone(), command_line(&plan.command)].map(CommandArg::String);
     let mut cmd = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,

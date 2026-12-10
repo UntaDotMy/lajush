@@ -7,11 +7,11 @@
 //! file, a directory or an input that is the (non-empty) output file is
 //! reported and skipped; the status is then 1.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
-use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
@@ -311,8 +311,8 @@ fn is_own_output(input: &File, output: &Output) -> bool {
 
 /// Prints every operand; returns the status.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, files: &[String]) -> u8 {
-    let output: Output = regular_file(context.try_fd(OpenFiles::STDOUT_FD))
-        .and_then(|f| Some((same_file::Handle::from_file(f.try_clone().ok()?).ok()?, f)));
+    let output: Output =
+        regular_file(context.try_fd(OpenFiles::STDOUT_FD)).and_then(|f| Some((same_file::Handle::from_file(f.try_clone().ok()?).ok()?, f)));
     let mut out = context.stdout();
     let mut lines = (show != Show::PLAIN).then(|| Lines::new(show));
     let mut status = 0;

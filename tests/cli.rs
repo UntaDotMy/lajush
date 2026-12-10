@@ -11,10 +11,7 @@ fn lajush() -> Command {
 fn version_flag_prints_package_version_and_lane_and_succeeds() {
     let out = lajush().arg("--version").output().expect("run lajush");
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        format!("lajush {} (dev)", env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("lajush {} (dev)", env!("CARGO_PKG_VERSION")));
 }
 
 /// Only builds of a release lane update themselves.

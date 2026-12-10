@@ -83,7 +83,10 @@ impl Contender {
         let input = child.stdin.take().expect("piped stdin");
         let output = BufReader::new(child.stdout.take().expect("piped stdout"));
         let mut c = Self { name, child, runner: Runner::Mcp { input, output, arg, next_id: 1 } };
-        c.request("initialize", serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "bench", "version": "0"}}));
+        c.request(
+            "initialize",
+            serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "bench", "version": "0"}}),
+        );
         c.send(&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         c
     }
@@ -247,9 +250,7 @@ fn main() {
         let cells: Vec<String> = spreads.iter().map(|s| format!("{:.3} ({:.3}–{:.3})", s.median, s.min, s.max)).collect();
         table += &format!("| `{bash_cell}` | `{ps_cell}` | {} | {verdict} |\n", cells.join(" | "));
     }
-    let note = format!(
-        "\nms per call: median of {ROUNDS} rounds (fastest–slowest round); each round's value is its median call.\n"
-    );
+    let note = format!("\nms per call: median of {ROUNDS} rounds (fastest–slowest round); each round's value is its median call.\n");
     println!("\n{table}{note}");
     if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
         let mut f = std::fs::OpenOptions::new().append(true).create(true).open(path).expect("open the step summary");

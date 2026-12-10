@@ -342,11 +342,7 @@ fn failing_bundled_command_reports_on_stderr_under_its_own_name() {
     let o = run("ls_fail", "ls C:/no/such/dir");
     assert_eq!(o.code, Some(2));
     assert_eq!(o.stdout, "");
-    assert!(
-        o.stderr.starts_with("ls: cannot access 'C:/no/such/dir': No such file or directory"),
-        "stderr: {:?}",
-        o.stderr
-    );
+    assert!(o.stderr.starts_with("ls: cannot access 'C:/no/such/dir': No such file or directory"), "stderr: {:?}", o.stderr);
 }
 
 #[test]
@@ -552,14 +548,7 @@ fn assert_same_as_bundled(dir: &Path, script: &str, bundled_dir: &Path, args: &[
 
 /// Asserts that `lajush run <script>` in `dir` gives the same status, stdout
 /// bytes and stderr as the bundled `lajush <command> <args>` in `bundled_dir`.
-fn assert_same_as_bundled_command(
-    dir: &Path,
-    script: &str,
-    bundled_dir: &Path,
-    command: &str,
-    args: &[&str],
-    stdin: Option<&[u8]>,
-) {
+fn assert_same_as_bundled_command(dir: &Path, script: &str, bundled_dir: &Path, command: &str, args: &[&str], stdin: Option<&[u8]>) {
     let ours = lajush_raw(dir, &["run", script], &[], stdin);
     let theirs = lajush_raw(bundled_dir, &[&[command], args].concat(), &[], stdin);
     assert_eq!(ours.code, theirs.code, "{script}: status");
@@ -1002,8 +991,18 @@ fn grep_reports_errors_as_gnu_grep_does() {
         ("printf 'ba\\n*a\\na\\n' | grep -E '^*a'", "ba\n*a\na\n", "grep: warning: * at start of expression\n", 0),
         ("printf 'ba\\n*a\\na\\n' | grep -E 'a\\>*'", "ba\n*a\na\n", "", 0),
         ("printf 'ba\\n*a\\na\\n' | grep '\\<*a'", "", "", 1),
-        ("printf 'a*b\\n' | grep -E -e '*a' -e '+b'", "a*b\n", "grep: warning: * at start of expression\ngrep: warning: + at start of expression\n", 0),
-        ("printf 'a*b\\n' | grep -E '(*a)|x|{1}b'", "a*b\n", "grep: warning: * at start of expression\ngrep: warning: {...} at start of expression\n", 0),
+        (
+            "printf 'a*b\\n' | grep -E -e '*a' -e '+b'",
+            "a*b\n",
+            "grep: warning: * at start of expression\ngrep: warning: + at start of expression\n",
+            0,
+        ),
+        (
+            "printf 'a*b\\n' | grep -E '(*a)|x|{1}b'",
+            "a*b\n",
+            "grep: warning: * at start of expression\ngrep: warning: {...} at start of expression\n",
+            0,
+        ),
         ("printf 'a*b\\n' | grep -sqE '?a'", "", "grep: warning: ? at start of expression\n", 0),
         ("printf 'a\\n' | grep -E '()*a'", "a\n", "", 0),
         // An error is reported alone.
@@ -1033,7 +1032,12 @@ fn grep_passes_pipe_output_on_as_it_comes() {
 #[test]
 fn grep_stops_its_writer_early() {
     let d = fresh_dir("grep_early");
-    for (script, want) in [("yes | grep -q y", ""), ("yes | grep -m 1 y", "y\n"), ("yes | grep -l y", "(standard input)\n"), ("yes | grep y | head -n 1", "y\n")] {
+    for (script, want) in [
+        ("yes | grep -q y", ""),
+        ("yes | grep -m 1 y", "y\n"),
+        ("yes | grep -l y", "(standard input)\n"),
+        ("yes | grep y | head -n 1", "y\n"),
+    ] {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str()), (Some(0), want), "{script}: stderr {}", o.stderr);
@@ -1139,7 +1143,10 @@ fn tail_prints_the_end_as_gnu_tail_does() {
         ("tail -5 big.txt", "line 104996\nline 104997\nline 104998\nline 104999\nline 105000\n"),
         ("tail -n 50000 big.txt | grep -c 1", "20112\n"),
         ("tail -n +100000 big.txt | wc -l", "5001\n"),
-        ("tail -c 100 big.txt", "992\nline 104993\nline 104994\nline 104995\nline 104996\nline 104997\nline 104998\nline 104999\nline 105000\n"),
+        (
+            "tail -c 100 big.txt",
+            "992\nline 104993\nline 104994\nline 104995\nline 104996\nline 104997\nline 104998\nline 104999\nline 105000\n",
+        ),
         // Headers, quoted when needed (GNU coreutils 9.12).
         ("tail -n 1 f300.txt f300.txt", "==> f300.txt <==\nline 300\n\n==> f300.txt <==\nline 300\n"),
         ("tail -q -n 1 f300.txt nonl.txt", "line 300\nc"),
@@ -1202,7 +1209,9 @@ fn tail_reports_errors_as_gnu_tail_does() {
 #[test]
 fn tail_stops_when_its_reader_goes() {
     let d = tail_fixture("tail_early");
-    for (script, want) in [("yes | tail -n +2 | head -n 1", "y\n"), ("tail -n +1 big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")] {
+    for (script, want) in
+        [("yes | tail -n +2 | head -n 1", "y\n"), ("tail -n +1 big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")]
+    {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
@@ -1215,7 +1224,9 @@ fn tail_stops_when_its_reader_goes() {
 #[test]
 fn cut_stops_when_its_reader_goes() {
     let d = tail_fixture("cut_early");
-    for (script, want) in [("yes | cut -c1 | head -n 1", "y\n"), ("cut -c1- big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")] {
+    for (script, want) in
+        [("yes | cut -c1 | head -n 1", "y\n"), ("cut -c1- big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")]
+    {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
@@ -1228,7 +1239,9 @@ fn cut_stops_when_its_reader_goes() {
 #[test]
 fn tr_stops_when_its_reader_goes() {
     let d = tail_fixture("tr_early");
-    for (script, want) in [("yes | tr y n | head -n 1", "n\n"), ("tr a-z A-Z < big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "LINE 1\n13\n")] {
+    for (script, want) in
+        [("yes | tr y n | head -n 1", "n\n"), ("tr a-z A-Z < big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "LINE 1\n13\n")]
+    {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), want, ""), "{script}");
@@ -1325,7 +1338,8 @@ fn uniq_runs_in_process() {
 fn oracle_version(tool: &str) -> &'static str {
     match tool {
         "sed" => "(GNU sed) 4.10",
-        "find" => "(GNU findutils) 4.11.0", "awk" => "GNU Awk 5.4.2",
+        "find" => "(GNU findutils) 4.11.0",
+        "awk" => "GNU Awk 5.4.2",
         "grep" => "(GNU grep) 3.12",
         _ => "(GNU coreutils) 9.12",
     }

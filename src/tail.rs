@@ -25,18 +25,20 @@
 //! streams. Several files get `==> name <==` headers, the name quoted when
 //! needed. A closed reader ends `tail` quietly, as the in-process `cat`.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
-use brush_core::ExecutionResult;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{
+    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file,
+};
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan};
 
@@ -543,7 +545,12 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
 /// Prints every operand; returns the status, or as an error the status of
 /// a failed write that ends `tail`. When following, each operand to follow
 /// is added to `followed`; `first` says whether no header was printed yet.
-fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options, followed: &mut Vec<Followed>, first: &mut bool) -> Result<u8, u8> {
+fn run<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    o: &Options,
+    followed: &mut Vec<Followed>,
+    first: &mut bool,
+) -> Result<u8, u8> {
     for warning in &o.warnings {
         let _ = writeln!(context.stderr(), "tail: warning: {warning}");
     }
@@ -810,7 +817,13 @@ fn process_alive(pid: u32) -> bool {
 /// Follows `files` (GNU `tail_forever`, as when polling) until the processes
 /// `--pid` names have ended or no file is left; `first` says whether no
 /// header was printed yet. Returns `status`, or a failed write's.
-async fn follow<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options, mut files: Vec<Followed>, mut first: bool, status: u8) -> u8 {
+async fn follow<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    o: &Options,
+    mut files: Vec<Followed>,
+    mut first: bool,
+    status: u8,
+) -> u8 {
     if files.is_empty() {
         return status;
     }

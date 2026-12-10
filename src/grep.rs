@@ -17,10 +17,10 @@
 //! Options not handled yet (`-P`, `--color=always`, and any option not in
 //! [`SPEC`]) are errors naming them, before anything is read.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::ExecutionResult;
 use regex_automata::nfa::thompson::{self, pikevm, pikevm::PikeVM};
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
 use regex_syntax::hir::{Hir, Look};
@@ -348,10 +348,8 @@ impl Matcher {
             let nfa = thompson::Compiler::new().build_from_hir(&hir).map_err(|e| e.to_string())?;
             let config = hybrid::dfa::Config::new().match_kind(MatchKind::All).unicode_word_boundary(true);
             let dfa = hybrid::dfa::DFA::builder().configure(config).build_from_nfa(nfa.clone()).map_err(|e| e.to_string())?;
-            let pike = PikeVM::builder()
-                .configure(PikeVM::config().match_kind(MatchKind::All))
-                .build_from_nfa(nfa)
-                .map_err(|e| e.to_string())?;
+            let pike =
+                PikeVM::builder().configure(PikeVM::config().match_kind(MatchKind::All)).build_from_nfa(nfa).map_err(|e| e.to_string())?;
             Some(Longest { dfa, pike })
         } else {
             None
@@ -470,9 +468,8 @@ impl InputState {
 fn excluded(globs: &[(bool, Vec<char>)], name: &str, command_line: bool) -> bool {
     let Some((first_include, _)) = globs.first() else { return false };
     let name: Vec<char> = name.chars().collect();
-    let tails = std::iter::once(0).chain(
-        (0..name.len()).filter(|&i| command_line && name[i] == '/' && name.get(i + 1).is_some_and(|&c| c != '/')).map(|i| i + 1),
-    );
+    let tails = std::iter::once(0)
+        .chain((0..name.len()).filter(|&i| command_line && name[i] == '/' && name.get(i + 1).is_some_and(|&c| c != '/')).map(|i| i + 1));
     let tails: Vec<usize> = tails.collect();
     for (include, glob) in globs.iter().rev() {
         if tails.iter().any(|&t| fnmatch(glob, &name[t..], false)) {
@@ -1166,7 +1163,10 @@ mod tests {
         assert!(!excluded(&dirs, "rt/a/deep", false));
         assert!(excluded(&dirs, "deep", false));
         assert!(!excluded(&[], "x", true));
-        assert_eq!((child_name("", "a"), child_name("rt", "a"), child_name("rt/", "a"), child_name("rt//", "a")), ("a".into(), "rt/a".into(), "rt/a".into(), "rt//a".into()));
+        assert_eq!(
+            (child_name("", "a"), child_name("rt", "a"), child_name("rt/", "a"), child_name("rt//", "a")),
+            ("a".into(), "rt/a".into(), "rt/a".into(), "rt//a".into())
+        );
     }
 
     /// Runs a search over `input` with `args`; returns the output.
@@ -1220,7 +1220,10 @@ mod tests {
         assert_eq!(grep(&["-n", "-B2", "-A1", "needle"], &text).lines().count(), 4);
         assert!(grep(&["-n", "-B2", "needle"], &text).starts_with("49999-line 49998\n50000-line 49999\n50001:"));
         assert_eq!(grep(&["-c", "-C3", "line 4999[89]"], &text), "2\n");
-        assert_eq!(grep(&["-n", "-C1", "^line 1000[05]$"], &text), "10000-line 9999\n10001:line 10000\n10002-line 10001\n--\n10005-line 10004\n10006:line 10005\n10007-line 10006\n");
+        assert_eq!(
+            grep(&["-n", "-C1", "^line 1000[05]$"], &text),
+            "10000-line 9999\n10001:line 10000\n10002-line 10001\n--\n10005-line 10004\n10006:line 10005\n10007-line 10006\n"
+        );
     }
 
     #[test]

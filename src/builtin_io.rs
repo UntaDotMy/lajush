@@ -160,11 +160,7 @@ pub(crate) fn quote(name: &str) -> String {
 /// alone does not call for quotes: it is the path separator here.
 pub(crate) fn maybe_quote(name: &str) -> String {
     let special = |c: char| c.is_whitespace() || "|&;<>()$`\"'*?[]=^{}".contains(c) || c.is_ascii_control();
-    if name.is_empty() || name.starts_with(['~', '#', '!']) || name.contains(special) {
-        quote(name)
-    } else {
-        name.to_string()
-    }
+    if name.is_empty() || name.starts_with(['~', '#', '!']) || name.contains(special) { quote(name) } else { name.to_string() }
 }
 
 /// A handle on `file` if it is a regular file; `None` for pipes, consoles

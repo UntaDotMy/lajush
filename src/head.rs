@@ -11,11 +11,11 @@
 //! after what was printed, as GNU leaves it, so `{ head -1; head -1; } < f`
 //! prints two lines. A usage error is reported before anything is written.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
-use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -387,9 +387,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
             match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
                 // Leave a regular file just after what was printed.
                 Some(mut file) => match file.stream_position() {
-                    Ok(start) => copy_part(&mut file, &mut out, options.mode, sep).and_then(|used| {
-                        file.seek(SeekFrom::Start(start + used)).map(drop).map_err(Failure::Read)
-                    }),
+                    Ok(start) => copy_part(&mut file, &mut out, options.mode, sep)
+                        .and_then(|used| file.seek(SeekFrom::Start(start + used)).map(drop).map_err(Failure::Read)),
                     Err(_) => copy_part(&mut file, &mut out, options.mode, sep).map(drop),
                 },
                 None => copy_part(&mut context.stdin(), &mut out, options.mode, sep).map(drop),
@@ -557,11 +556,8 @@ mod tests {
             (&["-5x", "f"], "invalid trailing option -- x"),
             (&["-n", "3 "], "invalid number of lines: '3 '"),
         ] {
-            let want = if want.starts_with("invalid number") {
-                ParseError::Count(want.to_string())
-            } else {
-                ParseError::Usage(want.to_string())
-            };
+            let want =
+                if want.starts_with("invalid number") { ParseError::Count(want.to_string()) } else { ParseError::Usage(want.to_string()) };
             assert_eq!(parse(args), Err(want), "{args:?}");
         }
     }

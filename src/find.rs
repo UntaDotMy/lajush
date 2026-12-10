@@ -327,7 +327,11 @@ enum Segment {
     Stop(Vec<u8>),
     /// `%` with its flags, width and precision, its letter and, for `%A`,
     /// `%B`, `%C` and `%T`, the time letter.
-    Directive { spec: String, conv: char, aux: char },
+    Directive {
+        spec: String,
+        conv: char,
+        aux: char,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -361,17 +365,44 @@ impl Exec {
 enum Test {
     True,
     False,
-    Name { pattern: Vec<char>, fold: bool },
-    Path { pattern: Vec<char>, fold: bool },
-    LinkName { pattern: Vec<char>, fold: bool },
+    Name {
+        pattern: Vec<char>,
+        fold: bool,
+    },
+    Path {
+        pattern: Vec<char>,
+        fold: bool,
+    },
+    LinkName {
+        pattern: Vec<char>,
+        fold: bool,
+    },
     Regex(Box<PathRegex>),
-    Type { letters: Vec<char>, xtype: bool },
-    Size { cmp: Cmp, n: u64, unit: u64 },
+    Type {
+        letters: Vec<char>,
+        xtype: bool,
+    },
+    Size {
+        cmp: Cmp,
+        n: u64,
+        unit: u64,
+    },
     /// `-atime` and kin: `reference` and the comparison as GNU's
     /// `pred_timewindow` takes them.
-    Window { which: Which, cmp: Cmp, reference: i128, window: i128 },
-    Newer { which: Which, reference: i128 },
-    Used { cmp: Cmp, reference: i128 },
+    Window {
+        which: Which,
+        cmp: Cmp,
+        reference: i128,
+        window: i128,
+    },
+    Newer {
+        which: Which,
+        reference: i128,
+    },
+    Used {
+        cmp: Cmp,
+        reference: i128,
+    },
     Empty,
     Readable,
     Writable,
@@ -384,14 +415,27 @@ enum Test {
     Group(String),
     NoUser,
     NoGroup,
-    SameFile { dev: u64, ino: u64 },
-    Perm { kind: PermKind, file: u32, dir: u32 },
+    SameFile {
+        dev: u64,
+        ino: u64,
+    },
+    Perm {
+        kind: PermKind,
+        file: u32,
+        dir: u32,
+    },
     FsType(String),
     Prune,
     Quit,
     Delete,
-    Print { out: Out, zero: bool },
-    Printf { out: Out, format: Vec<Segment> },
+    Print {
+        out: Out,
+        zero: bool,
+    },
+    Printf {
+        out: Out,
+        format: Vec<Segment>,
+    },
     Ls(Out),
     Exec(Box<Exec>),
 }
@@ -481,17 +525,11 @@ impl TreeBuilder {
         let Some(this) = self.toks.get(self.at) else { return Err(fatal("invalid expression")) };
         let expr = match this.kind {
             Kind::And | Kind::Or | Kind::Comma => {
-                return Err(fatal(format!(
-                    "invalid expression; you have used a binary operator '{}' with nothing before it.",
-                    this.name
-                )));
+                return Err(fatal(format!("invalid expression; you have used a binary operator '{}' with nothing before it.", this.name)));
             }
             Kind::Close => {
                 let Some(p) = prev else {
-                    return Err(fatal(format!(
-                        "invalid expression: expected expression before closing parentheses '{}'.",
-                        this.name
-                    )));
+                    return Err(fatal(format!("invalid expression: expected expression before closing parentheses '{}'.", this.name)));
                 };
                 let p = &self.toks[p];
                 if p.is_operator() && !this.artificial {
@@ -533,9 +571,7 @@ impl TreeBuilder {
                 }
                 let inner = self.get_expr(0, Some(me))?;
                 if !self.toks.get(self.at).is_some_and(|t| matches!(t.kind, Kind::Close)) {
-                    return Err(fatal(
-                        "invalid expression; I was expecting to find a ')' somewhere but did not see one.",
-                    ));
+                    return Err(fatal("invalid expression; I was expecting to find a ')' somewhere but did not see one."));
                 }
                 self.at += 1;
                 inner
@@ -594,17 +630,28 @@ enum Class {
 /// The class of a primary named without its first `-`.
 fn class_of(key: &str) -> Option<Class> {
     Some(match key {
-        "d" | "depth" | "files0-from" | "ignore_readdir_race" | "maxdepth" | "mindepth" | "mount" | "noleaf"
-        | "noignore_readdir_race" | "xdev" | "help" | "-help" | "version" | "-version" => Class::Option,
+        "d"
+        | "depth"
+        | "files0-from"
+        | "ignore_readdir_race"
+        | "maxdepth"
+        | "mindepth"
+        | "mount"
+        | "noleaf"
+        | "noignore_readdir_race"
+        | "xdev"
+        | "help"
+        | "-help"
+        | "version"
+        | "-version" => Class::Option,
         "daystart" | "follow" | "nowarn" | "regextype" | "warn" => Class::Positional,
         "!" | "not" | "(" | ")" | "," | "a" | "and" | "o" | "or" => Class::Punctuation,
-        "amin" | "anewer" | "atime" | "cmin" | "cnewer" | "ctime" | "context" | "empty" | "executable" | "false"
-        | "fstype" | "gid" | "group" | "ilname" | "iname" | "inum" | "ipath" | "iregex" | "iwholename" | "links"
-        | "lname" | "mmin" | "mtime" | "name" | "newer" | "nogroup" | "nouser" | "path" | "perm" | "readable"
-        | "regex" | "samefile" | "size" | "true" | "type" | "uid" | "used" | "user" | "wholename" | "writable"
-        | "xtype" => Class::Test,
-        "delete" | "exec" | "execdir" | "fls" | "fprint" | "fprint0" | "fprintf" | "ls" | "ok" | "okdir"
-        | "print" | "print0" | "printf" | "prune" | "quit" => Class::Action,
+        "amin" | "anewer" | "atime" | "cmin" | "cnewer" | "ctime" | "context" | "empty" | "executable" | "false" | "fstype" | "gid"
+        | "group" | "ilname" | "iname" | "inum" | "ipath" | "iregex" | "iwholename" | "links" | "lname" | "mmin" | "mtime" | "name"
+        | "newer" | "nogroup" | "nouser" | "path" | "perm" | "readable" | "regex" | "samefile" | "size" | "true" | "type" | "uid"
+        | "used" | "user" | "wholename" | "writable" | "xtype" => Class::Test,
+        "delete" | "exec" | "execdir" | "fls" | "fprint" | "fprint0" | "fprintf" | "ls" | "ok" | "okdir" | "print" | "print0"
+        | "printf" | "prune" | "quit" => Class::Action,
         _ => return None,
     })
 }
@@ -746,10 +793,7 @@ impl Parser<'_> {
                 }
                 "-D" => {
                     if self.at + 1 >= self.args.len() {
-                        return Err(Fatal(
-                            "find: Missing argument after the -D option.\nTry 'find --help' for more information.\n"
-                                .into(),
-                        ));
+                        return Err(Fatal("find: Missing argument after the -D option.\nTry 'find --help' for more information.\n".into()));
                     }
                     self.at += 1;
                 }
@@ -845,13 +889,8 @@ impl Parser<'_> {
                 last.artificial = true;
             }
         }
-        let has = |toks: &[Tok], f: fn(&Test) -> bool| {
-            toks.iter().any(|t| matches!(&t.kind, Kind::Primary(Some(test)) if f(test)))
-        };
-        if has(&self.toks, |t| matches!(t, Test::Delete))
-            && has(&self.toks, |t| matches!(t, Test::Prune))
-            && !self.o.explicit_depth
-        {
+        let has = |toks: &[Tok], f: fn(&Test) -> bool| toks.iter().any(|t| matches!(&t.kind, Kind::Primary(Some(test)) if f(test)));
+        if has(&self.toks, |t| matches!(t, Test::Delete)) && has(&self.toks, |t| matches!(t, Test::Prune)) && !self.o.explicit_depth {
             return Err(fatal(
                 "The -delete action automatically turns on -depth, but -prune does nothing when -depth is in effect.  If you want to carry on anyway, just explicitly use the -depth option.",
             ));
@@ -893,7 +932,9 @@ impl Parser<'_> {
             "version" | "-version" => return Ok(Some(Stop::Version)),
             "d" => {
                 if self.o.warnings {
-                    self.warn("warning: the -d option is deprecated; please use -depth instead, because the latter is a POSIX-compliant feature.");
+                    self.warn(
+                        "warning: the -d option is deprecated; please use -depth instead, because the latter is a POSIX-compliant feature.",
+                    );
                 }
                 self.o.depth_first = true;
                 self.o.explicit_depth = true;
@@ -914,14 +955,9 @@ impl Parser<'_> {
             "ignore_readdir_race" | "noignore_readdir_race" | "noleaf" => self.noop()?,
             "maxdepth" | "mindepth" => {
                 let Some(text) = self.arg() else { return Ok(Some(Stop::Invalid)) };
-                let depth = (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
-                    .then(|| text.parse::<usize>().ok())
-                    .flatten();
+                let depth = (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse::<usize>().ok()).flatten();
                 let Some(depth) = depth else {
-                    return Err(fatal(format!(
-                        "Expected a positive decimal integer argument to {name}, but got {}",
-                        quoted(&text)
-                    )));
+                    return Err(fatal(format!("Expected a positive decimal integer argument to {name}, but got {}", quoted(&text))));
                 };
                 if key == "maxdepth" {
                     self.o.maxdepth = depth;
@@ -962,11 +998,7 @@ impl Parser<'_> {
                 let Some(text) = self.arg() else { return Ok(Some(Stop::Invalid)) };
                 let Some(&(_, kind)) = REGEX_TYPES.iter().find(|(n, _)| *n == text) else {
                     let valid: Vec<String> = REGEX_TYPES.iter().map(|(n, _)| quoted(n)).collect();
-                    return Err(fatal(format!(
-                        "Unknown regular expression type {}; valid types are {}.",
-                        quoted(&text),
-                        valid.join(", ")
-                    )));
+                    return Err(fatal(format!("Unknown regular expression type {}; valid types are {}.", quoted(&text), valid.join(", "))));
                 };
                 self.o.regex = kind;
                 self.noop()?
@@ -1175,9 +1207,10 @@ impl Parser<'_> {
             _ => Which::Modify,
         };
         let time = if b[7] == b't' {
-            let date = self.host.zoned(nanos(self.host.now)).and_then(|now| {
-                parse_datetime::parse_datetime_at_date(now, reference.as_str()).ok()?.as_zoned().cloned()
-            });
+            let date = self
+                .host
+                .zoned(nanos(self.host.now))
+                .and_then(|now| parse_datetime::parse_datetime_at_date(now, reference.as_str()).ok()?.as_zoned().cloned());
             let Some(date) = date else {
                 return Err(fatal(format!("I cannot figure out how to interpret {} as a date or time", quoted(&reference))));
             };
@@ -1253,14 +1286,7 @@ impl Parser<'_> {
         }
         let words = self.args[start..if multiple { end - 1 } else { end }].to_vec();
         self.at = end + 1;
-        self.primary(Test::Exec(Box::new(Exec {
-            kind,
-            words,
-            multiple,
-            batch: Vec::new(),
-            batch_len: 0,
-            batch_dir: None,
-        })))?;
+        self.primary(Test::Exec(Box::new(Exec { kind, words, multiple, batch: Vec::new(), batch_len: 0, batch_dir: None })))?;
         Ok(None)
     }
 
@@ -1376,10 +1402,7 @@ impl Parser<'_> {
                             }
                         },
                         Some(k) if b"{[(".contains(&k) => {
-                            return Err(fatal(format!(
-                                "error: the format directive `%{}' is reserved for future use",
-                                char::from(k)
-                            )));
+                            return Err(fatal(format!("error: the format directive `%{}' is reserved for future use", char::from(k))));
                         }
                         Some(k) => {
                             self.warn(format!("warning: unrecognized format directive `%{}'", char::from(k)));
@@ -1461,9 +1484,7 @@ fn type_letters(text: &str, name: &str) -> Result<Vec<char>, Fatal> {
             }
             i += 1;
             if i == chars.len() {
-                return Err(fatal(format!(
-                    "Last file type in list argument to {name} is missing, i.e., list is ending on: ','"
-                )));
+                return Err(fatal(format!("Last file type in list argument to {name} is missing, i.e., list is ending on: ','")));
             }
         }
     }
@@ -1716,12 +1737,8 @@ impl Entry {
 
     fn mode_string(&mut self) -> String {
         let m = self.meta().clone();
-        let stat = Stat {
-            is_dir: m.is_dir(),
-            is_symlink: m.file_type().is_symlink(),
-            readonly: m.permissions().readonly(),
-            ..Stat::default()
-        };
+        let stat =
+            Stat { is_dir: m.is_dir(), is_symlink: m.file_type().is_symlink(), readonly: m.permissions().readonly(), ..Stat::default() };
         ls::stat_mode_string(&stat, ls::exec_extension(&rawbytes::encode(match_name(&self.path))))
     }
 }
@@ -1976,16 +1993,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 return;
             }
         };
-        let mut root = Entry {
-            path: text.to_string(),
-            fs: fs_path,
-            depth: 0,
-            start_len: text.len(),
-            follow,
-            lmeta,
-            fmeta: None,
-            stat: None,
-        };
+        let mut root =
+            Entry { path: text.to_string(), fs: fs_path, depth: 0, start_len: text.len(), follow, lmeta, fmeta: None, stat: None };
         self.start_dev = if self.o.xdev { root.stat(false).map(|s| s.dev) } else { None };
         self.walk(expr, root).await;
     }
@@ -2198,12 +2207,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         let name = words[0].clone();
         let result = match dir {
             None => {
-                let mut cmd = commands::SimpleCommand::new(
-                    commands::ShellForCommand::ParentShell(&mut *self.ctx.shell),
-                    params,
-                    name,
-                    args,
-                );
+                let mut cmd =
+                    commands::SimpleCommand::new(commands::ShellForCommand::ParentShell(&mut *self.ctx.shell), params, name, args);
                 cmd.use_functions = false;
                 cmd.execute().await
             }
@@ -2404,16 +2409,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
     fn ctime(&self, t: i128) -> String {
         let Some(z) = self.zoned(t) else { return self.date(t, '@') };
         let names = ls::strftime(&z, "%a %b").unwrap_or_default();
-        format!(
-            "{} {:2} {:02}:{:02}:{:02}.{:09}0 {:04}",
-            names,
-            z.day(),
-            z.hour(),
-            z.minute(),
-            z.second(),
-            z.subsec_nanosecond(),
-            z.year()
-        )
+        format!("{} {:2} {:02}:{:02}:{:02}.{:09}0 {:04}", names, z.day(), z.hour(), z.minute(), z.second(), z.subsec_nanosecond(), z.year())
     }
 
     /// GNU's `format_date`: `%Tk` and kin.
@@ -2499,11 +2495,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             'S' => {
                 let size = e.meta().len();
                 let blocks = e.stat(false).map_or(0, |s| s.blocks);
-                let v = if size == 0 {
-                    if blocks == 0 { 1.0 } else { f64::INFINITY }
-                } else {
-                    (blocks as f64 * 512.0) / size as f64
-                };
+                let v = if size == 0 { if blocks == 0 { 1.0 } else { f64::INFINITY } } else { (blocks as f64 * 512.0) / size as f64 };
                 spec.general(v)
             }
             'y' => text(&type_letter(e.meta()).to_string()),
@@ -2540,10 +2532,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         let now = nanos(self.host.now);
         let six_months = 31_556_952 / 2 * NANOS;
         let recent = now - six_months < mtime && mtime <= now;
-        let date = self
-            .zoned(mtime)
-            .and_then(|z| ls::strftime(&z, if recent { "%b %e %H:%M" } else { "%b %e  %Y" }))
-            .unwrap_or_default();
+        let date = self.zoned(mtime).and_then(|z| ls::strftime(&z, if recent { "%b %e %H:%M" } else { "%b %e  %Y" })).unwrap_or_default();
         let mut line = format!("{ino:>9} {blocks:>6} {mode} {nlink:>3} {owner:<8} {group:<8} {size:>8} {date} ").into_bytes();
         line.extend(rawbytes::encode(&e.path).iter());
         if e.lmeta.file_type().is_symlink()
@@ -2813,14 +2802,8 @@ mod tests {
         assert_eq!(error_of(&["t", "-type", "x"]), "find: Unknown argument to -type: x\n");
         assert_eq!(error_of(&["t", "-size", "5q"]), "find: invalid -size type `q'\n");
         assert_eq!(error_of(&["t", "-printf", "%"]), "find: error: % at end of format string\n");
-        assert_eq!(
-            error_of(&["t", "-exec", "echo", "{}", "{}", "+"]),
-            "find: Only one instance of {} is supported with -exec ... +\n"
-        );
-        assert_eq!(
-            error_of(&["t", "-maxdepth", "-1"]),
-            "find: Expected a positive decimal integer argument to -maxdepth, but got '-1'\n"
-        );
+        assert_eq!(error_of(&["t", "-exec", "echo", "{}", "{}", "+"]), "find: Only one instance of {} is supported with -exec ... +\n");
+        assert_eq!(error_of(&["t", "-maxdepth", "-1"]), "find: Expected a positive decimal integer argument to -maxdepth, but got '-1'\n");
         assert_eq!(error_of(&["t", "-print"]), "");
         assert_eq!(error_of(&["t", "-name", "a", "-print", ",", "-true"]), "");
     }

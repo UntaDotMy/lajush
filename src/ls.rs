@@ -151,12 +151,8 @@ enum Indicator {
     Classify,
 }
 
-const INDICATORS: &[(&str, Indicator)] = &[
-    ("none", Indicator::None),
-    ("slash", Indicator::Slash),
-    ("file-type", Indicator::FileType),
-    ("classify", Indicator::Classify),
-];
+const INDICATORS: &[(&str, Indicator)] =
+    &[("none", Indicator::None), ("slash", Indicator::Slash), ("file-type", Indicator::FileType), ("classify", Indicator::Classify)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum When {
@@ -410,9 +406,9 @@ fn try_restyled(arg: &[u8], style: Style, elide_flag: bool, too: Option<&[bool; 
                     (1, (b' '..=b'~').contains(&c))
                 } else {
                     match crate::utf8::decode(&arg[i..]) {
-                    crate::utf8::Decoded::Char(ch, len) => (len, printable_char(ch)),
-                    crate::utf8::Decoded::Short => (n - i, false),
-                    crate::utf8::Decoded::Invalid => (0, false),
+                        crate::utf8::Decoded::Char(ch, len) => (len, printable_char(ch)),
+                        crate::utf8::Decoded::Short => (n - i, false),
+                        crate::utf8::Decoded::Invalid => (0, false),
                     }
                 };
                 compat = printable;
@@ -616,7 +612,9 @@ fn human(n: u64, opts: u32, from: u64, to: u64) -> String {
                 }
                 let v = damt / e;
                 let one = format!("{:.1}", adjust(v));
-                if 1 + 2 + usize::from(opts & HUMAN_BASE_1024 == 0) < one.len() || (opts & HUMAN_SUPPRESS_POINT_ZERO != 0 && one.ends_with('0')) {
+                if 1 + 2 + usize::from(opts & HUMAN_BASE_1024 == 0) < one.len()
+                    || (opts & HUMAN_SUPPRESS_POINT_ZERO != 0 && one.ends_with('0'))
+                {
                     digits.push_str(&format!("{:.0}", adjust(v * 10.0) / 10.0));
                 } else {
                     digits.push_str(&one);
@@ -892,7 +890,9 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(Optio
             Item::Long("indicator-style", v) => {
                 o.indicator = argmatch("--indicator-style", &value(v), INDICATORS).map_err(Stop::BadArgument)?;
             }
-            Item::Long("quoting-style", v) => quoting_opt = Some(argmatch("--quoting-style", &value(v), STYLES).map_err(Stop::BadArgument)?),
+            Item::Long("quoting-style", v) => {
+                quoting_opt = Some(argmatch("--quoting-style", &value(v), STYLES).map_err(Stop::BadArgument)?)
+            }
             Item::Long("time-style", v) => time_style = Some(value(v)),
             Item::Long("show-control-chars", _) => hide_control = Some(false),
             Item::Long("block-size", v) => {
@@ -1221,7 +1221,9 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         let check_stat = command_line_arg
             || format_needs_stat
             || (format_needs_type && ftype == FileType::Unknown)
-            || ((o.print_inode || format_needs_type) && matches!(ftype, FileType::Symlink | FileType::Unknown) && (o.deref == Deref::Always || o.dirs_first))
+            || ((o.print_inode || format_needs_type)
+                && matches!(ftype, FileType::Symlink | FileType::Unknown)
+                && (o.deref == Deref::Always || o.dirs_first))
             || o.print_inode
             || (matches!(ftype, FileType::Normal | FileType::Unknown) && o.indicator == Indicator::Classify);
         let full_name = match dirname {
@@ -1248,9 +1250,8 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 Err(e) => {
                     let ignorable = e.kind() == io::ErrorKind::NotFound;
                     if !command_line_arg && ignorable {
-                        let dangling = deref
-                            && matches!(ftype, FileType::Symlink | FileType::Unknown)
-                            && win::stat(&path, false, false).is_ok();
+                        let dangling =
+                            deref && matches!(ftype, FileType::Symlink | FileType::Unknown) && win::stat(&path, false, false).is_ok();
                         if !dangling {
                             return 0;
                         }
@@ -1294,7 +1295,10 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     }
                 }
                 Err(e) => {
-                    self.fail(command_line_arg, format!("cannot read symbolic link {}: {}", quoteaf(&rawbytes::encode(&full_name)), error_text(&e)));
+                    self.fail(
+                        command_line_arg,
+                        format!("cannot read symbolic link {}: {}", quoteaf(&rawbytes::encode(&full_name)), error_text(&e)),
+                    );
                 }
             }
         }
@@ -1354,7 +1358,10 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 }
                 Err(e) => {
                     if e.kind() != io::ErrorKind::NotFound {
-                        self.fail(command_line_arg, format!("cannot determine device and inode of {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)));
+                        self.fail(
+                            command_line_arg,
+                            format!("cannot determine device and inode of {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)),
+                        );
                     }
                     return Ok(());
                 }
@@ -1585,7 +1592,11 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         }
         if o.print_block_size {
             let blocks = if f.stat_ok { human(f.stat.blocks, o.human_opts, 512, o.block_size) } else { "?".into() };
-            let pad = if self.widths.block_size != 0 && o.format != Format::Commas { self.widths.block_size.saturating_sub(blocks.len()) } else { 0 };
+            let pad = if self.widths.block_size != 0 && o.format != Format::Commas {
+                self.widths.block_size.saturating_sub(blocks.len())
+            } else {
+                0
+            };
             out.extend(std::iter::repeat_n(b' ', pad));
             out.extend_from_slice(blocks.as_bytes());
             out.push(b' ');
@@ -1787,15 +1798,13 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         let nlink = if f.stat_ok { f.stat.nlink.to_string() } else { "?".into() };
         let width = self.widths.nlink;
         line.extend_from_slice(format!("{mode} {nlink:>width$} ").as_bytes());
-        let name_field = |line: &mut Vec<u8>, name: Option<&str>, id: u64, width: usize| {
-            match name {
-                Some(n) => {
-                    let pad = width.saturating_sub(text_width(n.as_bytes()));
-                    line.extend_from_slice(n.as_bytes());
-                    line.extend(std::iter::repeat_n(b' ', pad + 1));
-                }
-                None => line.extend_from_slice(format!("{id:>width$} ").as_bytes()),
+        let name_field = |line: &mut Vec<u8>, name: Option<&str>, id: u64, width: usize| match name {
+            Some(n) => {
+                let pad = width.saturating_sub(text_width(n.as_bytes()));
+                line.extend_from_slice(n.as_bytes());
+                line.extend(std::iter::repeat_n(b' ', pad + 1));
             }
+            None => line.extend_from_slice(format!("{id:>width$} ").as_bytes()),
         };
         if o.print_owner {
             name_field(&mut line, owner_name(f, true, o).as_deref(), f.stat.owner_id, self.widths.owner);
@@ -2174,9 +2183,7 @@ pub(crate) mod win {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
-    use windows_sys::Win32::Security::{
-        GROUP_SECURITY_INFORMATION, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSID, SID_NAME_USE,
-    };
+    use windows_sys::Win32::Security::{GROUP_SECURITY_INFORMATION, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSID, SID_NAME_USE};
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
@@ -2261,7 +2268,10 @@ pub(crate) mod win {
         }
         let mut standard: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
         // SAFETY: as above.
-        if unsafe { GetFileInformationByHandleEx(h.0, FileStandardInfo, (&raw mut standard).cast(), size_of::<FILE_STANDARD_INFO>() as u32) } != 0 {
+        if unsafe {
+            GetFileInformationByHandleEx(h.0, FileStandardInfo, (&raw mut standard).cast(), size_of::<FILE_STANDARD_INFO>() as u32)
+        } != 0
+        {
             s.blocks = u64::try_from(standard.AllocationSize).unwrap_or(0).div_ceil(512);
         } else {
             s.blocks = s.size.div_ceil(512);

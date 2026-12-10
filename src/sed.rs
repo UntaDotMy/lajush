@@ -19,10 +19,10 @@ use crate::gnu_regex::{self, Syntax};
 use crate::posix_match::Regex;
 use crate::utf8;
 use brush_core::ExecutionResult;
-use brush_core::openfiles::OpenFiles;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::OpenFiles;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::PathBuf;
@@ -1536,8 +1536,8 @@ impl<'h> Editor<'h> {
         if let Some(i) = self.out.files.iter().position(|f| f.name == name) {
             return Ok(Out::File(i));
         }
-        let file = File::create((self.host.path)(&name))
-            .map_err(|e| Exit::panic(format!("couldn't open file {name}: {}", os_error_text(&e))))?;
+        let file =
+            File::create((self.host.path)(&name)).map_err(|e| Exit::panic(format!("couldn't open file {name}: {}", os_error_text(&e))))?;
         self.out.files.push(WriteFile { name, w: BufWriter::with_capacity(CHUNK, file), missing_newline: false });
         Ok(Out::File(self.out.files.len() - 1))
     }
@@ -1648,7 +1648,8 @@ impl<'h> Editor<'h> {
                         && c2 != b'\n'
                         && Some(c2) != slash
                     {
-                        let _ = writeln!(self.out.stderr, "sed: warning: using \"\\{}\" in the 's' command is not portable", char::from(c2));
+                        let _ =
+                            writeln!(self.out.stderr, "sed: warning: using \"\\{}\" in the 's' command is not portable", char::from(c2));
                     }
                     b.push(c2);
                     continue;
@@ -1932,9 +1933,8 @@ impl<'h> Editor<'h> {
                 return Err(Exit::panic(format!("couldn't edit {}: not a regular file", self.input.name)));
             }
             let dir = path.parent().map_or_else(|| PathBuf::from("."), PathBuf::from);
-            let (temp, w) = temp_file(&dir).map_err(|(t, e)| {
-                Exit::panic(format!("couldn't open temporary file {}: {}", t.display(), os_error_text(&e)))
-            })?;
+            let (temp, w) = temp_file(&dir)
+                .map_err(|(t, e)| Exit::panic(format!("couldn't open temporary file {}: {}", t.display(), os_error_text(&e))))?;
             self.out.temp = Some((temp, BufWriter::with_capacity(CHUNK, w)));
             self.out.main_missing = false;
             self.input.target = Some(path);
@@ -1962,9 +1962,8 @@ impl<'h> Editor<'h> {
         }
         let extension = self.o.in_place.clone().unwrap_or_default();
         let rename = |from: &PathBuf, to: &PathBuf| {
-            std::fs::rename(from, to).map_err(|e| {
-                Exit::panic(format!("cannot rename {} to {}: {}", from.display(), to.display(), os_error_text(&e)))
-            })
+            std::fs::rename(from, to)
+                .map_err(|e| Exit::panic(format!("cannot rename {} to {}: {}", from.display(), to.display(), os_error_text(&e))))
         };
         if extension != "*" {
             let backup = (self.host.path)(&extension.replace('*', &self.input.name));
@@ -2693,9 +2692,8 @@ impl<'h> Editor<'h> {
         }
         // GNU's shortcuts for an empty replacement at either end leave its
         // accumulator (and so `accum_chomped`) alone.
-        let shortcut = sub.parts.is_empty()
-            && sub.numb <= 1
-            && regs[0].is_some_and(|(s, e)| (s == 0 && !sub.global) || e == self.line.text.len());
+        let shortcut =
+            sub.parts.is_empty() && sub.numb <= 1 && regs[0].is_some_and(|(s, e)| (s == 0 && !sub.global) || e == self.line.text.len());
         let (mut start, mut last_end, mut count) = (0, 0, 0);
         let line_len = self.line.text.len();
         let mut accum = Vec::with_capacity(line_len);
@@ -2727,8 +2725,7 @@ impl<'h> Editor<'h> {
             };
             start = offset + matched;
             last_end = end;
-            if !(again && start <= line_len && self.regexes[r].search(&self.line.text, start, groups, &mut regs).map_err(Exit::panic)?)
-            {
+            if !(again && start <= line_len && self.regexes[r].search(&self.line.text, start, groups, &mut regs).map_err(Exit::panic)?) {
                 break;
             }
         }
@@ -2952,10 +2949,7 @@ mod tests {
         let args: Vec<String> = ["--qu", "--s", "--expr=p"].iter().map(|s| (*s).to_owned()).collect();
         let mut g = GetOpt { args: &args, next: 0, cluster: None, operands: Vec::new(), in_order: false, done: false };
         assert_eq!(g.next_option().unwrap().unwrap(), ('n', None));
-        assert_eq!(
-            g.next_option().unwrap().unwrap_err(),
-            "option '--s' is ambiguous; possibilities: '--silent' '--sandbox' '--separate'"
-        );
+        assert_eq!(g.next_option().unwrap().unwrap_err(), "option '--s' is ambiguous; possibilities: '--silent' '--sandbox' '--separate'");
         assert_eq!(g.next_option().unwrap().unwrap(), ('e', Some("p".into())));
     }
 }

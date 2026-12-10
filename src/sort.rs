@@ -7,11 +7,11 @@
 //! and then change nothing. `-g` reads numbers as `f64` where GNU uses
 //! `long double`.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::rawbytes;
-use brush_core::ExecutionResult;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fs::{File, OpenOptions};
@@ -1624,10 +1624,7 @@ impl<SE: ShellExtensions> Io<'_, '_, SE> {
 /// The NUL-separated names `--files0-from` gives.
 fn files_from<SE: ShellExtensions>(io: &Io<'_, '_, SE>, from: &str, operands: &[String]) -> Result<Vec<String>, Stop> {
     if let Some(first) = operands.first() {
-        return Err(Stop::Usage(
-            format!("extra operand {}\nfile operands cannot be combined with --files0-from", quote(first)),
-            FAILURE,
-        ));
+        return Err(Stop::Usage(format!("extra operand {}\nfile operands cannot be combined with --files0-from", quote(first)), FAILURE));
     }
     let data = io.read(from, "open failed").map_err(|Fatal(m)| Stop::Fatal(m))?;
     let mut names: Vec<&[u8]> = data.split(|&b| b == 0).collect();
@@ -1640,10 +1637,7 @@ fn files_from<SE: ShellExtensions>(io: &Io<'_, '_, SE>, from: &str, operands: &[
     let mut files = Vec::new();
     for (n, name) in names.iter().enumerate() {
         if *name == b"-" {
-            return Err(Stop::Fatal(format!(
-                "when reading file names from standard input, no file name of {} allowed",
-                quote("-")
-            )));
+            return Err(Stop::Fatal(format!("when reading file names from standard input, no file name of {} allowed", quote("-"))));
         }
         if name.is_empty() {
             return Err(Stop::Fatal(format!("{}:{}: invalid zero-length file name", maybe_quote(from), n + 1)));

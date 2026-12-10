@@ -49,10 +49,13 @@ fn main() {
             let _ = to_a.send(());
         }
     });
-    row("thread round trip (mpsc)", stage(|| {
-        to_b.send(()).unwrap();
-        a_in.recv().unwrap();
-    }));
+    row(
+        "thread round trip (mpsc)",
+        stage(|| {
+            to_b.send(()).unwrap();
+            a_in.recv().unwrap();
+        }),
+    );
     drop(to_b);
 
     // The same over two anonymous pipes.
@@ -67,19 +70,28 @@ fn main() {
         }
     });
     let mut byte = [0u8];
-    row("thread round trip (pipes)", stage(|| {
-        a_w.write_all(&[1]).unwrap();
-        a_r.read_exact(&mut byte).unwrap();
-    }));
+    row(
+        "thread round trip (pipes)",
+        stage(|| {
+            a_w.write_all(&[1]).unwrap();
+            a_r.read_exact(&mut byte).unwrap();
+        }),
+    );
     drop(a_w);
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    row("spawn_blocking round trip, from a task", stage(|| {
-        rt.block_on(async { tokio::spawn(async { tokio::task::spawn_blocking(|| ()).await.unwrap() }).await.unwrap() });
-    }));
-    row("empty task round trip (baseline for the row above)", stage(|| {
-        rt.block_on(async { tokio::spawn(async {}).await.unwrap() });
-    }));
+    row(
+        "spawn_blocking round trip, from a task",
+        stage(|| {
+            rt.block_on(async { tokio::spawn(async { tokio::task::spawn_blocking(|| ()).await.unwrap() }).await.unwrap() });
+        }),
+    );
+    row(
+        "empty task round trip (baseline for the row above)",
+        stage(|| {
+            rt.block_on(async { tokio::spawn(async {}).await.unwrap() });
+        }),
+    );
 
     let template = rt.block_on(lajush::engine::new_shell()).unwrap();
     row("shell clone + drop", stage(|| drop(template.clone())));
@@ -108,18 +120,17 @@ fn main() {
     });
     spare.clear();
 
-    let program = WorkerProgram {
-        program: env!("CARGO_BIN_EXE_lajush").into(),
-        args: vec!["worker".into()],
-        envs: Vec::new(),
-    };
+    let program = WorkerProgram { program: env!("CARGO_BIN_EXE_lajush").into(), args: vec!["worker".into()], envs: Vec::new() };
     let mut session = Session::new(Config::default(), program);
     let flag = AtomicBool::new(false);
     for command in ["true", "echo hi"] {
-        row(&format!("Session::run({command:?}), no MCP"), stage(|| {
-            let o = session.run(command, None, None, Some(&flag));
-            assert!(o.stderr.is_empty(), "{}", o.stderr);
-        }));
+        row(
+            &format!("Session::run({command:?}), no MCP"),
+            stage(|| {
+                let o = session.run(command, None, None, Some(&flag));
+                assert!(o.stderr.is_empty(), "{}", o.stderr);
+            }),
+        );
     }
 
     println!("\n{table}");

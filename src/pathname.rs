@@ -4,10 +4,10 @@
 
 use std::io::{self, Write};
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::ExecutionResult;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, describe, gnu_quote};
 use crate::getopt::{Item, Spec, scan, scan_to_operand};
@@ -59,7 +59,9 @@ pub(crate) fn base_name<'n>(name: &'n [u8], suffix: Option<&[u8]>) -> &'n [u8] {
     let start = last_component(name);
     let base = if start == name.len() { &name[..base_len(name)] } else { &name[start..start + base_len(&name[start..])] };
     match suffix {
-        Some(s) if !base.first().is_some_and(|&b| is_slash(b)) && base.len() > s.len() && base.ends_with(s) => &base[..base.len() - s.len()],
+        Some(s) if !base.first().is_some_and(|&b| is_slash(b)) && base.len() > s.len() && base.ends_with(s) => {
+            &base[..base.len() - s.len()]
+        }
         _ => base,
     }
 }
@@ -71,12 +73,7 @@ const BASENAME_SPEC: Spec = Spec {
     long: &[("multiple", false), ("suffix", true), ("zero", false), ("help", false), ("version", false)],
 };
 
-const DIRNAME_SPEC: Spec = Spec {
-    flags: "z",
-    valued: "",
-    optional: &[],
-    long: &[("zero", false), ("help", false), ("version", false)],
-};
+const DIRNAME_SPEC: Spec = Spec { flags: "z", valued: "", optional: &[], long: &[("zero", false), ("help", false), ("version", false)] };
 
 const BASENAME_USAGE: &str = "Usage: basename NAME [SUFFIX]
   or:  basename OPTION... NAME...
@@ -269,7 +266,17 @@ mod tests {
 
     #[test]
     fn dir_lengths_as_gnulib() {
-        for (name, want) in [("/a/b/c", "/a/b"), ("/a/b/", "/a"), ("a", ""), ("/", "/"), ("//a", "/"), ("//a//b//", "//a"), ("", ""), ("..", ""), ("C:\\d\\f", "C:\\d")] {
+        for (name, want) in [
+            ("/a/b/c", "/a/b"),
+            ("/a/b/", "/a"),
+            ("a", ""),
+            ("/", "/"),
+            ("//a", "/"),
+            ("//a//b//", "//a"),
+            ("", ""),
+            ("..", ""),
+            ("C:\\d\\f", "C:\\d"),
+        ] {
             assert_eq!(&name[..dir_len(name.as_bytes())], want, "{name}");
         }
     }

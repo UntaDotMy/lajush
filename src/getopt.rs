@@ -84,13 +84,7 @@ pub(crate) fn argmatch<T: Copy + PartialEq>(option: &str, value: &str, table: &[
 
 /// Scans into `items`; returns the index of the first operand when `stop`
 /// (ending the scan there), else `args.len()`.
-fn scan_into(
-    args: &[&str],
-    spec: &Spec,
-    items: &mut Vec<Item>,
-    end: &mut Option<usize>,
-    stop: bool,
-) -> Result<usize, String> {
+fn scan_into(args: &[&str], spec: &Spec, items: &mut Vec<Item>, end: &mut Option<usize>, stop: bool) -> Result<usize, String> {
     let mut i = 0;
     let mut options_ended = false;
     while i < args.len() {
@@ -238,12 +232,7 @@ mod tests {
     fn optional_values_need_an_equals_sign() {
         assert_eq!(
             all(&["--color", "v", "--col=x", "--color="]),
-            Ok(vec![
-                Long("color", None),
-                Operand("v".into()),
-                Long("color", Some("x".into())),
-                Long("color", Some(String::new())),
-            ])
+            Ok(vec![Long("color", None), Operand("v".into()), Long("color", Some("x".into())), Long("color", Some(String::new())),])
         );
     }
 

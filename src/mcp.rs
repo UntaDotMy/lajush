@@ -151,12 +151,10 @@ impl Server {
                     drop(state);
                     self.run_calls(id, params);
                 }
-                Message::Cancel(id) => {
-                    match &state.running {
-                        Some((running, flag)) if *running == id => flag.store(true, Ordering::Release),
-                        _ => state.queue.retain(|(queued, _)| *queued != id),
-                    }
-                }
+                Message::Cancel(id) => match &state.running {
+                    Some((running, flag)) if *running == id => flag.store(true, Ordering::Release),
+                    _ => state.queue.retain(|(queued, _)| *queued != id),
+                },
                 Message::Request(id, method, params) => {
                     drop(state);
                     self.answer(id, &method, &params);
@@ -208,12 +206,8 @@ impl Server {
             }
             state.running = Some((id.clone(), flag.clone()));
         }
-        let outcome = self.session.lock().unwrap_or_else(PoisonError::into_inner).run(
-            &run.command,
-            run.cwd.as_deref(),
-            run.timeout,
-            Some(&*flag),
-        );
+        let outcome =
+            self.session.lock().unwrap_or_else(PoisonError::into_inner).run(&run.command, run.cwd.as_deref(), run.timeout, Some(&*flag));
         self.state().running = None;
         // A cancelled request gets no reply.
         if outcome.status != Status::Cancelled {
@@ -339,9 +333,7 @@ impl RunArgs {
         let timeout = match arguments.get("timeout_ms") {
             None | Some(Value::Null) => None,
             Some(value) => {
-                let ms = value
-                    .as_u64()
-                    .ok_or_else(|| format!("`timeout_ms` must be a whole number of milliseconds, not {value}"))?;
+                let ms = value.as_u64().ok_or_else(|| format!("`timeout_ms` must be a whole number of milliseconds, not {value}"))?;
                 Some(CallTimeout::from_millis("timeout_ms", ms).map_err(|e| e.0)?)
             }
         };

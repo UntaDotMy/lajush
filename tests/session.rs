@@ -146,11 +146,7 @@ fn huge_output_is_cut_and_returns() {
 
 #[test]
 fn a_worker_that_never_starts_is_given_up_on() {
-    let program = WorkerProgram {
-        program: "cmd".into(),
-        args: vec!["/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
-        envs: Vec::new(),
-    };
+    let program = WorkerProgram { program: "cmd".into(), args: vec!["/c".into(), "ping -n 30 127.0.0.1 >nul".into()], envs: Vec::new() };
     let mut s = Session::new(config(&[("LAJUSH_READY_MS", "500")]), program);
     let start = Instant::now();
     let o = s.run("echo hi", None, None, None);

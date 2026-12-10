@@ -153,9 +153,7 @@ fn rewrite_word(word: &str) -> Option<String> {
         return None;
     }
     // `\\server\share…`; a bare `\\r` or `\\n` is an escaped backslash in bash.
-    let unc = word
-        .strip_prefix(r"\\")
-        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && has_path_separator(rest));
+    let unc = word.strip_prefix(r"\\").filter(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && has_path_separator(rest));
     let body = unc.unwrap_or(word);
     if unc.is_none() && !has_drive_prefix(body) && !has_path_separator(body) {
         return None;

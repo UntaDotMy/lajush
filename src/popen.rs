@@ -13,7 +13,11 @@ use brush_core::{ShellValue, ShellVariable, rawbytes};
 /// `shell`'s exported variables and working directory, reads nothing, and
 /// writes its errors to `stderr`. Returns what it wrote to its standard
 /// output, not its status (GNU `sed` does not look at it).
-pub(crate) fn run_command<SE: ShellExtensions>(shell: &brush_core::Shell<SE>, stderr: Option<OpenFile>, command: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn run_command<SE: ShellExtensions>(
+    shell: &brush_core::Shell<SE>,
+    stderr: Option<OpenFile>,
+    command: &[u8],
+) -> Result<Vec<u8>, String> {
     run(shell, &rawbytes::decode(command), None, None, stderr).map(|(_, out)| out)
 }
 

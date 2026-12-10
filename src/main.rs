@@ -15,9 +15,10 @@ fn main() -> ExitCode {
     // A bundled command is run by starting this program again with its name
     // first (`bash.exe seq 2`; Windows has no separate argv[0]); bash would
     // only fail there, finding no script of that name.
-    let internal = args.first().and_then(|a| a.to_str()).is_some_and(|a| {
-        matches!(a, "worker" | "timeout-run") || (lajush::bundled::is_bundled(a) && !std::path::Path::new(a).exists())
-    });
+    let internal = args
+        .first()
+        .and_then(|a| a.to_str())
+        .is_some_and(|a| matches!(a, "worker" | "timeout-run") || (lajush::bundled::is_bundled(a) && !std::path::Path::new(a).exists()));
     if !internal && lajush::bash_cli::invoked_as_bash(std::path::Path::new(&argv0)) {
         #[cfg(windows)]
         lajush::job::keep_std_handles_private();

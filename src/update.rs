@@ -95,9 +95,7 @@ fn newest(current: &Release, releases: &serde_json::Value) -> Option<Found> {
             continue;
         }
         let url = |name: &str| {
-            r["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?["browser_download_url"]
-                .as_str()
-                .map(str::to_owned)
+            r["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?["browser_download_url"].as_str().map(str::to_owned)
         };
         if let (Some(program), Some(sums)) = (url(PROGRAM), url(SUMS)) {
             best = Some(Found { release, program, sums });

@@ -1130,7 +1130,11 @@ impl<'p> Interp<'p> {
                 a % b
             }
             BinOp::Pow => {
-                if b == b.trunc() && b.abs() < 1e9 { a.powi(b as i32) } else { a.powf(b) }
+                if b == b.trunc() && b.abs() < 1e9 {
+                    a.powi(b as i32)
+                } else {
+                    a.powf(b)
+                }
             }
         })
     }
@@ -2175,11 +2179,8 @@ impl<'p> Interp<'p> {
                 let name = if b == Builtin::Asort { "asort" } else { "asorti" };
                 self.need(args, 1, name)?;
                 let src = self.array_arg(&args[0], name, "first")?;
-                let mut items: Vec<Value> = if b == Builtin::Asort {
-                    src.borrow().values()
-                } else {
-                    src.borrow().keys().into_iter().map(Value::Str).collect()
-                };
+                let mut items: Vec<Value> =
+                    if b == Builtin::Asort { src.borrow().values() } else { src.borrow().keys().into_iter().map(Value::Str).collect() };
                 if b == Builtin::Asort {
                     items.sort_by(sort_order);
                 } else {
@@ -2689,7 +2690,13 @@ impl Scan<'_> {
             Expr::Field(x) | Expr::Group(x) | Expr::Not(x) | Expr::Neg(x) | Expr::Plus(x) => self.expr(x),
             Expr::Incr { target, .. } => self.expr(target),
             Expr::List(l) => l.iter().for_each(|x| self.expr(x)),
-            Expr::Assign(_, a, b) | Expr::And(a, b) | Expr::Or(a, b) | Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::Match(_, a, b) | Expr::Concat(a, b) => {
+            Expr::Assign(_, a, b)
+            | Expr::And(a, b)
+            | Expr::Or(a, b)
+            | Expr::Bin(_, a, b)
+            | Expr::Cmp(_, a, b)
+            | Expr::Match(_, a, b)
+            | Expr::Concat(a, b) => {
                 self.expr(a);
                 self.expr(b);
             }

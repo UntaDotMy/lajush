@@ -70,7 +70,13 @@ impl Spec {
             return self.float(v, 'f');
         }
         let t = v.trunc();
-        let u = if t < 0.0 { (t as i64) as u64 as u128 } else if t < 3.4e38 { t as u128 } else { u128::MAX };
+        let u = if t < 0.0 {
+            (t as i64) as u64 as u128
+        } else if t < 3.4e38 {
+            t as u128
+        } else {
+            u128::MAX
+        };
         let mut digits = match conv {
             'o' => format!("{u:o}"),
             'x' => format!("{u:x}"),

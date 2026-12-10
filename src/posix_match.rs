@@ -77,10 +77,8 @@ impl Regex {
             let nfa = thompson::Compiler::new().build_from_hir(&self.hir).map_err(|e| e.to_string())?;
             let config = hybrid::dfa::Config::new().match_kind(MatchKind::All).unicode_word_boundary(true);
             let dfa = hybrid::dfa::DFA::builder().configure(config).build_from_nfa(nfa.clone()).map_err(|e| e.to_string())?;
-            let pike = PikeVM::builder()
-                .configure(PikeVM::config().match_kind(MatchKind::All))
-                .build_from_nfa(nfa)
-                .map_err(|e| e.to_string())?;
+            let pike =
+                PikeVM::builder().configure(PikeVM::config().match_kind(MatchKind::All)).build_from_nfa(nfa).map_err(|e| e.to_string())?;
             let (dfa_cache, pike_cache, caps) = (dfa.create_cache(), pike.create_cache(), pike.create_captures());
             *longest = Some(Box::new(Longest { dfa, dfa_cache, pike, pike_cache, caps }));
         }

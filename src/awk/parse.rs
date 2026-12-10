@@ -70,13 +70,20 @@ pub(super) enum Expr {
     Match(bool, Box<Expr>, Box<Expr>),
     In(Vec<Expr>, Var),
     Concat(Box<Expr>, Box<Expr>),
-    Incr { pre: bool, delta: f64, target: Box<Expr> },
+    Incr {
+        pre: bool,
+        delta: f64,
+        target: Box<Expr>,
+    },
     /// A user function, by its index.
     Call(usize, Vec<Expr>),
     /// `@name(...)`: the function the variable names.
     Indirect(Var, Vec<Expr>),
     Builtin(Builtin, Vec<Expr>),
-    Getline { source: Source, target: Option<Box<Expr>> },
+    Getline {
+        source: Source,
+        target: Option<Box<Expr>>,
+    },
 }
 
 impl Expr {
@@ -184,8 +191,31 @@ impl From<LexError> for ParseError {
 
 /// The special variables, in the order their slots are numbered.
 pub(super) const SPECIALS: &[&str] = &[
-    "NF", "NR", "FNR", "FS", "OFS", "ORS", "RS", "FILENAME", "SUBSEP", "RSTART", "RLENGTH", "CONVFMT", "OFMT", "ENVIRON",
-    "ARGC", "ARGV", "RT", "IGNORECASE", "FIELDWIDTHS", "FPAT", "PROCINFO", "ERRNO", "BINMODE", "LINT", "TEXTDOMAIN",
+    "NF",
+    "NR",
+    "FNR",
+    "FS",
+    "OFS",
+    "ORS",
+    "RS",
+    "FILENAME",
+    "SUBSEP",
+    "RSTART",
+    "RLENGTH",
+    "CONVFMT",
+    "OFMT",
+    "ENVIRON",
+    "ARGC",
+    "ARGV",
+    "RT",
+    "IGNORECASE",
+    "FIELDWIDTHS",
+    "FPAT",
+    "PROCINFO",
+    "ERRNO",
+    "BINMODE",
+    "LINT",
+    "TEXTDOMAIN",
 ];
 
 /// Which kind of action is being read, for the checks gawk makes.
@@ -694,10 +724,7 @@ impl Parser {
             }
             Tok::Continue => {
                 if self.loops == 0 {
-                    return Err(ParseError::Error {
-                        at: self.tok.start,
-                        message: "`continue' is not allowed outside a loop".into(),
-                    });
+                    return Err(ParseError::Error { at: self.tok.start, message: "`continue' is not allowed outside a loop".into() });
                 }
                 self.advance()?;
                 StmtKind::Continue
@@ -708,10 +735,7 @@ impl Parser {
             }
             Tok::Return => {
                 if self.context != Context::Function {
-                    return Err(ParseError::Error {
-                        at: self.tok.start,
-                        message: "`return' used outside function context".into(),
-                    });
+                    return Err(ParseError::Error { at: self.tok.start, message: "`return' used outside function context".into() });
                 }
                 self.advance()?;
                 StmtKind::Return(if is_terminator(&self.tok.tok) { None } else { Some(self.expr(false)?) })
@@ -1062,7 +1086,10 @@ impl Parser {
                 self.opt_newlines()?;
                 self.expect(&Tok::RParen)?;
                 if list.len() > 1 {
-                    if self.tok.tok != Tok::In && !matches!(self.tok.tok, Tok::Gt | Tok::Append | Tok::Pipe) && !is_terminator(&self.tok.tok) {
+                    if self.tok.tok != Tok::In
+                        && !matches!(self.tok.tok, Tok::Gt | Tok::Append | Tok::Pipe)
+                        && !is_terminator(&self.tok.tok)
+                    {
                         return self.error();
                     }
                     return Ok(Expr::List(list));
@@ -1149,10 +1176,7 @@ impl Parser {
                     return Ok(Expr::Getline { source: Source::File(Box::new(file)), target });
                 }
                 if matches!(self.context, Context::BeginFile | Context::EndFile) {
-                    return Err(ParseError::Error {
-                        at,
-                        message: "non-redirected `getline' invalid inside `BEGINFILE' rule".into(),
-                    });
+                    return Err(ParseError::Error { at, message: "non-redirected `getline' invalid inside `BEGINFILE' rule".into() });
                 }
                 Ok(Expr::Getline { source: Source::Main, target })
             }

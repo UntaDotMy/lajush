@@ -129,7 +129,18 @@ mod tests {
         let release = Release::from_tag("v1.20.3").unwrap();
         assert_eq!(release, Release { lane: Lane::Release, version: [1, 20, 3], build: 0 });
         assert_eq!(release.tag(), "v1.20.3");
-        for bad in ["0.0.1", "v0.0", "v0.0.1.2", "v0.0.1-gamma.1", "v0.0.1-release.1", "v0.0.1-alpha", "v0.0.1-alpha.x", "v01.0.1", "v0.0.1-beta.07", "v0.0.-1"] {
+        for bad in [
+            "0.0.1",
+            "v0.0",
+            "v0.0.1.2",
+            "v0.0.1-gamma.1",
+            "v0.0.1-release.1",
+            "v0.0.1-alpha",
+            "v0.0.1-alpha.x",
+            "v01.0.1",
+            "v0.0.1-beta.07",
+            "v0.0.-1",
+        ] {
             assert_eq!(Release::from_tag(bad), None, "{bad}");
         }
     }

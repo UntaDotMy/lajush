@@ -100,13 +100,7 @@ impl Session {
     /// Runs `command` in `cwd` (the worker's own when `None`), stopping it
     /// after `timeout` (the configured one when `None`) or once `cancel` is
     /// set.
-    pub fn run(
-        &mut self,
-        command: &str,
-        cwd: Option<&str>,
-        timeout: Option<CallTimeout>,
-        cancel: Option<&AtomicBool>,
-    ) -> Outcome {
+    pub fn run(&mut self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: Option<&AtomicBool>) -> Outcome {
         let start = Instant::now();
         self.reap();
         let deadline = start + timeout.unwrap_or(self.config.timeout).get();
@@ -138,10 +132,7 @@ impl Session {
                 worker.stop();
                 self.replace();
                 let message = match e {
-                    NotReady::TimedOut => format!(
-                        "the worker did not start within {} ms (LAJUSH_READY_MS)",
-                        self.config.ready.as_millis()
-                    ),
+                    NotReady::TimedOut => format!("the worker did not start within {} ms (LAJUSH_READY_MS)", self.config.ready.as_millis()),
                     NotReady::Ended => "the worker ended while starting".into(),
                 };
                 return failed(Status::Error(message), start);

@@ -93,9 +93,8 @@ impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let d = Self::default();
         let frame_limit = number(&lookup, "LAJUSH_FRAME_LIMIT", u64::from(d.frame_limit), u64::from(MIN_FRAME_LIMIT), u64::MAX)?;
-        let frame_limit = u32::try_from(frame_limit).map_err(|_| {
-            ConfigError(format!("LAJUSH_FRAME_LIMIT={frame_limit} is too large; the most is {}", u32::MAX))
-        })?;
+        let frame_limit = u32::try_from(frame_limit)
+            .map_err(|_| ConfigError(format!("LAJUSH_FRAME_LIMIT={frame_limit} is too large; the most is {}", u32::MAX)))?;
         let ms = |d: Duration| d.as_millis() as u64;
         Ok(Self {
             frame_limit,
@@ -111,13 +110,7 @@ impl Config {
 }
 
 /// The whole number in `name`, `default` when unset; from `min` to `max`.
-fn number(
-    lookup: &impl Fn(&str) -> Option<String>,
-    name: &str,
-    default: u64,
-    min: u64,
-    max: u64,
-) -> Result<u64, ConfigError> {
+fn number(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: u64, min: u64, max: u64) -> Result<u64, ConfigError> {
     let Some(raw) = lookup(name) else { return Ok(default) };
     match raw.trim().parse::<u64>() {
         Ok(n) if n < min => Err(ConfigError(format!("{name}={raw} is too small; the least is {min}"))),
@@ -164,8 +157,7 @@ mod tests {
 
     #[test]
     fn the_largest_values_are_accepted() {
-        let c = with(&[("LAJUSH_TIMEOUT_MS", "86400000"), ("LAJUSH_DRAIN_MS", "60000"), ("LAJUSH_READY_MS", "600000")])
-            .unwrap();
+        let c = with(&[("LAJUSH_TIMEOUT_MS", "86400000"), ("LAJUSH_DRAIN_MS", "60000"), ("LAJUSH_READY_MS", "600000")]).unwrap();
         assert_eq!((c.timeout.get(), c.drain, c.ready), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY));
         assert!(std::time::Instant::now().checked_add(MAX_TIMEOUT).is_some());
     }

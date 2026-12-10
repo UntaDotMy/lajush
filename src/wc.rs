@@ -16,11 +16,11 @@
 //!
 //! Known gap: a name holding a line feed is printed as is (GNU quotes it).
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
-use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use unicode_width::UnicodeWidthChar;
@@ -129,10 +129,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, UsageText> {
         (want.lines, want.words, want.bytes) = (true, true, true);
     }
     if let (Some(_), Some(extra)) = (&files0_from, files.first()) {
-        return Err(UsageText(format!(
-            "extra operand {}\nfile operands cannot be combined with --files0-from",
-            quote(extra)
-        )));
+        return Err(UsageText(format!("extra operand {}\nfile operands cannot be combined with --files0-from", quote(extra))));
     }
     Ok(Parsed::Run(Options { want, total, files0_from, files }))
 }
@@ -166,7 +163,10 @@ impl Counts {
 /// White space for words other than ASCII's: glibc's `iswspace` in a UTF-8
 /// locale, plus the no-break spaces GNU `wc` adds (U+0085 is neither).
 fn wide_space(c: char) -> bool {
-    matches!(c, '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{205F}' | '\u{3000}' | '\u{00A0}' | '\u{202F}' | '\u{2060}')
+    matches!(
+        c,
+        '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{205F}' | '\u{3000}' | '\u{00A0}' | '\u{202F}' | '\u{2060}'
+    )
 }
 
 /// Columns a character takes, as glibc's `wcwidth` in a UTF-8 locale; GNU
@@ -600,7 +600,8 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
     if bytes.last() == Some(&0) {
         bytes.pop();
     }
-    let names = if bytes.is_empty() { Vec::new() } else { bytes.split(|&b| b == 0).map(|n| String::from_utf8_lossy(n).into_owned()).collect() };
+    let names =
+        if bytes.is_empty() { Vec::new() } else { bytes.split(|&b| b == 0).map(|n| String::from_utf8_lossy(n).into_owned()).collect() };
     Some((names, streamed))
 }
 

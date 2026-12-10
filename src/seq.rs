@@ -8,10 +8,10 @@
 
 use std::io::{self, BufWriter, Write};
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::ExecutionResult;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote};
 use crate::cfmt::Spec as Conversion;
@@ -301,11 +301,7 @@ fn scan_arg(arg: &str) -> Result<Operand, Stop> {
             let after = &a[d + 1..];
             fraction_len = after.find(['e', 'E']).unwrap_or(after.len()) as i64;
             ret.precision = fraction_len;
-            ret.width += if fraction_len == 0 {
-                -1
-            } else {
-                i64::from(d == 0 || !a.as_bytes()[d - 1].is_ascii_digit())
-            };
+            ret.width += if fraction_len == 0 { -1 } else { i64::from(d == 0 || !a.as_bytes()[d - 1].is_ascii_digit()) };
         }
         if let Some(e) = a.find(['e', 'E']) {
             let mut exponent = strtol(&a[e + 1..]).max(-i64::MAX);
@@ -374,8 +370,17 @@ fn default_format(first: Operand, step: Operand, last: Operand, equal_width: boo
 #[derive(Debug, PartialEq)]
 enum Plan {
     /// Whole numbers as decimal digits, `last` `None` for no end.
-    Fast { first: Vec<u8>, last: Option<Vec<u8>>, step: u64 },
-    Numbers { format: Format, first: f64, step: f64, last: f64 },
+    Fast {
+        first: Vec<u8>,
+        last: Option<Vec<u8>>,
+        step: u64,
+    },
+    Numbers {
+        format: Format,
+        first: f64,
+        step: f64,
+        last: f64,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -450,9 +455,8 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
     }
     let simple = format.is_none() && !equal_width && separator.len() == 1;
     let n = operands.len();
-    let fast_step_ok = n != 3
-        || (all_digits(operands[1])
-            && parse_number(operands[1]).is_some_and(|s| 0.0 < s && s <= FAST_STEP_LIMIT as f64));
+    let fast_step_ok =
+        n != 3 || (all_digits(operands[1]) && parse_number(operands[1]).is_some_and(|s| 0.0 < s && s <= FAST_STEP_LIMIT as f64));
     if simple && all_digits(operands[0]) && (n == 1 || all_digits(operands[1])) && (n < 3 || (fast_step_ok && all_digits(operands[2]))) {
         let step = if n == 3 { parse_number(operands[1]).unwrap_or(1.0) as u64 } else { 1 };
         let first = if n == 1 { "1" } else { operands[0] };
@@ -704,7 +708,14 @@ mod tests {
     #[test]
     fn hex_floats_as_glibc_long_double() {
         let c = |precision| Conversion { precision, ..Default::default() };
-        for (x, precision, want) in [(1.0, None, "0x8p-3"), (3.0, None, "0xcp-2"), (0.0, None, "0x0p+0"), (0.1, None, "0xc.cccccccccccdp-7"), (1.5, Some(0), "0xcp-3"), (-2.0, Some(2), "-0x8.00p-2")] {
+        for (x, precision, want) in [
+            (1.0, None, "0x8p-3"),
+            (3.0, None, "0xcp-2"),
+            (0.0, None, "0x0p+0"),
+            (0.1, None, "0xc.cccccccccccdp-7"),
+            (1.5, Some(0), "0xcp-3"),
+            (-2.0, Some(2), "-0x8.00p-2"),
+        ] {
             assert_eq!(hex(&c(precision), x, false), want, "{x} {precision:?}");
         }
     }

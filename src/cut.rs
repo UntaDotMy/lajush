@@ -8,11 +8,11 @@
 //! the shell carries ([`brush_core::rawbytes`]), so `-d $'\x80'` and
 //! `-O $'\xff'` mean those bytes.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::rawbytes;
-use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 

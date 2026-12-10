@@ -310,7 +310,11 @@ mod tests {
         assert!(parsed.backrefs, "{pattern} holds a back-reference");
         let b = Backtrack::new(&parsed.hir, icase);
         let slots = b.search(hay.as_bytes(), 0, hay.len())?;
-        Some((0..=parsed.groups as usize).map(|g| slots.get(2 * g).copied().flatten().zip(slots.get(2 * g + 1).copied().flatten())).collect())
+        Some(
+            (0..=parsed.groups as usize)
+                .map(|g| slots.get(2 * g).copied().flatten().zip(slots.get(2 * g + 1).copied().flatten()))
+                .collect(),
+        )
     }
 
     #[test]

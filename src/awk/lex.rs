@@ -56,7 +56,10 @@ pub(super) enum Tok {
     Str(String),
     Regex(String),
     /// A name; `call` when `(` follows with no space, as a call needs.
-    Name { name: String, call: bool },
+    Name {
+        name: String,
+        call: bool,
+    },
     Builtin(Builtin),
     Begin,
     End,

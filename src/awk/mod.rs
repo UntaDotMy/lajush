@@ -539,8 +539,7 @@ impl Sources {
     /// The place (`cmd. line:N` or `file:N`), the line's text and the
     /// column of character `at`.
     fn locate(&self, at: usize) -> (String, String, usize) {
-        let Some((origin, start, chars)) = self.pieces.iter().rev().find(|(_, start, _)| *start <= at).or(self.pieces.first())
-        else {
+        let Some((origin, start, chars)) = self.pieces.iter().rev().find(|(_, start, _)| *start <= at).or(self.pieces.first()) else {
             return ("cmd. line:1".into(), String::new(), 0);
         };
         let off = at.saturating_sub(*start).min(chars.len());

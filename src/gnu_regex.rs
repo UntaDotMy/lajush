@@ -502,7 +502,8 @@ impl Parser {
             first = false;
             ends_colon = c == ':';
             not_colon |= c != ':';
-            not_plain |= c == '[' && matches!(self.peek2(), Some(':' | '=' | '.')) || self.chars.get(self.at + 1) == Some(&'-') && self.chars.get(self.at + 2).is_some_and(|&n| n != ']');
+            not_plain |= c == '[' && matches!(self.peek2(), Some(':' | '=' | '.'))
+                || self.chars.get(self.at + 1) == Some(&'-') && self.chars.get(self.at + 2).is_some_and(|&n| n != ']');
             // A class, equivalence class or collating symbol.
             if c == '[' && matches!(self.peek2(), Some(':' | '=' | '.')) {
                 let kind = self.peek2().unwrap_or_default();
@@ -555,10 +556,8 @@ impl Parser {
         self.at += 1;
         let to = if self.peek() == Some('[') && self.peek2() == Some('.') {
             let body_start = self.at + 2;
-            let len = self.chars[body_start..]
-                .windows(2)
-                .position(|w| w[0] == '.' && w[1] == ']')
-                .ok_or("Unmatched [, [^, [:, [., or [=")?;
+            let len =
+                self.chars[body_start..].windows(2).position(|w| w[0] == '.' && w[1] == ']').ok_or("Unmatched [, [^, [:, [., or [=")?;
             if len != 1 {
                 return Err("Invalid collation character".into());
             }

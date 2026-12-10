@@ -1,9 +1,9 @@
 //! awk's values: numbers, strings and strings from input that look like
 //! numbers, with gawk's conversions between them and its `printf`.
 
+use crate::cfmt::Spec;
 use std::cmp::Ordering;
 use std::rc::Rc;
-use crate::cfmt::Spec;
 
 /// A scalar value.
 #[derive(Clone, Debug)]
@@ -192,10 +192,7 @@ pub(super) fn format(fmt: &str, args: &[Value], convfmt: &str) -> Result<String,
     let mut next = 0;
     let mut i = 0;
     let ran_out = |at: usize| {
-        FormatError(format!(
-            "not enough arguments to satisfy format string\n\t`{fmt}'\n\t{}^ ran out for this one",
-            " ".repeat(at)
-        ))
+        FormatError(format!("not enough arguments to satisfy format string\n\t`{fmt}'\n\t{}^ ran out for this one", " ".repeat(at)))
     };
     while i < chars.len() {
         let c = chars[i];

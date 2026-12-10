@@ -15,10 +15,10 @@
 //! `-s` and `-w` count characters, a byte that is not UTF-8 counting as one.
 //! Whole lines compare as bytes, with nothing decoded.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::ExecutionResult;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::ops::Range;

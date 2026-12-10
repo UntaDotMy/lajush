@@ -51,10 +51,7 @@ struct Worker {
 
 impl Worker {
     fn start(env: &[(&str, &str)]) -> Self {
-        let frame_limit = env
-            .iter()
-            .find(|(k, _)| *k == "LAJUSH_FRAME_LIMIT")
-            .map_or(FRAME_LIMIT, |(_, v)| v.parse().unwrap());
+        let frame_limit = env.iter().find(|(k, _)| *k == "LAJUSH_FRAME_LIMIT").map_or(FRAME_LIMIT, |(_, v)| v.parse().unwrap());
         let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
             .arg("worker")
             .current_dir(std::env::temp_dir())

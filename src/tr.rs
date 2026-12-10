@@ -6,11 +6,11 @@
 //! checks them. Arguments keep the bytes the shell carries
 //! ([`brush_core::rawbytes`]), so `tr $'\x80' X` means that byte.
 
+use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::rawbytes;
-use brush_core::ExecutionResult;
 use std::io::{self, BufWriter, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, os_error_text, read_some};
@@ -545,7 +545,10 @@ fn plan(mut s1: Set, s2: Option<Set>, o: &Flags) -> Result<Plan, String> {
                     Some(Elem::Char(c)) | Some(Elem::Repeat(c, _)) => *c,
                     Some(Elem::Range(_, last)) => *last,
                     Some(Elem::Class(_)) => {
-                        return Err("when translating with string1 longer than string2,\nthe latter string must not end with a character class".to_string());
+                        return Err(
+                            "when translating with string1 longer than string2,\nthe latter string must not end with a character class"
+                                .to_string(),
+                        );
                     }
                     Some(Elem::Equiv(_)) | None => unreachable!("checked above"),
                 };
@@ -553,7 +556,8 @@ fn plan(mut s1: Set, s2: Option<Set>, o: &Flags) -> Result<Plan, String> {
                 s2.length = s1.length;
             }
             if o.complement && s1.has_class && !(s2.length == s1.length && s2.homogeneous()) {
-                return Err("when translating with complemented character classes,\nstring2 must map all characters in the domain to one".to_string());
+                return Err("when translating with complemented character classes,\nstring2 must map all characters in the domain to one"
+                    .to_string());
             }
         } else if !s2.indefinite.is_empty() {
             return Err("the [c*] construct may appear in string2 only when translating".to_string());

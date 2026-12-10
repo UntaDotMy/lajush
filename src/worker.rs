@@ -188,12 +188,8 @@ async fn run_one(prepared: Result<Prepared, String>, config: &Config, replies: &
         return fail(format!("lajush: cannot use {dir} as the working directory: {e}\n"));
     }
     shell.replace_open_files(
-        [
-            (OpenFiles::STDIN_FD, null),
-            (OpenFiles::STDOUT_FD, OpenFile::from(out_w)),
-            (OpenFiles::STDERR_FD, OpenFile::from(err_w)),
-        ]
-        .into_iter(),
+        [(OpenFiles::STDIN_FD, null), (OpenFiles::STDOUT_FD, OpenFile::from(out_w)), (OpenFiles::STDERR_FD, OpenFile::from(err_w))]
+            .into_iter(),
     );
     let (closed_tx, closed) = channel();
     readers.read(Job { pipe: out_r, id, stdout: true, closed: closed_tx.clone() });
