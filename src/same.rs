@@ -103,15 +103,8 @@ impl Same {
         let size = outcome.stdout.len() + outcome.stderr.len();
         // Files are compared without the lock held.
         let same = previous.as_ref().is_some_and(|p| p.exit == exit && p.stdout.same_as(&stdout) && p.stderr.same_as(&stderr));
-        let mut entry = Last {
-            command: command.to_owned(),
-            cwd: cwd.map(str::to_owned),
-            exit,
-            stdout,
-            stderr,
-            at: Instant::now(),
-            note_file: None,
-        };
+        let mut entry =
+            Last { command: command.to_owned(), cwd: cwd.map(str::to_owned), exit, stdout, stderr, at: Instant::now(), note_file: None };
         let note = match previous {
             Some(p) if same && size >= min => {
                 entry.at = p.at;
