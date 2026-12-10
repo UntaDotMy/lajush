@@ -23,6 +23,9 @@ pub struct Config {
     /// How long a new worker may take to say it is ready
     /// (`LAJUSH_READY_MS`) before it is given up on.
     pub ready: Duration,
+    /// Most commands the MCP server runs at once (`LAJUSH_MAX_CALLS`);
+    /// by default one per logical processor.
+    pub max_calls: usize,
 }
 
 /// A timeout for one call: from 1 ms to [`MAX_TIMEOUT`], so a zero or
@@ -71,6 +74,9 @@ pub const MAX_READY: Duration = Duration::from_secs(10 * 60);
 /// Smallest accepted frame limit: one output chunk must fit with room to spare.
 pub const MIN_FRAME_LIMIT: u32 = 64 * 1024;
 
+/// Most accepted commands at once.
+pub const MAX_CALLS: usize = 1024;
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -79,6 +85,7 @@ impl Default for Config {
             output_cap: 32 * 1024,
             drain: Duration::from_millis(200),
             ready: Duration::from_secs(10),
+            max_calls: std::thread::available_parallelism().map_or(1, usize::from).min(MAX_CALLS),
         }
     }
 }
@@ -105,6 +112,7 @@ impl Config {
             output_cap: number(&lookup, "LAJUSH_OUTPUT_CAP", d.output_cap as u64, 1, usize::MAX as u64)? as usize,
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
+            max_calls: number(&lookup, "LAJUSH_MAX_CALLS", d.max_calls as u64, 1, MAX_CALLS as u64)? as usize,
         })
     }
 }
@@ -131,6 +139,8 @@ mod tests {
     #[test]
     fn defaults_when_nothing_is_set() {
         assert_eq!(with(&[]), Ok(Config::default()));
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        assert_eq!(Config::default().max_calls, cores.min(MAX_CALLS));
     }
 
     #[test]
@@ -141,6 +151,7 @@ mod tests {
             ("LAJUSH_OUTPUT_CAP", "4096"),
             ("LAJUSH_DRAIN_MS", "0"),
             ("LAJUSH_READY_MS", "1"),
+            ("LAJUSH_MAX_CALLS", "3"),
         ])
         .unwrap();
         assert_eq!(
@@ -151,14 +162,21 @@ mod tests {
                 output_cap: 4096,
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
+                max_calls: 3,
             }
         );
     }
 
     #[test]
     fn the_largest_values_are_accepted() {
-        let c = with(&[("LAJUSH_TIMEOUT_MS", "86400000"), ("LAJUSH_DRAIN_MS", "60000"), ("LAJUSH_READY_MS", "600000")]).unwrap();
-        assert_eq!((c.timeout.get(), c.drain, c.ready), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY));
+        let c = with(&[
+            ("LAJUSH_TIMEOUT_MS", "86400000"),
+            ("LAJUSH_DRAIN_MS", "60000"),
+            ("LAJUSH_READY_MS", "600000"),
+            ("LAJUSH_MAX_CALLS", "1024"),
+        ])
+        .unwrap();
+        assert_eq!((c.timeout.get(), c.drain, c.ready, c.max_calls), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY, MAX_CALLS));
         assert!(std::time::Instant::now().checked_add(MAX_TIMEOUT).is_some());
     }
 
@@ -187,6 +205,9 @@ mod tests {
             ("LAJUSH_DRAIN_MS", "60001"),
             ("LAJUSH_READY_MS", "0"),
             ("LAJUSH_READY_MS", "600001"),
+            ("LAJUSH_MAX_CALLS", "0"),
+            ("LAJUSH_MAX_CALLS", "1025"),
+            ("LAJUSH_MAX_CALLS", "many"),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");

@@ -2,18 +2,18 @@
 
 > **Work in progress (v0.0.1).** There are no releases yet. Interfaces, output and numbers below may change.
 
-A fast, native Windows command runner for AI agents. One Rust executable runs bash command lines in a bash-compatible shell kept warm in a worker process, with built-ins that start no new process per command, and serves them over MCP as a single tool, `run`.
+A fast, native Windows command runner for AI agents. One Rust executable runs bash command lines in a bash-compatible shell kept warm in a worker process, with built-ins that start no new process per command, and serves them over MCP as two tools, `run` and `run_batch`.
 
 ## Use
 
 ```
 lajush run <command>   run one bash command line and exit with its status
-lajush mcp             serve MCP on stdin/stdout (one tool: run)
+lajush mcp             serve MCP on stdin/stdout (tools: run, run_batch)
 lajush update          put a newer release of this build's lane in place now
 lajush --version       print the version, lane and build
 ```
 
-An MCP client starts it as `lajush.exe mcp`. The `run` tool takes `command`, and optionally `cwd` and `timeout_ms`. It replies with stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`. Each call gets a fresh shell.
+An MCP client starts it as `lajush.exe mcp`. The `run` tool takes `command`, and optionally `cwd` and `timeout_ms`. It replies with stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`. Each call gets a fresh shell. Calls sent together run side by side, up to `LAJUSH_MAX_CALLS` commands at once (one per logical processor by default); later calls wait their turn. `run_batch` takes `commands`, a list of command lines run side by side, with an optional shared `cwd` and `timeout_ms` and `fail_fast` (do not start what still waits once one fails); it replies with each command's part in the order given, then a `[batch: …]` summary, and is an error only when no command exited 0.
 
 Build from source with `cargo build --release` (Rust 1.99.0).
 

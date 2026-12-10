@@ -1,7 +1,8 @@
 //! The server's side of running commands: one warm worker at a time.
 //!
 //! A [`Session`] keeps one `lajush worker` process ([`crate::worker`]) ready,
-//! each in its own kill-on-close [`Job`]. Calls run one at a time. A call's
+//! each in its own kill-on-close [`Job`]. A session runs one call at a time;
+//! the MCP server keeps one session per call running at once. A call's
 //! deadline starts when the call starts running.
 //!
 //! After each call the worker is checked for work left behind: background
@@ -40,6 +41,7 @@ const EVENT_QUEUE: usize = 64;
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// How to start a worker process.
+#[derive(Clone)]
 pub struct WorkerProgram {
     pub program: PathBuf,
     pub args: Vec<OsString>,
@@ -95,6 +97,26 @@ impl Session {
     pub fn new(config: Config, program: WorkerProgram) -> Self {
         let current = Worker::spawn(&program, config.frame_limit).ok();
         Self { config, program, current, retired: Vec::new(), next_id: 1 }
+    }
+
+    /// A session with no worker yet: one starts with the first call.
+    pub fn cold(config: Config, program: WorkerProgram) -> Self {
+        Self { config, program, current: None, retired: Vec::new(), next_id: 1 }
+    }
+
+    /// Whether a worker is started for the next call.
+    pub fn is_warm(&self) -> bool {
+        self.current.is_some()
+    }
+
+    /// Stops the worker kept for the next call, and lets go of retired
+    /// workers whose work has ended. Work still running in retired workers
+    /// goes on: their jobs close only when the session is dropped.
+    pub fn cool(&mut self) {
+        if let Some(worker) = self.current.take() {
+            worker.stop();
+        }
+        self.reap();
     }
 
     /// Runs `command` in `cwd` (the worker's own when `None`), stopping it

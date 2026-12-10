@@ -1,32 +1,51 @@
-//! `lajush mcp`: an MCP server on stdin and stdout with one tool, `run`,
-//! backed by a [`Session`]. Messages are JSON-RPC 2.0, one per line.
+//! `lajush mcp`: an MCP server on stdin and stdout with two tools, `run` and
+//! `run_batch`, backed by [`Session`]s. Messages are JSON-RPC 2.0, one per
+//! line.
 //!
-//! Speed: two threads take turns as the reader of stdin (the Leader/Followers
-//! pattern). The thread that reads a request gives the reader's turn to the
-//! other thread and then answers the request itself, so no hand-off between
-//! threads sits between a request arriving and its command starting. A call
-//! read while another runs waits in a queue; a cancellation takes effect at
-//! once, whichever thread reads it.
+//! Calls run side by side, each in its own session, up to
+//! [`Config::max_calls`] commands at once; a call read past that waits in a
+//! queue. A batch holds one place for itself and takes more while they are
+//! free, so it never waits on itself.
 //!
-//! Calls run one at a time. A cancelled call gets no reply. When stdin ends,
-//! the running call is stopped, queued calls are dropped, and the server
-//! exits, which closes every worker's job.
+//! Speed: threads take turns as the reader of stdin (the Leader/Followers
+//! pattern). The thread that reads a call gives the reader's turn to a
+//! waiting thread and then runs the call itself, so no hand-off between
+//! threads sits between a request arriving and its command starting. When no
+//! thread is left waiting, a new one starts, so stdin is always read and a
+//! cancellation takes effect at once.
+//!
+//! A cancelled call gets no reply. When stdin ends, every running call is
+//! stopped, queued calls are dropped, and the server exits once those calls
+//! have ended, which closes every worker's job.
+//!
+//! Sessions not in use are kept for the next calls; only one of them keeps a
+//! warm worker, so a burst of calls leaves one idle worker, not one per call.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
+use crate::output::Capped;
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
 const DESCRIPTION: &str = "Run a bash command line on Windows and return its output. \
 Each call runs in a fresh shell: variables, functions, aliases and `cd` do not carry over, and stdin is empty. \
 The reply is stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`; \
 long output is cut in the middle. \
+Calls sent together run side by side, up to the server's limit (LAJUSH_MAX_CALLS, else one per processor); later ones wait their turn. \
 Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
+
+const BATCH_DESCRIPTION: &str = "Run several bash command lines side by side on Windows, each in its own fresh shell, \
+and return every one's output in the order given: a `[n] command` line, its stdout, its stderr after a `[stderr]` line \
+and its status line, then a `[batch: ...]` summary. \
+Commands start as soon as the server has room (LAJUSH_MAX_CALLS); long output is cut in the middle. \
+The result is an error only when no command exited 0.";
 
 /// Protocol versions with an `initialize` handshake that this server speaks,
 /// oldest first; a client asking for another one gets the newest.
@@ -37,6 +56,9 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
+
+/// Least output kept per command of a batch, whatever its size.
+const MIN_BATCH_SHARE: usize = 2048;
 
 /// Serves MCP on this process's stdin and stdout until stdin ends.
 pub fn main() -> u8 {
@@ -56,34 +78,39 @@ pub fn main() -> u8 {
             return 1;
         }
     };
-    let server = Arc::new(Server::new(Session::new(config, program)));
-    let follower = {
-        let server = server.clone();
-        std::thread::spawn(move || server.serve())
-    };
+    let server = Arc::new(Server::new(config, program));
+    server.spawn_follower(&mut server.state());
     server.serve();
-    let _ = follower.join();
-    // Dropping the last handle drops the session, which closes every job.
+    server.join_threads();
+    // Dropping the last handle drops every session, which closes every job.
     0
 }
 
-/// The shared state of the two serving threads.
+/// The state shared by the serving threads.
 struct Server {
-    session: Mutex<Session>,
+    config: Config,
+    program: WorkerProgram,
+    /// Sessions not in use.
+    idle: Mutex<Vec<Session>>,
     state: Mutex<State>,
     /// Signalled when the reader's turn is free or the client is gone.
     turn: Condvar,
+    /// Every thread started after the first.
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 #[derive(Default)]
 struct State {
     /// A thread is reading stdin.
     reading: bool,
-    /// A call is running; calls read meanwhile wait in `queue`.
-    busy: bool,
+    /// Threads not running a call: the reader and those waiting to read.
+    free_threads: usize,
+    /// Commands running or about to: one per call, more for a batch.
+    places: usize,
+    /// Calls read while every place was taken.
     queue: VecDeque<(Value, Value)>,
-    /// The id and cancel flag of the running call.
-    running: Option<(Value, Arc<AtomicBool>)>,
+    /// The id and cancel flag of every running call.
+    running: Vec<(Value, Arc<AtomicBool>)>,
     /// Stdin has ended.
     gone: bool,
 }
@@ -103,17 +130,50 @@ enum Message {
 }
 
 impl Server {
-    fn new(session: Session) -> Self {
-        Self { session: Mutex::new(session), state: Mutex::new(State::default()), turn: Condvar::new() }
+    fn new(config: Config, program: WorkerProgram) -> Self {
+        // The first session starts its worker now, so it is warm by the first call.
+        let first = Session::new(config.clone(), program.clone());
+        Self {
+            config,
+            program,
+            idle: Mutex::new(vec![first]),
+            state: Mutex::new(State { free_threads: 1, ..State::default() }),
+            turn: Condvar::new(),
+            threads: Mutex::new(Vec::new()),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Starts another thread that waits for the reader's turn.
+    fn spawn_follower(self: &Arc<Self>, state: &mut State) {
+        state.free_threads += 1;
+        let server = self.clone();
+        self.track(std::thread::spawn(move || server.serve()));
+    }
+
+    fn track(&self, thread: JoinHandle<()>) {
+        self.threads.lock().unwrap_or_else(PoisonError::into_inner).push(thread);
+    }
+
+    /// Waits for every other thread; none starts once stdin has ended.
+    fn join_threads(&self) {
+        loop {
+            let next = self.threads.lock().unwrap_or_else(PoisonError::into_inner).pop();
+            match next {
+                Some(thread) => {
+                    let _ = thread.join();
+                }
+                None => return,
+            }
+        }
+    }
+
     /// One serving thread: waits for the reader's turn, reads one message,
     /// gives the turn away, and acts on the message itself.
-    fn serve(&self) {
+    fn serve(self: &Arc<Self>) {
         let mut line = Vec::new();
         loop {
             let mut state = self.state();
@@ -134,7 +194,7 @@ impl Server {
             if matches!(read, Ok(0) | Err(_)) {
                 state.gone = true;
                 state.queue.clear();
-                if let Some((_, flag)) = &state.running {
+                for (_, flag) in &state.running {
                     flag.store(true, Ordering::Release);
                 }
                 self.turn.notify_all();
@@ -143,17 +203,22 @@ impl Server {
             self.turn.notify_one();
             match classify(&line) {
                 Message::Call(id, params) => {
-                    if state.busy {
+                    if state.places >= self.config.max_calls {
                         state.queue.push_back((id, params));
                         continue;
                     }
-                    state.busy = true;
+                    state.places += 1;
+                    state.free_threads -= 1;
+                    // Someone must go on reading while this thread runs the call.
+                    if state.free_threads == 0 {
+                        self.spawn_follower(&mut state);
+                    }
                     drop(state);
                     self.run_calls(id, params);
                 }
-                Message::Cancel(id) => match &state.running {
-                    Some((running, flag)) if *running == id => flag.store(true, Ordering::Release),
-                    _ => state.queue.retain(|(queued, _)| *queued != id),
+                Message::Cancel(id) => match state.running.iter().find(|(running, _)| *running == id) {
+                    Some((_, flag)) => flag.store(true, Ordering::Release),
+                    None => state.queue.retain(|(queued, _)| *queued != id),
                 },
                 Message::Request(id, method, params) => {
                     drop(state);
@@ -168,25 +233,90 @@ impl Server {
         }
     }
 
-    /// Runs a call, then every call queued meanwhile.
-    fn run_calls(&self, mut id: Value, mut params: Value) {
+    /// Runs a call, then calls queued meanwhile, in the place the first took.
+    fn run_calls(self: &Arc<Self>, mut id: Value, mut params: Value) {
         loop {
             self.call(id, &params);
             let mut state = self.state();
             match state.queue.pop_front() {
                 Some((next_id, next_params)) => (id, params) = (next_id, next_params),
                 None => {
-                    state.busy = false;
+                    state.places -= 1;
+                    state.free_threads += 1;
                     return;
                 }
             }
         }
     }
 
+    /// Takes up to `wanted` more places for a batch, as many as are free.
+    fn take_places(&self, wanted: usize) -> usize {
+        let mut state = self.state();
+        let got = wanted.min(self.config.max_calls.saturating_sub(state.places));
+        state.places += got;
+        got
+    }
+
+    /// Gives back places a batch took; queued calls start in them at once.
+    fn give_places(self: &Arc<Self>, count: usize) {
+        let mut state = self.state();
+        state.places -= count;
+        while state.places < self.config.max_calls && let Some((id, params)) = state.queue.pop_front() {
+            state.places += 1;
+            let server = self.clone();
+            self.track(std::thread::spawn(move || {
+                server.run_calls(id, params);
+                server.serve();
+            }));
+        }
+    }
+
+    /// Notes a call as running, so it can be cancelled; `None` once stdin has ended.
+    fn begin(&self, id: &Value) -> Option<Arc<AtomicBool>> {
+        let mut state = self.state();
+        if state.gone {
+            return None;
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        state.running.push((id.clone(), flag.clone()));
+        Some(flag)
+    }
+
+    fn end(&self, flag: &Arc<AtomicBool>) {
+        self.state().running.retain(|(_, running)| !Arc::ptr_eq(running, flag));
+    }
+
+    /// A session for one command: a warm one if there is one.
+    fn take_session(&self) -> Session {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        match idle.iter().rposition(Session::is_warm) {
+            Some(i) => idle.swap_remove(i),
+            None => idle.pop().unwrap_or_else(|| Session::cold(self.config.clone(), self.program.clone())),
+        }
+    }
+
+    /// Keeps a session for later; its worker is stopped when another idle
+    /// session already has one.
+    fn give_session(&self, mut session: Session) {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        if session.is_warm() && idle.iter().any(Session::is_warm) {
+            session.cool();
+        }
+        idle.push(session);
+    }
+
+    /// Runs one command in a session of its own.
+    fn run_command(&self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: &AtomicBool) -> Outcome {
+        let mut session = self.take_session();
+        let outcome = session.run(command, cwd, timeout, Some(cancel));
+        self.give_session(session);
+        outcome
+    }
+
     /// Runs one `tools/call` and sends its reply, unless it was cancelled.
-    fn call(&self, id: Value, params: &Value) {
+    fn call(self: &Arc<Self>, id: Value, params: &Value) {
         let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-        if name != "run" {
+        if name != "run" && name != "run_batch" {
             return send(&error(&id, INVALID_PARAMS, &format!("unknown tool: {name}")));
         }
         let arguments = match params.get("arguments") {
@@ -194,26 +324,66 @@ impl Server {
             Some(Value::Object(map)) => map.clone(),
             Some(other) => return send(&error(&id, INVALID_PARAMS, &format!("`arguments` must be an object, not {other}"))),
         };
+        if name == "run" { self.run(id, arguments) } else { self.batch(id, arguments) }
+    }
+
+    fn run(&self, id: Value, arguments: Map<String, Value>) {
         let run = match RunArgs::parse(arguments) {
             Ok(run) => run,
             Err(message) => return send(&reply(&id, tool_result(&message, true))),
         };
-        let flag = Arc::new(AtomicBool::new(false));
-        {
-            let mut state = self.state();
-            if state.gone {
-                return;
-            }
-            state.running = Some((id.clone(), flag.clone()));
-        }
-        let outcome =
-            self.session.lock().unwrap_or_else(PoisonError::into_inner).run(&run.command, run.cwd.as_deref(), run.timeout, Some(&*flag));
-        self.state().running = None;
+        let Some(flag) = self.begin(&id) else { return };
+        let outcome = self.run_command(&run.command, run.cwd.as_deref(), run.timeout, &flag);
+        self.end(&flag);
         // A cancelled request gets no reply.
         if outcome.status != Status::Cancelled {
             let (text, is_error) = render(&outcome);
             send(&reply(&id, tool_result(&text, is_error)));
         }
+    }
+
+    fn batch(self: &Arc<Self>, id: Value, arguments: Map<String, Value>) {
+        let batch = match BatchArgs::parse(arguments) {
+            Ok(batch) => batch,
+            Err(message) => return send(&reply(&id, tool_result(&message, true))),
+        };
+        let Some(flag) = self.begin(&id) else { return };
+        let start = Instant::now();
+        let count = batch.commands.len();
+        // This call's own place, and more while they are free.
+        let extra = self.take_places(count.min(self.config.max_calls) - 1);
+        let next = AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..count).map(|_| None).collect());
+        std::thread::scope(|scope| {
+            for _ in 0..=extra {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, Ordering::AcqRel);
+                        if i >= count || flag.load(Ordering::Acquire) {
+                            return;
+                        }
+                        if batch.fail_fast && failed.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        let outcome = self.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, &flag);
+                        if !exited_zero(&outcome.status) {
+                            failed.store(true, Ordering::Release);
+                        }
+                        outcomes.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(outcome);
+                    }
+                });
+            }
+        });
+        self.give_places(extra);
+        self.end(&flag);
+        let outcomes = outcomes.into_inner().unwrap_or_else(PoisonError::into_inner);
+        // A cancelled request gets no reply.
+        if flag.load(Ordering::Acquire) && outcomes.iter().any(|o| o.as_ref().is_none_or(|o| o.status == Status::Cancelled)) {
+            return;
+        }
+        let (text, is_error) = render_batch(&batch.commands, &outcomes, start.elapsed().as_millis(), self.config.output_cap);
+        send(&reply(&id, tool_result(&text, is_error)));
     }
 
     /// Answers a request other than `tools/call`.
@@ -229,7 +399,10 @@ impl Server {
                 })
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools": [{"name": "run", "description": DESCRIPTION, "inputSchema": input_schema()}]}),
+            "tools/list" => json!({"tools": [
+                {"name": "run", "description": DESCRIPTION, "inputSchema": input_schema()},
+                {"name": "run_batch", "description": BATCH_DESCRIPTION, "inputSchema": batch_schema()}
+            ]}),
             _ => return send(&error(&id, METHOD_NOT_FOUND, &format!("method not found: {method}"))),
         };
         send(&reply(&id, result));
@@ -288,23 +461,50 @@ fn send(message: &Value) {
 }
 
 fn input_schema() -> Value {
-    let default_ms = Config::default().timeout.get().as_millis();
     json!({
         "type": "object",
         "properties": {
             "command": {"type": "string", "description": "Bash command line to run."},
             "cwd": {"type": "string", "description": "Working directory. Default: the server's working directory."},
-            "timeout_ms": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": MAX_TIMEOUT.as_millis() as u64,
-                "description": format!(
-                    "Stop the command and everything it started after this many milliseconds. Default: the server's setting (LAJUSH_TIMEOUT_MS, else {default_ms})."
-                )
-            }
+            "timeout_ms": timeout_schema("the command")
         },
         "required": ["command"],
         "additionalProperties": false
+    })
+}
+
+fn batch_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "commands": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 1,
+                "description": "Bash command lines to run side by side, each in its own fresh shell."
+            },
+            "cwd": {"type": "string", "description": "Working directory of every command. Default: the server's working directory."},
+            "timeout_ms": timeout_schema("each command"),
+            "fail_fast": {
+                "type": "boolean",
+                "description": "Once a command fails (exits non-zero, times out or cannot run), do not start the ones still waiting. Default: false."
+            }
+        },
+        "required": ["commands"],
+        "additionalProperties": false
+    })
+}
+
+/// The `timeout_ms` argument of a tool that stops `what`.
+fn timeout_schema(what: &str) -> Value {
+    let default_ms = Config::default().timeout.get().as_millis();
+    json!({
+        "type": "integer",
+        "minimum": 1,
+        "maximum": MAX_TIMEOUT.as_millis() as u64,
+        "description": format!(
+            "Stop {what} and everything it started after this many milliseconds. Default: the server's setting (LAJUSH_TIMEOUT_MS, else {default_ms})."
+        )
     })
 }
 
@@ -320,24 +520,72 @@ impl RunArgs {
     /// Checks the arguments; the error names the argument at fault. A null
     /// value counts as absent, as some clients send one for an unset field.
     fn parse(arguments: Map<String, Value>) -> Result<Self, String> {
-        if let Some(key) = arguments.keys().find(|k| !["command", "cwd", "timeout_ms"].contains(&k.as_str())) {
-            return Err(format!("unknown argument `{key}`; the arguments are command, cwd and timeout_ms"));
+        known(&arguments, &["command", "cwd", "timeout_ms"], "command, cwd and timeout_ms")?;
+        let command = text(&arguments, "command")?.ok_or("missing argument `command`")?;
+        Ok(Self { command, cwd: text(&arguments, "cwd")?, timeout: timeout(&arguments)? })
+    }
+}
+
+/// The arguments of one `run_batch` call, checked.
+#[derive(Debug, PartialEq)]
+struct BatchArgs {
+    commands: Vec<String>,
+    cwd: Option<String>,
+    timeout: Option<CallTimeout>,
+    fail_fast: bool,
+}
+
+impl BatchArgs {
+    /// Checks the arguments as [`RunArgs::parse`] does.
+    fn parse(arguments: Map<String, Value>) -> Result<Self, String> {
+        known(&arguments, &["commands", "cwd", "timeout_ms", "fail_fast"], "commands, cwd, timeout_ms and fail_fast")?;
+        let commands = match arguments.get("commands") {
+            None | Some(Value::Null) => return Err("missing argument `commands`".into()),
+            Some(Value::Array(items)) if items.is_empty() => return Err("`commands` must hold at least one command".into()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| match item {
+                    Value::String(s) => Ok(s.clone()),
+                    other => Err(format!("`commands` must be a list of strings; item {} is {other}", i + 1)),
+                })
+                .collect::<Result<_, _>>()?,
+            Some(other) => return Err(format!("`commands` must be a list of strings, not {other}")),
+        };
+        let fail_fast = match arguments.get("fail_fast") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(other) => return Err(format!("`fail_fast` must be true or false, not {other}")),
+        };
+        Ok(Self { commands, cwd: text(&arguments, "cwd")?, timeout: timeout(&arguments)?, fail_fast })
+    }
+}
+
+/// An error naming the first argument not in `names`.
+fn known(arguments: &Map<String, Value>, names: &[&str], listed: &str) -> Result<(), String> {
+    match arguments.keys().find(|k| !names.contains(&k.as_str())) {
+        Some(key) => Err(format!("unknown argument `{key}`; the arguments are {listed}")),
+        None => Ok(()),
+    }
+}
+
+/// The string argument `key`, if given.
+fn text(arguments: &Map<String, Value>, key: &str) -> Result<Option<String>, String> {
+    match arguments.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(other) => Err(format!("`{key}` must be a string, not {other}")),
+    }
+}
+
+/// The `timeout_ms` argument, if given.
+fn timeout(arguments: &Map<String, Value>) -> Result<Option<CallTimeout>, String> {
+    match arguments.get("timeout_ms") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            let ms = value.as_u64().ok_or_else(|| format!("`timeout_ms` must be a whole number of milliseconds, not {value}"))?;
+            Ok(Some(CallTimeout::from_millis("timeout_ms", ms).map_err(|e| e.0)?))
         }
-        let text = |key: &str| match arguments.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) => Ok(Some(s.clone())),
-            Some(other) => Err(format!("`{key}` must be a string, not {other}")),
-        };
-        let command = text("command")?.ok_or("missing argument `command`")?;
-        let cwd = text("cwd")?;
-        let timeout = match arguments.get("timeout_ms") {
-            None | Some(Value::Null) => None,
-            Some(value) => {
-                let ms = value.as_u64().ok_or_else(|| format!("`timeout_ms` must be a whole number of milliseconds, not {value}"))?;
-                Some(CallTimeout::from_millis("timeout_ms", ms).map_err(|e| e.0)?)
-            }
-        };
-        Ok(Self { command, cwd, timeout })
     }
 }
 
@@ -362,6 +610,42 @@ fn render(outcome: &Outcome) -> (String, bool) {
     };
     text.push_str(&status);
     (text, error)
+}
+
+/// Whether a command ran to the end with status 0.
+fn exited_zero(status: &Status) -> bool {
+    matches!(status, Status::Done { exit: 0 } | Status::Background { exit: 0 })
+}
+
+/// The text a batch returns, and whether it is a tool error: each command's
+/// part in the order given, cut to its share of twice `output_cap`, then a
+/// summary. It is an error when no command exited 0.
+fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], ms: u128, output_cap: usize) -> (String, bool) {
+    let share = (output_cap.saturating_mul(2) / commands.len()).max(MIN_BATCH_SHARE);
+    let mut text = String::new();
+    let mut zero = 0;
+    for (i, (command, outcome)) in commands.iter().zip(outcomes).enumerate() {
+        text.push_str(&format!("[{}] {command}\n", i + 1));
+        match outcome {
+            Some(outcome) => {
+                zero += usize::from(exited_zero(&outcome.status));
+                let (part, _) = render(outcome);
+                // The status line is kept whole; the output before it is cut.
+                let (output, status) = part.rsplit_once('\n').unwrap_or(("", part.as_str()));
+                if !output.is_empty() {
+                    let mut kept = Capped::new(share);
+                    kept.push(output.as_bytes());
+                    text.push_str(&kept.finish());
+                    text.push('\n');
+                }
+                text.push_str(status);
+            }
+            None => text.push_str("[not run: an earlier command failed]"),
+        }
+        text.push_str("\n\n");
+    }
+    text.push_str(&format!("[batch: {} commands, {zero} exited 0 · {ms} ms]", commands.len()));
+    (text, zero == 0)
 }
 
 fn end_line(text: &mut String) {
@@ -394,6 +678,20 @@ mod tests {
             let (text, error) = render(&o);
             assert_eq!((text.as_str(), error), expected, "{o:?}");
         }
+    }
+
+    #[test]
+    fn a_batch_cuts_long_output_but_keeps_every_status() {
+        let long = "x".repeat(10_000);
+        let outcomes = [Some(outcome(&long, "", Status::Done { exit: 0 })), None];
+        let (text, error) = render_batch(&["a".into(), "b".into()], &outcomes, 9, 1000);
+        assert!(!error);
+        assert!(text.starts_with("[1] a\nxxx"), "{text}");
+        assert!(text.contains("bytes cut ...]"), "{text}");
+        let end = "x\n[exit 0 · 7 ms]\n\n[2] b\n[not run: an earlier command failed]\n\n\
+                   [batch: 2 commands, 1 exited 0 · 9 ms]";
+        assert!(text.ends_with(end), "{text}");
+        assert!(text.len() < MIN_BATCH_SHARE + 200, "{}", text.len());
     }
 
     fn args(value: Value) -> Result<RunArgs, String> {
