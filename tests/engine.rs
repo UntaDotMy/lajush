@@ -127,6 +127,14 @@ fn bash_control_flow_runs() {
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "n1\nn2\nn3\n"), "stderr: {}", o.stderr);
 }
 
+/// A Windows program gets only its standard streams, so a descriptor above 2
+/// that the shell holds open must not stop it from starting.
+#[test]
+fn programs_start_while_a_descriptor_above_2_is_open() {
+    let o = run("fd3_open", "exec 3>&2; cmd /c echo X; echo $?; cmd /c echo Y 3>/dev/null");
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "X\r\n0\nY\r\n"), "stderr: {}", o.stderr);
+}
+
 #[test]
 fn gnu_names_resolve_to_bundled_commands_not_system32() {
     let o = run("gnu_names", "type -t sort expand seq cat ls head");
