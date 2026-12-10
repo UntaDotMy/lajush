@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "c6a686076295950ead0b844ee746bcf4896e5c8b"
+    "commit": "1271f71c3a62c85fcdf29ad5b464fa258c1fa663"
   },
   "cases": [
     {
@@ -1162,6 +1162,66 @@
       "cmd": "awk 'BEGIN{exit -1}'; echo $?",
       "stdout": "255\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{srand(1); print rand(), rand(); srand(); x = rand(); print (x >= 0 && x < 1)}'",
+      "stdout": "0.924046 0.593909\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print rand(), rand()}'",
+      "stdout": "0.924046 0.593909\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{printf \"%c|%c|%c|%c\\n\", 256, 955, 65.9, 128512}'",
+      "stdout": "Ā|λ|A|😀\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n' | awk 'BEGIN{print \"[\" FILENAME \"]\"} {print \"[\" FILENAME \"]\"} END{print \"[\" FILENAME \"]\"}'",
+      "stdout": "[]\n[-]\n[-]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v '1x=2' 'BEGIN{}'; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: fatal: `1x' is not a legal variable name\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -q 'BEGIN{}' 2>&1 | head -1",
+      "stdout": "Usage: awk [POSIX or GNU style options] -f progfile [--] file ...\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -f 2>&1 | head -1",
+      "stdout": "awk: option requires an argument -- f\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -h | head -1",
+      "stdout": "Usage: awk [POSIX or GNU style options] -f progfile [--] file ...\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -e 'BEGIN{x=1}' -e 'BEGIN{print 1/0}'; echo $?",
+      "stdout": "2\n",
+      "stderr": "awk: cmd. line:1: fatal: division by zero attempted\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'BEGIN{\\nprint (}\\n' > bad.awk && awk -f bad.awk; echo $?",
+      "stdout": "1\n",
+      "stderr": "awk: bad.awk:2: print (}\nawk: bad.awk:2:        ^ syntax error\n",
       "status": 0
     }
   ]
