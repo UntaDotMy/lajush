@@ -236,11 +236,8 @@ fn main() {
         Contender::fresh("pwsh 7, new process", PathBuf::from("pwsh"), &["-NoProfile", "-NonInteractive", "-Command"], false, &dir),
     ];
     let names: Vec<&str> = all.iter().map(|c| c.name).collect();
-    let mut table = format!(
-        "| bash command | PowerShell command | {} | verdict |\n|---|---|{}---|\n",
-        names.join(" | "),
-        "---|".repeat(all.len())
-    );
+    let mut table =
+        format!("| bash command | PowerShell command | {} | verdict |\n|---|---|{}---|\n", names.join(" | "), "---|".repeat(all.len()));
     let mut any_wrong = false;
     for &(bash, ps, expect) in ROWS {
         // A `|` ends a table cell even inside backticks.
