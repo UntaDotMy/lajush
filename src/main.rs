@@ -6,7 +6,18 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: lajush --version\n       lajush mcp\n       lajush run <command>";
 
 fn main() -> ExitCode {
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let mut argv = std::env::args_os();
+    let argv0 = argv.next().unwrap_or_default();
+    let args: Vec<OsString> = argv.collect();
+    // Copied as bash.exe: bash's command line, for tools that run Git Bash.
+    // Calls lajush makes to itself (a worker, a command under `timeout`) keep
+    // their meaning whatever the binary is named.
+    let internal = args.first().and_then(|a| a.to_str()).is_some_and(|a| matches!(a, "worker" | "timeout-run"));
+    if !internal && lajush::bash_cli::invoked_as_bash(std::path::Path::new(&argv0)) {
+        #[cfg(windows)]
+        lajush::job::keep_std_handles_private();
+        return ExitCode::from(lajush::bash_cli::main(&args));
+    }
     if let Some(code) = lajush::bundled::dispatch(&args) {
         // Internal busybox-style call (`lajush <bundled name> <args>`). Bundled
         // commands report full i32 codes; exit directly to keep them.

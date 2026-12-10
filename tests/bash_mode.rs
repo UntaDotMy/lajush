@@ -187,6 +187,15 @@ fn agent_tool_call_shape() {
     assert_eq!(cwd, format!("{}\n", windows_form(&d)));
 }
 
+/// Commands lajush runs by starting itself again (`timeout`, bundled `seq`) work
+/// under the name `bash.exe` too.
+#[test]
+fn commands_lajush_starts_itself_for_still_run() {
+    let d = fresh_dir("self");
+    let o = bash(&d, &["-c", "timeout 20 cmd /c echo hi; seq 2"], None);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "hi\r\n1\n2\n"), "stderr: {}", o.stderr);
+}
+
 /// A hook: `bash -c "<program>"` with JSON on standard input, read by the program.
 #[test]
 fn dash_c_passes_standard_input_on() {

@@ -2,6 +2,7 @@
 
 #[cfg(windows)]
 pub mod awk;
+pub mod bash_cli;
 pub mod builtin_io;
 pub mod bundled;
 pub mod cat;
