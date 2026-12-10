@@ -184,6 +184,16 @@ fn antigravity_hook_on(text: &str) -> Result<(), String> {
     }
 }
 
+/// ZCode runs user hooks only while `hooks.enabled` is true; lajush leaves
+/// that switch to the user.
+fn zcode_hooks_on(text: &str) -> Result<(), String> {
+    match serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
+        Ok(v) if v["hooks"]["enabled"] == true => Ok(()),
+        Ok(_) => Err("ZCode's hooks are off (`hooks.enabled` is not true); turn them on in its settings, then install again".to_owned()),
+        Err(e) => Err(format!("it is not plain JSON ({e}), so lajush cannot tell whether ZCode's hooks are on")),
+    }
+}
+
 /// Cursor's documentation describes hook files of `"version": 1` only.
 fn cursor_version_1(text: &str) -> Result<(), String> {
     match serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
@@ -193,8 +203,8 @@ fn cursor_version_1(text: &str) -> Result<(), String> {
     }
 }
 
-/// Whether `value` is a Claude Code hook group that runs `lajush hook`,
-/// from wherever lajush was.
+/// Whether `value` is a hook group run with no shell (Claude Code's, or a
+/// ZCode `process` hook) that runs `lajush hook`, from wherever lajush was.
 fn claude_hook_is_ours(value: &serde_json::Value) -> bool {
     value["hooks"].as_array().is_some_and(|hooks| {
         hooks.iter().any(|h| h["args"].get(0).and_then(|a| a.as_str()) == Some("hook") && h["command"].as_str().is_some_and(is_lajush_exe))
@@ -398,7 +408,22 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: None,
-        hook: None,
+        hook: Some(Hook {
+            at: |p| {
+                let home = p.profile.join(".zcode");
+                Ok((home.join("cli").join("config.json"), home))
+            },
+            format: Format::Hook(&["hooks", "events", "PreToolUse"], claude_hook_is_ours, "{\n}\n"),
+            // A `process` hook runs with no shell, so any path will do.
+            entry: |exe| {
+                let group = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "process", "command": exe, "args": ["hook", "zcode"], "enabled": true}]});
+                Some(vec![("item", group.to_string())])
+            },
+            readers: &[],
+            doc: "https://zcode.z.ai/en/docs/hooks",
+            fits: zcode_hooks_on,
+            note: Some(" (ZCode's documentation does not name its shell tool, so the matcher `Bash` is lajush's guess)"),
+        }),
     },
     Client {
         id: "omp",
@@ -538,13 +563,23 @@ fn has_entry(format: Format, text: &str) -> Result<bool, String> {
     }
 }
 
+/// The text of a file lajush makes, before its entry goes in.
+fn new_text(format: Format) -> &'static str {
+    match format {
+        Format::Json(_) => "{\n}\n",
+        Format::Hook(_, _, new_file) => new_file,
+        Format::Toml | Format::Rule => "",
+    }
+}
+
 /// The file's text with lajush's entry put in.
 fn with_entry(format: Format, old: Option<&str>, fields: &[(&str, String)]) -> Result<String, String> {
+    let old = old.unwrap_or(new_text(format));
     match format {
-        Format::Json(path) => jsonc::set_entry(old.unwrap_or("{\n}\n"), path, NAME, fields),
-        Format::Toml => toml_text::set_table(old.unwrap_or(""), TOML_TABLE, fields),
-        Format::Rule => mdblock::set_block(old.unwrap_or(""), RULE),
-        Format::Hook(path, ours, new_file) => jsonc::set_item(old.unwrap_or(new_file), path, ours, &fields[0].1),
+        Format::Json(path) => jsonc::set_entry(old, path, NAME, fields),
+        Format::Toml => toml_text::set_table(old, TOML_TABLE, fields),
+        Format::Rule => mdblock::set_block(old, RULE),
+        Format::Hook(path, ours, _) => jsonc::set_item(old, path, ours, &fields[0].1),
     }
 }
 
@@ -675,7 +710,7 @@ fn one(
         return (false, vec![Err(why)]);
     }
     let fields = (client.fields)(exe);
-    let server = edit(&place.file, client.format, &fields, (NAME, client.doc), action, dry);
+    let server = edit(&place.file, client.format, &fields, (NAME, client.doc), action, dry, true);
     let server_in = action == Action::Install && server.is_ok();
     let Some(rules) = client.rules else { return (server_in, vec![server]) };
     let mut done = vec![server];
@@ -690,7 +725,7 @@ fn one(
             }
         }
         Ok(rules) => {
-            let mut rule = edit(&rules.file, Format::Rule, &[], ("the lajush rule", rules.doc), action, dry);
+            let mut rule = edit(&rules.file, Format::Rule, &[], ("the lajush rule", rules.doc), action, dry, true);
             if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut rule, &rules.note, action) {
                 text.push_str(note);
             }
@@ -791,7 +826,12 @@ fn hook(
         {
             return renamed();
         }
-        if let Ok(Some(text)) = read(&file)
+        // A file not there yet is asked about as lajush would make it.
+        let text = match read(&file) {
+            Ok(text) => Some(text.unwrap_or_else(|| new_text(hook.format).to_owned())),
+            Err(_) => None,
+        };
+        if let Some(text) = text
             && let Err(why) = (hook.fits)(&text)
         {
             return left_out(format!("{} cannot take it: {why}", file.display()));
@@ -813,7 +853,11 @@ fn hook(
             return left_out(format!("{list} {reads} {shown} too and {have} no lajush server yet; put it in, then run again"));
         }
     }
-    let mut done = edit(&file, hook.format, &fields, ("the lajush hook", hook.doc), action, dry);
+    // In the server's own file, the copy from before install is the server's
+    // to make and to settle while the server entry is in.
+    let server_file = (client.place)(places).file;
+    let shares_copy = file == server_file && matches!(read(&file), Ok(Some(text)) if has_entry(client.format, &text).unwrap_or(false));
+    let mut done = edit(&file, hook.format, &fields, ("the lajush hook", hook.doc), action, dry, !shares_copy);
     if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut done, hook.note, action) {
         text.push_str(note);
     }
@@ -821,7 +865,9 @@ fn hook(
 }
 
 /// Does `action` to `what` (lajush's server entry, its rule or its hook) in
-/// `file`; `doc` tells how to do it by hand.
+/// `file`; `doc` tells how to do it by hand. With `copy`, install keeps a
+/// copy of the file from before and uninstall settles it; without, another
+/// entry in the same file does.
 fn edit(
     file: &Path,
     format: Format,
@@ -829,6 +875,7 @@ fn edit(
     (what, doc): (&str, &str),
     action: Action,
     dry: bool,
+    copy: bool,
 ) -> Result<Done, String> {
     if std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(format!("{} is a link; lajush does not edit through it (to add {what} by hand, see {doc})", file.display()));
@@ -854,7 +901,7 @@ fn edit(
             }
             // A copy made now is taken back if the file is not changed after all.
             let mut copied = false;
-            if let Some(old) = &old {
+            if let Some(old) = old.as_ref().filter(|_| copy) {
                 match std::fs::OpenOptions::new().write(true).create_new(true).open(&backup_file) {
                     Ok(mut copy) => {
                         use std::io::Write;
@@ -893,7 +940,7 @@ fn edit(
                 Some(_) => format!("removed {what} from {shown}"),
                 None => format!("removed {what} from {shown}, and the file, which install made"),
             };
-            if backup.is_some() {
+            if backup.is_some() && copy {
                 if new == backup {
                     let _ = std::fs::remove_file(&backup_file);
                 } else {
