@@ -37,6 +37,12 @@ impl Object {
     }
 }
 
+/// One element of an array, and the comma after it, if any.
+struct Item {
+    value: Range<usize>,
+    comma: Option<usize>,
+}
+
 struct Scan<'a> {
     s: &'a [u8],
     i: usize,
@@ -151,21 +157,8 @@ impl Scan<'_> {
                 Ok((start..self.i, Some(object)))
             }
             Some(b'[') => {
-                self.i += 1;
-                loop {
-                    self.space()?;
-                    if self.peek() == Some(b']') {
-                        self.i += 1;
-                        return Ok((start..self.i, None));
-                    }
-                    self.value()?;
-                    self.space()?;
-                    match self.peek() {
-                        Some(b',') => self.i += 1,
-                        Some(b']') => {}
-                        _ => return self.error("an array without `,` or `]`"),
-                    }
-                }
+                self.array()?;
+                Ok((start..self.i, None))
             }
             Some(b'"') => {
                 self.string()?;
@@ -210,6 +203,30 @@ impl Scan<'_> {
                 Ok((start..self.i, None))
             }
             _ => self.error("a missing value"),
+        }
+    }
+
+    /// The array starting here: its elements, in order.
+    fn array(&mut self) -> Result<Vec<Item>, String> {
+        self.i += 1;
+        let mut items = Vec::new();
+        loop {
+            self.space()?;
+            if self.peek() == Some(b']') {
+                self.i += 1;
+                return Ok(items);
+            }
+            let (value, _) = self.value()?;
+            self.space()?;
+            let comma = match self.peek() {
+                Some(b',') => {
+                    self.i += 1;
+                    Some(self.i - 1)
+                }
+                Some(b']') => None,
+                _ => return self.error("an array without `,` or `]`"),
+            };
+            items.push(Item { value, comma });
         }
     }
 
@@ -269,6 +286,15 @@ fn root(text: &str) -> Result<Object, String> {
 fn object_at(text: &str, at: usize) -> Result<Option<Object>, String> {
     let mut scan = Scan { s: text.as_bytes(), i: at };
     Ok(scan.value()?.1)
+}
+
+/// The elements of the array at `at`, or `None` if the value there is not an array.
+fn array_at(text: &str, at: usize) -> Result<Option<Vec<Item>>, String> {
+    let mut scan = Scan { s: text.as_bytes(), i: at };
+    if scan.peek() != Some(b'[') {
+        return Ok(None);
+    }
+    scan.array().map(Some)
 }
 
 /// Follows `path` from the top object: the objects found, outermost first
@@ -451,6 +477,34 @@ pub fn remove_entry(text: &str, path: &[&str], name: &str, keep: usize) -> Resul
     Ok(out)
 }
 
+/// The array at `path` (keys from the top object; the last names the
+/// array): where its bracket is and its elements, or `None` if it is not
+/// there. An error if a value on the path is there but of another kind.
+fn items_at(text: &str, path: &[&str]) -> Result<Option<(usize, Vec<Item>)>, String> {
+    let (key, objects) = path.split_last().expect("a path that names an array");
+    let found = walk(text, objects)?;
+    if found.len() <= objects.len() {
+        return Ok(None);
+    }
+    let what = objects.last().map_or("the file".to_owned(), |k| format!("`{k}`"));
+    let Some(member) = found.last().expect("the top object").member(key, &what)? else { return Ok(None) };
+    let Some(items) = array_at(text, member.value.start)? else {
+        return Err(format!("`{key}` is not an array"));
+    };
+    Ok(Some((member.value.start, items)))
+}
+
+/// The indexes of the elements `ours` picks. Each element is read as plain
+/// JSON, so one with a comment or a trailing comma inside is never picked.
+fn picked(text: &str, items: &[Item], ours: &impl Fn(&serde_json::Value) -> bool) -> Vec<usize> {
+    let value = |i: &Item| serde_json::from_str::<serde_json::Value>(&text[i.value.clone()]).ok();
+    items.iter().enumerate().filter(|(_, i)| value(i).is_some_and(|v| ours(&v))).map(|(n, _)| n).collect()
+}
+
+fn ends(items: &[Item]) -> Vec<(usize, Option<usize>)> {
+    items.iter().map(|i| (i.value.end, i.comma)).collect()
+}
+
 /// Makes the array at `path` (keys from the top object; the last names the
 /// array) hold `item` (JSON text) as the one element `ours` picks: the first
 /// element it picks is replaced, and any more are taken out; if there is
@@ -458,8 +512,29 @@ pub fn remove_entry(text: &str, path: &[&str], name: &str, keep: usize) -> Resul
 /// where missing. Returns the new text, which is `text` itself when nothing
 /// needed to change.
 pub fn set_item(text: &str, path: &[&str], ours: impl Fn(&serde_json::Value) -> bool, item: &str) -> Result<String, String> {
-    let _ = (path, ours, item);
-    Ok(text.to_owned())
+    let (_, objects) = path.split_last().expect("a path that names an array");
+    let mut out = text.to_owned();
+    while let Some((open, items)) = items_at(&out, path)? {
+        let picked = picked(&out, &items, &ours);
+        match picked.as_slice() {
+            [] => return Ok(apply(&out, vec![put_first_at(&out, open, items.is_empty(), &[item.to_owned()])])),
+            [one] if same_json(&out[items[*one].value.clone()], item) => return Ok(out),
+            [one] => return Ok(apply(&out, vec![(items[*one].value.clone(), item.to_owned())])),
+            [.., last] => {
+                let range = cut(open, &ends(&items), *last);
+                out.replace_range(range, "");
+            }
+        }
+    }
+    // The array is missing: make it, and the objects missing before it.
+    let found = walk(&out, objects)?;
+    let missing = &path[found.len() - 1..];
+    let mut value = format!("[{item}]");
+    for k in missing[1..].iter().rev() {
+        value = format!("{{{}}}", member_text(k, &value));
+    }
+    let edit = put_first(&out, found.last().expect("the top object"), &[member_text(missing[0], &value)]);
+    Ok(apply(&out, vec![edit]))
 }
 
 /// Takes every element `ours` picks out of the array at `path`. If that
@@ -468,21 +543,32 @@ pub fn set_item(text: &str, path: &[&str], ours: impl Fn(&serde_json::Value) -> 
 /// levels of `path` (as [`array_depth_present`] counts them). Returns the new
 /// text, which is `text` itself when no element is picked.
 pub fn remove_items(text: &str, path: &[&str], ours: impl Fn(&serde_json::Value) -> bool, keep: usize) -> Result<String, String> {
-    let _ = (path, ours, keep);
-    Ok(text.to_owned())
+    let (key, objects) = path.split_last().expect("a path that names an array");
+    let mut out = text.to_owned();
+    while let Some((open, items)) = items_at(&out, path)? {
+        let Some(&last) = picked(&out, &items, &ours).last() else { break };
+        out.replace_range(cut(open, &ends(&items), last), "");
+        if items.len() == 1 {
+            if path.len() > keep {
+                return remove_entry(&out, objects, key, keep);
+            }
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// Whether the array at `path` has an element `ours` picks.
 pub fn has_item(text: &str, path: &[&str], ours: impl Fn(&serde_json::Value) -> bool) -> Result<bool, String> {
-    let _ = (text, path, ours);
-    Ok(false)
+    Ok(items_at(text, path)?.is_some_and(|(_, items)| !picked(text, &items, &ours).is_empty()))
 }
 
 /// How many levels of `path` (objects, then the array it ends with), from
 /// the outermost, `text` has.
 pub fn array_depth_present(text: &str, path: &[&str]) -> Result<usize, String> {
-    let _ = (text, path);
-    Ok(0)
+    let (_, objects) = path.split_last().expect("a path that names an array");
+    let depth = walk(text, objects)?.len() - 1;
+    Ok(depth + usize::from(depth == objects.len() && items_at(text, path)?.is_some()))
 }
 
 /// How many objects of `path`, from the outermost, `text` has.
