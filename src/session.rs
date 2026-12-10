@@ -86,6 +86,8 @@ pub struct Outcome {
     pub elapsed: Duration,
     /// The answer was kept from an earlier run (see [`crate::cache`]).
     pub cached: bool,
+    /// Bytes the command wrote to both streams, cleaned, before any cut.
+    pub made: u64,
 }
 
 /// Runs commands in a warm worker process.
@@ -219,8 +221,9 @@ impl Session {
             _ => worker.stop(),
         }
         self.replace();
+        let made = stdout.total() + stderr.total();
         let ((stdout, stdout_file), (stderr, stderr_file)) = (stdout.finish_kept(), stderr.finish_kept());
-        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed(), cached: false }
+        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed(), cached: false, made }
     }
 
     /// Retired workers whose work has not ended yet.
@@ -265,6 +268,7 @@ fn failed(status: Status, start: Instant) -> Outcome {
         status,
         elapsed: start.elapsed(),
         cached: false,
+        made: 0,
     }
 }
 

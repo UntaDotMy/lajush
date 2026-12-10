@@ -23,7 +23,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -89,10 +89,49 @@ pub fn main() -> u8 {
     server.spawn_follower(&mut server.state());
     server.serve();
     server.join_threads();
+    eprintln!("lajush: {}", server.stats.line());
     // Replies named these files; nobody can ask for them once stdin has ended.
     output::remove_kept_files();
     // Dropping the last handle drops every session, which closes every job.
     0
+}
+
+/// What the server did, summed up on stderr when it ends.
+#[derive(Default)]
+struct Stats {
+    calls: AtomicU64,
+    cached: AtomicU64,
+    notes: AtomicU64,
+    /// Bytes the commands wrote, cleaned, before cuts and notes.
+    made: AtomicU64,
+    /// Bytes of reply text sent.
+    sent: AtomicU64,
+}
+
+impl Stats {
+    /// Counts one command's answer, and `sent` bytes of reply.
+    fn count(&self, outcome: Option<&Outcome>, note: Option<&Note>, sent: usize) {
+        let Some(outcome) = outcome else { return };
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.cached.fetch_add(u64::from(outcome.cached), Ordering::Relaxed);
+        self.notes.fetch_add(u64::from(note.is_some()), Ordering::Relaxed);
+        self.made.fetch_add(outcome.made, Ordering::Relaxed);
+        self.sent.fetch_add(sent as u64, Ordering::Relaxed);
+    }
+
+    /// As in `2 calls, 1 answered from the cache, 1 same-output note, output 8000 bytes, sent 4100`.
+    fn line(&self) -> String {
+        let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
+        let plural = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        format!(
+            "{}, {} answered from the cache, {}, output {} bytes, sent {} bytes",
+            plural(get(&self.calls), "call"),
+            get(&self.cached),
+            plural(get(&self.notes), "same-output note"),
+            get(&self.made),
+            get(&self.sent),
+        )
+    }
 }
 
 /// The state shared by the serving threads.
@@ -102,6 +141,8 @@ struct Server {
     same: Same,
     /// Answers kept for read-only commands.
     cache: Cache,
+    /// Counts for the line written to stderr at the end.
+    stats: Stats,
     program: WorkerProgram,
     /// Sessions not in use.
     idle: Mutex<Vec<Session>>,
@@ -149,6 +190,7 @@ impl Server {
         Self {
             same: Same::new(config.same_min, config.output_files.clone()),
             cache: Cache::new(config.cache),
+            stats: Stats::default(),
             config,
             program,
             idle: Mutex::new(vec![first]),
@@ -360,6 +402,7 @@ impl Server {
         if outcome.status != Status::Cancelled {
             let note = self.same.note(&run.command, run.cwd.as_deref(), &outcome);
             let (text, is_error) = render(&outcome, note.as_ref());
+            self.stats.count(Some(&outcome), note.as_ref(), text.len());
             send(&reply(&id, tool_result(&text, is_error)));
         }
     }
@@ -410,6 +453,10 @@ impl Server {
             notes.push(outcome.as_ref().and_then(|o| self.same.note(command, batch.cwd.as_deref(), o)));
         }
         let (text, is_error) = render_batch(&batch.commands, &outcomes, &notes, start.elapsed().as_millis());
+        for (outcome, note) in outcomes.iter().zip(&notes) {
+            self.stats.count(outcome.as_ref(), note.as_ref(), 0);
+        }
+        self.stats.sent.fetch_add(text.len() as u64, Ordering::Relaxed);
         send(&reply(&id, tool_result(&text, is_error)));
     }
 
@@ -688,6 +735,7 @@ mod tests {
             status,
             elapsed: Duration::from_millis(7),
             cached: false,
+            made: (stdout.len() + stderr.len()) as u64,
         }
     }
 

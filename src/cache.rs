@@ -233,6 +233,7 @@ fn cancelled(start: Instant) -> Outcome {
         status: Status::Cancelled,
         elapsed: start.elapsed(),
         cached: false,
+        made: 0,
     }
 }
 
@@ -398,6 +399,7 @@ mod tests {
             status: Status::Done { exit: 0 },
             elapsed: Duration::ZERO,
             cached: false,
+            made: text.len() as u64,
         }
     }
 
