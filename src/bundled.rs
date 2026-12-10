@@ -63,12 +63,17 @@ pub fn shim_names() -> impl Iterator<Item = &'static String> {
     registry().keys().filter(|n| !NATIVE_NAMES.contains(&n.as_str()))
 }
 
+/// Whether [`dispatch`] runs `name` as a bundled command.
+pub fn is_bundled(name: &str) -> bool {
+    !crate::SUBCOMMANDS.contains(&name) && registry().contains_key(name)
+}
+
 /// If the first of `args` (argv without argv\[0\]) names a bundled command and
 /// is not one of [`crate::SUBCOMMANDS`], runs it with `args` as its argv and
 /// returns its exit code; otherwise returns `None`.
 pub fn dispatch(args: &[OsString]) -> Option<i32> {
     let name = args.first()?.to_str()?;
-    if crate::SUBCOMMANDS.contains(&name) {
+    if !is_bundled(name) {
         return None;
     }
     let func = registry().get(name)?;
