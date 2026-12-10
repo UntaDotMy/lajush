@@ -1195,11 +1195,6 @@ fn tail_reports_errors_as_gnu_tail_does() {
         let o = lajush_in(&d, &["run", script]);
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(1), "", stderr), "{script}");
     }
-    for (script, named) in [("tail -f f300.txt", "-f"), ("tail -F f300.txt", "-F"), ("tail --follow f300.txt", "--follow"), ("tail --follow=name f300.txt", "--follow"), ("tail -5f f300.txt", "-f")] {
-        let o = lajush_in(&d, &["run", script]);
-        assert_eq!((o.code, o.stdout.as_str()), (Some(1), ""), "{script}: stderr {}", o.stderr);
-        assert!(o.stderr.starts_with("tail: ") && o.stderr.contains(named) && o.stderr.contains("follow"), "{script}: {:?}", o.stderr);
-    }
 }
 
 /// tail +N streams, and a closed reader ends tail quietly (status 13, as
@@ -1498,5 +1493,7 @@ fn tail_capital_f_waits_for_a_file_and_follows_its_replacement() {
          tail: 'f' has appeared;  following new file\n\
          tail: 'f' has been replaced;  following new file\n"
     );
-    assert_eq!(got.code, Some(0));
+    // GNU's main ends with `ok ? EXIT_SUCCESS : EXIT_FAILURE`, and `ok` went
+    // false when the first open failed, whatever followed.
+    assert_eq!(got.code, Some(1));
 }
