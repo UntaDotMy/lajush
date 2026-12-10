@@ -437,6 +437,35 @@ fn dev_files_name_the_null_device_and_shell_descriptors() {
     assert!(bad.is_empty(), "{} of 28 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// A started program can read `<(…)`: it gets the path of a temporary file
+/// holding the command's whole output, removed once the program ends, as
+/// Windows programs cannot open `/dev/fd/N`. This is lajush's choice, not an
+/// oracle answer: Git Bash passes `/proc/<pid>/fd/63`, which a Windows program
+/// such as `findstr` cannot open either. Built-ins still read the pipe as it
+/// fills.
+#[test]
+fn started_programs_read_process_substitutions() {
+    let d = fresh_dir("psub");
+    let temp = fresh_dir("psub_temp");
+    let temp_text = temp.to_str().unwrap();
+    let cases = [
+        ("findstr . <(echo hi)", "hi\n"),
+        ("findstr /c:99999 <(seq 1 100000)", "99999\n"),
+        ("findstr /n . <(echo a) <(echo b) | cut -d: -f3-", "1:a\n1:b\n"),
+        ("cp <(echo hi) out.txt && cat out.txt", "hi\n"),
+        ("head -1 <(seq 1 1000000)", "1\n"),
+    ];
+    let mut bad = Vec::new();
+    for (script, want) in cases {
+        let o = lajush_env(&d, &["run", script], &[("TMP", temp_text), ("TEMP", temp_text)]);
+        if (o.code, o.stdout.as_str(), o.stderr.as_str()) != (Some(0), want, "") {
+            bad.push(format!("{script}\n  want: {want:?}\n  got:  {:?}", (o.code, o.stdout, o.stderr)));
+        }
+    }
+    let left: Vec<_> = std::fs::read_dir(&*temp).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(bad.is_empty() && left.is_empty(), "{} of 5 differ:\n{}\nleft in the temporary folder: {left:?}", bad.len(), bad.join("\n"));
+}
+
 /// Bytes that are not UTF-8 stay those bytes inside the shell, as in bash:
 /// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
 /// run as a process (`basename` here) gets U+FFFD in their place, as today,
