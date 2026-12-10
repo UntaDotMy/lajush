@@ -773,3 +773,48 @@ fn the_grok_hook_is_left_out_when_grok_home_is_set() {
     assert!(said.lines().any(|l| l.contains("hook left out") && l.contains("GROK_HOME")), "{said}");
     assert!(!grok.join("hooks").exists() && !home.join(".grok").exists());
 }
+
+fn codex_hooks(dir: &Path) -> PathBuf {
+    dir.join("hooks.json")
+}
+
+#[test]
+fn the_codex_hook_goes_in_hooks_json_and_comes_out_byte_for_byte() {
+    let home = profile("hookcodex");
+    mark(&home, &["codex"]);
+    let codex = home.join(".codex");
+    let before = tree(&home);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(text(&out.stdout).contains("/hooks"), "the user is told to trust it: {}", text(&out.stdout));
+    let group = json_at(&codex_hooks(&codex))["hooks"]["PreToolUse"][0].clone();
+    assert_eq!(group["matcher"], "^Bash$", "{group}");
+    assert_eq!(group["hooks"][0]["type"], "command");
+    let line = group["hooks"][0]["command"].as_str().unwrap().to_owned();
+    assert_eq!(line, hook_line(EXE, "codex"));
+    assert_eq!(run_line(&line)["hookSpecificOutput"]["permissionDecision"], "deny");
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(tree(&home), before, "uninstall takes away the files install made");
+
+    let mine = "{\r\n  \"description\": \"mine\",\r\n  \"hooks\": {\r\n    \"Stop\": []\r\n  }\r\n}\r\n";
+    std::fs::write(codex_hooks(&codex), mine).unwrap();
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(json_at(&codex_hooks(&codex))["hooks"]["PreToolUse"][0]["hooks"][0]["command"], line.as_str());
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(codex_hooks(&codex)).unwrap(), mine);
+    assert!(!backup(&codex_hooks(&codex)).exists());
+}
+
+#[test]
+fn the_codex_hook_follows_codex_home() {
+    let home = profile("hookcodexhome");
+    let codex = home.join("cx");
+    std::fs::create_dir_all(&codex).unwrap();
+    let out = command(Path::new(EXE), &home, &["install"]).env("CODEX_HOME", &codex).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(json_at(&codex_hooks(&codex))["hooks"]["PreToolUse"][0]["hooks"][0]["command"], hook_line(EXE, "codex").as_str());
+    assert!(!home.join(".codex").exists());
+}
