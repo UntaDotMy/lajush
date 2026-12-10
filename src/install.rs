@@ -283,9 +283,9 @@ const CLIENTS: &[Client] = &[
         rules: Some(|p| {
             let home = p.codex_home.clone().unwrap_or_else(|| p.profile.join(".codex"));
             let over = home.join("AGENTS.override.md");
-            let note = std::fs::metadata(&over).is_ok_and(|m| m.len() > 0).then(|| {
-                format!(" (note: Codex reads {} instead of AGENTS.md while it is there)", over.display())
-            });
+            let note = std::fs::metadata(&over)
+                .is_ok_and(|m| m.len() > 0)
+                .then(|| format!(" (note: Codex reads {} instead of AGENTS.md while it is there)", over.display()));
             Ok(Rules { file: home.join("AGENTS.md"), doc: "https://developers.openai.com/codex/guides/agents-md", home, note })
         }),
     },
