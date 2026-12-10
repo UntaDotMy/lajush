@@ -291,15 +291,16 @@ fn newline(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
-/// The white space a member of `object` starts with, for one put first in it.
-fn lead(text: &str, object: &Object) -> String {
-    let after = &text[object.open + 1..];
-    if !object.members.is_empty() {
+/// The white space an entry of the object or array opened at `open` starts
+/// with, for one put first in it.
+fn lead(text: &str, open: usize, empty: bool) -> String {
+    let after = &text[open + 1..];
+    if !empty {
         let len = after.len() - after.trim_start_matches([' ', '\t', '\r', '\n']).len();
         return after[..len].to_owned();
     }
     // An empty object: a new line, indented one step past the brace's line.
-    let line = text[..object.open].rfind('\n').map_or(0, |i| i + 1);
+    let line = text[..open].rfind('\n').map_or(0, |i| i + 1);
     let indent: String = text[line..].chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
     format!("{}{indent}{}", newline(text), step(text))
 }
@@ -318,17 +319,38 @@ fn step(text: &str) -> String {
 
 /// `members` (each `"key": value`) put first in `object`: the edit to make.
 fn put_first(text: &str, object: &Object, members: &[String]) -> (Range<usize>, String) {
-    let lead = lead(text, object);
+    put_first_at(text, object.open, object.members.is_empty(), members)
+}
+
+/// `entries` (members or elements) put first in the object or array opened
+/// at `open`: the edit to make.
+fn put_first_at(text: &str, open: usize, empty: bool, entries: &[String]) -> (Range<usize>, String) {
+    let lead = lead(text, open, empty);
     let mut add = String::new();
-    for (n, member) in members.iter().enumerate() {
+    for (n, entry) in entries.iter().enumerate() {
         add.push_str(&lead);
-        add.push_str(member);
-        if n + 1 < members.len() || !object.members.is_empty() {
+        add.push_str(entry);
+        if n + 1 < entries.len() || !empty {
             add.push(',');
         }
     }
-    let at = object.open + 1;
-    (at..at, add)
+    (open + 1..open + 1, add)
+}
+
+/// Where the text of entry `index` of the object or array opened at `open`
+/// is, with one comma: each entry given by where its value ends and the
+/// comma after it.
+fn cut(open: usize, entries: &[(usize, Option<usize>)], index: usize) -> Range<usize> {
+    let (end, comma) = entries[index];
+    let before = || entries[index - 1].1.expect("a comma between entries");
+    match (comma, index) {
+        // Up to and with its comma, from the end of what comes before it.
+        (Some(comma), 0) => open + 1..comma + 1,
+        (Some(comma), _) => before() + 1..comma + 1,
+        // The last entry: from the comma before it, if any.
+        (None, 0) => open + 1..end,
+        (None, _) => before()..end,
+    }
 }
 
 /// The text of a member named `key` holding `value` (JSON text).
@@ -417,15 +439,8 @@ pub fn remove_entry(text: &str, path: &[&str], name: &str, keep: usize) -> Resul
         if parent.members.iter().filter(|m| m.key == key).count() > 1 {
             return Err(format!("`{key}` is there twice"));
         }
-        let member = &parent.members[index];
-        let range = match (member.comma, index) {
-            // Up to and with its comma, from the end of what comes before it.
-            (Some(comma), 0) => parent.open + 1..comma + 1,
-            (Some(comma), _) => parent.members[index - 1].comma.expect("a comma between members") + 1..comma + 1,
-            // The last member: from the comma before it, if any.
-            (None, 0) => parent.open + 1..member.value.end,
-            (None, _) => parent.members[index - 1].comma.expect("a comma between members")..member.value.end,
-        };
+        let entries: Vec<_> = parent.members.iter().map(|m| (m.value.end, m.comma)).collect();
+        let range = cut(parent.open, &entries, index);
         let emptied = parent.members.len() == 1;
         out.replace_range(range, "");
         keys.pop();
