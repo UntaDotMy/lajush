@@ -792,14 +792,7 @@ fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
     check("again", sort, true, true);
     check("again with grep", "grep -n b f.txt", false, true);
     check("grep again", "grep -n b f.txt", true, true);
-    for command in [
-        "cat -n f.txt",
-        "head -2 f.txt",
-        "tail -n 1 f.txt",
-        "wc -l f.txt",
-        "cut -c1 f.txt | sort -r",
-        "sed -n 2p f.txt",
-    ] {
+    for command in ["cat -n f.txt", "head -2 f.txt", "tail -n 1 f.txt", "wc -l f.txt", "cut -c1 f.txt | sort -r", "sed -n 2p f.txt"] {
         check("first", command, false, true);
         check("again", command, true, true);
     }
