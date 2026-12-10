@@ -673,6 +673,7 @@ fn the_cursor_hook_waits_for_grok_which_reads_its_file() {
     let out = run(&home, &["install"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(!cursor_hooks(&home).exists());
+    assert!(!home.join(".grok").join("hooks").exists(), "no hook beside grok's broken server either");
     let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert!(said.contains("hook left out") && said.contains("grok"), "{said}");
 }
@@ -680,21 +681,21 @@ fn the_cursor_hook_waits_for_grok_which_reads_its_file() {
 #[test]
 fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
     let home = profile("hookpath");
-    mark(&home, &["cursor"]);
+    mark(&home, &["cursor", "grok"]);
     assert_eq!(run(&home, &["install"]).status.code(), Some(0));
-    assert!(cursor_hooks(&home).exists());
+    assert!(cursor_hooks(&home).exists() && grok_hook(&home).exists());
     let spaced = home.join("a b");
     std::fs::create_dir_all(&spaced).unwrap();
     let exe = spaced.join("lajush.exe");
     std::fs::copy(EXE, &exe).unwrap();
     let out = command(&exe, &home, &["uninstall"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(!cursor_hooks(&home).exists(), "uninstall from anywhere takes the hook out");
+    assert!(!cursor_hooks(&home).exists() && !grok_hook(&home).exists(), "uninstall from anywhere takes the hooks out");
 
     // From there install puts the server in but leaves the hook out, saying how to fix it.
     let out = command(&exe, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(!cursor_hooks(&home).exists());
+    assert!(!cursor_hooks(&home).exists() && !grok_hook(&home).exists());
     let said = text(&out.stdout);
     assert!(said.contains("hook left out") && said.contains("folder"), "{said}");
 
@@ -716,4 +717,59 @@ fn a_refused_uninstall_names_every_hook_the_client_reads() {
     let err = text(&out.stderr);
     assert!(err.contains("settings.json") && err.contains("hooks.json") && err.contains("uninstall claude-code cursor grok"), "{err}");
     assert_eq!(run(&home, &["uninstall", "claude-code", "cursor", "grok"]).status.code(), Some(0));
+}
+
+fn grok_hook(home: &Path) -> PathBuf {
+    home.join(".grok").join("hooks").join("lajush.json")
+}
+
+/// Runs a hook command line with no shell, the event on stdin; its stdout as JSON.
+fn run_line(line: &str) -> Value {
+    let mut words = line.split(' ');
+    let out = Command::new(words.next().unwrap()).args(words).output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{line}: {e}: {}", text(&out.stdout)))
+}
+
+#[test]
+fn the_grok_hook_goes_in_its_own_file_and_comes_out_byte_for_byte() {
+    // No file: lajush makes one, and takes it away again (its folder stays).
+    let home = profile("hookgrok");
+    mark(&home, &["grok"]);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let group = json_at(&grok_hook(&home))["hooks"]["PreToolUse"][0].clone();
+    assert_eq!(group["matcher"], "Bash", "{group}");
+    assert_eq!(group["hooks"][0]["type"], "command");
+    let line = group["hooks"][0]["command"].as_str().unwrap().to_owned();
+    assert_eq!(line, hook_line(EXE, "grok"));
+    assert_eq!(run_line(&line)["decision"], "deny");
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert!(!grok_hook(&home).exists());
+    assert!(home.join(".grok").join("hooks").is_dir(), "the folder install made stays (lajush cannot tell it from one of yours)");
+
+    // A file of that name of the user's: its own group stays, and its bytes come back.
+    let mine = "{\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\"matcher\": \"Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"x\"}]}\n    ]\n  }\n}\n";
+    std::fs::write(grok_hook(&home), mine).unwrap();
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    let groups = json_at(&grok_hook(&home))["hooks"]["PreToolUse"].clone();
+    assert_eq!(groups[0]["hooks"][0]["command"], line.as_str());
+    assert_eq!(groups[1]["matcher"], "Edit");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(grok_hook(&home)).unwrap(), mine);
+    assert!(!backup(&grok_hook(&home)).exists());
+}
+
+#[test]
+fn the_grok_hook_is_left_out_when_grok_home_is_set() {
+    let home = profile("hookgrokhome");
+    let grok = home.join("gk");
+    std::fs::create_dir_all(&grok).unwrap();
+    let out = command(Path::new(EXE), &home, &["install"]).env("GROK_HOME", &grok).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.lines().any(|l| l.contains("hook left out") && l.contains("GROK_HOME")), "{said}");
+    assert!(!grok.join("hooks").exists() && !home.join(".grok").exists());
 }
