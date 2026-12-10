@@ -486,6 +486,11 @@ fn the_claude_code_hook_goes_in_beside_its_readers_in_one_run_and_comes_out_byte
     assert_eq!(groups[0], claude_hook(EXE), "{groups}");
     assert_eq!(groups[1]["matcher"], "Edit", "the user's own hook stays");
     assert!(text(&out.stdout).contains("hook"), "{}", text(&out.stdout));
+    // What the entry runs is `lajush hook` for this client, which denies the call.
+    let entry = &groups[0]["hooks"][0];
+    let args: Vec<&str> = entry["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    let denied = Command::new(entry["command"].as_str().unwrap()).args(&args).stdin(std::process::Stdio::null()).output().unwrap();
+    assert_eq!(denied.status.code(), Some(2), "{}", text(&denied.stderr));
     let installed = tree(&home);
     assert_eq!(run(&home, &["install"]).status.code(), Some(0));
     assert_eq!(tree(&home), installed, "a second install changes nothing");
@@ -494,6 +499,23 @@ fn the_claude_code_hook_goes_in_beside_its_readers_in_one_run_and_comes_out_byte
     assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
     assert!(!backup(&settings).exists());
+}
+
+#[test]
+fn a_hook_that_cannot_be_taken_out_keeps_the_servers_of_every_client_that_reads_it() {
+    let home = profile("hookstuck");
+    mark(&home, &["claude-code", "cursor"]);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    let settings = claude_settings(&home);
+    let real = home.join("dotfiles").join("settings.json");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::copy(&settings, &real).unwrap();
+    std::fs::remove_file(&settings).unwrap();
+    std::os::windows::fs::symlink_file(&real, &settings).expect("make a file link (the CI runner may make links)");
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(json_at(&home.join(".claude.json"))["mcpServers"]["lajush"]["command"], EXE, "claude-code keeps its server beside its hook");
+    assert_eq!(json_at(&home.join(".cursor").join("mcp.json"))["mcpServers"]["lajush"]["command"], EXE, "cursor reads that hook too");
 }
 
 #[test]
