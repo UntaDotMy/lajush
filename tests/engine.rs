@@ -457,7 +457,7 @@ fn started_programs_read_process_substitutions() {
         ("head -1 <(seq 1 1000000)", "1\n"),
         ("seq 1 200000 | findstr . <(echo hi)", "hi\n"),
         ("paste <(echo a) <(echo b)", "a\tb\n"),
-        ("cp /dev/null e.txt && wc -c < e.txt", "0\n"),
+        ("findstr x /dev/null; echo $?", "1\n"),
     ];
     let mut bad = Vec::new();
     for (script, want) in cases {
@@ -1631,4 +1631,21 @@ fn long_here_documents_reach_the_command() {
     let cases: Vec<(&str, &str)> = scripts.iter().map(String::as_str).zip(wants).collect();
     let bad = mismatches(&d, &cases);
     assert!(bad.is_empty(), "{} of 10 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `cp` reads `/dev/null` as an empty file and copies into it as bash's does
+/// (Windows cannot copy from its null device). Answers are Git Bash's.
+#[test]
+fn cp_reads_and_writes_the_null_device() {
+    let d = fresh_dir("cp_null");
+    std::fs::write(d.join("f.txt"), "x\n").unwrap();
+    let bad = mismatches(
+        &d,
+        &[
+            ("cp /dev/null e.txt && wc -c < e.txt", "0\n"),
+            ("cp f.txt e.txt && cp /dev/null e.txt && wc -c < e.txt", "0\n"),
+            ("cp f.txt /dev/null && echo ok", "ok\n"),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 3 differ:\n{}", bad.len(), bad.join("\n"));
 }
