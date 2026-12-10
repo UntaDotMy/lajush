@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: lajush --version\n       lajush mcp\n       lajush run <command>\n       lajush update";
+const USAGE: &str = "usage: lajush --version\n       lajush install [--dry-run] [client...]\n       lajush mcp\n       lajush run <command>\n       lajush uninstall [--dry-run] [client...]\n       lajush update";
 
 fn main() -> ExitCode {
     let mut argv = std::env::args_os();
@@ -54,6 +54,8 @@ fn main() -> ExitCode {
             }
             ExitCode::from(lajush::mcp::main())
         }
+        ["install", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Install, rest)),
+        ["uninstall", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Uninstall, rest)),
         #[cfg(windows)]
         ["update"] => ExitCode::from(lajush::update::update_now()),
         #[cfg(windows)]

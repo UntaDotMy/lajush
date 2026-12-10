@@ -1,0 +1,531 @@
+//! `lajush install` and `lajush uninstall`: puts lajush's MCP server in the
+//! user settings of each agent client on this computer, or takes it out.
+//!
+//! Each client's file, and the fields its entry has, come from that client's
+//! own documentation (the `doc` of each [`Client`]). A client counts as
+//! installed here when one of its folders exists; lajush never makes a
+//! client's folder, only the settings file (and folders) inside it.
+//!
+//! The files are edited in place ([`crate::jsonc`], [`crate::toml_text`]):
+//! only lajush's entry changes, and uninstall gives back the bytes there were
+//! before. Before it first changes a file that was already there, install
+//! keeps a copy of it beside it (`<file>.lajush-backup`), never replaced
+//! afterwards; uninstall deletes the copy once the file is that copy again.
+//! A file is written whole to a new file that then takes its place, and not
+//! at all if it changed while lajush was working on it (a running client may
+//! write it too).
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use crate::{jsonc, toml_text};
+
+/// What to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Install,
+    Uninstall,
+}
+
+/// How a client's settings file is written, and where lajush's entry is in it.
+#[derive(Clone, Copy)]
+enum Format {
+    /// JSON (comments allowed): member `lajush` of the object at this path.
+    Json(&'static [&'static str]),
+    /// TOML: table `[mcp_servers.lajush]`.
+    Toml,
+}
+
+/// The name of lajush's entry in every client.
+const NAME: &str = "lajush";
+
+const TOML_TABLE: &[&str] = &["mcp_servers", NAME];
+
+/// lajush's longest command timeout, in seconds. A client that ends a tool
+/// call sooner by default is told this, so lajush's own timeout ends a call.
+const CALL_LIMIT: u64 = crate::config::MAX_TIMEOUT.as_secs();
+
+/// Where things are on this computer: the folders clients keep their
+/// settings under, from the environment.
+pub struct Places {
+    profile: PathBuf,
+    roaming: PathBuf,
+    claude_config_dir: Option<PathBuf>,
+    codex_home: Option<PathBuf>,
+    grok_home: Option<PathBuf>,
+    /// The first variable set that moves OMP's or Pi's folder, if any.
+    pi_moved: Option<&'static str>,
+}
+
+impl Places {
+    /// Reads the environment through `lookup`; USERPROFILE and APPDATA must be set.
+    pub fn from_env(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, String> {
+        let get = |name: &str| lookup(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let need = |name: &str| get(name).ok_or_else(|| format!("{name} is not set, so the clients' folders cannot be found"));
+        Ok(Places {
+            profile: need("USERPROFILE")?,
+            roaming: need("APPDATA")?,
+            claude_config_dir: get("CLAUDE_CONFIG_DIR"),
+            codex_home: get("CODEX_HOME"),
+            grok_home: get("GROK_HOME"),
+            pi_moved: ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR"].into_iter().find(|&name| get(name).is_some()),
+        })
+    }
+}
+
+/// Where one client keeps its settings.
+struct Place {
+    file: PathBuf,
+    /// Folders (or files) any one of which shows the client is installed.
+    marks: Vec<PathBuf>,
+    /// Why lajush leaves this client alone, if it does.
+    skip: Option<String>,
+}
+
+impl Place {
+    fn new(file: PathBuf, marks: Vec<PathBuf>) -> Self {
+        Place { file, marks, skip: None }
+    }
+}
+
+/// An agent client lajush can be put in.
+struct Client {
+    id: &'static str,
+    /// The documentation the file and fields come from.
+    doc: &'static str,
+    format: Format,
+    place: fn(&Places) -> Place,
+    /// The fields lajush's entry has, given lajush's path: each a key and its
+    /// value written for the file's format. Only these are lajush's; anything
+    /// else in the entry (an `env`, say) is left as it is.
+    fields: fn(&str) -> Vec<(&'static str, String)>,
+}
+
+fn json_string(s: &str) -> String {
+    serde_json::Value::from(s).to_string()
+}
+
+fn json_fields(exe: &str) -> Vec<(&'static str, String)> {
+    vec![("command", json_string(exe)), ("args", r#"["mcp"]"#.to_owned())]
+}
+
+fn json_stdio_fields(exe: &str) -> Vec<(&'static str, String)> {
+    let mut fields = vec![("type", json_string("stdio"))];
+    fields.extend(json_fields(exe));
+    fields
+}
+
+fn toml_fields(exe: &str) -> Vec<(&'static str, String)> {
+    vec![("command", toml_text::string(exe)), ("args", r#"["mcp"]"#.to_owned()), ("tool_timeout_sec", CALL_LIMIT.to_string())]
+}
+
+fn pi_skip(places: &Places, mut place: Place) -> Place {
+    if let Some(name) = places.pi_moved {
+        place.skip = Some(format!("{name} is set and may move its folder; add lajush to its mcp.json by hand"));
+    }
+    place
+}
+
+/// Every client, in the order they are done.
+const CLIENTS: &[Client] = &[
+    Client {
+        id: "claude-code",
+        doc: "https://code.claude.com/docs/en/mcp",
+        format: Format::Json(&["mcpServers"]),
+        place: |p| match &p.claude_config_dir {
+            Some(dir) => Place::new(dir.join(".claude.json"), vec![dir.clone()]),
+            None => Place::new(p.profile.join(".claude.json"), vec![p.profile.join(".claude"), p.profile.join(".claude.json")]),
+        },
+        fields: json_stdio_fields,
+    },
+    Client {
+        id: "claude-desktop",
+        doc: "https://modelcontextprotocol.io/docs/develop/connect-local-servers",
+        format: Format::Json(&["mcpServers"]),
+        place: |p| {
+            let dir = p.roaming.join("Claude");
+            Place::new(dir.join("claude_desktop_config.json"), vec![dir])
+        },
+        fields: json_fields,
+    },
+    Client {
+        id: "cursor",
+        doc: "https://cursor.com/docs/mcp",
+        format: Format::Json(&["mcpServers"]),
+        place: |p| {
+            let dir = p.profile.join(".cursor");
+            Place::new(dir.join("mcp.json"), vec![dir])
+        },
+        fields: json_stdio_fields,
+    },
+    Client {
+        id: "devin",
+        doc: "https://docs.devin.ai/cli/extensibility/mcp/configuration",
+        format: Format::Json(&["mcpServers"]),
+        place: |p| {
+            let dir = p.roaming.join("devin");
+            Place::new(dir.join("mcp_config.json"), vec![dir])
+        },
+        fields: json_fields,
+    },
+    Client {
+        id: "antigravity",
+        doc: "https://antigravity.google/docs/mcp",
+        format: Format::Json(&["mcpServers"]),
+        place: |p| {
+            let gemini = p.profile.join(".gemini");
+            let marks = ["antigravity", "antigravity-cli", "antigravity-ide"].iter().map(|d| gemini.join(d)).collect();
+            Place::new(gemini.join("config").join("mcp_config.json"), marks)
+        },
+        fields: |exe| {
+            let mut fields = json_fields(exe);
+            fields.push(("timeoutSeconds", CALL_LIMIT.to_string()));
+            fields
+        },
+    },
+    Client {
+        id: "zcode",
+        doc: "https://zcode.z.ai/en/docs/mcp-services",
+        format: Format::Json(&["mcp", "servers"]),
+        place: |p| {
+            let dir = p.profile.join(".zcode");
+            Place::new(dir.join("cli").join("config.json"), vec![dir])
+        },
+        fields: json_fields,
+    },
+    Client {
+        id: "omp",
+        doc: "https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-config.md",
+        format: Format::Json(&["mcpServers"]),
+        place: |p| {
+            let dir = p.profile.join(".omp");
+            pi_skip(p, Place::new(dir.join("agent").join("mcp.json"), vec![dir]))
+        },
+        fields: |exe| {
+            let mut fields = json_stdio_fields(exe);
+            fields.push(("timeout", (CALL_LIMIT * 1000).to_string()));
+            fields
+        },
+    },
+    Client {
+        id: "pi",
+        doc: "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md",
+        format: Format::Json(&["mcpServers"]),
+        place: |p| {
+            let dir = p.profile.join(".pi");
+            pi_skip(p, Place::new(dir.join("agent").join("mcp.json"), vec![dir]))
+        },
+        fields: |exe| {
+            let mut fields = json_fields(exe);
+            fields.push(("timeout", CALL_LIMIT.to_string()));
+            fields
+        },
+    },
+    Client {
+        id: "codex",
+        doc: "https://developers.openai.com/codex/mcp",
+        format: Format::Toml,
+        place: |p| {
+            let dir = p.codex_home.clone().unwrap_or_else(|| p.profile.join(".codex"));
+            Place::new(dir.join("config.toml"), vec![dir])
+        },
+        fields: toml_fields,
+    },
+    Client {
+        id: "grok",
+        doc: "https://docs.x.ai/build/features/mcp-servers",
+        format: Format::Toml,
+        place: |p| {
+            let dir = p.grok_home.clone().unwrap_or_else(|| p.profile.join(".grok"));
+            Place::new(dir.join("config.toml"), vec![dir])
+        },
+        fields: toml_fields,
+    },
+];
+
+/// The ids of every client, for messages.
+fn ids() -> String {
+    CLIENTS.iter().map(|c| c.id).collect::<Vec<_>>().join(", ")
+}
+
+/// `<file>` with `suffix` added to its name.
+fn beside(file: &Path, suffix: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// What a file holds: its text, or `None` if there is no such file.
+fn read(file: &Path) -> Result<Option<String>, String> {
+    match std::fs::read(file) {
+        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| format!("{} is not UTF-8 text", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", file.display())),
+    }
+}
+
+/// Whether lajush's entry is in `text`.
+fn has_entry(format: Format, text: &str) -> Result<bool, String> {
+    match format {
+        Format::Json(path) => {
+            let mut full = path.to_vec();
+            full.push(NAME);
+            Ok(jsonc::depth_present(text, &full)? == full.len())
+        }
+        Format::Toml => Ok(toml_text::remove_table(text, TOML_TABLE)? != text),
+    }
+}
+
+/// The file's text with lajush's entry put in.
+fn with_entry(format: Format, old: Option<&str>, fields: &[(&str, String)]) -> Result<String, String> {
+    match format {
+        Format::Json(path) => jsonc::set_entry(old.unwrap_or("{\n}\n"), path, NAME, fields),
+        Format::Toml => toml_text::set_table(old.unwrap_or(""), TOML_TABLE, fields),
+    }
+}
+
+/// The file's text with lajush's entry taken out, or `None` if the file
+/// should go: it holds nothing else and lajush made it (no backup).
+fn without_entry(format: Format, old: &str, backup: Option<&str>) -> Result<Option<String>, String> {
+    let new = match format {
+        Format::Json(path) => {
+            // Keep the objects on the path the file had before lajush.
+            let keep = match backup.map(|b| jsonc::depth_present(b, path)) {
+                Some(Ok(depth)) => depth,
+                Some(Err(_)) => path.len(),
+                None => 0,
+            };
+            let new = jsonc::remove_entry(old, path, NAME, keep)?;
+            if backup.is_none() && jsonc::is_empty(&new)? {
+                return Ok(None);
+            }
+            new
+        }
+        Format::Toml => {
+            let new = toml_text::remove_table(old, TOML_TABLE)?;
+            if backup.is_none() && new.trim().is_empty() {
+                return Ok(None);
+            }
+            new
+        }
+    };
+    Ok(Some(new))
+}
+
+/// Makes `file` hold `new` (or go, if `None`), unless it no longer holds
+/// `old` (or exists when `old` is `None`).
+fn replace(file: &Path, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+    let changed = || format!("{} changed while lajush was editing it; nothing was written, run again", file.display());
+    let Some(new) = new else {
+        if read(file)?.as_deref() != old {
+            return Err(changed());
+        }
+        return std::fs::remove_file(file).map_err(|e| format!("cannot delete {}: {e}", file.display()));
+    };
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    }
+    let temp = beside(file, ".lajush-tmp");
+    std::fs::write(&temp, new).map_err(|e| format!("cannot write {}: {e}", temp.display()))?;
+    if read(file)?.as_deref() != old {
+        let _ = std::fs::remove_file(&temp);
+        return Err(changed());
+    }
+    std::fs::rename(&temp, file).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("cannot replace {}: {e}", file.display())
+    })
+}
+
+/// What was done for one client, for the user, and whether a file changed.
+struct Done(String, bool);
+
+fn told(text: String) -> Result<Done, String> {
+    Ok(Done(text, false))
+}
+
+/// Does `action` for one client.
+fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, named: bool) -> Result<Done, String> {
+    let place = (client.place)(places);
+    if let Some(why) = place.skip {
+        return if named { Err(why) } else { told(format!("skipped: {why}")) };
+    }
+    if !place.marks.iter().any(|m| m.exists()) {
+        let looked = place.marks.iter().map(|m| m.display().to_string()).collect::<Vec<_>>().join(" or ");
+        let why = format!("not installed here (no {looked})");
+        return if named { Err(why) } else { told(format!("skipped: {why}")) };
+    }
+    let file = &place.file;
+    let shown = file.display();
+    let left = |e: String| format!("{e}; {shown} was left as it was");
+    let cannot_edit = |e: String| left(format!("cannot edit {shown}: {e} (to add lajush by hand, see {})", client.doc));
+    let old = read(file).map_err(left)?;
+    let backup_file = beside(file, ".lajush-backup");
+    match action {
+        Action::Install => {
+            let fields = (client.fields)(exe);
+            let new = with_entry(client.format, old.as_deref(), &fields).map_err(cannot_edit)?;
+            if old.as_deref() == Some(new.as_str()) {
+                return told(format!("lajush is already in {shown}"));
+            }
+            let had = match &old {
+                Some(old) => has_entry(client.format, old).map_err(left)?,
+                None => false,
+            };
+            let done = if had { "updated lajush in" } else { "added lajush to" };
+            if dry {
+                return told(format!("would {} {shown}", if had { "update lajush in" } else { "add lajush to" }));
+            }
+            // A copy made now is taken back if the file is not changed after all.
+            let mut copied = false;
+            if let Some(old) = &old {
+                match std::fs::OpenOptions::new().write(true).create_new(true).open(&backup_file) {
+                    Ok(mut copy) => {
+                        use std::io::Write;
+                        copied = true;
+                        if let Err(e) = copy.write_all(old.as_bytes()) {
+                            drop(copy);
+                            let _ = std::fs::remove_file(&backup_file);
+                            return Err(left(format!("cannot write {}: {e}", backup_file.display())));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(left(format!("cannot write {}: {e}", backup_file.display()))),
+                }
+            }
+            if let Err(e) = replace(file, old.as_deref(), Some(&new)) {
+                if copied {
+                    let _ = std::fs::remove_file(&backup_file);
+                }
+                return Err(e);
+            }
+            Ok(Done(format!("{done} {shown}"), true))
+        }
+        Action::Uninstall => {
+            let present = match &old {
+                Some(old) => has_entry(client.format, old).map_err(cannot_edit)?,
+                None => false,
+            };
+            let (Some(old), true) = (old, present) else { return told(format!("lajush is not in {shown}")) };
+            let backup = read(&backup_file).map_err(left)?;
+            let new = without_entry(client.format, &old, backup.as_deref()).map_err(cannot_edit)?;
+            if dry {
+                return told(format!("would remove lajush from {shown}"));
+            }
+            replace(file, Some(&old), new.as_deref())?;
+            let mut text = match new {
+                Some(_) => format!("removed lajush from {shown}"),
+                None => format!("removed lajush from {shown}, and the file, which install made"),
+            };
+            if backup.is_some() {
+                if new == backup {
+                    let _ = std::fs::remove_file(&backup_file);
+                } else {
+                    text.push_str(&format!(
+                        "; the file has other changes since install, so its copy from before install stays at {}",
+                        backup_file.display()
+                    ));
+                }
+            }
+            Ok(Done(text, true))
+        }
+    }
+}
+
+/// `lajush install` or `lajush uninstall` with `args` (`--dry-run`, client
+/// ids): returns the exit status (2 for a usage error, 1 if a client could
+/// not be done).
+pub fn main(action: Action, args: &[&str]) -> u8 {
+    let mut dry = false;
+    let mut named: Vec<&str> = Vec::new();
+    for &arg in args {
+        match arg {
+            "--dry-run" => dry = true,
+            id if CLIENTS.iter().any(|c| c.id == id) => named.push(id),
+            other => {
+                eprintln!("lajush: unknown client or option {other:?}; the clients are {}", ids());
+                return 2;
+            }
+        }
+    }
+    let places = match Places::from_env(env_var) {
+        Ok(places) => places,
+        Err(e) => {
+            eprintln!("lajush: {e}");
+            return 1;
+        }
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            eprintln!("lajush: cannot find this program: {e}");
+            return 1;
+        }
+    };
+    let Some(exe) = exe.to_str() else {
+        eprintln!("lajush: this program's path is not valid Unicode, so clients could not be given it");
+        return 1;
+    };
+    let mut failed = false;
+    let mut changed = false;
+    for client in CLIENTS.iter().filter(|c| named.is_empty() || named.contains(&c.id)) {
+        match one(client, &places, exe, action, dry, !named.is_empty()) {
+            Ok(Done(text, did)) => {
+                println!("{}: {text}", client.id);
+                changed |= did;
+            }
+            Err(e) => {
+                eprintln!("{}: {e}", client.id);
+                failed = true;
+            }
+        }
+    }
+    if changed {
+        println!("Start the changed clients again to load the change.");
+    }
+    u8::from(failed)
+}
+
+fn env_var(name: &str) -> Option<OsString> {
+    std::env::var_os(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lajush_install_unit_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_file_changed_meanwhile_is_not_written() {
+        let dir = scratch("changed");
+        let file = dir.join("mcp.json");
+        std::fs::write(&file, "{\"theirs\": 2}").unwrap();
+        let err = replace(&file, Some("{\"theirs\": 1}"), Some("{}")).unwrap_err();
+        assert!(err.contains("changed while lajush was editing it"), "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"theirs\": 2}");
+        assert!(!beside(&file, ".lajush-tmp").exists());
+        // Nor deleted, nor made where it appeared meanwhile.
+        assert!(replace(&file, Some("{\"theirs\": 1}"), None).is_err() && file.exists());
+        let new = dir.join("new.json");
+        std::fs::write(&new, "{}").unwrap();
+        assert!(replace(&new, None, Some("{\"x\": 1}")).is_err());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "{}");
+        // As expected, it is written.
+        replace(&file, Some("{\"theirs\": 2}"), Some("{}")).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+    }
+
+    #[test]
+    fn appdata_must_be_set() {
+        let err = Places::from_env(|name| (name == "USERPROFILE").then(|| OsString::from("C:\\p"))).err().unwrap();
+        assert!(err.contains("APPDATA"), "{err}");
+        let both = |name: &str| ["USERPROFILE", "APPDATA"].contains(&name).then(|| OsString::from("C:\\p"));
+        assert!(Places::from_env(both).is_ok());
+    }
+}

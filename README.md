@@ -10,12 +10,33 @@ A fast, native Windows command runner for AI agents. One Rust executable runs ba
 lajush run <command>   run one bash command line and exit with its status
 lajush mcp             serve MCP on stdin/stdout (tools: run, run_batch)
 lajush update          put a newer release of this build's lane in place now
+lajush install [--dry-run] [client...]    add the MCP server to the agent clients here
+lajush uninstall [--dry-run] [client...]  take it out of them again
 lajush --version       print the version, lane and build
 ```
 
 An MCP client starts it as `lajush.exe mcp`. The `run` tool takes `command`, and optionally `cwd` and `timeout_ms`. It replies with stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`. Each call gets a fresh shell. Calls sent together run side by side, up to `LAJUSH_MAX_CALLS` commands at once (one per logical processor by default); later calls wait their turn. `run_batch` takes `commands`, a list of command lines run side by side, with an optional shared `cwd` and `timeout_ms` and `fail_fast` (do not start what still waits once one fails); it replies with each command's part in the order given, then a `[batch: …]` summary, and is an error only when no command exited 0.
 
 Build from source with `cargo build --release` (Rust 1.99.0).
+
+### In agent clients
+
+`lajush install` adds `lajush` as an MCP server (this program's path, with `mcp`) to the user settings of each agent client installed on this computer, or of the clients named (`~` is `%USERPROFILE%`):
+
+| Client | File |
+|---|---|
+| `claude-code` | `~/.claude.json` (in `CLAUDE_CONFIG_DIR` if set) |
+| `claude-desktop` | `%APPDATA%\Claude\claude_desktop_config.json` |
+| `cursor` | `~/.cursor/mcp.json` |
+| `devin` | `%APPDATA%\devin\mcp_config.json` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` |
+| `zcode` | `~/.zcode/cli/config.json` |
+| `omp` | `~/.omp/agent/mcp.json` |
+| `pi` | `~/.pi/agent/mcp.json` |
+| `codex` | `config.toml` in `CODEX_HOME`, else `~/.codex` |
+| `grok` | `config.toml` in `GROK_HOME`, else `~/.grok` |
+
+A client counts as installed when its folder exists; lajush never makes one. omp and pi are left alone when `PI_CODING_AGENT_DIR` or `PI_CONFIG_DIR` is set. Clients that end a tool call sooner than lajush's longest timeout by default (antigravity, omp, pi, codex, grok) get a tool timeout of one day, so lajush's own timeout is what ends a call. Only lajush's entry changes: the rest of the file stays byte for byte, comments included, and an entry already there keeps its other settings (an `env`, say). Before lajush first changes a file, it keeps a copy beside it as `<file>.lajush-backup`, never replaced afterwards. A file it cannot edit safely is left alone and named in an error. `--dry-run` says what would change and writes nothing. `lajush uninstall` takes the entry out, giving back the file as it was before install (and deletes the copy then, or the file if install made it). Start a client again to load the change.
 
 ### As `bash.exe`
 
