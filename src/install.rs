@@ -432,8 +432,6 @@ fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, n
     match rules(places) {
         Err(why) if action == Action::Install => done.push(told(format!("rule left out: {why}; add it by hand if you want it"))),
         Err(_) => {}
-        // A rule naming a server that is not there would mislead.
-        Ok(_) if action == Action::Install && done[0].is_err() => {}
         Ok(rules) if !rules.home.exists() => {
             if action == Action::Install {
                 done.push(told(format!("rule left out: there is no {}", rules.home.display())));
