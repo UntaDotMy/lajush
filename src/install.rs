@@ -131,9 +131,10 @@ struct Hook {
     at: HookAt,
     /// The array the entry goes in, and how lajush's entry is told apart.
     format: Format,
-    /// The entry, given lajush's path, as JSON text, or `None` if lajush
-    /// cannot write one for that path.
-    entry: fn(&str) -> Option<String>,
+    /// The entry's fields, given lajush's path (for [`Format::Hook`], one:
+    /// the element, as JSON text), or `None` if lajush cannot write one for
+    /// that path.
+    entry: fn(&str) -> Option<Vec<(&'static str, String)>>,
     /// Other clients documented to read the same file: each one installed
     /// must have lajush's server, or the hook would leave it no shell.
     readers: &'static [&'static str],
@@ -263,7 +264,7 @@ const CLIENTS: &[Client] = &[
             // Run with no shell, so any path will do.
             entry: |exe| {
                 let group = serde_json::json!({"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": exe, "args": ["hook", "claude-code"]}]});
-                Some(group.to_string())
+                Some(vec![("item", group.to_string())])
             },
             readers: &["cursor", "devin", "grok"],
             doc: "https://code.claude.com/docs/en/hooks",
@@ -300,7 +301,7 @@ const CLIENTS: &[Client] = &[
             },
             format: Format::Hook(&["hooks", "beforeShellExecution"], cursor_hook_is_ours, "{\n  \"version\": 1\n}\n"),
             // Cursor runs a hook's command through PowerShell on Windows.
-            entry: |exe| Some(serde_json::json!({"command": hook_command(exe, "cursor")?}).to_string()),
+            entry: |exe| Some(vec![("item", serde_json::json!({"command": hook_command(exe, "cursor")?}).to_string())]),
             readers: &["grok"],
             doc: "https://cursor.com/docs/hooks",
             fits: cursor_version_1,
@@ -327,7 +328,7 @@ const CLIENTS: &[Client] = &[
             // the page does not say which shell runs a hook command.
             entry: |exe| {
                 let line = hook_command(exe, "devin")?;
-                Some(serde_json::json!({"matcher": "^exec$", "hooks": [{"type": "command", "command": line}]}).to_string())
+                Some(vec![("item", serde_json::json!({"matcher": "^exec$", "hooks": [{"type": "command", "command": line}]}).to_string())])
             },
             readers: &[],
             doc: "https://docs.devin.ai/cli/extensibility/hooks/overview",
@@ -426,7 +427,7 @@ const CLIENTS: &[Client] = &[
             // exec. The page does not say which shell runs a hook command.
             entry: |exe| {
                 let line = hook_command(exe, "codex")?;
-                Some(serde_json::json!({"matcher": "^Bash$", "hooks": [{"type": "command", "command": line}]}).to_string())
+                Some(vec![("item", serde_json::json!({"matcher": "^Bash$", "hooks": [{"type": "command", "command": line}]}).to_string())])
             },
             readers: &[],
             doc: "https://developers.openai.com/codex/hooks",
@@ -460,7 +461,7 @@ const CLIENTS: &[Client] = &[
             // not say which shell runs a hook command on Windows.
             entry: |exe| {
                 let line = hook_command(exe, "grok")?;
-                Some(serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": line}]}).to_string())
+                Some(vec![("item", serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": line}]}).to_string())])
             },
             readers: &[],
             doc: "https://docs.x.ai/build/features/hooks",
@@ -730,7 +731,7 @@ fn hook(
         return left_out(format!("there is no {}", home.display()));
     }
     // Uninstall finds lajush's entry whatever this program's path is.
-    let mut entry = String::new();
+    let mut fields = Vec::new();
     if action == Action::Install {
         // A hook beside no server would leave the client no shell at all.
         if !has_server(client) {
@@ -741,18 +742,20 @@ fn hook(
                 "this program is {exe}, not lajush.exe, so uninstall could not find the hook again; name it lajush.exe and install again"
             ))
         };
+        // An element is told apart by the program's name; a named member by its name.
+        let by_program = matches!(hook.format, Format::Hook(..));
         let Some(made) = (hook.entry)(exe) else {
-            if !is_lajush_exe(exe) {
+            if by_program && !is_lajush_exe(exe) {
                 return renamed();
             }
             return left_out(format!(
                 "this program's path, {exe}, has characters a shell could read otherwise; put lajush in a folder whose path has only letters, digits, -, _ and ., then install again"
             ));
         };
-        entry = made;
+        fields = made;
         // An entry uninstall would not know as lajush's would stay behind.
         if let Format::Hook(_, ours, _) = hook.format
-            && !serde_json::from_str(&entry).is_ok_and(|v: serde_json::Value| ours(&v))
+            && !serde_json::from_str(&fields[0].1).is_ok_and(|v: serde_json::Value| ours(&v))
         {
             return renamed();
         }
@@ -778,7 +781,7 @@ fn hook(
             return left_out(format!("{list} {reads} {shown} too and {have} no lajush server yet; put it in, then run again"));
         }
     }
-    let mut done = edit(&file, hook.format, &[("item", entry)], "the lajush hook", hook.doc, action, dry);
+    let mut done = edit(&file, hook.format, &fields, "the lajush hook", hook.doc, action, dry);
     if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut done, hook.note, action) {
         text.push_str(note);
     }
