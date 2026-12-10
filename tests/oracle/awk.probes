@@ -202,3 +202,13 @@ awk 'BEGIN{printf "%d\n"}'; echo $?
 awk 'BEGIN{next}'; echo $?
 awk '{print > "/no/such/dir/f"}' kv.txt; echo $?
 awk 'BEGIN{exit -1}'; echo $?
+awk 'BEGIN{srand(1); print rand(), rand(); srand(); x = rand(); print (x >= 0 && x < 1)}'
+awk 'BEGIN{print rand(), rand()}'
+awk 'BEGIN{printf "%c|%c|%c|%c\n", 256, 955, 65.9, 128512}'
+printf 'a\n' | awk 'BEGIN{print "[" FILENAME "]"} {print "[" FILENAME "]"} END{print "[" FILENAME "]"}'
+awk -v '1x=2' 'BEGIN{}'; echo $?
+awk -q 'BEGIN{}' 2>&1 | head -1
+awk -f 2>&1 | head -1
+awk -h | head -1
+awk -e 'BEGIN{x=1}' -e 'BEGIN{print 1/0}'; echo $?
+printf 'BEGIN{\nprint (}\n' > bad.awk && awk -f bad.awk; echo $?
