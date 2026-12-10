@@ -128,8 +128,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 # on Windows (MSYS drive paths, `pwd -W`, parser and background-job fixes); the
 # branch's log lists each. Every brush crate must come from the same source.
 [patch.crates-io]
-brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
-brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
-brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
-brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
-brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "4326d6ee7e4d5a36ef895f9b32314f0f1ba47fff" }
+brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "0cb4ee9af6be6071692b27012676edff3501cb89" }
+brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "0cb4ee9af6be6071692b27012676edff3501cb89" }
+brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "0cb4ee9af6be6071692b27012676edff3501cb89" }
+brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "0cb4ee9af6be6071692b27012676edff3501cb89" }
+brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "0cb4ee9af6be6071692b27012676edff3501cb89" }
