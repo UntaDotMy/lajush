@@ -90,10 +90,7 @@ fn scan(s: &str, depth: &mut i32) -> Option<&'static str> {
             }
             _ => Some(c.chars().next().map_or(1, char::len_utf8) - 1),
         };
-        match close {
-            Some(j) => i += 1 + j,
-            None => return None,
-        }
+        i += 1 + close?;
         if matches!(c.as_bytes()[0], b'"' | b'\'') {
             i += 1;
         }
