@@ -360,34 +360,44 @@ enum Main {
     File(Reader),
 }
 
-/// gawk's `random()`: the BSD generator, 63 words of state.
+/// gawk's `random()` (its `support/random.c`): the BSD generator with 63
+/// words of state, behind a 512-entry shuffle buffer (Bays and Durham).
 struct Random {
     state: [u32; 63],
     f: usize,
     r: usize,
+    /// The shuffle buffer, filled again on the first draw after a seed.
+    shuffle: [u32; SHUFFLE_MAX],
+    /// The last value drawn, which picks the next buffer slot.
+    s: u32,
+    shuffle_init: bool,
 }
 
-fn good_rand(x: i64) -> i64 {
+/// Entries in gawk's shuffle buffer.
+const SHUFFLE_MAX: usize = 512;
+
+/// `(7^5 * x) mod (2^31 - 1)` as gawk's `good_rand` computes it, in 32 bits.
+fn good_rand(x: i32) -> u32 {
     let x = if x == 0 { 123_459_876 } else { x };
     let hi = x / 127_773;
     let lo = x % 127_773;
     let x = 16807 * lo - 2836 * hi;
-    if x < 0 { x + 0x7fff_ffff } else { x }
+    (if x < 0 { x + 0x7fff_ffff } else { x }) as u32
 }
 
 impl Random {
     fn new(seed: u32) -> Random {
-        let mut r = Random { state: [0; 63], f: 1, r: 0 };
+        let mut r = Random { state: [0; 63], f: 1, r: 0, shuffle: [0; SHUFFLE_MAX], s: 0xcafe_feed, shuffle_init: true };
         r.seed(seed);
         r
     }
 
+    /// gawk's `srandom`: the state from `seed`, then 630 draws.
     fn seed(&mut self, seed: u32) {
-        let mut x = i64::from(seed);
+        self.shuffle_init = true;
         self.state[0] = seed;
         for i in 1..63 {
-            x = good_rand(x);
-            self.state[i] = x as u32;
+            self.state[i] = good_rand(self.state[i - 1] as i32);
         }
         self.f = 1;
         self.r = 0;
@@ -396,7 +406,8 @@ impl Random {
         }
     }
 
-    fn next(&mut self) -> u32 {
+    /// gawk's `random_old`: the generator itself, 31 bits.
+    fn next_old(&mut self) -> u32 {
         self.state[self.f] = self.state[self.f].wrapping_add(self.state[self.r]);
         let i = (self.state[self.f] >> 1) & 0x7fff_ffff;
         self.f += 1;
@@ -410,6 +421,24 @@ impl Random {
             }
         }
         i
+    }
+
+    /// gawk's `random`: a draw through the shuffle buffer.
+    fn next(&mut self) -> u32 {
+        if self.shuffle_init {
+            let mut shuffle = [0; SHUFFLE_MAX];
+            for slot in &mut shuffle {
+                *slot = self.next_old();
+            }
+            self.shuffle = shuffle;
+            self.s = self.next_old();
+            self.shuffle_init = false;
+        }
+        let r = self.next_old();
+        let k = self.s as usize & (SHUFFLE_MAX - 1);
+        self.s = self.shuffle[k];
+        self.shuffle[k] = r;
+        self.s
     }
 
     /// gawk's `rand()`.
