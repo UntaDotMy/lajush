@@ -606,3 +606,101 @@ fn the_claude_code_hook_is_left_out_when_its_folder_is_moved() {
     assert!(text(&out.stdout).contains("hook left out"), "{}", text(&out.stdout));
     assert!(!claude.join("settings.json").exists() && !home.join(".claude").exists());
 }
+
+fn cursor_hooks(home: &Path) -> PathBuf {
+    home.join(".cursor").join("hooks.json")
+}
+
+/// The command line a hook gets for `exe`, as written for a shell.
+fn hook_line(exe: &str, client: &str) -> String {
+    format!("{} hook {client}", exe.replace('\\', "/"))
+}
+
+#[test]
+fn the_cursor_hook_goes_in_and_comes_out_byte_for_byte_with_or_without_a_file() {
+    // No file: lajush makes one, with version 1, and takes it away again.
+    let home = profile("hookcursor");
+    mark(&home, &["cursor"]);
+    let before = tree(&home);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let v = json_at(&cursor_hooks(&home));
+    assert_eq!(v["version"], 1, "{v}");
+    let line = v["hooks"]["beforeShellExecution"][0]["command"].as_str().unwrap().to_owned();
+    assert_eq!(line, hook_line(EXE, "cursor"));
+    // Run through PowerShell, as Cursor runs hooks on Windows, the line denies the call.
+    let denied = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &line]).output().unwrap();
+    assert_eq!(denied.status.code(), Some(0), "{}", text(&denied.stderr));
+    assert_eq!(serde_json::from_slice::<Value>(&denied.stdout).unwrap()["permission"], "deny");
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(tree(&home), before, "uninstall takes away the files install made");
+
+    // A file of the user's: its other hooks stay, and its bytes come back.
+    let mine = "{\n  \"version\": 1,\n  \"hooks\": {\n    \"afterFileEdit\": [{ \"command\": \"./f.sh\" }]\n  }\n}\n";
+    std::fs::write(cursor_hooks(&home), mine).unwrap();
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    let v = json_at(&cursor_hooks(&home));
+    assert_eq!(v["hooks"]["beforeShellExecution"][0]["command"], line.as_str());
+    assert_eq!(v["hooks"]["afterFileEdit"][0]["command"], "./f.sh");
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(cursor_hooks(&home)).unwrap(), mine);
+    assert!(!backup(&cursor_hooks(&home)).exists());
+}
+
+#[test]
+fn the_cursor_hook_is_left_out_of_a_file_that_is_not_version_1() {
+    let home = profile("hookcursorversion");
+    mark(&home, &["cursor"]);
+    for body in ["{\"hooks\": {}}", "{\"version\": 2}"] {
+        std::fs::write(cursor_hooks(&home), body).unwrap();
+        let out = run(&home, &["install"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let said = text(&out.stdout);
+        assert!(said.contains("hook left out") && said.contains("version"), "{said}");
+        assert_eq!(std::fs::read_to_string(cursor_hooks(&home)).unwrap(), body);
+    }
+}
+
+#[test]
+fn the_cursor_hook_waits_for_grok_which_reads_its_file() {
+    let home = profile("hookcursorgrok");
+    mark(&home, &["cursor", "grok"]);
+    std::fs::write(home.join(".grok").join("config.toml"), "a = [\n").unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!cursor_hooks(&home).exists());
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(said.contains("hook left out") && said.contains("grok"), "{said}");
+}
+
+#[test]
+fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
+    let home = profile("hookpath");
+    mark(&home, &["cursor"]);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert!(cursor_hooks(&home).exists());
+    let spaced = home.join("a b");
+    std::fs::create_dir_all(&spaced).unwrap();
+    let exe = spaced.join("lajush.exe");
+    std::fs::copy(EXE, &exe).unwrap();
+    let out = command(&exe, &home, &["uninstall"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!cursor_hooks(&home).exists(), "uninstall from anywhere takes the hook out");
+
+    // From there install puts the server in but leaves the hook out, saying how to fix it.
+    let out = command(&exe, &home, &["install"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!cursor_hooks(&home).exists());
+    let said = text(&out.stdout);
+    assert!(said.contains("hook left out") && said.contains("folder"), "{said}");
+
+    // A renamed copy there is told about its name first.
+    let renamed = spaced.join("lajush (1).exe");
+    std::fs::copy(EXE, &renamed).unwrap();
+    let said = text(&command(&renamed, &home, &["install"]).output().unwrap().stdout);
+    assert!(said.contains("not lajush.exe"), "{said}");
+}
