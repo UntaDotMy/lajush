@@ -408,8 +408,9 @@ impl Server {
             }
             "ping" => json!({}),
             "tools/list" => json!({"tools": [
-                {"name": "run", "description": DESCRIPTION, "inputSchema": input_schema()},
-                {"name": "run_batch", "description": BATCH_DESCRIPTION, "inputSchema": batch_schema()}
+                // `_meta` asks a client that reads it to load the tool up front.
+                {"name": "run", "description": DESCRIPTION, "inputSchema": input_schema(), "_meta": {"anthropic/alwaysLoad": true}},
+                {"name": "run_batch", "description": BATCH_DESCRIPTION, "inputSchema": batch_schema(), "_meta": {"anthropic/alwaysLoad": true}}
             ]}),
             _ => return send(&error(&id, METHOD_NOT_FOUND, &format!("method not found: {method}"))),
         };
