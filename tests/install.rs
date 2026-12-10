@@ -723,7 +723,7 @@ fn grok_hook(home: &Path) -> PathBuf {
     home.join(".grok").join("hooks").join("lajush.json")
 }
 
-/// Runs a hook command line with no shell, the event on stdin; its stdout as JSON.
+/// Runs a hook command line with no shell and nothing on stdin; its stdout as JSON.
 fn run_line(line: &str) -> Value {
     let mut words = line.split(' ');
     let out = Command::new(words.next().unwrap()).args(words).output().unwrap();
