@@ -13,9 +13,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_MORE_DATA, HANDLE, HANDLE_FLAG_INHERIT,
     INVALID_HANDLE_VALUE, SetHandleInformation,
 };
-use windows_sys::Win32::System::Console::{
-    GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
-};
+use windows_sys::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
     WaitForSingleObject,
@@ -220,14 +218,9 @@ pub fn make_uninheritable(handle: &impl AsRawHandle) -> io::Result<()> {
 /// standard library hands each child an inheritable copy of its own. A handle
 /// that cannot change stays inheritable, as before.
 pub fn keep_std_handles_private() {
-    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        // SAFETY: no preconditions; the result is this process's own handle.
-        let handle = unsafe { GetStdHandle(id) };
-        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
-            // SAFETY: standard handles stay open for the call.
-            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
-        }
-    }
+    let _ = make_uninheritable(&io::stdin());
+    let _ = make_uninheritable(&io::stdout());
+    let _ = make_uninheritable(&io::stderr());
 }
 
 /// Takes this process's standard input and output for private use and

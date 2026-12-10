@@ -48,9 +48,7 @@ pub fn main() -> u8 {
         }
     };
     // Workers get their own pipes; none of them may also hold the client's.
-    let _ = crate::job::make_uninheritable(&io::stdin());
-    let _ = crate::job::make_uninheritable(&io::stdout());
-    let _ = crate::job::make_uninheritable(&io::stderr());
+    crate::job::keep_std_handles_private();
     let program = match WorkerProgram::this_exe() {
         Ok(p) => p,
         Err(e) => {
