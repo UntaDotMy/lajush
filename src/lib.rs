@@ -37,6 +37,8 @@ pub(crate) mod posix_match;
 pub(crate) mod program;
 pub mod proto;
 pub mod psub;
+#[cfg(windows)]
+pub mod same;
 pub mod sed;
 pub mod seq;
 #[cfg(windows)]

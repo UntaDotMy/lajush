@@ -22,6 +22,10 @@ pub struct Config {
     /// Where cut output is kept whole (`LAJUSH_OUTPUT_DIR`), and the most
     /// bytes one such file holds (`LAJUSH_OUTPUT_FILE_CAP`).
     pub output_files: OutputFiles,
+    /// Least output, in bytes, that a note stands for when the same command
+    /// in the same folder gave it last time (`LAJUSH_SAME_MIN`, `off` for
+    /// never).
+    pub same_min: Option<usize>,
     /// How long to wait for output pipes to close after a command ends
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is
     /// reported, not waited for.
@@ -90,6 +94,7 @@ impl Default for Config {
             timeout: CallTimeout(Duration::from_secs(120)),
             output_cap: 8 * 1024,
             output_files: OutputFiles { dir: std::env::temp_dir().join("lajush-output"), file_cap: 16 * 1024 * 1024 },
+            same_min: Some(1024),
             drain: Duration::from_millis(200),
             ready: Duration::from_secs(10),
             max_calls: std::thread::available_parallelism().map_or(1, usize::from).min(MAX_CALLS),
@@ -120,6 +125,10 @@ impl Config {
             output_files: OutputFiles {
                 dir: folder(&lookup, "LAJUSH_OUTPUT_DIR", d.output_files.dir)?,
                 file_cap: number(&lookup, "LAJUSH_OUTPUT_FILE_CAP", d.output_files.file_cap, 1, u64::MAX)?,
+            },
+            same_min: match lookup("LAJUSH_SAME_MIN") {
+                Some(raw) if raw.trim() == "off" => None,
+                _ => Some(number(&lookup, "LAJUSH_SAME_MIN", d.same_min.unwrap_or(1024) as u64, 1, usize::MAX as u64)? as usize),
             },
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
@@ -180,6 +189,7 @@ mod tests {
             ("LAJUSH_MAX_CALLS", "3"),
             ("LAJUSH_OUTPUT_DIR", r"Z:\not\made\yet"),
             ("LAJUSH_OUTPUT_FILE_CAP", "1"),
+            ("LAJUSH_SAME_MIN", "1"),
         ])
         .unwrap();
         assert_eq!(
@@ -189,11 +199,18 @@ mod tests {
                 timeout: CallTimeout(Duration::from_millis(2500)),
                 output_cap: 4096,
                 output_files: OutputFiles { dir: r"Z:\not\made\yet".into(), file_cap: 1 },
+                same_min: Some(1),
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
                 max_calls: 3,
             }
         );
+    }
+
+    #[test]
+    fn same_output_notes_can_be_turned_off() {
+        assert_eq!(with(&[("LAJUSH_SAME_MIN", "off")]).map(|c| c.same_min), Ok(None));
+        assert_eq!(Config::default().same_min, Some(1024));
     }
 
     #[test]
@@ -242,6 +259,9 @@ mod tests {
             ("LAJUSH_OUTPUT_DIR", ""),
             ("LAJUSH_OUTPUT_DIR", " "),
             ("LAJUSH_OUTPUT_DIR", file!()),
+            ("LAJUSH_SAME_MIN", "0"),
+            ("LAJUSH_SAME_MIN", "lots"),
+            ("LAJUSH_SAME_MIN", ""),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");

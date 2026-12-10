@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
 use crate::output;
+use crate::same::{Note, Same};
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
 const DESCRIPTION: &str = "Run a bash command line on Windows and return its output. \
@@ -39,14 +40,15 @@ Each call runs in a fresh shell: variables, functions, aliases and `cd` do not c
 The reply is stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`; \
 colour codes and text a carriage return overwrites are left out (pipe through `od -c` for raw bytes). \
 Long output keeps its first and last lines; a `[... lines A-B of N cut ...]` line names a file holding all of it and the command that prints the part cut. \
+Output the same command in the same folder gave last time comes as a `[same output as ...]` note naming a file that holds it. \
 Calls sent together run side by side, up to the server's limit (LAJUSH_MAX_CALLS, else one per processor); later ones wait their turn. \
 Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
 
 const BATCH_DESCRIPTION: &str = "Run several bash command lines side by side on Windows, each in its own fresh shell, \
 and return every one's output in the order given: a `[n] command` line, its stdout, its stderr after a `[stderr]` line \
 and its status line, then a `[batch: ...]` summary. \
-Commands start as soon as the server has room (LAJUSH_MAX_CALLS). Output is cleaned and cut as `run` does, \
-each command's to its share of the cap. \
+Commands start as soon as the server has room (LAJUSH_MAX_CALLS). Output is cleaned, cut and noted as `run` does, \
+each command's cut to its share of the cap. \
 The result is an error only when no command exited 0.";
 
 /// Protocol versions with an `initialize` handshake that this server speaks,
@@ -94,6 +96,8 @@ pub fn main() -> u8 {
 /// The state shared by the serving threads.
 struct Server {
     config: Config,
+    /// What each command gave last time, for notes in place of output sent before.
+    same: Same,
     program: WorkerProgram,
     /// Sessions not in use.
     idle: Mutex<Vec<Session>>,
@@ -139,6 +143,7 @@ impl Server {
         // The first session starts its worker now, so it is warm by the first call.
         let first = Session::new(config.clone(), program.clone());
         Self {
+            same: Same::new(config.same_min, config.output_files.clone()),
             config,
             program,
             idle: Mutex::new(vec![first]),
@@ -344,7 +349,8 @@ impl Server {
         self.end(&flag);
         // A cancelled request gets no reply.
         if outcome.status != Status::Cancelled {
-            let (text, is_error) = render(&outcome);
+            let note = self.same.note(&run.command, run.cwd.as_deref(), &outcome);
+            let (text, is_error) = render(&outcome, note.as_ref());
             send(&reply(&id, tool_result(&text, is_error)));
         }
     }
@@ -390,7 +396,11 @@ impl Server {
         if flag.load(Ordering::Acquire) && outcomes.iter().any(|o| o.as_ref().is_none_or(|o| o.status == Status::Cancelled)) {
             return;
         }
-        let (text, is_error) = render_batch(&batch.commands, &outcomes, start.elapsed().as_millis());
+        let mut notes = Vec::with_capacity(count);
+        for (command, outcome) in batch.commands.iter().zip(&outcomes) {
+            notes.push(outcome.as_ref().and_then(|o| self.same.note(command, batch.cwd.as_deref(), o)));
+        }
+        let (text, is_error) = render_batch(&batch.commands, &outcomes, &notes, start.elapsed().as_millis());
         send(&reply(&id, tool_result(&text, is_error)));
     }
 
@@ -599,10 +609,11 @@ fn timeout(arguments: &Map<String, Value>) -> Result<Option<CallTimeout>, String
 }
 
 /// The text a call returns, and whether it is a tool error. A command that
-/// exits non-zero is not an error: its status is in the text.
-fn render(outcome: &Outcome) -> (String, bool) {
-    let mut text = outcome.stdout.clone();
-    if !outcome.stderr.is_empty() {
+/// exits non-zero is not an error: its status is in the text. A `note`
+/// stands in place of output sent before.
+fn render(outcome: &Outcome, note: Option<&Note>) -> (String, bool) {
+    let mut text = note.map_or_else(|| outcome.stdout.clone(), |n| n.text.clone());
+    if note.is_none_or(|n| !n.covers_stderr) && !outcome.stderr.is_empty() {
         end_line(&mut text);
         text.push_str("[stderr]\n");
         text.push_str(&outcome.stderr);
@@ -630,15 +641,15 @@ fn exited_zero(status: &Status) -> bool {
 /// part in the order given (each already cut to its share of twice the cap,
 /// at least [`MIN_BATCH_SHARE`]), then a summary. It is an error when no
 /// command exited 0.
-fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], ms: u128) -> (String, bool) {
+fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], notes: &[Option<Note>], ms: u128) -> (String, bool) {
     let mut text = String::new();
     let mut zero = 0;
-    for (i, (command, outcome)) in commands.iter().zip(outcomes).enumerate() {
+    for (i, ((command, outcome), note)) in commands.iter().zip(outcomes).zip(notes).enumerate() {
         text.push_str(&format!("[{}] {command}\n", i + 1));
         match outcome {
             Some(outcome) => {
                 zero += usize::from(exited_zero(&outcome.status));
-                text.push_str(&render(outcome).0);
+                text.push_str(&render(outcome, note.as_ref()).0);
             }
             None => text.push_str("[not run: an earlier command failed]"),
         }
@@ -660,7 +671,14 @@ mod tests {
     use std::time::Duration;
 
     fn outcome(stdout: &str, stderr: &str, status: Status) -> Outcome {
-        Outcome { stdout: stdout.into(), stderr: stderr.into(), status, elapsed: Duration::from_millis(7) }
+        Outcome {
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            stdout_file: None,
+            stderr_file: None,
+            status,
+            elapsed: Duration::from_millis(7),
+        }
     }
 
     #[test]
@@ -675,7 +693,7 @@ mod tests {
             (outcome("", "", Status::WorkerDied), ("[the shell process died after 7 ms]", true)),
             (outcome("", "", Status::Error("no".into())), ("[error: no]", true)),
         ] {
-            let (text, error) = render(&o);
+            let (text, error) = render(&o, None);
             assert_eq!((text.as_str(), error), expected, "{o:?}");
         }
     }
@@ -683,7 +701,8 @@ mod tests {
     #[test]
     fn a_batch_keeps_every_part_and_status() {
         let outcomes = [Some(outcome("x\n", "", Status::Done { exit: 0 })), None];
-        let (text, error) = render_batch(&["a".into(), "b".into()], &outcomes, 9);
+        let notes = [None, None];
+        let (text, error) = render_batch(&["a".into(), "b".into()], &outcomes, &notes, 9);
         assert!(!error);
         let want = "[1] a\nx\n[exit 0 · 7 ms]\n\n[2] b\n[not run: an earlier command failed]\n\n\
                     [batch: 2 commands, 1 exited 0 · 9 ms]";

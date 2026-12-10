@@ -30,7 +30,7 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use crate::config::{CallTimeout, Config};
 use crate::frame::{read_frame, write_frame};
 use crate::job::Job;
-use crate::output::Capped;
+use crate::output::{Capped, KeptFile};
 use crate::proto::{Reply, Request};
 
 /// Replies queued between a worker's frame reader and the session; small,
@@ -79,6 +79,9 @@ pub enum Status {
 pub struct Outcome {
     pub stdout: String,
     pub stderr: String,
+    /// Files holding all of stdout and stderr, for a stream that was cut.
+    pub stdout_file: Option<KeptFile>,
+    pub stderr_file: Option<KeptFile>,
     pub status: Status,
     pub elapsed: Duration,
 }
@@ -214,7 +217,8 @@ impl Session {
             _ => worker.stop(),
         }
         self.replace();
-        Outcome { stdout: stdout.finish(), stderr: stderr.finish(), status, elapsed: start.elapsed() }
+        let ((stdout, stdout_file), (stderr, stderr_file)) = (stdout.finish_kept(), stderr.finish_kept());
+        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed() }
     }
 
     /// Retired workers whose work has not ended yet.
@@ -251,7 +255,7 @@ impl Session {
 }
 
 fn failed(status: Status, start: Instant) -> Outcome {
-    Outcome { stdout: String::new(), stderr: String::new(), status, elapsed: start.elapsed() }
+    Outcome { stdout: String::new(), stderr: String::new(), stdout_file: None, stderr_file: None, status, elapsed: start.elapsed() }
 }
 
 /// Why a worker is not ready.

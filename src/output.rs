@@ -207,7 +207,13 @@ impl Capped {
     /// The kept output as text. Invalid UTF-8 becomes U+FFFD. When bytes were
     /// cut, a line naming them, and the file holding them all, stands where
     /// they were.
-    pub fn finish(mut self) -> String {
+    pub fn finish(self) -> String {
+        self.finish_kept().0
+    }
+
+    /// [`Capped::finish`], and the file holding the raw output when some was
+    /// cut and the file could be made.
+    pub fn finish_kept(mut self) -> (String, Option<KeptFile>) {
         let mut clean = std::mem::take(&mut self.clean);
         clean.end(&mut |b| self.keep(b));
         let dropped = self.total - self.held() as u64;
@@ -221,12 +227,15 @@ impl Capped {
                 forget(&path);
             }
             head.append(&mut tail);
-            return String::from_utf8_lossy(&head).into_owned();
+            return (String::from_utf8_lossy(&head).into_owned(), None);
         }
+        let mut kept = None;
         let raw = match raw {
             Raw::File { mut file, path, written, total, .. } => {
                 let _ = file.flush();
-                Ok((path.to_string_lossy().replace('\\', "/"), written, total))
+                let text = slashed(&path);
+                kept = Some(KeptFile { path, whole: written == total });
+                Ok((text, written, total))
             }
             Raw::Failed(e) => Err(e),
             Raw::Off | Raw::Held(..) => Err(String::new()),
@@ -244,7 +253,7 @@ impl Capped {
             let end = lines - kept_after;
             let read = |path: &str| format!("sed -n '{first},{end}p' \"{path}\"");
             let marker = marker(&format!("lines {first}-{end} of {lines}"), &raw, &format!("all {lines} lines"), read);
-            return format!("{}{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail));
+            return (format!("{}{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept);
         }
         let head_cut = incomplete_end(&head);
         head.truncate(head.len() - head_cut);
@@ -254,8 +263,32 @@ impl Capped {
         let end = total - tail.len() as u64;
         let read = |path: &str| format!("head -c {end} \"{path}\" | tail -c +{first}");
         let marker = marker(&format!("bytes {first}-{end} of {total}"), &raw, &format!("all {total} bytes"), read);
-        format!("{}\n{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail))
+        (format!("{}\n{marker}\n{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept)
     }
+}
+
+/// A file holding all of a stream that was cut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptFile {
+    pub path: PathBuf,
+    /// The file holds every byte: it did not reach its cap.
+    pub whole: bool,
+}
+
+/// `path` with forward slashes, as a reply names it.
+pub fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// Keeps `text` in a new file under `files`, removed when the server ends.
+pub fn keep_text(files: &OutputFiles, text: &str) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    std::fs::create_dir_all(&files.dir)?;
+    let path = files.dir.join(format!("{PREFIX}{}-note-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let mut file = File::options().write(true).create_new(true).open(&path)?;
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).push(path.clone());
+    file.write_all(text.as_bytes())?;
+    Ok(path)
 }
 
 /// The line standing for a cut: what was cut, where all of it is, and how
