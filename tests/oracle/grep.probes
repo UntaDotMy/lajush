@@ -1,0 +1,76 @@
+# grep: recursive search, file selection and context lines.
+# Recursive output comes in directory order, which differs between systems:
+# rows with several files sort it.
+grep -c a words.txt
+grep -E 'one|two' words.txt
+grep -n -i ALPHA words.txt; echo $?
+mkdir -p rt/a/deep rt/b rt/.hid && printf 'alpha\nbeta\n' > rt/a/one.txt && printf 'beta\ngamma\n' > rt/a/deep/two.log && printf 'alpha beta\n' > rt/b/three.txt && printf 'alpha\n' > rt/.hid/h.txt && printf 'top alpha\n' > rt/top.md && grep -r alpha rt | sort
+grep -rn beta rt | sort
+grep -rl alpha rt | sort
+grep -rL alpha rt | sort
+grep -rc beta rt | sort
+grep -rh alpha rt | sort
+grep -R alpha rt | sort
+grep -r -i ALPHA rt/a | sort
+grep -r --include='*.txt' alpha rt | sort
+grep -rn --include '*.txt' alpha rt | sort
+grep -r --exclude='*.txt' alpha rt | sort
+grep -r --include='*.md' --include='*.log' a rt | sort
+grep -r --exclude='*.txt' --include='*.txt' alpha rt | sort
+grep -r --include='*.txt' --exclude='one*' alpha rt | sort
+grep -r --exclude-dir=deep beta rt | sort
+grep -r --exclude-dir=a beta rt | sort
+grep -r --exclude-dir='.*' alpha rt | sort
+cd rt && grep -r gamma
+cd rt && grep -r top
+grep -r gamma rt/a/deep/two.log
+grep -r alpha rt/b/
+grep -r alpha rt/b
+grep -H -r gamma rt/a/deep/two.log
+grep -r beta rt/a/one.txt rt/b
+grep alpha rt; echo $?
+grep -s alpha rt; echo $?
+grep -r alpha nosuchdir; echo $?
+grep -r --include='*.txt' alpha rt/top.md; echo $?
+grep -r --exclude='*.md' alpha rt/top.md; echo $?
+printf 'one\ntwo\nmatch a\nthree\nfour\nfive\nmatch b\nsix\nmatch c\nseven\neight\nnine\nten\nmatch d\n' > ctx.txt && grep -A1 match ctx.txt
+grep -B2 match ctx.txt
+grep -C1 match ctx.txt
+grep -2 match ctx.txt
+grep -12 'match b' ctx.txt
+grep -n -C1 match ctx.txt
+grep -A1 -B3 match ctx.txt
+grep -C1 -A0 match ctx.txt
+grep -A0 -C1 match ctx.txt
+grep -m1 -A2 match ctx.txt
+grep -m2 -A3 match ctx.txt
+grep -m1 -B1 'match b' ctx.txt
+grep -v -C1 e ctx.txt
+grep -vn -A1 'match\|t' ctx.txt
+grep -C1 --group-separator=XX match ctx.txt
+grep -C1 --group-separator= match ctx.txt
+grep -C1 --no-group-separator match ctx.txt
+grep -c -C2 match ctx.txt
+grep -l -C1 match ctx.txt
+grep -q -C1 match ctx.txt; echo $?
+grep -o -C1 'match .' ctx.txt
+grep -on -A1 'match [ab]' ctx.txt
+grep -C1 match ctx.txt ctx.txt
+grep -hn -C1 'match d' ctx.txt ctx.txt
+grep -A1 'match d' ctx.txt
+grep -B5 'match a' ctx.txt
+grep -nA1 -e 'match a' -e three ctx.txt
+grep -B1 -A1 -e three -e five ctx.txt
+grep -A x match ctx.txt; echo $?
+grep -C -1 match ctx.txt; echo $?
+grep -B 2x match ctx.txt; echo $?
+grep --context=1 'match c' ctx.txt
+grep --after-context=1 'match c' ctx.txt
+grep --before-context 1 'match c' ctx.txt
+printf 'a\nb\n' | grep -A1 a
+printf 'x\nmatch\ny\nz\nmatch\n' | grep -nC1 match -
+grep -rn -C1 gamma rt | sort
+grep --color=never 'match a' ctx.txt
+grep --color=auto 'match a' ctx.txt
+grep --colour=never -c match ctx.txt
+grep --color 'match a' ctx.txt
