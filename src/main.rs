@@ -25,7 +25,11 @@ fn main() -> ExitCode {
             println!("lajush {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["run", command] => ExitCode::from(lajush::engine::run(command)),
+        ["run", command] => {
+            #[cfg(windows)]
+            lajush::job::keep_std_handles_private();
+            ExitCode::from(lajush::engine::run(command))
+        }
         #[cfg(windows)]
         ["mcp"] => ExitCode::from(lajush::mcp::main()),
         #[cfg(windows)]
