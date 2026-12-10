@@ -577,6 +577,19 @@ fn a_hook_from_lajush_in_another_folder_is_replaced_not_doubled() {
 }
 
 #[test]
+fn a_renamed_copy_adds_no_hook_that_uninstall_could_not_find() {
+    let home = profile("hookrenamed");
+    mark(&home, &["claude-code"]);
+    let exe = home.join("lajush (1).exe");
+    std::fs::copy(EXE, &exe).unwrap();
+    let out = command(&exe, &home, &["install"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!claude_settings(&home).exists(), "no hook from a copy named otherwise");
+    let said = text(&out.stdout);
+    assert!(said.contains("hook left out") && said.contains("lajush.exe"), "{said}");
+}
+
+#[test]
 fn the_claude_code_hook_is_left_out_when_its_folder_is_moved() {
     let home = profile("hookmoved");
     let claude = home.join("cc");
