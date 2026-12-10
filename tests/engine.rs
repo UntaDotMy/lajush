@@ -458,6 +458,7 @@ fn started_programs_read_process_substitutions() {
         ("seq 1 200000 | findstr . <(echo hi)", "hi\n"),
         ("paste <(echo a) <(echo b)", "a\tb\n"),
         ("findstr x /dev/null; echo $?", "1\n"),
+        ("findstr . <(echo hi) & wait", "hi\n"),
     ];
     let mut bad = Vec::new();
     for (script, want) in cases {
@@ -467,7 +468,7 @@ fn started_programs_read_process_substitutions() {
         }
     }
     let left: Vec<_> = std::fs::read_dir(&*temp).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert!(bad.is_empty() && left.is_empty(), "{} of 8 differ:\n{}\nleft in the temporary folder: {left:?}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty() && left.is_empty(), "{} of 9 differ:\n{}\nleft in the temporary folder: {left:?}", bad.len(), bad.join("\n"));
 }
 
 /// Bytes that are not UTF-8 stay those bytes inside the shell, as in bash:
