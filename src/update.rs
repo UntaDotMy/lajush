@@ -313,4 +313,24 @@ mod tests {
         assert!(!beside(&exe, ".update").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Copies of the old program beside it, named as bash runs it, are
+    /// updated with it; another file of that name is left alone.
+    #[test]
+    fn copies_run_as_bash_are_updated_too() {
+        let dir = std::env::temp_dir().join(format!("lajush_update_copies_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("lajush.exe");
+        std::fs::write(&exe, "old").unwrap();
+        std::fs::write(dir.join("bash.exe"), "old").unwrap();
+        std::fs::write(dir.join("sh.exe"), "someone else's").unwrap();
+        std::fs::write(beside(&exe, ".update"), "new").unwrap();
+        assert_eq!(apply_staged(&exe), Ok(true));
+        assert_eq!(std::fs::read_to_string(dir.join("bash.exe")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(dir.join("bash.exe.old")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(dir.join("sh.exe")).unwrap(), "someone else's");
+        assert!(!dir.join("sh.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
