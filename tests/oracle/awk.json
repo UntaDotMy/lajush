@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "1271f71c3a62c85fcdf29ad5b464fa258c1fa663"
+    "commit": "73cf858606d2ead1153b29fc4c4ad64fbb9f3a16"
   },
   "cases": [
     {
@@ -1222,6 +1222,18 @@
       "cmd": "printf 'BEGIN{\\nprint (}\\n' > bad.awk && awk -f bad.awk; echo $?",
       "stdout": "1\n",
       "stderr": "awk: bad.awk:2: print (}\nawk: bad.awk:2:        ^ syntax error\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk --file 2>&1 | head -1",
+      "stdout": "awk: option requires an argument -- f\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk -f 2>&1 | tail -1",
+      "stdout": "\tawk -F: '{ print $1 }' /etc/passwd\n",
+      "stderr": "",
       "status": 0
     }
   ]
