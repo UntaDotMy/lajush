@@ -1603,3 +1603,32 @@ fn tail_capital_f_waits_for_a_file_and_follows_its_replacement() {
     // false when the first open failed, whatever followed.
     assert_eq!(got.code, Some(1));
 }
+
+/// A here-document or here-string longer than a pipe's buffer (4 KiB on
+/// Windows) reaches the command whole, as in bash, instead of hanging: read
+/// by a built-in, a started program or nobody, in part or whole. Answers are
+/// Git Bash's.
+#[test]
+fn long_here_documents_reach_the_command() {
+    let d = fresh_dir("long_heredoc");
+    let body = vec!["x".repeat(99); 50].join("\n");
+    let big = vec!["y".repeat(99); 10_000].join("\n");
+    std::fs::write(d.join("big.sh"), format!("cat <<'EOF' | wc -c\n{big}\nEOF\n")).unwrap();
+    let scripts = [
+        format!("cat <<'EOF' | wc -c\n{body}\nEOF"),
+        format!("cat <<EOF > f.txt\n{body}\nEOF\nwc -c < f.txt"),
+        format!("x=$(cat <<'EOF'\n{body}\nEOF\n); echo ${{#x}}"),
+        format!("wc -c <<< '{body}'"),
+        format!("findstr x <<'EOF' | wc -l\n{body}\nEOF"),
+        format!(": <<'EOF'\n{body}\nEOF\necho ok"),
+        format!("head -c 3 <<'EOF'\n{body}\nEOF"),
+        ". ./big.sh".to_owned(),
+        // A pipe's buffer exactly full, and one byte past it.
+        format!("cat <<'EOF' | wc -c\n{}\nEOF", "z".repeat(4095)),
+        format!("cat <<'EOF' | wc -c\n{}\nEOF", "z".repeat(4096)),
+    ];
+    let wants = ["5000\n", "5000\n", "4999\n", "5000\n", "50\n", "ok\n", "xxx", "1000000\n", "4096\n", "4097\n"];
+    let cases: Vec<(&str, &str)> = scripts.iter().map(String::as_str).zip(wants).collect();
+    let bad = mismatches(&d, &cases);
+    assert!(bad.is_empty(), "{} of 10 differ:\n{}", bad.len(), bad.join("\n"));
+}
