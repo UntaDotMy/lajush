@@ -14,8 +14,8 @@ use brush_core::extensions::ShellExtensions;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote};
 use crate::cfmt::Spec as Conversion;
-use crate::ldouble::{self, LongDouble, ONE as LD_ONE, ZERO};
 use crate::getopt::{Item, Spec, scan_to_operand};
+use crate::ldouble::{self, LongDouble, ONE as LD_ONE, ZERO};
 
 const SPEC: Spec = Spec {
     flags: "w",
@@ -436,7 +436,14 @@ fn fast(out: &mut impl Write, first: &[u8], last: Option<&[u8]>, step: u64, sepa
 }
 
 /// seq's `print_numbers`.
-fn numbers(out: &mut impl Write, format: &Format, first: LongDouble, step: LongDouble, last: LongDouble, separator: &str) -> io::Result<()> {
+fn numbers(
+    out: &mut impl Write,
+    format: &Format,
+    first: LongDouble,
+    step: LongDouble,
+    last: LongDouble,
+    separator: &str,
+) -> io::Result<()> {
     let descending = step.compare(ZERO) == Some(Ordering::Less);
     let past = |x: LongDouble| if descending { x.compare(last) == Some(Ordering::Less) } else { last.compare(x) == Some(Ordering::Less) };
     if past(first) {
@@ -557,7 +564,10 @@ mod tests {
             (&["-f", "%a", "1"], "0x8p-3\n"),
             (&["-f", "%a", "0.1", "1"], "0xc.ccccccccccccccdp-7\n"),
             (&["-f", "%.20g", "0.1", "0.1", "0.3"], "0.1\n0.2\n0.30000000000000000001\n"),
-            (&["-f", "%.0f", "18446744073709551615", "18446744073709551617"], "18446744073709551615\n18446744073709551616\n18446744073709551616\n"),
+            (
+                &["-f", "%.0f", "18446744073709551615", "18446744073709551617"],
+                "18446744073709551615\n18446744073709551616\n18446744073709551616\n",
+            ),
             (&["-f", "%5.1f", "-s,", "3"], "  1.0,  2.0,  3.0\n"),
             (&["-f", "%G", "0.00001", "1", "2"], "1E-05\n1.00001\n"),
             (&["0", "0.1", "0.3"], "0.0\n0.1\n0.2\n0.3\n"),

@@ -188,13 +188,7 @@ pub fn pipe_reader_gone(handle: std::os::windows::io::RawHandle) -> bool {
     let mut status = [0usize; 2];
     // SAFETY: `status` and `info` are writable and as large as the call is told.
     let result = unsafe {
-        NtQueryInformationFile(
-            handle,
-            &mut status,
-            (&raw mut info).cast(),
-            size_of_val(&info) as u32,
-            FILE_PIPE_LOCAL_INFORMATION,
-        )
+        NtQueryInformationFile(handle, &mut status, (&raw mut info).cast(), size_of_val(&info) as u32, FILE_PIPE_LOCAL_INFORMATION)
     };
     result >= 0 && info[NAMED_PIPE_STATE] == FILE_PIPE_CLOSING_STATE
 }

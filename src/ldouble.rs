@@ -182,7 +182,10 @@ pub(crate) fn parse(text: &str) -> Option<LongDouble> {
         return Some(Inf { negative });
     }
     if lower == "nan"
-        || lower.strip_prefix("nan(").and_then(|r| r.strip_suffix(')')).is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        || lower
+            .strip_prefix("nan(")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
     {
         return Some(Nan);
     }

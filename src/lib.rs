@@ -15,7 +15,6 @@ pub mod engine;
 #[cfg(windows)]
 pub mod find;
 pub(crate) mod fnmatch;
-pub(crate) mod ldouble;
 pub mod frame;
 pub(crate) mod getopt;
 pub(crate) mod gnu_regex;
@@ -23,6 +22,7 @@ pub mod grep;
 pub mod head;
 #[cfg(windows)]
 pub mod job;
+pub(crate) mod ldouble;
 pub mod ls;
 #[cfg(windows)]
 pub mod mcp;
