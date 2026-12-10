@@ -681,21 +681,22 @@ fn the_cursor_hook_waits_for_grok_which_reads_its_file() {
 #[test]
 fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
     let home = profile("hookpath");
-    mark(&home, &["cursor", "grok"]);
+    // codex and devin rows: characterisation, they pass with their hooks.
+    mark(&home, &["cursor", "grok", "codex", "devin"]);
     assert_eq!(run(&home, &["install"]).status.code(), Some(0));
-    assert!(cursor_hooks(&home).exists() && grok_hook(&home).exists());
+    assert!(line_hooks(&home).iter().all(|f| f.exists()), "{:?}", line_hooks(&home));
     let spaced = home.join("a b");
     std::fs::create_dir_all(&spaced).unwrap();
     let exe = spaced.join("lajush.exe");
     std::fs::copy(EXE, &exe).unwrap();
     let out = command(&exe, &home, &["uninstall"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(!cursor_hooks(&home).exists() && !grok_hook(&home).exists(), "uninstall from anywhere takes the hooks out");
+    assert!(line_hooks(&home).iter().all(|f| !f.exists()), "uninstall from anywhere takes the hooks out");
 
     // From there install puts the server in but leaves the hook out, saying how to fix it.
     let out = command(&exe, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(!cursor_hooks(&home).exists() && !grok_hook(&home).exists());
+    assert!(line_hooks(&home).iter().all(|f| !f.exists()));
     let said = text(&out.stdout);
     assert!(said.contains("hook left out") && said.contains("folder"), "{said}");
 
@@ -786,7 +787,8 @@ fn the_codex_hook_goes_in_hooks_json_and_comes_out_byte_for_byte() {
     let before = tree(&home);
     let out = run(&home, &["install"]);
     assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
-    assert!(text(&out.stdout).contains("/hooks"), "the user is told to trust it: {}", text(&out.stdout));
+    let said = text(&out.stdout);
+    assert!(said.contains("trust") && said.contains("/hooks"), "the user is told to trust it: {said}");
     let group = json_at(&codex_hooks(&codex))["hooks"]["PreToolUse"][0].clone();
     assert_eq!(group["matcher"], "^Bash$", "{group}");
     assert_eq!(group["hooks"][0]["type"], "command");
@@ -817,4 +819,43 @@ fn the_codex_hook_follows_codex_home() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(json_at(&codex_hooks(&codex))["hooks"]["PreToolUse"][0]["hooks"][0]["command"], hook_line(EXE, "codex").as_str());
     assert!(!home.join(".codex").exists());
+}
+
+fn devin_config(home: &Path) -> PathBuf {
+    appdata(home).join("devin").join("config.json")
+}
+
+/// The files the hooks written as a command line go in.
+fn line_hooks(home: &Path) -> Vec<PathBuf> {
+    vec![cursor_hooks(home), grok_hook(home), codex_hooks(&home.join(".codex")), devin_config(home)]
+}
+
+#[test]
+fn the_devin_hook_goes_in_its_config_and_comes_out_byte_for_byte() {
+    let home = profile("hookdevin");
+    mark(&home, &["devin"]);
+    let before = tree(&home);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let group = json_at(&devin_config(&home))["hooks"]["PreToolUse"][0].clone();
+    assert_eq!(group["matcher"], "^exec$", "{group}");
+    assert_eq!(group["hooks"][0]["type"], "command");
+    let line = group["hooks"][0]["command"].as_str().unwrap().to_owned();
+    assert_eq!(line, hook_line(EXE, "devin"));
+    assert_eq!(run_line(&line)["decision"], "block");
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(tree(&home), before, "uninstall takes away the files install made");
+
+    // Devin's settings file holds other settings: they stay, comments included.
+    let mine = "{\n  // mine\n  \"theme\": \"dark\",\n  \"hooks\": {\"Stop\": []}\n}\n";
+    std::fs::write(devin_config(&home), mine).unwrap();
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    let text_in = std::fs::read_to_string(devin_config(&home)).unwrap();
+    assert!(text_in.contains("// mine") && text_in.contains(&line), "{text_in}");
+    assert_eq!(run(&home, &["uninstall"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(devin_config(&home)).unwrap(), mine);
+    assert!(!backup(&devin_config(&home)).exists());
 }
