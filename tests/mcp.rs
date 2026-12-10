@@ -847,3 +847,56 @@ fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("LAJUSH_CACHE"), "{out:?}");
 }
+
+/// When stdin ends, the server writes one line to stderr summing up its
+/// calls: how many, how many the cache answered, notes sent, and output
+/// bytes made against reply bytes sent.
+#[test]
+fn the_server_sums_up_its_calls_on_stderr_when_it_ends() {
+    let dir = scratch("stats");
+    std::fs::write(dir.join("f.txt"), "x\n".repeat(2000)).unwrap();
+    age(&dir.join("f.txt"), 60);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
+        .arg("mcp")
+        .current_dir(&dir)
+        .env("LAJUSH_DRAIN_MS", "50")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let init = json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}});
+    let messages = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run", "arguments": {"command": "cat f.txt"}}}),
+    ];
+    for m in &messages {
+        writeln!(stdin, "{m}").unwrap();
+    }
+    let mut wait_for = |id: u64| {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert!(stdout.read_line(&mut line).unwrap() > 0, "the server ended");
+            if serde_json::from_str::<Value>(&line).unwrap()["id"] == json!(id) {
+                return;
+            }
+        }
+    };
+    wait_for(2);
+    let again =
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run", "arguments": {"command": "cat f.txt"}}});
+    writeln!(stdin, "{again}").unwrap();
+    wait_for(3);
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let summary = |l: &&str| l.starts_with("lajush: ") && l.contains(" calls");
+    let line = stderr.lines().find(summary).unwrap_or_else(|| panic!("{stderr}"));
+    for part in ["2 calls", "1 answered from the cache", "1 same-output note", "output 8000 bytes"] {
+        assert!(line.contains(part), "{part:?} missing from {line:?}");
+    }
+}
