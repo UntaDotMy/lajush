@@ -146,10 +146,12 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Waits until `path` holds a whole line: a redirection creates the file
+/// before `echo` writes into it, so existing is not enough.
 fn wait_for_file(path: &Path) {
     let until = Instant::now() + REPLY_WAIT;
-    while !path.exists() {
-        assert!(Instant::now() < until, "{} never appeared", path.display());
+    while !std::fs::read_to_string(path).is_ok_and(|text| text.ends_with('\n')) {
+        assert!(Instant::now() < until, "{} never got its line", path.display());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
