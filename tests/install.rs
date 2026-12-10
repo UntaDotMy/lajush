@@ -478,8 +478,7 @@ fn the_claude_code_hook_goes_in_beside_its_readers_in_one_run_and_comes_out_byte
     let home = profile("hookcc");
     mark(&home, &["claude-code", "cursor", "devin", "grok"]);
     let settings = claude_settings(&home);
-    let mine =
-        "{\r\n  \"hooks\": {\r\n    \"PreToolUse\": [\r\n      {\"matcher\": \"Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"x\"}]}\r\n    ]\r\n  }\r\n}\r\n";
+    let mine = "{\r\n  \"hooks\": {\r\n    \"PreToolUse\": [\r\n      {\"matcher\": \"Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"x\"}]}\r\n    ]\r\n  }\r\n}\r\n";
     std::fs::write(&settings, mine).unwrap();
     let out = run(&home, &["install"]);
     assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
