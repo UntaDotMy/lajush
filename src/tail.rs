@@ -1,14 +1,23 @@
 //! In-process `tail`: GNU coreutils 9.12's `tail` with nothing started and
-//! no fallback, except follow mode.
+//! no fallback.
 //!
 //! Options: `-c`/`--bytes` and `-n`/`--lines` (`N` or `-N` for the last N,
 //! `+N` from the Nth on; size suffixes; counts too large to hold mean
 //! everything), `-q`/`--quiet`/`--silent`, `-v`/`--verbose`,
-//! `-z`/`--zero-terminated`, and the obsolete `-N[bcl]`/`+N[bcl]` as the
-//! only option with at most one file. `-s`, `--pid`, `--retry`,
-//! `--max-unchanged-stats` and `--debug` matter only when following: they
-//! are checked and then ignored, as GNU does. Follow mode itself (`-f`,
-//! `-F`, `--follow`) waits for input forever, so it is an error naming it.
+//! `-z`/`--zero-terminated`, and the obsolete `-N[bcl][f]`/`+N[bcl][f]` as
+//! the only option with at most one file.
+//!
+//! Following (`-f`, `--follow[=descriptor]`; `-F` is `--follow=name
+//! --retry`) works as GNU's polling loop (`tail_forever`, what GNU uses
+//! without inotify): every `-s` seconds (1 by default) each regular file is
+//! checked and what was added is printed, under a header when another file
+//! was printed last; a file that shrank is reported and read again from its
+//! start. By name, a file unchanged for `--max-unchanged-stats` checks (5)
+//! is opened again by name, to see whether it was replaced, removed or has
+//! appeared. It ends once the processes `--pid` names have all ended, or
+//! when no file is left to follow. A pipe or other file that is not regular is not
+//! followed (POSIX asks this for a piped standard input). `--debug` is
+//! accepted and does nothing.
 //!
 //! A regular file (also as standard input, from where it stands) is read
 //! backwards from its end, so the cost follows the output, not the file. A
@@ -24,17 +33,18 @@ use brush_core::ExecutionResult;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file};
 use crate::count;
-use crate::getopt::{Item, Spec, scan};
+use crate::getopt::{Item, Spec, argmatch, scan};
 
-/// `tail`'s options. The follow-mode ones are here so they are named in
-/// their error, not reported as unknown.
+/// `tail`'s options.
 const SPEC: Spec = Spec {
     flags: "fFqvz",
     valued: "cns",
-    optional: &[],
+    optional: &["follow"],
     long: &[
         ("bytes", true),
         ("debug", false),
@@ -73,10 +83,30 @@ pub(crate) struct Options {
     pub headers: Option<bool>,
     /// Lines end with NUL instead of a line feed.
     pub zero: bool,
+    /// Following, and how.
+    pub follow: Option<Follow>,
+    /// `--retry`: keep trying a file that cannot be opened.
+    pub retry: bool,
+    /// `-s`: the time between checks.
+    pub sleep: Duration,
+    /// `--pid` (repeatable): following ends once all these processes have.
+    pub pids: Vec<u32>,
+    /// `--max-unchanged-stats`: by name, checks of an unchanged file before
+    /// its name is opened again.
+    pub max_unchanged: u64,
     /// Warnings about options that matter only when following.
     pub warnings: Vec<String>,
     /// The operands; `-` is standard input. Never empty.
     pub files: Vec<String>,
+}
+
+/// What follow mode keeps reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Follow {
+    /// The file opened at the start, whatever its name becomes.
+    Descriptor,
+    /// Whatever file has the name.
+    Name,
 }
 
 /// What the command line asks for.
@@ -98,28 +128,28 @@ pub(crate) enum ParseError {
 
 /// Reads `tail`'s arguments.
 pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
-    // Follow mode, also as `--follow=HOW` (an optional argument the shared
-    // scanner does not take).
-    for arg in args.iter().take_while(|a| **a != "--") {
-        let name = arg.strip_prefix("--").map(|a| a.split('=').next().unwrap_or_default());
-        if let Some(name) = name
-            && !name.is_empty()
-            && "follow".starts_with(name)
-        {
-            return Err(follow_error("--follow"));
-        }
-    }
-    let mut o = Options { part: Part::Last(10), lines: true, headers: None, zero: false, warnings: Vec::new(), files: Vec::new() };
+    let mut o = Options {
+        part: Part::Last(10),
+        lines: true,
+        headers: None,
+        zero: false,
+        follow: None,
+        retry: false,
+        sleep: Duration::from_secs(1),
+        pids: Vec::new(),
+        max_unchanged: 5,
+        warnings: Vec::new(),
+        files: Vec::new(),
+    };
     if let Some(obsolete) = obsolete(args) {
         let (part, lines, follow) = obsolete;
-        if follow {
-            return Err(follow_error("-f"));
-        }
         (o.part, o.lines) = (part, lines);
+        if follow {
+            o.follow = Some(Follow::Descriptor);
+        }
         o.files = args[1..].iter().map(|s| (*s).to_string()).collect();
     } else {
         let mut count: Option<(bool, String)> = None;
-        let (mut pid, mut retry) = (false, false);
         for item in scan(args, &SPEC) {
             let item = item.map_err(|message| match invalid_context(&message) {
                 Some(c) => ParseError::Plain(format!("option used in invalid context -- {c}")),
@@ -132,30 +162,47 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                 Item::Short('q', _) | Item::Long("quiet" | "silent", _) => o.headers = Some(false),
                 Item::Short('v', _) | Item::Long("verbose", _) => o.headers = Some(true),
                 Item::Short('z', _) | Item::Long("zero-terminated", _) => o.zero = true,
-                Item::Short(c @ ('f' | 'F'), _) => return Err(follow_error(&format!("-{c}"))),
-                Item::Long("follow", _) => return Err(follow_error("--follow")),
+                Item::Short('f', _) => o.follow = Some(Follow::Descriptor),
+                Item::Short('F', _) => (o.follow, o.retry) = (Some(Follow::Name), true),
+                Item::Long("follow", how) => o.follow = Some(how.as_deref().map_or(Ok(Follow::Descriptor), follow_how)?),
                 Item::Short('s', Some(v)) | Item::Long("sleep-interval", Some(v)) => {
-                    if !v.trim().parse::<f64>().is_ok_and(|s| s >= 0.0) {
+                    let Some(seconds) = v.trim().parse::<f64>().ok().filter(|s| *s >= 0.0) else {
                         return Err(ParseError::Plain(format!("invalid number of seconds: {}", gnu_quote(v.as_bytes()))));
-                    }
+                    };
+                    o.sleep = Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX);
                 }
                 Item::Long("pid", Some(v)) => {
-                    if v.trim().parse::<u64>().is_err() {
+                    let Ok(pid) = v.trim().parse::<u64>() else {
                         return Err(ParseError::Plain(format!("invalid PID: {}", gnu_quote(v.as_bytes()))));
+                    };
+                    // 0 names no process; one too large for a Windows id
+                    // names none that runs.
+                    if pid != 0 {
+                        o.pids.push(u32::try_from(pid).unwrap_or(u32::MAX));
                     }
-                    pid = true;
                 }
-                Item::Long("retry", _) => retry = true,
-                Item::Long("max-unchanged-stats" | "debug", _) => {}
+                Item::Long("retry", _) => o.retry = true,
+                Item::Long("max-unchanged-stats", Some(v)) => {
+                    let Ok(n) = v.trim_start().parse::<u64>() else {
+                        return Err(ParseError::Plain(format!(
+                            "invalid maximum number of unchanged stats between opens: {}",
+                            gnu_quote(v.as_bytes())
+                        )));
+                    };
+                    o.max_unchanged = n;
+                }
+                Item::Long("debug", _) => {}
                 Item::Long("help", _) => return Ok(Parsed::Help),
                 Item::Long("version", _) => return Ok(Parsed::Version),
                 other => unreachable!("{other:?} is in SPEC but not handled"),
             }
         }
-        if retry {
-            o.warnings.push("--retry ignored; --retry is useful only when following".into());
+        match (o.retry, o.follow) {
+            (true, None) => o.warnings.push("--retry ignored; --retry is useful only when following".into()),
+            (true, Some(Follow::Descriptor)) => o.warnings.push("--retry only effective for the initial open".into()),
+            _ => {}
         }
-        if pid {
+        if !o.pids.is_empty() && o.follow.is_none() {
             o.warnings.push("PID ignored; --pid=PID is useful only when following".into());
         }
         if let Some((lines, text)) = count {
@@ -168,11 +215,15 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     if o.files.is_empty() {
         o.files.push("-".into());
     }
+    if o.follow == Some(Follow::Name) && o.files.iter().any(|f| f == "-") {
+        return Err(ParseError::Plain("cannot follow '-' by name".into()));
+    }
     Ok(Parsed::Run(o))
 }
 
-fn follow_error(option: &str) -> ParseError {
-    ParseError::Plain(format!("option '{option}' (follow mode) is not supported: it waits for more input forever"))
+/// `--follow=HOW`.
+fn follow_how(how: &str) -> Result<Follow, ParseError> {
+    argmatch("--follow", how, &[("name", Follow::Name), ("descriptor", Follow::Descriptor)]).map_err(ParseError::Usage)
 }
 
 /// The digit in the scanner's "invalid option -- 'D'": GNU `tail` reads a
@@ -425,17 +476,27 @@ With no FILE, or when FILE is -, read standard input.
 
   -c, --bytes=[+]NUM       output the last NUM bytes; or use -c +NUM to
                              output starting with byte NUM of each file
+  -f, --follow[={name|descriptor}]
+                           output appended data as the file grows;
+                             an absent option argument means 'descriptor'
+  -F                       same as --follow=name --retry
   -n, --lines=[+]NUM       output the last NUM lines, instead of the last 10;
                              or use -n +NUM to skip NUM-1 lines at the start
+      --max-unchanged-stats=N
+                           with --follow=name, reopen a FILE which has not
+                             changed size after N (default 5) iterations
+                             to see if it has been unlinked or renamed
+                             (this is the usual case of rotated log files)
+      --pid=PID            with -f, terminate after process ID, PID dies;
+                             can be repeated to watch multiple processes
   -q, --quiet, --silent    never output headers giving file names
+      --retry              keep trying to open a file if it is inaccessible
+  -s, --sleep-interval=N   with -f, sleep for approximately N seconds
+                             (default 1.0) between iterations
   -v, --verbose            always output headers giving file names
   -z, --zero-terminated    line delimiter is NUL, not newline
       --help               display this help and exit
       --version            output version information and exit
-
-Follow mode (-f, -F, --follow) is not supported: it waits for input forever.
--s, --pid, --retry, --max-unchanged-stats and --debug are accepted and,
-without follow mode, ignored.
 
 NUM may have a multiplier suffix: b 512, kB 1000, K 1024, MB 1000*1000,
 M 1024*1024, GB, G, T, P, E, Z, Y, R, Q; binary prefixes like KiB=K also work.
@@ -448,7 +509,14 @@ impl<SE: ShellExtensions> Builtin<SE> for Tail {
         let args = crate::builtin_io::arg_texts(&self.args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let status = match parse(&args) {
-            Ok(Parsed::Run(o)) => run(&context, &o),
+            Ok(Parsed::Run(o)) => {
+                let mut followed = Vec::new();
+                let mut first = true;
+                match run(&context, &o, &mut followed, &mut first) {
+                    Ok(status) if o.follow.is_some() => follow(&context, &o, followed, first, status).await,
+                    Ok(status) | Err(status) => status,
+                }
+            }
             Ok(Parsed::Help) => print(&context, USAGE),
             Ok(Parsed::Version) => print(&context, &format!("tail (lajush) {}\n", env!("CARGO_PKG_VERSION"))),
             Err(ParseError::Usage(message)) => {
@@ -472,8 +540,10 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
     }
 }
 
-/// Prints every operand; returns the status.
-fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> u8 {
+/// Prints every operand; returns the status, or as an error the status of
+/// a failed write that ends `tail`. When following, each operand to follow
+/// is added to `followed`; `first` says whether no header was printed yet.
+fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options, followed: &mut Vec<Followed>, first: &mut bool) -> Result<u8, u8> {
     for warning in &o.warnings {
         let _ = writeln!(context.stderr(), "tail: warning: {warning}");
     }
@@ -481,67 +551,360 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     let sep = if o.zero { 0 } else { b'\n' };
     let mut out = context.stdout();
     let mut status = 0;
-    let mut first = true;
-    for name in &o.files {
+    let complain = |message: &str| {
+        let _ = writeln!(context.stderr(), "tail: {message}");
+    };
+    for (index, name) in o.files.iter().enumerate() {
         let shown = if name == "-" { "standard input" } else { name.as_str() };
         let mut header = |out: &mut dyn Write| -> io::Result<()> {
             if headers {
-                if !first {
+                if !*first {
                     out.write_all(b"\n")?;
                 }
                 writeln!(out, "==> {} <==", maybe_quote(shown))?;
+                *first = false;
             }
-            first = false;
             Ok(())
         };
+        // What to follow: an open regular file, or a name to try again.
+        let mut follow = Followed::new(index, shown, context.shell.absolute_path(name));
         let result = if name == "-" {
-            if let Err(e) = header(&mut out) {
-                return write_failed(context, &e);
-            }
+            header(&mut out).map_err(|e| write_failed(context, &e))?;
             match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
                 Some(mut file) => match file.stream_position() {
-                    Ok(start) => file_part(&mut file, start, o, sep, &mut out),
+                    Ok(start) => {
+                        let printed = file_part(&mut file, start, o, sep, &mut out);
+                        if o.follow.is_some() {
+                            follow.opened(file, None);
+                        }
+                        printed
+                    }
                     Err(_) => stream_part(&mut file, o, sep, &mut out),
                 },
                 None => stream_part(&mut context.stdin(), o, sep, &mut out),
             }
         } else {
-            let path = context.shell.absolute_path(name);
-            match std::fs::metadata(&path) {
+            match std::fs::metadata(&follow.path) {
                 Ok(m) if m.is_dir() => {
-                    if let Err(e) = header(&mut out) {
-                        return write_failed(context, &e);
-                    }
-                    let _ = writeln!(context.stderr(), "tail: error reading {}: Is a directory", quote(name));
+                    header(&mut out).map_err(|e| write_failed(context, &e))?;
+                    complain(&format!("error reading {}: Is a directory", quote(name)));
                     status = 1;
+                    if o.follow.is_some() {
+                        // GNU tail_file: the message, then only --retry
+                        // keeps the name.
+                        let giving_up = follow.give_up_type(o);
+                        complain(&format!("{}: cannot follow end of this type of file{giving_up}", maybe_quote(shown)));
+                        follow.ignore = !o.retry;
+                        followed.push(follow);
+                    }
                     continue;
                 }
-                Ok(m) => match File::open(&path) {
+                Ok(m) => match File::open(&follow.path) {
                     Ok(mut file) => {
-                        if let Err(e) = header(&mut out) {
-                            return write_failed(context, &e);
+                        header(&mut out).map_err(|e| write_failed(context, &e))?;
+                        if m.is_file() {
+                            let printed = file_part(&mut file, 0, o, sep, &mut out);
+                            if o.follow.is_some() {
+                                follow.opened(file, identity(o, &follow.path));
+                            }
+                            printed
+                        } else {
+                            stream_part(&mut file, o, sep, &mut out)
                         }
-                        if m.is_file() { file_part(&mut file, 0, o, sep, &mut out) } else { stream_part(&mut file, o, sep, &mut out) }
                     }
                     Err(e) => {
-                        let _ = writeln!(context.stderr(), "tail: cannot open {} for reading: {}", quote(name), os_error_text(&e));
+                        complain(&format!("cannot open {} for reading: {}", quote(name), os_error_text(&e)));
                         status = 1;
+                        follow.missing(o, &e);
+                        followed.push(follow);
                         continue;
                     }
                 },
                 Err(e) => {
-                    let _ = writeln!(context.stderr(), "tail: cannot open {} for reading: {}", quote(name), os_error_text(&e));
+                    complain(&format!("cannot open {} for reading: {}", quote(name), os_error_text(&e)));
                     status = 1;
+                    follow.missing(o, &e);
+                    followed.push(follow);
                     continue;
                 }
             }
         };
         match result {
-            Ok(()) => {}
-            Err(Failure::Write(e)) => return write_failed(context, &e),
+            Ok(()) => {
+                // A pipe is not followed; a regular file from where it was read to.
+                if o.follow.is_some() && follow.file.is_some() {
+                    follow.read_to_here();
+                    followed.push(follow);
+                }
+            }
+            Err(Failure::Write(e)) => return Err(write_failed(context, &e)),
             Err(Failure::Read(e)) => {
-                let _ = writeln!(context.stderr(), "tail: error reading {}: {}", quote(shown), os_error_text(&e));
+                complain(&format!("error reading {}: {}", quote(shown), os_error_text(&e)));
                 status = 1;
+                if o.follow.is_some() && name != "-" {
+                    follow.file = None;
+                    follow.ignore = !o.retry;
+                    followed.push(follow);
+                }
+            }
+        }
+    }
+    match out.flush() {
+        Ok(()) => Ok(status),
+        Err(e) => Err(write_failed(context, &e)),
+    }
+}
+
+/// A file being followed: GNU's `File_spec`.
+struct Followed {
+    /// Its place among the operands, its name as shown, and its path.
+    index: usize,
+    shown: String,
+    path: PathBuf,
+    /// Open, or `None` while its name gives no file that can be read.
+    file: Option<File>,
+    /// What has been read of it; when it was last seen changed.
+    size: u64,
+    mtime: Option<SystemTime>,
+    /// The volume and file id it had when opened (by name).
+    identity: Option<(u64, u64)>,
+    /// Never to be looked at again.
+    ignore: bool,
+    /// Whether opening it again by name is worth trying (GNU `tailable`).
+    tailable: bool,
+    /// Why it last could not be followed: an OS error, or `UNTAILABLE`.
+    error: Option<i32>,
+    /// Checks in a row that found it unchanged.
+    unchanged: u64,
+}
+
+/// [`Followed::error`] for a file of a type that cannot be followed.
+const UNTAILABLE: i32 = -1;
+
+impl Followed {
+    fn new(index: usize, shown: &str, path: PathBuf) -> Self {
+        Followed {
+            index,
+            shown: shown.to_owned(),
+            path,
+            file: None,
+            size: 0,
+            mtime: None,
+            identity: None,
+            ignore: false,
+            tailable: true,
+            error: None,
+            unchanged: 0,
+        }
+    }
+
+    /// Now following `file` (read from its start on), with that `identity`.
+    fn opened(&mut self, file: File, identity: Option<(u64, u64)>) {
+        self.mtime = file.metadata().and_then(|m| m.modified()).ok();
+        self.file = Some(file);
+        self.identity = identity;
+        self.size = 0;
+        self.error = None;
+        self.unchanged = 0;
+    }
+
+    /// The file has been printed up to where it now stands.
+    fn read_to_here(&mut self) {
+        if let Some(file) = &mut self.file {
+            self.size = file.stream_position().unwrap_or(0);
+        }
+    }
+
+    /// It could not be opened at the start (GNU `tail_file`).
+    fn missing(&mut self, o: &Options, e: &io::Error) {
+        self.tailable = !o.retry;
+        self.ignore = !o.retry;
+        self.error = Some(e.raw_os_error().unwrap_or(UNTAILABLE));
+    }
+
+    /// Its name gives a file of a type that cannot be followed (a
+    /// directory); returns what the message about it ends with.
+    fn give_up_type(&mut self, o: &Options) -> &'static str {
+        self.file = None;
+        self.error = Some(UNTAILABLE);
+        self.tailable = false;
+        self.ignore = !(o.retry && o.follow == Some(Follow::Name));
+        if self.ignore { "; giving up on this name" } else { "" }
+    }
+
+    /// Opens the name again and sees what it gives now (GNU `recheck`).
+    fn recheck(&mut self, o: &Options, complain: &dyn Fn(&str)) {
+        let (was_tailable, before) = (self.tailable, self.error);
+        let opened = File::open(&self.path).and_then(|f| Ok((f.metadata()?, f)));
+        self.tailable = !(o.retry && opened.is_err());
+        let (meta, file) = match opened {
+            Ok(found) => found,
+            Err(e) => {
+                let code = e.raw_os_error().unwrap_or(UNTAILABLE);
+                self.error = Some(code);
+                if !self.tailable {
+                    if was_tailable {
+                        complain(&format!("{} has become inaccessible: {}", quote(&self.shown), os_error_text(&e)));
+                    }
+                } else if before != Some(code) {
+                    complain(&format!("{}: {}", maybe_quote(&self.shown), os_error_text(&e)));
+                }
+                self.file = None;
+                return;
+            }
+        };
+        if !meta.is_file() {
+            let giving_up = self.give_up_type(o);
+            if was_tailable || before != Some(UNTAILABLE) {
+                complain(&format!("{} has been replaced with an untailable file{giving_up}", quote(&self.shown)));
+            }
+            return;
+        }
+        let identity = identity(o, &self.path);
+        let new_file = if before.is_some_and(|e| !is_not_found(e)) {
+            complain(&format!("{} has become accessible", quote(&self.shown)));
+            true
+        } else if self.file.is_none() {
+            complain(&format!("{} has appeared;  following new file", quote(&self.shown)));
+            true
+        } else if identity != self.identity {
+            complain(&format!("{} has been replaced;  following new file", quote(&self.shown)));
+            true
+        } else {
+            false
+        };
+        if new_file {
+            // Read from its start once it shows a change: at once if it is
+            // not empty.
+            self.opened(file, identity);
+        }
+    }
+}
+
+/// The volume and file id of the file at `path`, when following by name
+/// needs them to see it replaced.
+fn identity(o: &Options, path: &std::path::Path) -> Option<(u64, u64)> {
+    if o.follow != Some(Follow::Name) {
+        return None;
+    }
+    crate::ls::win::stat(path, true, false).ok().map(|s| (s.dev, s.ino))
+}
+
+/// Whether an OS error says the file is not there (GNU's ENOENT).
+fn is_not_found(code: i32) -> bool {
+    io::Error::from_raw_os_error(code).kind() == io::ErrorKind::NotFound
+}
+
+/// Whether a process with this id still runs (GNU: `kill (pid, 0)` does
+/// not fail with ESRCH).
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    crate::job::process_alive(pid)
+}
+
+#[cfg(not(windows))]
+fn process_alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Follows `files` (GNU `tail_forever`, as when polling) until the processes
+/// `--pid` names have ended or no file is left; `first` says whether no
+/// header was printed yet. Returns `status`, or a failed write's.
+async fn follow<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options, mut files: Vec<Followed>, mut first: bool, status: u8) -> u8 {
+    if files.is_empty() {
+        return status;
+    }
+    let complain = |message: &str| {
+        let _ = writeln!(context.stderr(), "tail: {message}");
+    };
+    let headers = o.headers.unwrap_or(o.files.len() > 1);
+    let mut out = context.stdout();
+    // The operand printed last: no header is needed while it grows.
+    let mut last = o.files.len() - 1;
+    let mut writer_ended = false;
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let mut any_input = false;
+        for f in &mut files {
+            if f.ignore {
+                continue;
+            }
+            let Some(file) = &mut f.file else {
+                f.recheck(o, &complain);
+                continue;
+            };
+            let meta = match file.metadata() {
+                Ok(m) => m,
+                Err(e) => {
+                    complain(&format!("{}: {}", maybe_quote(&f.shown), os_error_text(&e)));
+                    f.file = None;
+                    f.error = Some(e.raw_os_error().unwrap_or(UNTAILABLE));
+                    continue;
+                }
+            };
+            let mtime = meta.modified().ok();
+            if meta.len() == f.size && mtime == f.mtime {
+                let checks = f.unchanged;
+                f.unchanged += 1;
+                if o.follow == Some(Follow::Name) && checks >= o.max_unchanged {
+                    f.recheck(o, &complain);
+                    f.unchanged = 0;
+                }
+                continue;
+            }
+            (f.mtime, f.unchanged) = (mtime, 0);
+            if meta.len() < f.size {
+                complain(&format!("{}: file truncated", maybe_quote(&f.shown)));
+                if let Err(e) = file.seek(SeekFrom::Start(0)) {
+                    complain(&format!("{}: cannot seek to offset 0: {}", maybe_quote(&f.shown), os_error_text(&e)));
+                }
+                f.size = 0;
+            }
+            if f.index != last {
+                if headers {
+                    let shown = format!("{}==> {} <==\n", if first { "" } else { "\n" }, maybe_quote(&f.shown));
+                    if let Err(e) = out.write_all(shown.as_bytes()) {
+                        return write_failed(context, &e);
+                    }
+                    first = false;
+                }
+                last = f.index;
+            }
+            // What was added, up to the end as it is now.
+            loop {
+                match file.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(got) => {
+                        if let Err(e) = out.write_all(&buf[..got]) {
+                            return write_failed(context, &e);
+                        }
+                        f.size += got as u64;
+                        any_input = true;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        complain(&format!("error reading {}: {}", quote(&f.shown), os_error_text(&e)));
+                        break;
+                    }
+                }
+            }
+        }
+        // GNU `any_live_files`: by name with --retry, a name may come back.
+        let live = (o.retry && o.follow == Some(Follow::Name)) || files.iter().any(|f| f.file.is_some() || (!f.ignore && o.retry));
+        if !live {
+            complain("no files remaining");
+            break;
+        }
+        if !any_input {
+            if let Err(e) = out.flush() {
+                return write_failed(context, &e);
+            }
+            if writer_ended {
+                break;
+            }
+            writer_ended = !o.pids.is_empty() && !o.pids.iter().any(|&pid| process_alive(pid));
+            if !writer_ended {
+                tokio::time::sleep(o.sleep).await;
             }
         }
     }
@@ -603,10 +966,33 @@ mod tests {
         assert_eq!(plain(&["-2", "f", "g"]), "option used in invalid context -- 2");
         assert_eq!(plain(&["-n", "5 "]), "invalid number of lines: '5 '");
         assert_eq!(plain(&["-c", "x"]), "invalid number of bytes: 'x'");
-        assert!(plain(&["-f"]).contains("'-f' (follow mode)"));
-        assert!(plain(&["-5f", "x"]).contains("'-f' (follow mode)"));
-        assert!(plain(&["--fol=name", "x"]).contains("'--follow' (follow mode)"));
+        assert_eq!(plain(&["-s", "-1", "f"]), "invalid number of seconds: '-1'");
+        assert_eq!(plain(&["--pid=x", "f"]), "invalid PID: 'x'");
+        assert_eq!(plain(&["-F"]), "cannot follow '-' by name");
+        assert_eq!(plain(&["--follow=name", "f", "-"]), "cannot follow '-' by name");
         assert_eq!(parse(&["--foo"]), Err(ParseError::Usage("unrecognized option '--foo'".into())));
+        let valid = "\nValid arguments are:\n  - 'name'\n  - 'descriptor'";
+        assert_eq!(parse(&["--follow=x", "f"]), Err(ParseError::Usage(format!("invalid argument 'x' for '--follow'{valid}"))));
+        assert_eq!(parse(&["--follow=", "f"]), Err(ParseError::Usage(format!("ambiguous argument '' for '--follow'{valid}"))));
+    }
+
+    #[test]
+    fn follow_options() {
+        let o = options(&["f"]);
+        assert_eq!((o.follow, o.retry, o.sleep, o.pids.len(), o.max_unchanged), (None, false, Duration::from_secs(1), 0, 5));
+        assert_eq!(options(&["-f", "f"]).follow, Some(Follow::Descriptor));
+        assert_eq!(options(&["-5f", "f"]).follow, Some(Follow::Descriptor));
+        assert_eq!(options(&["--follow", "f"]).follow, Some(Follow::Descriptor));
+        assert_eq!(options(&["--fol=n", "f"]).follow, Some(Follow::Name));
+        assert_eq!(options(&["--follow=desc", "f"]).follow, Some(Follow::Descriptor));
+        let o = options(&["-F", "f"]);
+        assert_eq!((o.follow, o.retry, o.warnings.len()), (Some(Follow::Name), true, 0));
+        let o = options(&["-f", "-s", ".25", "--pid=12", "--pid", "7", "--max-unchanged-stats=2", "f"]);
+        assert_eq!((o.sleep, o.pids, o.max_unchanged), (Duration::from_millis(250), vec![12, 7], 2));
+        assert_eq!(options(&["-f", "--pid=0", "f"]).pids, []);
+        assert_eq!(options(&["-f", "-s", "inf", "f"]).sleep, Duration::MAX);
+        assert_eq!(options(&["-f", "--retry", "f"]).warnings, ["--retry only effective for the initial open"]);
+        assert_eq!(options(&["--retry", "--pid=3", "f"]).warnings.len(), 2);
     }
 
     fn stream(args: &[&str], input: &[u8]) -> Vec<u8> {
