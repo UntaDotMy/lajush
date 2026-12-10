@@ -45,18 +45,10 @@ pub fn normalize(command: &str) -> Cow<'_, str> {
     if !cfg!(windows) || !command.contains('\\') {
         return Cow::Borrowed(command);
     }
-    if let Some(rewritten) = rewrite(command) {
-        return Cow::Owned(rewritten);
+    match rewrite(command) {
+        Some(rewritten) => Cow::Owned(rewritten),
+        None => Cow::Borrowed(command),
     }
-    // A lone backslash at the very end (`cd C:\`) is an unterminated escape to
-    // bash. Seen with a space after it, it is a path's trailing separator.
-    let trailing = command.len() - command.trim_end_matches('\\').len();
-    if trailing % 2 == 1
-        && let Some(rewritten) = rewrite(&format!("{command} "))
-    {
-        return Cow::Owned(rewritten);
-    }
-    Cow::Borrowed(command)
 }
 
 /// Rewrites the Windows-path words of `command`; `None` if none changed or it
