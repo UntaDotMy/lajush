@@ -551,8 +551,8 @@ const CLIENTS: &[Client] = &[
             let dir = opencode_dir(p);
             let (json, jsonc) = (dir.join("opencode.json"), dir.join("opencode.jsonc"));
             let both = json.exists() && jsonc.exists();
-            let mut place = Place::new(if both { jsonc } else { json }, vec![dir.clone()]);
-            if p.xdg_config_home && both {
+            let mut place = Place::new(if jsonc.exists() { jsonc } else { json }, vec![dir.clone()]);
+            if p.xdg_config_home {
                 place.skip = Some("XDG_CONFIG_HOME is set and may move its folder; add lajush by hand".to_owned());
             } else if both {
                 place.skip = Some(format!(
@@ -574,7 +574,7 @@ const CLIENTS: &[Client] = &[
         rules: Some(|p| {
             let home = opencode_dir(p);
             let claude_md = p.profile.join(".claude").join("CLAUDE.md");
-            if !home.join("AGENTS.md").exists() && claude_md.is_dir() {
+            if !home.join("AGENTS.md").exists() && claude_md.exists() {
                 return Err(format!(
                     "OpenCode reads {} while it has no AGENTS.md of its own, and making one would stop that",
                     claude_md.display()
