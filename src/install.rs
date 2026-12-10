@@ -632,6 +632,11 @@ fn hook(
         if !missing.is_empty() {
             let (reads, have) = if missing.len() == 1 { ("reads", "has") } else { ("read", "have") };
             let (list, shown) = (missing.join(" "), file.display());
+            if matches!(read(&file), Ok(Some(text)) if has_entry(hook.format, &text).unwrap_or(false)) {
+                return Some(told(format!(
+                    "{list} {reads} the hook in {shown} but {have} no lajush server, so no shell there; run lajush install {list}"
+                )));
+            }
             return left_out(format!("{list} {reads} {shown} too and {have} no lajush server yet; put it in, then run again"));
         }
     }
