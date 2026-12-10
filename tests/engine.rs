@@ -1645,7 +1645,8 @@ fn cp_reads_and_writes_the_null_device() {
             ("cp /dev/null e.txt && wc -c < e.txt", "0\n"),
             ("cp f.txt e.txt && cp /dev/null e.txt && wc -c < e.txt", "0\n"),
             ("cp f.txt /dev/null && echo ok", "ok\n"),
+            ("mkdir d && cp /dev/null d && ls d", "null\n"),
         ],
     );
-    assert!(bad.is_empty(), "{} of 3 differ:\n{}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty(), "{} of 4 differ:\n{}", bad.len(), bad.join("\n"));
 }
