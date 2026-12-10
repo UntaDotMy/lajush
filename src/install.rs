@@ -144,11 +144,16 @@ struct Hook {
     fits: fn(&str) -> Result<(), String>,
 }
 
+/// Whether `path` names a file called `lajush.exe`, the name by which
+/// uninstall knows a hook as lajush's.
+fn is_lajush_exe(path: &str) -> bool {
+    Path::new(path).file_name().is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe"))
+}
+
 /// Whether a hook command line runs `lajush hook`, from wherever lajush was.
 fn line_is_ours(line: &str) -> bool {
     let mut words = line.split(' ');
-    let program = words.next().and_then(|w| Path::new(w).file_name());
-    program.is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe")) && words.next() == Some("hook")
+    words.next().is_some_and(is_lajush_exe) && words.next() == Some("hook")
 }
 
 /// Whether `value` is a Cursor hook that runs `lajush hook`.
@@ -170,8 +175,7 @@ fn cursor_version_1(text: &str) -> Result<(), String> {
 fn claude_hook_is_ours(value: &serde_json::Value) -> bool {
     value["hooks"].as_array().is_some_and(|hooks| {
         hooks.iter().any(|h| {
-            h["args"].get(0).and_then(|a| a.as_str()) == Some("hook")
-                && h["command"].as_str().and_then(|c| Path::new(c).file_name()).is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe"))
+            h["args"].get(0).and_then(|a| a.as_str()) == Some("hook") && h["command"].as_str().is_some_and(is_lajush_exe)
         })
     })
 }
@@ -679,7 +683,7 @@ fn hook(
             ))
         };
         let Some(made) = (hook.entry)(exe) else {
-            if !Path::new(exe).file_name().is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe")) {
+            if !is_lajush_exe(exe) {
                 return renamed();
             }
             return left_out(format!(
