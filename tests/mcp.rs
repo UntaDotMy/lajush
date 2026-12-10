@@ -27,9 +27,14 @@ impl Client {
     }
 
     fn start_with(flags: u32, drain_ms: &str) -> Self {
+        Self::start_env(flags, &[("LAJUSH_DRAIN_MS", drain_ms)])
+    }
+
+    fn start_env(flags: u32, vars: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
             .arg("mcp")
-            .env("LAJUSH_DRAIN_MS", drain_ms)
+            .env("LAJUSH_DRAIN_MS", "50")
+            .envs(vars.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -96,6 +101,16 @@ impl Client {
         self.start_request("tools/call", json!({"name": "run", "arguments": arguments}))
     }
 
+    fn start_batch(&mut self, arguments: Value) -> u64 {
+        self.start_request("tools/call", json!({"name": "run_batch", "arguments": arguments}))
+    }
+
+    /// Calls `run_batch` and returns its text and `isError`.
+    fn batch(&mut self, arguments: Value) -> (String, bool) {
+        let id = self.start_batch(arguments);
+        result_of(&self.reply(id))
+    }
+
     /// Calls `run` and returns its text and `isError`.
     fn call(&mut self, arguments: Value) -> (String, bool) {
         let id = self.start_call(arguments);
@@ -138,6 +153,27 @@ fn mask(text: &str) -> String {
     format!("{}N{}", &text[..start], &text[end..])
 }
 
+/// Replaces every number of milliseconds (`<digits> ms`) with `N`.
+fn mask_all(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(end) = rest.find(" ms") {
+        let start = rest[..end].rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| i + 1);
+        if start == end {
+            out.push_str(&rest[..end + 3]);
+        } else {
+            out.push_str(&rest[..start]);
+            out.push_str("N ms");
+        }
+        rest = &rest[end + 3..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A command that waits (up to about ten seconds) for the file `go` to exist.
+const AWAIT_GO: &str = "for i in $(seq 200); do [ -e go ] && break; sleep 0.05; done; [ -e go ] && echo went";
+
 /// A fresh, empty directory for one test.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lajush_mcp_{name}_{}", std::process::id()));
@@ -162,11 +198,11 @@ fn alive(pid: u32) -> bool {
 }
 
 #[test]
-fn lists_one_run_tool_with_a_fixed_schema() {
+fn lists_run_and_run_batch_with_fixed_schemas() {
     let mut c = Client::start();
     let reply = c.request("tools/list", json!({}));
     let tools = reply["result"]["tools"].as_array().unwrap_or_else(|| panic!("{reply}"));
-    assert_eq!(tools.len(), 1, "{reply}");
+    assert_eq!(tools.len(), 2, "{reply}");
     assert_eq!(tools[0]["name"], "run");
     assert_eq!(
         tools[0]["inputSchema"],
@@ -187,7 +223,39 @@ fn lists_one_run_tool_with_a_fixed_schema() {
         })
     );
     let description = tools[0]["description"].as_str().unwrap();
-    for phrase in ["fresh shell", "do not carry over", "keeps running until the server exits", "dropped"] {
+    for phrase in ["fresh shell", "do not carry over", "keeps running until the server exits", "dropped", "run side by side"] {
+        assert!(description.contains(phrase), "{phrase:?} missing from {description:?}");
+    }
+    assert_eq!(tools[1]["name"], "run_batch");
+    assert_eq!(
+        tools[1]["inputSchema"],
+        json!({
+            "type": "object",
+            "properties": {
+                "commands": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "description": "Bash command lines to run side by side, each in its own fresh shell."
+                },
+                "cwd": {"type": "string", "description": "Working directory of every command. Default: the server's working directory."},
+                "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 86400000,
+                    "description": "Stop each command and everything it started after this many milliseconds. Default: the server's setting (LAJUSH_TIMEOUT_MS, else 120000)."
+                },
+                "fail_fast": {
+                    "type": "boolean",
+                    "description": "Once a command fails (exits non-zero, times out or cannot run), do not start the ones still waiting. Default: false."
+                }
+            },
+            "required": ["commands"],
+            "additionalProperties": false
+        })
+    );
+    let description = tools[1]["description"].as_str().unwrap();
+    for phrase in ["side by side", "in the order given", "fresh shell"] {
         assert!(description.contains(phrase), "{phrase:?} missing from {description:?}");
     }
 }
@@ -259,7 +327,8 @@ fn a_cancelled_call_stops_and_frees_the_session() {
 fn a_call_cancelled_while_queued_never_runs() {
     let dir = scratch("queued");
     let cwd = dir.to_str().unwrap();
-    let mut c = Client::start();
+    // One call at a time, so the second call waits in the queue.
+    let mut c = Client::start_env(0, &[("LAJUSH_MAX_CALLS", "1")]);
     let first = c.start_call(json!({"command": "echo $$ > started; sleep 2", "cwd": cwd}));
     wait_for_file(&dir.join("started"));
     let queued = c.start_call(json!({"command": "echo > queued", "cwd": cwd}));
@@ -329,4 +398,133 @@ fn works_without_a_console() {
     let mut c = Client::start_with(DETACHED_PROCESS, "50");
     let (text, error) = c.call(json!({"command": "echo hi"}));
     assert_eq!((mask(&text).as_str(), error), ("hi\n[exit 0 · N ms]", false));
+}
+
+#[test]
+fn calls_sent_together_run_together() {
+    let dir = scratch("together");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    // The first call ends only once the second has run: one at a time, it
+    // would wait out its whole timeout.
+    let waiting = c.start_call(json!({"command": AWAIT_GO, "cwd": cwd, "timeout_ms": 15000}));
+    let (text, error) = c.call(json!({"command": "echo > go; echo made", "cwd": cwd}));
+    assert_eq!((mask(&text).as_str(), error), ("made\n[exit 0 · N ms]", false));
+    let (text, error) = result_of(&c.reply(waiting));
+    assert_eq!((mask(&text).as_str(), error), ("went\n[exit 0 · N ms]", false));
+}
+
+#[test]
+fn calls_past_the_limit_wait_their_turn() {
+    let dir = scratch("limit");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start_env(0, &[("LAJUSH_MAX_CALLS", "1")]);
+    let waiting = c.start_call(json!({"command": AWAIT_GO, "cwd": cwd, "timeout_ms": 1500}));
+    let maker = c.start_call(json!({"command": "echo > go; echo made", "cwd": cwd}));
+    let (text, error) = result_of(&c.reply(waiting));
+    assert_eq!((mask(&text).as_str(), error), ("[timed out after N ms]", true));
+    let (text, _) = result_of(&c.reply(maker));
+    assert_eq!(mask(&text), "made\n[exit 0 · N ms]");
+}
+
+#[test]
+fn a_bad_call_limit_stops_the_server() {
+    let out = Command::new(env!("CARGO_BIN_EXE_lajush")).arg("mcp").env("LAJUSH_MAX_CALLS", "0").stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("LAJUSH_MAX_CALLS=0"), "{out:?}");
+}
+
+#[test]
+fn cancelling_one_running_call_leaves_the_other() {
+    let dir = scratch("cancel_one");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    let doomed = c.start_call(json!({"command": "echo > a; sleep 2; echo > late; sleep 10", "cwd": cwd}));
+    let kept = c.start_call(json!({"command": format!("echo > b; {AWAIT_GO}"), "cwd": cwd}));
+    wait_for_file(&dir.join("a"));
+    wait_for_file(&dir.join("b"));
+    c.notify("notifications/cancelled", json!({"requestId": doomed, "reason": "test"}));
+    std::fs::write(dir.join("go"), "").unwrap();
+    let (text, error) = result_of(&c.reply(kept));
+    assert_eq!((mask(&text).as_str(), error), ("went\n[exit 0 · N ms]", false));
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!dir.join("late").exists(), "the cancelled command went on running");
+}
+
+#[test]
+fn closing_stdin_stops_every_running_call() {
+    let dir = scratch("gone_all");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    c.start_call(json!({"command": "echo $$ > one; sleep 30", "cwd": cwd}));
+    c.start_call(json!({"command": "echo $$ > two; sleep 30", "cwd": cwd}));
+    wait_for_file(&dir.join("one"));
+    wait_for_file(&dir.join("two"));
+    let pids: Vec<u32> = ["one", "two"].iter().map(|f| std::fs::read_to_string(dir.join(f)).unwrap().trim().parse().unwrap()).collect();
+    c.close_stdin();
+    assert!(c.exited_within(Duration::from_secs(3)), "server still up");
+    for pid in pids {
+        assert!(!alive(pid), "worker {pid} outlived the server");
+    }
+}
+
+#[test]
+fn a_batch_runs_its_commands_side_by_side_and_reports_them_in_order() {
+    let dir = scratch("batch");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    let (text, error) = c.batch(json!({
+        "commands": [AWAIT_GO, "echo > go; echo made", "echo oops >&2; exit 4"],
+        "cwd": cwd,
+        "timeout_ms": 15000
+    }));
+    let want = format!(
+        "[1] {AWAIT_GO}\nwent\n[exit 0 · N ms]\n\n\
+         [2] echo > go; echo made\nmade\n[exit 0 · N ms]\n\n\
+         [3] echo oops >&2; exit 4\n[stderr]\noops\n[exit 4 · N ms]\n\n\
+         [batch: 3 commands, 2 exited 0 · N ms]"
+    );
+    assert_eq!((mask_all(&text), error), (want, false));
+}
+
+#[test]
+fn a_failing_batch_is_an_error_and_fail_fast_skips_what_waits() {
+    let dir = scratch("batch_fail");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start_env(0, &[("LAJUSH_MAX_CALLS", "1")]);
+    let (text, error) = c.batch(json!({"commands": ["exit 1", "echo > ran"], "cwd": cwd, "fail_fast": true}));
+    let want = "[1] exit 1\n[exit 1 · N ms]\n\n\
+                [2] echo > ran\n[not run: an earlier command failed]\n\n\
+                [batch: 2 commands, 0 exited 0 · N ms]";
+    assert_eq!((mask_all(&text).as_str(), error), (want, true));
+    assert!(!dir.join("ran").exists());
+    for (arguments, field) in [
+        (json!({"commands": []}), "commands"),
+        (json!({"commands": "ls"}), "commands"),
+        (json!({"commands": ["ls", 1]}), "commands"),
+        (json!({"commands": ["ls"], "fail_fast": "yes"}), "fail_fast"),
+        (json!({"commands": ["ls"], "timeout_ms": 0}), "timeout_ms"),
+        (json!({"commands": ["ls"], "bogus": 1}), "bogus"),
+    ] {
+        let (text, error) = c.batch(arguments.clone());
+        assert!(error && text.contains(field), "{arguments}: {text}");
+    }
+}
+
+#[test]
+fn a_cancelled_batch_stops_every_command() {
+    let dir = scratch("batch_cancel");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    let id = c.start_batch(json!({
+        "commands": ["echo > a; sleep 2; echo > late_a; sleep 10", "echo > b; sleep 2; echo > late_b; sleep 10"],
+        "cwd": cwd
+    }));
+    wait_for_file(&dir.join("a"));
+    wait_for_file(&dir.join("b"));
+    c.notify("notifications/cancelled", json!({"requestId": id, "reason": "test"}));
+    let (text, _) = c.call(json!({"command": "echo next"}));
+    assert!(text.starts_with("next\n"), "{text}");
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!dir.join("late_a").exists() && !dir.join("late_b").exists(), "a cancelled batch command went on running");
 }
