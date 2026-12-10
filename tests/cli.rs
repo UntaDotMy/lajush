@@ -6,14 +6,24 @@ fn lajush() -> Command {
     Command::new(env!("CARGO_BIN_EXE_lajush"))
 }
 
+/// A build the release workflow did not stamp (this one) is a `dev` build.
 #[test]
-fn version_flag_prints_package_version_and_succeeds() {
+fn version_flag_prints_package_version_and_lane_and_succeeds() {
     let out = lajush().arg("--version").output().expect("run lajush");
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        format!("lajush {}", env!("CARGO_PKG_VERSION"))
+        format!("lajush {} (dev)", env!("CARGO_PKG_VERSION"))
     );
+}
+
+/// Only builds of a release lane update themselves.
+#[test]
+fn a_dev_build_does_not_update_itself() {
+    let out = lajush().arg("update").output().expect("run lajush");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("dev build"), "{err}");
 }
 
 #[test]
