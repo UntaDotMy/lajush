@@ -351,7 +351,7 @@ const CLIENTS: &[Client] = &[
             // `matcher` is a regex on the tool name, `exec` for shell commands;
             // the page does not say which shell runs a hook command.
             entry: |exe| {
-                let line = hook_command(exe, "grok")?;
+                let line = hook_command(exe, "devin")?;
                 Some(vec![("item", serde_json::json!({"matcher": "^exec$", "hooks": [{"type": "command", "command": line}]}).to_string())])
             },
             readers: &[],
@@ -388,7 +388,7 @@ const CLIENTS: &[Client] = &[
             // `matcher` is a regex on the tool name, `run_command` for shell
             // commands; the page does not say which shell runs a hook command.
             entry: |exe| {
-                let line = hook_command(exe, "grok")?;
+                let line = hook_command(exe, "antigravity")?;
                 let groups = serde_json::json!([{"matcher": "^run_command$", "hooks": [{"type": "command", "command": line}]}]);
                 Some(vec![("PreToolUse", groups.to_string())])
             },
@@ -483,7 +483,7 @@ const CLIENTS: &[Client] = &[
             // `matcher` is a regex; `Bash` covers shell commands and unified
             // exec. The page does not say which shell runs a hook command.
             entry: |exe| {
-                let line = hook_command(exe, "grok")?;
+                let line = hook_command(exe, "codex")?;
                 Some(vec![("item", serde_json::json!({"matcher": "^Bash$", "hooks": [{"type": "command", "command": line}]}).to_string())])
             },
             readers: &[],
@@ -810,7 +810,7 @@ fn hook(
             ))
         };
         // An element is told apart by the program's name; a named member by its name.
-        let by_program = matches!(hook.format, Format::Hook(..) | Format::Json(_));
+        let by_program = matches!(hook.format, Format::Hook(..));
         let Some(made) = (hook.entry)(exe) else {
             if by_program && !is_lajush_exe(exe) {
                 return renamed();
@@ -856,7 +856,7 @@ fn hook(
     // In the server's own file, the copy from before install is the server's
     // to make and to settle while the server entry is in.
     let server_file = (client.place)(places).file;
-    let shares_copy = file != server_file && matches!(read(&file), Ok(Some(text)) if has_entry(client.format, &text).unwrap_or(false));
+    let shares_copy = file == server_file && matches!(read(&file), Ok(Some(text)) if has_entry(client.format, &text).unwrap_or(false));
     let mut done = edit(&file, hook.format, &fields, ("the lajush hook", hook.doc), action, dry, !shares_copy);
     if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut done, hook.note, action) {
         text.push_str(note);
