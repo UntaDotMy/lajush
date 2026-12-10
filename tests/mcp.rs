@@ -749,3 +749,90 @@ fn a_repeated_output_is_named_not_sent_again() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(name), "{out:?}");
     }
 }
+
+/// Sets `path`'s last write time `secs` seconds in the past, as an old file
+/// has; a file written within a few seconds is never cached.
+fn age(path: &Path, secs: u64) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(secs)).unwrap();
+}
+
+/// A reply without its milliseconds and its cache mark.
+fn plain(text: &str) -> String {
+    mask(text).replace(" · cached]", "]")
+}
+
+/// A command made only of lajush's read-only built-ins over files that
+/// exist answers again from memory, marked `· cached`, until a file it
+/// names changes, goes, or is replaced; anything else always runs. Every
+/// read-only reply equals the one with the cache off (`LAJUSH_CACHE=off`).
+#[test]
+fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
+    let dir = scratch("cache");
+    let cwd = dir.to_str().unwrap();
+    let f = dir.join("f.txt");
+    std::fs::write(&f, "b\na\nb\n").unwrap();
+    age(&f, 60);
+    let mut on = Client::start_env(0, &[("LAJUSH_SAME_MIN", "off")]);
+    let mut off = Client::start_env(0, &[("LAJUSH_SAME_MIN", "off"), ("LAJUSH_CACHE", "off")]);
+    let mut bad = Vec::new();
+    // `same`: also compare with the reply of the client with the cache off.
+    let mut check = |what: &str, command: &str, cached: bool, same: bool| {
+        let (text, _) = on.call(json!({"command": command, "cwd": cwd}));
+        let (want, _) = off.call(json!({"command": command, "cwd": cwd}));
+        if text.ends_with(" · cached]") != cached || (same && plain(&text) != plain(&want)) {
+            bad.push(format!("{what}: {command}\n  cache on:  {text:?}\n  cache off: {want:?}"));
+        }
+    };
+    let sort = "sort f.txt | uniq -c";
+    check("first", sort, false, true);
+    check("again", sort, true, true);
+    check("again with grep", "grep -n b f.txt", false, true);
+    check("grep again", "grep -n b f.txt", true, true);
+    for command in [
+        "cat -n f.txt",
+        "head -2 f.txt",
+        "tail -n 1 f.txt",
+        "wc -l f.txt",
+        "cut -c1 f.txt | sort -r",
+        "sed -n 2p f.txt",
+        "seq 1 5 | tr 1 x",
+    ] {
+        check("first", command, false, true);
+        check("again", command, true, true);
+    }
+    // Changed (another length), then rewritten with the same length.
+    std::fs::write(&f, "c\na\nb\nd\n").unwrap();
+    age(&f, 50);
+    check("longer", sort, false, true);
+    check("longer again", sort, true, true);
+    std::fs::write(&f, "x\ny\nz\nw\n").unwrap();
+    check("same length, just written", sort, false, true);
+    check("just written: not kept", sort, false, true);
+    // Replaced by another file, then gone.
+    let g = dir.join("g.txt");
+    std::fs::write(&g, "q\nq\nq\nq\n").unwrap();
+    age(&g, 40);
+    std::fs::rename(&g, &f).unwrap();
+    check("replaced", sort, false, true);
+    std::fs::remove_file(&f).unwrap();
+    check("gone", sort, false, true);
+    check("gone again", sort, false, true);
+    // Not read-only, not built in, or more than plain words: always run.
+    for command in [
+        "echo x >> log.txt; cat log.txt",
+        "cat log.txt | sort > out.txt; cat out.txt",
+        "sort -o out.txt log.txt",
+        "cat $HOME/x",
+        "ls",
+        "findstr x log.txt",
+        "head -1 log.txt; echo done",
+    ] {
+        check("first", command, false, false);
+        check("again", command, false, false);
+    }
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    let out = Command::new(env!("CARGO_BIN_EXE_lajush")).arg("mcp").env("LAJUSH_CACHE", "maybe").stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("LAJUSH_CACHE"), "{out:?}");
+}
