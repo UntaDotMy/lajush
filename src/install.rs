@@ -567,9 +567,12 @@ fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
         let (owner, file) = (owner.id, file.display());
         match held {
             Ok(false) => {}
+            Ok(true) if owner == id => {
+                return Some(format!("{file} still holds lajush's hook, which could not be taken out, so {id} keeps lajush's server"));
+            }
             Ok(true) => {
                 return Some(format!(
-                    "{file} still holds lajush's hook for {owner}, which {id} reads, so {id} keeps lajush's server; take the hook out first"
+                    "{file} holds lajush's hook for {owner}, which {id} reads, so {id} keeps its server; run lajush uninstall {owner} {id}"
                 ));
             }
             Err(e) => {
@@ -627,12 +630,14 @@ fn hook(
             .filter(|id| CLIENTS.iter().find(|c| c.id == *id).is_some_and(|c| found(&(c.place)(places)) && !has_server(c)))
             .collect();
         if !missing.is_empty() {
-            let (read, have) = if missing.len() == 1 { ("reads", "has") } else { ("read", "have") };
-            return left_out(format!(
-                "{} {read} {} too and {have} no lajush server yet; put it in, then run again",
-                missing.join(", "),
-                file.display()
-            ));
+            let (reads, have) = if missing.len() == 1 { ("reads", "has") } else { ("read", "have") };
+            let (list, shown) = (missing.join(" "), file.display());
+            if matches!(read(&file), Ok(Some(text)) if has_entry(hook.format, &text).unwrap_or(false)) {
+                return Some(told(format!(
+                    "{list} {reads} the hook in {shown} but {have} no lajush server, so no shell there; run lajush install {list}"
+                )));
+            }
+            return left_out(format!("{list} {reads} {shown} too and {have} no lajush server yet; put it in, then run again"));
         }
     }
     Some(edit(&file, hook.format, &[("item", entry)], "the lajush hook", hook.doc, action, dry))
