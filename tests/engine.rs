@@ -135,6 +135,30 @@ fn programs_start_while_a_descriptor_above_2_is_open() {
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "X\r\n0\nY\r\n"), "stderr: {}", o.stderr);
 }
 
+/// bash 5.2 reads a `case` pattern's `)` inside `$(...)` as the pattern's end.
+#[test]
+fn case_runs_inside_command_substitution() {
+    let o = run("case_in_subst", "x=$(case a in a) echo A;; esac); echo \"[$x]\"");
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "[A]\n"), "stderr: {}", o.stderr);
+}
+
+/// bash 5.2 keeps a backslash that ends the command text as a backslash.
+#[test]
+fn a_trailing_backslash_is_literal() {
+    let o = run("trailing_backslash", "echo a\\");
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "a\\\n"), "stderr: {}", o.stderr);
+}
+
+/// bash 5.2 ends `$(...)` when its output closes: a background job whose
+/// output goes elsewhere does not hold it open.
+#[test]
+fn command_substitution_does_not_wait_for_a_detached_background_job() {
+    let start = Instant::now();
+    let o = run("subst_background", "x=$(sleep 20 >/dev/null 2>&1 &); echo done");
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "done\n"), "stderr: {}", o.stderr);
+    assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
+}
+
 #[test]
 fn gnu_names_resolve_to_bundled_commands_not_system32() {
     let o = run("gnu_names", "type -t sort expand seq cat ls head");
