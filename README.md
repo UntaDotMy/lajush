@@ -12,6 +12,7 @@ lajush mcp             serve MCP on stdin/stdout (tools: run, run_batch)
 lajush update          put a newer release of this build's lane in place now
 lajush install [--dry-run] [client...]    add the MCP server to the agent clients here
 lajush uninstall [--dry-run] [client...]  take it out of them again
+lajush hook <client>   answer a client's shell-tool hook: deny the call, pointing at `run`
 lajush --version       print the version, lane and build
 ```
 
