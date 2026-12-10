@@ -675,7 +675,7 @@ fn one(
         return (false, vec![Err(why)]);
     }
     let fields = (client.fields)(exe);
-    let server = edit(&place.file, client.format, &fields, NAME, client.doc, action, dry);
+    let server = edit(&place.file, client.format, &fields, (NAME, client.doc), action, dry);
     let server_in = action == Action::Install && server.is_ok();
     let Some(rules) = client.rules else { return (server_in, vec![server]) };
     let mut done = vec![server];
@@ -690,7 +690,7 @@ fn one(
             }
         }
         Ok(rules) => {
-            let mut rule = edit(&rules.file, Format::Rule, &[], "the lajush rule", rules.doc, action, dry);
+            let mut rule = edit(&rules.file, Format::Rule, &[], ("the lajush rule", rules.doc), action, dry);
             if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut rule, &rules.note, action) {
                 text.push_str(note);
             }
@@ -813,15 +813,23 @@ fn hook(
             return left_out(format!("{list} {reads} {shown} too and {have} no lajush server yet; put it in, then run again"));
         }
     }
-    let mut done = edit(&file, hook.format, &fields, "the lajush hook", hook.doc, action, dry);
+    let mut done = edit(&file, hook.format, &fields, ("the lajush hook", hook.doc), action, dry);
     if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut done, hook.note, action) {
         text.push_str(note);
     }
     Some(done)
 }
 
-/// Does `action` to `what` (lajush's server entry, or its rule) in `file`.
-fn edit(file: &Path, format: Format, fields: &[(&str, String)], what: &str, doc: &str, action: Action, dry: bool) -> Result<Done, String> {
+/// Does `action` to `what` (lajush's server entry, its rule or its hook) in
+/// `file`; `doc` tells how to do it by hand.
+fn edit(
+    file: &Path,
+    format: Format,
+    fields: &[(&str, String)],
+    (what, doc): (&str, &str),
+    action: Action,
+    dry: bool,
+) -> Result<Done, String> {
     if std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(format!("{} is a link; lajush does not edit through it (to add {what} by hand, see {doc})", file.display()));
     }
