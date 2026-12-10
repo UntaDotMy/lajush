@@ -528,3 +528,132 @@ fn a_cancelled_batch_stops_every_command() {
     std::thread::sleep(Duration::from_secs(3));
     assert!(!dir.join("late_a").exists() && !dir.join("late_b").exists(), "a cancelled batch command went on running");
 }
+
+/// Claude Code loads both tools up front instead of behind its tool search,
+/// so an agent can call them without a search step first.
+#[test]
+fn tools_ask_claude_code_to_load_them_up_front() {
+    let mut c = Client::start();
+    let reply = c.request("tools/list", json!({}));
+    for tool in reply["result"]["tools"].as_array().unwrap_or_else(|| panic!("{reply}")) {
+        assert_eq!(tool["_meta"], json!({"anthropic/alwaysLoad": true}), "{tool}");
+    }
+}
+
+/// Replies leave out terminal decoration: colour and other escape
+/// sequences, and on each line all before its last carriage return (what a
+/// progress display overwrites). A line's own `\r\n` stays, and so does
+/// stderr's text. `od -c` shows the raw bytes.
+#[test]
+fn replies_leave_out_terminal_decoration() {
+    let mut c = Client::start();
+    let mut bad = Vec::new();
+    for (command, want) in [
+        (r"printf '\033[31mred\033[0m plain\n'", "red plain\n[exit 0 · N ms]"),
+        (r"printf 'get 10%%\rget 50%%\rget 100%%\n'", "get 100%\n[exit 0 · N ms]"),
+        (r"printf 'abcdef\rxy\n'", "xy\n[exit 0 · N ms]"),
+        (r"printf 'abcdef\r\033[Kxy\n'", "xy\n[exit 0 · N ms]"),
+        (r"printf 'a\r\nb\r\n'", "a\r\nb\r\n[exit 0 · N ms]"),
+        (r"printf '\033]0;title\007x\n'", "x\n[exit 0 · N ms]"),
+        (r"printf '\033[1mbold\033[0m\n' >&2", "[stderr]\nbold\n[exit 0 · N ms]"),
+        (r"printf '\033[1mx\n' | od -c | head -1", "0000000 033   [   1   m   x  \\n\n[exit 0 · N ms]"),
+    ] {
+        let (text, _) = c.call(json!({"command": command}));
+        if mask(&text) != want {
+            bad.push(format!("{command}\n  want: {want:?}\n  got:  {:?}", mask(&text)));
+        }
+    }
+    let (text, _) = c.batch(json!({"commands": [r"printf '\033[1mb\033[0m\n'"]}));
+    if !text.contains("\nb\n[exit 0 · ") {
+        bad.push(format!("run_batch\n  got: {text:?}"));
+    }
+    assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The marker a long output's cut leaves, and the file it names.
+fn spill_marker(text: &str) -> (String, PathBuf) {
+    let start = text.find("\n[... ").unwrap_or_else(|| panic!("no cut in {text:?}"));
+    let line = &text[start + 1..start + 1 + text[start + 1..].find('\n').unwrap()];
+    let (_, quoted) = line.split_once(" \"").unwrap_or_else(|| panic!("no path in {line:?}"));
+    let path = quoted.split_once('"').unwrap().0;
+    assert!(!path.contains('\\'), "{path}");
+    (line.to_owned(), PathBuf::from(path))
+}
+
+/// The output kept before and after a reply's cut, without the status line.
+fn kept_ends(text: &str) -> (&str, &str) {
+    let start = text.find("\n[... ").unwrap_or_else(|| panic!("no cut in {text:?}"));
+    let after = &text[start + 1..];
+    let after = &after[after.find("...]\n").unwrap_or_else(|| panic!("no marker end in {text:?}")) + 5..];
+    (&text[..start + 1], &after[..after.rfind("\n[").unwrap_or(0) + 1])
+}
+
+/// Output past the cap keeps whole lines from its start and end, at most
+/// half the cap each, names the lines cut, and keeps all of it in a file
+/// the reply names, removed when the server ends. Overwritten progress
+/// lines are dropped before the cap is counted. The cap is 8 KiB a stream
+/// by default.
+#[test]
+fn long_output_is_cut_by_lines_and_kept_whole_in_a_file() {
+    let dir = scratch("spill");
+    let dir_text = dir.to_str().unwrap();
+    let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", dir_text), ("LAJUSH_OUTPUT_CAP", "1000")]);
+    let full: String = (1..=2000).map(|i| format!("{i}\n")).collect();
+    let (text, error) = c.call(json!({"command": "seq 1 2000"}));
+    assert!(!error && text.starts_with("1\n2\n") && mask(&text).ends_with("\n2000\n[exit 0 · N ms]"), "{text}");
+    let (head, tail) = kept_ends(&text);
+    assert!(head.len() <= 500 && tail.len() <= 500, "{} and {} bytes kept", head.len(), tail.len());
+    let (line, path) = spill_marker(&text);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), full, "{line}");
+    assert!(path.starts_with(&dir), "{}", path.display());
+    let range = line.strip_prefix("[... lines ").and_then(|r| r.split_once(" of 2000 cut")).map(|(r, _)| r.to_owned());
+    let (a, b) = range.as_deref().and_then(|r| r.split_once('-')).unwrap_or_else(|| panic!("{line}"));
+    let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+    assert_eq!(head, (1..a).map(|i| format!("{i}\n")).collect::<String>(), "{line}");
+    assert_eq!(tail, (b + 1..=2000).map(|i| format!("{i}\n")).collect::<String>(), "{line}");
+    // One line longer than the cap: cut by bytes.
+    let (text, _) = c.call(json!({"command": "printf '%05000d\\n' 7"}));
+    let (line, path) = spill_marker(&text);
+    assert!(line.starts_with("[... bytes ") && line.contains(" of 5001 cut"), "{line}");
+    assert_eq!(std::fs::read(&path).unwrap().len(), 5001);
+    // A progress display that overwrites one line is not cut.
+    let (text, _) = c.call(json!({"command": "for i in $(seq 1 3000); do printf '\\rprogress %d' $i; done; echo"}));
+    assert_eq!(mask(&text), "progress 3000\n[exit 0 · N ms]");
+    // A batch gives each command its share, cut once, with its own file.
+    let (text, _) = c.batch(json!({"commands": ["seq 1 2000", "echo x"]}));
+    assert_eq!(text.matches("\n[... ").count(), 1, "{text}");
+    let (_, path) = spill_marker(&text);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), full);
+    c.close_stdin();
+    assert!(c.exited_within(Duration::from_secs(10)));
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+    // The default cap.
+    let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", dir_text)]);
+    let (text, _) = c.call(json!({"command": "seq 1 20000"}));
+    let (head, tail) = kept_ends(&text);
+    assert!(head.len() <= 4096 && tail.len() <= 4096, "{} and {} bytes kept", head.len(), tail.len());
+}
+
+/// A file that would pass `LAJUSH_OUTPUT_FILE_CAP` keeps only its first
+/// bytes, and the marker says so; bad values stop the server.
+#[test]
+fn the_output_file_is_bounded() {
+    let dir = scratch("spill_cap");
+    let mut c = Client::start_env(
+        0,
+        &[("LAJUSH_OUTPUT_DIR", dir.to_str().unwrap()), ("LAJUSH_OUTPUT_CAP", "1000"), ("LAJUSH_OUTPUT_FILE_CAP", "5000")],
+    );
+    let (text, _) = c.call(json!({"command": "seq 1 2000"}));
+    let (line, path) = spill_marker(&text);
+    assert!(line.contains("the first 5000 bytes are in"), "{line}");
+    assert_eq!(std::fs::read(&path).unwrap().len(), 5000);
+    let file = dir.join("a-file");
+    std::fs::write(&file, "x").unwrap();
+    let bad = [("LAJUSH_OUTPUT_FILE_CAP", "lots"), ("LAJUSH_OUTPUT_FILE_CAP", "0"), ("LAJUSH_OUTPUT_DIR", file.to_str().unwrap())];
+    for (name, value) in bad {
+        let out = Command::new(env!("CARGO_BIN_EXE_lajush")).arg("mcp").env(name, value).stdin(Stdio::null()).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{name}={value}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name), "{out:?}");
+    }
+}
