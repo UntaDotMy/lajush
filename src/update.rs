@@ -13,8 +13,10 @@
 //! place, once no other process runs the same program file. `lajush update`
 //! does the same at once. `LAJUSH_UPDATE=off` turns automatic updates off.
 //!
-//! Only the program file that runs the server (or `lajush update`) is updated:
-//! a copy such as `bash.exe` is not; copy it again after an update.
+//! The program file that runs the server (or `lajush update`) is updated,
+//! and with it each copy of the old program beside it named `bash.exe` or
+//! `sh.exe` (a copy elsewhere is not; a symbolic link follows by itself). A
+//! copy is moved aside to `<copy>.old` first, so one that runs goes on.
 //!
 //! The checksums come from the same release as the program, so they catch a
 //! damaged download, not a forged release: the release itself is trusted.
@@ -151,7 +153,40 @@ fn apply_staged(exe: &Path) -> Result<bool, String> {
         let _ = std::fs::rename(&old, exe);
         return Err(format!("cannot put the update in place: {e}"));
     }
+    for problem in update_copies(exe, &old) {
+        eprintln!("lajush: {problem}");
+    }
     Ok(true)
+}
+
+/// The names a copy of the program has beside it to be run as bash (see
+/// [`crate::bash_cli`]).
+const COPIES: [&str; 2] = ["bash.exe", "sh.exe"];
+
+/// After `exe` was updated, with its previous program now at `old`: each copy
+/// of the previous program beside it, named as in [`COPIES`], becomes a copy
+/// of the new one. The copy is moved aside first (to `<copy>.old`), so one
+/// that runs goes on running. Returns what could not be done.
+fn update_copies(exe: &Path, old: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let (Some(dir), Ok(previous)) = (exe.parent(), std::fs::read(old)) else { return problems };
+    for name in COPIES {
+        let copy = dir.join(name);
+        if exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)) || std::fs::read(&copy).ok().as_ref() != Some(&previous) {
+            continue;
+        }
+        let aside = beside(&copy, ".old");
+        let _ = std::fs::remove_file(&aside);
+        if let Err(e) = std::fs::rename(&copy, &aside) {
+            problems.push(format!("cannot move {} aside to update it: {e}", copy.display()));
+            continue;
+        }
+        if let Err(e) = std::fs::copy(exe, &copy) {
+            let _ = std::fs::rename(&aside, &copy);
+            problems.push(format!("cannot update {}: {e}", copy.display()));
+        }
+    }
+    problems
 }
 
 /// `lajush update`: updates now, if a later release of this build's lane
@@ -205,6 +240,11 @@ pub fn at_server_start(args: &[&str]) -> Option<u8> {
     }
     let exe = std::env::current_exe().ok()?;
     let _ = std::fs::remove_file(beside(&exe, ".old"));
+    if let Some(dir) = exe.parent() {
+        for name in COPIES {
+            let _ = std::fs::remove_file(beside(&dir.join(name), ".old"));
+        }
+    }
     match apply_staged(&exe) {
         Ok(true) => return Some(run_in_place(&exe, args)),
         Ok(false) => {}

@@ -23,7 +23,7 @@ Copied (or linked) as `bash.exe` or `sh.exe`, lajush takes bash's command line, 
 
 ### Releases and updates
 
-Releases come in three lanes, `alpha`, `beta` and `release`, built by [`release.yml`](.github/workflows/release.yml) from a commit CI passed, each with `lajush.exe` and `SHA256SUMS`. `lajush --version` names the build: `lajush 0.0.1 (alpha 7, abc1234)`, `(release, …)`, or `(dev)` for a source build. The MCP server looks for a later release of its own lane at most once a day, checks the download against `SHA256SUMS`, and puts it in place at its next start, once no other process runs the same program file; `lajush update` does that at once. A `dev` build never updates; `LAJUSH_UPDATE=off` turns updates off. Only the program file that runs is updated: copy `bash.exe` again after an update.
+Releases come in three lanes, `alpha`, `beta` and `release`, built by [`release.yml`](.github/workflows/release.yml) from a commit CI passed, each with `lajush.exe` and `SHA256SUMS`. `lajush --version` names the build: `lajush 0.0.1 (alpha 7, abc1234)`, `(release, …)`, or `(dev)` for a source build. The MCP server looks for a later release of its own lane at most once a day, checks the download against `SHA256SUMS`, and puts it in place at its next start, once no other process runs the same program file; `lajush update` does that at once. A `dev` build never updates; `LAJUSH_UPDATE=off` turns updates off. A `bash.exe` or `sh.exe` copy beside the program is updated with it; a copy kept elsewhere is not (link it instead, or copy it again after an update).
 
 ## Status
 
