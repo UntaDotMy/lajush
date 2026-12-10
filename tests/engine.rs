@@ -121,6 +121,26 @@ fn run(name: &str, cmd: &str) -> Out {
     lajush_in(&fresh_dir(name), &["run", cmd])
 }
 
+/// `C:\dir\f` as Git Bash writes it: `/c/dir/f`.
+fn msys(p: &Path) -> String {
+    let s = p.to_str().unwrap().replace('\\', "/");
+    let (drive, rest) = s.split_once(':').unwrap();
+    format!("/{}{rest}", drive.to_ascii_lowercase())
+}
+
+/// A path written the MSYS way (`/c/dir`) names that drive, as in Git Bash, wherever the
+/// shell itself uses a path: files read, globs (shown as written), `cd`, tests, programs.
+#[test]
+fn msys_drive_paths_name_windows_drives() {
+    let d = fresh_dir("msys");
+    std::fs::write(d.join("a.txt"), "A\n").unwrap();
+    std::fs::create_dir(d.join("sub")).unwrap();
+    let m = msys(&d);
+    let o = lajush_in(&d, &["run", &format!("cat {m}/a.txt; echo {m}/*.txt; [ -d /c ] && echo drive; cd {m}/sub && pwd -W")]);
+    let sub = d.join("sub").to_str().unwrap().replace('\\', "/");
+    assert_eq!((o.code, o.stdout), (Some(0), format!("A\n{m}/a.txt\ndrive\n{sub}\n")), "stderr: {}", o.stderr);
+}
+
 #[test]
 fn bash_control_flow_runs() {
     let o = run("for", "for i in 1 2 3; do echo n$i; done");
