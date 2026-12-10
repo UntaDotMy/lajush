@@ -799,7 +799,6 @@ fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
         "wc -l f.txt",
         "cut -c1 f.txt | sort -r",
         "sed -n 2p f.txt",
-        "seq 1 5 | tr 1 x",
     ] {
         check("first", command, false, true);
         check("again", command, true, true);
@@ -831,8 +830,9 @@ fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
     std::fs::remove_file(&f).unwrap();
     check("gone", sort, false, true);
     check("gone again", sort, false, true);
-    // Not read-only, not built in, or more than plain words: always run.
+    // Not read-only, not built in, more than plain words, or reading no file: always run.
     for command in [
+        "seq 1 5 | tr 1 x",
         "echo x >> log.txt; cat log.txt",
         "cat log.txt | sort > out.txt; cat out.txt",
         "sort -o out.txt log.txt",
