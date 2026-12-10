@@ -13,6 +13,12 @@
 //! when `GITHUB_STEP_SUMMARY` is set, to that file too; a wrong answer fails
 //! the run once the table is out.
 //!
+//! lajush runs twice: with its answer cache and same-output notes off
+//! (`LAJUSH_CACHE=off`, `LAJUSH_SAME_MIN=off`), the column the verdict
+//! uses, so every call does the work; and with both on, as an agent gets it,
+//! in the last column, where a repeated read-only call is answered from
+//! memory. The verdict leaves that column out.
+//!
 //! A round times calls until 100 ms have passed (at least 3 calls) and keeps
 //! the median call. A row is won only when lajush's slowest round is faster
 //! than every other contender's fastest; lost when its fastest round is
@@ -78,11 +84,12 @@ struct Contender {
 }
 
 impl Contender {
-    fn mcp(name: &'static str, exe: &Path, arg: &'static str, dir: &Path) -> Self {
+    fn mcp(name: &'static str, exe: &Path, arg: &'static str, dir: &Path, envs: &[(&str, &str)]) -> Self {
         let mut child = Command::new(exe)
             .arg("mcp")
             .current_dir(dir)
             .env("FASTSH_NO_METRICS", "1")
+            .envs(envs.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -227,13 +234,15 @@ fn main() {
     let bash_version = Command::new(&git_bash).arg("--version").output().unwrap_or_else(|e| panic!("start {}: {e}", git_bash.display()));
     let bash_version = String::from_utf8_lossy(&bash_version.stdout).lines().next().unwrap_or_default().to_owned();
     let dir = fixtures();
+    let lajush = Path::new(env!("CARGO_BIN_EXE_lajush"));
     let mut all = [
-        Contender::mcp("lajush", Path::new(env!("CARGO_BIN_EXE_lajush")), "command", &dir),
-        Contender::mcp("fastsh", Path::new(&fastsh), "cmd", &dir),
+        Contender::mcp("lajush", lajush, "command", &dir, &[("LAJUSH_CACHE", "off"), ("LAJUSH_SAME_MIN", "off")]),
+        Contender::mcp("fastsh", Path::new(&fastsh), "cmd", &dir, &[]),
         Contender::shell("pwsh 7", "pwsh", &dir),
         Contender::shell("PowerShell 5.1", "powershell", &dir),
         Contender::fresh("Git Bash, new process", git_bash, &["-c"], true, &dir),
         Contender::fresh("pwsh 7, new process", PathBuf::from("pwsh"), &["-NoProfile", "-NonInteractive", "-Command"], false, &dir),
+        Contender::mcp("lajush, cache and notes on", lajush, "command", &dir, &[]),
     ];
     let names: Vec<&str> = all.iter().map(|c| c.name).collect();
     let mut table =
@@ -247,7 +256,7 @@ fn main() {
             let (text, failed) = c.call(bash, ps);
             println!("{bash:?} {}: {:?}", c.name, text.chars().take(120).collect::<String>());
             // lajush ends its answer with the exit status.
-            let bad_exit = c.name == "lajush" && !text.contains("[exit 0 ·");
+            let bad_exit = c.name.starts_with("lajush") && !text.contains("[exit 0 ·");
             if failed || bad_exit || !text.contains(expect) {
                 wrong.push(c.name);
             }
@@ -269,9 +278,11 @@ fn main() {
         }
         let spreads: Vec<Spread> = rounds.into_iter().map(spread).collect();
         let ours = spreads[0];
-        let verdict = if spreads[1..].iter().all(|s| ours.max < s.min) {
+        // The last column is lajush itself, with its cache on.
+        let others = &spreads[1..spreads.len() - 1];
+        let verdict = if others.iter().all(|s| ours.max < s.min) {
             "won"
-        } else if spreads[1..].iter().any(|s| ours.min > s.max) {
+        } else if others.iter().any(|s| ours.min > s.max) {
             "lost"
         } else {
             "undecided"
