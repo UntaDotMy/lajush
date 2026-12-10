@@ -1,13 +1,15 @@
 //! `lajush install` and `lajush uninstall`: puts lajush's MCP server in the
-//! user settings of each agent client on this computer, or takes it out.
+//! user settings of each agent client on this computer, and [`RULE`] (use
+//! lajush for shell commands) in the instructions it reads for every
+//! project, where it has such a file; or takes them out.
 //!
 //! Each client's file, and the fields its entry has, come from that client's
 //! own documentation (the `doc` of each [`Client`]). A client counts as
 //! installed here when one of its folders exists; lajush never makes a
 //! client's folder, only the settings file (and folders) inside it.
 //!
-//! The files are edited in place ([`crate::jsonc`], [`crate::toml_text`]):
-//! only lajush's entry changes, and uninstall gives back the bytes there were
+//! The files are edited in place ([`crate::jsonc`], [`crate::toml_text`],
+//! [`crate::mdblock`]): only lajush's entry or rule changes, and uninstall gives back the bytes there were
 //! before. Before it first changes a file that was already there, install
 //! keeps a copy of it beside it (`<file>.lajush-backup`), never replaced
 //! afterwards; uninstall deletes the copy once the file is that copy again.
@@ -18,7 +20,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::{jsonc, toml_text};
+use crate::{jsonc, mdblock, toml_text};
 
 /// What to do.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,12 +36,25 @@ enum Format {
     Json(&'static [&'static str]),
     /// TOML: table `[mcp_servers.lajush]`.
     Toml,
+    /// Markdown: [`RULE`] between the [`mdblock`] markers.
+    Rule,
 }
 
 /// The name of lajush's entry in every client.
 const NAME: &str = "lajush";
 
 const TOML_TABLE: &[&str] = &["mcp_servers", NAME];
+
+/// The rule for agents put in the instructions file a client reads: what
+/// the lajush tools are, and to use them for shell commands.
+pub const RULE: &str = "## Shell commands go through lajush
+
+When the lajush MCP server's tools are available to you, run shell commands with them, not with a built-in shell or terminal tool:
+
+- `run` runs one bash command line (`command`, with optional `cwd` and `timeout_ms`) and replies with its output and exit status.
+- `run_batch` runs several command lines (`commands`) side by side and replies with each one's output, in the order given.
+
+Each call starts a fresh shell: `cd`, variables and functions do not carry over to the next call, so pass `cwd` (or join steps with `&&` in one command line). lajush runs bash syntax natively on Windows, with grep, sed, awk, find and the coreutils built in.";
 
 /// lajush's longest command timeout, in seconds. A client that ends a tool
 /// call sooner by default is told this, so lajush's own timeout ends a call.
@@ -88,6 +103,17 @@ impl Place {
     }
 }
 
+/// Where a client reads the rule from.
+struct Rules {
+    file: PathBuf,
+    /// The documentation that says the client reads that file.
+    doc: &'static str,
+    /// The client's folder, which must exist: lajush never makes it.
+    home: PathBuf,
+    /// Something the user should know about the rule there.
+    note: Option<String>,
+}
+
 /// An agent client lajush can be put in.
 struct Client {
     id: &'static str,
@@ -99,6 +125,13 @@ struct Client {
     /// value written for the file's format. Only these are lajush's; anything
     /// else in the entry (an `env`, say) is left as it is.
     fields: fn(&str) -> Vec<(&'static str, String)>,
+    /// Where the client reads instructions for every project from, if
+    /// anywhere lajush knows; an error says why the rule is left out.
+    rules: Option<fn(&Places) -> Result<Rules, String>>,
+}
+
+fn rules_in(home: PathBuf, file: &str, doc: &'static str) -> Result<Rules, String> {
+    Ok(Rules { file: home.join(file), doc, home, note: None })
 }
 
 fn json_string(s: &str) -> String {
@@ -137,6 +170,13 @@ const CLIENTS: &[Client] = &[
             None => Place::new(p.profile.join(".claude.json"), vec![p.profile.join(".claude"), p.profile.join(".claude.json")]),
         },
         fields: json_stdio_fields,
+        rules: Some(|p| match p.claude_config_dir {
+            Some(_) => Err("CLAUDE_CONFIG_DIR is set, and the documentation does not say where user rules are then".to_owned()),
+            None => {
+                let home = p.profile.join(".claude");
+                Ok(Rules { file: home.join("rules").join("lajush.md"), doc: "https://code.claude.com/docs/en/memory", home, note: None })
+            }
+        }),
     },
     Client {
         id: "claude-desktop",
@@ -147,6 +187,7 @@ const CLIENTS: &[Client] = &[
             Place::new(dir.join("claude_desktop_config.json"), vec![dir])
         },
         fields: json_fields,
+        rules: None,
     },
     Client {
         id: "cursor",
@@ -157,6 +198,7 @@ const CLIENTS: &[Client] = &[
             Place::new(dir.join("mcp.json"), vec![dir])
         },
         fields: json_stdio_fields,
+        rules: None,
     },
     Client {
         id: "devin",
@@ -167,6 +209,7 @@ const CLIENTS: &[Client] = &[
             Place::new(dir.join("mcp_config.json"), vec![dir])
         },
         fields: json_fields,
+        rules: Some(|p| rules_in(p.roaming.join("devin"), "AGENTS.md", "https://docs.devin.ai/cli/extensibility/rules")),
     },
     Client {
         id: "antigravity",
@@ -182,6 +225,10 @@ const CLIENTS: &[Client] = &[
             fields.push(("timeoutSeconds", CALL_LIMIT.to_string()));
             fields
         },
+        rules: Some(|p| {
+            let home = p.profile.join(".gemini");
+            Ok(Rules { file: home.join("config").join("AGENTS.md"), doc: "https://antigravity.google/docs/rules", home, note: None })
+        }),
     },
     Client {
         id: "zcode",
@@ -192,6 +239,7 @@ const CLIENTS: &[Client] = &[
             Place::new(dir.join("cli").join("config.json"), vec![dir])
         },
         fields: json_fields,
+        rules: None,
     },
     Client {
         id: "omp",
@@ -206,6 +254,7 @@ const CLIENTS: &[Client] = &[
             fields.push(("timeout", (CALL_LIMIT * 1000).to_string()));
             fields
         },
+        rules: None,
     },
     Client {
         id: "pi",
@@ -220,6 +269,7 @@ const CLIENTS: &[Client] = &[
             fields.push(("timeout", CALL_LIMIT.to_string()));
             fields
         },
+        rules: None,
     },
     Client {
         id: "codex",
@@ -230,6 +280,14 @@ const CLIENTS: &[Client] = &[
             Place::new(dir.join("config.toml"), vec![dir])
         },
         fields: toml_fields,
+        rules: Some(|p| {
+            let home = p.codex_home.clone().unwrap_or_else(|| p.profile.join(".codex"));
+            let over = home.join("AGENTS.override.md");
+            let note = std::fs::metadata(&over).is_ok_and(|m| m.len() > 0).then(|| {
+                format!(" (note: Codex reads {} instead of AGENTS.md while it is there)", over.display())
+            });
+            Ok(Rules { file: home.join("AGENTS.md"), doc: "https://developers.openai.com/codex/guides/agents-md", home, note })
+        }),
     },
     Client {
         id: "grok",
@@ -240,6 +298,10 @@ const CLIENTS: &[Client] = &[
             Place::new(dir.join("config.toml"), vec![dir])
         },
         fields: toml_fields,
+        rules: Some(|p| match p.grok_home {
+            Some(_) => Err("GROK_HOME is set, and the documentation names only ~/.grok for global rules".to_owned()),
+            None => rules_in(p.profile.join(".grok"), "AGENTS.md", "https://docs.x.ai/build/features/project-rules"),
+        }),
     },
 ];
 
@@ -273,6 +335,7 @@ fn has_entry(format: Format, text: &str) -> Result<bool, String> {
             Ok(jsonc::depth_present(text, &full)? == full.len())
         }
         Format::Toml => Ok(toml_text::remove_table(text, TOML_TABLE)? != text),
+        Format::Rule => mdblock::has_block(text),
     }
 }
 
@@ -281,6 +344,7 @@ fn with_entry(format: Format, old: Option<&str>, fields: &[(&str, String)]) -> R
     match format {
         Format::Json(path) => jsonc::set_entry(old.unwrap_or("{\n}\n"), path, NAME, fields),
         Format::Toml => toml_text::set_table(old.unwrap_or(""), TOML_TABLE, fields),
+        Format::Rule => mdblock::set_block(old.unwrap_or(""), RULE),
     }
 }
 
@@ -301,8 +365,11 @@ fn without_entry(format: Format, old: &str, backup: Option<&str>) -> Result<Opti
             }
             new
         }
-        Format::Toml => {
-            let new = toml_text::remove_table(old, TOML_TABLE)?;
+        Format::Toml | Format::Rule => {
+            let new = match format {
+                Format::Rule => mdblock::remove_block(old)?,
+                _ => toml_text::remove_table(old, TOML_TABLE)?,
+            };
             if backup.is_none() && new.trim().is_empty() {
                 return Ok(None);
             }
@@ -344,40 +411,65 @@ fn told(text: String) -> Result<Done, String> {
     Ok(Done(text, false))
 }
 
-/// Does `action` for one client.
-fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, named: bool) -> Result<Done, String> {
+/// Does `action` for one client: its server entry, then its rule.
+fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, named: bool) -> Vec<Result<Done, String>> {
     let place = (client.place)(places);
     if let Some(why) = place.skip {
-        return if named { Err(why) } else { told(format!("skipped: {why}")) };
+        return vec![if named { Err(why) } else { told(format!("skipped: {why}")) }];
     }
     if !place.marks.iter().any(|m| m.exists()) {
         let looked = place.marks.iter().map(|m| m.display().to_string()).collect::<Vec<_>>().join(" or ");
         let why = format!("not installed here (no {looked})");
-        return if named { Err(why) } else { told(format!("skipped: {why}")) };
+        return vec![if named { Err(why) } else { told(format!("skipped: {why}")) }];
     }
-    let file = &place.file;
+    let fields = (client.fields)(exe);
+    let server = edit(&place.file, client.format, &fields, NAME, client.doc, action, dry);
+    let Some(rules) = client.rules else { return vec![server] };
+    let mut done = vec![server];
+    match rules(places) {
+        Err(why) if action == Action::Install => done.push(told(format!("rule left out: {why}; add it by hand if you want it"))),
+        Err(_) => {}
+        // A rule naming a server that is not there would mislead.
+        Ok(_) if action == Action::Install && done[0].is_err() => {}
+        Ok(rules) if !rules.home.exists() => {
+            if action == Action::Install {
+                done.push(told(format!("rule left out: there is no {}", rules.home.display())));
+            }
+        }
+        Ok(rules) => {
+            let mut rule = edit(&rules.file, Format::Rule, &[], "the lajush rule", rules.doc, action, dry);
+            if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut rule, &rules.note, action) {
+                text.push_str(note);
+            }
+            done.push(rule);
+        }
+    }
+    done
+}
+
+/// Does `action` to `what` (lajush's server entry, or its rule) in `file`.
+fn edit(file: &Path, format: Format, fields: &[(&str, String)], what: &str, doc: &str, action: Action, dry: bool) -> Result<Done, String> {
     if std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(format!("{} is a link; lajush does not edit through it (to add lajush by hand, see {})", file.display(), client.doc));
+        return Err(format!("{} is a link; lajush does not edit through it (to add {what} by hand, see {doc})", file.display()));
     }
     let shown = file.display();
     let left = |e: String| format!("{e}; {shown} was left as it was");
-    let cannot_edit = |e: String| left(format!("cannot edit {shown}: {e} (to add lajush by hand, see {})", client.doc));
+    let cannot_edit = |e: String| left(format!("cannot edit {shown}: {e} (to add {what} by hand, see {doc})"));
     let old = read(file).map_err(left)?;
     let backup_file = beside(file, ".lajush-backup");
     match action {
         Action::Install => {
-            let fields = (client.fields)(exe);
-            let new = with_entry(client.format, old.as_deref(), &fields).map_err(cannot_edit)?;
+            let new = with_entry(format, old.as_deref(), fields).map_err(cannot_edit)?;
             if old.as_deref() == Some(new.as_str()) {
-                return told(format!("lajush is already in {shown}"));
+                return told(format!("{what} is already in {shown}"));
             }
             let had = match &old {
-                Some(old) => has_entry(client.format, old).map_err(left)?,
+                Some(old) => has_entry(format, old).map_err(left)?,
                 None => false,
             };
-            let done = if had { "updated lajush in" } else { "added lajush to" };
+            let done = if had { format!("updated {what} in") } else { format!("added {what} to") };
             if dry {
-                return told(format!("would {} {shown}", if had { "update lajush in" } else { "add lajush to" }));
+                return told(format!("would {} {shown}", if had { format!("update {what} in") } else { format!("add {what} to") }));
             }
             // A copy made now is taken back if the file is not changed after all.
             let mut copied = false;
@@ -406,19 +498,19 @@ fn one(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, n
         }
         Action::Uninstall => {
             let present = match &old {
-                Some(old) => has_entry(client.format, old).map_err(cannot_edit)?,
+                Some(old) => has_entry(format, old).map_err(cannot_edit)?,
                 None => false,
             };
-            let (Some(old), true) = (old, present) else { return told(format!("lajush is not in {shown}")) };
+            let (Some(old), true) = (old, present) else { return told(format!("{what} is not in {shown}")) };
             let backup = read(&backup_file).map_err(left)?;
-            let new = without_entry(client.format, &old, backup.as_deref()).map_err(cannot_edit)?;
+            let new = without_entry(format, &old, backup.as_deref()).map_err(cannot_edit)?;
             if dry {
-                return told(format!("would remove lajush from {shown}"));
+                return told(format!("would remove {what} from {shown}"));
             }
             replace(file, Some(&old), new.as_deref())?;
             let mut text = match new {
-                Some(_) => format!("removed lajush from {shown}"),
-                None => format!("removed lajush from {shown}, and the file, which install made"),
+                Some(_) => format!("removed {what} from {shown}"),
+                None => format!("removed {what} from {shown}, and the file, which install made"),
             };
             if backup.is_some() {
                 if new == backup {
@@ -472,14 +564,16 @@ pub fn main(action: Action, args: &[&str]) -> u8 {
     let mut failed = false;
     let mut changed = false;
     for client in CLIENTS.iter().filter(|c| named.is_empty() || named.contains(&c.id)) {
-        match one(client, &places, exe, action, dry, !named.is_empty()) {
-            Ok(Done(text, did)) => {
-                println!("{}: {text}", client.id);
-                changed |= did;
-            }
-            Err(e) => {
-                eprintln!("{}: {e}", client.id);
-                failed = true;
+        for result in one(client, &places, exe, action, dry, !named.is_empty()) {
+            match result {
+                Ok(Done(text, did)) => {
+                    println!("{}: {text}", client.id);
+                    changed |= did;
+                }
+                Err(e) => {
+                    eprintln!("{}: {e}", client.id);
+                    failed = true;
+                }
             }
         }
     }
