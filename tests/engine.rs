@@ -1331,6 +1331,7 @@ fn oracle_version(tool: &str) -> &'static str {
     match tool {
         "sed" => "(GNU sed) 4.10",
         "find" => "(GNU findutils) 4.11.0", "awk" => "GNU Awk 5.4.2",
+        "grep" => "(GNU grep) 3.12",
         _ => "(GNU coreutils) 9.12",
     }
 }

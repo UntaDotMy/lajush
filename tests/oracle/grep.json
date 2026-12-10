@@ -1,0 +1,448 @@
+{
+  "oracle": {
+    "version": "grep (GNU grep) 3.12",
+    "path": "/home/runner/work/_temp/gnu/grep-3.12/src/grep",
+    "locale": "C.UTF-8",
+    "commit": "37901b53bbe7cfa349a50269106c28cd76d3abb8"
+  },
+  "cases": [
+    {
+      "cmd": "grep -c a words.txt",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "grep -E 'one|two' words.txt",
+      "stdout": "one two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -n -i ALPHA words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p rt/a/deep rt/b rt/.hid && printf 'alpha\\nbeta\\n' > rt/a/one.txt && printf 'beta\\ngamma\\n' > rt/a/deep/two.log && printf 'alpha beta\\n' > rt/b/three.txt && printf 'alpha\\n' > rt/.hid/h.txt && printf 'top alpha\\n' > rt/top.md && grep -r alpha rt | sort",
+      "stdout": "rt/.hid/h.txt:alpha\nrt/a/one.txt:alpha\nrt/b/three.txt:alpha beta\nrt/top.md:top alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -rn beta rt | sort",
+      "stdout": "rt/a/deep/two.log:1:beta\nrt/a/one.txt:2:beta\nrt/b/three.txt:1:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -rl alpha rt | sort",
+      "stdout": "rt/.hid/h.txt\nrt/a/one.txt\nrt/b/three.txt\nrt/top.md\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -rL alpha rt | sort",
+      "stdout": "rt/a/deep/two.log\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -rc beta rt | sort",
+      "stdout": "rt/.hid/h.txt:0\nrt/a/deep/two.log:1\nrt/a/one.txt:1\nrt/b/three.txt:1\nrt/top.md:0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -rh alpha rt | sort",
+      "stdout": "alpha\nalpha\nalpha beta\ntop alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -R alpha rt | sort",
+      "stdout": "rt/.hid/h.txt:alpha\nrt/a/one.txt:alpha\nrt/b/three.txt:alpha beta\nrt/top.md:top alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r -i ALPHA rt/a | sort",
+      "stdout": "rt/a/one.txt:alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --include='*.txt' alpha rt | sort",
+      "stdout": "rt/.hid/h.txt:alpha\nrt/a/one.txt:alpha\nrt/b/three.txt:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -rn --include '*.txt' alpha rt | sort",
+      "stdout": "rt/.hid/h.txt:1:alpha\nrt/a/one.txt:1:alpha\nrt/b/three.txt:1:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --exclude='*.txt' alpha rt | sort",
+      "stdout": "rt/top.md:top alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --include='*.md' --include='*.log' a rt | sort",
+      "stdout": "rt/a/deep/two.log:beta\nrt/a/deep/two.log:gamma\nrt/top.md:top alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --exclude='*.txt' --include='*.txt' alpha rt | sort",
+      "stdout": "rt/.hid/h.txt:alpha\nrt/a/one.txt:alpha\nrt/b/three.txt:alpha beta\nrt/top.md:top alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --include='*.txt' --exclude='one*' alpha rt | sort",
+      "stdout": "rt/.hid/h.txt:alpha\nrt/b/three.txt:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --exclude-dir=deep beta rt | sort",
+      "stdout": "rt/a/one.txt:beta\nrt/b/three.txt:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --exclude-dir=a beta rt | sort",
+      "stdout": "rt/b/three.txt:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --exclude-dir='.*' alpha rt | sort",
+      "stdout": "rt/a/one.txt:alpha\nrt/b/three.txt:alpha beta\nrt/top.md:top alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd rt && grep -r gamma",
+      "stdout": "a/deep/two.log:gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd rt && grep -r top",
+      "stdout": "top.md:top alpha\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r gamma rt/a/deep/two.log",
+      "stdout": "gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r alpha rt/b/",
+      "stdout": "rt/b/three.txt:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r alpha rt/b",
+      "stdout": "rt/b/three.txt:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -H -r gamma rt/a/deep/two.log",
+      "stdout": "rt/a/deep/two.log:gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r beta rt/a/one.txt rt/b",
+      "stdout": "rt/a/one.txt:beta\nrt/b/three.txt:alpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep alpha rt; echo $?",
+      "stdout": "2\n",
+      "stderr": "grep: rt: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "grep -s alpha rt; echo $?",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r alpha nosuchdir; echo $?",
+      "stdout": "2\n",
+      "stderr": "grep: nosuchdir: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --include='*.txt' alpha rt/top.md; echo $?",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -r --exclude='*.md' alpha rt/top.md; echo $?",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'one\\ntwo\\nmatch a\\nthree\\nfour\\nfive\\nmatch b\\nsix\\nmatch c\\nseven\\neight\\nnine\\nten\\nmatch d\\n' > ctx.txt && grep -A1 match ctx.txt",
+      "stdout": "match a\nthree\n--\nmatch b\nsix\nmatch c\nseven\n--\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -B2 match ctx.txt",
+      "stdout": "one\ntwo\nmatch a\n--\nfour\nfive\nmatch b\nsix\nmatch c\n--\nnine\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -C1 match ctx.txt",
+      "stdout": "two\nmatch a\nthree\n--\nfive\nmatch b\nsix\nmatch c\nseven\n--\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -2 match ctx.txt",
+      "stdout": "one\ntwo\nmatch a\nthree\nfour\nfive\nmatch b\nsix\nmatch c\nseven\neight\nnine\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -12 'match b' ctx.txt",
+      "stdout": "one\ntwo\nmatch a\nthree\nfour\nfive\nmatch b\nsix\nmatch c\nseven\neight\nnine\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -n -C1 match ctx.txt",
+      "stdout": "2-two\n3:match a\n4-three\n--\n6-five\n7:match b\n8-six\n9:match c\n10-seven\n--\n13-ten\n14:match d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -A1 -B3 match ctx.txt",
+      "stdout": "one\ntwo\nmatch a\nthree\nfour\nfive\nmatch b\nsix\nmatch c\nseven\neight\nnine\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -C1 -A0 match ctx.txt",
+      "stdout": "two\nmatch a\n--\nfive\nmatch b\nsix\nmatch c\n--\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -A0 -C1 match ctx.txt",
+      "stdout": "two\nmatch a\n--\nfive\nmatch b\nsix\nmatch c\n--\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -m1 -A2 match ctx.txt",
+      "stdout": "match a\nthree\nfour\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -m2 -A3 match ctx.txt",
+      "stdout": "match a\nthree\nfour\nfive\nmatch b\nsix\nmatch c\nseven\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -m1 -B1 'match b' ctx.txt",
+      "stdout": "five\nmatch b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -v -C1 e ctx.txt",
+      "stdout": "one\ntwo\nmatch a\nthree\nfour\nfive\nmatch b\nsix\nmatch c\nseven\n--\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -vn -A1 'match\\|t' ctx.txt",
+      "stdout": "1:one\n2-two\n--\n5:four\n6:five\n7-match b\n8:six\n9-match c\n10:seven\n11-eight\n12:nine\n13-ten\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -C1 --group-separator=XX match ctx.txt",
+      "stdout": "two\nmatch a\nthree\nXX\nfive\nmatch b\nsix\nmatch c\nseven\nXX\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -C1 --group-separator= match ctx.txt",
+      "stdout": "two\nmatch a\nthree\n\nfive\nmatch b\nsix\nmatch c\nseven\n\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -C1 --no-group-separator match ctx.txt",
+      "stdout": "two\nmatch a\nthree\nfive\nmatch b\nsix\nmatch c\nseven\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -c -C2 match ctx.txt",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -l -C1 match ctx.txt",
+      "stdout": "ctx.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -q -C1 match ctx.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -o -C1 'match .' ctx.txt",
+      "stdout": "match a\n--\nmatch b\nmatch c\n--\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -on -A1 'match [ab]' ctx.txt",
+      "stdout": "3:match a\n--\n7:match b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -C1 match ctx.txt ctx.txt",
+      "stdout": "ctx.txt-two\nctx.txt:match a\nctx.txt-three\n--\nctx.txt-five\nctx.txt:match b\nctx.txt-six\nctx.txt:match c\nctx.txt-seven\n--\nctx.txt-ten\nctx.txt:match d\n--\nctx.txt-two\nctx.txt:match a\nctx.txt-three\n--\nctx.txt-five\nctx.txt:match b\nctx.txt-six\nctx.txt:match c\nctx.txt-seven\n--\nctx.txt-ten\nctx.txt:match d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -hn -C1 'match d' ctx.txt ctx.txt",
+      "stdout": "13-ten\n14:match d\n--\n13-ten\n14:match d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -A1 'match d' ctx.txt",
+      "stdout": "match d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -B5 'match a' ctx.txt",
+      "stdout": "one\ntwo\nmatch a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -nA1 -e 'match a' -e three ctx.txt",
+      "stdout": "3:match a\n4:three\n5-four\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -B1 -A1 -e three -e five ctx.txt",
+      "stdout": "match a\nthree\nfour\nfive\nmatch b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -A x match ctx.txt; echo $?",
+      "stdout": "2\n",
+      "stderr": "grep: x: invalid context length argument\n",
+      "status": 0
+    },
+    {
+      "cmd": "grep -C -1 match ctx.txt; echo $?",
+      "stdout": "2\n",
+      "stderr": "grep: -1: invalid context length argument\n",
+      "status": 0
+    },
+    {
+      "cmd": "grep -B 2x match ctx.txt; echo $?",
+      "stdout": "2\n",
+      "stderr": "grep: 2x: invalid context length argument\n",
+      "status": 0
+    },
+    {
+      "cmd": "grep --context=1 'match c' ctx.txt",
+      "stdout": "six\nmatch c\nseven\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep --after-context=1 'match c' ctx.txt",
+      "stdout": "match c\nseven\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep --before-context 1 'match c' ctx.txt",
+      "stdout": "six\nmatch c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | grep -A1 a",
+      "stdout": "a\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\nmatch\\ny\\nz\\nmatch\\n' | grep -nC1 match -",
+      "stdout": "1-x\n2:match\n3-y\n4-z\n5:match\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -rn -C1 gamma rt | sort",
+      "stdout": "rt/a/deep/two.log-1-beta\nrt/a/deep/two.log:2:gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep --color=never 'match a' ctx.txt",
+      "stdout": "match a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep --color=auto 'match a' ctx.txt",
+      "stdout": "match a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep --colour=never -c match ctx.txt",
+      "stdout": "4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep --color 'match a' ctx.txt",
+      "stdout": "match a\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
