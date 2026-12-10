@@ -1,0 +1,325 @@
+//! End-to-end checks of `lajush install` and `lajush uninstall`, each run in
+//! a made-up profile folder (USERPROFILE and APPDATA point into a fresh
+//! directory), never the real one.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+
+const EXE: &str = env!("CARGO_BIN_EXE_lajush");
+
+/// lajush's longest command timeout, in seconds: the clients' tool limits are
+/// set to it so lajush's own timeout is what ends a call.
+const DAY: u64 = 24 * 60 * 60;
+
+/// Variables that move a client's folder; unset unless a test sets them.
+const MOVERS: [&str; 5] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"];
+
+/// A fresh, empty profile folder for one test. It is under the build folder,
+/// not the system temporary folder, whose path may hold 8.3 short names that
+/// would not match the path lajush finds itself at.
+fn profile(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("install_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn appdata(home: &Path) -> PathBuf {
+    home.join("AppData").join("Roaming")
+}
+
+fn command(exe: &Path, home: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.args(args).env("USERPROFILE", home).env("APPDATA", appdata(home));
+    for name in MOVERS {
+        cmd.env_remove(name);
+    }
+    cmd
+}
+
+fn run(home: &Path, args: &[&str]) -> Output {
+    command(Path::new(EXE), home, args).output().expect("run lajush")
+}
+
+fn text(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).into_owned()
+}
+
+/// The folders that show each client is installed, from the profile folder.
+fn marks(home: &Path) -> Vec<(&'static str, PathBuf)> {
+    vec![
+        ("claude-code", home.join(".claude")),
+        ("claude-desktop", appdata(home).join("Claude")),
+        ("cursor", home.join(".cursor")),
+        ("devin", appdata(home).join("devin")),
+        ("antigravity", home.join(".gemini").join("antigravity")),
+        ("zcode", home.join(".zcode")),
+        ("omp", home.join(".omp")),
+        ("pi", home.join(".pi")),
+        ("codex", home.join(".codex")),
+        ("grok", home.join(".grok")),
+    ]
+}
+
+fn mark(home: &Path, ids: &[&str]) {
+    for (id, dir) in marks(home) {
+        if ids.contains(&id) {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+    }
+}
+
+fn json_at(file: &Path) -> Value {
+    let raw = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_else(|e| panic!("{}: {e}\n{raw}", file.display()))
+}
+
+/// `s` as a TOML basic string, for a path.
+fn toml_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn toml_table(exe: &str) -> String {
+    format!("[mcp_servers.lajush]\ncommand = {}\nargs = [\"mcp\"]\ntool_timeout_sec = {DAY}\n", toml_string(exe))
+}
+
+/// Every file under `dir`, with its bytes.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.insert(path.clone(), Vec::new());
+                todo.push(path);
+            } else {
+                files.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+fn backup(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".lajush-backup");
+    PathBuf::from(name)
+}
+
+#[test]
+fn installs_in_every_client_found_and_makes_no_client_folder() {
+    let home = profile("every");
+    mark(&home, &marks(&home).iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let stdio = json!({"type": "stdio", "command": EXE, "args": ["mcp"]});
+    let plain = json!({"command": EXE, "args": ["mcp"]});
+    let roaming = appdata(&home);
+    assert_eq!(json_at(&home.join(".claude.json"))["mcpServers"]["lajush"], stdio);
+    assert_eq!(json_at(&roaming.join("Claude").join("claude_desktop_config.json"))["mcpServers"]["lajush"], plain);
+    assert_eq!(json_at(&home.join(".cursor").join("mcp.json"))["mcpServers"]["lajush"], stdio);
+    assert_eq!(json_at(&roaming.join("devin").join("mcp_config.json"))["mcpServers"]["lajush"], plain);
+    assert_eq!(
+        json_at(&home.join(".gemini").join("config").join("mcp_config.json"))["mcpServers"]["lajush"],
+        json!({"command": EXE, "args": ["mcp"], "timeoutSeconds": DAY})
+    );
+    assert_eq!(json_at(&home.join(".zcode").join("cli").join("config.json"))["mcp"]["servers"]["lajush"], plain);
+    assert_eq!(
+        json_at(&home.join(".omp").join("agent").join("mcp.json"))["mcpServers"]["lajush"],
+        json!({"type": "stdio", "command": EXE, "args": ["mcp"], "timeout": DAY * 1000})
+    );
+    assert_eq!(
+        json_at(&home.join(".pi").join("agent").join("mcp.json"))["mcpServers"]["lajush"],
+        json!({"command": EXE, "args": ["mcp"], "timeout": DAY})
+    );
+    assert_eq!(std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap(), toml_table(EXE));
+    assert_eq!(std::fs::read_to_string(home.join(".grok").join("config.toml")).unwrap(), toml_table(EXE));
+
+    // Where no client is installed, nothing is made.
+    let bare = profile("bare");
+    let out = run(&bare, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(tree(&bare).is_empty(), "{:?}", tree(&bare).keys().collect::<Vec<_>>());
+}
+
+#[test]
+fn installing_twice_changes_nothing_and_uninstall_gives_back_every_byte() {
+    let home = profile("round");
+    mark(&home, &["claude-code", "cursor", "codex", "grok", "zcode"]);
+    let files = [
+        (
+            home.join(".claude.json"),
+            "{\r\n  \"projects\": {\r\n    \"D:/p\": {\"mcpServers\": {\"lajush\": {\"command\": \"old\"}}}\r\n  },\r\n  \"mcpServers\": {\r\n    \"other\": {\"command\": \"x\"}\r\n  }\r\n}\r\n",
+        ),
+        (home.join(".cursor").join("mcp.json"), "\u{feff}{\n  // mine\n  \"mcpServers\": {\n    \"o\": {\"command\": \"x\",},\n  },\n}\n"),
+        (home.join(".codex").join("config.toml"), "model = \"m\"\r\n\r\n[mcp_servers.o]\r\nargs = [\r\n  \"-y\",\r\n]\r\n"),
+        (home.join(".zcode").join("cli").join("config.json"), "{\"mcp\": {\"servers\": {}}}"),
+    ];
+    std::fs::create_dir_all(home.join(".zcode").join("cli")).unwrap();
+    for (file, body) in &files {
+        std::fs::write(file, body).unwrap();
+    }
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let installed = tree(&home);
+    for (file, body) in &files {
+        assert_eq!(std::fs::read(backup(file)).unwrap(), body.as_bytes(), "{} keeps a backup", file.display());
+    }
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+    assert!(text(&out.stdout).contains("already"), "{}", text(&out.stdout));
+
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    for (file, body) in &files {
+        assert_eq!(text(&std::fs::read(file).unwrap()), *body, "{} comes back byte for byte", file.display());
+        assert!(!backup(file).exists(), "{}: the backup goes once the file is as it was", file.display());
+    }
+    // A file install made is gone again.
+    assert!(!home.join(".grok").join("config.toml").exists());
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("not in"), "{}", text(&out.stdout));
+}
+
+#[test]
+fn a_file_it_cannot_read_is_left_alone_and_the_rest_still_install() {
+    let home = profile("broken");
+    mark(&home, &["cursor", "codex"]);
+    let cursor = home.join(".cursor").join("mcp.json");
+    std::fs::write(&cursor, "{\"mcpServers\": ").unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(err.contains("cursor") && err.contains("mcp.json"), "{err}");
+    assert_eq!(std::fs::read(&cursor).unwrap(), b"{\"mcpServers\": ");
+    assert!(!backup(&cursor).exists());
+    assert_eq!(std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap(), toml_table(EXE));
+}
+
+#[test]
+fn a_dry_run_writes_nothing() {
+    let home = profile("dry");
+    mark(&home, &["cursor", "codex", "claude-code"]);
+    std::fs::write(home.join(".cursor").join("mcp.json"), "{}").unwrap();
+    let before = tree(&home);
+    let out = run(&home, &["install", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("would add"), "{}", text(&out.stdout));
+    assert_eq!(tree(&home), before);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    let after = tree(&home);
+    let out = run(&home, &["uninstall", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("would remove"), "{}", text(&out.stdout));
+    assert_eq!(tree(&home), after);
+}
+
+#[test]
+fn an_old_entry_is_updated_and_keeps_its_settings_and_the_first_backup() {
+    let home = profile("update");
+    mark(&home, &["cursor", "codex"]);
+    let cursor = home.join(".cursor").join("mcp.json");
+    let first = "{\"mcpServers\": {\"lajush\": {\"command\": \"old.exe\", \"env\": {\"LAJUSH_MAX_CALLS\": \"2\"}}}}";
+    std::fs::write(&cursor, first).unwrap();
+    let codex = home.join(".codex").join("config.toml");
+    std::fs::write(&codex, "[mcp_servers.lajush]\ncommand = \"old.exe\"\nenv = { LAJUSH_MAX_CALLS = \"2\" }\n").unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("updated"), "{}", text(&out.stdout));
+    assert_eq!(
+        json_at(&cursor)["mcpServers"]["lajush"],
+        json!({"type": "stdio", "command": EXE, "args": ["mcp"], "env": {"LAJUSH_MAX_CALLS": "2"}})
+    );
+    let toml = std::fs::read_to_string(&codex).unwrap();
+    assert!(toml.contains(&format!("command = {}\n", toml_string(EXE))), "{toml}");
+    assert!(toml.contains("env = { LAJUSH_MAX_CALLS = \"2\" }\n") && toml.contains("tool_timeout_sec = 86400\n"), "{toml}");
+    // Someone points it elsewhere again: install puts it back, and the backup
+    // stays the file as it was before lajush first changed it.
+    std::fs::write(&cursor, "{\"mcpServers\": {\"lajush\": {\"command\": \"other.exe\"}}}").unwrap();
+    assert_eq!(run(&home, &["install", "cursor"]).status.code(), Some(0));
+    assert_eq!(json_at(&cursor)["mcpServers"]["lajush"]["command"], EXE);
+    assert_eq!(std::fs::read_to_string(backup(&cursor)).unwrap(), first);
+}
+
+#[test]
+fn only_the_clients_named_and_an_unknown_name_is_a_usage_error() {
+    let home = profile("named");
+    mark(&home, &["cursor", "codex"]);
+    let out = run(&home, &["install", "cursor"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(home.join(".cursor").join("mcp.json").exists());
+    assert!(!home.join(".codex").join("config.toml").exists());
+
+    let out = run(&home, &["install", "nosuch"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = text(&out.stderr);
+    assert!(err.contains("nosuch") && err.contains("codex") && err.contains("cursor"), "{err}");
+
+    // A client named but not installed here: an error, and its folder is not made.
+    let out = run(&home, &["install", "grok"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("grok"), "{}", text(&out.stderr));
+    assert!(!home.join(".grok").exists());
+}
+
+#[test]
+fn a_path_with_a_space_and_an_apostrophe_is_written_so_clients_read_it_back() {
+    let home = profile("quote");
+    mark(&home, &["cursor", "codex"]);
+    let dir = home.join("it's a dir");
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("lajush.exe");
+    std::fs::copy(EXE, &exe).unwrap();
+    let out = command(&exe, &home, &["install"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let exe = exe.to_str().unwrap();
+    assert_eq!(json_at(&home.join(".cursor").join("mcp.json"))["mcpServers"]["lajush"]["command"], exe);
+    assert_eq!(std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap(), toml_table(exe));
+}
+
+#[test]
+fn folders_moved_by_their_variables_are_followed() {
+    let home = profile("moved");
+    let claude = home.join("cc");
+    let codex = home.join("cx");
+    let grok = home.join("gk");
+    for dir in [&claude, &codex, &grok] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let out = command(Path::new(EXE), &home, &["install"])
+        .env("CLAUDE_CONFIG_DIR", &claude)
+        .env("CODEX_HOME", &codex)
+        .env("GROK_HOME", &grok)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(json_at(&claude.join(".claude.json"))["mcpServers"]["lajush"]["command"], EXE);
+    assert!(!home.join(".claude.json").exists());
+    assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), toml_table(EXE));
+    assert_eq!(std::fs::read_to_string(grok.join("config.toml")).unwrap(), toml_table(EXE));
+}
+
+#[test]
+fn omp_and_pi_are_left_alone_when_their_folder_is_moved() {
+    let home = profile("pidir");
+    mark(&home, &["omp", "pi"]);
+    let out = command(Path::new(EXE), &home, &["install"]).env("PI_CODING_AGENT_DIR", home.join("elsewhere")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("omp: skipped") && said.contains("pi: skipped") && said.contains("PI_CODING_AGENT_DIR"), "{said}");
+    assert!(!home.join(".omp").join("agent").exists() && !home.join(".pi").join("agent").exists());
+}
+
+#[test]
+fn without_a_profile_folder_it_stops() {
+    let home = profile("noprofile");
+    let out = command(Path::new(EXE), &home, &["install"]).env_remove("USERPROFILE").output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("USERPROFILE"), "{}", text(&out.stderr));
+}
