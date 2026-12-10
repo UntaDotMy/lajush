@@ -6,25 +6,38 @@ A fast, native Windows command runner for AI agents. One Rust executable runs ba
 
 ## Install
 
-Windows only: the release exe is built on GitHub's `windows-latest` runner (x64). Only alpha prereleases exist so far, so name a tag from the [releases page](https://github.com/UntaDotMy/lajush/releases): GitHub's "latest release" skips prereleases and finds none.
+Windows only (x64).
 
-1. Download `lajush.exe` and `SHA256SUMS` into the folder it will stay in, such as `C:\tools\lajush`: install writes this path into every client, so moving the exe later breaks them. The hooks need a path of only a drive letter, letters, digits, `-`, `_`, `.` and slashes (no spaces). Get them from the release page or with the GitHub CLI:
-   ```
-   gh release download v0.0.1-alpha.2 -R UntaDotMy/lajush -D C:\tools\lajush
-   ```
-2. Check the download. In PowerShell, in that folder, this prints `True`:
+### Let your AI agent install it
+
+Paste this into your agent (Claude Code, Codex, Cursor, …):
+
+```text
+Install lajush (https://github.com/UntaDotMy/lajush) on this Windows PC:
+1. Find the newest release: the first entry of https://api.github.com/repos/UntaDotMy/lajush/releases (prereleases count).
+2. Download its lajush.exe and SHA256SUMS into C:\tools\lajush (make the folder). lajush stays there: install writes this path into every client.
+3. Check lajush.exe's SHA-256 against SHA256SUMS. Stop if it does not match.
+4. Run `C:\tools\lajush\lajush.exe install --dry-run`, show me its output, and wait for my OK. Warn me that other open agent sessions lose their own shell tool until they are restarted.
+5. Run `C:\tools\lajush\lajush.exe install` as your last shell command: after it, your own shell tool may be denied. Do not work around that.
+6. Tell me to restart my agent clients, and, if Codex was changed, to trust the lajush hook in /hooks.
+```
+
+### By hand
+
+1. Close your agent clients.
+2. Download `lajush.exe` and `SHA256SUMS` from the [releases page](https://github.com/UntaDotMy/lajush/releases) into a folder it will stay in, with no spaces in its path, such as `C:\tools\lajush`.
+3. Check it. In PowerShell in that folder, this prints `True`:
    ```
    (Get-FileHash lajush.exe -Algorithm SHA256).Hash -eq ((Get-Content SHA256SUMS | Select-String lajush.exe).Line -split " ")[0]
    ```
-3. Close your agent clients. A running Claude Code obeys the new hook at once, so its own shell is denied, but it loads lajush's tools only when it starts again.
-4. See what install would change, then install (both name every client found; add client names to limit it):
+4. Install, after a dry run that shows what would change:
    ```
    C:\tools\lajush\lajush.exe install --dry-run
    C:\tools\lajush\lajush.exe install
    ```
-5. Start the clients again. In Codex, trust the lajush hook in `/hooks`. In ZCode, turn hooks on (`hooks.enabled`) and run `lajush.exe install zcode` again.
+5. Start the clients again. In Codex, trust the lajush hook in `/hooks`.
 
-The hook is in the user settings, so it applies to every project. `lajush.exe uninstall` takes everything out again and gives each file back as it was. [Agent clients](docs/clients.md) says what each client gets.
+Install adds lajush as an MCP server to every agent client it finds, with a rule telling agents to use it and, where the client takes one, a hook that turns the client's own shell off, in every project. `lajush.exe uninstall` gives each file back as it was. [Agent clients](docs/clients.md) has the details, ZCode's hook switch included.
 
 ## Use
 
