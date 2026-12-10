@@ -74,6 +74,8 @@ pub struct Places {
     grok_home: Option<PathBuf>,
     /// The first variable set that moves OMP's or Pi's folder, if any.
     pi_moved: Option<&'static str>,
+    /// Whether XDG_CONFIG_HOME is set, which moves OpenCode's folder.
+    xdg_config_home: bool,
 }
 
 impl Places {
@@ -88,6 +90,7 @@ impl Places {
             codex_home: get("CODEX_HOME"),
             grok_home: get("GROK_HOME"),
             pi_moved: ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR"].into_iter().find(|&name| get(name).is_some()),
+            xdg_config_home: get("XDG_CONFIG_HOME").is_some(),
         })
     }
 }
@@ -225,6 +228,9 @@ struct Client {
     /// Where the client reads instructions for every project from, if
     /// anywhere lajush knows; an error says why the rule is left out.
     rules: Option<RulesAt>,
+    /// Why lajush has no hook for a client with a shell of its own: said on
+    /// install, so the user knows that shell stays on.
+    no_hook: Option<&'static str>,
     /// The hook that denies the client's own shell tool, if lajush has one for it.
     hook: Option<Hook>,
 }
@@ -276,6 +282,7 @@ const CLIENTS: &[Client] = &[
                 Ok(Rules { file: home.join("rules").join("lajush.md"), doc: "https://code.claude.com/docs/en/memory", home, note: None })
             }
         }),
+        no_hook: None,
         hook: Some(Hook {
             at: |p| match p.claude_config_dir {
                 Some(_) => Err("CLAUDE_CONFIG_DIR is set, and the clients that read Claude Code's hooks look in ~/.claude".to_owned()),
@@ -306,6 +313,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: None,
+        no_hook: None,
         hook: None,
     },
     Client {
@@ -318,6 +326,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_stdio_fields,
         rules: None,
+        no_hook: None,
         hook: Some(Hook {
             at: |p| {
                 let home = p.profile.join(".cursor");
@@ -342,6 +351,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: Some(|p| rules_in(p.roaming.join("devin"), "AGENTS.md", "https://docs.devin.ai/cli/extensibility/rules")),
+        no_hook: None,
         hook: Some(Hook {
             at: |p| {
                 let home = p.roaming.join("devin");
@@ -378,6 +388,7 @@ const CLIENTS: &[Client] = &[
             let home = p.profile.join(".gemini");
             Ok(Rules { file: home.join("config").join("AGENTS.md"), doc: "https://antigravity.google/docs/rules", home, note: None })
         }),
+        no_hook: None,
         hook: Some(Hook {
             at: |p| {
                 let home = p.profile.join(".gemini");
@@ -408,6 +419,7 @@ const CLIENTS: &[Client] = &[
         },
         fields: json_fields,
         rules: None,
+        no_hook: None,
         hook: Some(Hook {
             at: |p| {
                 let home = p.profile.join(".zcode");
@@ -439,6 +451,7 @@ const CLIENTS: &[Client] = &[
             fields
         },
         rules: None,
+        no_hook: None,
         hook: None,
     },
     Client {
@@ -455,6 +468,7 @@ const CLIENTS: &[Client] = &[
             fields
         },
         rules: None,
+        no_hook: None,
         hook: None,
     },
     Client {
@@ -474,6 +488,7 @@ const CLIENTS: &[Client] = &[
                 .then(|| format!(" (note: Codex reads {} instead of AGENTS.md while it is there)", over.display()));
             Ok(Rules { file: home.join("AGENTS.md"), doc: "https://developers.openai.com/codex/guides/agents-md", home, note })
         }),
+        no_hook: None,
         hook: Some(Hook {
             at: |p| {
                 let home = p.codex_home.clone().unwrap_or_else(|| p.profile.join(".codex"));
@@ -505,6 +520,7 @@ const CLIENTS: &[Client] = &[
             Some(_) => Err("GROK_HOME is set, and the documentation names only ~/.grok for global rules".to_owned()),
             None => rules_in(p.profile.join(".grok"), "AGENTS.md", "https://docs.x.ai/build/features/project-rules"),
         }),
+        no_hook: None,
         hook: Some(Hook {
             at: |p| match p.grok_home {
                 Some(_) => Err("GROK_HOME is set, and the documentation names only ~/.grok/hooks for personal hooks".to_owned()),
@@ -526,7 +542,57 @@ const CLIENTS: &[Client] = &[
             note: None,
         }),
     },
+    Client {
+        id: "opencode",
+        doc: "https://opencode.ai/docs/mcp-servers",
+        // The V1 entry, which V2 reads too.
+        format: Format::Json(&["mcp"]),
+        place: |p| {
+            let dir = opencode_dir(p);
+            let (json, jsonc) = (dir.join("opencode.json"), dir.join("opencode.jsonc"));
+            let both = json.exists() && jsonc.exists();
+            let mut place = Place::new(if jsonc.exists() { jsonc } else { json }, vec![dir.clone()]);
+            if p.xdg_config_home {
+                place.skip = Some("XDG_CONFIG_HOME is set and may move its folder; add lajush by hand".to_owned());
+            } else if both {
+                place.skip = Some(format!(
+                    "{} has both opencode.json and opencode.jsonc, and the documentation does not say which OpenCode reads; add lajush by hand",
+                    dir.display()
+                ));
+            }
+            place
+        },
+        // V1's `timeout`, in milliseconds, covers tool calls too.
+        fields: |exe| {
+            vec![
+                ("type", json_string("local")),
+                ("command", serde_json::json!([exe, "mcp"]).to_string()),
+                ("enabled", "true".to_owned()),
+                ("timeout", (CALL_LIMIT * 1000).to_string()),
+            ]
+        },
+        rules: Some(|p| {
+            let home = opencode_dir(p);
+            let claude_md = p.profile.join(".claude").join("CLAUDE.md");
+            if !home.join("AGENTS.md").exists() && claude_md.exists() {
+                return Err(format!(
+                    "OpenCode reads {} while it has no AGENTS.md of its own, and making one would stop that",
+                    claude_md.display()
+                ));
+            }
+            rules_in(home, "AGENTS.md", "https://opencode.ai/docs/rules")
+        }),
+        no_hook: Some(
+            "OpenCode's hooks are plugins, and lajush writes none, so its own shell stays on; to turn it off, deny the shell in OpenCode's permissions (https://opencode.ai/docs/permissions)",
+        ),
+        hook: None,
+    },
 ];
+
+/// OpenCode's folder for every project's settings.
+fn opencode_dir(places: &Places) -> PathBuf {
+    places.profile.join(".config").join("opencode")
+}
 
 /// The ids of every client, for messages.
 fn ids() -> String {
@@ -785,10 +851,12 @@ fn hook(
     dry: bool,
     has_server: &dyn Fn(&Client) -> bool,
 ) -> Option<Result<Done, String>> {
-    let hook = client.hook.as_ref()?;
     if !found(&(client.place)(places)) {
         return None;
     }
+    let Some(hook) = client.hook.as_ref() else {
+        return client.no_hook.filter(|_| action == Action::Install && has_server(client)).map(|why| told(format!("no hook: {why}")));
+    };
     let left_out = |why: String| (action == Action::Install).then(|| told(format!("hook left out: {why}")));
     let (file, home) = match (hook.at)(places) {
         Ok(at) => at,
