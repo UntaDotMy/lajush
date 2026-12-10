@@ -21,8 +21,8 @@ jobs:
       COREUTILS: coreutils-9.12
       COREUTILS_SHA256: pIAZhVlzPps9qZnpBUOsb4iKLKpUTY1mTFofF+Uo4hA=
       # sed-4.10 released [stable]: info-gnu 2026-04 msg00009.
-      SED: sed-4.10
-      SED_SHA256: uOchgrLslqNXTimYxHt6qmTMIM4ADY6awxPMB87PKMc=
+      GNU_SED: sed-4.10
+      GNU_SED_SHA256: uOchgrLslqNXTimYxHt6qmTMIM4ADY6awxPMB87PKMc=
       # findutils-4.11.0 released [stable]: bug-findutils 2026-07, msg07537
       # (hex bfd19cb06cc71f3352d567e90284d8cdac02ac89774bbeadf0b533b0c11432fd).
       FINDUTILS: findutils-4.11.0
@@ -32,11 +32,12 @@ jobs:
       # f02ca2e5b5b7d6f62db78e6a) agrees with the one packagers published.
       GAWK: gawk-5.4.2
       GAWK_SHA256: uV5JCVM7X5iMa15VObOz3fdufX3wLKLltbfW9i23jmo=
+      # Not SED or GREP: configure takes those as the programs to use.
       # grep-3.12 released [stable] 2025-04-10; this checksum (hex 2649b27c
       # 0e90e632eadcd757be06c6e9a4f48d941de51e7c0f83ff76408a07b9) is the one
       # Debian's grep_3.12-1.dsc lists for the same tarball.
-      GREP: grep-3.12
-      GREP_SHA256: JkmyfA6Q5jLq3NdXvgbG6aT0jZQd5R58D4P/dkCKB7k=
+      GNU_GREP: grep-3.12
+      GNU_GREP_SHA256: JkmyfA6Q5jLq3NdXvgbG6aT0jZQd5R58D4P/dkCKB7k=
     steps:
       - uses: actions/checkout@v7
       - name: Download and check the GNU tarballs
@@ -56,15 +57,15 @@ jobs:
             tar -xJf "$name.tar.xz"
           }
           fetch coreutils "$COREUTILS" "$COREUTILS_SHA256"
-          fetch sed "$SED" "$SED_SHA256"
+          fetch sed "$GNU_SED" "$GNU_SED_SHA256"
           fetch findutils "$FINDUTILS" "$FINDUTILS_SHA256"
           fetch gawk "$GAWK" "$GAWK_SHA256"
-          fetch grep "$GREP" "$GREP_SHA256"
+          fetch grep "$GNU_GREP" "$GNU_GREP_SHA256"
       - name: Build them (not installed)
         run: |
           set -euo pipefail
           jobs=$(nproc)
-          for name in "$COREUTILS" "$SED" "$FINDUTILS" "$GAWK" "$GREP"; do
+          for name in "$COREUTILS" "$GNU_SED" "$FINDUTILS" "$GAWK" "$GNU_GREP"; do
             # gawk's loadable extensions are not needed, and do not build here.
             extra=
             [ "$name" = "$GAWK" ] && extra=--disable-extensions
@@ -79,7 +80,7 @@ jobs:
           TZ: UTC
         run: |
           set -euo pipefail
-          export PATH="$RUNNER_TEMP/gnu/$COREUTILS/src:$RUNNER_TEMP/gnu/$SED/sed:$RUNNER_TEMP/gnu/$FINDUTILS/find:$RUNNER_TEMP/gnu/$GREP/src:$RUNNER_TEMP/gnu/bin:$PATH"
+          export PATH="$RUNNER_TEMP/gnu/$COREUTILS/src:$RUNNER_TEMP/gnu/$GNU_SED/sed:$RUNNER_TEMP/gnu/$FINDUTILS/find:$RUNNER_TEMP/gnu/$GNU_GREP/src:$RUNNER_TEMP/gnu/bin:$PATH"
           out="$RUNNER_TEMP/goldens"
           mkdir -p "$out"
           for probes in tests/oracle/*.probes; do
