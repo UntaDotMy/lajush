@@ -392,6 +392,51 @@ fn mismatches(dir: &Path, cases: &[(&str, &str)]) -> Vec<String> {
         .collect()
 }
 
+/// `/dev/null`, `/dev/stdin` and `/dev/fd/N` (the name `<(…)` passes) name the
+/// null device and the shell's descriptors wherever a built-in reads or
+/// writes a file operand, as in bash. Expected answers are GNU's, from Git
+/// Bash 5.2 with its coreutils, grep, sed and gawk (`uniq /dev/stdin`, which
+/// MSYS cannot open, from Linux).
+#[test]
+fn dev_files_name_the_null_device_and_shell_descriptors() {
+    let d = fresh_dir("devfiles");
+    std::fs::write(d.join("f.txt"), "x\n").unwrap();
+    let bad = mismatches(
+        &d,
+        &[
+            ("cat /dev/null; echo $?", "0\n"),
+            ("head /dev/null; tail /dev/null; echo $?", "0\n"),
+            ("wc /dev/null", "      0       0       0 /dev/null\n"),
+            ("wc -l /dev/null f.txt", "      0 /dev/null\n      1 f.txt\n      1 total\n"),
+            ("grep -c x /dev/null; echo $?", "0\n1\n"),
+            ("grep x f.txt /dev/null", "f.txt:x\n"),
+            ("sort /dev/null; uniq /dev/null; cut -c1 /dev/null; sed p /dev/null; awk 1 /dev/null; echo $?", "0\n"),
+            ("echo hi | cat /dev/stdin", "hi\n"),
+            ("echo hi | cat - /dev/stdin", "hi\n"),
+            ("echo hi | head -1 /dev/stdin; echo hi | tail -1 /dev/stdin", "hi\nhi\n"),
+            ("echo hi | wc -l /dev/stdin", "1 /dev/stdin\n"),
+            ("echo hi | grep -c h /dev/stdin", "1\n"),
+            ("echo hi | sort /dev/stdin; echo hi | uniq /dev/stdin; echo hi | cut -c1 /dev/stdin", "hi\nhi\nh\n"),
+            ("cat <(echo hi)", "hi\n"),
+            (r"head -1 <(printf 'a\nb\n'); tail -1 <(printf 'a\nb\n')", "a\nb\n"),
+            (r"grep -c . <(printf 'a\nb\n')", "2\n"),
+            ("grep -H a <(echo a)", "/dev/fd/63:a\n"),
+            (r"wc -l <(printf 'a\nb\n')", "2 /dev/fd/63\n"),
+            (r"sort <(printf 'b\na\n'); uniq <(printf 'a\na\n'); cut -c1 <(echo hi)", "a\nb\na\nh\n"),
+            ("sed -n p <(echo hi); awk 1 <(echo hi)", "hi\nhi\n"),
+            ("cat f.txt <(echo y) f.txt", "x\ny\nx\n"),
+            ("grep -f /dev/null f.txt; echo $?", "1\n"),
+            ("sed -f /dev/null f.txt; awk -f /dev/null f.txt; echo $?", "x\n0\n"),
+            ("grep -f <(echo x) f.txt", "x\n"),
+            ("sort -o /dev/null f.txt; echo $?", "0\n"),
+            ("uniq f.txt /dev/null; echo $?", "0\n"),
+            ("sed -n 'w /dev/null' f.txt; echo $?", "0\n"),
+            (r#"awk '{print > "/dev/null"}' f.txt; echo $?"#, "0\n"),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 28 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// Bytes that are not UTF-8 stay those bytes inside the shell, as in bash:
 /// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
 /// run as a process (`basename` here) gets U+FFFD in their place, as today,
