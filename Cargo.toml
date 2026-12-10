@@ -124,8 +124,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 # bytes that are not UTF-8 travel through the shell as stand-in characters
 # (brush_core::rawbytes). Every brush crate must come from the same source.
 [patch.crates-io]
-brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "72348640bf776d692868b35f714b6d929e57ce0e" }
-brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "72348640bf776d692868b35f714b6d929e57ce0e" }
-brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "72348640bf776d692868b35f714b6d929e57ce0e" }
-brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "72348640bf776d692868b35f714b6d929e57ce0e" }
-brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "72348640bf776d692868b35f714b6d929e57ce0e" }
+brush-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "03c8ba64824486970b9bcd806abea3ad69951f87" }
+brush-core = { git = "https://github.com/UntaDotMy/brush", rev = "03c8ba64824486970b9bcd806abea3ad69951f87" }
+brush-coreutils-builtins = { git = "https://github.com/UntaDotMy/brush", rev = "03c8ba64824486970b9bcd806abea3ad69951f87" }
+brush-parser = { git = "https://github.com/UntaDotMy/brush", rev = "03c8ba64824486970b9bcd806abea3ad69951f87" }
+brush-winnow-args-adapter = { git = "https://github.com/UntaDotMy/brush", rev = "03c8ba64824486970b9bcd806abea3ad69951f87" }
