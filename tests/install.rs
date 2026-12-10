@@ -463,3 +463,105 @@ fn codex_says_when_an_override_file_hides_the_rule() {
     assert!(has_rule(&home.join(".codex").join("AGENTS.md")));
     assert!(text(&out.stdout).contains("AGENTS.override.md"), "{}", text(&out.stdout));
 }
+
+/// The group lajush's hook puts in Claude Code's `PreToolUse` list.
+fn claude_hook(exe: &str) -> Value {
+    json!({"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": exe, "args": ["hook", "claude-code"]}]})
+}
+
+fn claude_settings(home: &Path) -> PathBuf {
+    home.join(".claude").join("settings.json")
+}
+
+#[test]
+fn the_claude_code_hook_goes_in_beside_its_readers_in_one_run_and_comes_out_byte_for_byte() {
+    let home = profile("hookcc");
+    mark(&home, &["claude-code", "cursor", "devin", "grok"]);
+    let settings = claude_settings(&home);
+    let mine =
+        "{\r\n  \"hooks\": {\r\n    \"PreToolUse\": [\r\n      {\"matcher\": \"Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"x\"}]}\r\n    ]\r\n  }\r\n}\r\n";
+    std::fs::write(&settings, mine).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let groups = json_at(&settings)["hooks"]["PreToolUse"].clone();
+    assert_eq!(groups[0], claude_hook(EXE), "{groups}");
+    assert_eq!(groups[1]["matcher"], "Edit", "the user's own hook stays");
+    assert!(text(&out.stdout).contains("hook"), "{}", text(&out.stdout));
+    let installed = tree(&home);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    assert_eq!(tree(&home), installed, "a second install changes nothing");
+
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
+    assert!(!backup(&settings).exists());
+}
+
+#[test]
+fn the_hook_waits_until_every_client_that_reads_its_file_has_the_server() {
+    let home = profile("hookwait");
+    mark(&home, &["claude-code", "grok"]);
+    let grok = home.join(".grok").join("config.toml");
+    std::fs::write(&grok, "a = [\n").unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!claude_settings(&home).exists(), "no hook while grok, which reads it, has no lajush server");
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(said.contains("hook left out") && said.contains("grok"), "{said}");
+
+    // Control: with grok's file fixed, one more run puts the hook in.
+    std::fs::remove_file(&grok).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(json_at(&claude_settings(&home))["hooks"]["PreToolUse"][0], claude_hook(EXE));
+}
+
+#[test]
+fn a_client_that_reads_the_hook_keeps_its_server_until_the_hook_is_out() {
+    let home = profile("hookreader");
+    mark(&home, &["claude-code", "cursor"]);
+    assert_eq!(run(&home, &["install"]).status.code(), Some(0));
+    let cursor = home.join(".cursor").join("mcp.json");
+    let out = run(&home, &["uninstall", "cursor"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(err.contains("settings.json") && err.contains("claude-code"), "{err}");
+    assert_eq!(json_at(&cursor)["mcpServers"]["lajush"]["command"], EXE, "cursor keeps its server");
+
+    let out = run(&home, &["uninstall", "cursor", "claude-code"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!cursor.exists() && !claude_settings(&home).exists());
+}
+
+#[test]
+fn a_dry_run_counts_the_servers_it_would_add_and_writes_no_hook() {
+    let home = profile("hookdry");
+    mark(&home, &["claude-code", "grok"]);
+    let before = tree(&home);
+    let out = run(&home, &["install", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("would add the lajush hook"), "{}", text(&out.stdout));
+    assert_eq!(tree(&home), before);
+}
+
+#[test]
+fn a_hook_from_lajush_in_another_folder_is_replaced_not_doubled() {
+    let home = profile("hookold");
+    mark(&home, &["claude-code"]);
+    let old = json!({"hooks": {"PreToolUse": [claude_hook("D:\\old place\\LAJUSH.EXE")]}});
+    std::fs::write(claude_settings(&home), old.to_string()).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(json_at(&claude_settings(&home))["hooks"]["PreToolUse"], json!([claude_hook(EXE)]));
+}
+
+#[test]
+fn the_claude_code_hook_is_left_out_when_its_folder_is_moved() {
+    let home = profile("hookmoved");
+    let claude = home.join("cc");
+    std::fs::create_dir_all(&claude).unwrap();
+    let out = command(Path::new(EXE), &home, &["install"]).env("CLAUDE_CONFIG_DIR", &claude).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("hook left out"), "{}", text(&out.stdout));
+    assert!(!claude.join("settings.json").exists() && !home.join(".claude").exists());
+}
