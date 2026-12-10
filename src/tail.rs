@@ -989,7 +989,7 @@ mod tests {
         assert_eq!((o.follow, o.retry, o.warnings.len()), (Some(Follow::Name), true, 0));
         let o = options(&["-f", "-s", ".25", "--pid=12", "--pid", "7", "--max-unchanged-stats=2", "f"]);
         assert_eq!((o.sleep, o.pids, o.max_unchanged), (Duration::from_millis(250), vec![12, 7], 2));
-        assert_eq!(options(&["-f", "--pid=0", "f"]).pids, []);
+        assert!(options(&["-f", "--pid=0", "f"]).pids.is_empty());
         assert_eq!(options(&["-f", "-s", "inf", "f"]).sleep, Duration::MAX);
         assert_eq!(options(&["-f", "--retry", "f"]).warnings, ["--retry only effective for the initial open"]);
         assert_eq!(options(&["--retry", "--pid=3", "f"]).warnings.len(), 2);
