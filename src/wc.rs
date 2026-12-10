@@ -623,7 +623,7 @@ fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> 
     if device(context, name).is_some() {
         return Some(Kind::Other);
     }
-    let m =std::fs::metadata(context.shell.absolute_path(name)).ok()?;
+    let m = std::fs::metadata(context.shell.absolute_path(name)).ok()?;
     Some(if m.is_file() { Kind::Regular(m.len()) } else { Kind::Other })
 }
 
