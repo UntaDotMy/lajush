@@ -1,9 +1,15 @@
 # Runs rustfmt on GitHub's runners (it is not run on the developer's PC) and
 # uploads what it would change as a patch, to be read and applied by hand.
+# A trial rustfmt.toml can be given, to see what a setting would change.
 name: format
 
 on:
   workflow_dispatch:
+    inputs:
+      config:
+        description: rustfmt.toml to try instead of the committed one; ';' separates lines
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -20,9 +26,12 @@ jobs:
           rustfmt --version
       - name: Format
         shell: bash
+        env:
+          CONFIG: ${{ inputs.config }}
         run: |
+          if [ -n "$CONFIG" ]; then printf '%s\n' "$CONFIG" | tr ';' '\n' > rustfmt.toml; cat rustfmt.toml; fi
           cargo fmt --all
-          git -c core.autocrlf=false diff > format.patch
+          git -c core.autocrlf=false diff -- . ':!rustfmt.toml' > format.patch
           git diff --stat | tail -1
       - uses: actions/upload-artifact@v7
         with:
