@@ -51,6 +51,31 @@ const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Files kept by this process and not yet removed.
 static KEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// Removes this process's oldest kept files in `files.dir` while together
+/// they hold more than `files.total_cap` bytes; the newest stays.
+fn keep_under_cap(files: &OutputFiles) {
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut sizes: Vec<(usize, u64)> = Vec::new();
+    for (i, path) in kept.iter().enumerate() {
+        if path.parent() == Some(files.dir.as_path()) {
+            sizes.push((i, std::fs::metadata(path).map_or(0, |m| m.len())));
+        }
+    }
+    let mut total: u64 = sizes.iter().map(|&(_, n)| n).sum();
+    let mut gone = Vec::new();
+    for &(i, n) in &sizes[..sizes.len().saturating_sub(1)] {
+        if total <= files.total_cap {
+            break;
+        }
+        let _ = std::fs::remove_file(&kept[i]);
+        total -= n;
+        gone.push(i);
+    }
+    for i in gone.into_iter().rev() {
+        kept.remove(i);
+    }
+}
+
 /// Removes every file this process kept.
 pub fn remove_kept_files() {
     for path in KEPT.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
@@ -171,6 +196,7 @@ impl Capped {
             self.raw = Raw::Failed(e.to_string());
             return;
         }
+        keep_under_cap(&files);
         self.raw = Raw::File { file, path, written: room as u64, total: held.len() as u64, cap: files.file_cap };
     }
 
@@ -374,6 +400,7 @@ pub fn keep_text(files: &OutputFiles, text: &str) -> std::io::Result<PathBuf> {
     let mut file = File::options().write(true).create_new(true).open(&path)?;
     KEPT.lock().unwrap_or_else(PoisonError::into_inner).push(path.clone());
     file.write_all(text.as_bytes())?;
+    keep_under_cap(files);
     Ok(path)
 }
 
