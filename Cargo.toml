@@ -101,10 +101,6 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 unicode-width = "0.2"
 uucore = { version = "0.12.0", default-features = false }
 
-[dev-dependencies]
-# Tests only: checks that the YAML lajush writes for Hermes parses.
-yaml-rust2 = { version = "0.13", default-features = false }
-
 [[bench]]
 name = "calls"
 harness = false
