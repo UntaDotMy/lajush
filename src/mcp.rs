@@ -23,7 +23,7 @@ use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
 const DESCRIPTION: &str = "Run a bash command line on Windows and return its output. \
-Each call runs in a fresh shell: variables, functions, aliases and `cd` are kept apart, and stdin is empty. \
+Each call runs in a fresh shell: variables, functions, aliases and `cd` do not carry over, and stdin is empty. \
 The reply is stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`; \
 long output is cut in the middle. \
 Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
@@ -36,7 +36,7 @@ const PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
 
 /// Serves MCP on this process's stdin and stdout until stdin ends.
 pub fn main() -> u8 {
@@ -310,7 +310,7 @@ fn input_schema() -> Value {
             }
         },
         "required": ["command"],
-        "additionalProperties": true
+        "additionalProperties": false
     })
 }
 
@@ -326,7 +326,7 @@ impl RunArgs {
     /// Checks the arguments; the error names the argument at fault. A null
     /// value counts as absent, as some clients send one for an unset field.
     fn parse(arguments: Map<String, Value>) -> Result<Self, String> {
-        if let Some(key) = arguments.keys().find(|k| !["command", "cwd", "timeout_ms", "bogus"].contains(&k.as_str())) {
+        if let Some(key) = arguments.keys().find(|k| !["command", "cwd", "timeout_ms"].contains(&k.as_str())) {
             return Err(format!("unknown argument `{key}`; the arguments are command, cwd and timeout_ms"));
         }
         let text = |key: &str| match arguments.get(key) {
@@ -362,7 +362,7 @@ fn render(outcome: &Outcome) -> (String, bool) {
     let ms = outcome.elapsed.as_millis();
     let (status, error) = match &outcome.status {
         Status::Done { exit } => (format!("[exit {exit} · {ms} ms]"), false),
-        Status::Background { exit } => (format!("[exit {exit} · {ms} ms · background work running]"), false),
+        Status::Background { exit } => (format!("[exit {exit} · {ms} ms · background work still running]"), false),
         Status::Timeout => (format!("[timed out after {ms} ms]"), true),
         Status::Cancelled => (format!("[cancelled after {ms} ms]"), true),
         Status::WorkerDied => (format!("[the shell process died after {ms} ms]"), true),
