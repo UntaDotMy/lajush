@@ -1,0 +1,3 @@
+# As `bash.exe`
+
+Copied (or linked) as `bash.exe` or `sh.exe`, lajush takes bash's command line, so a tool that runs Git Bash runs lajush with no change on its side: `bash -c '<command>' [name [args]]`, `bash -lc ...`, `bash script.sh args`, or a script on standard input, with option clusters, `-e`, `-u`, `-x`, `-o`, `-O`, `-s` and `+x` forms. MSYS-style paths name drives as in Git Bash: `/c/dir` is `C:\dir`, in `cd`, redirections, globs and program names, and `pwd -W` prints `C:/dir`. Differences from bash: `-l` reads no profile (no run reads `~/.bashrc`); interactive (`-i`) and restricted (`-r`) shells are refused; a script on standard input is read whole before it runs; program arguments are passed as written, with no MSYS path conversion.
