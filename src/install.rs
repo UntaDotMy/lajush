@@ -145,10 +145,7 @@ fn claude_hook_is_ours(value: &serde_json::Value) -> bool {
     value["hooks"].as_array().is_some_and(|hooks| {
         hooks.iter().any(|h| {
             h["args"].get(0).and_then(|a| a.as_str()) == Some("hook")
-                && h["command"]
-                    .as_str()
-                    .and_then(|c| Path::new(c).file_name())
-                    .is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe"))
+                && h["command"].as_str().and_then(|c| Path::new(c).file_name()).is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe"))
         })
     })
 }
@@ -575,7 +572,11 @@ fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
                     "{file} still holds lajush's hook for {owner}, which {id} reads, so {id} keeps lajush's server; take the hook out first"
                 ));
             }
-            Err(e) => return Some(format!("cannot tell whether {file} holds lajush's hook, which {id} reads ({e}), so {id} keeps lajush's server")),
+            Err(e) => {
+                return Some(format!(
+                    "cannot tell whether {file} holds lajush's hook, which {id} reads ({e}), so {id} keeps lajush's server"
+                ));
+            }
         }
     }
     None
@@ -585,7 +586,14 @@ fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
 /// On install, `has_server` says whether a client's server entry is in: the
 /// hook goes in only beside its own client's server and those of the other
 /// clients installed here that read the same file.
-fn hook(client: &Client, places: &Places, exe: &str, action: Action, dry: bool, has_server: &dyn Fn(&Client) -> bool) -> Option<Result<Done, String>> {
+fn hook(
+    client: &Client,
+    places: &Places,
+    exe: &str,
+    action: Action,
+    dry: bool,
+    has_server: &dyn Fn(&Client) -> bool,
+) -> Option<Result<Done, String>> {
     let hook = client.hook.as_ref()?;
     if !found(&(client.place)(places)) {
         return None;
