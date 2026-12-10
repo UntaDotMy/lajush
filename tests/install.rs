@@ -346,7 +346,8 @@ const START: &str = "<!-- lajush:start -->";
 
 /// The rule lajush adds, between its markers, as a file ends with it.
 fn has_rule(file: &Path) -> bool {
-    std::fs::read_to_string(file).is_ok_and(|t| t.contains(START) && t.contains("run_batch") && t.trim_end().ends_with("<!-- lajush:end -->"))
+    std::fs::read_to_string(file)
+        .is_ok_and(|t| t.contains(START) && t.contains("run_batch") && t.trim_end().ends_with("<!-- lajush:end -->"))
 }
 
 #[test]
