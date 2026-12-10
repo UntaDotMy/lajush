@@ -1142,3 +1142,18 @@ fn opencode_is_left_alone_with_both_config_files_or_a_moved_config_folder() {
     assert!(said.contains("skipped") && said.contains("XDG_CONFIG_HOME"), "{said}");
     assert_eq!(tree(&home), before);
 }
+
+#[test]
+fn omp_and_pi_are_told_their_shell_stays_on() {
+    let home = profile("nohookpi");
+    mark(&home, &["omp", "pi"]);
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    // Both pages describe their hooks as TypeScript extension modules.
+    let missing: Vec<&str> = ["omp", "pi"]
+        .into_iter()
+        .filter(|id| !said.lines().any(|l| l.starts_with(&format!("{id}:")) && l.contains("no hook") && l.contains("extension")))
+        .collect();
+    assert!(missing.is_empty(), "not told: {missing:?}\n{said}");
+}
