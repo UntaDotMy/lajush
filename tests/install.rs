@@ -323,3 +323,21 @@ fn without_a_profile_folder_it_stops() {
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("USERPROFILE"), "{}", text(&out.stderr));
 }
+
+#[test]
+fn a_settings_file_that_is_a_link_is_left_alone() {
+    let home = profile("link");
+    mark(&home, &["cursor", "codex"]);
+    let real = home.join("dotfiles").join("mcp.json");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::write(&real, "{}").unwrap();
+    let link = home.join(".cursor").join("mcp.json");
+    std::os::windows::fs::symlink_file(&real, &link).expect("make a file link (the CI runner may make links)");
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(err.contains("cursor") && err.contains("link"), "{err}");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link is still a link");
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "{}");
+    assert_eq!(std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap(), toml_table(EXE));
+}
