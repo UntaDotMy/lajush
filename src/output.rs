@@ -334,10 +334,9 @@ impl Cleaner {
             (Escape::Start, b'[') => Escape::Csi,
             (Escape::Start, b']' | b'P' | b'X' | b'^' | b'_') => Escape::Text,
             (Escape::Start | Escape::Intermediate, 0x20..=0x2f) => Escape::Intermediate,
-            (Escape::Start | Escape::Intermediate, _)
-            | (Escape::Csi, 0x40..=0x7e)
-            | (Escape::Text, 0x07)
-            | (Escape::TextEsc, _) => Escape::None,
+            (Escape::Start | Escape::Intermediate, _) | (Escape::Csi, 0x40..=0x7e) | (Escape::Text, 0x07) | (Escape::TextEsc, _) => {
+                Escape::None
+            }
             (Escape::Csi, _) => Escape::Csi,
             (Escape::Text, ESC) => Escape::TextEsc,
             (Escape::Text, _) => Escape::Text,
