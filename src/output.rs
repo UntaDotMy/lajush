@@ -304,6 +304,9 @@ const QUOTED: usize = 5;
 /// Most files a summary names.
 const NAMED: usize = 8;
 
+/// Most bytes of a kept file a summary reads.
+const SUMMARY_SCAN: u64 = 4 * 1024 * 1024;
+
 /// Lines summing up a cut output, read from its kept file; empty when there
 /// is nothing to say. When most lines start with a file name (as `grep -n`
 /// and compilers print them), the files most named, with their counts; and
@@ -311,18 +314,28 @@ const NAMED: usize = 8;
 /// line numbers.
 fn summarize(path: &Path) -> String {
     let Ok(file) = File::open(path) else { return String::new() };
-    let mut files: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
+    let whole = file.metadata().map_or(0, |m| m.len());
+    let mut buf = Vec::new();
+    if std::io::Read::read_to_end(&mut std::io::Read::take(file, SUMMARY_SCAN), &mut buf).is_err() {
+        return String::new();
+    }
+    // Past the part read, a line cut in two is left out.
+    let partial = whole > buf.len() as u64;
+    if partial {
+        buf.truncate(buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1));
+    }
+    let scope = if partial { format!(" (first {} bytes read)", buf.len()) } else { String::new() };
+    let mut files: std::collections::HashMap<&[u8], (usize, usize)> = std::collections::HashMap::new();
     let (mut lines, mut named, mut errors, mut warnings) = (0, 0, 0, 0);
     let mut quoted = Vec::new();
-    for (n, line) in std::io::BufRead::split(std::io::BufReader::new(file), b'\n').enumerate() {
-        let Ok(line) = line else { break };
-        let line = String::from_utf8_lossy(&line);
-        let line = line.trim_end_matches('\r');
+    let body = buf.strip_suffix(b"\n").unwrap_or(&buf);
+    for (n, line) in body.split(|&b| b == b'\n').enumerate() {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
         lines += 1;
         if let Some(name) = file_named(line) {
             named += 1;
             let first = files.len();
-            files.entry(name.to_owned()).or_insert((first, 0)).1 += 1;
+            files.entry(name).or_insert((first, 0)).1 += 1;
         }
         match issue(line) {
             Some(true) => errors += 1,
@@ -330,49 +343,57 @@ fn summarize(path: &Path) -> String {
             None => continue,
         }
         if quoted.len() < QUOTED {
-            let shown: String = line.trim().chars().take(160).collect();
+            let shown: String = String::from_utf8_lossy(line).trim().chars().take(160).collect();
             quoted.push(format!("[line {}: {shown}]\n", n + 1));
         }
     }
     let mut out = String::new();
     if files.len() >= 2 && named * 2 >= lines {
-        let mut most: Vec<(String, (usize, usize))> = files.into_iter().collect();
+        let mut most: Vec<(&[u8], (usize, usize))> = files.into_iter().collect();
         most.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.1.0.cmp(&b.1.0)));
-        let list: Vec<String> = most.iter().take(NAMED).map(|(name, (_, count))| format!("{name} ({count})")).collect();
+        let list: Vec<String> =
+            most.iter().take(NAMED).map(|(name, (_, count))| format!("{} ({count})", String::from_utf8_lossy(name))).collect();
         let more = if most.len() > NAMED { ", …" } else { "" };
-        out.push_str(&format!("[summary: {named} lines name {} files: {}{more}]\n", most.len(), list.join(", ")));
+        out.push_str(&format!("[summary: {named} lines name {} files: {}{more}{scope}]\n", most.len(), list.join(", ")));
     }
     if errors + warnings > 0 {
         let count = |n: usize, what: &str| format!("{n} {what} line{}", if n == 1 { "" } else { "s" });
         let kinds = [(errors, "error"), (warnings, "warning")];
         let counts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|&(n, w)| count(n, w)).collect();
-        out.push_str(&format!("[summary: {}]\n", counts.join(", ")));
+        out.push_str(&format!("[summary: {}{scope}]\n", counts.join(", ")));
         out.extend(quoted);
     }
     out
 }
 
+/// Whether `hay` holds `needle`, ASCII case ignored.
+fn holds(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 /// The file a line starts with, as in `src/a.rs:12:…`: a name with no
 /// spaces holding a `.` or `/`, before a `:`; a drive letter's colon is
 /// part of the name.
-fn file_named(line: &str) -> Option<&str> {
-    let mut end = line.find(':')?;
-    if end == 1 && line[2..].starts_with(['/', '\\']) {
-        end = 2 + line[2..].find(':')?;
+fn file_named(line: &[u8]) -> Option<&[u8]> {
+    let colon = |from: usize| line[from..].iter().position(|&b| b == b':').map(|i| from + i);
+    let mut end = colon(0)?;
+    if end == 1 && matches!(line.get(2), Some(b'/' | b'\\')) {
+        end = colon(2)?;
     }
     let name = &line[..end];
-    let plain = !name.is_empty() && !name.contains([' ', '\t']) && name.contains(['.', '/', '\\']);
+    let spaced = name.iter().any(|&b| b == b' ' || b == b'\t');
+    let plain = !name.is_empty() && !spaced && name.iter().any(|&b| matches!(b, b'.' | b'/' | b'\\'));
     plain.then_some(name)
 }
 
 /// Whether a line reports an error (`Some(true)`) or a warning
 /// (`Some(false)`), as compilers, test runners and tools print them.
-fn issue(line: &str) -> Option<bool> {
-    const ERRORS: [&str; 4] = ["error:", "error[", "panicked at", "fatal:"];
-    let lower = line.to_ascii_lowercase();
-    if ERRORS.iter().any(|e| lower.contains(e)) || line.contains("FAILED") {
+fn issue(line: &[u8]) -> Option<bool> {
+    const ERRORS: [&[u8]; 4] = [b"error:", b"error[", b"panicked at", b"fatal:"];
+    const WARNINGS: [&[u8]; 2] = [b"warning:", b"warning["];
+    if ERRORS.iter().any(|e| holds(line, e)) || line.windows(6).any(|w| w == b"FAILED") {
         Some(true)
-    } else if lower.contains("warning:") || lower.contains("warning[") {
+    } else if WARNINGS.iter().any(|w| holds(line, w)) {
         Some(false)
     } else {
         None
@@ -716,6 +737,18 @@ mod tests {
         }
         let left: Vec<bool> = paths.iter().map(|p| p.exists()).collect();
         assert_eq!(left, [false, false, true, true]);
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
+    fn a_summary_reads_only_the_start_of_a_huge_output() {
+        let files = files_in("summary_huge");
+        let mut c = Capped::with_files(200, &files);
+        // 14-byte lines: the first 4 MiB end mid-line, which is left out.
+        c.push("src/a.rs:1: x\nsrc/b.rs:2: y\n".repeat(200_000).as_bytes());
+        let out = c.finish();
+        let want = "[summary: 299593 lines name 2 files: src/a.rs (149797), src/b.rs (149796) (first 4194302 bytes read)]";
+        assert_eq!(summary(&out), [want]);
         let _ = std::fs::remove_dir_all(&files.dir);
     }
 
