@@ -451,7 +451,7 @@ const CLIENTS: &[Client] = &[
             fields
         },
         rules: None,
-        no_hook: None,
+        no_hook: Some("omp's hooks are TypeScript extension modules, and lajush writes none, so its own shell stays on"),
         hook: None,
     },
     Client {
@@ -468,7 +468,7 @@ const CLIENTS: &[Client] = &[
             fields
         },
         rules: None,
-        no_hook: None,
+        no_hook: Some("Pi's hooks are TypeScript extensions, and lajush writes none, so its own shell stays on"),
         hook: None,
     },
     Client {
