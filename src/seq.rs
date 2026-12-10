@@ -2,10 +2,9 @@
 //! fast path for whole numbers in steps of up to 200, otherwise numbers
 //! printed through a C `printf` conversion.
 //!
-//! GNU computes in `long double`; lajush uses `f64`, so a sequence that
-//! needs more than 53 bits of precision outside the fast path (`-f %.20g`,
-//! or fractions past 2^53) can differ in its last digits.
+//! Numbers are x87 `long double`s, as GNU's on x86 Linux ([`crate::ldouble`]).
 
+use std::cmp::Ordering;
 use std::io::{self, BufWriter, Write};
 
 use brush_core::ExecutionResult;
@@ -15,6 +14,7 @@ use brush_core::extensions::ShellExtensions;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote};
 use crate::cfmt::Spec as Conversion;
+use crate::ldouble::{self, LongDouble, ONE as LD_ONE, ZERO};
 use crate::getopt::{Item, Spec, scan_to_operand};
 
 const SPEC: Spec = Spec {
@@ -79,14 +79,11 @@ impl Format {
     }
 
     /// The number alone, without prefix and suffix.
-    fn number(&self, x: f64) -> String {
-        match self.conv {
-            'a' | 'A' => hex(&self.spec, x, self.conv == 'A'),
-            conv => self.spec.float(x, conv),
-        }
+    fn number(&self, x: LongDouble) -> String {
+        ldouble::format(&self.spec, x, self.conv)
     }
 
-    fn write(&self, x: f64, out: &mut Vec<u8>) {
+    fn write(&self, x: LongDouble, out: &mut Vec<u8>) {
         out.extend_from_slice(self.prefix.as_bytes());
         out.extend_from_slice(self.number(x).as_bytes());
         out.extend_from_slice(self.suffix.as_bytes());
@@ -156,139 +153,25 @@ fn parse_format(fmt: &str) -> Result<Format, Stop> {
     Ok(Format { prefix: text(prefix), spec, conv, suffix: text(suffix) })
 }
 
-/// glibc's `%La` for an x86 `long double`: a leading hex digit of 8 to f
-/// (the 64-bit significand's top nibble), the rest after the point.
-fn hex(c: &Conversion, x: f64, upper: bool) -> String {
-    let sign = c.sign(x.is_sign_negative() && !x.is_nan());
-    if !x.is_finite() {
-        return c.float(x, if upper { 'F' } else { 'f' });
-    }
-    let (mut lead, mut frac, mut exp) = if x == 0.0 {
-        (0u64, 0u64, 0i64)
-    } else {
-        let bits = x.abs().to_bits();
-        let raw_exp = ((bits >> 52) & 0x7ff) as i64;
-        let mantissa = bits & ((1 << 52) - 1);
-        let (m, e) = if raw_exp == 0 {
-            let shift = mantissa.leading_zeros() as i64 - 11;
-            (mantissa << shift, -1022 - shift)
-        } else {
-            (mantissa | (1 << 52), raw_exp - 1023)
-        };
-        let m = m << 11;
-        (m >> 60, m & ((1 << 60) - 1), e - 3)
-    };
-    let mut digits: Vec<u8> = (0..15).rev().map(|k| ((frac >> (4 * k)) & 0xf) as u8).collect();
-    match c.precision {
-        Some(p) if p < 15 => {
-            let rest = frac & ((1u64 << (4 * (15 - p))) - 1);
-            let half = 1u64 << (4 * (15 - p) - 1);
-            frac >>= 4 * (15 - p);
-            let odd = if p == 0 { lead & 1 == 1 } else { frac & 1 == 1 };
-            if rest > half || (rest == half && odd) {
-                frac += 1;
-                if p == 0 || frac >> (4 * p) != 0 {
-                    frac &= (1u64 << (4 * p)) - 1;
-                    lead += 1;
-                    if lead == 16 {
-                        lead = 1;
-                        exp += 4;
-                    }
-                }
-            }
-            digits = (0..p).rev().map(|k| ((frac >> (4 * k)) & 0xf) as u8).collect();
-        }
-        Some(p) => digits.resize(p, 0),
-        None => {
-            while digits.last() == Some(&0) {
-                digits.pop();
-            }
-        }
-    }
-    let hexdigit = |d: u8| char::from_digit(u32::from(d), 16).unwrap_or('0');
-    let mut body = format!("0x{}", hexdigit(lead as u8));
-    if !digits.is_empty() || c.alt {
-        body.push('.');
-    }
-    body.extend(digits.into_iter().map(hexdigit));
-    body.push_str(&format!("p{}{}", if exp < 0 { '-' } else { '+' }, exp.abs()));
-    if upper {
-        body = body.to_ascii_uppercase();
-    }
-    c.pad(format!("{sign}{body}"), true, sign.len() + 2)
-}
-
-/// C's `isspace` in the C locale.
-fn c_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
-}
-
-/// `xstrtold`: all of `text` as a number (leading blanks allowed), as
-/// glibc's `strtold` reads decimal, hexadecimal, `inf` and `nan`.
-fn parse_number(text: &str) -> Option<f64> {
-    let t = text.trim_start_matches(c_space);
-    let (negative, t) = match t.as_bytes().first() {
-        Some(b'-') => (true, &t[1..]),
-        Some(b'+') => (false, &t[1..]),
-        _ => (false, t),
-    };
-    let value = if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        parse_hex(h)?
-    } else {
-        if t.starts_with(['+', '-']) || t.contains('_') {
-            return None;
-        }
-        t.parse::<f64>().ok()?
-    };
-    Some(if negative { -value } else { value })
-}
-
-/// The digits after `0x`: hex digits with an optional point, then an
-/// optional binary exponent.
-fn parse_hex(h: &str) -> Option<f64> {
-    let (mantissa, exponent) = match h.find(['p', 'P']) {
-        Some(i) => (&h[..i], Some(&h[i + 1..])),
-        None => (h, None),
-    };
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    if whole.len() + fraction.len() == 0 || !whole.chars().chain(fraction.chars()).all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut value = 0f64;
-    for c in whole.chars().chain(fraction.chars()) {
-        value = value * 16.0 + f64::from(c.to_digit(16)?);
-    }
-    let mut exp: i64 = -4 * fraction.len() as i64;
-    if let Some(e) = exponent {
-        let digits = e.strip_prefix(['+', '-']).unwrap_or(e);
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let n: i64 = digits.parse().unwrap_or(i64::MAX / 2);
-        exp += if e.starts_with('-') { -n } else { n };
-    }
-    Some(value * 2f64.powi(exp.clamp(-100_000, 100_000) as i32))
-}
-
 /// A parsed operand, with the width and precision seq gives its output.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 struct Operand {
-    value: f64,
+    value: LongDouble,
     width: i64,
     precision: i64,
 }
 
-const ONE: Operand = Operand { value: 1.0, width: 1, precision: 0 };
+const ONE: Operand = Operand { value: LD_ONE, width: 1, precision: 0 };
 
 /// seq's `scan_arg`.
 fn scan_arg(arg: &str) -> Result<Operand, Stop> {
-    let Some(value) = parse_number(arg) else {
+    let Some(value) = ldouble::parse(arg) else {
         return Err(Stop::Usage(format!("invalid floating point argument: {}", gnu_quote(arg.as_bytes()))));
     };
     if value.is_nan() {
         return Err(Stop::Usage(format!("invalid 'not-a-number' argument: {}", gnu_quote(arg.as_bytes()))));
     }
-    let a = arg.trim_start_matches(|c| c_space(c) || c == '+');
+    let a = arg.trim_start_matches(|c| ldouble::c_space(c) || c == '+');
     let mut ret = Operand { value, width: 0, precision: AUTO };
     let decimal_point = a.find('.');
     if decimal_point.is_none() && !a.contains('p') {
@@ -367,7 +250,7 @@ fn default_format(first: Operand, step: Operand, last: Operand, equal_width: boo
 }
 
 /// What to print: a sequence, through the fast path or a format.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum Plan {
     /// Whole numbers as decimal digits, `last` `None` for no end.
     Fast {
@@ -377,16 +260,21 @@ enum Plan {
     },
     Numbers {
         format: Format,
-        first: f64,
-        step: f64,
-        last: f64,
+        first: LongDouble,
+        step: LongDouble,
+        last: LongDouble,
     },
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct Run {
     plan: Plan,
     separator: String,
+}
+
+/// A step the fast path takes: more than 0, at most [`FAST_STEP_LIMIT`].
+fn fast_step(step: LongDouble) -> Option<u64> {
+    step.to_u64().filter(|n| (1..=FAST_STEP_LIMIT).contains(n))
 }
 
 fn all_digits(s: &str) -> bool {
@@ -455,10 +343,9 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
     }
     let simple = format.is_none() && !equal_width && separator.len() == 1;
     let n = operands.len();
-    let fast_step_ok =
-        n != 3 || (all_digits(operands[1]) && parse_number(operands[1]).is_some_and(|s| 0.0 < s && s <= FAST_STEP_LIMIT as f64));
+    let fast_step_ok = n != 3 || (all_digits(operands[1]) && ldouble::parse(operands[1]).and_then(fast_step).is_some());
     if simple && all_digits(operands[0]) && (n == 1 || all_digits(operands[1])) && (n < 3 || (fast_step_ok && all_digits(operands[2]))) {
-        let step = if n == 3 { parse_number(operands[1]).unwrap_or(1.0) as u64 } else { 1 };
+        let step = if n == 3 { ldouble::parse(operands[1]).and_then(fast_step).unwrap_or(1) } else { 1 };
         let first = if n == 1 { "1" } else { operands[0] };
         return Ok(Run { plan: Plan::Fast { first: first.into(), last: Some(operands[n - 1].into()), step }, separator });
     }
@@ -469,7 +356,7 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
         last = scan_arg(operands[1])?;
         if n > 2 {
             step = last;
-            if step.value == 0.0 {
+            if step.value.is_zero() {
                 return Err(Stop::Usage(format!("invalid Zero increment value: {}", gnu_quote(operands[1].as_bytes()))));
             }
             last = scan_arg(operands[2])?;
@@ -480,16 +367,16 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
         && step.precision == 0
         && last.precision == 0
         && first.value.is_finite()
-        && 0.0 <= first.value
-        && 0.0 <= last.value
-        && 0.0 < step.value
-        && step.value <= FAST_STEP_LIMIT as f64
+        && first.value.compare(ZERO).is_some_and(Ordering::is_ge)
+        && last.value.compare(ZERO).is_some_and(Ordering::is_ge)
+        && let Some(step_size) = fast_step(step.value)
     {
-        let whole = |v: f64| format!("{v:.0}").into_bytes();
+        // `%0.Lf`, as GNU's asprintf gives it.
+        let whole = |v: LongDouble| ldouble::format(&Conversion { precision: Some(0), ..Default::default() }, v, 'f').into_bytes();
         let fast_first = whole(first.value);
         let fast_last = last.value.is_finite().then(|| whole(last.value));
         if fast_first[0] != b'-' && fast_last.as_ref().is_none_or(|l| l[0] != b'-') {
-            let plan = Plan::Fast { first: fast_first, last: fast_last, step: step.value as u64 };
+            let plan = Plan::Fast { first: fast_first, last: fast_last, step: step_size };
             return Ok(Run { plan, separator });
         }
     }
@@ -549,29 +436,30 @@ fn fast(out: &mut impl Write, first: &[u8], last: Option<&[u8]>, step: u64, sepa
 }
 
 /// seq's `print_numbers`.
-fn numbers(out: &mut impl Write, format: &Format, first: f64, step: f64, last: f64, separator: &str) -> io::Result<()> {
-    let past = |x: f64| if step < 0.0 { x < last } else { last < x };
+fn numbers(out: &mut impl Write, format: &Format, first: LongDouble, step: LongDouble, last: LongDouble, separator: &str) -> io::Result<()> {
+    let descending = step.compare(ZERO) == Some(Ordering::Less);
+    let past = |x: LongDouble| if descending { x.compare(last) == Some(Ordering::Less) } else { last.compare(x) == Some(Ordering::Less) };
     if past(first) {
         return Ok(());
     }
     let mut buf = Vec::with_capacity(CHUNK + 256);
     let mut x = first;
     let mut out_of_range = false;
-    let mut i = 1f64;
+    let mut i = 1u64;
     loop {
         let x0 = x;
         format.write(x, &mut buf);
         if out_of_range {
             break;
         }
-        x = first + i * step;
-        i += 1.0;
+        x = first.plus(LongDouble::from_u64(i).times(step));
+        i += 1;
         out_of_range = past(x);
         // GNU prints the number just past LAST when it prints as LAST and
         // not as the number before: rounding must not lose the end.
         if out_of_range {
             let shown = format.number(x);
-            if !(parse_number(&shown).is_some_and(|v| v == last) && shown != format.number(x0)) {
+            if !(ldouble::parse(&shown).is_some_and(|v| v.compare(last) == Some(Ordering::Equal)) && shown != format.number(x0)) {
                 break;
             }
         }
@@ -667,6 +555,9 @@ mod tests {
             (&["-s", "", "3"], "123\n"),
             (&["-f", "%%%g", "2"], "%1\n%2\n"),
             (&["-f", "%a", "1"], "0x8p-3\n"),
+            (&["-f", "%a", "0.1", "1"], "0xc.ccccccccccccccdp-7\n"),
+            (&["-f", "%.20g", "0.1", "0.1", "0.3"], "0.1\n0.2\n0.30000000000000000001\n"),
+            (&["-f", "%.0f", "18446744073709551615", "18446744073709551617"], "18446744073709551615\n18446744073709551616\n18446744073709551616\n"),
             (&["-f", "%5.1f", "-s,", "3"], "  1.0,  2.0,  3.0\n"),
             (&["-f", "%G", "0.00001", "1", "2"], "1E-05\n1.00001\n"),
             (&["0", "0.1", "0.3"], "0.0\n0.1\n0.2\n0.3\n"),
@@ -703,20 +594,5 @@ mod tests {
         assert_eq!(negative_number_at(&["--sep", "-1", "-2"]), 2);
         assert_eq!(negative_number_at(&["--sep=-1", "-2"]), 1);
         assert_eq!(negative_number_at(&["1", "-2"]), 2);
-    }
-
-    #[test]
-    fn hex_floats_as_glibc_long_double() {
-        let c = |precision| Conversion { precision, ..Default::default() };
-        for (x, precision, want) in [
-            (1.0, None, "0x8p-3"),
-            (3.0, None, "0xcp-2"),
-            (0.0, None, "0x0p+0"),
-            (0.1, None, "0xc.cccccccccccdp-7"),
-            (1.5, Some(0), "0xcp-3"),
-            (-2.0, Some(2), "-0x8.00p-2"),
-        ] {
-            assert_eq!(hex(&c(precision), x, false), want, "{x} {precision:?}");
-        }
     }
 }

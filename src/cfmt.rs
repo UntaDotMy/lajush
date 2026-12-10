@@ -158,7 +158,7 @@ fn exp_form(a: f64, p: usize, alt: bool) -> String {
 }
 
 /// `%g`'s trailing zeros removed (and a bare `.`), the exponent kept.
-fn trim_zeros(s: &str) -> String {
+pub(crate) fn trim_zeros(s: &str) -> String {
     let (mantissa, exp) = match s.find('e') {
         Some(i) => (&s[..i], &s[i..]),
         None => (s, ""),
