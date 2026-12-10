@@ -451,6 +451,40 @@ pub fn remove_entry(text: &str, path: &[&str], name: &str, keep: usize) -> Resul
     Ok(out)
 }
 
+/// Makes the array at `path` (keys from the top object; the last names the
+/// array) hold `item` (JSON text) as the one element `ours` picks: the first
+/// element it picks is replaced, and any more are taken out; if there is
+/// none, `item` goes first. Makes the array, and the objects on the path,
+/// where missing. Returns the new text, which is `text` itself when nothing
+/// needed to change.
+pub fn set_item(text: &str, path: &[&str], ours: impl Fn(&serde_json::Value) -> bool, item: &str) -> Result<String, String> {
+    let _ = (path, ours, item);
+    Ok(text.to_owned())
+}
+
+/// Takes every element `ours` picks out of the array at `path`. If that
+/// leaves the array empty, the array goes too, and then each object on the
+/// path left empty, from the innermost out, but never the first `keep`
+/// levels of `path` (as [`array_depth_present`] counts them). Returns the new
+/// text, which is `text` itself when no element is picked.
+pub fn remove_items(text: &str, path: &[&str], ours: impl Fn(&serde_json::Value) -> bool, keep: usize) -> Result<String, String> {
+    let _ = (path, ours, keep);
+    Ok(text.to_owned())
+}
+
+/// Whether the array at `path` has an element `ours` picks.
+pub fn has_item(text: &str, path: &[&str], ours: impl Fn(&serde_json::Value) -> bool) -> Result<bool, String> {
+    let _ = (text, path, ours);
+    Ok(false)
+}
+
+/// How many levels of `path` (objects, then the array it ends with), from
+/// the outermost, `text` has.
+pub fn array_depth_present(text: &str, path: &[&str]) -> Result<usize, String> {
+    let _ = (text, path);
+    Ok(0)
+}
+
 /// How many objects of `path`, from the outermost, `text` has.
 pub fn depth_present(text: &str, path: &[&str]) -> Result<usize, String> {
     Ok(walk(text, path)?.len() - 1)
@@ -589,5 +623,68 @@ mod tests {
         let text = "{\"a\": \"}{\\\"\\u00e9\\ud83d\\ude00\", \"m\\u0063pServers\": {}}";
         let with = set_entry(text, &["mcpServers"], "lajush", &fields()).unwrap();
         assert!(with.starts_with("{\"a\": \"}{\\\"\\u00e9\\ud83d\\ude00\", \"m\\u0063pServers\": {\n"), "{with}");
+    }
+
+    const HOOKS: &[&str] = &["hooks", "PreToolUse"];
+
+    fn hook() -> String {
+        r#"{"id": "lajush", "run": "x"}"#.to_owned()
+    }
+
+    fn ours(v: &serde_json::Value) -> bool {
+        v["id"] == "lajush"
+    }
+
+    /// Puts the element in and takes it out: the text comes back byte for byte.
+    fn item_round_trip(text: &str) -> String {
+        let keep = array_depth_present(text, HOOKS).unwrap();
+        let with = set_item(text, HOOKS, ours, &hook()).unwrap();
+        check(&with).unwrap();
+        assert!(has_item(&with, HOOKS, ours).unwrap(), "{with}");
+        assert_eq!(set_item(&with, HOOKS, ours, &hook()).unwrap(), with, "a second time changes nothing");
+        assert_eq!(remove_items(&with, HOOKS, ours, keep).unwrap(), text, "taking it out gives back the text\nwith:\n{with}");
+        with
+    }
+
+    #[test]
+    fn puts_an_element_in_and_takes_it_out_unchanged() {
+        let with = item_round_trip("{\n}\n");
+        assert_eq!(with, "{\n  \"hooks\": {\"PreToolUse\": [{\"id\": \"lajush\", \"run\": \"x\"}]}\n}\n");
+        let with = item_round_trip("{\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\"id\": \"other\"}\n    ]\n  }\n}\n");
+        assert!(with.contains("[\n      {\"id\": \"lajush\", \"run\": \"x\"},\n      {\"id\": \"other\"}"), "{with}");
+        item_round_trip("{\"hooks\": {\"PreToolUse\": []}}");
+        item_round_trip("{\"hooks\": {\"Stop\": []}}");
+        item_round_trip("{\n  // mine\n  \"hooks\": {\"PreToolUse\": [/* a */ {\"id\": \"other\"},],},\n}\n");
+        let with = item_round_trip("\u{feff}{\r\n  \"hooks\": {\r\n    \"PreToolUse\": [\r\n      {\"id\": \"other\"}\r\n    ]\r\n  }\r\n}\r\n");
+        assert!(with.contains("[\r\n      {\"id\": \"lajush\", \"run\": \"x\"},\r\n      {\"id\": \"other\"}"), "{with:?}");
+    }
+
+    #[test]
+    fn without_the_array_nothing_is_taken_out() {
+        for text in ["{\"a\": 1}", "{\"hooks\": {}}", "{\"hooks\": {\"PreToolUse\": [{\"id\": \"other\"}]}}"] {
+            assert_eq!(remove_items(text, HOOKS, ours, 0).unwrap(), text);
+            assert!(!has_item(text, HOOKS, ours).unwrap(), "{text}");
+        }
+        assert_eq!(array_depth_present("{\"hooks\": {}}", HOOKS).unwrap(), 1);
+        assert_eq!(array_depth_present("{\"hooks\": {\"PreToolUse\": []}}", HOOKS).unwrap(), 2);
+    }
+
+    #[test]
+    fn replaces_its_element_and_keeps_only_one() {
+        let text = "{\"hooks\": {\"PreToolUse\": [{\"id\": \"lajush\", \"run\": \"old\"}, {\"id\": \"other\"}, {\"id\": \"lajush\"}]}}";
+        let with = set_item(text, HOOKS, ours, &hook()).unwrap();
+        assert_eq!(with, "{\"hooks\": {\"PreToolUse\": [{\"id\": \"lajush\", \"run\": \"x\"}, {\"id\": \"other\"}]}}");
+        assert_eq!(remove_items(text, HOOKS, ours, 2).unwrap(), "{\"hooks\": {\"PreToolUse\": [ {\"id\": \"other\"}]}}");
+        let only = "{\"hooks\": {\"PreToolUse\": [{\"id\": \"lajush\"}]}, \"x\": 1}";
+        assert_eq!(remove_items(only, HOOKS, ours, 0).unwrap(), "{ \"x\": 1}");
+        assert!(!has_item(&remove_items(only, HOOKS, ours, 0).unwrap(), HOOKS, ours).unwrap());
+    }
+
+    #[test]
+    fn refuses_a_path_of_the_wrong_kind() {
+        for bad in ["{\"hooks\": {\"PreToolUse\": {}}}", "{\"hooks\": []}", "{\"hooks\": {\"PreToolUse\": [1 2]}}"] {
+            assert!(set_item(bad, HOOKS, ours, &hook()).is_err(), "{bad}");
+            assert!(remove_items(bad, HOOKS, ours, 0).is_err(), "{bad}");
+        }
     }
 }
