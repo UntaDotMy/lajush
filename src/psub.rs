@@ -46,7 +46,9 @@ impl ProcessLauncher for Launcher {
         for (i, arg) in request.args.iter_mut().enumerate() {
             if arg == "/dev/null" {
                 "NUL".clone_into(arg);
-            } else if let Some(fd) = substitution_fd(arg) && matches!(request.open_files.try_fd(fd), Some(OpenFile::PipeReader(_))) {
+            } else if let Some(fd) = substitution_fd(arg)
+                && matches!(request.open_files.try_fd(fd), Some(OpenFile::PipeReader(_)))
+            {
                 found.push((i, fd));
             }
         }
