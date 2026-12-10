@@ -1,0 +1,30 @@
+# Runs rustfmt on GitHub's runners (it is not run on the developer's PC) and
+# uploads what it would change as a patch, to be read and applied by hand.
+name: format
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust 1.99.0 with rustfmt
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --component rustfmt
+          rustup default 1.99.0
+          rustfmt --version
+      - name: Format
+        shell: bash
+        run: |
+          cargo fmt --all
+          git -c core.autocrlf=false diff > format.patch
+          git diff --stat | tail -1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: format-patch
+          path: format.patch
