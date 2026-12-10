@@ -191,6 +191,10 @@ impl Cache {
         for stage in stages(command)? {
             operands_all.extend(operands(&stage)?);
         }
+        // With no file to read, running it costs no more than finding it here.
+        if operands_all.is_empty() {
+            return None;
+        }
         let cwd = match cwd {
             Some(dir) => PathBuf::from(dir),
             None => std::env::current_dir().ok()?,
@@ -450,6 +454,18 @@ mod tests {
         });
         assert_eq!(runs.load(Ordering::SeqCst), 1);
         assert!(cache.table().running.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_commands_that_read_files_are_kept() {
+        let dir = folder("files");
+        let cwd = dir.to_str();
+        let cache = Cache::new(true);
+        assert!(cache.plan("cat f.txt | sort", cwd, 100).is_some());
+        for command in ["echo hi", "seq 1 5 | sort", "cat missing.txt"] {
+            assert!(cache.plan(command, cwd, 100).is_none(), "{command}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
