@@ -142,6 +142,8 @@ struct Hook {
     /// Checks the file the client already has: an error says why the hook
     /// would not work there.
     fits: fn(&str) -> Result<(), String>,
+    /// Something the user should know once the hook is in.
+    note: Option<&'static str>,
 }
 
 /// Whether `path` names a file called `lajush.exe`, the name by which
@@ -266,6 +268,7 @@ const CLIENTS: &[Client] = &[
             readers: &["cursor", "devin", "grok"],
             doc: "https://code.claude.com/docs/en/hooks",
             fits: |_| Ok(()),
+            note: None,
         }),
     },
     Client {
@@ -301,6 +304,7 @@ const CLIENTS: &[Client] = &[
             readers: &["grok"],
             doc: "https://cursor.com/docs/hooks",
             fits: cursor_version_1,
+            note: None,
         }),
     },
     Client {
@@ -396,7 +400,23 @@ const CLIENTS: &[Client] = &[
                 .then(|| format!(" (note: Codex reads {} instead of AGENTS.md while it is there)", over.display()));
             Ok(Rules { file: home.join("AGENTS.md"), doc: "https://developers.openai.com/codex/guides/agents-md", home, note })
         }),
-        hook: None,
+        hook: Some(Hook {
+            at: |p| {
+                let home = p.codex_home.clone().unwrap_or_else(|| p.profile.join(".codex"));
+                Ok((home.join("hooks.json"), home))
+            },
+            format: Format::Hook(&["hooks", "PreToolUse"], group_runs_lajush, "{\n}\n"),
+            // `matcher` is a regex; `Bash` covers shell commands and unified
+            // exec. The page does not say which shell runs a hook command.
+            entry: |exe| {
+                let line = hook_command(exe, "codex")?;
+                Some(serde_json::json!({"matcher": "^Bash$", "hooks": [{"type": "command", "command": line}]}).to_string())
+            },
+            readers: &[],
+            doc: "https://developers.openai.com/codex/hooks",
+            fits: |_| Ok(()),
+            note: Some(" (Codex runs it once you trust it in /hooks)"),
+        }),
     },
     Client {
         id: "grok",
@@ -429,6 +449,7 @@ const CLIENTS: &[Client] = &[
             readers: &[],
             doc: "https://docs.x.ai/build/features/hooks",
             fits: |_| Ok(()),
+            note: None,
         }),
     },
 ];
@@ -741,7 +762,11 @@ fn hook(
             return left_out(format!("{list} {reads} {shown} too and {have} no lajush server yet; put it in, then run again"));
         }
     }
-    Some(edit(&file, hook.format, &[("item", entry)], "the lajush hook", hook.doc, action, dry))
+    let mut done = edit(&file, hook.format, &[("item", entry)], "the lajush hook", hook.doc, action, dry);
+    if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut done, hook.note, action) {
+        text.push_str(note);
+    }
+    Some(done)
 }
 
 /// Does `action` to `what` (lajush's server entry, or its rule) in `file`.
