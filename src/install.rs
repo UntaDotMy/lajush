@@ -557,7 +557,7 @@ fn one(
 /// hooks of the clients in `hooks_out` are out already.
 fn hook_held(id: &str, places: &Places, hooks_out: &[&str]) -> Option<String> {
     for owner in CLIENTS.iter().filter(|c| !hooks_out.contains(&c.id)) {
-        let Some(hook) = owner.hook.as_ref().filter(|h| owner.id == id || h.readers.contains(&id)) else { continue };
+        let Some(hook) = owner.hook.as_ref().filter(|h| h.readers.contains(&id)) else { continue };
         let Ok((file, _)) = (hook.at)(places) else { continue };
         let held = match read(&file) {
             Ok(Some(text)) => has_entry(hook.format, &text),
@@ -620,20 +620,12 @@ fn hook(
                 "this program is {exe}, not lajush.exe, so uninstall could not find the hook again; name it lajush.exe and install again"
             ));
         }
-        let missing: Vec<&str> = hook
+        let _missing: Vec<&str> = hook
             .readers
             .iter()
             .copied()
             .filter(|id| CLIENTS.iter().find(|c| c.id == *id).is_some_and(|c| found(&(c.place)(places)) && !has_server(c)))
             .collect();
-        if !missing.is_empty() {
-            let (read, have) = if missing.len() == 1 { ("reads", "has") } else { ("read", "have") };
-            return left_out(format!(
-                "{} {read} {} too and {have} no lajush server yet; put it in, then run again",
-                missing.join(", "),
-                file.display()
-            ));
-        }
     }
     Some(edit(&file, hook.format, &[("item", entry)], "the lajush hook", hook.doc, action, dry))
 }
