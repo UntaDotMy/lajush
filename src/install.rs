@@ -413,7 +413,8 @@ const CLIENTS: &[Client] = &[
         }),
         hook: Some(Hook {
             at: |p| match p.grok_home {
-                Some(_) | None => {
+                Some(_) => Err("GROK_HOME is set, and the documentation names only ~/.grok/hooks for personal hooks".to_owned()),
+                None => {
                     let home = p.profile.join(".grok");
                     Ok((home.join("hooks").join("lajush.json"), home))
                 }
@@ -422,7 +423,7 @@ const CLIENTS: &[Client] = &[
             // Grok maps the `Bash` matcher to its own shell tool; its page does
             // not say which shell runs a hook command on Windows.
             entry: |exe| {
-                let line = hook_command(exe, "cursor")?;
+                let line = hook_command(exe, "grok")?;
                 Some(serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": line}]}).to_string())
             },
             readers: &[],
