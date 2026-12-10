@@ -39,8 +39,9 @@ enum Format {
     /// Markdown: [`RULE`] between the [`mdblock`] markers.
     Rule,
     /// JSON (comments allowed): the element of the array at this path (keys
-    /// from the top object) that the function picks as lajush's.
-    Hook(&'static [&'static str], fn(&serde_json::Value) -> bool),
+    /// from the top object) that the function picks as lajush's. A file
+    /// lajush makes starts as the text given last.
+    Hook(&'static [&'static str], fn(&serde_json::Value) -> bool, &'static str),
 }
 
 /// The name of lajush's entry in every client.
@@ -130,8 +131,9 @@ struct Hook {
     at: HookAt,
     /// The array the entry goes in, and how lajush's entry is told apart.
     format: Format,
-    /// The entry, given lajush's path, as JSON text.
-    entry: fn(&str) -> String,
+    /// The entry, given lajush's path, as JSON text, or `None` if lajush
+    /// cannot write one for that path.
+    entry: fn(&str) -> Option<String>,
     /// Other clients documented to read the same file: each one installed
     /// must have lajush's server, or the hook would leave it no shell.
     readers: &'static [&'static str],
@@ -223,10 +225,11 @@ const CLIENTS: &[Client] = &[
                     Ok((home.join("settings.json"), home))
                 }
             },
-            format: Format::Hook(&["hooks", "PreToolUse"], claude_hook_is_ours),
+            format: Format::Hook(&["hooks", "PreToolUse"], claude_hook_is_ours, "{\n}\n"),
+            // Run with no shell, so any path will do.
             entry: |exe| {
-                serde_json::json!({"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": exe, "args": ["hook", "claude-code"]}]})
-                    .to_string()
+                let group = serde_json::json!({"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": exe, "args": ["hook", "claude-code"]}]});
+                Some(group.to_string())
             },
             readers: &["cursor", "devin", "grok"],
             doc: "https://code.claude.com/docs/en/hooks",
@@ -399,7 +402,7 @@ fn has_entry(format: Format, text: &str) -> Result<bool, String> {
         }
         Format::Toml => Ok(toml_text::remove_table(text, TOML_TABLE)? != text),
         Format::Rule => mdblock::has_block(text),
-        Format::Hook(path, ours) => jsonc::has_item(text, path, ours),
+        Format::Hook(path, ours, _) => jsonc::has_item(text, path, ours),
     }
 }
 
@@ -409,7 +412,7 @@ fn with_entry(format: Format, old: Option<&str>, fields: &[(&str, String)]) -> R
         Format::Json(path) => jsonc::set_entry(old.unwrap_or("{\n}\n"), path, NAME, fields),
         Format::Toml => toml_text::set_table(old.unwrap_or(""), TOML_TABLE, fields),
         Format::Rule => mdblock::set_block(old.unwrap_or(""), RULE),
-        Format::Hook(path, ours) => jsonc::set_item(old.unwrap_or("{\n}\n"), path, ours, &fields[0].1),
+        Format::Hook(path, ours, new_file) => jsonc::set_item(old.unwrap_or(new_file), path, ours, &fields[0].1),
     }
 }
 
@@ -430,14 +433,14 @@ fn without_entry(format: Format, old: &str, backup: Option<&str>) -> Result<Opti
             }
             new
         }
-        Format::Hook(path, ours) => {
+        Format::Hook(path, ours, new_file) => {
             let keep = match backup.map(|b| jsonc::array_depth_present(b, path)) {
                 Some(Ok(depth)) => depth,
                 Some(Err(_)) => path.len(),
                 None => 0,
             };
             let new = jsonc::remove_items(old, path, ours, keep)?;
-            if backup.is_none() && jsonc::is_empty(&new)? {
+            if backup.is_none() && (new == new_file || jsonc::is_empty(&new)?) {
                 return Ok(None);
             }
             new
@@ -622,14 +625,21 @@ fn hook(
     if !home.exists() {
         return left_out(format!("there is no {}", home.display()));
     }
-    let entry = (hook.entry)(exe);
+    // Uninstall finds lajush's entry whatever this program's path is.
+    let mut entry = String::new();
     if action == Action::Install {
         // A hook beside no server would leave the client no shell at all.
         if !has_server(client) {
             return None;
         }
+        let Some(made) = (hook.entry)(exe) else {
+            return left_out(format!(
+                "this program's path, {exe}, has characters a shell could read otherwise; put lajush in a folder whose path has only letters, digits, -, _ and ., then install again"
+            ));
+        };
+        entry = made;
         // An entry uninstall would not know as lajush's would stay behind.
-        if let Format::Hook(_, ours) = hook.format
+        if let Format::Hook(_, ours, _) = hook.format
             && !serde_json::from_str(&entry).is_ok_and(|v: serde_json::Value| ours(&v))
         {
             return left_out(format!(
