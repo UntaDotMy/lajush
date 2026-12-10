@@ -3,7 +3,7 @@
     "version": "grep (GNU grep) 3.12",
     "path": "/home/runner/work/_temp/gnu/grep-3.12/src/grep",
     "locale": "C.UTF-8",
-    "commit": "37901b53bbe7cfa349a50269106c28cd76d3abb8"
+    "commit": "f426337e41668eef9e03c3424ab54aa6f167515a"
   },
   "cases": [
     {
@@ -225,6 +225,36 @@
     {
       "cmd": "grep -12 'match b' ctx.txt",
       "stdout": "one\ntwo\nmatch a\nthree\nfour\nfive\nmatch b\nsix\nmatch c\nseven\neight\nnine\nten\nmatch d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -1 -2 'match b' ctx.txt",
+      "stdout": "four\nfive\nmatch b\nsix\nmatch c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -2 -1 'match b' ctx.txt",
+      "stdout": "five\nmatch b\nsix\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -1n2 'match b' ctx.txt",
+      "stdout": "5-four\n6-five\n7:match b\n8-six\n9-match c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -1 -n -2 'match b' ctx.txt",
+      "stdout": "5-four\n6-five\n7:match b\n8-six\n9-match c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "grep -01 'match b' ctx.txt",
+      "stdout": "five\nmatch b\nsix\n",
       "stderr": "",
       "status": 0
     },
