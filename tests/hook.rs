@@ -13,14 +13,8 @@ const EXE: &str = env!("CARGO_BIN_EXE_lajush");
 const EVENT: &str = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
 
 fn hook(args: &[&str]) -> Output {
-    let mut child = Command::new(EXE)
-        .arg("hook")
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child =
+        Command::new(EXE).arg("hook").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(EVENT.as_bytes()).unwrap();
     child.wait_with_output().unwrap()
 }
