@@ -1450,6 +1450,20 @@ fn tail_f_follows_a_file_until_its_writer_ends() {
     assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
 }
 
+/// `tail -f` ends once its reader has gone, while its file is idle: GNU
+/// checks its output each time it would sleep. It ends quietly, with the
+/// status a failed write gives.
+#[test]
+fn tail_f_ends_when_its_reader_goes() {
+    let dir = fresh_dir("tail_f_reader");
+    std::fs::write(dir.join("f"), "a\nb\n").unwrap();
+    let start = Instant::now();
+    let got = lajush_raw(&dir, &["run", "tail -f -s 0.1 f | head -n 1; echo \"status ${PIPESTATUS[*]}\""], &[], None);
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    assert_eq!((text(&got.stdout), text(&got.stderr), got.code), ("a\nstatus 13 0\n".into(), String::new(), Some(0)));
+    assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
+}
+
 /// With several files, a header shows which one grew (none for the last
 /// one shown); a file that shrinks is reported and read from its start.
 #[test]
