@@ -606,10 +606,19 @@ fn hook(
     if !home.exists() {
         return left_out(format!("there is no {}", home.display()));
     }
+    let entry = (hook.entry)(exe);
     if action == Action::Install {
         // A hook beside no server would leave the client no shell at all.
         if !has_server(client) {
             return None;
+        }
+        // An entry uninstall would not know as lajush's would stay behind.
+        if let Format::Hook(_, ours) = hook.format
+            && !serde_json::from_str(&entry).is_ok_and(|v: serde_json::Value| ours(&v))
+        {
+            return left_out(format!(
+                "this program is {exe}, not lajush.exe, so uninstall could not find the hook again; name it lajush.exe and install again"
+            ));
         }
         let missing: Vec<&str> = hook
             .readers
@@ -626,7 +635,7 @@ fn hook(
             ));
         }
     }
-    Some(edit(&file, hook.format, &[("item", (hook.entry)(exe))], "the lajush hook", hook.doc, action, dry))
+    Some(edit(&file, hook.format, &[("item", entry)], "the lajush hook", hook.doc, action, dry))
 }
 
 /// Does `action` to `what` (lajush's server entry, or its rule) in `file`.
