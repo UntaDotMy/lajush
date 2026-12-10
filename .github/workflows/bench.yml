@@ -1,5 +1,6 @@
-# Times lajush against the latest fastsh release and PowerShell 7 and 5.1 on
-# a GitHub Windows runner; started by hand (gh workflow run bench.yml). The
+# Times lajush against the latest fastsh release, PowerShell 7 and 5.1 kept warm,
+# and Git Bash and pwsh 7 started for every call, on a GitHub Windows runner;
+# started by hand (gh workflow run bench.yml). The
 # table lands in the run's summary.
 name: bench
 

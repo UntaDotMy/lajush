@@ -1,9 +1,13 @@
-//! Warm per-call cost of one command in lajush, fastsh and PowerShell 7 and
-//! 5.1, the four interleaved in every round so drift hits all of them.
+//! Per-call cost of one command in lajush, fastsh, PowerShell 7 and 5.1 kept
+//! warm, and Git Bash and PowerShell 7 started anew for every call, the six
+//! interleaved in every round so drift hits all of them.
 //!
-//! Run with `FASTSH_EXE=<path> cargo bench --bench calls`. lajush and fastsh
-//! answer over MCP stdio (`<exe> mcp`, tool `run`); PowerShell runs as one
-//! `-Command -` process per edition that reads a command, then an end marker.
+//! Run with `FASTSH_EXE=<path> cargo bench --bench calls`; `LAJUSH_BENCH_BASH`
+//! names Git Bash's `bash.exe` (default `C:\Program Files\Git\bin\bash.exe`).
+//! lajush and fastsh answer over MCP stdio (`<exe> mcp`, tool `run`); warm
+//! PowerShell runs as one `-Command -` process per edition that reads a
+//! command, then an end marker. The new-process columns run `bash -c <cmd>`
+//! and `pwsh -NoProfile -NonInteractive -Command <cmd>`, one process a call.
 //! Every contender's first answer must hold the row's expected text, without
 //! an error, before anything is timed. The table goes to standard output and,
 //! when `GITHUB_STEP_SUMMARY` is set, to that file too; a wrong answer fails
@@ -61,11 +65,15 @@ enum Runner {
     Mcp { input: ChildStdin, output: BufReader<ChildStdout>, arg: &'static str, next_id: u64 },
     /// A PowerShell reading commands from standard input.
     Shell { input: ChildStdin, output: BufReader<ChildStdout> },
+    /// A new process for every call: `exe`, then `args`, then the command;
+    /// `bash` says whether it takes the bash command or the PowerShell one.
+    Fresh { exe: PathBuf, args: &'static [&'static str], bash: bool, dir: PathBuf },
 }
 
 struct Contender {
     name: &'static str,
-    child: Child,
+    /// The warm process, if the contender keeps one.
+    child: Option<Child>,
     runner: Runner,
 }
 
@@ -82,7 +90,7 @@ impl Contender {
             .unwrap_or_else(|e| panic!("start {}: {e}", exe.display()));
         let input = child.stdin.take().expect("piped stdin");
         let output = BufReader::new(child.stdout.take().expect("piped stdout"));
-        let mut c = Self { name, child, runner: Runner::Mcp { input, output, arg, next_id: 1 } };
+        let mut c = Self { name, child: Some(child), runner: Runner::Mcp { input, output, arg, next_id: 1 } };
         c.request(
             "initialize",
             serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "bench", "version": "0"}}),
@@ -102,7 +110,11 @@ impl Contender {
             .unwrap_or_else(|e| panic!("start {exe}: {e}"));
         let input = child.stdin.take().expect("piped stdin");
         let output = BufReader::new(child.stdout.take().expect("piped stdout"));
-        Self { name, child, runner: Runner::Shell { input, output } }
+        Self { name, child: Some(child), runner: Runner::Shell { input, output } }
+    }
+
+    fn fresh(name: &'static str, exe: PathBuf, args: &'static [&'static str], bash: bool, dir: &Path) -> Self {
+        Self { name, child: None, runner: Runner::Fresh { exe, args, bash, dir: dir.to_path_buf() } }
     }
 
     /// One message, one write.
@@ -157,6 +169,18 @@ impl Contender {
                     text.push_str(&line);
                 }
             }
+            Runner::Fresh { exe, args, bash: takes_bash, dir } => {
+                let cmd = if *takes_bash { bash } else { ps };
+                let out = Command::new(exe.as_path())
+                    .args(*args)
+                    .arg(cmd)
+                    .current_dir(dir.as_path())
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap_or_else(|e| panic!("start {}: {e}", exe.display()));
+                let failed = !out.status.success() || !out.stderr.is_empty();
+                (String::from_utf8_lossy(&out.stdout).into_owned(), failed)
+            }
         }
     }
 }
@@ -199,15 +223,23 @@ fn fixtures() -> PathBuf {
 
 fn main() {
     let fastsh = std::env::var_os("FASTSH_EXE").expect("set FASTSH_EXE to the fastsh release exe");
+    let git_bash = std::env::var_os("LAJUSH_BENCH_BASH").map_or_else(|| PathBuf::from(r"C:\Program Files\Git\bin\bash.exe"), PathBuf::from);
+    let bash_version = Command::new(&git_bash).arg("--version").output().unwrap_or_else(|e| panic!("start {}: {e}", git_bash.display()));
+    let bash_version = String::from_utf8_lossy(&bash_version.stdout).lines().next().unwrap_or_default().to_owned();
     let dir = fixtures();
     let mut all = [
         Contender::mcp("lajush", Path::new(env!("CARGO_BIN_EXE_lajush")), "command", &dir),
         Contender::mcp("fastsh", Path::new(&fastsh), "cmd", &dir),
         Contender::shell("pwsh 7", "pwsh", &dir),
         Contender::shell("PowerShell 5.1", "powershell", &dir),
+        Contender::fresh("Git Bash, new process", git_bash, &["-c"], true, &dir),
+        Contender::fresh("pwsh 7, new process", PathBuf::from("pwsh"), &["-NoProfile", "-NonInteractive", "-Command"], false, &dir),
     ];
-    let mut table = String::from(
-        "| bash command | PowerShell command | lajush | fastsh | pwsh 7 | PowerShell 5.1 | verdict |\n|---|---|---|---|---|---|---|\n",
+    let names: Vec<&str> = all.iter().map(|c| c.name).collect();
+    let mut table = format!(
+        "| bash command | PowerShell command | {} | verdict |\n|---|---|{}---|\n",
+        names.join(" | "),
+        "---|".repeat(all.len())
     );
     let mut any_wrong = false;
     for &(bash, ps, expect) in ROWS {
@@ -225,7 +257,7 @@ fn main() {
         }
         if !wrong.is_empty() {
             any_wrong = true;
-            table += &format!("| `{bash_cell}` | `{ps_cell}` | | | | | wrong answer: {} |\n", wrong.join(", "));
+            table += &format!("| `{bash_cell}` | `{ps_cell}` | {}wrong answer: {} |\n", " | ".repeat(all.len()), wrong.join(", "));
             continue;
         }
         // One discarded round warms every contender up.
@@ -250,14 +282,18 @@ fn main() {
         let cells: Vec<String> = spreads.iter().map(|s| format!("{:.3} ({:.3}–{:.3})", s.median, s.min, s.max)).collect();
         table += &format!("| `{bash_cell}` | `{ps_cell}` | {} | {verdict} |\n", cells.join(" | "));
     }
-    let note = format!("\nms per call: median of {ROUNDS} rounds (fastest–slowest round); each round's value is its median call.\n");
+    let note = format!(
+        "\nms per call: median of {ROUNDS} rounds (fastest–slowest round); each round's value is its median call. Git Bash: {bash_version}.\n"
+    );
     println!("\n{table}{note}");
     if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
         let mut f = std::fs::OpenOptions::new().append(true).create(true).open(path).expect("open the step summary");
         write!(f, "{table}{note}").expect("write the step summary");
     }
     for c in &mut all {
-        let _ = c.child.kill();
+        if let Some(child) = &mut c.child {
+            let _ = child.kill();
+        }
     }
     let _ = std::fs::remove_dir_all(dir);
     assert!(!any_wrong, "some row had a wrong answer; see the table");
