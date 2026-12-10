@@ -114,6 +114,9 @@ struct Rules {
     note: Option<String>,
 }
 
+/// Finds where a client reads the rule from; an error says why it is left out.
+type RulesAt = fn(&Places) -> Result<Rules, String>;
+
 /// An agent client lajush can be put in.
 struct Client {
     id: &'static str,
@@ -127,7 +130,7 @@ struct Client {
     fields: fn(&str) -> Vec<(&'static str, String)>,
     /// Where the client reads instructions for every project from, if
     /// anywhere lajush knows; an error says why the rule is left out.
-    rules: Option<fn(&Places) -> Result<Rules, String>>,
+    rules: Option<RulesAt>,
 }
 
 fn rules_in(home: PathBuf, file: &str, doc: &'static str) -> Result<Rules, String> {
