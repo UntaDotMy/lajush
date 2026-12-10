@@ -1,6 +1,6 @@
 //! Notes for output an agent has already been sent.
 //!
-//! A command is still run every time. When it finishes with the same status
+//! The command runs (or is answered from [`crate::cache`]) as usual. When it finishes with the same status
 //! and the same output that the same command line in the same folder gave
 //! last time, and that output is at least [`crate::config::Config::same_min`]
 //! bytes, the reply carries a one-line note in its place: when it was given,

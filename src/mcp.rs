@@ -325,7 +325,8 @@ impl Server {
     /// Runs one command in a session of its own.
     /// Runs one command in a session of its own, or answers it from the cache.
     fn run_command(&self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: &AtomicBool, cap: usize) -> Outcome {
-        self.cache.answer(command, cwd, cancel, || {
+        let wait = timeout.unwrap_or(self.config.timeout).get();
+        self.cache.answer(command, cwd, cap, wait, cancel, || {
             let mut session = self.take_session();
             let outcome = session.run_capped(command, cwd, timeout, Some(cancel), cap);
             self.give_session(session);

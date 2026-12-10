@@ -36,27 +36,46 @@ const BYTES: usize = 8 * 1024 * 1024;
 /// How often a waiting call looks at its cancel flag.
 const WAIT_POLL: Duration = Duration::from_millis(20);
 
-/// What identifies a file's content without reading it.
+/// What identifies a file's content without reading it: its size, its
+/// times, and the file itself (volume and file index), so a file renamed
+/// over it does not pass for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
     len: u64,
     modified: SystemTime,
-    created: SystemTime,
+    changed: Option<SystemTime>,
+    created: Option<SystemTime>,
+    volume: u64,
+    index: u64,
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
-    let m = std::fs::metadata(path).ok()?;
-    if !m.is_file() {
+    let s = crate::ls::win::stat(path, true, false).ok()?;
+    if s.is_dir {
         return None;
     }
-    Some(Stamp { len: m.len(), modified: m.modified().ok()?, created: m.created().ok()? })
+    Some(Stamp { len: s.size, modified: s.mtime?, changed: s.ctime, created: s.btime, volume: s.dev, index: s.ino })
 }
 
-/// A command line and the folder it runs in.
+/// A command line, the folder it runs in, and the cap its output is cut to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
     command: String,
     cwd: PathBuf,
+    cap: usize,
+}
+
+/// Takes a key out of the running list when its run ends, even by a panic.
+struct Running<'a> {
+    cache: &'a Cache,
+    key: Key,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.cache.table().running.retain(|k| *k != self.key);
+        self.cache.done.notify_all();
+    }
 }
 
 struct Entry {
@@ -94,12 +113,23 @@ impl Cache {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The answer to `command` in `cwd` (the server's folder when `None`):
-    /// a kept one still valid, marked cached, or else `run`'s.
-    pub fn answer(&self, command: &str, cwd: Option<&str>, cancel: &AtomicBool, run: impl FnOnce() -> Outcome) -> Outcome {
-        let Some((key, files)) = self.plan(command, cwd) else { return run() };
+    /// The answer to `command` in `cwd` (the server's folder when `None`),
+    /// its output cut to `cap`: a kept one still valid, marked cached, or
+    /// else `run`'s. A call that waits for an identical one running stops
+    /// waiting after `wait` (its own timeout) and runs on its own.
+    pub fn answer(
+        &self,
+        command: &str,
+        cwd: Option<&str>,
+        cap: usize,
+        wait: Duration,
+        cancel: &AtomicBool,
+        run: impl FnOnce() -> Outcome,
+    ) -> Outcome {
+        let Some((key, files)) = self.plan(command, cwd, cap) else { return run() };
         let start = Instant::now();
         let mut table = self.table();
+        let mut waited = false;
         loop {
             if let Some(found) = valid(&mut table, &key) {
                 return Outcome { cached: true, elapsed: start.elapsed(), ..found };
@@ -110,10 +140,20 @@ impl Cache {
             if cancel.load(Ordering::Acquire) {
                 return cancelled(start);
             }
+            if start.elapsed() >= wait {
+                break;
+            }
+            waited = true;
             table = self.done.wait_timeout(table, WAIT_POLL).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        // A call that waited for nothing runs at once, beside the others that did.
+        if waited || table.running.contains(&key) {
+            drop(table);
+            return run();
         }
         table.running.push(key.clone());
         drop(table);
+        let running = Running { cache: self, key };
 
         let before: Option<Vec<Stamp>> = files.iter().map(|f| stamp(f)).collect();
         let outcome = run();
@@ -124,8 +164,8 @@ impl Cache {
             && before == after
             && before.iter().flatten().all(|s| now.duration_since(s.modified).is_ok_and(|age| age >= FRESH));
 
+        let key = running.key.clone();
         let mut table = self.table();
-        table.running.retain(|k| *k != key);
         if keep && let Some(stamps) = before {
             table.entries.retain(|e| e.key != key);
             table.entries.push_back(Entry { key, files: files.into_iter().zip(stamps).collect(), outcome: outcome.clone() });
@@ -136,14 +176,20 @@ impl Cache {
             }
         }
         drop(table);
-        self.done.notify_all();
+        // Taken out of the running list, and the waiters woken, here.
+        drop(running);
         outcome
     }
 
     /// The key and the files `command` reads, if it can be cached.
-    fn plan(&self, command: &str, cwd: Option<&str>) -> Option<(Key, Vec<PathBuf>)> {
+    fn plan(&self, command: &str, cwd: Option<&str>, cap: usize) -> Option<(Key, Vec<PathBuf>)> {
         if !self.on {
             return None;
+        }
+        // Words first: most commands stop here, before any file system call.
+        let mut operands_all = Vec::new();
+        for stage in stages(command)? {
+            operands_all.extend(operands(&stage)?);
         }
         let cwd = match cwd {
             Some(dir) => PathBuf::from(dir),
@@ -153,14 +199,12 @@ impl Cache {
             return None;
         }
         let mut files = Vec::new();
-        for stage in stages(command)? {
-            for operand in operands(&stage)? {
-                let path = cwd.join(&operand);
-                std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?;
-                files.push(path);
-            }
+        for operand in operands_all {
+            let path = cwd.join(&operand);
+            std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?;
+            files.push(path);
         }
-        Some((Key { command: command.to_owned(), cwd }, files))
+        Some((Key { command: command.to_owned(), cwd, cap }, files))
     }
 }
 
@@ -276,7 +320,7 @@ fn operands(stage: &[String]) -> Option<Vec<String>> {
         let [n, script, files @ ..] = args else { return None };
         let lines: Vec<&str> = script.strip_suffix('p')?.split(',').collect();
         let ok = n == "-n" && lines.len() <= 2 && lines.iter().all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()));
-        return ok.then(|| files.to_vec()).filter(|f| f.iter().all(|f| !f.starts_with('-')));
+        return ok.then(|| files.to_vec()).filter(|f| f.iter().all(|f| !f.starts_with('-') && !f.starts_with('/')));
     }
     let spec = spec(name)?;
     let mut operands = Vec::new();
@@ -326,7 +370,8 @@ fn operands(stage: &[String]) -> Option<Vec<String>> {
     if name == "uniq" && operands.len() > 1 {
         return None;
     }
-    if operands.iter().any(|o| o == "-") {
+    // A rooted path (`/c/dir/f`) names what the shell reads differently.
+    if operands.iter().any(|o| o == "-" || o.starts_with('/')) {
         return None;
     }
     Some(operands)
@@ -342,6 +387,85 @@ mod tests {
             all.extend(operands(&stage)?);
         }
         Some(all)
+    }
+
+    fn done(text: &str) -> Outcome {
+        Outcome {
+            stdout: text.into(),
+            stderr: String::new(),
+            stdout_file: None,
+            stderr_file: None,
+            status: Status::Done { exit: 0 },
+            elapsed: Duration::ZERO,
+            cached: false,
+        }
+    }
+
+    /// A folder holding `f.txt`, written a minute ago.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lajush_cache_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f.txt"), "x\n").unwrap();
+        let file = std::fs::File::options().write(true).open(dir.join("f.txt")).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn identical_calls_running_together_share_one_run() {
+        let dir = folder("share");
+        let cwd = dir.to_str().unwrap();
+        let cache = Cache::new(true);
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let no = AtomicBool::new(false);
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
+        let (cache, runs, no) = (&cache, &runs, &no);
+        let wait = Duration::from_secs(30);
+        std::thread::scope(|s| {
+            let leader = s.spawn(move || {
+                cache.answer("cat f.txt", Some(cwd), 100, wait, no, || {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    wait_for_go.recv().unwrap();
+                    done("first\n")
+                })
+            });
+            while cache.table().running.is_empty() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let follower = s.spawn(move || {
+                cache.answer("cat f.txt", Some(cwd), 100, wait, no, || {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    done("second\n")
+                })
+            });
+            // Waiting now or arriving later, the follower takes the leader's answer.
+            std::thread::sleep(Duration::from_millis(50));
+            go.send(()).unwrap();
+            let (first, second) = (leader.join().unwrap(), follower.join().unwrap());
+            assert_eq!((first.stdout.as_str(), first.cached), ("first\n", false));
+            assert_eq!((second.stdout.as_str(), second.cached), ("first\n", true));
+        });
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert!(cache.table().running.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_that_panics_leaves_nobody_waiting() {
+        let dir = folder("panic");
+        let cwd = dir.to_str().unwrap();
+        let cache = Cache::new(true);
+        let no = AtomicBool::new(false);
+        let wait = Duration::from_secs(30);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cache.answer("cat f.txt", Some(cwd), 100, wait, &no, || panic!("run failed"))
+        }));
+        assert!(panicked.is_err());
+        assert!(cache.table().running.is_empty());
+        let next = cache.answer("cat f.txt", Some(cwd), 100, wait, &no, || done("x\n"));
+        assert_eq!((next.stdout.as_str(), next.cached), ("x\n", false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -390,6 +514,8 @@ mod tests {
             "cat 'f",
             "cat ~/f",
             "findstr x f",
+            "cat /c/f",
+            "sed -n 2p /c/f",
         ] {
             assert_eq!(files(command), None, "{command}");
         }
