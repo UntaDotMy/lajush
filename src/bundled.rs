@@ -158,7 +158,14 @@ async fn relaunch<SE: ShellExtensions>(
         child_args,
     );
     cmd.use_functions = false;
-    cmd.argv0 = Some(name);
+    // On Unix the child keeps this program's path as argv[0], as it does on
+    // Windows (which has no separate argv[0]): named `sh` or `bash` there,
+    // it would read its first argument as a script when a file of that name
+    // is in the folder.
+    #[cfg(windows)]
+    {
+        cmd.argv0 = Some(name);
+    }
     Ok(cmd.execute().await?.wait().await?.into())
 }
 
