@@ -1723,6 +1723,39 @@ fn ps_and_kill_work_on_windows_processes() {
     assert!(bad.is_empty(), "{} of 7 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `patch` applies unified and normal diffs as GNU patch 2.7 does: `-p`,
+/// `-R`, `--dry-run`, `-i`, a hunk found at an offset, new and removed
+/// files, and a failed hunk saved to `.rej` with the file kept as `.orig`.
+#[test]
+fn patch_answers_as_gnu_does() {
+    let d = command_fixtures("patch");
+    let u = "printf -- '--- a/a.txt\\n+++ b/a.txt\\n@@ -1,3 +1,4 @@\\n one\\n-two\\n+2\\n three\\n+four\\n' > u.diff; ";
+    let new = "printf -- '--- /dev/null\\n+++ b/new.txt\\n@@ -0,0 +1,2 @@\\n+n1\\n+n2\\n' > new.diff; ";
+    let del = "printf -- '--- a/gone.txt\\n+++ /dev/null\\n@@ -1,2 +0,0 @@\\n-n1\\n-n2\\n' > del.diff; ";
+    let offset = "Hunk #1 succeeded at 3 (offset 2 lines).\n";
+    let failed = "Hunk #1 FAILED at 1.\n1 out of 1 hunk FAILED -- saving rejects to file a.txt.rej\n";
+    let rows: Vec<(String, String)> = vec![
+        (format!("{u}patch -p1 < u.diff; echo $?; cat a.txt"), "patching file a.txt\n0\none\n2\nthree\nfour\n".into()),
+        (format!("{u}patch -p1 < u.diff > /dev/null; patch -R -p1 < u.diff; cat a.txt"), "patching file a.txt\none\ntwo\nthree\n".into()),
+        (format!("{u}patch --dry-run -p1 < u.diff; cat a.txt"), "checking file a.txt\none\ntwo\nthree\n".into()),
+        ("diff a.txt b.txt > n.diff; patch a.txt < n.diff; cmp a.txt b.txt && echo same".into(), "patching file a.txt\nsame\n".into()),
+        (format!("{u}patch -p1 -i u.diff; echo $?"), "patching file a.txt\n0\n".into()),
+        (format!("{u}printf 'x\\ny\\none\\ntwo\\nthree\\n' > a.txt; patch -p1 < u.diff"), format!("patching file a.txt\n{offset}")),
+        (format!("{new}patch -p1 < new.diff; cat new.txt"), "patching file new.txt\nn1\nn2\n".into()),
+        (
+            format!("printf 'n1\\nn2\\n' > gone.txt; {del}patch -p1 < del.diff; [ -e gone.txt ]; echo $?"),
+            "patching file gone.txt\n1\n".into(),
+        ),
+        (
+            format!("{u}printf 'zz\\n' > a.txt; patch -p1 < u.diff; echo $?; ls a.txt*"),
+            format!("patching file a.txt\n{failed}1\na.txt\na.txt.orig\na.txt.rej\n"),
+        ),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), out.as_str(), "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
