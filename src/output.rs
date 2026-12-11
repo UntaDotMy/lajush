@@ -282,7 +282,7 @@ impl Capped {
             let end = lines - kept_after;
             let read = |path: &str| format!("sed -n '{first},{end}p' \"{path}\"");
             let marker = marker(&format!("lines {first}-{end} of {lines}"), &raw, &format!("all {lines} lines"), read);
-            let summary = kept.as_ref().map(|k| summarize(&k.path)).unwrap_or_default();
+            let summary = kept.as_ref().map(|k| summarize(&k.path, Some((first, end)))).unwrap_or_default();
             return (format!("{}{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept);
         }
         let head_cut = incomplete_end(&head);
@@ -293,7 +293,7 @@ impl Capped {
         let end = total - tail.len() as u64;
         let read = |path: &str| format!("head -c {end} \"{path}\" | tail -c +{first}");
         let marker = marker(&format!("bytes {first}-{end} of {total}"), &raw, &format!("all {total} bytes"), read);
-        let summary = kept.as_ref().map(|k| summarize(&k.path)).unwrap_or_default();
+        let summary = kept.as_ref().map(|k| summarize(&k.path, None)).unwrap_or_default();
         (format!("{}\n{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept)
     }
 }
@@ -310,9 +310,11 @@ const SUMMARY_SCAN: u64 = 4 * 1024 * 1024;
 /// Lines summing up a cut output, read from its kept file; empty when there
 /// is nothing to say. When most lines start with a file name (as `grep -n`
 /// and compilers print them), the files most named, with their counts; and
-/// the error and warning lines, counted, the first few quoted with their
-/// line numbers.
-fn summarize(path: &Path) -> String {
+/// the error and warning lines, counted, a few quoted with their line
+/// numbers: errors first, then warnings, from the lines `cut` (first and
+/// last, counted from 1) when the reply leaves lines out, since it shows
+/// the others.
+fn summarize(path: &Path, cut: Option<(u64, u64)>) -> String {
     let Ok(file) = File::open(path) else { return String::new() };
     let whole = file.metadata().map_or(0, |m| m.len());
     let mut buf = Vec::new();
@@ -334,7 +336,8 @@ fn summarize(path: &Path) -> String {
     drop(raw);
     let mut files: std::collections::HashMap<&[u8], (usize, usize)> = std::collections::HashMap::new();
     let (mut lines, mut named, mut errors, mut warnings) = (0, 0, 0, 0);
-    let mut quoted = Vec::new();
+    // Lines that may be quoted: errors, then warnings.
+    let (mut error_lines, mut warning_lines) = (Vec::new(), Vec::new());
     let body = buf.strip_suffix(b"\n").unwrap_or(&buf);
     for (n, line) in body.split(|&b| b == b'\n').enumerate() {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -344,16 +347,22 @@ fn summarize(path: &Path) -> String {
             let first = files.len();
             files.entry(name).or_insert((first, 0)).1 += 1;
         }
-        match issue(line) {
-            Some(true) => errors += 1,
-            Some(false) => warnings += 1,
+        let (count, quotes) = match issue(line) {
+            Some(true) => (&mut errors, &mut error_lines),
+            Some(false) => (&mut warnings, &mut warning_lines),
             None => continue,
-        }
-        if quoted.len() < QUOTED {
+        };
+        *count += 1;
+        let number = n as u64 + 1;
+        if quotes.len() < QUOTED && cut.is_none_or(|(first, end)| (first..=end).contains(&number)) {
             let shown: String = String::from_utf8_lossy(line).trim().chars().take(160).collect();
-            quoted.push(format!("[line {}: {shown}]\n", n + 1));
+            quotes.push((number, shown));
         }
     }
+    warning_lines.truncate(QUOTED - error_lines.len());
+    let mut quoted = error_lines;
+    quoted.append(&mut warning_lines);
+    quoted.sort_unstable_by_key(|&(number, _)| number);
     let mut out = String::new();
     if files.len() >= 2 && named * 2 >= lines {
         let mut most: Vec<(&[u8], (usize, usize))> = files.into_iter().collect();
@@ -368,7 +377,7 @@ fn summarize(path: &Path) -> String {
         let kinds = [(errors, "error"), (warnings, "warning")];
         let counts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|&(n, w)| count(n, w)).collect();
         out.push_str(&format!("[summary: {}{scope}]\n", counts.join(", ")));
-        out.extend(quoted);
+        out.extend(quoted.into_iter().map(|(number, shown)| format!("[line {number}: {shown}]\n")));
     }
     out
 }
