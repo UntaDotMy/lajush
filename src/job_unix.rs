@@ -2,11 +2,13 @@
 //! ([`crate::job`] there; this file is that module on Unix).
 //!
 //! A [`Job`] is a session: its first process calls `setsid` before it runs
-//! (see [`prepare`]), so it and everything it starts share that session
-//! unless they start one of their own. Ending the job sends `SIGKILL` to
-//! every process in the session, found in `/proc`, and to its process group.
-//! A process that starts a session of its own (a daemon) leaves the job, as
-//! a process that breaks away from a Windows job does.
+//! (see [`prepare`]), so it and everything it starts share that session.
+//! A process started from it that begins a session of its own (a nested
+//! `timeout` does) stays in the job while its parent is there, as a child
+//! in a Windows job does. Ending the job sends `SIGKILL` to every such
+//! process, found in `/proc`, and to the session's process group. A daemon
+//! (whose parent has ended, so it moved to init) leaves the job, as a process
+//! that breaks away from a Windows job does.
 //!
 //! The kill-on-close half of a Windows job is [`watch_parent`]: a process
 //! whose parent ends (the server that owned its job) ends its own session.
@@ -71,11 +73,11 @@ impl Job {
 
     /// The ids of the processes in the job that are still running.
     pub fn process_ids(&self) -> io::Result<Vec<u32>> {
-        let sessions = self.ids().clone();
-        if sessions.is_empty() {
-            return Ok(Vec::new());
+        let mut ids = Vec::new();
+        for session in self.ids().clone() {
+            ids.extend(in_session(session)?);
         }
-        Ok(all_pids()?.into_iter().filter(|&pid| proc_stat(pid).is_some_and(|s| sessions.contains(&s.session) && !s.zombie)).collect())
+        Ok(ids)
     }
 
     /// The number of processes in the job that are still running.
@@ -113,9 +115,11 @@ impl Job {
         let Ok(sig) = i32::try_from(signal) else { return };
         let sessions = self.ids().clone();
         for session in sessions {
+            // Looked at first, as in `end_session`.
+            let tree = in_session(session).unwrap_or_default();
             // SAFETY: plain arguments; a group that is gone gives an error.
             unsafe { libc::kill(-session, sig) };
-            for pid in in_session(session).unwrap_or_default() {
+            for pid in tree {
                 // SAFETY: plain arguments.
                 unsafe { libc::kill(pid as i32, sig) };
             }
@@ -186,13 +190,15 @@ fn end_session(session: i32) {
     let (me, my_group) = unsafe { (libc::getpid(), libc::getpgid(0)) };
     let until = Instant::now() + TERMINATE_FOR;
     loop {
+        // Looked at before anything is killed: a process whose parent dies
+        // first moves to init and could no longer be found below the session.
+        let left: Vec<u32> = in_session(session).unwrap_or_default().into_iter().filter(|&p| p as i32 != me).collect();
         // The session's first group at once, unless this process is in it
         // (it would end before the rest).
         if my_group != session {
             // SAFETY: plain arguments; a group that is gone gives an error.
             unsafe { libc::kill(-session, libc::SIGKILL) };
         }
-        let left: Vec<u32> = in_session(session).unwrap_or_default().into_iter().filter(|&p| p as i32 != me).collect();
         if left.is_empty() || Instant::now() >= until {
             return;
         }
@@ -232,9 +238,24 @@ fn all_pids() -> io::Result<Vec<u32>> {
     Ok(std::fs::read_dir("/proc")?.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).collect())
 }
 
-/// The running (not ended) processes of `session`.
+/// The running (not ended) processes of `session`, and the processes they
+/// started that began a session of their own (a nested `timeout` does), and
+/// theirs: everything below the session while the parent is still there.
 fn in_session(session: i32) -> io::Result<Vec<u32>> {
-    Ok(all_pids()?.into_iter().filter(|&pid| proc_stat(pid).is_some_and(|s| s.session == session && !s.zombie)).collect())
+    let all: Vec<(u32, ProcStat)> = all_pids()?.into_iter().filter_map(|pid| Some((pid, proc_stat(pid)?))).collect();
+    let mut tree: std::collections::HashSet<u32> = all.iter().filter(|(_, s)| s.session == session).map(|&(pid, _)| pid).collect();
+    loop {
+        let before = tree.len();
+        for (pid, s) in &all {
+            if tree.contains(&s.parent) {
+                tree.insert(*pid);
+            }
+        }
+        if tree.len() == before {
+            break;
+        }
+    }
+    Ok(all.into_iter().filter(|(pid, s)| !s.zombie && tree.contains(pid)).map(|(pid, _)| pid).collect())
 }
 
 /// Ends process `pid` and waits until it has ended. The caller must keep
@@ -407,6 +428,26 @@ mod tests {
         drop(job);
         child.wait().unwrap();
         assert!(wait_for(|| ids.iter().all(|&p| p == child.id() || !process_alive(p))));
+    }
+
+    /// A child that begins a session of its own (as a nested `timeout`
+    /// does) stays in the job while its parent is there.
+    #[test]
+    fn a_nested_session_stays_in_the_job() {
+        let job = Job::new().unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", "setsid sleep 30 & wait"]).stdout(Stdio::null());
+        prepare(&mut command);
+        let mut child = command.spawn().unwrap();
+        job.assign(&child).unwrap();
+        assert!(wait_for(|| job.active_processes().unwrap() == 2), "sh and its sleep: {:?}", job.process_ids());
+        let ids = job.process_ids().unwrap();
+        let sleep = *ids.iter().find(|&&p| p != child.id()).unwrap();
+        assert!(wait_for(|| proc_stat(sleep).is_some_and(|s| s.session != child.id() as i32)), "the sleep has a session of its own");
+        assert!(job.process_ids().unwrap().contains(&sleep), "and is still in the job");
+        job.terminate(1).unwrap();
+        child.wait().unwrap();
+        assert!(wait_for(|| !process_alive(sleep)));
     }
 
     #[test]
