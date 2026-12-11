@@ -45,6 +45,7 @@ pub(crate) mod program;
 pub mod proto;
 pub mod psub;
 pub mod rev;
+pub mod rg;
 #[cfg(windows)]
 pub mod same;
 pub mod sed;
