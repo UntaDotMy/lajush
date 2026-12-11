@@ -1,8 +1,8 @@
-# Publishes a release of one lane as a GitHub release: lajush.exe with its
-# lane, build number and commit stamped in (src/stamp.rs), and SHA256SUMS.
-# alpha and beta releases are prereleases. Installed builds update only to
-# later releases of their own lane (src/update.rs). Only a commit that passed
-# the ci workflow is released.
+# Publishes a release of one lane as a GitHub release: lajush.exe (Windows) and
+# lajush-linux-x86_64 (Linux), each with its lane, build number and commit
+# stamped in (src/stamp.rs), and SHA256SUMS for both. alpha and beta releases
+# are prereleases. Installed builds update only to later releases of their own
+# lane (src/update.rs). Only a commit that passed the ci workflow is released.
 name: release
 
 on:
@@ -19,15 +19,15 @@ permissions:
   actions: read
 
 jobs:
-  release:
-    runs-on: windows-latest
+  check:
+    runs-on: ubuntu-latest
     env:
-      LANE: ${{ inputs.lane }}
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - name: Require a passing ci run on this commit
-        shell: bash
         run: |
           passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --json conclusion \
             -q 'map(select(.conclusion == "success")) | length')
@@ -37,11 +37,31 @@ jobs:
           fi
       - name: Name the release
         id: name
-        shell: bash
+        env:
+          LANE: ${{ inputs.lane }}
         run: |
           version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
           if [ "$LANE" = release ]; then tag="v$version"; else tag="v$version-$LANE.$GITHUB_RUN_NUMBER"; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            built: lajush.exe
+            asset: lajush.exe
+          # The oldest supported Ubuntu runner, so the program needs no newer glibc
+          # than its.
+          - os: ubuntu-22.04
+            built: lajush
+            asset: lajush-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    env:
+      LANE: ${{ inputs.lane }}
+    steps:
+      - uses: actions/checkout@v7
       - name: Install Rust 1.99.0
         run: |
           rustup toolchain install 1.99.0 --profile minimal
@@ -55,27 +75,44 @@ jobs:
       - name: Check the stamp
         shell: bash
         run: |
-          line=$(target/release/lajush.exe --version)
+          line=$(target/release/${{ matrix.built }} --version)
           echo "$line"
           case "$line" in
             *"($LANE "* | *"($LANE,"*) ;;
             *) echo "the program is not stamped with the $LANE lane"; exit 1 ;;
           esac
-      - name: Package
+      - name: Name it for the release
         shell: bash
         run: |
           mkdir dist
-          cp target/release/lajush.exe dist/
-          cd dist
-          sha256sum lajush.exe > SHA256SUMS
+          cp target/release/${{ matrix.built }} dist/${{ matrix.asset }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    env:
+      LANE: ${{ inputs.lane }}
+      TAG: ${{ needs.check.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Package
+        working-directory: dist
+        run: |
+          sha256sum lajush.exe lajush-linux-x86_64 > SHA256SUMS
           cat SHA256SUMS
       - name: Publish
-        shell: bash
-        env:
-          TAG: ${{ steps.name.outputs.tag }}
         run: |
           prerelease=--prerelease
           if [ "$LANE" = release ]; then prerelease=; fi
-          gh release create "$TAG" dist/lajush.exe dist/SHA256SUMS $prerelease \
-            --target "$GITHUB_SHA" --title "lajush $TAG" \
-            --notes "lajush $TAG, $LANE lane, built from $GITHUB_SHA. Builds of the $LANE lane update themselves to it; check lajush.exe against SHA256SUMS."
+          gh release create "$TAG" dist/lajush.exe dist/lajush-linux-x86_64 dist/SHA256SUMS $prerelease \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "lajush $TAG" \
+            --notes "lajush $TAG, $LANE lane, built from $GITHUB_SHA. Builds of the $LANE lane update themselves to it; check lajush.exe or lajush-linux-x86_64 against SHA256SUMS."
