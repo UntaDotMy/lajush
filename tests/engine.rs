@@ -1998,7 +1998,7 @@ fn egrep_gzip_and_dos2unix_answer_as_git_bash_does() {
             "printf 'a\\nb\\n' > u.txt; unix2dos u.txt 2>&1; od -c u.txt | head -2",
             "unix2dos: converting file u.txt to DOS format...\n0000000   a  \\r  \\n   b  \\r  \\n\n0000006\n",
         ),
-        ("printf 'a\\r\\n' | dos2unix | od -c | head -1", "0000000   a  \\n\n"),
+        ("printf 'a\\r\\n' | dos2unix | od -An -c", "   a  \\n\n"),
         ("printf 'a\\r\\n' > w.txt; dos2unix -q w.txt; echo $?", "0\n"),
     ];
     let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|&(c, out)| (c, out, "", 0)).collect();
