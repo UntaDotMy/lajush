@@ -1,6 +1,6 @@
 # lajush
 
-> **Work in progress (v0.0.1).** Only alpha prereleases exist so far ([releases](https://github.com/UntaDotMy/lajush/releases)). Interfaces, output and numbers below may change.
+> **Work in progress (v0.0.8).** v0.0.8 is the first build of the `release` lane; alpha prereleases come before it ([releases](https://github.com/UntaDotMy/lajush/releases)). Interfaces, output and numbers below may change.
 
 ![lajush run and run_batch in a terminal](docs/demo.svg)
 
