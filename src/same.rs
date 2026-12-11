@@ -9,6 +9,11 @@
 //! same server, or one whose context was compacted) still gets the output.
 //! A cut stream counts as the same only when both files hold all of it and
 //! their bytes are equal.
+//!
+//! When the stdout differs instead, neither was cut, and the lines that
+//! changed (with [`DELTA_CONTEXT`] lines around each, as unified-diff
+//! hunks) are under half of it, the reply carries those lines under a line
+//! naming a file that holds all of it ([`crate::config::Config::delta`]).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -24,12 +29,17 @@ const ENTRIES: usize = 64;
 /// Most output bytes remembered, over all commands.
 const BYTES: usize = 4 * 1024 * 1024;
 
+/// Lines of context around each change a changed output is sent as.
+const DELTA_CONTEXT: usize = 2;
+
 /// A note standing for output sent before.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Note {
     pub text: String,
     /// The note's files hold stderr too; else stderr is sent as usual.
     pub covers_stderr: bool,
+    /// The note holds the lines that changed, not a pointer to output sent before.
+    pub delta: bool,
 }
 
 /// One stream as a reply gave it: its text, and its file when it was cut.
@@ -76,6 +86,8 @@ impl Last {
 /// The outputs commands gave last time, most recent last.
 pub struct Same {
     min: Option<usize>,
+    /// Send a changed output as the lines that changed.
+    delta: bool,
     files: OutputFiles,
     last: Mutex<VecDeque<Last>>,
 }
@@ -83,8 +95,8 @@ pub struct Same {
 impl Same {
     /// Notes outputs of at least `min` bytes (none when `None`), keeping
     /// their files under `files`.
-    pub fn new(min: Option<usize>, files: OutputFiles) -> Self {
-        Self { min, files, last: Mutex::new(VecDeque::new()) }
+    pub fn new(min: Option<usize>, delta: bool, files: OutputFiles) -> Self {
+        Self { min, delta, files, last: Mutex::new(VecDeque::new()) }
     }
 
     /// The note to send instead of `outcome`'s output, if the same command in
@@ -111,6 +123,7 @@ impl Same {
                 entry.note_file = p.note_file.filter(|f| f.exists());
                 self.write_note(outcome, &mut entry)
             }
+            Some(p) if self.delta && !same && outcome.stdout.len() >= min => self.delta_note(&p, outcome),
             _ => None,
         };
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
@@ -121,6 +134,28 @@ impl Same {
             bytes -= old.size();
         }
         note
+    }
+
+    /// The lines of `outcome`'s stdout that changed since `previous` gave
+    /// its own, under a line naming a file that holds all of it; `None` when
+    /// either stdout was cut, they are the same, or the changed lines with
+    /// their context are not under half of it.
+    fn delta_note(&self, previous: &Last, outcome: &Outcome) -> Option<Note> {
+        if previous.stdout.file.is_some() || outcome.stdout_file.is_some() || previous.stdout.text == outcome.stdout {
+            return None;
+        }
+        let hunks = crate::diff::unified_hunks(previous.stdout.text.as_bytes(), outcome.stdout.as_bytes(), DELTA_CONTEXT);
+        if hunks.is_empty() || hunks.len() * 2 >= outcome.stdout.len() {
+            return None;
+        }
+        let path = output::slashed(&output::keep_text(&self.files, &outcome.stdout).ok()?);
+        let (ago, lines) = (previous.at.elapsed().as_secs(), outcome.stdout.lines().count());
+        let mut text = format!(
+            "[stdout changed since this command ran in this folder {ago} s ago; all {lines} lines are in \"{path}\" (cat \"{path}\"); \
+             the lines that changed:]\n"
+        );
+        text.push_str(&String::from_utf8_lossy(&hunks));
+        Some(Note { text, covers_stderr: false, delta: true })
     }
 
     /// The note for `outcome`, first given at `entry.at`, naming the files
@@ -144,7 +179,7 @@ impl Same {
             if !stdout_kept {
                 return None;
             }
-            return Some(Note { text, covers_stderr: outcome.stderr_file.is_some() });
+            return Some(Note { text, covers_stderr: outcome.stderr_file.is_some(), delta: false });
         }
         let mut all = outcome.stdout.clone();
         if !outcome.stderr.is_empty() {
@@ -159,7 +194,7 @@ impl Same {
         }
         let path = output::slashed(entry.note_file.as_ref()?);
         let (lines, bytes, read) = (all.lines().count(), all.len(), format!("cat \"{path}\""));
-        Some(Note { text: format!("{head}: {lines} lines, {bytes} bytes, in \"{path}\" ({read})]"), covers_stderr: true })
+        Some(Note { text: format!("{head}: {lines} lines, {bytes} bytes, in \"{path}\" ({read})]"), covers_stderr: true, delta: false })
     }
 }
 

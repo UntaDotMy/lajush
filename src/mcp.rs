@@ -41,7 +41,8 @@ Each call runs in a fresh shell: variables, functions, aliases and `cd` do not c
 The reply is stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`; \
 colour codes and text a carriage return overwrites are left out (pipe through `od -c` for raw bytes). \
 Long output keeps its first and last lines; a `[... lines A-B of N cut ...]` line names a file holding all of it and the command that prints the part cut. \
-Output the same command in the same folder gave last time comes as a `[same output as ...]` note naming a file that holds it. \
+Output the same command in the same folder gave last time comes as a `[same output as ...]` note naming a file that holds it; \
+changed output may come as the lines that changed (unified-diff hunks) under a `[stdout changed since ...]` line naming a file with all of it. \
 A read-only pipeline of built-ins over unchanged files may be answered from memory (`· cached` in the status line). \
 Calls sent together run side by side, up to the server's limit (LAJUSH_MAX_CALLS, else one per processor); later ones wait their turn. \
 Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
@@ -107,6 +108,7 @@ struct Stats {
     calls: AtomicU64,
     cached: AtomicU64,
     notes: AtomicU64,
+    deltas: AtomicU64,
     /// Bytes the commands wrote, cleaned, before cuts and notes.
     made: AtomicU64,
     /// Bytes of reply text sent.
@@ -119,20 +121,22 @@ impl Stats {
         let Some(outcome) = outcome else { return };
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.cached.fetch_add(u64::from(outcome.cached), Ordering::Relaxed);
-        self.notes.fetch_add(u64::from(note.is_some()), Ordering::Relaxed);
+        self.notes.fetch_add(u64::from(note.is_some_and(|n| !n.delta)), Ordering::Relaxed);
+        self.deltas.fetch_add(u64::from(note.is_some_and(|n| n.delta)), Ordering::Relaxed);
         self.made.fetch_add(outcome.made, Ordering::Relaxed);
         self.sent.fetch_add(sent as u64, Ordering::Relaxed);
     }
 
-    /// As in `2 calls, 1 answered from the cache, 1 same-output note, output 8000 bytes, sent 4100`.
+    /// As in `2 calls, 1 answered from the cache, 1 same-output note, 0 changed-output deltas, output 8000 bytes, sent 4100`.
     fn line(&self) -> String {
         let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
         let plural = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         format!(
-            "{}, {} answered from the cache, {}, output {} bytes, sent {} bytes",
+            "{}, {} answered from the cache, {}, {}, output {} bytes, sent {} bytes",
             plural(get(&self.calls), "call"),
             get(&self.cached),
             plural(get(&self.notes), "same-output note"),
+            plural(get(&self.deltas), "changed-output delta"),
             get(&self.made),
             get(&self.sent),
         )
@@ -243,7 +247,7 @@ enum Message {
 impl Server {
     fn new(core: Arc<Core>, input: ReadLine, output: Box<dyn Write + Send>) -> Self {
         Self {
-            same: Same::new(core.config.same_min, core.config.output_files.clone()),
+            same: Same::new(core.config.same_min, core.config.delta, core.config.output_files.clone()),
             core,
             state: Mutex::new(State { free_threads: 1, ..State::default() }),
             turn: Condvar::new(),
