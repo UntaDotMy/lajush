@@ -157,7 +157,10 @@ impl Relay {
         }
         let idle = id.is_some() && lock(&self.shared).pending.is_empty();
         // A core moved to on `initialize` has answered it already, to the client.
-        if idle && let Some(greeting) = self.move_to_update() && method == Some("initialize") {
+        if idle
+            && let Some(greeting) = self.move_to_update()
+            && method == Some("initialize")
+        {
             let _state = lock(&self.shared);
             let mut stdout = io::stdout().lock();
             let _ = writeln!(stdout, "{greeting}").and_then(|()| stdout.flush());
@@ -179,9 +182,7 @@ impl Relay {
     /// core answers; returns that answer. A core that cannot start or
     /// answer is left, with the update, and the running core stays.
     fn move_to_update(&mut self) -> Option<Value> {
-        if self.said.initialize.is_none() {
-            return None;
-        }
+        self.said.initialize.as_ref()?;
         let update = new_update(&self.program, &mut self.known)?;
         match self.start_copy(&update) {
             Ok((core, greeting)) => {
