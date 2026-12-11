@@ -2101,20 +2101,28 @@ fn websearch_prints_what_marginalia_finds() {
 }
 
 /// `peek` shows a short file whole and a long one as a map of its headings
-/// with their line numbers; `--section`, `--find` and `--lines` show a part,
+/// with their line numbers; `--section`, `--find`, `--query` and `--lines` show a part,
 /// `--full` all of it.
 #[test]
 fn peek_reads_a_long_file_in_parts() {
     let d = command_fixtures("peek");
     // 4 headings, each over the numbers 1 to 300: 1204 lines, 4408 bytes.
     let make = "for n in 1 2 3 4; do echo \"## Part $n\"; seq 300; done > a.md; ";
-    let map = "[1204 lines, 4408 bytes; read a part with --section TEXT, --find TEXT or --lines A-B, all of it with --full]\n\
+    let map = "[1204 lines, 4408 bytes; read a part with --section TEXT, --find TEXT, --query WORDS or --lines A-B, all of it with --full]\n\
                1: ## Part 1\n302: ## Part 2\n603: ## Part 3\n904: ## Part 4\n";
     let rows: Vec<(String, &str, &str, i32)> = vec![
         (format!("{make}peek a.md"), map, "", 0),
         (format!("{make}peek --section 'part 4' a.md | head -3"), "[lines 904-1204 of 1204]\n## Part 4\n1\n", "", 0),
         (format!("{make}peek --find 299 a.md"), "300: 299\n601: 299\n902: 299\n1203: 299\n", "", 0),
         (format!("{make}peek --lines 2-3 a.md"), "[lines 2-3 of 1204]\n1\n2\n", "", 0),
+        // Parts of 40 lines at most; the four holding 299 score the same, so
+        // they come in the order they are in.
+        (
+            format!("{make}peek --query 299 a.md | head -2"),
+            "[4 of 4 parts hold a word of '299', best first]\n[lines 281-301, under ## Part 1]\n",
+            "",
+            0,
+        ),
         (format!("{make}peek --full a.md | wc -l"), "1204\n", "", 0),
         (format!("{make}peek --section nope a.md; echo $?"), "1\n", "peek: a.md: no heading holds 'nope'\n", 0),
         (format!("{make}peek --lines 0 a.md; echo $?"), "2\n", "peek: --lines takes A-B, A- or A (lines from 1), not '0'\n", 0),

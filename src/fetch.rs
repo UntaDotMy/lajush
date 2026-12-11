@@ -13,7 +13,8 @@
 //! A page's markdown up to 3 KiB is shown whole; a longer one as a map of
 //! its headings with their line numbers ([`crate::outline`]), so that only
 //! the part needed is read: `--section TEXT` (the part under the first
-//! heading holding TEXT), `--find TEXT` (the lines holding it), `--lines
+//! heading holding TEXT), `--find TEXT` (the lines holding it), `--query
+//! WORDS` (the parts most about those words, best first), `--lines
 //! A-B`, or `--full` (all of it). Other text is shown whole unless one of
 //! these is given.
 //!
@@ -35,7 +36,7 @@ use crate::tool::{Io, tool};
 
 tool!(Fetch, "fetch", "read a web page as markdown", run);
 
-const USAGE: &str = "usage: fetch [-o FILE] [--raw] [--fresh] [-H 'Name: value'] [--max-bytes N] [--timeout S] [--section TEXT | --find TEXT | --lines A-B | --full] URL";
+const USAGE: &str = "usage: fetch [-o FILE] [--raw] [--fresh] [-H 'Name: value'] [--max-bytes N] [--timeout S] [--section TEXT | --find TEXT | --query WORDS | --lines A-B | --full] URL";
 
 /// An answer.
 #[derive(Clone)]

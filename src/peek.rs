@@ -2,7 +2,8 @@
 //! shown whole; longer, as a map of its headings (markdown `#` lines, or
 //! the lines that start a `fn`, `struct`, `class`, `def`, … in code) with
 //! their line numbers. Then `--section TEXT` shows the part under the first
-//! heading holding TEXT, `--find TEXT` the lines holding it, `--lines A-B`
+//! heading holding TEXT, `--find TEXT` the lines holding it, `--query
+//! WORDS` the parts most about those words (best first), `--lines A-B`
 //! those lines, and `--full` all of it. Status: 0; 1 when the file cannot
 //! be read or nothing matches; 2 for a bad command line.
 
@@ -13,7 +14,7 @@ use crate::tool::{Io, tool};
 
 tool!(Peek, "peek", "read a long file in parts: its map, then a section", run);
 
-const USAGE: &str = "usage: peek [--section TEXT | --find TEXT | --lines A-B | --full] FILE";
+const USAGE: &str = "usage: peek [--section TEXT | --find TEXT | --query WORDS | --lines A-B | --full] FILE";
 
 fn run(io: &mut Io, args: &[&str]) -> u8 {
     let mut ask = Ask::default();
