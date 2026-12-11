@@ -385,6 +385,7 @@ fn operands(stage: &[String]) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::KeptFile;
 
     fn files(command: &str) -> Option<Vec<String>> {
         let mut all = Vec::new();
@@ -466,6 +467,23 @@ mod tests {
         for command in ["echo hi", "seq 1 5 | sort", "cat missing.txt"] {
             assert!(cache.plan(command, cwd, 100).is_none(), "{command}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_answer_naming_a_removed_kept_file_is_not_given() {
+        let dir = folder("kept");
+        let cwd = dir.to_str();
+        let kept = dir.join("kept.txt");
+        std::fs::write(&kept, "all of it\n").unwrap();
+        let cache = Cache::new(true);
+        let no = AtomicBool::new(false);
+        let wait = Duration::from_secs(30);
+        let cut = || Outcome { stdout_file: Some(KeptFile { path: kept.clone(), whole: true }), ..done("cut\n") };
+        assert!(!cache.answer("cat f.txt", cwd, 100, wait, &no, cut).cached);
+        assert!(cache.answer("cat f.txt", cwd, 100, wait, &no, cut).cached);
+        std::fs::remove_file(&kept).unwrap();
+        assert!(!cache.answer("cat f.txt", cwd, 100, wait, &no, || done("x\n")).cached);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

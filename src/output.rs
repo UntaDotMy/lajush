@@ -741,6 +741,25 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_quotes_cleaned_lines() {
+        let files = files_in("summary_clean");
+        let mut c = Capped::with_files(200, &files);
+        let mut text = String::new();
+        for i in 1..=300 {
+            match i {
+                150 => text.push_str("\x1b[31merror\x1b[0m: \x1b[1mbad thing\x1b[0m\n"),
+                160 => text.push_str("working 10%\rworking 99%\rwarning: slow\n"),
+                _ => text.push_str(&format!("step {i}\n")),
+            }
+        }
+        c.push(text.as_bytes());
+        let out = c.finish();
+        let want = ["[summary: 1 error line, 1 warning line]", "[line 150: error: bad thing]", "[line 160: warning: slow]"];
+        assert_eq!(summary(&out), want, "{out:?}");
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
     fn a_summary_reads_only_the_start_of_a_huge_output() {
         let files = files_in("summary_huge");
         let mut c = Capped::with_files(200, &files);

@@ -895,3 +895,46 @@ fn the_server_sums_up_its_calls_on_stderr_when_it_ends() {
         assert!(line.contains(part), "{part:?} missing from {line:?}");
     }
 }
+
+/// With nobody reading its stderr any more, the server still ends cleanly
+/// and removes its kept files.
+#[test]
+fn a_closed_stderr_does_not_stop_the_server_cleaning_up() {
+    let dir = scratch("closed_stderr");
+    let out = dir.join("out");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
+        .arg("mcp")
+        .current_dir(&dir)
+        .env("LAJUSH_OUTPUT_DIR", &out)
+        .env("LAJUSH_OUTPUT_CAP", "100")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let init = json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}});
+    let messages = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run", "arguments": {"command": "seq 1 500"}}}),
+    ];
+    for m in &messages {
+        writeln!(stdin, "{m}").unwrap();
+    }
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(stdout.read_line(&mut line).unwrap() > 0, "the server ended");
+        if serde_json::from_str::<Value>(&line).unwrap()["id"] == json!(2) {
+            break;
+        }
+    }
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "{line}");
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(0));
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+}
