@@ -752,10 +752,6 @@ fn exited_zero(status: &Status) -> bool {
     matches!(status, Status::Done { exit: 0 } | Status::Background { exit: 0 })
 }
 
-/// The text a batch returns, and whether it is a tool error: each command's
-/// part in the order given (each already cut to its share of twice the cap,
-/// at least [`MIN_BATCH_SHARE`]), then a summary. It is an error when no
-/// command exited 0.
 /// Where one command of a batch is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Slot {
@@ -818,6 +814,10 @@ fn next_slot(slots: &Mutex<Vec<Slot>>, changed: &Condvar, batch: &BatchArgs, can
     }
 }
 
+/// The text a batch returns, and whether it is a tool error: each command's
+/// part in the order given (each already cut to its share of twice the cap,
+/// at least [`MIN_BATCH_SHARE`]), then a summary. It is an error when no
+/// command exited 0.
 fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], slots: &[Slot], notes: &[Option<Note>], ms: u128) -> (String, bool) {
     let mut text = String::new();
     let mut zero = 0;
