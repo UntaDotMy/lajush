@@ -310,16 +310,10 @@ fn compare_files(io: &mut Io, o: &Options, left: &str, right: &str, inner: bool)
         return if write(io, text.as_bytes()).is_err() { BROKEN_PIPE_STATUS } else { 1 };
     }
     let (la, lb) = (split_lines(ab), split_lines(bb));
-    let changes = edit_script(&la.lines, &lb.lines, o);
-    if changes.is_empty() && la.no_newline == lb.no_newline {
+    let changes = changes_between(&la, &lb, o);
+    if changes.is_empty() {
         return report_same(io);
     }
-    let changes = if changes.is_empty() {
-        // Only the final newline differs: the last line changes.
-        vec![Change { a: (la.lines.len() - 1, la.lines.len()), b: (lb.lines.len() - 1, lb.lines.len()) }]
-    } else {
-        changes
-    };
     let mut text = Vec::new();
     if o.format == Format::Brief {
         text.extend_from_slice(format!("Files {left} and {right} differ\n").as_bytes());
@@ -393,6 +387,37 @@ fn key(line: &[u8], o: &Options) -> Vec<u8> {
 }
 
 /// The changes that turn `a` into `b`, in order.
+/// The changes that turn `a` into `b`; none when they are the same.
+fn changes_between(a: &Lines, b: &Lines, o: &Options) -> Vec<Change> {
+    let changes = edit_script(&a.lines, &b.lines, o);
+    if changes.is_empty() && a.no_newline != b.no_newline {
+        // Only the final newline differs: the last line changes.
+        return vec![Change { a: (a.lines.len() - 1, a.lines.len()), b: (b.lines.len() - 1, b.lines.len()) }];
+    }
+    changes
+}
+
+/// The unified-diff hunks (no `---` and `+++` lines) that turn `a` into
+/// `b`, with `context` lines around each change; empty when they are the same.
+pub(crate) fn unified_hunks(a: &[u8], b: &[u8], context: usize) -> Vec<u8> {
+    let o = Options {
+        format: Format::Unified(context),
+        ignore_case: false,
+        ignore_all_space: false,
+        ignore_space_change: false,
+        strip_cr: false,
+        recursive: false,
+        new_file: false,
+        text: true,
+        report_same: false,
+        switches: Vec::new(),
+    };
+    let (la, lb) = (split_lines(a), split_lines(b));
+    let mut out = Vec::new();
+    render(&mut out, o.format, &la, &lb, &changes_between(&la, &lb, &o));
+    out
+}
+
 fn edit_script(a: &[&[u8]], b: &[&[u8]], o: &Options) -> Vec<Change> {
     let mut ids = std::collections::HashMap::new();
     let mut id = |line: &[u8]| -> u32 {
@@ -614,7 +639,15 @@ fn hunks(changes: &[Change], ctx: usize) -> Vec<&[Change]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Format, Options, edit_script, render, split_lines};
+    use super::{Format, Options, edit_script, render, split_lines, unified_hunks};
+
+    #[test]
+    fn hunks_alone_with_their_context() {
+        let (a, b) = (b"1\n2\n3\n4\n5\n6\n7\n", b"1\n2\n3\nfour\n5\n6\n7\n");
+        assert_eq!(unified_hunks(a, b, 2), b"@@ -2,5 +2,5 @@\n 2\n 3\n-4\n+four\n 5\n 6\n");
+        assert_eq!(unified_hunks(a, a, 2), b"");
+        assert_eq!(unified_hunks(b"x\n", b"x", 0), b"@@ -1 +1 @@\n-x\n+x\n\\ No newline at end of file\n");
+    }
 
     fn opts() -> Options {
         Options {
