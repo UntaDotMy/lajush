@@ -1779,7 +1779,7 @@ const TEST_ZIP_HEX: &str = concat!(
 fn unzip_answers_as_info_zip_does() {
     let d = command_fixtures("unzip");
     let bytes: Vec<u8> = (0..TEST_ZIP_HEX.len()).step_by(2).map(|i| u8::from_str_radix(&TEST_ZIP_HEX[i..i + 2], 16).unwrap()).collect();
-    std::fs::write(d.join("t.zip"), bytes).unwrap();
+    let archive = |dir: &Path| std::fs::write(dir.join("t.zip"), &bytes).unwrap();
     let listing = concat!(
         "Archive:  t.zip\n",
         "  Length      Date    Time    Name\n",
@@ -1791,8 +1791,9 @@ fn unzip_answers_as_info_zip_does() {
     );
     let extracted = "Archive:  t.zip\n  inflating: out/sub/big.txt         \n  inflating: out/a.txt               \nhello zip\n200\n";
     let replace = "replace sub/big.txt? [y]es, [n]o, [A]ll, [N]one, [r]ename:  NULL\n(EOF or read error, treating as \"[N]one\" ...)\n";
-    let bad = outcomes_differ(
+    let bad = outcomes_differ_with(
         &d,
+        archive,
         &[
             ("unzip -l t.zip", listing, "", 0),
             ("unzip -d out t.zip; cat out/a.txt; wc -l < out/sub/big.txt", extracted, "", 0),
@@ -1950,10 +1951,17 @@ fn command_fixtures(name: &str) -> TempDir {
 /// Runs each row in freshly made fixtures; returns the rows whose
 /// stdout, stderr or status differ from the expected ones.
 fn outcomes_differ(dir: &Path, cases: &[(&str, &str, &str, i32)]) -> Vec<String> {
+    outcomes_differ_with(dir, |_| {}, cases)
+}
+
+/// As [`outcomes_differ`], with `extra` adding files after the fixtures are
+/// made for each row.
+fn outcomes_differ_with(dir: &Path, extra: impl Fn(&Path), cases: &[(&str, &str, &str, i32)]) -> Vec<String> {
     cases
         .iter()
         .filter_map(|&(script, out, err, code)| {
             fill_command_fixtures(dir);
+            extra(dir);
             let o = lajush_in(dir, &["run", script]);
             let got = (o.code, o.stdout.as_str(), o.stderr.as_str());
             (got != (Some(code), out, err)).then(|| format!("{script}\n  want: {:?}\n  got:  {got:?}", (code, out, err)))
