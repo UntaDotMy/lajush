@@ -4,7 +4,8 @@
 //! starts, lajush rewrites two kinds of argument (each only when it is the
 //! whole argument):
 //!
-//! - `/dev/null` becomes `NUL`, as Git Bash passes it to Windows programs.
+//! - `/dev/null` becomes `NUL` on Windows, as Git Bash passes it to Windows
+//!   programs (elsewhere the device is there to open).
 //! - `/dev/fd/N` with N the read end of a pipe, the name `<(…)` passes, is read
 //!   to its end into a temporary file, and the program gets that file's path;
 //!   the file is removed once the program ends. Git Bash passes
@@ -44,7 +45,7 @@ impl ProcessLauncher for Launcher {
     fn spawn(&self, mut request: LaunchRequest) -> Result<ChildProcess, std::io::Error> {
         let mut found = Vec::new();
         for (i, arg) in request.args.iter_mut().enumerate() {
-            if arg == "/dev/null" {
+            if cfg!(windows) && arg == "/dev/null" {
                 "NUL".clone_into(arg);
             } else if let Some(fd) = substitution_fd(arg)
                 && matches!(request.open_files.try_fd(fd), Some(OpenFile::PipeReader(_)))
