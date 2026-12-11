@@ -257,7 +257,7 @@ fn members(data: &[u8]) -> Result<Vec<Member>, String> {
 }
 
 /// `name` as stored: `/` separators, no drive or leading `/`.
-fn stored_name(name: &str) -> String {
+pub(crate) fn stored_name(name: &str) -> String {
     let name = name.replace('\\', "/");
     let name = name.split_once(':').filter(|(d, _)| d.len() == 1).map_or(name.as_str(), |(_, r)| r);
     name.trim_start_matches('/').to_owned()
@@ -265,7 +265,7 @@ fn stored_name(name: &str) -> String {
 
 /// Where a member goes, under the folder it is unpacked in: its stored name,
 /// with `\` read as `/`; `None` when a part of it is `..`.
-fn place_of(name: &str) -> Option<String> {
+pub(crate) fn place_of(name: &str) -> Option<String> {
     let relative = stored_name(name);
     (!relative.split('/').any(|p| p == "..")).then_some(relative)
 }
