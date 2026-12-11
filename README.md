@@ -2,6 +2,8 @@
 
 > **Work in progress (v0.0.1).** Only alpha prereleases exist so far ([releases](https://github.com/UntaDotMy/lajush/releases)). Interfaces, output and numbers below may change.
 
+![lajush run and run_batch in a terminal](docs/demo.svg)
+
 A fast, native command runner for AI agents on Windows (and, newer, Linux). One Rust executable runs bash command lines in a bash-compatible shell kept warm in a worker process, with built-ins that start no new process per command, and serves them over MCP as two tools, `run` and `run_batch`.
 
 ## Install

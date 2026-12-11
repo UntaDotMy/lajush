@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="400" viewBox="0 0 860 400" role="img" aria-label="lajush run and run_batch in a terminal">
+<style>
+text{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;opacity:0}
+.cmd{fill:#e6edf3;font-weight:bold}.out{fill:#c9d1d9}.dim{fill:#7d8590}.err{fill:#ff7b72}.note{fill:#3fb950;font-style:italic}
+@keyframes k1{0%,1.43%{opacity:0}2.14%,22.38%{opacity:1}23.57%,100%{opacity:0}}
+#l1{animation:k1 21s linear infinite}
+@keyframes k2{0%,5.90%{opacity:0}6.62%,22.38%{opacity:1}23.57%,100%{opacity:0}}
+#l2{animation:k2 21s linear infinite}
+@keyframes k3{0%,6.48%{opacity:0}7.19%,22.38%{opacity:1}23.57%,100%{opacity:0}}
+#l3{animation:k3 21s linear infinite}
+@keyframes k4{0%,25.24%{opacity:0}25.95%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l4{animation:k4 21s linear infinite}
+@keyframes k5{0%,29.71%{opacity:0}30.43%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l5{animation:k5 21s linear infinite}
+@keyframes k6{0%,30.29%{opacity:0}31.00%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l6{animation:k6 21s linear infinite}
+@keyframes k7{0%,30.86%{opacity:0}31.57%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l7{animation:k7 21s linear infinite}
+@keyframes k8{0%,31.43%{opacity:0}32.14%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l8{animation:k8 21s linear infinite}
+@keyframes k9{0%,32.00%{opacity:0}32.71%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l9{animation:k9 21s linear infinite}
+@keyframes k10{0%,32.57%{opacity:0}33.29%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l10{animation:k10 21s linear infinite}
+@keyframes k11{0%,33.14%{opacity:0}33.86%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l11{animation:k11 21s linear infinite}
+@keyframes k12{0%,33.71%{opacity:0}34.43%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l12{animation:k12 21s linear infinite}
+@keyframes k13{0%,34.29%{opacity:0}35.00%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l13{animation:k13 21s linear infinite}
+@keyframes k14{0%,34.86%{opacity:0}35.57%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l14{animation:k14 21s linear infinite}
+@keyframes k15{0%,35.43%{opacity:0}36.14%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l15{animation:k15 21s linear infinite}
+@keyframes k16{0%,36.00%{opacity:0}36.71%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l16{animation:k16 21s linear infinite}
+@keyframes k17{0%,36.57%{opacity:0}37.29%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l17{animation:k17 21s linear infinite}
+@keyframes k18{0%,37.14%{opacity:0}37.86%,60.48%{opacity:1}61.67%,100%{opacity:0}}
+#l18{animation:k18 21s linear infinite}
+@keyframes k19{0%,63.33%{opacity:0}64.05%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l19{animation:k19 21s linear infinite}
+@keyframes k20{0%,67.81%{opacity:0}68.52%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l20{animation:k20 21s linear infinite}
+@keyframes k21{0%,68.38%{opacity:0}69.10%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l21{animation:k21 21s linear infinite}
+@keyframes k22{0%,68.95%{opacity:0}69.67%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l22{animation:k22 21s linear infinite}
+@keyframes k23{0%,69.52%{opacity:0}70.24%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l23{animation:k23 21s linear infinite}
+@keyframes k24{0%,70.10%{opacity:0}70.81%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l24{animation:k24 21s linear infinite}
+@keyframes k25{0%,70.67%{opacity:0}71.38%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l25{animation:k25 21s linear infinite}
+@keyframes k26{0%,71.24%{opacity:0}71.95%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l26{animation:k26 21s linear infinite}
+@keyframes k27{0%,71.81%{opacity:0}72.52%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l27{animation:k27 21s linear infinite}
+@keyframes k28{0%,72.38%{opacity:0}73.10%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l28{animation:k28 21s linear infinite}
+@keyframes k29{0%,72.95%{opacity:0}73.67%,98.57%{opacity:1}99.76%,100%{opacity:0}}
+#l29{animation:k29 21s linear infinite}
+</style>
+<rect width="860" height="400" rx="8" fill="#0d1117"/>
+<circle cx="20" cy="18" r="6" fill="#ff5f57"/><circle cx="40" cy="18" r="6" fill="#febc2e"/><circle cx="60" cy="18" r="6" fill="#28c840"/>
+<text id="l1" class="cmd" x="16" y="50">$ lajush run &quot;sort data.txt | awk '{s+=$2} END{print s}'&quot;</text>
+<text id="l2" class="out" x="16" y="70">6</text>
+<text id="l3" class="note" x="16" y="90"># bash syntax, sort and awk built in: no Git Bash, no WSL</text>
+<text id="l4" class="cmd" x="16" y="50">$ lajush run_batch &quot;echo one&quot; &quot;ls nope&quot; &quot;seq 3 | wc -l&quot;</text>
+<text id="l5" class="dim" x="16" y="70">[1] echo one</text>
+<text id="l6" class="out" x="16" y="90">one</text>
+<text id="l7" class="dim" x="16" y="110">[exit 0 · 37 ms]</text>
+<text id="l8" class="out" x="16" y="130"></text>
+<text id="l9" class="dim" x="16" y="150">[2] ls nope</text>
+<text id="l10" class="dim" x="16" y="170">[stderr]</text>
+<text id="l11" class="err" x="16" y="190">ls: cannot access 'nope': No such file or directory</text>
+<text id="l12" class="dim" x="16" y="210">[exit 2 · 43 ms]</text>
+<text id="l13" class="out" x="16" y="230"></text>
+<text id="l14" class="dim" x="16" y="250">[3] seq 3 | wc -l</text>
+<text id="l15" class="out" x="16" y="270">3</text>
+<text id="l16" class="dim" x="16" y="290">[exit 0 · 48 ms]</text>
+<text id="l17" class="out" x="16" y="310"></text>
+<text id="l18" class="dim" x="16" y="330">[batch: 3 commands, 2 exited 0 · 49 ms]</text>
+<text id="l19" class="cmd" x="16" y="50">$ lajush run 'seq 100000'</text>
+<text id="l20" class="out" x="16" y="70">1</text>
+<text id="l21" class="out" x="16" y="90">2</text>
+<text id="l22" class="note" x="16" y="110"># … lines 3 to 538 …</text>
+<text id="l23" class="out" x="16" y="130">539</text>
+<text id="l24" class="dim" x="16" y="150">[... 584800 bytes cut; all 588895 are in &quot;%TEMP%/lajush-output/lajush-output-22608-0.txt&quot; ...]</text>
+<text id="l25" class="out" x="16" y="170">99660</text>
+<text id="l26" class="note" x="16" y="190"># … lines 99661 to 99999 …</text>
+<text id="l27" class="out" x="16" y="210">100000</text>
+<text id="l28" class="dim" x="16" y="230">[exit 0 · 85 ms]</text>
+<text id="l29" class="note" x="16" y="250"># 881 lines printed, not 100000: all of it waits in that file</text>
+</svg>
