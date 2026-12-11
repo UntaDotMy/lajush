@@ -82,13 +82,7 @@ pub fn main() -> u8 {
             return 2;
         }
     };
-    // One runtime thread: requests run one at a time, and a thread per core
-    // cost startup time (WSL, 12 cores: 16 threads down to 5, 50 `lajush run
-    // true` about 400 ms down to 345, pipelines as fast). Not a current-thread
-    // runtime: brush runs pipeline stages and `&` lists on blocking threads
-    // with `Handle::block_on`, which there cannot drive IO or timers unless a
-    // thread is in `Runtime::block_on`, and between requests this one is not.
-    let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() {
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("lajush worker: cannot start runtime: {e}");
