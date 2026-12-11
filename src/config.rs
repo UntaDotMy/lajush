@@ -100,7 +100,7 @@ impl Default for Config {
         Self {
             frame_limit: 16 * 1024 * 1024,
             timeout: CallTimeout(Duration::from_secs(120)),
-            output_cap: 8 * 1024,
+            output_cap: 4 * 1024,
             output_files: OutputFiles {
                 dir: std::env::temp_dir().join("lajush-output"),
                 file_cap: 16 * 1024 * 1024,

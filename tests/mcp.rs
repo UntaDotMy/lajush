@@ -625,7 +625,7 @@ fn kept_ends(text: &str) -> (&str, &str) {
 /// Output past the cap keeps whole lines from its start and end, at most
 /// half the cap each, names the lines cut, and keeps all of it in a file
 /// the reply names, removed when the server ends. Overwritten progress
-/// lines are dropped before the cap is counted. The cap is 8 KiB a stream
+/// lines are dropped before the cap is counted. The cap is 4 KiB a stream
 /// by default.
 #[test]
 fn long_output_is_cut_by_lines_and_kept_whole_in_a_file() {
