@@ -98,8 +98,15 @@ fn parse_args(args: &[&str]) -> Result<Options, String> {
                 "--forward" => o.forward = true,
                 "--silent" | "--quiet" => o.silent = true,
                 "--remove-empty-files" => o.remove_empty = true,
-                "--force" | "--batch" | "--no-backup-if-mismatch" | "--backup-if-mismatch" | "--unified" | "--normal" | "--binary"
-                | "--posix" | "--verbose" => {}
+                "--force"
+                | "--batch"
+                | "--no-backup-if-mismatch"
+                | "--backup-if-mismatch"
+                | "--unified"
+                | "--normal"
+                | "--binary"
+                | "--posix"
+                | "--verbose" => {}
                 _ => return Err(format!("unrecognized option '{a}'")),
             }
         } else {
