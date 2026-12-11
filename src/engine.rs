@@ -63,6 +63,7 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("timeout", Registration::of::<crate::timeout::Timeout>());
     #[cfg(windows)]
     builtins.register_if_absent("awk", Registration::of::<crate::awk::Awk>());
+    builtins.register_if_absent("rev", Registration::of::<crate::rev::Rev>());
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }
