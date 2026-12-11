@@ -1966,9 +1966,11 @@ fn bash_and_sh_run_a_new_shell() {
             ("bash -c 'echo \"$#:$*\"' n a 'b c'", "2:a b c\n", "", 0),
             ("mkdir w && cd w && sh -c 'mkdir sub; cd sub; basename \"$PWD\"'; basename \"$PWD\"", "sub\nw\n", "", 0),
             ("bash -o pipefail -c 'false | true'; echo $?", "1\n", "", 0),
+            ("sh -c 'type -t grep'; bash -c 'type -t sh'", "builtin\nbuiltin\n", "", 0),
+            ("mkdir sh bash && sh -c 'echo ok' && bash -c 'echo ok'", "ok\nok\n", "", 0),
         ],
     );
-    assert!(bad.is_empty(), "{} of 12 differ:\n{}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty(), "{} of 14 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
 /// `egrep`/`fgrep` (GNU grep 3.0's scripts), `gzip`/`gunzip`/`zcat` (GNU
@@ -2035,7 +2037,8 @@ fn pgrep_and_pkill_find_processes_by_name() {
         &d,
         &[
             (
-                "ping -n 30 127.0.0.1 >/dev/null & sleep 1; pgrep -x ping >/dev/null && echo found; pkill -x ping; sleep 1; pgrep -x ping; echo $?",
+                "cp \"$(command -v ping)\" lajushping.exe && { ./lajushping.exe -n 30 127.0.0.1 >/dev/null & }; sleep 1; \
+                 pgrep -x lajushping >/dev/null && echo found; pkill -x lajushping; sleep 1; pgrep -x lajushping; echo $?",
                 "found\n1\n",
                 "",
                 0,
