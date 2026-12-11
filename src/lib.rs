@@ -13,6 +13,7 @@ pub(crate) mod cfmt;
 pub mod config;
 pub(crate) mod count;
 pub mod cut;
+pub mod cygpath;
 pub mod engine;
 #[cfg(windows)]
 pub mod find;
