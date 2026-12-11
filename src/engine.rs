@@ -104,6 +104,7 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("bunzip2", Registration::of::<crate::gzip::Bunzip2>());
     builtins.register_if_absent("bzcat", Registration::of::<crate::gzip::Bzcat>());
     builtins.register_if_absent("tar", Registration::of::<crate::tar::Tar>());
+    builtins.register_if_absent("iconv", Registration::of::<crate::iconv::Iconv>());
     builtins.register_if_absent("dos2unix", Registration::of::<crate::dos2unix::Dos2unix>());
     builtins.register_if_absent("unix2dos", Registration::of::<crate::dos2unix::Unix2dos>());
     for &name in crate::bash_cli::SHELL_NAMES {
