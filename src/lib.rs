@@ -48,9 +48,11 @@ pub(crate) mod ldouble;
 pub mod ls;
 pub mod mcp;
 pub mod mdblock;
+pub mod outline;
 pub mod output;
 pub mod patch;
 pub mod pathname;
+pub mod peek;
 #[cfg(windows)]
 pub mod pgrep;
 #[cfg(windows)]

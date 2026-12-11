@@ -1963,6 +1963,10 @@ fn serve_pages() -> u16 {
             let (status, kind, body, extra) = match path.as_str() {
                 "/page" => ("200 OK", "text/html; charset=utf-8", page.to_owned(), String::new()),
                 "/data" => ("200 OK", "application/json", "{\"k\":1}\n".to_owned(), String::new()),
+                "/long" => {
+                    let parts: String = (1..=4).map(|n| format!("<h2>Part {n}</h2><p>{}</p>", "word ".repeat(200))).collect();
+                    ("200 OK", "text/html", format!("<html><body>{parts}</body></html>"), String::new())
+                }
                 "/moved" => ("301 Moved Permanently", "text/plain", String::new(), "Location: /page\r\n".to_owned()),
                 "/private" => ("302 Found", "text/plain", String::new(), "Location: http://10.1.2.3/x\r\n".to_owned()),
                 _ => ("404 Not Found", "text/plain", "nothing here\n".to_owned(), String::new()),
@@ -2001,10 +2005,45 @@ fn fetch_reads_pages_as_markdown() {
             refused("http://169.254.169.254/latest", "169.254.169.254"),
         ),
         ("fetch ftp://x/y; echo $?".to_owned(), "2\n".to_owned(), "fetch: ftp://x/y: only http and https URLs can be fetched\n".to_owned()),
+        // A long page comes as a map of its headings, then a part of it.
+        (format!("fetch {url}/long | grep -c '^[0-9]*: ## Part'"), "4\n".to_owned(), String::new()),
+        (format!("fetch --section 'part 2' {url}/long | sed -n 2p"), "## Part 2\n".to_owned(), String::new()),
+        (format!("fetch --full {url}/long | grep -c '^## Part'"), "4\n".to_owned(), String::new()),
+        (
+            format!("fetch --find nothing-here {url}/long; echo $?"),
+            "1\n".to_owned(),
+            format!("fetch: {url}/long: no line holds 'nothing-here'\n"),
+        ),
     ];
     let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out, err)| (c.as_str(), out.as_str(), err.as_str(), 0)).collect();
     let bad = outcomes_differ(&d, &cases);
-    assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+/// `peek` shows a short file whole and a long one as a map of its headings
+/// with their line numbers; `--section`, `--find` and `--lines` show a part,
+/// `--full` all of it.
+#[test]
+fn peek_reads_a_long_file_in_parts() {
+    let d = command_fixtures("peek");
+    // 4 headings, each over the numbers 1 to 300: 1204 lines, 4408 bytes.
+    let make = "for n in 1 2 3 4; do echo \"## Part $n\"; seq 300; done > a.md; ";
+    let map = "[1204 lines, 4408 bytes; read a part with --section TEXT, --find TEXT or --lines A-B, all of it with --full]\n\
+               1: ## Part 1\n302: ## Part 2\n603: ## Part 3\n904: ## Part 4\n";
+    let rows: Vec<(String, &str, &str, i32)> = vec![
+        (format!("{make}peek a.md"), map, "", 0),
+        (format!("{make}peek --section 'part 4' a.md | head -3"), "[lines 904-1204 of 1204]\n## Part 4\n1\n", "", 0),
+        (format!("{make}peek --find 299 a.md"), "300: 299\n601: 299\n902: 299\n1203: 299\n", "", 0),
+        (format!("{make}peek --lines 2-3 a.md"), "[lines 2-3 of 1204]\n1\n2\n", "", 0),
+        (format!("{make}peek --full a.md | wc -l"), "1204\n", "", 0),
+        (format!("{make}peek --section nope a.md; echo $?"), "1\n", "peek: a.md: no heading holds 'nope'\n", 0),
+        (format!("{make}peek --lines 0 a.md; echo $?"), "2\n", "peek: --lines takes A-B, A- or A (lines from 1), not '0'\n", 0),
+        ("echo hi > s.md; peek s.md".to_owned(), "hi\n", "", 0),
+        ("peek nope.md; echo $?".to_owned(), "1\n", "peek: nope.md: No such file or directory\n", 0),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out, err, code)| (c.as_str(), *out, *err, *code)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
 }
 
 /// `bash` and `sh` run lajush itself as a new shell, as Git Bash runs a new

@@ -9,10 +9,18 @@
 //! own (127/8, ::1) is allowed, for servers it runs. A name is checked as
 //! it resolves when asked; WinHTTP resolves it again when it connects.
 //!
+//! A page's markdown up to 3 KiB is shown whole; a longer one as a map of
+//! its headings with their line numbers ([`crate::outline`]), so that only
+//! the part needed is read: `--section TEXT` (the part under the first
+//! heading holding TEXT), `--find TEXT` (the lines holding it), `--lines
+//! A-B`, or `--full` (all of it). Other text is shown whole unless one of
+//! these is given.
+//!
 //! Options: `-o FILE` (save the answer as it came), `--raw` (no markdown),
 //! `-H 'Name: value'`, `--max-bytes N` (default 10 MiB), `--timeout S`
 //! (default 30). Status: 0; 22 for an HTTP error (as `curl -f`), its body
-//! still shown; 1 when it cannot be read; 2 for a bad command line.
+//! still shown; 1 when it cannot be read or the part asked for is not
+//! there; 2 for a bad command line.
 
 use std::io::Write;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -20,6 +28,8 @@ use std::net::{IpAddr, ToSocketAddrs};
 use crate::tool::{Io, tool};
 
 tool!(Fetch, "fetch", "read a web page as markdown", run);
+
+const USAGE: &str = "usage: fetch [-o FILE] [--raw] [-H 'Name: value'] [--max-bytes N] [--timeout S] [--section TEXT | --find TEXT | --lines A-B | --full] URL";
 
 /// An answer.
 pub(crate) struct Response {
@@ -122,12 +132,25 @@ struct Options {
     headers: Vec<String>,
     max_bytes: usize,
     timeout_ms: i32,
+    /// The part of the page to show ([`crate::outline`]).
+    ask: crate::outline::Ask,
 }
 
 fn parse(args: &[&str]) -> Result<Options, String> {
-    let mut o = Options { url: None, output: None, raw: false, headers: Vec::new(), max_bytes: 10 << 20, timeout_ms: 30_000 };
+    let mut o = Options {
+        url: None,
+        output: None,
+        raw: false,
+        headers: Vec::new(),
+        max_bytes: 10 << 20,
+        timeout_ms: 30_000,
+        ask: crate::outline::Ask::default(),
+    };
     let mut i = 0;
     while i < args.len() {
+        if o.ask.take(args, &mut i)? {
+            continue;
+        }
         let a = args[i];
         i += 1;
         let mut value = || -> Result<String, String> {
@@ -156,12 +179,12 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Ok(o) => o,
         Err(message) => {
             io.complain("fetch", &message);
-            let _ = writeln!(io.err, "usage: fetch [-o FILE] [--raw] [-H 'Name: value'] [--max-bytes N] [--timeout S] URL");
+            let _ = writeln!(io.err, "{USAGE}");
             return 2;
         }
     };
     let Some(mut url) = o.url.clone() else {
-        let _ = writeln!(io.err, "usage: fetch [-o FILE] [--raw] [-H 'Name: value'] [--max-bytes N] [--timeout S] URL");
+        let _ = writeln!(io.err, "{USAGE}");
         return 2;
     };
     let mut hops = 0;
@@ -208,13 +231,23 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         return if failed { 22 } else { 0 };
     }
     let kind = response.content_type.to_ascii_lowercase();
-    let text = if !o.raw && (kind.contains("html") || (kind.is_empty() && looks_like_html(&response.body))) {
-        crate::html::to_markdown(&String::from_utf8_lossy(&response.body), &url).into_bytes()
+    let shown = if !o.raw && (kind.contains("html") || (kind.is_empty() && looks_like_html(&response.body))) {
+        let markdown = crate::html::to_markdown(&String::from_utf8_lossy(&response.body), &url);
+        crate::outline::show(&markdown, crate::outline::Kind::Markdown, &o.ask).map(String::into_bytes)
+    } else if (is_text(&kind, &response.body) || o.raw) && o.ask.any() {
+        crate::outline::show(&String::from_utf8_lossy(&response.body), crate::outline::Kind::Code, &o.ask).map(String::into_bytes)
     } else if is_text(&kind, &response.body) || o.raw {
-        response.body
+        Ok(response.body)
     } else {
         io.complain("fetch", &format!("{url}: {} bytes of {kind}, not text; save it with -o FILE", response.body.len()));
         return 1;
+    };
+    let text = match shown {
+        Ok(text) => text,
+        Err(message) => {
+            io.complain("fetch", &format!("{url}: {message}"));
+            return 1;
+        }
     };
     if let Err(e) = io.out.write_all(&text) {
         return if crate::tool::broken_pipe(&e) { crate::builtin_io::BROKEN_PIPE_STATUS } else { 1 };
