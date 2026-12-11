@@ -181,6 +181,77 @@ fn cp_with_null(func: BundledFn, args: &[OsString]) -> i32 {
     code
 }
 
+/// Bundled commands whose operands name files. Run as programs of their own,
+/// they would read an MSYS drive path (`/c/dir/f`) as `\c\dir\f` on the
+/// current drive, so [`relaunch`] gives them the path the shell reads
+/// (`C:/dir/f`, by [`brush_core::sys::fs::msys_drive_path`]). Commands whose
+/// arguments are text, not files (`echo`, `printf`, `expr`, `basename`, …),
+/// get theirs as written.
+const FILE_NAMES: &[&str] = &[
+    "b2sum",
+    "base32",
+    "base64",
+    "basenc",
+    "cksum",
+    "comm",
+    "cp",
+    "csplit",
+    "dd",
+    "df",
+    "dir",
+    "du",
+    "expand",
+    "fmt",
+    "fold",
+    "join",
+    "link",
+    "ln",
+    "md5sum",
+    "mkdir",
+    "mktemp",
+    "mv",
+    "nl",
+    "od",
+    "paste",
+    "pr",
+    "ptx",
+    "readlink",
+    "realpath",
+    "rm",
+    "rmdir",
+    "sha1sum",
+    "sha224sum",
+    "sha256sum",
+    "sha384sum",
+    "sha512sum",
+    "shred",
+    "shuf",
+    "split",
+    "sum",
+    "tac",
+    "tee",
+    "touch",
+    "truncate",
+    "tsort",
+    "unexpand",
+    "unlink",
+    "vdir",
+];
+
+/// `arg` with an MSYS drive path in it made the Windows path it names: the
+/// whole argument, or the value of `--name=value` (and of `dd`'s `if=` and
+/// `of=`). Anything else, and every argument off Windows, is kept.
+fn drive_arg(name: &str, arg: CommandArg) -> CommandArg {
+    let CommandArg::String(text) = &arg else { return arg };
+    let (option, value) = match text.split_once('=') {
+        Some((option, value)) if option.starts_with("--") || (name == "dd" && matches!(option, "if" | "of")) => (Some(option), value),
+        _ => (None, text.as_str()),
+    };
+    let Some(path) = brush_core::sys::fs::msys_drive_path(std::path::Path::new(value)) else { return arg };
+    let path = path.to_string_lossy();
+    CommandArg::String(option.map_or_else(|| path.to_string(), |option| format!("{option}={path}")))
+}
+
 /// The builtin behind every bundled name: relaunches this binary to run it.
 pub struct Shim {
     args: Vec<CommandArg>,
@@ -220,7 +291,11 @@ async fn relaunch<SE: ShellExtensions>(
     let name = context.command_name.clone();
     // args[0] is dropped by the external-command path; argv0 below names the child.
     let mut child_args = vec![CommandArg::String(String::new()), CommandArg::String(name.clone())];
-    child_args.extend(args);
+    if FILE_NAMES.contains(&name.as_str()) {
+        child_args.extend(args.into_iter().map(|arg| drive_arg(&name, arg)));
+    } else {
+        child_args.extend(args);
+    }
     let mut cmd = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,
@@ -242,6 +317,21 @@ async fn relaunch<SE: ShellExtensions>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_paths_become_the_windows_paths_they_name() {
+        let given = |name: &str, text: &str| drive_arg(name, CommandArg::String(text.to_owned())).to_string();
+        assert_eq!(given("cp", "/c/dir/f"), "C:/dir/f");
+        assert_eq!(given("rm", "/d"), "D:\\");
+        assert_eq!(given("cp", "--target-directory=/c/x"), "--target-directory=C:/x");
+        assert_eq!(given("dd", "of=/c/x"), "of=C:/x");
+        // Not a drive path, or not where the command reads a path.
+        assert_eq!(given("cp", "if=/c/x"), "if=/c/x");
+        assert_eq!(given("cp", "/cd/x"), "/cd/x");
+        assert_eq!(given("cp", "dir/f"), "dir/f");
+        assert_eq!(given("cp", "-r"), "-r");
+    }
 
     #[test]
     fn broken_pipe_messages_are_told_apart() {

@@ -1184,6 +1184,10 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     fn path(&self, name: &str) -> PathBuf {
         let name = rawbytes::lossy(name);
         let p = Path::new(name.as_ref());
+        // `/c/dir` is `C:/dir`, as the shell reads it (Git Bash's form).
+        if let Some(drive) = brush_core::sys::fs::msys_drive_path(p) {
+            return drive;
+        }
         if p.is_absolute() || name.starts_with(['/', '\\']) { p.to_path_buf() } else { self.base.join(p) }
     }
 

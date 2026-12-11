@@ -11,9 +11,9 @@
 //! read `~/.bashrc`), so a login shell is a plain one; interactive (`-i`) and
 //! restricted (`-r`) shells are refused; a script on standard input is read
 //! whole before it runs, so its commands cannot read the rest of it; program
-//! arguments are passed as written, with no MSYS path conversion. `bash.exe
-//! seq 2` runs the bundled `seq` (lajush starts itself that way) unless a
-//! script named `seq` exists.
+//! arguments (beyond the built-in file commands) are passed as written,
+//! with no MSYS path conversion. `bash.exe seq 2` runs the bundled `seq`
+//! (lajush starts itself that way) unless a script named `seq` exists.
 
 use std::ffi::OsString;
 use std::io::Write as _;
