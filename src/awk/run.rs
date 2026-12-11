@@ -279,7 +279,9 @@ impl Reader {
         match rs {
             Rs::Text(sep) => loop {
                 let rest = &self.buf[self.pos..];
-                if let Some(i) = memchr::memmem::find(rest, sep) {
+                // One byte, as RS usually is: memchr, with no searcher built per record.
+                let found = if let [byte] = sep.as_slice() { memchr::memchr(*byte, rest) } else { memchr::memmem::find(rest, sep) };
+                if let Some(i) = found {
                     let start = self.pos;
                     self.pos += i + sep.len();
                     return Ok(Some((start..start + i, start + i..self.pos)));
@@ -512,6 +514,8 @@ pub(super) struct Interp<'p> {
     fnr: f64,
     regexes: HashMap<(Rc<str>, bool), Rc<RefCell<Regex>>>,
     rs_cache: Option<RsCache>,
+    /// The split last made from `FS`, and the `FS` it was made from.
+    fs_cache: Option<(Rc<str>, Split)>,
     outputs: Vec<(String, Output)>,
     inputs: HashMap<String, Input>,
     stdin: Option<Reader>,
@@ -580,6 +584,7 @@ impl<'p> Interp<'p> {
             fnr: 0.0,
             regexes: HashMap::new(),
             rs_cache: None,
+            fs_cache: None,
             outputs: Vec::new(),
             inputs: HashMap::new(),
             stdin: None,
@@ -755,7 +760,18 @@ impl<'p> Interp<'p> {
                 Split::Widths(widths)
             }
             FieldMode::Fpat => Split::Fpat(self.gstr(FPAT)),
-            FieldMode::Fs => fs_split(&self.gstr(FS)),
+            FieldMode::Fs => {
+                // Asked for every record: made again only when FS changes.
+                let fs = self.gstr(FS);
+                match &self.fs_cache {
+                    Some((made_from, split)) if *made_from == fs => split.clone(),
+                    _ => {
+                        let split = fs_split(&fs);
+                        self.fs_cache = Some((fs, split.clone()));
+                        split
+                    }
+                }
+            }
         })
     }
 
