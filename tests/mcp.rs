@@ -39,7 +39,12 @@ impl Client {
 
     /// As [`Client::start_env`], with the server started in `dir`.
     fn start_env_in(flags: u32, vars: &[(&str, &str)], dir: Option<&Path>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_lajush"));
+        Self::start_program(Path::new(env!("CARGO_BIN_EXE_lajush")), flags, vars, dir)
+    }
+
+    /// As [`Client::start_env_in`], with the server run from `program`.
+    fn start_program(program: &Path, flags: u32, vars: &[(&str, &str)], dir: Option<&Path>) -> Self {
+        let mut command = Command::new(program);
         if let Some(dir) = dir {
             command.current_dir(dir);
         }
@@ -1160,4 +1165,76 @@ fn a_closed_stderr_does_not_stop_the_server_cleaning_up() {
     let status = child.wait().unwrap();
     assert_eq!(status.code(), Some(0));
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+}
+
+/// The processes whose parent is `pid`: their ids and program file names.
+fn children_of(pid: u32) -> Vec<(u32, String)> {
+    lajush::job::processes().unwrap().into_iter().filter(|p| p.parent == pid).map(|p| (p.pid, p.name.to_lowercase())).collect()
+}
+
+/// With `LAJUSH_RELAY=on`, `lajush mcp` relays to a core of its own: a child
+/// process run from the same program file. Once a later program waits beside
+/// it as `<program>.update` (where an update leaves one), the next call made
+/// while no call runs goes to a new core run from a copy of that program:
+/// answers kept in memory start again, while the earlier core stays, so the
+/// files its replies named stay readable. When the client goes, so do the
+/// cores and the copies.
+#[test]
+fn a_relay_moves_to_an_update_between_calls() {
+    let dir = scratch("relay");
+    let program = dir.join("lajush.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &program).unwrap();
+    std::fs::write(dir.join("f.txt"), "x\n".repeat(5000)).unwrap();
+    age(&dir.join("f.txt"), 60);
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start_program(&program, 0, &[("LAJUSH_RELAY", "on"), ("LAJUSH_SAME_MIN", "off")], None);
+    let relay = c.child.id();
+    let names = |pid| children_of(pid).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+    assert_eq!(names(relay), ["lajush.exe"]);
+
+    let (first, _) = c.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    let (_, kept) = spill_marker(&first);
+    let (again, _) = c.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    assert!(again.ends_with(" · cached]"), "{again}");
+
+    std::fs::copy(&program, dir.join("lajush.exe.update")).unwrap();
+    let (moved, _) = c.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    assert!(moved.starts_with("x\nx\n") && !moved.contains("cached"), "{moved}");
+    assert!(kept.is_file(), "{} went with the move", kept.display());
+    let cores = names(relay);
+    assert_eq!(cores.len(), 2, "{cores:?}");
+    let (still, _) = c.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    assert!(still.ends_with(" · cached]"), "{still}");
+    assert_eq!(children_of(relay).len(), 2, "moved again with nothing new");
+
+    drop(c.stdin.take());
+    let status = c.child.wait().unwrap();
+    assert_eq!(status.code(), Some(0), "{:?}", c.stderr.lock().unwrap());
+    assert!(children_of(relay).is_empty());
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(!left.iter().any(|n| n.contains(".core")), "{left:?}");
+}
+
+/// A relay's core runs the calls (its workers are its own children) and
+/// ends with the relay, workers and all, even when the relay is killed.
+#[test]
+fn a_relay_core_ends_with_its_relay() {
+    let mut c = Client::start_env(0, &[("LAJUSH_RELAY", "on")]);
+    let relay = c.child.id();
+    assert_eq!(c.call(json!({"command": "echo hi"})).0.lines().next(), Some("hi"));
+    let cores = children_of(relay);
+    let workers: Vec<_> = cores.iter().flat_map(|(core, _)| children_of(*core)).collect();
+    assert!(cores.len() == 1 && !workers.is_empty(), "no core of its own: {cores:?}, below them {workers:?}");
+    c.child.kill().unwrap();
+    c.child.wait().unwrap();
+    let all: Vec<u32> = cores.iter().chain(&workers).map(|(pid, _)| *pid).collect();
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left: Vec<_> = lajush::job::processes().unwrap().into_iter().filter(|p| all.contains(&p.pid)).map(|p| p.name).collect();
+        if left.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < until, "outlived the relay: {left:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
