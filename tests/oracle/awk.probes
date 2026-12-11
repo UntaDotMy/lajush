@@ -214,3 +214,11 @@ awk -e 'BEGIN{x=1}' -e 'BEGIN{print 1/0}'; echo $?
 printf 'BEGIN{\nprint (}\n' > bad.awk && awk -f bad.awk; echo $?
 awk --file 2>&1 | head -1
 awk -f 2>&1 | tail -1
+# RS, FS and IGNORECASE changed while records are read: the change counts from the next record
+awk 'NR==1{FS=":"} {print $1}' colon.txt
+awk '{FS=":" ""; print $1}' colon.txt
+awk 'BEGIN{FS=":"} NR==1{FS=":"} {print $2}' colon.txt
+printf 'a;b\nc;d\n' | awk 'NR==1{RS=";"} {print NR": "$0}'
+awk 'NR==2{RS=""} {print NR": "$0}' para.txt
+printf 'aXbxcXd\n' | awk 'BEGIN{RS="x"} NR==1{IGNORECASE=1} {print NR": "$0}'
+printf 'a b:c\nd e:f\n' | awk -v FS=: 'NR==1{FS=" "} {print $1}'

@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "73cf858606d2ead1153b29fc4c4ad64fbb9f3a16"
+    "commit": "71f57e1d28a7dbb7ee7541575834b521fe740e37"
   },
   "cases": [
     {
@@ -1233,6 +1233,48 @@
     {
       "cmd": "awk -f 2>&1 | tail -1",
       "stdout": "\tawk -F: '{ print $1 }' /etc/passwd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NR==1{FS=\":\"} {print $1}' colon.txt",
+      "stdout": "x:y:z\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{FS=\":\" \"\"; print $1}' colon.txt",
+      "stdout": "x:y:z\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{FS=\":\"} NR==1{FS=\":\"} {print $2}' colon.txt",
+      "stdout": "y\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a;b\\nc;d\\n' | awk 'NR==1{RS=\";\"} {print NR\": \"$0}'",
+      "stdout": "1: a;b\n2: c\n3: d\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'NR==2{RS=\"\"} {print NR\": \"$0}' para.txt",
+      "stdout": "1: p1 l1\n2: p1 l2\n3: p2 l1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aXbxcXd\\n' | awk 'BEGIN{RS=\"x\"} NR==1{IGNORECASE=1} {print NR\": \"$0}'",
+      "stdout": "1: aXb\n2: cXd\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b:c\\nd e:f\\n' | awk -v FS=: 'NR==1{FS=\" \"} {print $1}'",
+      "stdout": "a b\nd\n",
       "stderr": "",
       "status": 0
     }
