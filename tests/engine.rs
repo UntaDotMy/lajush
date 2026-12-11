@@ -2004,6 +2004,50 @@ fn egrep_gzip_and_dos2unix_answer_as_git_bash_does() {
     assert!(bad.is_empty(), "{} of 11 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `tree` lists folders as GNU-style tree does in a UTF-8 locale, not as
+/// Windows' `tree.com`. Expected text follows tree's documented layout
+/// (Git Bash has no tree to record from).
+#[test]
+fn tree_lists_folders_as_tree_does() {
+    let d = command_fixtures("tree");
+    let make = "mkdir -p t/d1/sub t/d2 && : > t/a.txt && : > t/d1/x.txt && : > t/d1/sub/y.txt && : > t/.h; ";
+    let full = "t\n├── a.txt\n├── d1\n│   ├── sub\n│   │   └── y.txt\n│   └── x.txt\n└── d2\n\n3 directories, 3 files\n";
+    let rows: Vec<(String, &str)> = vec![
+        (format!("{make}tree t"), full),
+        (format!("{make}tree -L 1 t"), "t\n├── a.txt\n├── d1\n└── d2\n\n2 directories, 1 file\n"),
+        (format!("{make}tree -d t"), "t\n├── d1\n│   └── sub\n└── d2\n\n3 directories\n"),
+        (format!("{make}tree --noreport -I 'd*' t"), "t\n└── a.txt\n"),
+        (format!("{make}tree -F --noreport -L 1 t"), "t\n├── a.txt\n├── d1/\n└── d2/\n"),
+        ("tree nothere; echo $?".to_owned(), "nothere  [error opening dir]\n\n0 directories, 0 files\n2\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 6 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `pgrep`, `pkill` and `killall` find Windows processes by name without
+/// `.exe`, as procps and psmisc find them; messages and statuses follow
+/// their manuals.
+#[test]
+fn pgrep_and_pkill_find_processes_by_name() {
+    let d = command_fixtures("pgrep");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            (
+                "ping -n 30 127.0.0.1 >/dev/null & sleep 1; pgrep -x ping >/dev/null && echo found; pkill -x ping; sleep 1; pgrep -x ping; echo $?",
+                "found\n1\n",
+                "",
+                0,
+            ),
+            ("pgrep -c nothing_here_x; echo $?", "0\n1\n", "", 0),
+            ("killall nothing_here_x; echo $?", "1\n", "nothing_here_x: no process found\n", 0),
+            ("pgrep; echo $?", "2\n", "pgrep: no matching criteria specified\nUsage: pgrep [options] PATTERN\n", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 4 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
