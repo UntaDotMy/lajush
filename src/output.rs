@@ -748,6 +748,33 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_quotes_errors_first_and_only_from_the_part_cut() {
+        let files = files_in("summary_cut_part");
+        let mut c = Capped::with_files(200, &files);
+        let mut text: String = (1..=3).map(|i| format!("warning: w{i}\n")).collect();
+        for i in 4..=300 {
+            match i {
+                100..=106 => text.push_str(&format!("warning: middle {i}\n")),
+                150 => text.push_str("error: a\n"),
+                151 => text.push_str("error: b\n"),
+                _ => text.push_str(&format!("step {i}\n")),
+            }
+        }
+        c.push(text.as_bytes());
+        let out = c.finish();
+        let want = [
+            "[summary: 2 error lines, 10 warning lines]",
+            "[line 100: warning: middle 100]",
+            "[line 101: warning: middle 101]",
+            "[line 102: warning: middle 102]",
+            "[line 150: error: a]",
+            "[line 151: error: b]",
+        ];
+        assert_eq!(summary(&out), want, "{out}");
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
     fn a_summary_quotes_cleaned_lines() {
         let files = files_in("summary_clean");
         let mut c = Capped::with_files(200, &files);
