@@ -35,7 +35,11 @@ jobs:
       # Code rustfmt would change fails the run; format.yml makes the patch.
       - name: Format
         run: cargo fmt --all --check
+      # Clippy and the tests still run when an earlier step failed (the run
+      # stays failed), so one push shows every problem, not the first.
       - name: Clippy
+        if: ${{ !cancelled() }}
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
+        if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast
