@@ -192,7 +192,10 @@ fn bundled_commands_run_after_the_running_file_is_moved() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(format!("la{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &exe).unwrap();
+    // A link, not a copy: a copy is open for writing while it is made, and a
+    // test forking meanwhile keeps it open, so running it fails on Linux
+    // with "Text file busy".
+    std::fs::hard_link(env!("CARGO_BIN_EXE_lajush"), &exe).unwrap();
     let out = Command::new(&exe)
         .args([
             "run",
