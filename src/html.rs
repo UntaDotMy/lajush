@@ -9,8 +9,26 @@ const HIDDEN: &[&str] = &["head", "script", "style", "noscript", "template", "sv
 
 /// Elements that start and end a block.
 const BLOCKS: &[&str] = &[
-    "p", "div", "section", "article", "main", "header", "footer", "aside", "nav", "form", "figure", "figcaption", "details", "summary",
-    "address", "dl", "dt", "dd", "fieldset", "center",
+    "p",
+    "div",
+    "section",
+    "article",
+    "main",
+    "header",
+    "footer",
+    "aside",
+    "nav",
+    "form",
+    "figure",
+    "figcaption",
+    "details",
+    "summary",
+    "address",
+    "dl",
+    "dt",
+    "dd",
+    "fieldset",
+    "center",
 ];
 
 /// The markdown of `html`, links made absolute against `base`.

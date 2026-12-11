@@ -365,13 +365,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Fd {
         if o.quiet {
             return Ok(ExecutionResult::new(u8::from(found.is_empty())));
         }
-        let text_of = |f: &Found| -> String {
-            if o.absolute {
-                f.path.to_string_lossy().replace('\\', "/")
-            } else {
-                f.shown.clone()
-            }
-        };
+        let text_of = |f: &Found| -> String { if o.absolute { f.path.to_string_lossy().replace('\\', "/") } else { f.shown.clone() } };
         if let Some((command, batch)) = &o.exec {
             let mut lines: Vec<Vec<String>> = Vec::new();
             if *batch {
