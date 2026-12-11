@@ -64,10 +64,14 @@ fn curl() -> PathBuf {
 
 /// curl.exe's arguments for fetching `url`, into `to` if given.
 fn curl_args(url: &str, to: Option<&Path>) -> Vec<std::ffi::OsString> {
-    let mut args: Vec<std::ffi::OsString> =
-        ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "300"].iter().map(Into::into).collect();
+    let flags = ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--connect-timeout", "30"];
+    let mut args: Vec<std::ffi::OsString> = flags.iter().map(Into::into).collect();
+    // A connection that crawls is dropped after 10 s below 100 KB/s, and a
+    // new one takes over; no overall limit (`fetch` goes on while it moves).
+    args.extend(["--speed-limit", "102400", "--speed-time", "10", "--retry", "5"].iter().map(Into::into));
     if let Some(to) = to {
-        args.push("--output".into());
+        // Each retry goes on from the bytes already there.
+        args.extend(["--continue-at", "-", "--output"].iter().map(Into::into));
         args.push(to.into());
     }
     args.push(url.into());
@@ -76,12 +80,21 @@ fn curl_args(url: &str, to: Option<&Path>) -> Vec<std::ffi::OsString> {
 
 /// Fetches `url` over HTTPS: its body, or into `to` if given.
 fn fetch(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
-    let mut cmd = Command::new(curl());
-    let out = cmd.args(curl_args(url, to)).stdin(Stdio::null()).output().map_err(|e| format!("cannot run curl.exe: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("cannot fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    let mut size_before = None;
+    loop {
+        let mut cmd = Command::new(curl());
+        let out = cmd.args(curl_args(url, to)).stdin(Stdio::null()).output().map_err(|e| format!("cannot run curl.exe: {e}"))?;
+        if out.status.success() {
+            return Ok(out.stdout);
+        }
+        // A link slower than curl's floor uses up its retries while the
+        // file still grows: go on from where it is for as long as it does.
+        let size = to.and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
+        match size {
+            Some(now) if size_before.is_none_or(|before| now > before) => size_before = Some(now),
+            _ => return Err(format!("cannot fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        }
     }
-    Ok(out.stdout)
 }
 
 /// A release to update to, and where its files are.
@@ -137,6 +150,8 @@ fn check_and_stage(exe: &Path, current: &Release) -> Result<Option<Release>, Str
     let want = sum_for(&String::from_utf8_lossy(&sums), PROGRAM)
         .ok_or_else(|| format!("{} lists no checksum for {PROGRAM}", found.release.tag()))?;
     let part = beside(exe, ".part");
+    // A part left by an earlier run may be of another release.
+    let _ = std::fs::remove_file(&part);
     fetch(&found.program, Some(&part))?;
     let got = std::fs::read(&part).map(|bytes| sha256_hex(&bytes));
     if got.as_deref().ok() != Some(want.as_str()) {
