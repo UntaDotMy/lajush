@@ -202,7 +202,9 @@ fn steady_output_does_not_hold_off_cancel_or_the_deadline() {
     let start = Instant::now();
     let o = s.run("yes", None, Some(CallTimeout::from_millis("timeout_ms", 1000).unwrap()), None);
     assert_eq!(o.status, Status::Timeout);
-    assert!(start.elapsed() < Duration::from_secs(2), "timeout took {:?} (session's own count {:?})", start.elapsed(), o.elapsed);
+    // A cut output's summary is not read back after the deadline: that took
+    // the reply past 1.5 s (1.51 to 2.30 s on CI), against about 1.01 s without it.
+    assert!(start.elapsed() < Duration::from_millis(1500), "timeout took {:?} (session's own count {:?})", start.elapsed(), o.elapsed);
 }
 
 #[test]
