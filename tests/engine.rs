@@ -1872,6 +1872,76 @@ fn fd_answers_as_fd_does() {
     assert!(bad.is_empty(), "{} of 15 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// Serves fixed answers on 127.0.0.1 for `fetch`'s rows, until the test
+/// ends: `/page` (HTML), `/data` (JSON), `/moved` (a redirect to `/page`),
+/// `/private` (a redirect to a private address), anything else 404.
+fn serve_pages() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let text = String::from_utf8_lossy(&request);
+            let path = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
+            let page = concat!(
+                "<html><head><title>T</title><style>p{}</style></head><body>",
+                "<h1>Hello &amp; welcome</h1><p>Some <b>bold</b> and <a href=\"/data\">a link</a>.</p>",
+                "<ul><li>one</li><li>two</li></ul><pre>x = 1\n  y</pre><script>alert(1)</script></body></html>",
+            );
+            let (status, kind, body, extra) = match path.as_str() {
+                "/page" => ("200 OK", "text/html; charset=utf-8", page.to_owned(), String::new()),
+                "/data" => ("200 OK", "application/json", "{\"k\":1}\n".to_owned(), String::new()),
+                "/moved" => ("301 Moved Permanently", "text/plain", String::new(), "Location: /page\r\n".to_owned()),
+                "/private" => ("302 Found", "text/plain", String::new(), "Location: http://10.1.2.3/x\r\n".to_owned()),
+                _ => ("404 Not Found", "text/plain", "nothing here\n".to_owned(), String::new()),
+            };
+            let length = body.len();
+            let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n{extra}Connection: close\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+        }
+    });
+    port
+}
+
+/// `fetch` reads a web page with lajush's own HTTP client and shows HTML as
+/// markdown, other text as it is; it follows redirects, reports an HTTP
+/// error with status 22 (as `curl -f`), and refuses private addresses.
+#[test]
+fn fetch_reads_pages_as_markdown() {
+    let d = command_fixtures("fetch");
+    let port = serve_pages();
+    let url = format!("http://127.0.0.1:{port}");
+    let refused = |url: &str, ip: &str| format!("fetch: {url}: refusing a private address ({ip})\n");
+    let page = "# Hello & welcome\n\nSome **bold** and [a link](URL/data).\n\n- one\n- two\n\n```\nx = 1\n  y\n```\n".replace("URL", &url);
+    let rows: Vec<(String, String, String)> = vec![
+        (format!("fetch {url}/page"), page.clone(), String::new()),
+        (format!("fetch {url}/moved"), page, String::new()),
+        (format!("fetch {url}/data"), "{\"k\":1}\n".to_owned(), String::new()),
+        (format!("fetch --raw {url}/page | head -c 6"), "<html>".to_owned(), String::new()),
+        (format!("fetch -o got.html {url}/page && head -c 6 got.html"), "<html>".to_owned(), String::new()),
+        (format!("fetch {url}/none; echo $?"), "nothing here\n22\n".to_owned(), format!("fetch: {url}/none: HTTP 404 Not Found\n")),
+        (format!("fetch {url}/private; echo $?"), "1\n".to_owned(), refused("http://10.1.2.3/x", "10.1.2.3")),
+        (
+            "fetch http://169.254.169.254/latest; echo $?".to_owned(),
+            "1\n".to_owned(),
+            refused("http://169.254.169.254/latest", "169.254.169.254"),
+        ),
+        ("fetch ftp://x/y; echo $?".to_owned(), "2\n".to_owned(), "fetch: ftp://x/y: only http and https URLs can be fetched\n".to_owned()),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out, err)| (c.as_str(), out.as_str(), err.as_str(), 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
