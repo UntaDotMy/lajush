@@ -23,10 +23,10 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -51,6 +51,8 @@ and return every one's output in the order given: a `[n] command` line, its stdo
 and its status line, then a `[batch: ...]` summary. \
 Commands start as soon as the server has room (LAJUSH_MAX_CALLS). Output is cleaned, cut and noted as `run` does, \
 each command's cut to its share of the cap. \
+With `after`, a command waits for the earlier commands it names and is not run when one of them did not exit 0; \
+the others still run side by side. \
 The result is an error only when no command exited 0.";
 
 /// Protocol versions with an `initialize` handshake that this server speaks,
@@ -419,25 +421,18 @@ impl Server {
         let share = (self.config.output_cap.saturating_mul(2) / count).max(MIN_BATCH_SHARE);
         // This call's own place, and more while they are free.
         let extra = self.take_places(count.min(self.config.max_calls) - 1);
-        let next = AtomicUsize::new(0);
-        let failed = AtomicBool::new(false);
+        let slots = Mutex::new(vec![Slot::Waiting; count]);
+        let changed = Condvar::new();
         let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..count).map(|_| None).collect());
         std::thread::scope(|scope| {
             for _ in 0..=extra {
                 scope.spawn(|| {
-                    loop {
-                        let i = next.fetch_add(1, Ordering::AcqRel);
-                        if i >= count || flag.load(Ordering::Acquire) {
-                            return;
-                        }
-                        if batch.fail_fast && failed.load(Ordering::Acquire) {
-                            continue;
-                        }
+                    while let Some(i) = next_slot(&slots, &changed, &batch, &flag) {
                         let outcome = self.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, &flag, share);
-                        if !exited_zero(&outcome.status) {
-                            failed.store(true, Ordering::Release);
-                        }
+                        let done = if exited_zero(&outcome.status) { Slot::Ok } else { Slot::Failed };
                         outcomes.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(outcome);
+                        slots.lock().unwrap_or_else(PoisonError::into_inner)[i] = done;
+                        changed.notify_all();
                     }
                 });
             }
@@ -445,6 +440,7 @@ impl Server {
         self.give_places(extra);
         self.end(&flag);
         let outcomes = outcomes.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let slots = slots.into_inner().unwrap_or_else(PoisonError::into_inner);
         // A cancelled request gets no reply.
         if flag.load(Ordering::Acquire) && outcomes.iter().any(|o| o.as_ref().is_none_or(|o| o.status == Status::Cancelled)) {
             return;
@@ -453,7 +449,7 @@ impl Server {
         for (command, outcome) in batch.commands.iter().zip(&outcomes) {
             notes.push(outcome.as_ref().and_then(|o| self.same.note(command, batch.cwd.as_deref(), o)));
         }
-        let (text, is_error) = render_batch(&batch.commands, &outcomes, &notes, start.elapsed().as_millis());
+        let (text, is_error) = render_batch(&batch.commands, &outcomes, &slots, &notes, start.elapsed().as_millis());
         for (outcome, note) in outcomes.iter().zip(&notes) {
             self.stats.count(outcome.as_ref(), note.as_ref(), 0);
         }
@@ -564,6 +560,11 @@ fn batch_schema() -> Value {
             "fail_fast": {
                 "type": "boolean",
                 "description": "Once a command fails (exits non-zero, times out or cannot run), do not start the ones still waiting. Default: false."
+            },
+            "after": {
+                "type": "array",
+                "items": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+                "description": "For each command in turn, the numbers (as in its `[n]` line) of earlier commands it waits for; when one of them did not exit 0, it is not run. Only the order changes: each command still runs in its own fresh shell."
             }
         },
         "required": ["commands"],
@@ -609,12 +610,15 @@ struct BatchArgs {
     cwd: Option<String>,
     timeout: Option<CallTimeout>,
     fail_fast: bool,
+    /// For each command, the earlier ones (0-based) it waits for; may be
+    /// shorter than `commands`.
+    after: Vec<Vec<usize>>,
 }
 
 impl BatchArgs {
     /// Checks the arguments as [`RunArgs::parse`] does.
     fn parse(arguments: Map<String, Value>) -> Result<Self, String> {
-        known(&arguments, &["commands", "cwd", "timeout_ms", "fail_fast"], "commands, cwd, timeout_ms and fail_fast")?;
+        known(&arguments, &["commands", "cwd", "timeout_ms", "fail_fast", "after"], "commands, cwd, timeout_ms, fail_fast and after")?;
         let commands = match arguments.get("commands") {
             None | Some(Value::Null) => return Err("missing argument `commands`".into()),
             Some(Value::Array(items)) if items.is_empty() => return Err("`commands` must hold at least one command".into()),
@@ -633,8 +637,35 @@ impl BatchArgs {
             Some(Value::Bool(b)) => *b,
             Some(other) => return Err(format!("`fail_fast` must be true or false, not {other}")),
         };
-        Ok(Self { commands, cwd: text(&arguments, "cwd")?, timeout: timeout(&arguments)?, fail_fast })
+        let after = after(arguments.get("after"), commands.len())?;
+        Ok(Self { commands, cwd: text(&arguments, "cwd")?, timeout: timeout(&arguments)?, fail_fast, after })
     }
+}
+
+/// `after` checked: for each command, the earlier commands it waits for,
+/// as 0-based indexes.
+fn after(value: Option<&Value>, count: usize) -> Result<Vec<Vec<usize>>, String> {
+    let lists = match value {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(lists)) if lists.len() <= count => lists,
+        Some(Value::Array(lists)) => return Err(format!("`after` has {} entries for {count} commands", lists.len())),
+        Some(other) => return Err(format!("`after` must be a list of lists of command numbers, not {other}")),
+    };
+    let mut all = Vec::with_capacity(lists.len());
+    for (i, list) in lists.iter().enumerate() {
+        let Value::Array(numbers) = list else {
+            return Err(format!("`after` entry {} must be a list of command numbers, not {list}", i + 1));
+        };
+        let mut waits = Vec::with_capacity(numbers.len());
+        for n in numbers {
+            match n.as_u64().and_then(|n| usize::try_from(n).ok()) {
+                Some(n) if (1..=i).contains(&n) => waits.push(n - 1),
+                _ => return Err(format!("`after` entry {} may name only earlier commands (1 to {i}), not {n}", i + 1)),
+            }
+        }
+        all.push(waits);
+    }
+    Ok(all)
 }
 
 /// An error naming the first argument not in `names`.
@@ -698,17 +729,80 @@ fn exited_zero(status: &Status) -> bool {
 /// part in the order given (each already cut to its share of twice the cap,
 /// at least [`MIN_BATCH_SHARE`]), then a summary. It is an error when no
 /// command exited 0.
-fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], notes: &[Option<Note>], ms: u128) -> (String, bool) {
+/// Where one command of a batch is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Waiting,
+    Running,
+    /// Exited 0.
+    Ok,
+    /// Ran and did not exit 0.
+    Failed,
+    /// Not run: after the command at this index (0-based) did not exit 0,
+    /// or with none, once an earlier command failed under `fail_fast`.
+    NotRun(Option<usize>),
+}
+
+/// The next command of `batch` to run: the first waiting one whose `after`
+/// commands all exited 0. Commands that can no longer run are marked so on
+/// the way. Waits while those ready are still running; `None` once none is
+/// left or the batch is cancelled.
+fn next_slot(slots: &Mutex<Vec<Slot>>, changed: &Condvar, batch: &BatchArgs, cancel: &AtomicBool) -> Option<usize> {
+    let mut slots = slots.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        let failed = slots.iter().any(|s| *s == Slot::Failed);
+        let mut chosen = None;
+        let mut marked = false;
+        for i in 0..slots.len() {
+            if slots[i] != Slot::Waiting {
+                continue;
+            }
+            if batch.fail_fast && failed {
+                slots[i] = Slot::NotRun(None);
+                marked = true;
+                continue;
+            }
+            let after = batch.after.get(i).map_or(&[][..], Vec::as_slice);
+            // `after` names only earlier commands, so a chain resolves in one pass.
+            if let Some(&d) = after.iter().find(|&&d| matches!(slots[d], Slot::Failed | Slot::NotRun(_))) {
+                slots[i] = Slot::NotRun(Some(d));
+                marked = true;
+                continue;
+            }
+            if chosen.is_none() && after.iter().all(|&d| slots[d] == Slot::Ok) {
+                chosen = Some(i);
+            }
+        }
+        if marked {
+            changed.notify_all();
+        }
+        if let Some(i) = chosen {
+            slots[i] = Slot::Running;
+            return Some(i);
+        }
+        if !slots.contains(&Slot::Waiting) {
+            return None;
+        }
+        // Woken when a command ends; the timeout lets a cancel be seen.
+        slots = changed.wait_timeout(slots, Duration::from_millis(50)).unwrap_or_else(PoisonError::into_inner).0;
+    }
+}
+
+fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], slots: &[Slot], notes: &[Option<Note>], ms: u128) -> (String, bool) {
     let mut text = String::new();
     let mut zero = 0;
     for (i, ((command, outcome), note)) in commands.iter().zip(outcomes).zip(notes).enumerate() {
         text.push_str(&format!("[{}] {command}\n", i + 1));
-        match outcome {
-            Some(outcome) => {
+        match (outcome, slots.get(i)) {
+            (Some(outcome), _) => {
                 zero += usize::from(exited_zero(&outcome.status));
                 text.push_str(&render(outcome, note.as_ref()).0);
             }
-            None => text.push_str("[not run: an earlier command failed]"),
+            (None, Some(Slot::NotRun(Some(d)))) => text.push_str(&format!("[not run: command {} did not exit 0]", d + 1)),
+            (None, _) => text.push_str("[not run: an earlier command failed]"),
         }
         text.push_str("\n\n");
     }
@@ -761,7 +855,7 @@ mod tests {
     fn a_batch_keeps_every_part_and_status() {
         let outcomes = [Some(outcome("x\n", "", Status::Done { exit: 0 })), None];
         let notes = [None, None];
-        let (text, error) = render_batch(&["a".into(), "b".into()], &outcomes, &notes, 9);
+        let (text, error) = render_batch(&["a".into(), "b".into()], &outcomes, &[Slot::Ok, Slot::Ok], &notes, 9);
         assert!(!error);
         let want = "[1] a\nx\n[exit 0 · 7 ms]\n\n[2] b\n[not run: an earlier command failed]\n\n\
                     [batch: 2 commands, 1 exited 0 · 9 ms]";
