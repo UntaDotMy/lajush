@@ -71,6 +71,9 @@ pub fn main() -> u8 {
     };
     // Workers get their own pipes; none of them may also hold the client's.
     crate::job::keep_std_handles_private();
+    if config.shared {
+        return proxy(&config);
+    }
     let program = match WorkerProgram::this_exe() {
         Ok(p) => p,
         Err(e) => {
@@ -91,6 +94,156 @@ pub fn main() -> u8 {
     let _ = writeln!(io::stderr(), "lajush: {}", core.stats.line());
     // Dropping the last handle drops every session, which closes every job.
     0
+}
+
+/// Relays this client to the shared core, starting the core when none
+/// serves the pipe: stdin to the core, the core's replies to stdout. When
+/// stdin ends, so does the connection, as stdin's end ends a server.
+fn proxy(config: &Config) -> u8 {
+    let name = match config.pipe.clone().map_or_else(crate::pipe::default_name, Ok) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("lajush: cannot name the shared core's pipe: {e}");
+            return 1;
+        }
+    };
+    let connection = match connect_or_start(&name, config.ready) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("lajush: cannot reach the shared core at {name}: {e}");
+            return 1;
+        }
+    };
+    let (mut from_core, mut to_core) = match connection.split() {
+        Ok(halves) => halves,
+        Err(e) => {
+            eprintln!("lajush: {e}");
+            return 1;
+        }
+    };
+    let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
+    if writeln!(to_core, "{}", json!({"lajush": "hello", "cwd": cwd})).is_err() {
+        eprintln!("lajush: the shared core at {name} closed the connection");
+        return 1;
+    }
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut to_core);
+        // Ending the process closes the pipe: the core cancels this client's calls.
+        std::process::exit(0);
+    });
+    match io::copy(&mut from_core, &mut io::stdout()) {
+        Ok(_) => eprintln!("lajush: the shared core at {name} ended"),
+        Err(e) => eprintln!("lajush: the shared core at {name}: {e}"),
+    }
+    1
+}
+
+/// A connection to the core at `name`, started if none serves it.
+fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Connection> {
+    match crate::pipe::connect(name, ready) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        other => return other,
+    }
+    start_core(name)?;
+    let until = Instant::now() + ready;
+    loop {
+        match crate::pipe::connect(name, until.saturating_duration_since(Instant::now())) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            other => return other,
+        }
+    }
+}
+
+/// Starts `lajush core <name>`, detached: a hidden console of its own, no
+/// stdio, its program's folder (so no client's folder is held open), and out of
+/// this client's job where the job allows it, so it outlives the client.
+fn start_core(name: &str) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+    let exe = std::env::current_exe()?;
+    let mut command = Command::new(&exe);
+    if let Some(folder) = exe.parent() {
+        command.current_dir(folder);
+    }
+    command.arg("core").arg(name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+    // A job that does not allow breaking away refuses the flag.
+    match command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+        Ok(_) => Ok(()),
+        Err(_) => command.creation_flags(flags).spawn().map(drop),
+    }
+}
+
+/// The shared core: serves every client that connects to `name` until none
+/// has been connected for `LAJUSH_CORE_IDLE_MS`.
+pub fn core_main(name: &str) -> u8 {
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("lajush: {}", e.0);
+            return 2;
+        }
+    };
+    crate::job::keep_std_handles_private();
+    let program = match WorkerProgram::this_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("lajush: cannot find this program: {e}");
+            return 1;
+        }
+    };
+    // Another core claimed the name first: it serves the clients.
+    let Ok(mut listener) = crate::pipe::Listener::bind(name) else { return 0 };
+    output::sweep(&config.output_files.dir);
+    let idle = config.core_idle;
+    let core = Arc::new(Core::new(config, program));
+    let clients = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut last_seen = Instant::now();
+    loop {
+        match listener.accept(Duration::from_millis(200)) {
+            Ok(Some(connection)) => {
+                clients.fetch_add(1, Ordering::AcqRel);
+                let (core, clients) = (core.clone(), clients.clone());
+                std::thread::spawn(move || {
+                    serve_client(core, connection);
+                    clients.fetch_sub(1, Ordering::AcqRel);
+                });
+            }
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("lajush: {name}: {e}");
+                break;
+            }
+        }
+        if clients.load(Ordering::Acquire) > 0 {
+            last_seen = Instant::now();
+        } else if last_seen.elapsed() >= idle {
+            break;
+        }
+    }
+    drop(listener);
+    output::remove_kept_files();
+    0
+}
+
+/// Serves one client of the shared core until it goes: its hello line
+/// first, naming the folder it was started in.
+fn serve_client(core: Arc<Core>, connection: crate::pipe::Connection) {
+    let Ok((reader, writer)) = connection.split() else { return };
+    let mut reader = io::BufReader::new(reader);
+    let mut hello = Vec::new();
+    if !matches!(reader.read_until(b'\n', &mut hello), Ok(n) if n > 0) {
+        return;
+    }
+    let hello: Value = serde_json::from_slice(&hello).unwrap_or(Value::Null);
+    let input: ReadLine = Box::new(move |line: &mut Vec<u8>| reader.read_until(b'\n', line));
+    let mut server = Server::new(core, input, Box::new(writer));
+    server.cwd = hello.get("cwd").and_then(Value::as_str).map(str::to_owned);
+    let server = Arc::new(server);
+    server.spawn_follower(&mut server.state());
+    server.serve();
+    server.join_threads();
 }
 
 /// What the server did, summed up on stderr when it ends.
@@ -219,6 +372,9 @@ struct Server {
     output: Mutex<Box<dyn Write + Send>>,
     /// Guesses at this client's next command, counted and never run.
     guesser: Mutex<Guesser>,
+    /// The folder a command without `cwd` runs in: where this client was
+    /// started, for a client of a shared core; else the server's own.
+    cwd: Option<String>,
 }
 
 /// A command and the folder it was given for.
@@ -300,7 +456,20 @@ impl Server {
             input: Mutex::new(input),
             output: Mutex::new(output),
             guesser: Mutex::new(Guesser::default()),
+            cwd: None,
         }
+    }
+
+    /// A call's folder against this client's: none means the client's own,
+    /// and a relative one is taken from it.
+    fn default_cwd(&self, cwd: &mut Option<String>) {
+        let Some(own) = &self.cwd else { return };
+        *cwd = Some(match cwd.take() {
+            None => own.clone(),
+            // `/d/x` and `C:x` are left as given: only a plain relative folder is joined.
+            Some(dir) if std::path::Path::new(&dir).has_root() || dir.get(1..2) == Some(":") => dir,
+            Some(dir) => std::path::Path::new(own).join(dir).to_string_lossy().into_owned(),
+        });
     }
 
     /// Sends one message, as a line of its own.
@@ -476,10 +645,11 @@ impl Server {
     }
 
     fn run(&self, id: Value, arguments: Map<String, Value>) {
-        let run = match RunArgs::parse(arguments) {
+        let mut run = match RunArgs::parse(arguments) {
             Ok(run) => run,
             Err(message) => return self.send(&reply(&id, tool_result(&message, true))),
         };
+        self.default_cwd(&mut run.cwd);
         let Some(flag) = self.begin(&id) else { return };
         let hit = self.guesser.lock().unwrap_or_else(PoisonError::into_inner).see(run.cwd.as_deref(), &run.command);
         if let Some(hit) = hit {
@@ -497,10 +667,11 @@ impl Server {
     }
 
     fn batch(self: &Arc<Self>, id: Value, arguments: Map<String, Value>) {
-        let batch = match BatchArgs::parse(arguments) {
+        let mut batch = match BatchArgs::parse(arguments) {
             Ok(batch) => batch,
             Err(message) => return self.send(&reply(&id, tool_result(&message, true))),
         };
+        self.default_cwd(&mut batch.cwd);
         let Some(flag) = self.begin(&id) else { return };
         let start = Instant::now();
         let count = batch.commands.len();

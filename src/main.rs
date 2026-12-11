@@ -18,7 +18,8 @@ fn main() -> ExitCode {
     // `bash`/`sh` first: the `bash` built-in starts this program again so.
     let first = args.first().and_then(|a| a.to_str());
     let relaunched = |a: &str| lajush::bundled::is_bundled(a) || lajush::bash_cli::SHELL_NAMES.contains(&a);
-    let internal = first.is_some_and(|a| matches!(a, "worker" | "timeout-run") || (relaunched(a) && !std::path::Path::new(a).exists()));
+    let internal =
+        first.is_some_and(|a| matches!(a, "worker" | "core" | "timeout-run") || (relaunched(a) && !std::path::Path::new(a).exists()));
     if !internal && lajush::bash_cli::invoked_as_bash(std::path::Path::new(&argv0)) {
         #[cfg(windows)]
         lajush::job::keep_std_handles_private();
@@ -69,6 +70,9 @@ fn main() -> ExitCode {
         ["update"] => ExitCode::from(lajush::update::update_now()),
         #[cfg(windows)]
         ["worker"] => ExitCode::from(lajush::worker::main()),
+        // Internal: the core `lajush mcp` relays to with LAJUSH_SHARED=on.
+        #[cfg(windows)]
+        ["core", name] => ExitCode::from(lajush::mcp::core_main(name)),
         // Internal: a command `timeout` runs (see lajush::timeout).
         #[cfg(windows)]
         [lajush::timeout::SUBCOMMAND, job, command] => ExitCode::from(lajush::timeout::run_in_job(job, command)),
