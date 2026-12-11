@@ -105,6 +105,32 @@ fn an_unknown_or_missing_client_is_never_denied() {
     }
 }
 
+/// Run with no client id and a stdin left open, it says what it is at once,
+/// not after the payload ends.
+#[test]
+fn a_missing_client_is_told_before_stdin_ends() {
+    use std::io::BufRead;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
+        .arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(stderr).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    let line = rx.recv_timeout(std::time::Duration::from_secs(10));
+    drop(child.stdin.take());
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let line = line.expect("nothing said while stdin was open");
+    assert!(line.contains("expected one client id"), "{line}");
+}
+
 /// Starts `command` with the event on stdin and waits up to a minute: its
 /// exit status, stdout and stderr, or why there are none.
 fn shell(mut command: Command) -> Result<Output, String> {

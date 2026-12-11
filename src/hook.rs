@@ -46,8 +46,10 @@ pub fn main(args: &[&str]) -> u8 {
             eprintln!("usage: lajush hook <client>\nA client's guard hook: it reads the client's JSON payload on standard input.");
             return 2;
         }
-        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        // Said before the payload is read, so a stdin left open does not
+        // look like a hang.
         eprintln!("lajush hook: expected one client id (usage: lajush hook <client>, payload on stdin); not denying");
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
         return 0;
     };
     // Read what the client sends, so it is never left writing to a closed pipe.
