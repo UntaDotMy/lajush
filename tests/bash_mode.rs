@@ -194,6 +194,8 @@ fn commands_lajush_starts_itself_for_still_run() {
     let d = fresh_dir("self");
     let o = bash(&d, &["-c", "timeout 20 cmd /c echo hi; factor 6"], None);
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "hi\r\n6: 2 3\n"), "stderr: {}", o.stderr);
+    let o = bash(&d, &["-c", "bash -c 'echo $0 $1' x y; sh -c 'echo $0'"], None);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "x y\nsh\n"), "stderr: {}", o.stderr);
 }
 
 /// A hook: `bash -c "<program>"` with JSON on standard input, read by the program.

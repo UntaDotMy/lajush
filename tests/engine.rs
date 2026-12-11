@@ -1944,6 +1944,33 @@ fn fetch_reads_pages_as_markdown() {
     assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `bash` and `sh` run lajush itself as a new shell, as Git Bash runs a new
+/// bash: exported variables pass, other variables and functions do not, and
+/// the caller's folder stays its own. (Before, `bash` reached WSL's bash.exe
+/// on PATH and `sh` was not found.) Recorded from Git Bash 5.
+#[test]
+fn bash_and_sh_run_a_new_shell() {
+    let d = command_fixtures("sh");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("sh -c 'echo hi $0 $1' me arg", "hi me arg\n", "", 0),
+            ("sh -c 'echo $0'", "sh\n", "", 0),
+            ("bash -c 'echo $0'", "bash\n", "", 0),
+            ("x=1; export y=2; bash -c 'echo \"[$x][$y]\"'", "[][2]\n", "", 0),
+            ("printf 'echo from script $1\\n' > s.sh; bash s.sh a", "from script a\n", "", 0),
+            ("echo 'echo piped' | sh", "piped\n", "", 0),
+            ("bash -c 'exit 3'; echo $?", "3\n", "", 0),
+            ("bash -e -c 'false; echo no'; echo $?", "1\n", "", 0),
+            ("f(){ echo f; }; bash -c 'f' 2>/dev/null; echo $?", "127\n", "", 0),
+            ("bash -c 'echo \"$#:$*\"' n a 'b c'", "2:a b c\n", "", 0),
+            ("mkdir w && cd w && sh -c 'mkdir sub; cd sub; basename \"$PWD\"'; basename \"$PWD\"", "sub\nw\n", "", 0),
+            ("bash -o pipefail -c 'false | true'; echo $?", "1\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 12 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
