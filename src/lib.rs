@@ -51,6 +51,7 @@ pub mod tail;
 #[cfg(windows)]
 pub mod timeout;
 pub mod toml_text;
+pub(crate) mod tool;
 pub mod tr;
 pub mod uniq;
 #[cfg(windows)]
