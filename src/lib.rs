@@ -65,6 +65,7 @@ pub mod uniq;
 pub mod update;
 pub(crate) mod utf8;
 pub mod wc;
+pub mod which;
 pub mod winpath;
 #[cfg(windows)]
 pub mod worker;
