@@ -72,6 +72,7 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("stat", Registration::of::<crate::stat::StatCmd>());
     builtins.register_if_absent("cmp", Registration::of::<crate::cmp::Cmp>());
     builtins.register_if_absent("which", Registration::of::<crate::which::Which>());
+    builtins.register_if_absent("xargs", Registration::of::<crate::xargs::Xargs>());
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }

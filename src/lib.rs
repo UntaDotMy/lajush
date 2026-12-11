@@ -69,6 +69,7 @@ pub mod which;
 pub mod winpath;
 #[cfg(windows)]
 pub mod worker;
+pub mod xargs;
 pub mod xxd;
 
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command
