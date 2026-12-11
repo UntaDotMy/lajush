@@ -329,6 +329,7 @@ fn spec(name: &str) -> Option<Spec> {
         // `-c` reads the files a list names: not followed, so left out.
         "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" | "b2sum" | "cksum" => ("btz", "", true),
         "jq" => ("rcSjanCMe", "", true),
+        "yq" => ("rcSjanCMey", "", true),
         _ => return None,
     };
     Some(Spec { flags, valued, files })
@@ -392,9 +393,9 @@ fn operands(stage: &[String]) -> Option<Vec<String>> {
         }
         operands.remove(0);
     }
-    // jq's first operand is the filter; one reading the clock, the
+    // jq's (and yq's) first operand is the filter; one reading the clock, the
     // environment or more input is not cached.
-    if name == "jq" {
+    if name == "jq" || name == "yq" {
         if operands.is_empty() {
             return None;
         }
