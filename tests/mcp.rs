@@ -31,7 +31,16 @@ impl Client {
     }
 
     fn start_env(flags: u32, vars: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
+        Self::start_env_in(flags, vars, None)
+    }
+
+    /// As [`Client::start_env`], with the server started in `dir`.
+    fn start_env_in(flags: u32, vars: &[(&str, &str)], dir: Option<&Path>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lajush"));
+        if let Some(dir) = dir {
+            command.current_dir(dir);
+        }
+        let mut child = command
             .arg("mcp")
             .env("LAJUSH_DRAIN_MS", "50")
             .envs(vars.iter().copied())
@@ -940,6 +949,53 @@ fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
     let out = Command::new(env!("CARGO_BIN_EXE_lajush")).arg("mcp").env("LAJUSH_CACHE", "maybe").stdin(Stdio::null()).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("LAJUSH_CACHE"), "{out:?}");
+}
+
+/// With `LAJUSH_SHARED=on`, `lajush mcp` relays to one core shared by the
+/// clients started the same way (here named by `LAJUSH_PIPE`): an answer
+/// kept for one client serves another, while each client keeps its own
+/// same-output notes and its own default folder (where it was started), and
+/// a client that ends leaves the core serving the others. The core ends on
+/// its own once no client has been there for `LAJUSH_CORE_IDLE_MS`.
+#[test]
+fn shared_clients_reach_one_core() {
+    let dir = scratch("shared");
+    std::fs::write(dir.join("f.txt"), "x\n".repeat(2000)).unwrap();
+    age(&dir.join("f.txt"), 60);
+    let cwd = dir.to_str().unwrap();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let pipe = format!(r"\\.\pipe\lajush-test-{}-{nanos}", std::process::id());
+    let vars = [("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe.as_str()), ("LAJUSH_CORE_IDLE_MS", "3000")];
+
+    let mut a = Client::start_env(0, &vars);
+    let (first, _) = a.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    assert!(first.starts_with("x\nx\n") && !first.contains("cached"), "{first}");
+    let mut b = Client::start_env_in(0, &vars, Some(&dir));
+    let (second, _) = b.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    // Kept by the core for client a; no note, which is client a's alone.
+    assert!(second.starts_with("x\nx\n") && second.ends_with(" · cached]"), "{second}");
+    // Client b's own folder is where it was started.
+    let (here, _) = b.call(json!({"command": "ls f.txt"}));
+    assert_eq!(mask(&here), "f.txt\n[exit 0 · N ms]");
+
+    drop(a);
+    let (still, _) = b.call(json!({"command": "echo still"}));
+    assert_eq!(mask(&still), "still\n[exit 0 · N ms]");
+    drop(b);
+
+    // The core ends by itself: the name is free again.
+    let until = Instant::now() + Duration::from_secs(20);
+    // Listed, not opened: opening a pipe connects to it.
+    let short = pipe.rsplit('\\').next().unwrap().to_owned();
+    let listed = || std::fs::read_dir(r"\\.\pipe\").unwrap().flatten().any(|e| e.file_name().to_string_lossy() == short);
+    let free = loop {
+        let gone = !listed();
+        if gone || Instant::now() > until {
+            break gone;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(free, "the core still serves {pipe}");
 }
 
 /// When stdin ends, the server writes one line to stderr summing up its
