@@ -2,11 +2,8 @@
 //! bundled GNU coreutils.
 
 use brush_builtins::ShellBuilderExt;
-use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
-use brush_core::commands::ExecutionContext;
-use brush_core::extensions::{DefaultErrorFormatter, DefaultTaskSpawner, ShellExtensions, ShellExtensionsImpl};
-use brush_core::{ExecutionExitCode, ExecutionResult};
-use std::io::Write;
+use brush_core::builtins::Registration;
+use brush_core::extensions::{DefaultErrorFormatter, DefaultTaskSpawner, ShellExtensionsImpl};
 
 use crate::bundled;
 
@@ -17,17 +14,11 @@ pub type Shell = brush_core::Shell<Extensions>;
 /// they can read `<(…)` and `/dev/null`.
 pub type Extensions = ShellExtensionsImpl<DefaultErrorFormatter, crate::psub::Launcher, DefaultTaskSpawner>;
 
-/// GNU names with a different Windows program on PATH that lajush does not
-/// provide yet (`find` and `timeout` outside Windows). They fail clearly instead of
-/// running the System32 program.
-const NOT_YET_BUILT_IN: &[&str] = &["find", "timeout"];
-
 /// Builds a shell with bash built-ins, the in-process `cat`, `cut`, `head`, `grep`,
 /// `sort`, `ls`, `sed`, `tail`, `tr`, `uniq` and `wc` ([`crate::cat`], [`crate::cut`], [`crate::head`],
 /// [`crate::grep`], [`crate::sort`], [`crate::ls`], [`crate::sed`], [`crate::tail`], [`crate::tr`], [`crate::uniq`],
-/// [`crate::wc`]), `awk`, `find` and `timeout` on Windows (`crate::awk`, `crate::find`, `crate::timeout`), the bundled coreutils
-/// (except [`bundled::NATIVE_NAMES`]) and placeholders for
-/// [`NOT_YET_BUILT_IN`].
+/// [`crate::wc`]), `awk`, `find` and `timeout` ([`crate::awk`], [`crate::find`], [`crate::timeout`]) and the bundled coreutils
+/// (except [`bundled::NATIVE_NAMES`]).
 pub async fn new_shell() -> Result<Shell, brush_core::Error> {
     new_named_shell(None, Vec::new()).await
 }
@@ -60,7 +51,6 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("uniq", Registration::of::<crate::uniq::Uniq>());
     builtins.register_if_absent("wc", Registration::of::<crate::wc::Wc>());
     builtins.register_if_absent("find", Registration::of::<crate::find::Find>());
-    #[cfg(windows)]
     builtins.register_if_absent("timeout", Registration::of::<crate::timeout::Timeout>());
     builtins.register_if_absent("awk", Registration::of::<crate::awk::Awk>());
     builtins.register_if_absent("rev", Registration::of::<crate::rev::Rev>());
@@ -114,9 +104,6 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }
-    for name in NOT_YET_BUILT_IN {
-        builtins.register_if_absent(*name, Registration::of::<NotYetBuiltIn>());
-    }
     Ok(shell)
 }
 
@@ -152,29 +139,4 @@ pub fn run(command: &str) -> u8 {
             }
         }
     })
-}
-
-/// Placeholder for a GNU command lajush will provide later.
-struct NotYetBuiltIn;
-
-impl ParseArgs for NotYetBuiltIn {
-    fn content(name: &str, content_type: ContentType, _options: &ContentOptions) -> Result<String, brush_core::Error> {
-        Ok(match content_type {
-            ContentType::ShortDescription => format!("{name} - not built in yet\n"),
-            _ => String::new(),
-        })
-    }
-
-    fn parse(_invocation: Invocation<'_>) -> Result<Self, UsageError> {
-        Ok(Self)
-    }
-}
-
-impl<SE: ShellExtensions> Builtin<SE> for NotYetBuiltIn {
-    type Error = brush_core::Error;
-
-    async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        let _ = writeln!(context.stderr(), "lajush: {} is not built in yet", context.command_name);
-        Ok(ExecutionExitCode::NotFound.into())
-    }
 }
