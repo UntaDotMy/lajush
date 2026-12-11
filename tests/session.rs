@@ -206,6 +206,20 @@ fn steady_output_does_not_hold_off_cancel_or_the_deadline() {
     assert!(start.elapsed() < Duration::from_secs(2), "timeout took {:?} (session's own count {:?})", start.elapsed(), o.elapsed);
 }
 
+/// DIAGNOSTIC, to be removed: fails on purpose to show where the time after
+/// a timeout goes, over several runs (with the session's own timing lines).
+#[test]
+fn diagnostic_where_the_time_after_a_timeout_goes() {
+    let mut s = session(&[]);
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        let start = Instant::now();
+        let o = s.run("yes", None, Some(CallTimeout::from_millis("timeout_ms", 1000).unwrap()), None);
+        seen.push((o.status, start.elapsed(), o.elapsed));
+    }
+    panic!("diagnostic (status, wall, session count): {seen:#?}");
+}
+
 #[test]
 fn a_process_outside_the_shell_jobs_retires_the_worker() {
     let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
