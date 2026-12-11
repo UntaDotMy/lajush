@@ -2051,6 +2051,60 @@ fn pgrep_and_pkill_find_processes_by_name() {
     assert!(bad.is_empty(), "{} of 4 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `chmod`, `tar` (with gzip, xz and bzip2), `xz`, `bzip2` and `iconv`
+/// answer as Git Bash's GNU tools do. Recorded from Git Bash, standard
+/// error joined to standard output.
+#[test]
+fn chmod_tar_xz_bzip2_and_iconv_answer_as_git_bash_does() {
+    let d = command_fixtures("tar");
+    let tree = "mkdir -p d/s && printf 'a\\n' > d/a.txt && printf 'b\\n' > d/s/b.txt";
+    let rows: Vec<(String, &str)> = vec![
+        ("printf 'x\\n' > f; chmod +x f; echo $?; chmod 644 f; echo $?; chmod -R u+w .; echo $?".to_owned(), "0\n0\n0\n"),
+        ("chmod 2>&1; echo $?".to_owned(), "chmod: missing operand\nTry 'chmod --help' for more information.\n1\n"),
+        ("chmod +x nothere 2>&1; echo $?".to_owned(), "chmod: cannot access 'nothere': No such file or directory\n1\n"),
+        (format!("{tree} && tar -cf t.tar d && tar -tf t.tar"), "d/\nd/a.txt\nd/s/\nd/s/b.txt\n"),
+        (
+            format!("{tree} && tar -czf t.tgz d && rm -r d && tar -xzvf t.tgz && cat d/s/b.txt"),
+            "d/\nd/a.txt\nd/s/\nd/s/b.txt\nb\n",
+        ),
+        (
+            format!("{tree} && rm -r d/s && tar -cvf t.tar d; tar -tvf t.tar | awk '{{print $1, $3, $6}}'"),
+            "d/\nd/a.txt\ndrwxr-xr-x 0 d/\n-rw-r--r-- 2 d/a.txt\n",
+        ),
+        (
+            format!("{tree} && tar -cf t.tar -C d a.txt && tar -tf t.tar && mkdir o && tar -xf t.tar -C o && cat o/a.txt"),
+            "a.txt\na\n",
+        ),
+        (
+            "tar -xf nothere.tar 2>&1; echo $?".to_owned(),
+            "tar: nothere.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\n2\n",
+        ),
+        (
+            format!("{tree} && rm -r d/s && tar -cJf t.txz d && tar -tJf t.txz && tar -cjf t.tbz d && tar -tjf t.tbz"),
+            "d/\nd/a.txt\nd/\nd/a.txt\n",
+        ),
+        (
+            "printf 'hello xz\\n' > x.txt && xz x.txt && ls x.* && xz -dc x.txt.xz && unxz x.txt.xz && cat x.txt".to_owned(),
+            "x.txt.xz\nhello xz\nhello xz\n",
+        ),
+        (
+            "printf 'hello bz\\n' > b.txt && bzip2 b.txt && ls b.* && bzcat b.txt.bz2 && bunzip2 b.txt.bz2 && cat b.txt".to_owned(),
+            "b.txt.bz2\nhello bz\nhello bz\n",
+        ),
+        ("printf 'abc\\n' | xz | xz -d; printf 'abc\\n' | bzip2 | bzip2 -d".to_owned(), "abc\nabc\n"),
+        ("printf 'caf\\xe9\\n' | iconv -f latin1 -t utf-8".to_owned(), "café\n"),
+        ("printf 'caf\\xc3\\xa9\\n' | iconv -f utf-8 -t utf-16le | od -An -tx1".to_owned(), " 63 00 61 00 66 00 e9 00 0a 00\n"),
+        (
+            "printf 'x\\n' | iconv -f nothing -t utf-8 2>&1; echo $?".to_owned(),
+            "iconv: conversion from nothing unsupported\niconv: try 'iconv -l' to get the list of supported encodings\n1\n",
+        ),
+        ("printf 'caf\\xc3\\xa9\\n' | iconv -f utf-8 -t ascii 2>&1; echo $?".to_owned(), "caf\niconv: (stdin):1:3: cannot convert\n1\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 16 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
