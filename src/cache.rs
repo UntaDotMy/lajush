@@ -181,6 +181,12 @@ impl Cache {
         outcome
     }
 
+    /// Whether `command` in `cwd` is one whose answer could be kept now: a
+    /// read-only command over files that exist, with the cache on.
+    pub fn would_keep(&self, command: &str, cwd: Option<&str>) -> bool {
+        self.plan(command, cwd, 0).is_some()
+    }
+
     /// The key and the files `command` reads, if it can be cached.
     fn plan(&self, command: &str, cwd: Option<&str>, cap: usize) -> Option<(Key, Vec<PathBuf>)> {
         if !self.on {

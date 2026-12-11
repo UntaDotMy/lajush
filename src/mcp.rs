@@ -21,7 +21,7 @@
 //! Sessions not in use are kept for the next calls; only one of them keeps a
 //! warm worker, so a burst of calls leaves one idle worker, not one per call.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -109,6 +109,11 @@ struct Stats {
     cached: AtomicU64,
     notes: AtomicU64,
     deltas: AtomicU64,
+    /// Guesses at the next command, how many were right, and how many of
+    /// those the cache could have answered ahead.
+    guesses: AtomicU64,
+    right: AtomicU64,
+    ahead: AtomicU64,
     /// Bytes the commands wrote, cleaned, before cuts and notes.
     made: AtomicU64,
     /// Bytes of reply text sent.
@@ -127,16 +132,28 @@ impl Stats {
         self.sent.fetch_add(sent as u64, Ordering::Relaxed);
     }
 
-    /// As in `2 calls, 1 answered from the cache, 1 same-output note, 0 changed-output deltas, output 8000 bytes, sent 4100`.
+    /// Counts a guess at a call: whether it was right, and whether the cache
+    /// could have answered it ahead.
+    fn guessed(&self, right: bool, ahead: bool) {
+        self.guesses.fetch_add(1, Ordering::Relaxed);
+        self.right.fetch_add(u64::from(right), Ordering::Relaxed);
+        self.ahead.fetch_add(u64::from(ahead), Ordering::Relaxed);
+    }
+
+    /// As in `2 calls, 1 answered from the cache, 1 same-output note, 0 changed-output deltas,
+    /// 1 guess at the next command, 1 right (0 could be answered ahead), output 8000 bytes, sent 4100`.
     fn line(&self) -> String {
         let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
         let plural = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         format!(
-            "{}, {} answered from the cache, {}, {}, output {} bytes, sent {} bytes",
+            "{}, {} answered from the cache, {}, {}, {} at the next command, {} right ({} could be answered ahead), output {} bytes, sent {} bytes",
             plural(get(&self.calls), "call"),
             get(&self.cached),
             plural(get(&self.notes), "same-output note"),
             plural(get(&self.deltas), "changed-output delta"),
+            if get(&self.guesses) == 1 { "1 guess".to_owned() } else { format!("{} guesses", get(&self.guesses)) },
+            get(&self.right),
+            get(&self.ahead),
             get(&self.made),
             get(&self.sent),
         )
@@ -209,6 +226,43 @@ struct Server {
     input: Mutex<ReadLine>,
     /// Where replies go, one whole line at a time.
     output: Mutex<Box<dyn Write + Send>>,
+    /// Guesses at this client's next command, counted and never run.
+    guesser: Mutex<Guesser>,
+}
+
+/// A command and the folder it was given for.
+type Call = (Option<String>, String);
+
+/// Most commands a [`Guesser`] remembers the next one of; past this it
+/// starts again.
+const GUESSES_KEPT: usize = 4096;
+
+/// Guesses at the next `run` call (speculation in shadow mode): the call
+/// that followed this one last time. Nothing is run; the guesses are only
+/// counted, to show whether running them ahead would pay.
+#[derive(Default)]
+struct Guesser {
+    /// For each call, the one that came next last time.
+    next: HashMap<Call, Call>,
+    /// The call before this one.
+    last: Option<Call>,
+}
+
+impl Guesser {
+    /// Takes in the call now made: whether it was the one guessed, when
+    /// there was a guess.
+    fn see(&mut self, cwd: Option<&str>, command: &str) -> Option<bool> {
+        let call = (cwd.map(str::to_owned), command.to_owned());
+        let hit = self.last.as_ref().and_then(|last| self.next.get(last)).map(|guess| *guess == call);
+        if let Some(last) = self.last.take() {
+            if self.next.len() >= GUESSES_KEPT && !self.next.contains_key(&last) {
+                self.next.clear();
+            }
+            self.next.insert(last, call.clone());
+        }
+        self.last = Some(call);
+        hit
+    }
 }
 
 /// Reads one line, with its `\n`, onto the end of the buffer; `Ok(0)` at the end.
@@ -254,6 +308,7 @@ impl Server {
             threads: Mutex::new(Vec::new()),
             input: Mutex::new(input),
             output: Mutex::new(output),
+            guesser: Mutex::new(Guesser::default()),
         }
     }
 
@@ -435,6 +490,10 @@ impl Server {
             Err(message) => return self.send(&reply(&id, tool_result(&message, true))),
         };
         let Some(flag) = self.begin(&id) else { return };
+        let hit = self.guesser.lock().unwrap_or_else(PoisonError::into_inner).see(run.cwd.as_deref(), &run.command);
+        if let Some(hit) = hit {
+            self.core.stats.guessed(hit, hit && self.core.cache.would_keep(&run.command, run.cwd.as_deref()));
+        }
         let outcome = self.core.run_command(&run.command, run.cwd.as_deref(), run.timeout, &flag, self.core.config.output_cap);
         self.end(&flag);
         // A cancelled request gets no reply.
@@ -847,6 +906,16 @@ fn end_line(text: &mut String) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_guess_is_the_call_that_followed_last_time() {
+        let mut g = Guesser::default();
+        let seen: Vec<Option<bool>> = ["a", "b", "a", "b", "a", "c"].iter().map(|c| g.see(None, c)).collect();
+        assert_eq!(seen, [None, None, None, Some(true), Some(true), Some(false)]);
+        // The same command in another folder is another call.
+        assert_eq!(g.see(Some("d"), "a"), None);
+        assert_eq!(g.see(None, "c"), None);
+    }
 
     fn outcome(stdout: &str, stderr: &str, status: Status) -> Outcome {
         Outcome {
