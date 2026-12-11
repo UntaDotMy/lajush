@@ -19,6 +19,7 @@ pub mod cygpath;
 pub mod diff;
 pub mod engine;
 pub mod fd;
+pub mod fetch;
 pub mod file;
 #[cfg(windows)]
 pub mod find;
@@ -29,6 +30,7 @@ pub(crate) mod gnu_regex;
 pub mod grep;
 pub mod head;
 pub mod hook;
+pub(crate) mod html;
 pub mod install;
 #[cfg(windows)]
 pub mod job;
