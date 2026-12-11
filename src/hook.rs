@@ -2,7 +2,7 @@
 //! before the client's own shell tool runs. It denies the call, in the form
 //! that client reads, and tells the agent to use lajush's tools instead.
 
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 
 use serde_json::json;
 
@@ -40,12 +40,18 @@ fn deny_for(client: &str) -> Option<Deny> {
 /// Denies the shell call for `args[0]` (a client id) and returns the exit
 /// status. Never denies for a client it does not know.
 pub fn main(args: &[&str]) -> u8 {
-    // Read what the client sends, so it is never left writing to a closed pipe.
-    let _ = std::io::stdin().read_to_end(&mut Vec::new());
     let [client] = args else {
-        eprintln!("lajush hook: expected one client id; not denying");
+        // Run by hand: say what it is instead of waiting for a payload.
+        if std::io::stdin().is_terminal() {
+            eprintln!("usage: lajush hook <client>\nA client's guard hook: it reads the client's JSON payload on standard input.");
+            return 2;
+        }
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        eprintln!("lajush hook: expected one client id (usage: lajush hook <client>, payload on stdin); not denying");
         return 0;
     };
+    // Read what the client sends, so it is never left writing to a closed pipe.
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
     let Some(deny) = deny_for(client) else {
         eprintln!("lajush hook: unknown client {client:?}; not denying");
         return 0;

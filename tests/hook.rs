@@ -115,6 +115,7 @@ fn denied(out: &Output) -> bool {
     out.status.code() == Some(0) && v["decision"] == "deny" && v["reason"].as_str().is_some_and(|r| r.contains("`run`"))
 }
 
+#[cfg(windows)]
 #[test]
 fn the_hook_command_line_runs_alike_in_cmd_powershell_git_bash_and_with_no_shell() {
     use std::os::windows::process::CommandExt;
@@ -149,12 +150,14 @@ fn the_hook_command_line_runs_alike_in_cmd_powershell_git_bash_and_with_no_shell
     assert!(all, "the line {line:?}:{report}");
 }
 
+#[cfg(windows)]
 #[test]
 fn a_hook_command_line_is_written_for_a_safe_path() {
     let line = lajush::install::hook_command(r"D:\a-b_c.d\lajush.exe", "codex");
     assert_eq!(line.as_deref(), Some("D:/a-b_c.d/lajush.exe hook codex"));
 }
 
+#[cfg(windows)]
 #[test]
 fn no_hook_command_line_is_written_for_a_path_a_shell_could_read_otherwise() {
     use lajush::install::hook_command;
@@ -166,4 +169,49 @@ fn no_hook_command_line_is_written_for_a_path_a_shell_could_read_otherwise() {
     for path in unsafe_paths {
         assert_eq!(hook_command(&path, "codex"), None, "{path}");
     }
+}
+
+/// On Unix the line runs alike through a POSIX shell and with no shell.
+#[cfg(unix)]
+#[test]
+fn the_hook_command_line_runs_alike_in_sh_and_with_no_shell() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-shell_{}.d", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("lajush");
+    std::fs::copy(EXE, &exe).unwrap();
+    let line = lajush::install::hook_command(exe.to_str().unwrap(), "grok").expect("a path of letters, digits, - _ . is safe");
+    let mut sh = Command::new("sh");
+    sh.args(["-c", &line]);
+    let mut words = line.split(' ');
+    let mut direct = Command::new(words.next().unwrap());
+    direct.args(words);
+    for (name, command) in [("sh", sh), ("no shell", direct)] {
+        let out = shell(command).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(denied(&out), "{name}: exit {:?}, stdout {:?}, stderr {:?}", out.status.code(), text(&out.stdout), text(&out.stderr));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_unix_hook_command_line_is_written_for_a_safe_path_only() {
+    use lajush::install::hook_command;
+    assert_eq!(hook_command("/a-b_c.d/lajush", "codex").as_deref(), Some("/a-b_c.d/lajush hook codex"));
+    let mut unsafe_paths: Vec<String> = (' '..='~')
+        .filter(|c| !c.is_ascii_alphanumeric() && !matches!(*c, '-' | '_' | '.' | '\\' | '/'))
+        .map(|c| format!("/a{c}b/x"))
+        .collect();
+    unsafe_paths.extend(["x", "lajush", "/é/x", "./x"].map(String::from));
+    for path in unsafe_paths {
+        assert_eq!(hook_command(&path, "codex"), None, "{path}");
+    }
+}
+
+/// Run by hand with no client, the hook says what it is instead of waiting
+/// for a payload; run by a client that gave none, it never denies.
+#[test]
+fn a_hook_with_no_client_never_denies_and_never_waits() {
+    let out = Command::new(EXE).arg("hook").stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let err = text(&out.stderr);
+    assert!(err.contains("not denying") && err.contains("stdin"), "{err}");
 }
