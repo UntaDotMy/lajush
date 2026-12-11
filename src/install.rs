@@ -174,7 +174,17 @@ struct Hook {
     fits: fn(&str) -> Result<(), String>,
     /// Something the user should know once the hook is in.
     note: Option<&'static str>,
+    /// The client's own shell tools named in its `permissions.deny` beside
+    /// the hook, each with what tells its entry: a tool denied there is
+    /// taken out of the agent's tool list, so no call is spent on a denial.
+    deny: &'static [(&'static str, fn(&serde_json::Value) -> bool)],
 }
+
+/// Where Claude Code's settings list the tools it takes away.
+const DENY_PATH: &[&str] = &["permissions", "deny"];
+
+/// Claude Code's own shell tools, denied whole.
+const CLAUDE_DENY: &[(&str, fn(&serde_json::Value) -> bool)] = &[("Bash", |v| v == "Bash"), ("PowerShell", |v| v == "PowerShell")];
 
 /// The program's file name uninstall knows a hook by: `lajush.exe` on
 /// Windows, `lajush` on Unix.
@@ -330,6 +340,7 @@ const CLIENTS: &[Client] = &[
             doc: "https://code.claude.com/docs/en/hooks",
             fits: |_| Ok(()),
             note: None,
+            deny: CLAUDE_DENY,
         }),
     },
     Client {
@@ -368,6 +379,7 @@ const CLIENTS: &[Client] = &[
             doc: "https://cursor.com/docs/hooks",
             fits: cursor_version_1,
             note: None,
+            deny: &[],
         }),
     },
     Client {
@@ -397,6 +409,7 @@ const CLIENTS: &[Client] = &[
             doc: "https://docs.devin.ai/cli/extensibility/hooks/overview",
             fits: |_| Ok(()),
             note: None,
+            deny: &[],
         }),
     },
     Client {
@@ -436,6 +449,7 @@ const CLIENTS: &[Client] = &[
             doc: "https://antigravity.google/docs/hooks",
             fits: antigravity_hook_on,
             note: None,
+            deny: &[],
         }),
     },
     Client {
@@ -464,6 +478,7 @@ const CLIENTS: &[Client] = &[
             doc: "https://zcode.z.ai/en/docs/hooks",
             fits: zcode_hooks_on,
             note: Some(" (ZCode's documentation does not name its shell tool, so the matcher `Bash` is lajush's guess)"),
+            deny: &[],
         }),
     },
     Client {
@@ -534,6 +549,7 @@ const CLIENTS: &[Client] = &[
             doc: "https://developers.openai.com/codex/hooks",
             fits: |_| Ok(()),
             note: Some(" (Codex runs it once you trust it in /hooks)"),
+            deny: &[],
         }),
     },
     Client {
@@ -569,6 +585,7 @@ const CLIENTS: &[Client] = &[
             doc: "https://docs.x.ai/build/features/hooks",
             fits: |_| Ok(()),
             note: None,
+            deny: &[],
         }),
     },
     Client {
@@ -959,11 +976,77 @@ fn hook(
     // to make and to settle while the server entry is in.
     let server_file = (client.place)(places).file;
     let shares_copy = file == server_file && matches!(read(&file), Ok(Some(text)) if has_entry(client.format, &text).unwrap_or(false));
-    let mut done = edit(&file, hook.format, &fields, ("the lajush hook", hook.doc), action, dry, !shares_copy);
+    let hook_edit = || edit(&file, hook.format, &fields, ("the lajush hook", hook.doc), action, dry, !shares_copy);
+    let mut done = match action {
+        // The hook first: its edit keeps the copy from before install.
+        Action::Install => {
+            let mut done = hook_edit();
+            if done.is_ok() {
+                for &(tool, ours) in hook.deny {
+                    join(&mut done, deny_edit(&file, tool, ours, action, dry));
+                }
+            }
+            done
+        }
+        // The hook last: its edit settles that copy, once the denials are out.
+        Action::Uninstall => {
+            let mut denials = told(String::new());
+            for &(tool, ours) in hook.deny {
+                join(&mut denials, deny_edit(&file, tool, ours, action, dry));
+            }
+            match denials {
+                Ok(Done(said, did)) => hook_edit().map(|Done(text, hook_did)| {
+                    let text = if said.is_empty() { text } else { format!("{said}; {text}") };
+                    Done(text, did || hook_did)
+                }),
+                Err(e) => Err(e),
+            }
+        }
+    };
     if let (Ok(Done(text, _)), Some(note), Action::Install) = (&mut done, hook.note, action) {
         text.push_str(note);
     }
     Some(done)
+}
+
+/// Puts `tool` in (or takes it out of) the client's `permissions.deny` in
+/// `file`. Uninstall leaves one the file had before install.
+fn deny_edit(file: &Path, tool: &str, ours: fn(&serde_json::Value) -> bool, action: Action, dry: bool) -> Result<Done, String> {
+    let format = Format::Hook(DENY_PATH, ours, "{\n}\n");
+    if action == Action::Uninstall
+        && let Ok(Some(before)) = read(&beside(file, ".lajush-backup"))
+        && jsonc::has_item(&before, DENY_PATH, ours).unwrap_or(false)
+    {
+        return told(String::new());
+    }
+    let what = format!("lajush's denial of {tool}");
+    edit(
+        file,
+        format,
+        &[("item", serde_json::json!(tool).to_string())],
+        (what.as_str(), "https://code.claude.com/docs/en/permissions"),
+        action,
+        dry,
+        false,
+    )
+}
+
+/// Adds what `more` did or says to `done`: a failure wins, and a part that
+/// changed nothing and would change nothing says nothing.
+fn join(done: &mut Result<Done, String>, more: Result<Done, String>) {
+    match (done.as_mut(), more) {
+        (Ok(Done(text, did)), Ok(Done(more, more_did))) => {
+            if more_did || more.starts_with("would") {
+                if !text.is_empty() {
+                    text.push_str("; ");
+                }
+                text.push_str(&more);
+            }
+            *did |= more_did;
+        }
+        (Ok(_), Err(e)) => *done = Err(e),
+        (Err(_), _) => {}
+    }
 }
 
 /// Does `action` to `what` (lajush's server entry, its rule or its hook) in

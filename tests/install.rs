@@ -516,6 +516,9 @@ fn the_claude_code_hook_goes_in_beside_its_readers_in_one_run_and_comes_out_byte
     assert_eq!(groups[0], claude_hook(EXE), "{groups}");
     assert_eq!(groups[1]["matcher"], "Edit", "the user's own hook stays");
     assert!(text(&out.stdout).contains("hook"), "{}", text(&out.stdout));
+    // Claude Code's own shell tools are taken out of its tool list too.
+    assert_eq!(json_at(&settings)["permissions"]["deny"], json!(["Bash", "PowerShell"]));
+    assert!(text(&out.stdout).contains("denial of Bash"), "{}", text(&out.stdout));
     // What the entry runs is `lajush hook` for this client, which denies the call.
     let entry = &groups[0]["hooks"][0];
     let args: Vec<&str> = entry["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
@@ -529,6 +532,25 @@ fn the_claude_code_hook_goes_in_beside_its_readers_in_one_run_and_comes_out_byte
     assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
     assert!(!backup(&settings).exists());
+}
+
+/// A denial the user had before install is theirs: uninstall leaves it, and
+/// takes out only the one lajush added.
+#[test]
+fn uninstall_leaves_a_denial_the_user_had() {
+    let home = profile("denymine");
+    mark(&home, &["claude-code"]);
+    let settings = claude_settings(&home);
+    let mine = "{\n  \"permissions\": {\n    \"deny\": [\"Bash\", \"WebFetch\"]\n  }\n}\n";
+    std::fs::write(&settings, mine).unwrap();
+    let out = run(&home, &["install"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    let deny = json_at(&settings)["permissions"]["deny"].clone();
+    assert_eq!(deny.as_array().unwrap().iter().filter(|v| *v == "Bash").count(), 1, "{deny}");
+    assert!(deny.as_array().unwrap().contains(&json!("PowerShell")), "{deny}");
+    let out = run(&home, &["uninstall"]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
 }
 
 #[test]
