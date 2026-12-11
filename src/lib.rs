@@ -40,6 +40,7 @@ pub mod ls;
 pub mod mcp;
 pub mod mdblock;
 pub mod output;
+pub mod patch;
 pub mod pathname;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
