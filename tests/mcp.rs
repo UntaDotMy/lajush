@@ -248,6 +248,11 @@ fn lists_run_and_run_batch_with_fixed_schemas() {
                 "fail_fast": {
                     "type": "boolean",
                     "description": "Once a command fails (exits non-zero, times out or cannot run), do not start the ones still waiting. Default: false."
+                },
+                "after": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+                    "description": "For each command in turn, the numbers (as in its `[n]` line) of earlier commands it waits for; when one of them did not exit 0, it is not run. Only the order changes: each command still runs in its own fresh shell."
                 }
             },
             "required": ["commands"],
@@ -255,7 +260,7 @@ fn lists_run_and_run_batch_with_fixed_schemas() {
         })
     );
     let description = tools[1]["description"].as_str().unwrap();
-    for phrase in ["side by side", "in the order given", "fresh shell"] {
+    for phrase in ["side by side", "in the order given", "fresh shell", "`after`"] {
         assert!(description.contains(phrase), "{phrase:?} missing from {description:?}");
     }
 }
@@ -508,6 +513,31 @@ fn a_failing_batch_is_an_error_and_fail_fast_skips_what_waits() {
     ] {
         let (text, error) = c.batch(arguments.clone());
         assert!(error && text.contains(field), "{arguments}: {text}");
+    }
+}
+
+#[test]
+fn after_orders_commands_and_skips_those_waiting_on_a_failure() {
+    let dir = scratch("batch_after");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    let (text, error) = c.batch(json!({
+        "commands": ["sleep 1; echo a > f.txt", "cat f.txt", "exit 2", "echo > never", "echo free", "echo > nor"],
+        "after": [[], [1], [], [3], [], [4]],
+        "cwd": cwd
+    }));
+    let want = "[1] sleep 1; echo a > f.txt\n[exit 0 · N ms]\n\n\
+                [2] cat f.txt\na\n[exit 0 · N ms]\n\n\
+                [3] exit 2\n[exit 2 · N ms]\n\n\
+                [4] echo > never\n[not run: command 3 did not exit 0]\n\n\
+                [5] echo free\nfree\n[exit 0 · N ms]\n\n\
+                [6] echo > nor\n[not run: command 4 did not exit 0]\n\n\
+                [batch: 6 commands, 3 exited 0 · N ms]";
+    assert_eq!((mask_all(&text).as_str(), error), (want, false));
+    assert!(!dir.join("never").exists() && !dir.join("nor").exists());
+    for after in [json!("1"), json!([1]), json!([[0]]), json!([[1]]), json!([[], [2]]), json!([[], [], []]), json!([["1"]])] {
+        let (text, error) = c.batch(json!({"commands": ["true", "true"], "after": after.clone()}));
+        assert!(error && text.contains("after"), "{after}: {text}");
     }
 }
 
