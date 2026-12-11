@@ -17,6 +17,11 @@
 //! A-B`, or `--full` (all of it). Other text is shown whole unless one of
 //! these is given.
 //!
+//! A page answered 200 is kept an hour (see [`KEEP`]), so reading its
+//! parts one after another asks its server once; `--fresh` asks again, and
+//! a page its server says is unchanged (by its `ETag`) is read from the
+//! copy kept.
+//!
 //! Options: `-o FILE` (save the answer as it came), `--raw` (no markdown),
 //! `-H 'Name: value'`, `--max-bytes N` (default 10 MiB), `--timeout S`
 //! (default 30). Status: 0; 22 for an HTTP error (as `curl -f`), its body
@@ -30,14 +35,18 @@ use crate::tool::{Io, tool};
 
 tool!(Fetch, "fetch", "read a web page as markdown", run);
 
-const USAGE: &str = "usage: fetch [-o FILE] [--raw] [-H 'Name: value'] [--max-bytes N] [--timeout S] [--section TEXT | --find TEXT | --lines A-B | --full] URL";
+const USAGE: &str = "usage: fetch [-o FILE] [--raw] [--fresh] [-H 'Name: value'] [--max-bytes N] [--timeout S] [--section TEXT | --find TEXT | --lines A-B | --full] URL";
 
 /// An answer.
+#[derive(Clone)]
 pub(crate) struct Response {
     pub status: u32,
     pub reason: String,
     pub content_type: String,
     pub location: Option<String>,
+    /// The `ETag` header: the page's version, asked about with
+    /// `If-None-Match` when the page is kept.
+    pub etag: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -130,6 +139,8 @@ struct Options {
     url: Option<String>,
     output: Option<String>,
     raw: bool,
+    /// Ask the server even when the page was kept less than [`KEEP`] ago.
+    fresh: bool,
     headers: Vec<String>,
     max_bytes: usize,
     timeout_ms: i32,
@@ -142,6 +153,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
         url: None,
         output: None,
         raw: false,
+        fresh: false,
         headers: Vec::new(),
         max_bytes: 10 << 20,
         timeout_ms: 30_000,
@@ -161,6 +173,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
         match a {
             "-o" | "--output" => o.output = Some(value()?),
             "--raw" => o.raw = true,
+            "--fresh" => o.fresh = true,
             "-H" | "--header" => o.headers.push(value()?),
             "--max-bytes" => o.max_bytes = value()?.parse().map_err(|_| "--max-bytes takes a number".to_owned())?,
             "--timeout" => {
@@ -188,6 +201,16 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         let _ = writeln!(io.err, "{USAGE}");
         return 2;
     };
+    let key = crate::update::sha256_hex(format!("{url}\n{}", o.headers.join("\n")).as_bytes());
+    let kept = read_kept(&key);
+    if let Some(k) = kept.as_ref().filter(|k| !o.fresh && k.age < KEEP) {
+        let (url, response) = (k.url.clone(), k.response.clone());
+        return show(io, &o, &url, response);
+    }
+    let mut headers = o.headers.clone();
+    if let Some(tag) = kept.as_ref().and_then(|k| k.response.etag.as_ref()) {
+        headers.push(format!("If-None-Match: {tag}"));
+    }
     let mut hops = 0;
     let response = loop {
         let parsed = match parse_url(&url) {
@@ -201,7 +224,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             io.complain("fetch", &format!("{url}: refusing a private address ({ip})"));
             return 1;
         }
-        let response = match get(&parsed, &o.headers, o.max_bytes, o.timeout_ms) {
+        let response = match get(&parsed, &headers, o.max_bytes, o.timeout_ms) {
             Ok(r) => r,
             Err(message) => {
                 io.complain("fetch", &format!("{url}: {message}"));
@@ -220,6 +243,65 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             _ => break response,
         }
     };
+    match kept {
+        Some(k) if response.status == 304 => {
+            keep(&key, &k.url, &k.response);
+            show(io, &o, &k.url, k.response)
+        }
+        _ => {
+            if response.status == 200 {
+                keep(&key, &url, &response);
+            }
+            show(io, &o, &url, response)
+        }
+    }
+}
+
+/// How long a page is kept and shown again without asking its server;
+/// after that, or with `--fresh`, the server is asked, and a page unchanged
+/// since (by its `ETag`) is still read from the copy kept.
+const KEEP: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// A page kept from an earlier `fetch`, and how long ago it was kept.
+struct Kept {
+    url: String,
+    response: Response,
+    age: std::time::Duration,
+}
+
+/// Where pages are kept: `lajush-fetch` in the temporary folder, as
+/// `KEY.meta` (the page's address after redirects, its type and its
+/// `ETag`, one to a line) and `KEY.body`, KEY the SHA-256 of the address
+/// asked for and the headers sent.
+fn kept_path(key: &str, ext: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join("lajush-fetch").join(format!("{key}.{ext}"))
+}
+
+/// The page kept under `key`, if any.
+fn read_kept(key: &str) -> Option<Kept> {
+    let meta_path = kept_path(key, "meta");
+    let meta = std::fs::read_to_string(&meta_path).ok()?;
+    let age = std::fs::metadata(&meta_path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+    let mut lines = meta.lines();
+    let (url, content_type) = (lines.next()?.to_owned(), lines.next()?.to_owned());
+    let etag = lines.next().filter(|e| !e.is_empty()).map(str::to_owned);
+    let body = std::fs::read(kept_path(key, "body")).ok()?;
+    let response = Response { status: 200, reason: "OK".to_owned(), content_type, location: None, etag, body };
+    Some(Kept { url, response, age })
+}
+
+/// Keeps `response` (an answer to `url`) under `key`, its age starting
+/// now. The body is written first, so a meta file always has its body.
+/// A page that cannot be kept is fetched again next time: nothing fails.
+fn keep(key: &str, url: &str, response: &Response) {
+    let meta = format!("{url}\n{}\n{}\n", response.content_type, response.etag.as_deref().unwrap_or(""));
+    let _ = std::fs::create_dir_all(kept_path(key, "body").parent().unwrap_or(std::path::Path::new(".")));
+    let _ = std::fs::write(kept_path(key, "body"), &response.body).and_then(|()| std::fs::write(kept_path(key, "meta"), meta));
+}
+
+/// Shows `response` (the answer to `url`) as `o` asks: saved with `-o`,
+/// HTML as markdown, other text as it is.
+fn show(io: &mut Io, o: &Options, url: &str, response: Response) -> u8 {
     let failed = response.status >= 400;
     if failed {
         io.complain("fetch", &format!("{url}: HTTP {} {}", response.status, response.reason));
@@ -296,7 +378,7 @@ fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Resu
     let mut answer = request.call().map_err(|e| e.to_string())?;
     let status = answer.status();
     let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let (content_type, location) = (header("content-type").unwrap_or_default(), header("location"));
+    let (content_type, location, etag) = (header("content-type").unwrap_or_default(), header("location"), header("etag"));
     let body = match answer.body_mut().with_config().limit(max_bytes as u64).read_to_vec() {
         Ok(body) => body,
         Err(ureq::Error::BodyExceedsLimit { .. }) => return Err(format!("the answer is over {max_bytes} bytes (--max-bytes)")),
@@ -307,6 +389,7 @@ fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Resu
         reason: status.canonical_reason().unwrap_or_default().to_owned(),
         content_type,
         location,
+        etag,
         body,
     })
 }
@@ -317,9 +400,9 @@ mod winhttp {
 
     use windows_sys::Win32::Networking::WinHttp::{
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_REDIRECT_POLICY,
-        WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle,
-        WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-        WinHttpSetOption, WinHttpSetTimeouts,
+        WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+        WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
     };
 
     use super::{Response, Url};
@@ -441,6 +524,7 @@ mod winhttp {
         let reason = header_text(&request, QUERY_STATUS_TEXT).unwrap_or_default();
         let content_type = header_text(&request, WINHTTP_QUERY_CONTENT_TYPE).unwrap_or_default();
         let location = header_text(&request, WINHTTP_QUERY_LOCATION);
+        let etag = header_text(&request, WINHTTP_QUERY_ETAG);
         let mut body = Vec::new();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -459,7 +543,7 @@ mod winhttp {
                 return Err(format!("the answer is over {max_bytes} bytes (--max-bytes)"));
             }
         }
-        Ok(Response { status, reason, content_type, location, body })
+        Ok(Response { status, reason, content_type, location, etag, body })
     }
 }
 

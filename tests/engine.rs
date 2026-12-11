@@ -1937,11 +1937,14 @@ fn fd_answers_as_fd_does() {
 
 /// Serves fixed answers on 127.0.0.1 for `fetch`'s rows, until the test
 /// ends: `/page` (HTML), `/data` (JSON), `/moved` (a redirect to `/page`),
-/// `/private` (a redirect to a private address), anything else 404.
+/// `/private` (a redirect to a private address), `/long` (a page of 4 sections), `/count` (how often it was asked),
+/// `/tagged` (with an `ETag`, and 304 when asked `If-None-Match` it), anything else 404.
 fn serve_pages() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
+        // How often `/count` and `/tagged` have been answered in full.
+        let (mut count, mut tagged) = (0, 0);
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let mut request = Vec::new();
@@ -1959,7 +1962,17 @@ fn serve_pages() -> u16 {
                 "<h1>Hello &amp; welcome</h1><p>Some <b>bold</b> and <a href=\"/data\">a link</a>.</p>",
                 "<ul><li>one</li><li>two</li></ul><pre>x = 1\n  y</pre><script>alert(1)</script></body></html>",
             );
-            let (status, kind, body, extra) = match path.as_str() {
+            let asked_unchanged = text.to_ascii_lowercase().contains("if-none-match: \"v1\"");
+            let (status, kind, body, extra) = match path.split('?').next().unwrap_or("") {
+                "/count" => {
+                    count += 1;
+                    ("200 OK", "text/plain", format!("{count}\n"), String::new())
+                }
+                "/tagged" if asked_unchanged => ("304 Not Modified", "text/plain", String::new(), "ETag: \"v1\"\r\n".to_owned()),
+                "/tagged" => {
+                    tagged += 1;
+                    ("200 OK", "text/plain", format!("tagged {tagged}\n"), "ETag: \"v1\"\r\n".to_owned())
+                }
                 "/page" => ("200 OK", "text/html; charset=utf-8", page.to_owned(), String::new()),
                 "/data" => ("200 OK", "application/json", "{\"k\":1}\n".to_owned(), String::new()),
                 "/long" => {
@@ -1987,6 +2000,7 @@ fn fetch_reads_pages_as_markdown() {
     let d = command_fixtures("fetch");
     let port = serve_pages();
     let url = format!("http://127.0.0.1:{port}");
+    let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let refused = |url: &str, ip: &str| format!("fetch: {url}: refusing a private address ({ip})\n");
     let page = "# Hello & welcome\n\nSome **bold** and [a link](URL/data).\n\n- one\n- two\n\n```\nx = 1\n  y\n```\n".replace("URL", &url);
     let rows: Vec<(String, String, String)> = vec![
@@ -2003,6 +2017,16 @@ fn fetch_reads_pages_as_markdown() {
             refused("http://169.254.169.254/latest", "169.254.169.254"),
         ),
         ("fetch ftp://x/y; echo $?".to_owned(), "2\n".to_owned(), "fetch: ftp://x/y: only http and https URLs can be fetched\n".to_owned()),
+        // A page is kept: asked again, its server is not; `--fresh` asks it,
+        // and a page it says is unchanged (304, by its ETag) is the copy
+        // kept. The query makes the address this run's own, as pages are
+        // kept across runs.
+        (
+            format!("fetch {url}/count?{run}; fetch {url}/count?{run}; fetch --fresh {url}/count?{run}"),
+            "1\n1\n2\n".to_owned(),
+            String::new(),
+        ),
+        (format!("fetch {url}/tagged?{run}; fetch --fresh {url}/tagged?{run}"), "tagged 1\ntagged 1\n".to_owned(), String::new()),
         // A long page comes as a map of its headings, then a part of it.
         (format!("fetch {url}/long | grep -c '^[0-9]*: ## Part'"), "4\n".to_owned(), String::new()),
         (format!("fetch --section 'part 2' {url}/long | sed -n 2p"), "## Part 2\n".to_owned(), String::new()),
