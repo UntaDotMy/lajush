@@ -37,6 +37,10 @@ pub struct Config {
     /// Whether `lajush mcp` relays to a core shared by the clients started
     /// the same way (`LAJUSH_SHARED`, `on` or `off`).
     pub shared: bool,
+    /// Whether `lajush mcp` relays to a core of its own, which it moves to a
+    /// later program once an update leaves one beside it (`LAJUSH_RELAY`,
+    /// `on` or `off`). `LAJUSH_SHARED=on` comes first.
+    pub relay: bool,
     /// The shared core's pipe (`LAJUSH_PIPE`, `\\.\pipe\...`); by default one
     /// named for this program, the user and the environment.
     pub pipe: Option<String>,
@@ -47,7 +51,8 @@ pub struct Config {
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is
     /// reported, not waited for.
     pub drain: Duration,
-    /// How long a new worker may take to say it is ready
+    /// How long a new worker may take to say it is ready, and a relay's new
+    /// core to answer `initialize`,
     /// (`LAJUSH_READY_MS`) before it is given up on.
     pub ready: Duration,
     /// Most commands the MCP server runs at once (`LAJUSH_MAX_CALLS`);
@@ -127,6 +132,7 @@ impl Default for Config {
             cache: true,
             delta: true,
             shared: false,
+            relay: false,
             pipe: None,
             core_idle: Duration::from_secs(10 * 60),
             drain: Duration::from_millis(200),
@@ -182,6 +188,12 @@ impl Config {
                 Some("on") => true,
                 Some("off") => false,
                 Some(other) => return Err(ConfigError(format!("LAJUSH_SHARED={other} must be on or off"))),
+            },
+            relay: match lookup("LAJUSH_RELAY").as_deref().map(str::trim) {
+                None => d.relay,
+                Some("on") => true,
+                Some("off") => false,
+                Some(other) => return Err(ConfigError(format!("LAJUSH_RELAY={other} must be on or off"))),
             },
             pipe: match lookup("LAJUSH_PIPE") {
                 None => None,
@@ -253,6 +265,7 @@ mod tests {
             ("LAJUSH_CACHE", "off"),
             ("LAJUSH_DELTA", "off"),
             ("LAJUSH_SHARED", "on"),
+            ("LAJUSH_RELAY", "on"),
             ("LAJUSH_PIPE", r"\\.\pipe\x"),
             ("LAJUSH_CORE_IDLE_MS", "5"),
         ])
@@ -268,6 +281,7 @@ mod tests {
                 cache: false,
                 delta: false,
                 shared: true,
+                relay: true,
                 pipe: Some(r"\\.\pipe\x".into()),
                 core_idle: Duration::from_millis(5),
                 drain: Duration::ZERO,
@@ -342,6 +356,7 @@ mod tests {
             ("LAJUSH_CACHE", "maybe"),
             ("LAJUSH_DELTA", "maybe"),
             ("LAJUSH_SHARED", "maybe"),
+            ("LAJUSH_RELAY", "maybe"),
             ("LAJUSH_PIPE", "pipe"),
             ("LAJUSH_PIPE", r"\\.\pipe\"),
             ("LAJUSH_CORE_IDLE_MS", "0"),

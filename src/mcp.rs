@@ -60,8 +60,21 @@ const INVALID_PARAMS: i64 = -32602;
 /// Least output kept per command of a batch, whatever its size.
 const MIN_BATCH_SHARE: usize = 2048;
 
-/// Serves MCP on this process's stdin and stdout until stdin ends.
+/// Serves MCP on this process's stdin and stdout until stdin ends, itself
+/// or through a relay (`LAJUSH_SHARED`, `LAJUSH_RELAY`).
 pub fn main() -> u8 {
+    main_as(true)
+}
+
+/// A relay's core (`lajush core`): serves MCP on stdin and stdout itself,
+/// whatever `LAJUSH_SHARED` and `LAJUSH_RELAY` say.
+pub fn relayed() -> u8 {
+    main_as(false)
+}
+
+/// Serves MCP on stdin and stdout; through a relay if `relaying` and the
+/// settings ask for one.
+fn main_as(relaying: bool) -> u8 {
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -71,8 +84,11 @@ pub fn main() -> u8 {
     };
     // Workers get their own pipes; none of them may also hold the client's.
     crate::job::keep_std_handles_private();
-    if config.shared {
+    if relaying && config.shared {
         return proxy(&config);
+    }
+    if relaying && config.relay {
+        return crate::relay::main(&config);
     }
     let program = match WorkerProgram::this_exe() {
         Ok(p) => p,

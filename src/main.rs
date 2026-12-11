@@ -70,6 +70,10 @@ fn main() -> ExitCode {
         ["update"] => ExitCode::from(lajush::update::update_now()),
         #[cfg(windows)]
         ["worker"] => ExitCode::from(lajush::worker::main()),
+        // Internal: the core of its own `lajush mcp` relays to with LAJUSH_RELAY=on.
+        // Relays of earlier releases start later ones this way: keep its meaning.
+        #[cfg(windows)]
+        ["core"] => ExitCode::from(lajush::mcp::relayed()),
         // Internal: the core `lajush mcp` relays to with LAJUSH_SHARED=on.
         #[cfg(windows)]
         ["core", name] => ExitCode::from(lajush::mcp::core_main(name)),
