@@ -88,14 +88,15 @@ pub fn main() -> u8 {
     };
     output::sweep(&config.output_files.dir);
     let input: ReadLine = Box::new(|line: &mut Vec<u8>| io::stdin().lock().read_until(b'\n', line));
-    let server = Arc::new(Server::new(config, program, input, Box::new(io::stdout())));
+    let core = Arc::new(Core::new(config, program));
+    let server = Arc::new(Server::new(core.clone(), input, Box::new(io::stdout())));
     server.spawn_follower(&mut server.state());
     server.serve();
     server.join_threads();
     // Replies named these files; nobody can ask for them once stdin has ended.
     output::remove_kept_files();
     // Nobody may be reading stderr any more.
-    let _ = writeln!(io::stderr(), "lajush: {}", server.stats.line());
+    let _ = writeln!(io::stderr(), "lajush: {}", core.stats.line());
     // Dropping the last handle drops every session, which closes every job.
     0
 }
@@ -138,11 +139,10 @@ impl Stats {
     }
 }
 
-/// The state shared by the serving threads.
-struct Server {
+/// What every client of this process shares: settings, kept answers,
+/// counts and the sessions that run commands.
+struct Core {
     config: Config,
-    /// What each command gave last time, for notes in place of output sent before.
-    same: Same,
     /// Answers kept for read-only commands.
     cache: Cache,
     /// Counts for the line written to stderr at the end.
@@ -150,6 +150,52 @@ struct Server {
     program: WorkerProgram,
     /// Sessions not in use.
     idle: Mutex<Vec<Session>>,
+}
+
+impl Core {
+    fn new(config: Config, program: WorkerProgram) -> Self {
+        // The first session starts its worker now, so it is warm by the first call.
+        let first = Session::new(config.clone(), program.clone());
+        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, program, idle: Mutex::new(vec![first]) }
+    }
+
+    /// A session for one command: a warm one if there is one.
+    fn take_session(&self) -> Session {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        match idle.iter().rposition(Session::is_warm) {
+            Some(i) => idle.swap_remove(i),
+            None => idle.pop().unwrap_or_else(|| Session::cold(self.config.clone(), self.program.clone())),
+        }
+    }
+
+    /// Keeps a session for later; its worker is stopped when another idle
+    /// session already has one.
+    fn give_session(&self, mut session: Session) {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        if session.is_warm() && idle.iter().any(Session::is_warm) {
+            session.cool();
+        }
+        idle.push(session);
+    }
+
+    /// Runs one command in a session of its own, or answers it from the cache.
+    fn run_command(&self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: &AtomicBool, cap: usize) -> Outcome {
+        let wait = timeout.unwrap_or(self.config.timeout).get();
+        self.cache.answer(command, cwd, cap, wait, cancel, || {
+            let mut session = self.take_session();
+            let outcome = session.run_capped(command, cwd, timeout, Some(cancel), cap);
+            self.give_session(session);
+            outcome
+        })
+    }
+}
+
+/// One client: its turn to read, its calls and their notes, shared by the
+/// threads serving it.
+struct Server {
+    core: Arc<Core>,
+    /// What each command gave last time, for notes in place of output sent before.
+    same: Same,
     state: Mutex<State>,
     /// Signalled when the reader's turn is free or the client is gone.
     turn: Condvar,
@@ -195,16 +241,10 @@ enum Message {
 }
 
 impl Server {
-    fn new(config: Config, program: WorkerProgram, input: ReadLine, output: Box<dyn Write + Send>) -> Self {
-        // The first session starts its worker now, so it is warm by the first call.
-        let first = Session::new(config.clone(), program.clone());
+    fn new(core: Arc<Core>, input: ReadLine, output: Box<dyn Write + Send>) -> Self {
         Self {
-            same: Same::new(config.same_min, config.output_files.clone()),
-            cache: Cache::new(config.cache),
-            stats: Stats::default(),
-            config,
-            program,
-            idle: Mutex::new(vec![first]),
+            same: Same::new(core.config.same_min, core.config.output_files.clone()),
+            core,
             state: Mutex::new(State { free_threads: 1, ..State::default() }),
             turn: Condvar::new(),
             threads: Mutex::new(Vec::new()),
@@ -286,7 +326,7 @@ impl Server {
             self.turn.notify_one();
             match classify(&line) {
                 Message::Call(id, params) => {
-                    if state.places >= self.config.max_calls {
+                    if state.places >= self.core.config.max_calls {
                         state.queue.push_back((id, params));
                         continue;
                     }
@@ -335,7 +375,7 @@ impl Server {
     /// Takes up to `wanted` more places for a batch, as many as are free.
     fn take_places(&self, wanted: usize) -> usize {
         let mut state = self.state();
-        let got = wanted.min(self.config.max_calls.saturating_sub(state.places));
+        let got = wanted.min(self.core.config.max_calls.saturating_sub(state.places));
         state.places += got;
         got
     }
@@ -344,7 +384,7 @@ impl Server {
     fn give_places(self: &Arc<Self>, count: usize) {
         let mut state = self.state();
         state.places -= count;
-        while state.places < self.config.max_calls
+        while state.places < self.core.config.max_calls
             && let Some((id, params)) = state.queue.pop_front()
         {
             state.places += 1;
@@ -371,37 +411,6 @@ impl Server {
         self.state().running.retain(|(_, running)| !Arc::ptr_eq(running, flag));
     }
 
-    /// A session for one command: a warm one if there is one.
-    fn take_session(&self) -> Session {
-        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-        match idle.iter().rposition(Session::is_warm) {
-            Some(i) => idle.swap_remove(i),
-            None => idle.pop().unwrap_or_else(|| Session::cold(self.config.clone(), self.program.clone())),
-        }
-    }
-
-    /// Keeps a session for later; its worker is stopped when another idle
-    /// session already has one.
-    fn give_session(&self, mut session: Session) {
-        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-        if session.is_warm() && idle.iter().any(Session::is_warm) {
-            session.cool();
-        }
-        idle.push(session);
-    }
-
-    /// Runs one command in a session of its own.
-    /// Runs one command in a session of its own, or answers it from the cache.
-    fn run_command(&self, command: &str, cwd: Option<&str>, timeout: Option<CallTimeout>, cancel: &AtomicBool, cap: usize) -> Outcome {
-        let wait = timeout.unwrap_or(self.config.timeout).get();
-        self.cache.answer(command, cwd, cap, wait, cancel, || {
-            let mut session = self.take_session();
-            let outcome = session.run_capped(command, cwd, timeout, Some(cancel), cap);
-            self.give_session(session);
-            outcome
-        })
-    }
-
     /// Runs one `tools/call` and sends its reply, unless it was cancelled.
     fn call(self: &Arc<Self>, id: Value, params: &Value) {
         let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -422,13 +431,13 @@ impl Server {
             Err(message) => return self.send(&reply(&id, tool_result(&message, true))),
         };
         let Some(flag) = self.begin(&id) else { return };
-        let outcome = self.run_command(&run.command, run.cwd.as_deref(), run.timeout, &flag, self.config.output_cap);
+        let outcome = self.core.run_command(&run.command, run.cwd.as_deref(), run.timeout, &flag, self.core.config.output_cap);
         self.end(&flag);
         // A cancelled request gets no reply.
         if outcome.status != Status::Cancelled {
             let note = self.same.note(&run.command, run.cwd.as_deref(), &outcome);
             let (text, is_error) = render(&outcome, note.as_ref());
-            self.stats.count(Some(&outcome), note.as_ref(), text.len());
+            self.core.stats.count(Some(&outcome), note.as_ref(), text.len());
             self.send(&reply(&id, tool_result(&text, is_error)));
         }
     }
@@ -441,9 +450,9 @@ impl Server {
         let Some(flag) = self.begin(&id) else { return };
         let start = Instant::now();
         let count = batch.commands.len();
-        let share = (self.config.output_cap.saturating_mul(2) / count).max(MIN_BATCH_SHARE);
+        let share = (self.core.config.output_cap.saturating_mul(2) / count).max(MIN_BATCH_SHARE);
         // This call's own place, and more while they are free.
-        let extra = self.take_places(count.min(self.config.max_calls) - 1);
+        let extra = self.take_places(count.min(self.core.config.max_calls) - 1);
         let slots = Mutex::new(vec![Slot::Waiting; count]);
         let changed = Condvar::new();
         let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..count).map(|_| None).collect());
@@ -451,7 +460,7 @@ impl Server {
             for _ in 0..=extra {
                 scope.spawn(|| {
                     while let Some(i) = next_slot(&slots, &changed, &batch, &flag) {
-                        let outcome = self.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, &flag, share);
+                        let outcome = self.core.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, &flag, share);
                         let done = if exited_zero(&outcome.status) { Slot::Ok } else { Slot::Failed };
                         outcomes.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(outcome);
                         slots.lock().unwrap_or_else(PoisonError::into_inner)[i] = done;
@@ -474,9 +483,9 @@ impl Server {
         }
         let (text, is_error) = render_batch(&batch.commands, &outcomes, &slots, &notes, start.elapsed().as_millis());
         for (outcome, note) in outcomes.iter().zip(&notes) {
-            self.stats.count(outcome.as_ref(), note.as_ref(), 0);
+            self.core.stats.count(outcome.as_ref(), note.as_ref(), 0);
         }
-        self.stats.sent.fetch_add(text.len() as u64, Ordering::Relaxed);
+        self.core.stats.sent.fetch_add(text.len() as u64, Ordering::Relaxed);
         self.send(&reply(&id, tool_result(&text, is_error)));
     }
 
