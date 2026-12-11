@@ -701,13 +701,13 @@ fn cat_reads_and_feeds_pipes() {
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "alpha\np\n"), "stderr: {}", o.stderr);
     let o = lajush_in(&d, &["run", "x=$(cat big.txt); echo ${#x}"]);
     assert_eq!((o.code, o.stdout.trim()), (Some(0), (big.len() - 1).to_string().as_str()), "stderr: {}", o.stderr);
-    // The reader leaving early ends `cat` quietly, with the bundled status.
+    // The reader leaving early ends `cat` quietly, with the status bash gives a program `SIGPIPE` ended.
     let o = lajush_in(&d, &["run", "set -o pipefail; cat big.txt | head -n 1; echo status=$?"]);
-    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), format!("{line}status=13\n").as_str(), ""));
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), format!("{line}status=141\n").as_str(), ""));
     // The same through the line-showing path, which buffers its output.
     let start = Instant::now();
     let o = lajush_in(&d, &["run", "set -o pipefail; cat -n big.txt | head -n 1; echo status=$?"]);
-    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), format!("     1\t{line}status=13\n").as_str(), ""));
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), format!("     1\t{line}status=141\n").as_str(), ""));
     assert!(start.elapsed() < Duration::from_secs(5), "took {:?}", start.elapsed());
 }
 
@@ -1546,7 +1546,7 @@ fn tail_f_ends_when_its_reader_goes() {
     let start = Instant::now();
     let got = lajush_raw(&dir, &["run", "tail -f -s 0.1 f | head -n 1; echo \"status ${PIPESTATUS[*]}\""], &[], None);
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    assert_eq!((text(&got.stdout), text(&got.stderr), got.code), ("a\nstatus 13 0\n".into(), String::new(), Some(0)));
+    assert_eq!((text(&got.stdout), text(&got.stderr), got.code), ("a\nstatus 141 0\n".into(), String::new(), Some(0)));
     assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
 }
 
@@ -2548,4 +2548,12 @@ fn unix_modes_owners_and_links_are_the_file_systems() {
     assert_eq!(stat.stdout, format!("-rw------- 600 {user}\n-rwxrwxrwx 777 {user}\n"), "{}", stat.stderr);
     let find = lajush_in(&dir, &["run", "find . -perm 600 -o -perm -o+w -type f | sort"]);
     assert_eq!(find.stdout, "./p600\n./p777\n", "{}", find.stderr);
+}
+
+/// A built-in whose reader leaves early reports 141 (128 + `SIGPIPE`), as
+/// bash reports a GNU producer that signal ended.
+#[test]
+fn a_closed_reader_gives_the_sigpipe_status() {
+    let o = run("sigpipe_status", "set -o pipefail; seq 1 1000000 | head -1; echo $?; yes | head -c 2 >/dev/null; seq 1 1000000 | head -1 >/dev/null; echo ${PIPESTATUS[0]}");
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "1\n141\n141\n", ""));
 }
