@@ -21,8 +21,19 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How often a process waiting for a tree to end looks again.
+/// The longest a process waiting for a tree to end waits before it looks
+/// again; it looks first after [`FIRST_LOOK`], each wait twice the last.
 const POLL: Duration = Duration::from_millis(10);
+
+/// The first wait before looking again: a killed process is gone within
+/// about this, and a fixed [`POLL`] cost every `lajush run` 10 ms or more.
+const FIRST_LOOK: Duration = Duration::from_micros(200);
+
+/// Waits `*pause`, then doubles it, up to [`POLL`].
+fn pause(pause: &mut Duration) {
+    std::thread::sleep(*pause);
+    *pause = (*pause * 2).min(POLL);
+}
 
 /// How long [`Job::terminate`] keeps killing what is left of a tree, so
 /// processes forked while it ran are caught.
@@ -189,6 +200,7 @@ fn end_session(session: i32) {
     // SAFETY: no preconditions.
     let (me, my_group) = unsafe { (libc::getpid(), libc::getpgid(0)) };
     let until = Instant::now() + TERMINATE_FOR;
+    let mut wait = FIRST_LOOK;
     loop {
         // Looked at before anything is killed: a process whose parent dies
         // first moves to init and could no longer be found below the session.
@@ -206,7 +218,7 @@ fn end_session(session: i32) {
             // SAFETY: plain arguments.
             unsafe { libc::kill(pid as i32, libc::SIGKILL) };
         }
-        std::thread::sleep(POLL);
+        pause(&mut wait);
     }
 }
 
@@ -266,8 +278,9 @@ pub fn terminate_process(pid: u32, _exit_code: u32) -> io::Result<()> {
     if unsafe { libc::kill(id, libc::SIGKILL) } == -1 {
         return Err(io::Error::last_os_error());
     }
+    let mut wait = FIRST_LOOK;
     while proc_stat(pid).is_some_and(|s| !s.zombie) {
-        std::thread::sleep(POLL);
+        pause(&mut wait);
     }
     Ok(())
 }
