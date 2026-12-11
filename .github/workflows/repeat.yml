@@ -1,0 +1,66 @@
+# Runs one test file's tests many times on a Windows runner, to catch a test
+# that fails only now and then and keep its output: started by hand, e.g.
+#   gh workflow run repeat.yml --ref dev -f test=mcp -f times=30 -f relay=on
+# Each round runs the whole file, so the tests load the runner as CI does.
+# Every failed round's output is printed, and the run fails if any round did.
+name: repeat
+
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: The test file under tests/, without .rs
+        default: mcp
+      times:
+        description: How many rounds
+        default: "30"
+      relay:
+        description: LAJUSH_RELAY for the rounds (on or off)
+        default: "on"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust 1.99.0
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-rust-1.99.0-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-1.99.0-
+      - name: Build the tests
+        shell: bash
+        env:
+          TEST: ${{ inputs.test }}
+        run: cargo test --locked --no-run --test "$TEST"
+      - name: Run them ${{ inputs.times }} times
+        shell: bash
+        env:
+          LAJUSH_RELAY: ${{ inputs.relay }}
+          TEST: ${{ inputs.test }}
+          TIMES: ${{ inputs.times }}
+        run: |
+          failed=0
+          for i in $(seq "$TIMES"); do
+            if ! cargo test --locked --test "$TEST" > out.txt 2>&1; then
+              failed=$((failed + 1))
+              echo "::group::round $i failed"
+              grep -E -A12 -- '^---- |panicked|test result' out.txt
+              echo "::endgroup::"
+            fi
+          done
+          echo "$failed of $TIMES rounds failed"
+          [ "$failed" -eq 0 ]
