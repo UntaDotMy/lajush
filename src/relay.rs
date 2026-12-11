@@ -86,8 +86,8 @@ struct Relay {
     /// How long a new core may take to answer `initialize`.
     ready: Duration,
     cores: Vec<Core>,
-    /// The updates looked at already, by write time and length.
-    known: HashSet<(SystemTime, u64)>,
+    /// The updates looked at already.
+    known: Known,
     /// How many copies this relay has made; the next copy's number.
     made: usize,
     said: Start,
@@ -113,7 +113,7 @@ pub fn main(config: &Config) -> u8 {
     };
     let shared = Shared::default();
     let ready = config.ready;
-    let mut relay = Relay { program, job, shared, ready, cores: Vec::new(), known: HashSet::new(), made: 0, said: Start::default() };
+    let mut relay = Relay { program, job, shared, ready, cores: Vec::new(), known: Known::default(), made: 0, said: Start::default() };
     match start(&relay.program, None, 0, &relay.job, &relay.shared) {
         Ok(core) => {
             relay.cores.push(core);
@@ -258,12 +258,34 @@ impl Relay {
     }
 }
 
-/// The update waiting beside `program`, unless there is none or it was
-/// looked at already.
-fn new_update(program: &Path, known: &mut HashSet<(SystemTime, u64)>) -> Option<PathBuf> {
+/// The updates a relay has looked at.
+#[derive(Default)]
+struct Known {
+    /// By write time and length: a file seen so is not read again.
+    seen: HashSet<(SystemTime, u64)>,
+    /// By content (SHA-256): the same release downloaded again, or the
+    /// program itself, starts no new core.
+    contents: HashSet<String>,
+    /// Whether the program's own content is in `contents` yet.
+    program_read: bool,
+}
+
+/// The update waiting beside `program`, unless there is none or one with
+/// its content was looked at already (or is the program itself).
+fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
     let update = crate::update::staged(program);
     let meta = std::fs::metadata(&update).ok()?;
-    known.insert((meta.modified().ok()?, meta.len())).then_some(update)
+    if !known.seen.insert((meta.modified().ok()?, meta.len())) {
+        return None;
+    }
+    if !known.program_read {
+        known.program_read = true;
+        if let Ok(bytes) = std::fs::read(program) {
+            known.contents.insert(crate::update::sha256_hex(&bytes));
+        }
+    }
+    let bytes = std::fs::read(&update).ok()?;
+    known.contents.insert(crate::update::sha256_hex(&bytes)).then_some(update)
 }
 
 /// Says to a new core what the client said when it started, keeping the
@@ -358,5 +380,38 @@ fn remove_stale_copies(program: &Path) {
         if owner.is_some_and(|pid| !crate::job::process_alive(pid)) {
             let _ = std::fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An update is moved to once per content: written again with the same
+    /// bytes (a new write time) or with the program's own, it is passed over.
+    #[test]
+    fn an_update_is_known_by_its_content() {
+        let dir = std::env::temp_dir().join(format!("lajush_relay_known_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("lajush.bin");
+        std::fs::write(&program, b"old").unwrap();
+        let staged = crate::update::staged(&program);
+        let mut known = Known::default();
+        assert_eq!(new_update(&program, &mut known), None, "no update waits");
+        let write = |bytes: &[u8], at: u64| {
+            std::fs::write(&staged, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&staged).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
+        };
+        write(b"old", 1);
+        assert_eq!(new_update(&program, &mut known), None, "the program itself");
+        write(b"new", 2);
+        assert_eq!(new_update(&program, &mut known), Some(staged.clone()));
+        assert_eq!(new_update(&program, &mut known), None, "looked at already");
+        write(b"new", 3);
+        assert_eq!(new_update(&program, &mut known), None, "the same bytes downloaded again");
+        write(b"newer", 4);
+        assert_eq!(new_update(&program, &mut known), Some(staged.clone()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

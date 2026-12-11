@@ -5,7 +5,8 @@
 //! A build updates only to a later release of its own lane; a `dev` build
 //! (one built from source, not by the release workflow) never updates.
 //!
-//! The MCP server checks for one in the background at most once a day
+//! The MCP server checks for one in the background at most once a day, and
+//! again each day it keeps running
 //! ([`CHECK_EVERY`]), downloads it with curl (Windows' own `curl.exe`; on
 //! Unix the system's), checks it
 //! against the release's `SHA256SUMS`, and keeps it next to the program as
@@ -114,11 +115,17 @@ fn fetch(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
         // A link slower than curl's floor uses up its retries while the
         // file still grows: go on from where it is for as long as it does.
         let size = to.and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
-        match size {
-            Some(now) if size_before.is_none_or(|before| now > before) => size_before = Some(now),
-            _ => return Err(format!("cannot fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        if !grew(size_before, size) {
+            return Err(format!("cannot fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
+        size_before = size;
     }
+}
+
+/// Whether a download that failed goes on: its file is there and, if a try
+/// before this one left a size, larger than that.
+fn grew(before: Option<u64>, now: Option<u64>) -> bool {
+    now.is_some_and(|now| before.is_none_or(|before| now > before))
 }
 
 /// A release to update to, and where its files are.
@@ -160,7 +167,7 @@ fn sum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -307,18 +314,34 @@ pub fn at_server_start(args: &[&str]) -> Option<u8> {
         Ok(false) => {}
         Err(e) => eprintln!("lajush: {e}"),
     }
+    // For as long as the server runs: a session longer than a day checks
+    // again once a day, as a new server would.
     std::thread::spawn(move || {
         let marker = beside(&exe, ".update-check");
-        let checked = std::fs::metadata(&marker).and_then(|m| m.modified()).ok();
-        let due = checked.is_none_or(|t| !matches!(t.elapsed(), Ok(age) if age < CHECK_EVERY));
-        if due {
-            let _ = std::fs::write(&marker, b"");
-            if let Err(e) = check_and_stage(&exe, &current) {
-                eprintln!("lajush: update check: {e}");
+        loop {
+            let checked = std::fs::metadata(&marker).and_then(|m| m.modified()).ok();
+            let wait = next_check_in(checked.map(|t| t.elapsed()));
+            if wait.is_zero() {
+                let _ = std::fs::write(&marker, b"");
+                if let Err(e) = check_and_stage(&exe, &current) {
+                    eprintln!("lajush: update check: {e}");
+                }
+                std::thread::sleep(CHECK_EVERY);
+            } else {
+                std::thread::sleep(wait);
             }
         }
     });
     None
+}
+
+/// How long until the next update check, given how long ago the last one was
+/// (`None`: never; an error: its time is in the future): none when one is due.
+fn next_check_in(since: Option<Result<Duration, std::time::SystemTimeError>>) -> Duration {
+    match since {
+        Some(Ok(age)) => CHECK_EVERY.saturating_sub(age),
+        Some(Err(_)) | None => Duration::ZERO,
+    }
 }
 
 /// Runs `exe` with `args` and this process's standard streams, tied to this
@@ -405,6 +428,30 @@ mod tests {
         assert_eq!(sum_for(&sums, "missing.exe"), None);
         assert_eq!(sum_for("abc  lajush.exe\n", "lajush.exe"), None);
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /// A failed download goes on while its file grows, and stops once a try
+    /// leaves it no larger or there is no file.
+    #[test]
+    fn a_failed_download_goes_on_while_its_file_grows() {
+        assert!(grew(None, Some(0)), "the first failure, file there");
+        assert!(grew(Some(10), Some(11)));
+        assert!(!grew(Some(10), Some(10)), "no progress");
+        assert!(!grew(Some(10), Some(9)));
+        assert!(!grew(None, None), "no file: a body fetch, or nothing came");
+        assert!(!grew(Some(10), None));
+    }
+
+    #[test]
+    fn a_check_is_due_once_a_day_for_as_long_as_the_server_runs() {
+        let hour = Duration::from_secs(60 * 60);
+        assert_eq!(next_check_in(None), Duration::ZERO, "never checked");
+        assert_eq!(next_check_in(Some(Ok(hour))), CHECK_EVERY - hour);
+        assert_eq!(next_check_in(Some(Ok(CHECK_EVERY))), Duration::ZERO);
+        assert_eq!(next_check_in(Some(Ok(CHECK_EVERY * 2))), Duration::ZERO);
+        // A check marked in the future (the clock went back): due now.
+        let later = std::time::SystemTime::UNIX_EPOCH.duration_since(std::time::SystemTime::now()).map(|_| Duration::ZERO);
+        assert_eq!(next_check_in(Some(later)), Duration::ZERO);
     }
 
     #[test]
