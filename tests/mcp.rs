@@ -1209,7 +1209,7 @@ fn children_of(pid: u32) -> Vec<(u32, String)> {
     all.filter(|(_, parent, name)| *parent == pid && name.starts_with("lajush")).map(|(pid, _, name)| (pid, name)).collect()
 }
 
-/// With `LAJUSH_RELAY=on`, `lajush mcp` relays to a core of its own: a child
+/// With `LAJUSH_RELAY=on` (the default), `lajush mcp` relays to a core of its own: a child
 /// process run from the same program file. Once a later program waits beside
 /// it as `<program>.update` (where an update leaves one), the next call made
 /// while no call runs goes to a new core run from a copy of that program:

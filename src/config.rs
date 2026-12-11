@@ -39,7 +39,7 @@ pub struct Config {
     pub shared: bool,
     /// Whether `lajush mcp` relays to a core of its own, which it moves to a
     /// later program once an update leaves one beside it (`LAJUSH_RELAY`,
-    /// `on` or `off`). `LAJUSH_SHARED=on` comes first.
+    /// `on`, the default, or `off`). `LAJUSH_SHARED=on` comes first.
     pub relay: bool,
     /// The shared core's pipe (`LAJUSH_PIPE`: `\\.\pipe\...` on Windows, a
     /// socket's absolute path on Unix); by default one
@@ -141,7 +141,7 @@ impl Default for Config {
             cache: true,
             delta: true,
             shared: false,
-            relay: false,
+            relay: true,
             pipe: None,
             core_idle: Duration::from_secs(10 * 60),
             drain: Duration::from_millis(200),
@@ -317,6 +317,13 @@ mod tests {
         assert_eq!(with(&[("LAJUSH_SAME_MIN", "off")]).map(|c| c.same_min), Ok(None));
         assert_eq!(Config::default().same_min, Some(1024));
         assert!(Config::default().delta);
+    }
+
+    /// A server moves to an update without a restart unless told not to.
+    #[test]
+    fn the_relay_is_on_by_default_and_off_when_asked() {
+        assert!(Config::default().relay);
+        assert!(!with(&[("LAJUSH_RELAY", "off")]).unwrap().relay);
     }
 
     #[test]

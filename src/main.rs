@@ -82,7 +82,7 @@ fn main() -> ExitCode {
         ["update"] => ExitCode::from(lajush::update::update_now()),
         ["usage", rest @ ..] => ExitCode::from(lajush::usage::main(rest)),
         ["worker"] => ExitCode::from(lajush::worker::main()),
-        // Internal: the core of its own `lajush mcp` relays to with LAJUSH_RELAY=on.
+        // Internal: the core of its own `lajush mcp` relays to (LAJUSH_RELAY, on by default).
         // Relays of earlier releases start later ones this way: keep its meaning.
         ["core"] => ExitCode::from(lajush::mcp::relayed()),
         // Internal: the core `lajush mcp` relays to with LAJUSH_SHARED=on.
