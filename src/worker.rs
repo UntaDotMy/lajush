@@ -1,6 +1,7 @@
-//! `lajush worker`: runs commands for the MCP server.
+//! `lajush worker`: runs commands for the MCP server and for `lajush run`.
 //!
-//! The server starts the worker inside a kill-on-close job and talks to it
+//! The server starts the worker inside a kill-on-close job (on Unix, a session
+//! of its own, which the worker ends when the server goes) and talks to it
 //! over its standard input (requests) and output (replies), as
 //! [`crate::frame`] frames carrying [`crate::proto`] messages. The worker
 //! moves both streams to private handles first ([`crate::job::take_std_streams`]),
@@ -9,12 +10,13 @@
 //!
 //! Each request runs in a fresh copy of one prepared shell: `cd`, variables,
 //! functions and aliases do not carry over to the next request. Standard
-//! input is the null device. Output goes through two pipes whose bytes are
+//! input is the null device, or the input the server passed on ([`STDIN_VAR`],
+//! as `lajush run` does). Output goes through two pipes whose bytes are
 //! sent as they come, tagged with the request id; `Done` follows once both
 //! pipes have closed, or once the drain wait has passed while something
 //! that could hold them (a task or a new process in the job) still runs.
 //!
-//! Speed: the next request's shell copy, pipes and null file are made while
+//! Speed: the next request's shell copy, pipes and input file are made while
 //! the worker waits ([`Prepared`]), and the pipes are read by long-lived
 //! threads ([`Readers`]); starting two threads per request cost more than
 //! the rest of a short request.
