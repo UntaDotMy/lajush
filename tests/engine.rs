@@ -2068,6 +2068,39 @@ fn peek_reads_a_long_file_in_parts() {
     assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
 }
 
+/// An MSYS drive path (`/c/dir/f`) names drive C in every command that
+/// takes files, as in Git Bash. Before, `ls` and the bundled commands (`cp`,
+/// `mv`, `rm`, `mkdir`, `touch`, `tee`, …, run as programs of their own) read
+/// it as `\c\dir\f` on the current drive, so `mkdir -p /c/x` made `D:\c\x`.
+/// Each row reaches the fixture folder by its MSYS path and checks the
+/// result by a relative one.
+#[cfg(windows)]
+#[test]
+fn msys_drive_paths_name_drives_in_file_commands() {
+    let d = command_fixtures("msys");
+    let text = d.to_str().unwrap().trim_start_matches(r"\\?\").replace('\\', "/");
+    let (drive, rest) = text.split_once(':').unwrap();
+    let m = format!("/{}{rest}", drive.to_ascii_lowercase());
+    let listed = format!("{m}/b\n");
+    let rows: Vec<(String, &str, &str, i32)> = vec![
+        (format!("mkdir -p {m}/a && touch {m}/a/t && ls a"), "t\n", "", 0),
+        (format!("echo b > b; ls {m}/b"), listed.as_str(), "", 0),
+        (format!("echo hi | tee {m}/c >/dev/null; cat c"), "hi\n", "", 0),
+        (format!("echo e > e; cp {m}/e {m}/f; cat f"), "e\n", "", 0),
+        (format!("echo g > g; mv {m}/g {m}/h; cat h; test -e g; echo $?"), "g\n1\n", "", 0),
+        (format!("echo i > i; rm {m}/i; test -e i; echo $?"), "1\n", "", 0),
+        (format!("mkdir j; rmdir {m}/j; test -e j; echo $?"), "1\n", "", 0),
+        (format!("echo k > k; md5sum {m}/k | cut -c1-8"), "60b725f1\n", "", 0),
+        (format!("echo l > l; nl {m}/l"), "     1\tl\n", "", 0),
+        // The value of a `--name=value` option is a path too.
+        (format!("mkdir n; echo o > o; cp --target-directory={m}/n o; cat n/o"), "o\n", "", 0),
+        (format!("echo p > p; realpath -e {m}/p >/dev/null; echo $?"), "0\n", "", 0),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out, err, code)| (c.as_str(), *out, *err, *code)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
 /// `bash` and `sh` run lajush itself as a new shell, as Git Bash runs a new
 /// bash: exported variables pass, other variables and functions do not, and
 /// the caller's folder stays its own. (Before, `bash` reached WSL's bash.exe
