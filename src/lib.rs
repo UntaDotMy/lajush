@@ -48,6 +48,7 @@ pub mod seq;
 pub mod session;
 pub mod sort;
 pub mod stamp;
+pub mod strings;
 pub mod tail;
 #[cfg(windows)]
 pub mod timeout;
