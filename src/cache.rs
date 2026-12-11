@@ -558,4 +558,37 @@ mod tests {
             assert_eq!(files(command), None, "{command}");
         }
     }
+
+    #[test]
+    fn the_newer_read_only_commands_are_planned_too() {
+        let yes: [(&str, &[&str]); 12] = [
+            ("rev f", &["f"]),
+            ("strings -n 8 f", &["f"]),
+            ("cmp a b", &["a", "b"]),
+            ("diff -u a b", &["a", "b"]),
+            ("column -t -s , f", &["f"]),
+            ("file f", &["f"]),
+            ("od -c f", &["f"]),
+            ("tac f", &["f"]),
+            ("base64 -d f", &["f"]),
+            ("sha256sum a b", &["a", "b"]),
+            ("md5sum f | cut -c1-8", &["f"]),
+            ("jq -r '.a' f.json", &["f.json"]),
+        ];
+        for (command, want) in yes {
+            assert_eq!(files(command), Some(want.iter().map(|s| s.to_string()).collect()), "{command}");
+        }
+        for command in [
+            "sha256sum -c sums",
+            "md5sum --check sums",
+            "jq now f",
+            "jq -n env",
+            "jq 'input' f",
+            "jq --arg a b . f",
+            "stat f",
+            "xxd f g",
+        ] {
+            assert_eq!(files(command), None, "{command}");
+        }
+    }
 }
