@@ -619,7 +619,7 @@ impl BatchArgs {
     /// Checks the arguments as [`RunArgs::parse`] does.
     fn parse(arguments: Map<String, Value>) -> Result<Self, String> {
         known(&arguments, &["commands", "cwd", "timeout_ms", "fail_fast", "after"], "commands, cwd, timeout_ms, fail_fast and after")?;
-        let commands = match arguments.get("commands") {
+        let commands: Vec<String> = match arguments.get("commands") {
             None | Some(Value::Null) => return Err("missing argument `commands`".into()),
             Some(Value::Array(items)) if items.is_empty() => return Err("`commands` must hold at least one command".into()),
             Some(Value::Array(items)) => items
