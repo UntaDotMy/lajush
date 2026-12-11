@@ -219,10 +219,10 @@ struct Reader {
 /// Text from input bytes, as [`rawbytes::decode`] gives it, with no
 /// intermediate copy for ASCII.
 fn decode_rc(bytes: &[u8]) -> Rc<str> {
-    if bytes.is_ascii()
-        && let Ok(text) = std::str::from_utf8(bytes)
-    {
-        return Rc::from(text);
+    if bytes.is_ascii() {
+        // SAFETY: ASCII is valid UTF-8; checking it again cost 8% of a
+        // record's time.
+        return Rc::from(unsafe { std::str::from_utf8_unchecked(bytes) });
     }
     Rc::from(rawbytes::decode(bytes).as_str())
 }
@@ -1098,7 +1098,12 @@ impl<'p> Interp<'p> {
     }
 
     fn field_index(&mut self, e: &Expr) -> R<usize> {
-        let n = self.eval(e)?.num().trunc();
+        // A constant index, as most are, needs no evaluation: the general
+        // `eval` costs more than the field (GoAWK compiles it to FieldInt).
+        let n = match e {
+            Expr::Num(n) => n.trunc(),
+            _ => self.eval(e)?.num().trunc(),
+        };
         if n < 0.0 {
             return fatal(format!("attempt to access field {n}"));
         }
