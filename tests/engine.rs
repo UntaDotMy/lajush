@@ -1829,12 +1829,13 @@ fn jq_answers_as_jq_does() {
         ("echo 1 2 3 | jq -s length".to_owned(), "3\n"),
         ("echo '{\"b\":1,\"a\":2}' | jq -S -c .".to_owned(), "{\"a\":2,\"b\":1}\n"),
         ("echo '[[1,\"a\"]]' | jq -r '.[]|@csv'".to_owned(), "1,\"a\"\n"),
+        ("echo '[[\"a\\tb\",1,null,true]]' | jq -r '.[]|@tsv'".to_owned(), "a\\tb\t1\t\ttrue\n"),
         ("jq -n '.[' 2> /dev/null; echo $?".to_owned(), "3\n"),
         ("jq . missing.json 2> /dev/null; echo $?".to_owned(), "2\n"),
     ];
     let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
     let bad = outcomes_differ(&d, &cases);
-    assert!(bad.is_empty(), "{} of 15 differ:\n{}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty(), "{} of 16 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
 /// `fd` finds files as fd 10 does (with `/` between names, as lajush shows
