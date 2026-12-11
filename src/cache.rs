@@ -604,6 +604,7 @@ mod tests {
             ("sha256sum a b", &["a", "b"]),
             ("md5sum f | cut -c1-8", &["f"]),
             ("jq -r '.a' f.json", &["f.json"]),
+            ("yq -y '.a' f.yaml", &["f.yaml"]),
         ];
         for (command, want) in yes {
             assert_eq!(files(command), Some(want.iter().map(|s| s.to_string()).collect()), "{command}");
@@ -613,5 +614,6 @@ mod tests {
         {
             assert_eq!(files(command), None, "{command}");
         }
+        assert_eq!(files("yq now f"), None, "a filter reading the clock");
     }
 }
