@@ -29,7 +29,7 @@ fn unknown_arguments_print_usage_and_exit_2() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("usage: lajush --version"));
-    assert!(err.contains("lajush run <command>"));
+    assert!(err.contains("lajush run [option]... <command>"), "{err}");
 }
 
 #[test]
@@ -55,4 +55,131 @@ fn timeout_ends_the_whole_process_tree() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "124\n");
     assert_eq!(out.status.code(), Some(0));
     assert!(start.elapsed() < std::time::Duration::from_secs(30), "took {:?}", start.elapsed());
+}
+
+fn run_with(args: &[&str], stdin: Option<&[u8]>) -> std::process::Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = lajush()
+        .args(args)
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run lajush");
+    if let Some(bytes) = stdin {
+        child.stdin.take().unwrap().write_all(bytes).unwrap();
+    }
+    child.wait_with_output().unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Long output keeps its first and last lines and names the file holding
+/// all of it, as the MCP tool's does.
+#[test]
+fn run_caps_long_output_and_names_the_file_with_all_of_it() {
+    let out = run_with(&["run", "seq 1 200000"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.starts_with("1\n2\n") && stdout.ends_with("200000\n"), "{stdout}");
+    assert!(stdout.len() < 16 * 1024, "{} bytes", stdout.len());
+    let cut = stdout.lines().find(|l| l.contains("cut")).unwrap_or_else(|| panic!("no cut line: {stdout}"));
+    let file = cut.split('"').nth(1).unwrap_or_else(|| panic!("no file named: {cut}"));
+    let kept = std::fs::read_to_string(file).unwrap();
+    assert_eq!(kept.lines().count(), 200_000);
+    let whole = run_with(&["run", "--cap", "0", "seq 1 200000 | wc -l"], None);
+    assert_eq!(text(&whole.stdout).trim(), "200000");
+}
+
+#[test]
+fn run_has_options_and_help() {
+    let help = run_with(&["run", "--help"], None);
+    assert_eq!(help.status.code(), Some(0));
+    let said = text(&help.stdout);
+    for option in ["--cwd", "--cap", "--timeout-ms", "--file"] {
+        assert!(said.contains(option), "{said}");
+    }
+    let dir = std::env::temp_dir().join(format!("lajush_cli_cwd_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("inner")).unwrap();
+    std::fs::write(dir.join("inner").join("marker.txt"), "x").unwrap();
+    let out = run_with(&["run", "--cwd", dir.to_str().unwrap(), "ls inner"], None);
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), "marker.txt\n".to_owned()), "{}", text(&out.stderr));
+    let slow = run_with(&["run", "--timeout-ms", "300", "sleep 30"], None);
+    assert_eq!(slow.status.code(), Some(124));
+    let bad = run_with(&["run", "--nope", "true"], None);
+    assert_eq!(bad.status.code(), Some(2));
+    let usage = run_with(&["--help"], None);
+    assert_eq!(usage.status.code(), Some(0));
+    assert!(text(&usage.stdout).contains("run_batch"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The exit status, separate streams and standard input are as before.
+#[test]
+fn run_keeps_status_streams_and_stdin() {
+    let out = run_with(&["run", "echo out-ok; echo 'error: something failed' >&2; exit 3"], None);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(text(&out.stdout), "out-ok\n");
+    assert_eq!(text(&out.stderr), "error: something failed\n");
+    let out = run_with(&["run", "cat; printf 'a\\nb\\n' | wc -l"], Some(b"hello\n"));
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), "hello\n2\n".to_owned()), "{}", text(&out.stderr));
+}
+
+/// A command that ends its own shell ends the worker, not lajush; nothing
+/// the command started outlives lajush.
+#[test]
+fn run_survives_its_shell_and_leaves_nothing_running() {
+    let out = run_with(&["run", "kill -9 $$"], None);
+    assert_eq!(out.status.code(), Some(137), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("died"), "{}", text(&out.stderr));
+    let dir = std::env::temp_dir().join(format!("lajush_cli_orphan_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let late = dir.join("late.txt");
+    let command = format!("(sleep 2; echo late > '{}') >/dev/null 2>&1 & echo started", late.display().to_string().replace('\\', "/"));
+    let out = run_with(&["run", &command], None);
+    assert_eq!(text(&out.stdout), "started\n", "{}", text(&out.stderr));
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert!(!late.exists(), "work left running outlived lajush");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A command line longer than one argument may be is read from a file.
+#[test]
+fn run_reads_a_long_command_from_a_file() {
+    let dir = std::env::temp_dir().join(format!("lajush_cli_file_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("command.sh");
+    std::fs::write(&file, format!("x={}; echo ${{#x}}", "a".repeat(1_000_000))).unwrap();
+    let out = run_with(&["run", "--file", file.to_str().unwrap()], None);
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), "1000000\n".to_owned()), "{}", text(&out.stderr));
+    let piped = run_with(&["run", "--file", "-"], Some(b"echo from-stdin"));
+    assert_eq!(text(&piped.stdout), "from-stdin\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn run_batch_runs_its_commands_and_reports_each() {
+    let out = run_with(&["run_batch", "echo a", "echo b; exit 4"], None);
+    assert_eq!(out.status.code(), Some(1), "one command did not exit 0");
+    let said = text(&out.stdout);
+    assert!(said.contains("[1] echo a\na\n[exit 0"), "{said}");
+    assert!(said.contains("[2] echo b; exit 4\nb\n[exit 4"), "{said}");
+    assert!(said.contains("[batch: 2 commands, 1 exited 0"), "{said}");
+    let ok = run_with(&["run_batch", "true", "true"], None);
+    assert_eq!(ok.status.code(), Some(0));
+    let help = run_with(&["run_batch", "--help"], None);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(text(&help.stdout).contains("run_batch"));
+}
+
+/// `find` and `timeout` are lajush's own on every system.
+#[test]
+fn find_and_timeout_work() {
+    let out = run_with(&["run", "timeout 1 sleep 0; echo rc=$?; find . -maxdepth 0 -type d"], None);
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), "rc=0\n.\n".to_owned()), "{}", text(&out.stderr));
+    let out = run_with(&["run", "awk --version | head -1"], None);
+    assert!(text(&out.stdout).starts_with("GNU Awk 5.4.2"), "{}", text(&out.stdout));
 }

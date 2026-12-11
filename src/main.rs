@@ -3,7 +3,14 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: lajush --version\n       lajush hook <client>\n       lajush install [--dry-run] [client...]\n       lajush mcp\n       lajush run <command>\n       lajush uninstall [--dry-run] [client...]\n       lajush update";
+const USAGE: &str = "usage: lajush --version
+       lajush hook <client>
+       lajush install [--dry-run] [client...]
+       lajush mcp
+       lajush run [option]... <command>        (lajush run --help)
+       lajush run_batch [option]... <command>... (lajush run_batch --help)
+       lajush uninstall [--dry-run] [client...]
+       lajush update";
 
 fn main() -> ExitCode {
     let mut argv = std::env::args_os();
@@ -21,7 +28,6 @@ fn main() -> ExitCode {
     let internal =
         first.is_some_and(|a| matches!(a, "worker" | "core" | "timeout-run") || (relaunched(a) && !std::path::Path::new(a).exists()));
     if !internal && lajush::bash_cli::invoked_as_bash(std::path::Path::new(&argv0)) {
-        #[cfg(windows)]
         lajush::job::keep_std_handles_private();
         let name = std::path::Path::new(&argv0).file_stem().and_then(|s| s.to_str()).unwrap_or("bash").to_ascii_lowercase();
         return ExitCode::from(lajush::bash_cli::main(&name, &args));
@@ -29,7 +35,6 @@ fn main() -> ExitCode {
     // `bash`/`sh` run in a shell: lajush starts itself so (see
     // lajush::bash_cli::SHELL_NAMES).
     if let Some(name) = first.filter(|a| lajush::bash_cli::SHELL_NAMES.contains(a)) {
-        #[cfg(windows)]
         lajush::job::keep_std_handles_private();
         return ExitCode::from(lajush::bash_cli::main(name, &args[1..]));
     }
@@ -51,12 +56,15 @@ fn main() -> ExitCode {
             println!("{}", lajush::stamp::version_line());
             ExitCode::SUCCESS
         }
-        ["run", command] => {
-            #[cfg(windows)]
-            lajush::job::keep_std_handles_private();
-            ExitCode::from(lajush::engine::run(command))
+        ["--help"] => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
         }
-        #[cfg(windows)]
+        ["run", rest @ ..] => {
+            lajush::job::keep_std_handles_private();
+            ExitCode::from(lajush::cli::run(rest))
+        }
+        ["run_batch", rest @ ..] => ExitCode::from(lajush::cli::run_batch(rest)),
         ["mcp"] => {
             if let Some(code) = lajush::update::at_server_start(&args) {
                 return ExitCode::from(code);
@@ -66,19 +74,14 @@ fn main() -> ExitCode {
         ["hook", rest @ ..] => ExitCode::from(lajush::hook::main(rest)),
         ["install", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Install, rest)),
         ["uninstall", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Uninstall, rest)),
-        #[cfg(windows)]
         ["update"] => ExitCode::from(lajush::update::update_now()),
-        #[cfg(windows)]
         ["worker"] => ExitCode::from(lajush::worker::main()),
         // Internal: the core of its own `lajush mcp` relays to with LAJUSH_RELAY=on.
         // Relays of earlier releases start later ones this way: keep its meaning.
-        #[cfg(windows)]
         ["core"] => ExitCode::from(lajush::mcp::relayed()),
         // Internal: the core `lajush mcp` relays to with LAJUSH_SHARED=on.
-        #[cfg(windows)]
         ["core", name] => ExitCode::from(lajush::mcp::core_main(name)),
         // Internal: a command `timeout` runs (see lajush::timeout).
-        #[cfg(windows)]
         [lajush::timeout::SUBCOMMAND, job, command] => ExitCode::from(lajush::timeout::run_in_job(job, command)),
         _ => {
             eprintln!("{USAGE}");
