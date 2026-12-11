@@ -92,6 +92,7 @@ pub mod update;
 pub mod usage;
 pub(crate) mod utf8;
 pub mod wc;
+pub mod websearch;
 pub mod which;
 pub mod winpath;
 pub mod worker;

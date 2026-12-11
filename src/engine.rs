@@ -102,6 +102,7 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     }
     builtins.register_if_absent("fetch", Registration::of::<crate::fetch::Fetch>());
     builtins.register_if_absent("peek", Registration::of::<crate::peek::Peek>());
+    builtins.register_if_absent("websearch", Registration::of::<crate::websearch::Websearch>());
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }

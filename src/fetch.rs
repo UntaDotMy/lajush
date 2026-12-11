@@ -350,7 +350,7 @@ fn is_text(kind: &str, body: &[u8]) -> bool {
 }
 
 #[cfg(windows)]
-fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
+pub(crate) fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
     winhttp::get(url, headers, max_bytes, timeout_ms)
 }
 
@@ -360,7 +360,7 @@ fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Resu
 /// no redirect itself (each is checked here) and an HTTP error status is an
 /// answer, not a failure.
 #[cfg(not(windows))]
-fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
+pub(crate) fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
     let host = if url.host.contains(':') { format!("[{}]", url.host) } else { url.host.clone() };
     let address = format!("{}://{host}:{}{}", if url.https { "https" } else { "http" }, url.port, url.path);
     let agent: ureq::Agent = ureq::Agent::config_builder()

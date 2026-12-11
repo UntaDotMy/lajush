@@ -18,12 +18,19 @@ pub(crate) struct Io<'a> {
     stdin: Box<dyn Read>,
     open_device: &'a dyn Fn(&str) -> Option<Box<dyn Read>>,
     absolute: &'a dyn Fn(&str) -> PathBuf,
+    env: &'a dyn Fn(&str) -> Option<String>,
 }
 
 impl Io<'_> {
     /// `name` made absolute against the shell's folder.
     pub fn path(&self, name: &str) -> PathBuf {
         (self.absolute)(name)
+    }
+
+    /// The shell variable `name` (the environment it was started with
+    /// included), if set.
+    pub fn env(&self, name: &str) -> Option<String> {
+        (self.env)(name)
     }
 
     /// Opens an input operand: `-` is stdin, `/dev/…` a shell descriptor or
@@ -71,12 +78,14 @@ impl Io<'_> {
 pub(crate) fn run_tool<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[&str], run: fn(&mut Io, &[&str]) -> u8) -> u8 {
     let open_device = |name: &str| -> Option<Box<dyn Read>> { device(context, name).map(|f| Box::new(f) as Box<dyn Read>) };
     let absolute = |name: &str| context.shell.absolute_path(name);
+    let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
     let mut io = Io {
         out: BufWriter::with_capacity(64 * 1024, Box::new(context.stdout())),
         err: Box::new(context.stderr()),
         stdin: Box::new(context.stdin()),
         open_device: &open_device,
         absolute: &absolute,
+        env: &env,
     };
     let status = run(&mut io, args);
     match io.out.flush() {

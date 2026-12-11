@@ -1981,6 +1981,21 @@ fn serve_pages() -> u16 {
                 }
                 "/moved" => ("301 Moved Permanently", "text/plain", String::new(), "Location: /page\r\n".to_owned()),
                 "/private" => ("302 Found", "text/plain", String::new(), "Location: http://10.1.2.3/x\r\n".to_owned()),
+                // As Marginalia's search API: its one result names the query
+                // and the API-Key it was asked with.
+                "/search" if path.contains("query=busy") => {
+                    ("429 Too Many Requests", "text/plain", "QPM Limit Exceeded".to_owned(), String::new())
+                }
+                "/search" if path.contains("query=nothing") => ("200 OK", "application/json", "{\"results\":[]}".to_owned(), String::new()),
+                "/search" => {
+                    let key = text.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("api-key:").map(|_| l[8..].trim().to_owned()));
+                    let query = path.split_once('?').map_or("", |(_, q)| q);
+                    let title = format!("asked {query} with {}", key.unwrap_or_default());
+                    let body = serde_json::json!({"query": query, "license": "CC-BY-NC-SA 4.0", "results": [
+                        {"url": "https://a.example/", "title": title, "description": "the first"},
+                        {"url": "https://b.example/", "title": "B", "description": ""}]});
+                    ("200 OK", "application/json", body.to_string(), String::new())
+                }
                 _ => ("404 Not Found", "text/plain", "nothing here\n".to_owned(), String::new()),
             };
             let length = body.len();
@@ -2036,6 +2051,49 @@ fn fetch_reads_pages_as_markdown() {
             "1\n".to_owned(),
             format!("fetch: {url}/long: no line holds 'nothing-here'\n"),
         ),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out, err)| (c.as_str(), out.as_str(), err.as_str(), 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+/// `websearch` asks Marginalia's search API (here a stand-in on 127.0.0.1,
+/// by `LAJUSH_WEBSEARCH_URL`) with the shared key `public` or the one in
+/// `MARGINALIA_API_KEY`, and prints each result's title, address and
+/// description; a busy shared key, no results and a bad `-n` are reported.
+#[test]
+fn websearch_prints_what_marginalia_finds() {
+    let d = command_fixtures("websearch");
+    let port = serve_pages();
+    let at = format!("export LAJUSH_WEBSEARCH_URL=http://127.0.0.1:{port}/search; ");
+    let found = |asked: &str| {
+        format!(
+            "1. asked {asked}\n   https://a.example/\n   the first\n2. B\n   https://b.example/\n\
+             [results from Marginalia Search, CC-BY-NC-SA 4.0]\n"
+        )
+    };
+    let rows: Vec<(String, String, String)> = vec![
+        (format!("{at}websearch rust tokio"), found("query=rust+tokio&count=10 with public"), String::new()),
+        (format!("{at}websearch -n 2 'a&b'"), found("query=a%26b&count=2 with public"), String::new()),
+        (
+            format!("{at}MARGINALIA_API_KEY=mine; export MARGINALIA_API_KEY; websearch x"),
+            found("query=x&count=10 with mine"),
+            String::new(),
+        ),
+        (
+            format!("{at}websearch busy; echo $?"),
+            "1\n".to_owned(),
+            "websearch: HTTP 429 Too Many Requests; the shared key 'public' is over its limit: try again in a minute, \
+             or set MARGINALIA_API_KEY to a key of your own\n"
+                .to_owned(),
+        ),
+        (format!("{at}websearch nothing; echo $?"), "1\n".to_owned(), "websearch: nothing found for 'nothing'\n".to_owned()),
+        (
+            format!("{at}websearch -n 0 x; echo $?"),
+            "2\n".to_owned(),
+            "websearch: -n takes 1 to 100, not '0'\nusage: websearch [-n N] QUERY...\n".to_owned(),
+        ),
+        ("websearch; echo $?".to_owned(), "2\n".to_owned(), "usage: websearch [-n N] QUERY...\n".to_owned()),
     ];
     let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out, err)| (c.as_str(), out.as_str(), err.as_str(), 0)).collect();
     let bad = outcomes_differ(&d, &cases);
