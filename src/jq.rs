@@ -33,6 +33,21 @@ struct Options {
     files: Vec<String>,
 }
 
+/// Formats jq 1.7 has and jaq does not: `@csv` and `@tsv`, as jq makes them.
+const OWN_DEFS: &str = r#"
+def @csv: if type != "array" then error("\(type) (\(tojson)) cannot be csv-formatted, only an array can be") else
+  map(if type == "string" then "\"" + (split("\"") | join("\"\"")) + "\""
+      elif type == "number" or type == "boolean" then tostring
+      elif . == null then ""
+      else error("\(type) (\(tojson)) is not valid in a csv row") end) | join(",") end;
+def @tsv: if type != "array" then error("\(type) (\(tojson)) cannot be tsv-formatted, only an array can be") else
+  map(if type == "string" then split("\\") | join("\\\\") | split("\t") | join("\\t") | split("\n") | join("\\n")
+        | split("\r") | join("\\r")
+      elif type == "number" or type == "boolean" then tostring
+      elif . == null then ""
+      else error("\(type) (\(tojson)) is not valid in a tsv row") end) | join("\t") end;
+"#;
+
 fn parse(args: &[&str]) -> Result<Options, String> {
     let mut o = Options::default();
     let mut i = 0;
@@ -152,7 +167,8 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         let _ = writeln!(io.err, "Usage:\tjq [OPTIONS] FILTER [FILES...]");
         return 2;
     };
-    let defs = jaq_core::defs().chain(jaq_std::defs()).chain(jaq_json::defs());
+    let own = jaq_core::load::parse(OWN_DEFS, |p| p.defs()).unwrap_or_default();
+    let defs = jaq_core::defs().chain(jaq_std::defs()).chain(jaq_json::defs()).chain(own);
     let funs = jaq_core::funs().chain(jaq_std::funs()).chain(jaq_json::funs());
     let loader = Loader::new(defs);
     let arena = Arena::default();
@@ -254,4 +270,13 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
 /// Where a syntax error is: the rest of the program, or its end.
 fn shown(rest: &str) -> String {
     if rest.is_empty() { "end of file".to_owned() } else { format!("'{}'", rest.chars().take(20).collect::<String>()) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn own_formats_parse() {
+        let defs = jaq_core::load::parse(super::OWN_DEFS, |p| p.defs()).expect("OWN_DEFS parse");
+        assert_eq!(defs.len(), 2);
+    }
 }
