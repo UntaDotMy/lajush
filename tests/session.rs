@@ -1,7 +1,5 @@
 //! Checks of the server-side session: one warm worker, deadlines, retiring
-//! and reaping. Workers run with PATH limited to the Windows system folders.
-
-#![cfg(windows)]
+//! and reaping. Workers run with PATH limited to the system folders.
 
 use lajush::config::{CallTimeout, Config};
 use lajush::session::{Session, Status, WorkerProgram};
@@ -9,9 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 fn system_path() -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32;{root}")
+}
+
+#[cfg(unix)]
+fn system_path() -> String {
+    "/usr/bin:/bin".into()
 }
 
 fn program() -> WorkerProgram {
@@ -96,7 +100,7 @@ fn a_cancelled_call_stops_promptly_and_the_next_call_works() {
 fn a_dead_worker_is_reported_promptly() {
     let mut s = session(&[]);
     let start = Instant::now();
-    let o = s.run("taskkill /F /PID $$ >/dev/null", None, None, None);
+    let o = s.run(if cfg!(windows) { "taskkill /F /PID $$ >/dev/null" } else { "kill -9 $$" }, None, None, None);
     assert_eq!(o.status, Status::WorkerDied, "{o:?}");
     assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(s.run("echo next", None, None, None).stdout, "next\n");
@@ -154,7 +158,11 @@ fn huge_output_is_cut_and_returns() {
 
 #[test]
 fn a_worker_that_never_starts_is_given_up_on() {
-    let program = WorkerProgram { program: "cmd".into(), args: vec!["/c".into(), "ping -n 30 127.0.0.1 >nul".into()], envs: Vec::new() };
+    let program = if cfg!(windows) {
+        WorkerProgram { program: "cmd".into(), args: vec!["/c".into(), "ping -n 30 127.0.0.1 >nul".into()], envs: Vec::new() }
+    } else {
+        WorkerProgram { program: "sleep".into(), args: vec!["30".into()], envs: Vec::new() }
+    };
     let mut s = Session::new(config(&[("LAJUSH_READY_MS", "500")]), program);
     let start = Instant::now();
     let o = s.run("echo hi", None, None, None);
@@ -207,6 +215,8 @@ fn steady_output_does_not_hold_off_cancel_or_the_deadline() {
     assert!(start.elapsed() < Duration::from_millis(1500), "timeout took {:?} (session's own count {:?})", start.elapsed(), o.elapsed);
 }
 
+/// `start /b` is Windows' way to leave a process outside the shell's jobs.
+#[cfg(windows)]
 #[test]
 fn a_process_outside_the_shell_jobs_retires_the_worker() {
     let mut s = session(&[("LAJUSH_DRAIN_MS", "50")]);
@@ -221,7 +231,11 @@ fn a_process_outside_the_shell_jobs_retires_the_worker() {
 fn a_worker_that_died_between_calls_is_replaced() {
     let mut s = session(&[]);
     let pid = worker_pid(&mut s);
-    let killed = std::process::Command::new("taskkill").args(["/F", "/PID", pid.trim()]).output().unwrap();
+    let killed = if cfg!(windows) {
+        std::process::Command::new("taskkill").args(["/F", "/PID", pid.trim()]).output().unwrap()
+    } else {
+        std::process::Command::new("kill").args(["-9", pid.trim()]).output().unwrap()
+    };
     assert!(killed.status.success());
     let start = Instant::now();
     let _ = s.run("echo one", None, None, None);
@@ -239,6 +253,7 @@ fn a_call_deadline_inside_worker_start_is_a_timeout() {
     assert!(start.elapsed() < Duration::from_secs(2), "the starting worker was kept");
 }
 
+#[cfg(windows)]
 #[test]
 fn a_process_holding_stdout_still_returns_within_the_drain_wait() {
     let mut s = session(&[("LAJUSH_DRAIN_MS", "0")]);

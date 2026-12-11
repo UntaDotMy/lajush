@@ -1,8 +1,6 @@
 //! Checks of `lajush worker` through its frame protocol, the way the MCP
-//! server drives it. PATH is limited to the Windows system folders and every
+//! server drives it. PATH is limited to the system folders and every
 //! wait has a deadline, as in the engine tests.
-
-#![cfg(windows)]
 
 use lajush::frame::{read_frame, write_frame};
 use lajush::job::Job;
@@ -14,9 +12,15 @@ use std::time::{Duration, Instant};
 const DEADLINE: Duration = Duration::from_secs(30);
 const FRAME_LIMIT: u32 = 16 * 1024 * 1024;
 
+#[cfg(windows)]
 fn system_path() -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32;{root}")
+}
+
+#[cfg(unix)]
+fn system_path() -> String {
+    "/usr/bin:/bin".into()
 }
 
 /// One command's result as the worker reported it.
@@ -162,8 +166,9 @@ fn output_comes_before_done() {
     let mut w = Worker::start(&[]);
     let r = w.run(1, "echo hi; echo oops >&2; exit 0");
     assert_eq!((r.out(), r.err(), r.exit, r.pipes_closed), ("hi\n".into(), "oops\n".into(), 0, true));
-    let r = w.run(2, "cmd /c echo native");
-    assert_eq!((r.out(), r.exit), ("native\r\n".into(), 0));
+    let (native, said) = if cfg!(windows) { ("cmd /c echo native", "native\r\n") } else { ("/bin/echo native", "native\n") };
+    let r = w.run(2, native);
+    assert_eq!((r.out(), r.exit), (said.into(), 0));
     // Nothing for either request arrives after its Done.
     assert!(matches!(w.replies.recv_timeout(Duration::from_millis(300)), Err(RecvTimeoutError::Timeout)));
 }
@@ -243,8 +248,13 @@ fn output_bytes_arrive_exactly_within_chunk_limits() {
 #[test]
 fn a_dead_worker_closes_its_frame_stream_promptly() {
     let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "50")]);
-    let r = w.run(1, "sleep 30 >/dev/null 2>&1 & cmd /c echo started");
-    assert_eq!(r.out(), "started\r\n");
+    let (command, said) = if cfg!(windows) {
+        ("sleep 30 >/dev/null 2>&1 & cmd /c echo started", "started\r\n")
+    } else {
+        ("sleep 30 >/dev/null 2>&1 & /bin/echo started", "started\n")
+    };
+    let r = w.run(1, command);
+    assert_eq!(r.out(), said);
     let start = Instant::now();
     while w.job.active_processes().unwrap() < 2 {
         assert!(start.elapsed() < Duration::from_secs(10), "the background sleep never started");
@@ -311,7 +321,7 @@ fn background_work_started_any_way_is_counted() {
         // Neither the job table nor the output pipes show this one.
         "(exec >/dev/null 2>&1; while :; do :; done &)",
         "{ exec >/dev/null 2>&1; while :; do :; done & }",
-        "ping -n 30 127.0.0.1 >/dev/null &",
+        if cfg!(windows) { "ping -n 30 127.0.0.1 >/dev/null &" } else { "/bin/sleep 30 >/dev/null &" },
         "sleep 30 >/dev/null 2>&1 &",
     ] {
         let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "100")]);
@@ -343,6 +353,7 @@ fn a_closed_worker_waits_for_its_background_jobs() {
     let _ = std::fs::remove_file(&file);
 }
 
+#[cfg(windows)]
 #[test]
 fn a_closed_worker_waits_for_a_detached_writer() {
     let mut w = Worker::start(&[("LAJUSH_DRAIN_MS", "50")]);
