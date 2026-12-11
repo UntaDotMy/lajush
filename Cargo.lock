@@ -1754,6 +1754,7 @@ dependencies = [
  "brush-core",
  "brush-coreutils-builtins",
  "brush-parser",
+ "flate2",
  "jiff",
  "memchr",
  "parse_datetime",

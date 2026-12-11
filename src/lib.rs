@@ -68,6 +68,7 @@ pub mod toml_text;
 pub(crate) mod tool;
 pub mod tr;
 pub mod uniq;
+pub mod unzip;
 #[cfg(windows)]
 pub mod update;
 pub(crate) mod utf8;
