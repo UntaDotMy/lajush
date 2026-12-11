@@ -1,6 +1,5 @@
 //! lajush: a fast native Windows command runner and MCP server for AI agents.
 
-#[cfg(windows)]
 pub mod awk;
 pub(crate) mod backtrack;
 pub mod bash_cli;
@@ -23,7 +22,6 @@ pub mod engine;
 pub mod fd;
 pub mod fetch;
 pub mod file;
-#[cfg(windows)]
 pub mod find;
 pub(crate) mod fnmatch;
 pub mod frame;

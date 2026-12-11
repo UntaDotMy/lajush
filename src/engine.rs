@@ -59,11 +59,9 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("tr", Registration::of::<crate::tr::Tr>());
     builtins.register_if_absent("uniq", Registration::of::<crate::uniq::Uniq>());
     builtins.register_if_absent("wc", Registration::of::<crate::wc::Wc>());
-    #[cfg(windows)]
     builtins.register_if_absent("find", Registration::of::<crate::find::Find>());
     #[cfg(windows)]
     builtins.register_if_absent("timeout", Registration::of::<crate::timeout::Timeout>());
-    #[cfg(windows)]
     builtins.register_if_absent("awk", Registration::of::<crate::awk::Awk>());
     builtins.register_if_absent("rev", Registration::of::<crate::rev::Rev>());
     builtins.register_if_absent("strings", Registration::of::<crate::strings::Strings>());

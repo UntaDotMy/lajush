@@ -29,9 +29,16 @@ fn bash_exe() -> &'static Path {
     })
 }
 
+#[cfg(windows)]
 fn system_path() -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32;{root}")
+}
+
+/// The system's own programs.
+#[cfg(unix)]
+fn system_path() -> String {
+    "/usr/bin:/bin".into()
 }
 
 /// Runs `bash.exe` with `args` in `dir`, feeding `stdin` if given (else the null device).
