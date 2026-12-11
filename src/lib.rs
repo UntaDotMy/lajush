@@ -31,6 +31,7 @@ pub mod hook;
 pub mod install;
 #[cfg(windows)]
 pub mod job;
+pub mod jq;
 pub mod jsonc;
 #[cfg(windows)]
 pub mod kill;
