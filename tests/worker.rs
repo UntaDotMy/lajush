@@ -56,7 +56,11 @@ struct Worker {
 impl Worker {
     fn start(env: &[(&str, &str)]) -> Self {
         let frame_limit = env.iter().find(|(k, _)| *k == "LAJUSH_FRAME_LIMIT").map_or(FRAME_LIMIT, |(_, v)| v.parse().unwrap());
-        let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lajush"));
+        // Unix: a job is a session, which the worker must start to be assigned.
+        #[cfg(unix)]
+        lajush::job::prepare(&mut command);
+        let mut child = command
             .arg("worker")
             .current_dir(std::env::temp_dir())
             .envs(env.iter().copied())
