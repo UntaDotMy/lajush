@@ -200,7 +200,7 @@ impl Session {
             },
         };
         let ready_by = Instant::now() + self.config.ready;
-        match worker.wait_ready(deadline.min(ready_by)) {
+        match worker.wait_ready(deadline.min(ready_by), self.spare) {
             Ok(()) => {}
             // The call's own deadline came first: the worker is kept, it may
             // just be slow to start.
@@ -242,7 +242,9 @@ impl Session {
                 Ok(Event::Reply(Reply::Stdout { id: i, bytes })) if i == id => sink(Stream::Stdout, &bytes),
                 Ok(Event::Reply(Reply::Stderr { id: i, bytes })) if i == id => sink(Stream::Stderr, &bytes),
                 Ok(Event::Reply(Reply::Done { id: i, exit, pipes_closed, background })) if i == id => {
-                    let clean = pipes_closed && background == 0 && !worker.has_new_processes();
+                    // A single session drops its worker after the call: what it left
+                    // running ends then, so its job need not be looked at.
+                    let clean = pipes_closed && background == 0 && !(self.spare && worker.has_new_processes());
                     break if clean { Status::Done { exit } } else { Status::Background { exit } };
                 }
                 // Output of an earlier request, or a stray Ready.
@@ -358,7 +360,9 @@ impl Worker {
     }
 
     /// Waits until `by` for the worker to say it is ready.
-    fn wait_ready(&mut self, by: Instant) -> Result<(), NotReady> {
+    /// With `track`, the processes in the job then are kept as the baseline
+    /// [`Worker::has_new_processes`] compares with.
+    fn wait_ready(&mut self, by: Instant, track: bool) -> Result<(), NotReady> {
         if self.baseline.is_some() {
             return Ok(());
         }
@@ -371,7 +375,7 @@ impl Worker {
                 Err(RecvTimeoutError::Timeout) => return Err(NotReady::TimedOut),
             }
         }
-        let mut ids = self.job.process_ids().unwrap_or_else(|_| vec![self.child.id()]);
+        let mut ids = if track { self.job.process_ids().unwrap_or_else(|_| vec![self.child.id()]) } else { Vec::new() };
         ids.sort_unstable();
         self.baseline = Some(ids);
         Ok(())
