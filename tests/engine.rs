@@ -1685,6 +1685,24 @@ fn fill_command_fixtures(d: &Path) {
     }
 }
 
+/// `which` finds programs on `PATH` as `type -P` does, and names lajush's
+/// in-process commands too, so `which rev && …` holds where `rev` works.
+#[test]
+fn which_finds_programs_and_built_in_commands() {
+    let d = command_fixtures("which");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("PATH=\"$PWD\" which rev", "rev: shell built-in command\n", "", 0),
+            ("which cmd > /dev/null; echo $?", "0\n", "", 0),
+            ("[ \"$(which cmd)\" = \"$(type -P cmd)\" ]; echo $?", "0\n", "", 0),
+            ("which no_such_command_x 2> /dev/null; echo $?", "1\n", "", 0),
+            ("PATH=\"$PWD\" which rev no_such_command_x 2> /dev/null; echo $?", "rev: shell built-in command\n1\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 5 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
