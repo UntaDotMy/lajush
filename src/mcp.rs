@@ -87,7 +87,8 @@ pub fn main() -> u8 {
         }
     };
     output::sweep(&config.output_files.dir);
-    let server = Arc::new(Server::new(config, program));
+    let input: ReadLine = Box::new(|line: &mut Vec<u8>| io::stdin().lock().read_until(b'\n', line));
+    let server = Arc::new(Server::new(config, program, input, Box::new(io::stdout())));
     server.spawn_follower(&mut server.state());
     server.serve();
     server.join_threads();
@@ -154,7 +155,14 @@ struct Server {
     turn: Condvar,
     /// Every thread started after the first.
     threads: Mutex<Vec<JoinHandle<()>>>,
+    /// Reads the client's next line; only the thread whose turn it is reads.
+    input: Mutex<ReadLine>,
+    /// Where replies go, one whole line at a time.
+    output: Mutex<Box<dyn Write + Send>>,
 }
+
+/// Reads one line, with its `\n`, onto the end of the buffer; `Ok(0)` at the end.
+type ReadLine = Box<dyn FnMut(&mut Vec<u8>) -> io::Result<usize> + Send>;
 
 #[derive(Default)]
 struct State {
@@ -187,7 +195,7 @@ enum Message {
 }
 
 impl Server {
-    fn new(config: Config, program: WorkerProgram) -> Self {
+    fn new(config: Config, program: WorkerProgram, input: ReadLine, output: Box<dyn Write + Send>) -> Self {
         // The first session starts its worker now, so it is warm by the first call.
         let first = Session::new(config.clone(), program.clone());
         Self {
@@ -200,7 +208,19 @@ impl Server {
             state: Mutex::new(State { free_threads: 1, ..State::default() }),
             turn: Condvar::new(),
             threads: Mutex::new(Vec::new()),
+            input: Mutex::new(input),
+            output: Mutex::new(output),
         }
+    }
+
+    /// Sends one message, as a line of its own.
+    fn send(&self, message: &Value) {
+        let mut line = message.to_string();
+        line.push('\n');
+        let mut out = self.output.lock().unwrap_or_else(PoisonError::into_inner);
+        // A client that stopped reading also closes its input, which ends the server.
+        let _ = out.write_all(line.as_bytes());
+        let _ = out.flush();
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -247,7 +267,10 @@ impl Server {
             drop(state);
 
             line.clear();
-            let read = io::stdin().lock().read_until(b'\n', &mut line);
+            let read = {
+                let mut input = self.input.lock().unwrap_or_else(PoisonError::into_inner);
+                (*input)(&mut line)
+            };
 
             let mut state = self.state();
             state.reading = false;
@@ -287,7 +310,7 @@ impl Server {
                 Message::Ignored => {}
                 Message::Invalid(code, message) => {
                     drop(state);
-                    send(&error(&Value::Null, code, &message));
+                    self.send(&error(&Value::Null, code, &message));
                 }
             }
         }
@@ -383,12 +406,12 @@ impl Server {
     fn call(self: &Arc<Self>, id: Value, params: &Value) {
         let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
         if name != "run" && name != "run_batch" {
-            return send(&error(&id, INVALID_PARAMS, &format!("unknown tool: {name}")));
+            return self.send(&error(&id, INVALID_PARAMS, &format!("unknown tool: {name}")));
         }
         let arguments = match params.get("arguments") {
             None | Some(Value::Null) => Map::new(),
             Some(Value::Object(map)) => map.clone(),
-            Some(other) => return send(&error(&id, INVALID_PARAMS, &format!("`arguments` must be an object, not {other}"))),
+            Some(other) => return self.send(&error(&id, INVALID_PARAMS, &format!("`arguments` must be an object, not {other}"))),
         };
         if name == "run" { self.run(id, arguments) } else { self.batch(id, arguments) }
     }
@@ -396,7 +419,7 @@ impl Server {
     fn run(&self, id: Value, arguments: Map<String, Value>) {
         let run = match RunArgs::parse(arguments) {
             Ok(run) => run,
-            Err(message) => return send(&reply(&id, tool_result(&message, true))),
+            Err(message) => return self.send(&reply(&id, tool_result(&message, true))),
         };
         let Some(flag) = self.begin(&id) else { return };
         let outcome = self.run_command(&run.command, run.cwd.as_deref(), run.timeout, &flag, self.config.output_cap);
@@ -406,14 +429,14 @@ impl Server {
             let note = self.same.note(&run.command, run.cwd.as_deref(), &outcome);
             let (text, is_error) = render(&outcome, note.as_ref());
             self.stats.count(Some(&outcome), note.as_ref(), text.len());
-            send(&reply(&id, tool_result(&text, is_error)));
+            self.send(&reply(&id, tool_result(&text, is_error)));
         }
     }
 
     fn batch(self: &Arc<Self>, id: Value, arguments: Map<String, Value>) {
         let batch = match BatchArgs::parse(arguments) {
             Ok(batch) => batch,
-            Err(message) => return send(&reply(&id, tool_result(&message, true))),
+            Err(message) => return self.send(&reply(&id, tool_result(&message, true))),
         };
         let Some(flag) = self.begin(&id) else { return };
         let start = Instant::now();
@@ -454,7 +477,7 @@ impl Server {
             self.stats.count(outcome.as_ref(), note.as_ref(), 0);
         }
         self.stats.sent.fetch_add(text.len() as u64, Ordering::Relaxed);
-        send(&reply(&id, tool_result(&text, is_error)));
+        self.send(&reply(&id, tool_result(&text, is_error)));
     }
 
     /// Answers a request other than `tools/call`.
@@ -475,9 +498,9 @@ impl Server {
                 {"name": "run", "description": DESCRIPTION, "inputSchema": input_schema(), "_meta": {"anthropic/alwaysLoad": true}},
                 {"name": "run_batch", "description": BATCH_DESCRIPTION, "inputSchema": batch_schema(), "_meta": {"anthropic/alwaysLoad": true}}
             ]}),
-            _ => return send(&error(&id, METHOD_NOT_FOUND, &format!("method not found: {method}"))),
+            _ => return self.send(&error(&id, METHOD_NOT_FOUND, &format!("method not found: {method}"))),
         };
-        send(&reply(&id, result));
+        self.send(&reply(&id, result));
     }
 }
 
@@ -523,15 +546,6 @@ fn tool_result(text: &str, is_error: bool) -> Value {
 }
 
 /// Writes one message as one line.
-fn send(message: &Value) {
-    let mut line = message.to_string();
-    line.push('\n');
-    let mut out = io::stdout().lock();
-    // A client that stopped reading also closes stdin, which ends the server.
-    let _ = out.write_all(line.as_bytes());
-    let _ = out.flush();
-}
-
 fn input_schema() -> Value {
     json!({
         "type": "object",
