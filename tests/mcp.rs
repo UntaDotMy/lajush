@@ -954,7 +954,8 @@ fn read_only_commands_answer_from_the_cache_until_a_file_changes() {
 /// With `LAJUSH_SHARED=on`, `lajush mcp` relays to one core shared by the
 /// clients started the same way (here named by `LAJUSH_PIPE`): an answer
 /// kept for one client serves another, while each client keeps its own
-/// same-output notes and its own default folder (where it was started), and
+/// same-output notes and its own folder (where it was started, which a
+/// relative `cwd` is taken from), and
 /// a client that ends leaves the core serving the others. The core ends on
 /// its own once no client has been there for `LAJUSH_CORE_IDLE_MS`.
 #[test]
@@ -977,6 +978,11 @@ fn shared_clients_reach_one_core() {
     // Client b's own folder is where it was started.
     let (here, _) = b.call(json!({"command": "ls f.txt"}));
     assert_eq!(mask(&here), "f.txt\n[exit 0 · N ms]");
+    // And a relative `cwd` is taken from there, not from the core's folder.
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub").join("g.txt"), "g\n").unwrap();
+    let (below, _) = b.call(json!({"command": "ls", "cwd": "sub"}));
+    assert_eq!(mask(&below), "g.txt\n[exit 0 · N ms]");
 
     drop(a);
     let (still, _) = b.call(json!({"command": "echo still"}));
