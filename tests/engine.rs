@@ -1836,6 +1836,42 @@ fn jq_answers_as_jq_does() {
     assert!(bad.is_empty(), "{} of 15 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `fd` finds files as fd 10 does (with `/` between names, as lajush shows
+/// paths): a regex on names with smart case, folders ending in `/`, hidden
+/// and ignored files left out, `-e`, `-t`, `-H`, `-g`, `-p`, `-d`, `-a`,
+/// `-x`, and its message for a path that is not a folder.
+#[test]
+fn fd_answers_as_fd_does() {
+    let d = command_fixtures("fd");
+    let tree = "rm -rf t && mkdir -p t/d1/sub t/d2 && cd t && ";
+    let files = "printf 'x\\n' > a.txt && printf 'x\\n' > b.md && : > d1/x.txt && : > d1/sub/y.txt && : > d2/x.txt && : > .hidden.txt; ";
+    let make = format!("{tree}{files}");
+    let rows: Vec<(String, &str, &str)> = vec![
+        (format!("{make}fd | sort"), "a.txt\nb.md\nd1/\nd1/sub/\nd1/sub/y.txt\nd1/x.txt\nd2/\nd2/x.txt\n", ""),
+        (format!("{make}fd txt | sort"), "a.txt\nd1/sub/y.txt\nd1/x.txt\nd2/x.txt\n", ""),
+        (format!("{make}fd -e md"), "b.md\n", ""),
+        (format!("{make}fd -t d | sort"), "d1/\nd1/sub/\nd2/\n", ""),
+        (format!("{make}fd -H hidden"), ".hidden.txt\n", ""),
+        (format!("{make}fd ^x | sort"), "d1/x.txt\nd2/x.txt\n", ""),
+        (format!("{make}fd -g '*.txt' | sort"), "a.txt\nd1/sub/y.txt\nd1/x.txt\nd2/x.txt\n", ""),
+        (format!("{make}fd x d1 | sort"), "d1/sub/y.txt\nd1/x.txt\n", ""),
+        (format!("{make}fd --max-depth 1 | sort"), "a.txt\nb.md\nd1/\nd2/\n", ""),
+        (format!("{make}fd X; echo $?"), "0\n", ""),
+        (format!("{make}fd -p sub | sort"), "d1/sub/\nd1/sub/y.txt\n", ""),
+        (format!("{make}printf 'd2\\n' > .ignore; fd x | sort"), "a.txt\nd1/sub/y.txt\nd1/x.txt\n", ""),
+        (format!("{make}fd -t f -x echo 'got {{/}}' | sort"), "got a.txt\ngot b.md\ngot x.txt\ngot x.txt\ngot y.txt\n", ""),
+        (format!("{make}fd -a y | sed 's|.*/t/|/|'"), "/d1/sub/y.txt\n", ""),
+        (
+            format!("{make}fd x nothere; echo $?"),
+            "1\n",
+            "[fd error]: Search path \"nothere\" is not a directory.\n[fd error]: No valid search paths given.\n",
+        ),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out, err)| (c.as_str(), *out, *err, 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 15 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
