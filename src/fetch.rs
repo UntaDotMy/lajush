@@ -315,7 +315,7 @@ fn show(io: &mut Io, o: &Options, url: &str, response: Response) -> u8 {
     }
     let kind = response.content_type.to_ascii_lowercase();
     let shown = if !o.raw && (kind.contains("html") || (kind.is_empty() && looks_like_html(&response.body))) {
-        let markdown = crate::html::to_markdown(&String::from_utf8_lossy(&response.body), &url);
+        let markdown = crate::html::to_markdown(&String::from_utf8_lossy(&response.body), url);
         crate::outline::show(&markdown, crate::outline::Kind::Markdown, &o.ask).map(String::into_bytes)
     } else if (is_text(&kind, &response.body) || o.raw) && o.ask.any() {
         crate::outline::show(&String::from_utf8_lossy(&response.body), crate::outline::Kind::Code, &o.ask).map(String::into_bytes)
