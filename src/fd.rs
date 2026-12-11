@@ -349,7 +349,9 @@ impl<SE: ShellExtensions> Builtin<SE> for Fd {
         let mut found = Vec::new();
         let mut valid = 0;
         for root in &roots {
-            let path = context.shell.absolute_path(if root.is_empty() { "." } else { root });
+            let asked = context.shell.absolute_path(if root.is_empty() { "." } else { root });
+            // `.` parts left out, so `-a` shows `C:/w/d1/x`, not `C:/w/./d1/x`.
+            let path: PathBuf = asked.components().filter(|c| *c != std::path::Component::CurDir).collect();
             if !path.is_dir() {
                 complain(&context, &format!("Search path \"{root}\" is not a directory."));
                 continue;
