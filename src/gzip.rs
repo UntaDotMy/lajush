@@ -283,7 +283,6 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str, level: u32) -> Result<u8
     Ok(0)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{compress, expand, parse};
