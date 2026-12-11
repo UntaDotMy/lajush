@@ -2137,7 +2137,9 @@ fn unzip_reads_what_windows_tar_wrote() {
     let entries = "        0  2026-12-11 13:51   d/\n        2  2026-12-11 13:51   d/a.txt\n        0  2026-12-11 13:51   d/s/\n        3  2026-12-11 13:51   d/s/b.txt\n";
     let head = "Archive:  t.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n";
     let list = format!("{head}{entries}---------                     -------\n        5                     4 files\n");
-    let some = format!("{head}        0  2026-12-11 13:51   d/s/\n        3  2026-12-11 13:51   d/s/b.txt\n---------                     -------\n        3                     2 files\n");
+    let some = format!(
+        "{head}        0  2026-12-11 13:51   d/s/\n        3  2026-12-11 13:51   d/s/b.txt\n---------                     -------\n        3                     2 files\n"
+    );
     let made = "Archive:  t.zip\n   creating: d/\n  inflating: d/a.txt                 \n   creating: d/s/\n  inflating: d/s/b.txt               \n";
     let stored = "Archive:  s.zip\n   creating: d/\n extracting: d/a.txt                 \n   creating: d/s/\n extracting: d/s/b.txt               \n";
     let asked = "Archive:  t.zip\nreplace d/a.txt? [y]es, [n]o, [A]ll, [N]one, [r]ename:  NULL\n(EOF or read error, treating as \"[N]one\" ...)\n1\n";
