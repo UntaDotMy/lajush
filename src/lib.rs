@@ -70,6 +70,7 @@ pub mod rev;
 pub mod rg;
 pub mod same;
 pub mod sed;
+pub mod self_exe;
 pub mod seq;
 pub mod session;
 pub mod sort;

@@ -54,7 +54,7 @@ pub struct WorkerProgram {
 impl WorkerProgram {
     /// This executable's `worker` mode.
     pub fn this_exe() -> std::io::Result<Self> {
-        Ok(Self { program: std::env::current_exe()?, args: vec!["worker".into()], envs: Vec::new() })
+        Ok(Self { program: crate::self_exe::path()?, args: vec!["worker".into()], envs: Vec::new() })
     }
 }
 

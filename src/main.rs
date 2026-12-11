@@ -25,6 +25,10 @@ fn main() -> ExitCode {
     // only fail there, finding no script of that name.
     // `bash`/`sh` first: the `bash` built-in starts this program again so.
     let first = args.first().and_then(|a| a.to_str());
+    // A bundled command does not start lajush again; anything else may.
+    if !first.is_some_and(lajush::bundled::is_bundled) {
+        lajush::self_exe::remember();
+    }
     let relaunched = |a: &str| lajush::bundled::is_bundled(a) || lajush::bash_cli::SHELL_NAMES.contains(&a);
     let internal =
         first.is_some_and(|a| matches!(a, "worker" | "core" | "timeout-run") || (relaunched(a) && !std::path::Path::new(a).exists()));

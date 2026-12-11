@@ -143,7 +143,7 @@ async fn relaunch<SE: ShellExtensions>(
     context: ExecutionContext<'_, SE>,
     args: Vec<CommandArg>,
 ) -> Result<ExecutionResult, brush_core::Error> {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::self_exe::path() else {
         let _ = writeln!(context.stderr(), "lajush: cannot find its own executable");
         return Ok(ExecutionExitCode::CannotExecute.into());
     };

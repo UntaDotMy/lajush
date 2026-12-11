@@ -96,7 +96,7 @@ struct Relay {
 /// Relays this process's stdin and stdout to a core of its own until stdin
 /// ends; returns the status to end with.
 pub fn main(config: &Config) -> u8 {
-    let program = match std::env::current_exe() {
+    let program = match crate::self_exe::path() {
         Ok(p) => p,
         Err(e) => {
             eprintln!("lajush: cannot find this program: {e}");

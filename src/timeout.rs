@@ -508,7 +508,7 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
         let _ = writeln!(stderr, "timeout: {what}");
         FAILED
     };
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::self_exe::path() else {
         return fail(&mut stderr, "cannot find lajush's own executable".to_string());
     };
     let name = job_name();

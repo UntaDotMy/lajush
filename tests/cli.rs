@@ -183,3 +183,26 @@ fn find_and_timeout_work() {
     let out = run_with(&["run", "awk --version | head -1"], None);
     assert!(text(&out.stdout).starts_with("awk (lajush)"), "{}", text(&out.stdout));
 }
+
+/// A running lajush's file can be moved aside (as when it is replaced in
+/// place); the commands it starts itself for still run.
+#[test]
+fn bundled_commands_run_after_the_running_file_is_moved() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("moved-exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(format!("la{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &exe).unwrap();
+    let out = Command::new(&exe)
+        .args([
+            "run",
+            "--cwd",
+            dir.to_str().unwrap(),
+            &format!("mv la{0} aside{0} && echo x > a && cp a b && cat b", std::env::consts::EXE_SUFFIX),
+        ])
+        .output()
+        .expect("run lajush");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "x\n");
+    assert_eq!(out.status.code(), Some(0));
+}

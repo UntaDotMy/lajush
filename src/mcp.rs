@@ -202,7 +202,7 @@ fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Conn
 /// client. Its stderr goes to the file returned.
 fn start_core(name: &str) -> io::Result<(std::process::Child, std::path::PathBuf)> {
     use std::process::{Command, Stdio};
-    let exe = std::env::current_exe()?;
+    let exe = crate::self_exe::path()?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let log = std::env::temp_dir().join(format!("lajush-core-{}-{nanos}.txt", std::process::id()));
     let mut command = Command::new(&exe);
