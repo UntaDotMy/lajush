@@ -71,6 +71,7 @@ pub mod stamp;
 pub mod stat;
 pub mod strings;
 pub mod tail;
+pub mod tar;
 #[cfg(windows)]
 pub mod timeout;
 pub mod toml_text;
