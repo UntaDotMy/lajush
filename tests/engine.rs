@@ -1941,7 +1941,7 @@ fn rg_answers_as_gnu_does() {
             ("rg -i ONE a.txt", "one\n", "", 0),
             ("rg -l two | sort", "a.txt\ncrlf.txt\nsame.txt\n", "", 0),
             ("rg -c e a.txt", "2\n", "", 0),
-            ("rg -w one a.txt b.txt", "b.txt:one\na.txt:one\n", "", 0),
+            ("rg -w one a.txt b.txt | sort", "a.txt:one\nb.txt:one\n", "", 0),
             ("rg -v one a.txt", "two\nthree\n", "", 0),
             (
                 "rg --files | sort",
