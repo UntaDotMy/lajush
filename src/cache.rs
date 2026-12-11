@@ -217,7 +217,9 @@ impl Cache {
 fn valid(table: &mut Table, key: &Key) -> Option<Outcome> {
     let i = table.entries.iter().position(|e| e.key == *key)?;
     let entry = &table.entries[i];
-    if entry.files.iter().all(|(path, was)| stamp(path).as_ref() == Some(was)) {
+    // A cut answer names the files holding all of it; those may be gone.
+    let kept = [&entry.outcome.stdout_file, &entry.outcome.stderr_file].into_iter().flatten().all(|k| k.path.exists());
+    if kept && entry.files.iter().all(|(path, was)| stamp(path).as_ref() == Some(was)) {
         let entry = table.entries.remove(i)?;
         let outcome = entry.outcome.clone();
         table.entries.push_back(entry);
