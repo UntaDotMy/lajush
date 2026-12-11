@@ -1703,6 +1703,26 @@ fn which_finds_programs_and_built_in_commands() {
     assert!(bad.is_empty(), "{} of 5 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `ps` lists Windows processes and `kill` ends them by id; signal 0 only
+/// asks whether one runs, as bash's `kill` does.
+#[test]
+fn ps_and_kill_work_on_windows_processes() {
+    let d = command_fixtures("ps_kill");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("ps | head -1", "    PID    PPID COMMAND\n", "", 0),
+            ("ps -p $$ | tail -n +2 | wc -l", "1\n", "", 0),
+            ("ps aux | grep -c lajush > /dev/null; echo $?", "0\n", "", 0),
+            ("kill -0 $$; echo $?", "0\n", "", 0),
+            ("kill -l 9; kill -l TERM; kill -l 137", "KILL\n15\nKILL\n", "", 0),
+            ("kill 4294967290; echo $?", "1\n", "kill: (4294967290) - No such process\n", 0),
+            ("kill; echo $?", "2\n", "kill: usage: kill [-s sigspec | -n signum | -sigspec] pid ... or kill -l [sigspec]\n", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 7 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
