@@ -265,7 +265,7 @@ pub(crate) fn stored_name(name: &str) -> String {
 
 /// Where a member goes, under the folder it is unpacked in: its stored name,
 /// with `\` read as `/`; `None` when a part of it is `..`.
-pub(crate) fn place_of(name: &str) -> Option<String> {
+fn place_of(name: &str) -> Option<String> {
     let relative = stored_name(name);
     (!relative.split('/').any(|p| p == "..")).then_some(relative)
 }

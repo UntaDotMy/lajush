@@ -92,7 +92,6 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("jq", Registration::of::<crate::jq::Jq>());
     builtins.register_if_absent("yq", Registration::of::<crate::jq::Yq>());
     builtins.register_if_absent("zip", Registration::of::<crate::zip::Zip>());
-    builtins.register_if_absent("unzip", Registration::of::<crate::zip::Unzip>());
     builtins.register_if_absent("fd", Registration::of::<crate::fd::Fd>());
     builtins.register_if_absent("gzip", Registration::of::<crate::gzip::Gzip>());
     builtins.register_if_absent("tree", Registration::of::<crate::tree::Tree>());

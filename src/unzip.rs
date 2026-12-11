@@ -17,15 +17,15 @@ tool!(Unzip, "unzip", "list and extract zip archives", run);
 
 /// One member, as the central directory describes it.
 #[derive(Debug, Clone, PartialEq)]
-struct Entry {
-    name: String,
-    method: u16,
-    crc: u32,
-    packed: u64,
-    size: u64,
-    local_offset: u64,
-    date: u16,
-    time: u16,
+pub(crate) struct Entry {
+    pub(crate) name: String,
+    pub(crate) method: u16,
+    pub(crate) crc: u32,
+    pub(crate) packed: u64,
+    pub(crate) size: u64,
+    pub(crate) local_offset: u64,
+    pub(crate) date: u16,
+    pub(crate) time: u16,
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
@@ -37,7 +37,7 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 }
 
 /// The members, from the central directory found by the end record.
-fn entries(zip: &[u8]) -> Option<Vec<Entry>> {
+pub(crate) fn entries(zip: &[u8]) -> Option<Vec<Entry>> {
     let floor = zip.len().saturating_sub(22 + 65535);
     let end = (floor..=zip.len().checked_sub(22)?).rev().find(|&at| zip[at..].starts_with(b"PK\x05\x06"))?;
     let count = usize::from(u16_at(zip, end + 10)?);
@@ -69,7 +69,7 @@ fn entries(zip: &[u8]) -> Option<Vec<Entry>> {
 }
 
 /// A member's bytes, unpacked and checked against its CRC.
-fn unpack(zip: &[u8], e: &Entry) -> Result<Vec<u8>, String> {
+pub(crate) fn unpack(zip: &[u8], e: &Entry) -> Result<Vec<u8>, String> {
     let at = e.local_offset as usize;
     let bad = || format!("bad zipfile offset (local header sig):  {at}");
     if !zip.get(at..).ok_or_else(bad)?.starts_with(b"PK\x03\x04") {
