@@ -110,11 +110,7 @@ impl Summary {
             if block.get("type").and_then(Value::as_str) != Some("tool_result") {
                 continue;
             }
-            let name = block
-                .get("tool_use_id")
-                .and_then(Value::as_str)
-                .and_then(|id| self.tool_of.get(id))
-                .map_or("?", String::as_str);
+            let name = block.get("tool_use_id").and_then(Value::as_str).and_then(|id| self.tool_of.get(id)).map_or("?", String::as_str);
             let bytes = text_bytes(block.get("content"));
             self.tools.entry(name.to_owned()).or_default().result_bytes += bytes;
         }
@@ -138,11 +134,7 @@ impl Summary {
         let t = self.tokens();
         let _ = writeln!(out, "lines {}, not JSON {}", self.lines, self.unparsed);
         let _ = writeln!(out, "prompts {prompts}, model calls {calls}, calls per prompt {}", ratio(calls, prompts));
-        let _ = writeln!(
-            out,
-            "tokens: input {}, cache write {}, cache read {}, output {}",
-            t.input, t.cache_write, t.cache_read, t.output
-        );
+        let _ = writeln!(out, "tokens: input {}, cache write {}, cache read {}, output {}", t.input, t.cache_write, t.cache_read, t.output);
         let context = t.input + t.cache_write + t.cache_read;
         let _ = writeln!(out, "context per call {}", ratio(context, calls));
         let mut tools: Vec<(&String, &ToolStat)> = self.tools.iter().collect();
@@ -171,9 +163,7 @@ fn blocks(message: &Value) -> impl Iterator<Item = &Value> {
 fn text_bytes(content: Option<&Value>) -> u64 {
     match content {
         Some(Value::String(s)) => s.len() as u64,
-        Some(Value::Array(items)) => {
-            items.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).map(|s| s.len() as u64).sum()
-        }
+        Some(Value::Array(items)) => items.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).map(|s| s.len() as u64).sum(),
         _ => 0,
     }
 }
