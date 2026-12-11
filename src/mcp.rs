@@ -835,7 +835,7 @@ fn next_slot(slots: &Mutex<Vec<Slot>>, changed: &Condvar, batch: &BatchArgs, can
         if cancel.load(Ordering::Acquire) {
             return None;
         }
-        let failed = slots.iter().any(|s| *s == Slot::Failed);
+        let failed = slots.contains(&Slot::Failed);
         let mut chosen = None;
         let mut marked = false;
         for i in 0..slots.len() {
