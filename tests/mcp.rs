@@ -984,6 +984,57 @@ fn the_server_sums_up_its_calls_on_stderr_when_it_ends() {
     }
 }
 
+/// Speculation in shadow mode: after each call the server guesses the next
+/// one (the command that followed this one last time, in the same folder)
+/// and runs nothing. The summary on stderr counts the guesses, how many
+/// were right, and how many of those it could have answered ahead from the
+/// cache (a read-only command over files that exist).
+#[test]
+fn the_server_counts_its_guesses_at_the_next_command() {
+    let dir = scratch("guess");
+    std::fs::write(dir.join("f.txt"), "x\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lajush"))
+        .arg("mcp")
+        .current_dir(&dir)
+        .env("LAJUSH_DRAIN_MS", "50")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let init = json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}});
+    writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": init})).unwrap();
+    // A B A B A C: the fourth and fifth are guessed right (the fifth, `cat`,
+    // read-only); the sixth is guessed wrong. A call in another folder is
+    // another command.
+    let commands = [("cat f.txt", None), ("echo b", None), ("cat f.txt", None), ("echo b", None), ("cat f.txt", None), ("echo c", None)];
+    let elsewhere = ("echo b", Some(std::env::temp_dir()));
+    for (id, (command, cwd)) in commands.into_iter().chain([elsewhere]).enumerate() {
+        let mut arguments = json!({"command": command});
+        if let Some(cwd) = cwd {
+            arguments["cwd"] = json!(cwd.to_str().unwrap());
+        }
+        let call = json!({"jsonrpc": "2.0", "id": id + 1, "method": "tools/call", "params": {"name": "run", "arguments": arguments}});
+        writeln!(stdin, "{call}").unwrap();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert!(stdout.read_line(&mut line).unwrap() > 0, "the server ended");
+            if serde_json::from_str::<Value>(&line).unwrap()["id"] == json!(id + 1) {
+                break;
+            }
+        }
+    }
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let line = stderr.lines().find(|l| l.starts_with("lajush: ") && l.contains(" calls")).unwrap_or_else(|| panic!("{stderr}"));
+    assert!(line.contains("7 calls"), "{line}");
+    assert!(line.contains(", 3 guesses at the next command, 2 right (1 could be answered ahead)"), "{line}");
+}
+
 /// With nobody reading its stderr any more, the server still ends cleanly
 /// and removes its kept files.
 #[test]
