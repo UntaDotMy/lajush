@@ -43,3 +43,9 @@ jobs:
       - name: Test
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast
+      # The MCP tests again, with `lajush mcp` relaying to a core of its own.
+      - name: Test the relay
+        if: ${{ !cancelled() }}
+        env:
+          LAJUSH_RELAY: "on"
+        run: cargo test --locked --no-fail-fast --test mcp
