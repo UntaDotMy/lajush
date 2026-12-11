@@ -2063,18 +2063,12 @@ fn chmod_tar_xz_bzip2_and_iconv_answer_as_git_bash_does() {
         ("chmod 2>&1; echo $?".to_owned(), "chmod: missing operand\nTry 'chmod --help' for more information.\n1\n"),
         ("chmod +x nothere 2>&1; echo $?".to_owned(), "chmod: cannot access 'nothere': No such file or directory\n1\n"),
         (format!("{tree} && tar -cf t.tar d && tar -tf t.tar"), "d/\nd/a.txt\nd/s/\nd/s/b.txt\n"),
-        (
-            format!("{tree} && tar -czf t.tgz d && rm -r d && tar -xzvf t.tgz && cat d/s/b.txt"),
-            "d/\nd/a.txt\nd/s/\nd/s/b.txt\nb\n",
-        ),
+        (format!("{tree} && tar -czf t.tgz d && rm -r d && tar -xzvf t.tgz && cat d/s/b.txt"), "d/\nd/a.txt\nd/s/\nd/s/b.txt\nb\n"),
         (
             format!("{tree} && rm -r d/s && tar -cvf t.tar d; tar -tvf t.tar | awk '{{print $1, $3, $6}}'"),
             "d/\nd/a.txt\ndrwxr-xr-x 0 d/\n-rw-r--r-- 2 d/a.txt\n",
         ),
-        (
-            format!("{tree} && tar -cf t.tar -C d a.txt && tar -tf t.tar && mkdir o && tar -xf t.tar -C o && cat o/a.txt"),
-            "a.txt\na\n",
-        ),
+        (format!("{tree} && tar -cf t.tar -C d a.txt && tar -tf t.tar && mkdir o && tar -xf t.tar -C o && cat o/a.txt"), "a.txt\na\n"),
         (
             "tar -xf nothere.tar 2>&1; echo $?".to_owned(),
             "tar: nothere.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\n2\n",
