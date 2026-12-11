@@ -16,6 +16,7 @@ pub(crate) mod count;
 pub mod cut;
 pub mod cygpath;
 pub mod engine;
+pub mod file;
 #[cfg(windows)]
 pub mod find;
 pub(crate) mod fnmatch;
