@@ -98,4 +98,4 @@ pub mod xxd;
 /// name must never be one of these (checked by a test in [`bundled`]); the
 /// CLI rejects any other first argument that is not a bundled name.
 /// `worker` and `timeout-run` are internal: lajush starts itself with them.
-pub const SUBCOMMANDS: &[&str] = &["--version", "hook", "install", "mcp", "run", "timeout-run", "uninstall", "update", "worker"];
+pub const SUBCOMMANDS: &[&str] = &["--version", "core", "hook", "install", "mcp", "run", "timeout-run", "uninstall", "update", "worker"];
