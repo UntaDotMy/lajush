@@ -1750,9 +1750,9 @@ fn cmp_answers_as_gnu_does() {
             ("cmp a.txt b.txt; echo $?", "a.txt b.txt differ: byte 5, line 2\n1\n", "", 0),
             ("cmp -s a.txt b.txt; echo $?", "1\n", "", 0),
             ("cmp a.txt same.txt; echo $?", "0\n", "", 0),
-            ("cmp -l a.txt b.txt | head -3; echo $?", " 5 164  62\n 6 167  12\n 7 157 164\n0\n", "cmp: EOF on ‘a.txt’ after byte 14\n", 0),
+            ("cmp -l a.txt b.txt | head -3; echo $?", " 5 164  62\n 6 167  12\n 7 157 164\n0\n", "cmp: EOF on 'a.txt' after byte 14\n", 0),
             ("cmp a.txt hex.txt; echo $?", "a.txt hex.txt differ: byte 1, line 1\n1\n", "", 0),
-            ("cmp b.txt empty; echo $?", "1\n", "cmp: EOF on ‘empty’ which is empty\n", 0),
+            ("cmp b.txt empty; echo $?", "1\n", "cmp: EOF on 'empty' which is empty\n", 0),
             ("cmp missing.txt a.txt; echo $?", "2\n", "cmp: missing.txt: No such file or directory\n", 0),
         ],
     );
