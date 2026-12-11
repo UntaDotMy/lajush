@@ -1,5 +1,5 @@
 //! `gzip`/`gunzip`/`zcat`, `xz`/`unxz`/`xzcat` and `bzip2`/`bunzip2`/`bzcat`:
-//! files compressed and expanded in-process (flate2, lzma-rs, bzip2), with
+//! files compressed and expanded in-process (flate2, lzma-rust2, bzip2), with
 //! GNU gzip's file handling for all three: `FILE` becomes `FILE.gz` (`.xz`,
 //! `.bz2`) and back, the original removed unless `-k`; `-c` writes to
 //! standard output; no files (or `-`) filters standard input.
@@ -7,7 +7,7 @@
 //! Options: `-c -d -k -f -q -v -t -1`..`-9`, `--stdout --decompress
 //! --uncompress --keep --force --quiet --verbose --test --fast --best`; `-n
 //! -N -r` and `-S` are not taken. Status: 0; 1 for an error; 2 for a warning
-//! only (as GNU gzip). xz ignores the level.
+//! only (as GNU gzip).
 
 use std::io::{Read, Write};
 
@@ -49,16 +49,15 @@ pub(crate) static XZ: Codec =
 pub(crate) static BZIP2: Codec =
     Codec { name: "bzip2", suffix: ".bz2", tar_suffixes: &[".tbz", ".tbz2"], magic: b"BZh", compress: bz_compress, expand: bz_expand };
 
-fn xz_compress(data: &[u8], _level: u32) -> std::io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    lzma_rs::xz_compress(&mut std::io::BufReader::new(data), &mut out)?;
-    Ok(out)
+fn xz_compress(data: &[u8], level: u32) -> std::io::Result<Vec<u8>> {
+    let mut writer = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(level.min(9)))?;
+    writer.write_all(data)?;
+    writer.finish()
 }
 
 fn xz_expand(data: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut std::io::BufReader::new(data), &mut out)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{e:?}")))?;
+    lzma_rust2::XzReader::new(data, true).read_to_end(&mut out)?;
     Ok(out)
 }
 
