@@ -7,7 +7,7 @@
 //! `/dev/null` makes a file; one to `/dev/null` removes it.
 //! Exit status: 0 all applied, 1 some hunk failed, 2 trouble.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
 
 use crate::builtin_io::os_error_text;
