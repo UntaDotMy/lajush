@@ -1632,6 +1632,7 @@ fn mode_adjust(changes: &[Change], dir: bool) -> u32 {
 }
 
 /// The bits of a mode string such as `-rw-r--r--`.
+#[cfg(any(windows, test))]
 fn mode_bits(mode: &str) -> u32 {
     mode.chars().skip(1).take(9).enumerate().fold(0, |m, (i, c)| if c == '-' { m } else { m | 1 << (8 - i) })
 }
@@ -1737,9 +1738,24 @@ impl Entry {
 
     fn mode_string(&mut self) -> String {
         let m = self.meta().clone();
+        #[cfg(unix)]
+        let stat = ls::win::from_metadata(&m, false);
+        #[cfg(windows)]
         let stat =
             Stat { is_dir: m.is_dir(), is_symlink: m.file_type().is_symlink(), readonly: m.permissions().readonly(), ..Stat::default() };
         ls::stat_mode_string(&stat, ls::exec_extension(&rawbytes::encode(match_name(&self.path))))
+    }
+
+    /// The permission bits `-perm` and `%m` read, set-id and sticky bits
+    /// included where the file system has them.
+    fn perm_bits(&mut self) -> u32 {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            self.meta().mode() & 0o7777
+        }
+        #[cfg(windows)]
+        mode_bits(&self.mode_string())
     }
 }
 
@@ -1751,6 +1767,19 @@ fn type_letter(m: &Metadata) -> char {
     } else if t.is_dir() {
         'd'
     } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt;
+            if t.is_fifo() {
+                return 'p';
+            } else if t.is_socket() {
+                return 's';
+            } else if t.is_block_device() {
+                return 'b';
+            } else if t.is_char_device() {
+                return 'c';
+            }
+        }
         'f'
     }
 }
@@ -2313,7 +2342,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             Test::SameFile { dev, ino } => e.stat(false).is_some_and(|s| s.dev == *dev && s.ino == *ino),
             Test::Perm { kind, file, dir } => {
                 let want = if e.is_dir() { *dir } else { *file };
-                let mode = mode_bits(&e.mode_string());
+                let mode = e.perm_bits();
                 match kind {
                     PermKind::Exact => mode == want,
                     PermKind::All => mode & want == want,
@@ -2478,7 +2507,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 };
                 text(&target)
             }
-            'm' => spec.octal(mode_bits(&e.mode_string())),
+            'm' => spec.octal(e.perm_bits()),
             'M' => text(&e.mode_string()),
             'n' => text(&e.stat(false).map_or(1, |s| s.nlink).to_string()),
             'p' => text(&e.path),

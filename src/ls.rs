@@ -1084,6 +1084,26 @@ pub(crate) struct Stat {
     pub(crate) group: Option<String>,
     pub(crate) owner_id: u64,
     pub(crate) group_id: u64,
+    /// The file system's mode (`st_mode`) on Unix; `None` on Windows, which
+    /// has none (see [`Stat::mode_bits`]).
+    pub(crate) mode: Option<u32>,
+}
+
+impl Stat {
+    /// The mode: the file system's on Unix; on Windows made as Git Bash makes
+    /// it from the type and the read-only attribute, executable for a
+    /// directory or when `exec` (the name runs as a program).
+    pub(crate) fn mode_bits(&self, exec: bool) -> u32 {
+        if let Some(m) = self.mode {
+            return m;
+        }
+        if self.is_symlink {
+            return S_IFLNK | 0o777;
+        }
+        let kind = if self.is_dir { S_IFDIR } else { S_IFREG };
+        let base = if self.readonly { 0o444 } else { 0o644 };
+        kind | if self.is_dir || exec { base | 0o111 } else { base }
+    }
 }
 
 struct FileInfo {
@@ -1110,8 +1130,10 @@ impl FileInfo {
         self.is_directory() || (self.filetype == FileType::Symlink && self.link_is_dir == Some(true))
     }
 
+    /// Whether the file runs as a program: its execute bits where the file
+    /// system has a mode, else its name.
     fn mode_is_exec(&self) -> bool {
-        exec_extension(&self.bytes)
+        self.stat.mode.map_or_else(|| exec_extension(&self.bytes), |m| m & 0o111 != 0)
     }
 }
 
@@ -1947,22 +1969,62 @@ fn mode_string(f: &FileInfo) -> String {
     stat_mode_string(&f.stat, f.mode_is_exec())
 }
 
-/// The mode string Cygwin shows for a file `stat` read; `exec` when its name
-/// runs as a program.
+/// The mode string for a file `stat` read (see [`Stat::mode_bits`]); `exec`
+/// when its name runs as a program.
 pub(crate) fn stat_mode_string(stat: &Stat, exec: bool) -> String {
-    if stat.is_symlink {
-        return "lrwxrwxrwx".into();
-    }
-    let dir = stat.is_dir;
-    let w = !stat.readonly;
-    let x = dir || exec;
-    let triple = |write: bool| format!("r{}{}", if write { 'w' } else { '-' }, if x { 'x' } else { '-' });
-    format!("{}{}{}{}", if dir { 'd' } else { '-' }, triple(w), triple(false), triple(false))
+    filemode(stat.mode_bits(exec))
 }
+
+/// GNU's `filemodestring`: the type letter and the nine permission letters.
+pub(crate) fn filemode(m: u32) -> String {
+    let kind = match m & S_IFMT {
+        S_IFDIR => 'd',
+        S_IFLNK => 'l',
+        0o060_000 => 'b',
+        0o020_000 => 'c',
+        S_IFIFO => 'p',
+        S_IFSOCK => 's',
+        _ => '-',
+    };
+    let bit = |mask: u32, c: char| if m & mask != 0 { c } else { '-' };
+    let exec = |x: u32, special: u32, set: char, unset: char| match (m & x != 0, m & special != 0) {
+        (true, true) => set,
+        (false, true) => unset,
+        (true, false) => 'x',
+        (false, false) => '-',
+    };
+    [
+        kind,
+        bit(0o400, 'r'),
+        bit(0o200, 'w'),
+        exec(0o100, 0o4000, 's', 'S'),
+        bit(0o040, 'r'),
+        bit(0o020, 'w'),
+        exec(0o010, 0o2000, 's', 'S'),
+        bit(0o004, 'r'),
+        bit(0o002, 'w'),
+        exec(0o001, 0o1000, 't', 'T'),
+    ]
+    .iter()
+    .collect()
+}
+
+/// The file type bits of a mode, and the types lajush tells apart.
+pub(crate) const S_IFMT: u32 = 0o170_000;
+pub(crate) const S_IFDIR: u32 = 0o040_000;
+pub(crate) const S_IFREG: u32 = 0o100_000;
+pub(crate) const S_IFLNK: u32 = 0o120_000;
+pub(crate) const S_IFIFO: u32 = 0o010_000;
+pub(crate) const S_IFSOCK: u32 = 0o140_000;
 
 /// `get_type_indicator`.
 fn type_indicator(stat_ok: bool, f: &FileInfo, style: Indicator, _link: bool) -> Option<u8> {
-    let is_reg = if stat_ok { !f.stat.is_dir && !f.stat.is_symlink } else { f.filetype == FileType::Normal };
+    let kind = f.stat.mode.filter(|_| stat_ok).map(|m| m & S_IFMT);
+    let is_reg = match kind {
+        Some(k) => k == S_IFREG,
+        None if stat_ok => !f.stat.is_dir && !f.stat.is_symlink,
+        None => f.filetype == FileType::Normal,
+    };
     if is_reg {
         return (stat_ok && style == Indicator::Classify && f.mode_is_exec()).then_some(b'*');
     }
@@ -1974,7 +2036,14 @@ fn type_indicator(stat_ok: bool, f: &FileInfo, style: Indicator, _link: bool) ->
         return None;
     }
     let is_link = if stat_ok { f.stat.is_symlink } else { f.filetype == FileType::Symlink };
-    is_link.then_some(b'@')
+    if is_link {
+        return Some(b'@');
+    }
+    match kind {
+        Some(S_IFIFO) => Some(b'|'),
+        Some(S_IFSOCK) => Some(b'='),
+        _ => None,
+    }
 }
 
 /// The indicator after a symbolic link's target in the long format.
@@ -2357,27 +2426,83 @@ pub(crate) mod win {
     }
 }
 
-#[cfg(not(windows))]
+/// The file system's own answers on Unix: the real mode, link count, owner
+/// and group, as GNU `ls` reads them.
+#[cfg(unix)]
 pub(crate) mod win {
     use super::Stat;
+    use std::ffi::CStr;
     use std::io;
+    use std::os::unix::fs::MetadataExt;
     use std::path::Path;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    pub(crate) fn stat(path: &Path, follow: bool, _owner: bool) -> io::Result<Stat> {
+    /// The file's information; `follow` follows a link; `owner` reads the
+    /// names of its owner and group too.
+    pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
         let m = if follow { std::fs::metadata(path)? } else { std::fs::symlink_metadata(path)? };
-        Ok(Stat {
+        Ok(from_metadata(&m, owner))
+    }
+
+    /// [`stat`]'s answer for metadata already read.
+    pub(crate) fn from_metadata(m: &std::fs::Metadata, owner: bool) -> Stat {
+        Stat {
             is_dir: m.is_dir(),
             is_symlink: m.file_type().is_symlink(),
-            readonly: m.permissions().readonly(),
+            readonly: m.mode() & 0o222 == 0,
+            mode: Some(m.mode()),
             size: m.len(),
-            blocks: m.len().div_ceil(512),
-            nlink: 1,
+            blocks: m.blocks(),
+            nlink: m.nlink(),
+            ino: m.ino(),
+            dev: m.dev(),
             mtime: m.modified().ok(),
             atime: m.accessed().ok(),
-            ctime: m.modified().ok(),
+            ctime: time(m.ctime(), m.ctime_nsec()),
             btime: m.created().ok(),
-            ..Stat::default()
-        })
+            owner: if owner { user_name(m.uid()) } else { None },
+            group: if owner { group_name(m.gid()) } else { None },
+            owner_id: u64::from(m.uid()),
+            group_id: u64::from(m.gid()),
+        }
+    }
+
+    fn time(secs: i64, nanos: i64) -> Option<SystemTime> {
+        let nanos = u32::try_from(nanos).ok()?;
+        match u64::try_from(secs) {
+            Ok(s) => UNIX_EPOCH.checked_add(Duration::new(s, nanos)),
+            Err(_) => UNIX_EPOCH.checked_sub(Duration::from_secs(secs.unsigned_abs()))?.checked_add(Duration::from_nanos(nanos.into())),
+        }
+    }
+
+    /// The name of user `uid`, if the system knows one.
+    fn user_name(uid: u32) -> Option<String> {
+        let mut buf = vec![0u8; 16 * 1024];
+        // SAFETY: zeroed is a valid `passwd`; it is only read after a success.
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call; `buf` for its length.
+        let rc = unsafe { libc::getpwuid_r(uid, &raw mut pwd, buf.as_mut_ptr().cast(), buf.len(), &raw mut found) };
+        if rc != 0 || found.is_null() || pwd.pw_name.is_null() {
+            return None;
+        }
+        // SAFETY: on success `pw_name` is a NUL-terminated string in `buf`.
+        Some(unsafe { CStr::from_ptr(pwd.pw_name) }.to_string_lossy().into_owned())
+    }
+
+    /// The name of group `gid`, if the system knows one.
+    fn group_name(gid: u32) -> Option<String> {
+        let mut buf = vec![0u8; 16 * 1024];
+        // SAFETY: as in `user_name`.
+        let mut grp: libc::group = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::group = std::ptr::null_mut();
+        // SAFETY: as in `user_name`.
+        let rc = unsafe { libc::getgrgid_r(gid, &raw mut grp, buf.as_mut_ptr().cast(), buf.len(), &raw mut found) };
+        if rc != 0 || found.is_null() || grp.gr_name.is_null() {
+            return None;
+        }
+        // SAFETY: on success `gr_name` is a NUL-terminated string in `buf`.
+        Some(unsafe { CStr::from_ptr(grp.gr_name) }.to_string_lossy().into_owned())
     }
 }
 

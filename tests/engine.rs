@@ -18,9 +18,16 @@ struct Out {
     stderr: String,
 }
 
+#[cfg(windows)]
 fn system_path() -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32;{root}")
+}
+
+/// The system's own programs.
+#[cfg(unix)]
+fn system_path() -> String {
+    "/usr/bin:/bin".into()
 }
 
 /// Runs the lajush binary with `args` in `dir`, killing it at the deadline.
@@ -2507,4 +2514,38 @@ fn rg_answers_as_gnu_does() {
         ],
     );
     assert!(bad.is_empty(), "{} of 30 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// On Unix `ls -l`, `stat` and `find` read the file system's own mode, link
+/// count, owner and group: a private file must not look world-readable.
+#[cfg(unix)]
+#[test]
+fn unix_modes_owners_and_links_are_the_file_systems() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fresh_dir("unix_modes");
+    for (name, mode) in [("p600", 0o600), ("p640", 0o640), ("p755", 0o755), ("p777", 0o777)] {
+        let path = dir.join(name);
+        std::fs::write(&path, "x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::set_permissions(dir.join("sub"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let id = |flag: &str| {
+        let out = Command::new("id").arg(flag).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let (user, group) = (id("-un"), id("-gn"));
+    let out = lajush_in(&dir, &["run", "ls -l p600 p640 p755 p777 && ls -ld sub"]);
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let rows: Vec<Vec<&str>> = out.stdout.lines().map(|l| l.split_whitespace().collect()).collect();
+    let modes: Vec<&str> = rows.iter().map(|r| r[0]).collect();
+    assert_eq!(modes, ["-rw-------", "-rw-r-----", "-rwxr-xr-x", "-rwxrwxrwx", "drwxr-xr-x"], "{}", out.stdout);
+    for r in &rows {
+        assert_eq!((r[2], r[3]), (user.as_str(), group.as_str()), "{}", out.stdout);
+    }
+    assert_eq!(rows[4][1], "2", "a new directory has two links: {}", out.stdout);
+    let stat = lajush_in(&dir, &["run", "stat -c '%A %a %U' p600 p777"]);
+    assert_eq!(stat.stdout, format!("-rw------- 600 {user}\n-rwxrwxrwx 777 {user}\n"), "{}", stat.stderr);
+    let find = lajush_in(&dir, &["run", "find . -perm 600 -o -perm -o+w -type f | sort"]);
+    assert_eq!(find.stdout, "./p600\n./p777\n", "{}", find.stderr);
 }

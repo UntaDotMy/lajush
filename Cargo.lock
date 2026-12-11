@@ -1894,6 +1894,7 @@ dependencies = [
  "jaq-json",
  "jaq-std",
  "jiff",
+ "libc",
  "lzma-rust2",
  "memchr",
  "parse_datetime",

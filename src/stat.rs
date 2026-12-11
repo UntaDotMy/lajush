@@ -85,26 +85,19 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     status
 }
 
-/// Mode bits as Git Bash gives them.
+/// The file's mode bits (see [`Stat::mode_bits`]).
 fn mode(s: &Stat, name: &str) -> u32 {
-    let exec = s.is_dir || exec_extension(name.as_bytes());
-    let kind = if s.is_symlink {
-        0o120_000
-    } else if s.is_dir {
-        0o040_000
-    } else {
-        0o100_000
-    };
-    let perms = if s.is_symlink {
-        0o777
-    } else {
-        let base = if s.readonly { 0o444 } else { 0o644 };
-        if exec { base | 0o111 } else { base }
-    };
-    kind | perms
+    s.mode_bits(exec_extension(name.as_bytes()))
 }
 
 fn kind(s: &Stat, size: u64) -> &'static str {
+    match s.mode.map(|m| m & 0o170_000) {
+        Some(0o010_000) => return "fifo",
+        Some(0o140_000) => return "socket",
+        Some(0o020_000) => return "character special file",
+        Some(0o060_000) => return "block special file",
+        _ => {}
+    }
     if s.is_symlink {
         "symbolic link"
     } else if s.is_dir {
