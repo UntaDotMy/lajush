@@ -1,6 +1,6 @@
 # In agent clients
 
-`lajush install` adds `lajush` as an MCP server (this program's path, with `mcp`) to the user settings of each agent client installed on this computer, or of the clients named (`~` is `%USERPROFILE%`):
+`lajush install` adds `lajush` as an MCP server (this program's path, with `mcp`) to the user settings of each agent client installed on this computer, or of the clients named (`~` is `%USERPROFILE%`; on Linux `~` is `HOME` and `%APPDATA%` is `XDG_CONFIG_HOME`, else `~/.config`, with `/` for `\`):
 
 | Client | File |
 |---|---|

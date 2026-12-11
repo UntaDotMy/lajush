@@ -2,11 +2,11 @@
 
 > **Work in progress (v0.0.1).** Only alpha prereleases exist so far ([releases](https://github.com/UntaDotMy/lajush/releases)). Interfaces, output and numbers below may change.
 
-A fast, native Windows command runner for AI agents. One Rust executable runs bash command lines in a bash-compatible shell kept warm in a worker process, with built-ins that start no new process per command, and serves them over MCP as two tools, `run` and `run_batch`.
+A fast, native command runner for AI agents on Windows (and, newer, Linux). One Rust executable runs bash command lines in a bash-compatible shell kept warm in a worker process, with built-ins that start no new process per command, and serves them over MCP as two tools, `run` and `run_batch`.
 
 ## Install
 
-Windows only (x64).
+Windows (x64), and Linux (x86_64), newer and less tried. The steps below are for Windows; on Linux download `lajush-linux-x86_64` and `SHA256SUMS`, check it with `sha256sum --check --ignore-missing SHA256SUMS`, rename it to `lajush`, make it executable, and run `lajush install --dry-run`, then `lajush install`. On Linux install finds the clients' folders from `HOME` (and `XDG_CONFIG_HOME`).
 
 ### Let your AI agent install it
 
@@ -42,7 +42,8 @@ Install adds lajush as an MCP server to every agent client it finds, with a rule
 ## Use
 
 ```
-lajush run <command>   run one bash command line and exit with its status
+lajush run [option]... <command>    run one bash command line and exit with its status
+lajush run_batch [option]... <command>...    run several side by side; report each
 lajush mcp             serve MCP on stdin/stdout (tools: run, run_batch)
 lajush update          put a newer release of this build's lane in place now
 lajush install [--dry-run] [client...]    add the MCP server to the agent clients here
@@ -50,6 +51,8 @@ lajush uninstall [--dry-run] [client...]  take it out of them again
 lajush hook <client>   answer a client's shell-tool hook: deny the call, pointing at `run`
 lajush --version       print the version, lane and build
 ```
+
+`lajush run` keeps output as the MCP tool does: past `--cap` bytes (4096 by default) the first and last lines stay, with a line naming a file that holds all of it. It runs the command in a worker of its own, so a command that kills its own shell (`kill -9 $$`) gets status 137 and work it left running is ended when lajush exits. It takes `--cwd`, `--cap` (`0` keeps everything and runs the command in lajush's own process), `--timeout-ms`, and `--file <path>` for a command line longer than the system lets one argument be (about 128 KiB on Linux); `lajush run --help` lists them. The command gets lajush's standard input.
 
 An MCP client starts it as `lajush.exe mcp`. The `run` tool takes `command`, and optionally `cwd` and `timeout_ms`. It replies with stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`. Each call gets a fresh shell. Calls sent together run side by side, up to `LAJUSH_MAX_CALLS` commands at once (one per logical processor by default); later calls wait their turn. `run_batch` takes `commands`, a list of command lines run side by side, with an optional shared `cwd` and `timeout_ms`, `fail_fast` (do not start what still waits once one fails) and `after` (for each command, the numbers of earlier commands it waits for; one waiting on a command that did not exit 0 is not run); it replies with each command's part in the order given, then a `[batch: …]` summary, and is an error only when no command exited 0. Replies leave out colour codes and text a carriage return overwrites. A stream longer than `LAJUSH_OUTPUT_CAP` bytes (4 KiB by default) keeps its first and last lines, and a `[... lines A-B of N cut: <command> ...]` line gives the command that prints the part cut from a file holding all of it. The files go in `LAJUSH_OUTPUT_DIR` (default `%TEMP%\lajush-output`), hold at most `LAJUSH_OUTPUT_FILE_CAP` bytes each (16 MiB by default) and `LAJUSH_OUTPUT_TOTAL_CAP` bytes together (256 MiB by default; the oldest go first), and are removed when the server exits. A cut output also gets `[summary: …]` lines: the files its lines name, with counts, and its error and warning lines, the first few quoted with their line numbers. When a command run again in the same folder gives the same status and output as last time, and that output is at least `LAJUSH_SAME_MIN` bytes (1024 by default; `off` turns this off), the reply carries a `[same output as …]` note naming a file that holds it instead of the output. When it gives a different stdout instead, cut neither time, and the lines that changed (two lines around each, as unified-diff hunks) are under half of it, the reply carries those lines under a `[stdout changed since …]` line naming a file that holds all of it; `LAJUSH_DELTA=off` (or `LAJUSH_SAME_MIN=off`) turns this off. A pipeline of plain words joined by `|`, made of read-only built-ins (`cat`, `head`, `tail`, `wc`, `grep`, `sort`, `uniq`, `cut`, `tr`, `seq`, `echo`, `sed -n N,Mp`, `rev`, `strings`, `cmp`, `diff`, `column`, `file`, `od`, `tac`, `base64`, the `*sum` checksums without `-c`, and `jq` or `yq` with a filter that reads no clock, environment or further input) reading at least one existing file, is answered from memory while each file is still the same file with the same size and times (`· cached` in the status line); a file written in the last two seconds is never cached, identical calls running together share one run, and `LAJUSH_CACHE=off` turns this off. When the server ends it writes one line to stderr counting its calls, cached answers, notes and deltas, its guesses at each next `run` call (the call that followed the same one last time; none is run, they are only counted: how many were right, and how many of those the cache could have answered ahead), and the bytes commands wrote against the bytes it sent.
 
@@ -69,7 +72,7 @@ Times from [one benchmark run](docs/benchmark.md) on a GitHub Windows runner, ms
 
 lajush won all 28 rows of that run, against fastsh v1.4.2 and warm PowerShell too. `run_batch` also runs several commands side by side in one tool call.
 
-What it costs you: each call gets a fresh shell, so `cd` and variables do not carry to the next call (pass `cwd`); permission rules written for the client's own shell tool do not apply to lajush's `run`; it is an alpha for Windows only; and some coreutils (`cp`, `mkdir`, …) still start a bundled process of about 10 ms.
+What it costs you: each call gets a fresh shell, so `cd` and variables do not carry to the next call (pass `cwd`); permission rules written for the client's own shell tool do not apply to lajush's `run`; it is an alpha, first made for Windows; and some coreutils (`cp`, `mkdir`, …) still start a bundled process of about 10 ms.
 
 ## Documentation
 
