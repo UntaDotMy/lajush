@@ -1054,6 +1054,31 @@ fn shared_clients_reach_one_core() {
     assert!(free, "the core still serves {pipe}");
 }
 
+/// Each client of a shared core runs as many commands at once as its own
+/// `LAJUSH_MAX_CALLS` allows, not the core's.
+#[test]
+fn a_shared_client_keeps_its_own_max_calls() {
+    let dir = scratch("shared_max");
+    let cwd = dir.to_str().unwrap();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    #[cfg(windows)]
+    let pipe = format!(r"\\.\pipe\lajush-test-max-{}-{nanos}", std::process::id());
+    #[cfg(unix)]
+    let pipe = std::env::temp_dir().join(format!("lajush-test-max-{}-{nanos}.sock", std::process::id())).to_string_lossy().into_owned();
+    let shared = [("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe.as_str()), ("LAJUSH_CORE_IDLE_MS", "1000")];
+    // The core is started by a client that allows many at once.
+    let mut a = Client::start_env(0, &shared);
+    let _ = a.call(json!({"command": "true"}));
+    let mut one = shared.to_vec();
+    one.push(("LAJUSH_MAX_CALLS", "1"));
+    let mut b = Client::start_env(0, &one);
+    let first = b.start_call(json!({"command": "sleep 1; echo > first_done", "cwd": cwd}));
+    let second = b.start_call(json!({"command": "test -e first_done && echo after || echo before", "cwd": cwd}));
+    let _ = b.reply(first);
+    let (text, _) = result_of(&b.reply(second));
+    assert!(text.starts_with("after\n"), "the second call ran beside the first: {text}");
+}
+
 /// When stdin ends, the server writes one line to stderr summing up its
 /// calls: how many, how many the cache answered, notes sent, and output
 /// bytes made against reply bytes sent.

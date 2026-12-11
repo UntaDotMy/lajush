@@ -153,7 +153,7 @@ fn proxy(config: &Config) -> u8 {
         }
     };
     let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
-    if writeln!(to_core, "{}", json!({"lajush": "hello", "cwd": cwd})).is_err() {
+    if writeln!(to_core, "{}", json!({"lajush": "hello", "cwd": cwd, "max_calls": config.max_calls})).is_err() {
         eprintln!("lajush: the shared core at {name} closed the connection");
         return 1;
     }
@@ -311,6 +311,10 @@ fn serve_client(core: Arc<Core>, connection: crate::pipe::Connection) {
     let input: ReadLine = Box::new(move |line: &mut Vec<u8>| reader.read_until(b'\n', line));
     let mut server = Server::new(core, input, Box::new(writer));
     server.cwd = hello.get("cwd").and_then(Value::as_str).map(str::to_owned);
+    // A client of an earlier release says nothing: the core's own then.
+    if let Some(n) = hello.get("max_calls").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()) {
+        server.max_calls = n.clamp(1, crate::config::MAX_CALLS);
+    }
     let server = Arc::new(server);
     server.spawn_follower(&mut server.state());
     server.serve();
@@ -446,6 +450,9 @@ struct Server {
     /// The folder a command without `cwd` runs in: where this client was
     /// started, for a client of a shared core; else the server's own.
     cwd: Option<String>,
+    /// How many of this client's commands run at once: its own
+    /// `LAJUSH_MAX_CALLS`, for a client of a shared core; else the core's.
+    max_calls: usize,
 }
 
 /// A command and the folder it was given for.
@@ -518,6 +525,7 @@ enum Message {
 
 impl Server {
     fn new(core: Arc<Core>, input: ReadLine, output: Box<dyn Write + Send>) -> Self {
+        let max_calls = core.config.max_calls;
         Self {
             same: Same::new(core.config.same_min, core.config.delta, core.config.output_files.clone()),
             core,
@@ -528,6 +536,7 @@ impl Server {
             output: Mutex::new(output),
             guesser: Mutex::new(Guesser::default()),
             cwd: None,
+            max_calls,
         }
     }
 
@@ -616,7 +625,7 @@ impl Server {
             self.turn.notify_one();
             match classify(&line) {
                 Message::Call(id, params) => {
-                    if state.places >= self.core.config.max_calls {
+                    if state.places >= self.max_calls {
                         state.queue.push_back((id, params));
                         continue;
                     }
@@ -665,7 +674,7 @@ impl Server {
     /// Takes up to `wanted` more places for a batch, as many as are free.
     fn take_places(&self, wanted: usize) -> usize {
         let mut state = self.state();
-        let got = wanted.min(self.core.config.max_calls.saturating_sub(state.places));
+        let got = wanted.min(self.max_calls.saturating_sub(state.places));
         state.places += got;
         got
     }
@@ -674,7 +683,7 @@ impl Server {
     fn give_places(self: &Arc<Self>, count: usize) {
         let mut state = self.state();
         state.places -= count;
-        while state.places < self.core.config.max_calls
+        while state.places < self.max_calls
             && let Some((id, params)) = state.queue.pop_front()
         {
             state.places += 1;
@@ -748,7 +757,7 @@ impl Server {
         let count = batch.commands.len();
         let share = (self.core.config.output_cap.saturating_mul(2) / count).max(MIN_BATCH_SHARE);
         // This call's own place, and more while they are free.
-        let extra = self.take_places(count.min(self.core.config.max_calls) - 1);
+        let extra = self.take_places(count.min(self.max_calls) - 1);
         let slots = Mutex::new(vec![Slot::Waiting; count]);
         let changed = Condvar::new();
         let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..count).map(|_| None).collect());
