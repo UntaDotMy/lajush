@@ -22,6 +22,8 @@ struct Client {
     next_id: u64,
     /// What the server wrote to stderr, shown when it stops replying.
     stderr: Arc<Mutex<String>>,
+    /// Replies that came while another was waited for.
+    early: Vec<Value>,
 }
 
 impl Client {
@@ -80,7 +82,7 @@ impl Client {
                 sink.lock().unwrap().push_str(&format!("{line}\n"));
             }
         });
-        let mut c = Self { stdin: child.stdin.take(), child, lines, next_id: 1, stderr };
+        let mut c = Self { stdin: child.stdin.take(), child, lines, next_id: 1, stderr, early: Vec::new() };
         let init = c.request(
             "initialize",
             json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}),
@@ -108,15 +110,25 @@ impl Client {
         id
     }
 
-    /// Waits for the reply to `id`, skipping anything else.
+    /// Waits for the reply to `id`. Replies to other requests that come
+    /// first are kept for when they are waited for; other lines are skipped.
     fn reply(&mut self, id: u64) -> Value {
+        let is_it = |m: &Value| m.get("id") == Some(&json!(id));
+        if let Some(i) = self.early.iter().position(is_it) {
+            return self.early.remove(i);
+        }
         let until = Instant::now() + REPLY_WAIT;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
-                Ok(m) if m.get("id") == Some(&json!(id)) => return m,
+                Ok(m) if is_it(&m) => return m,
+                Ok(m) if m.get("id").is_some() && m.get("method").is_none() => self.early.push(m),
                 Ok(_) => {}
-                Err(e) => panic!("no reply to {id}: {e:?}; stderr: {:?}", self.stderr.lock().unwrap()),
+                Err(e) => panic!(
+                    "no reply to {id}: {e:?}; replies to others kept meanwhile: {:?}; stderr: {:?}",
+                    self.early,
+                    self.stderr.lock().unwrap()
+                ),
             }
         }
     }
