@@ -77,6 +77,30 @@ pub(crate) const MIN_BATCH_SHARE: usize = 2048;
 
 /// Serves MCP on this process's stdin and stdout until stdin ends, itself
 /// or through a relay (`LAJUSH_SHARED`, `LAJUSH_RELAY`).
+mod http;
+
+/// `lajush mcp --http <address>`: serves MCP over Streamable HTTP at
+/// `address`, every session over one core (see [`http`]).
+pub fn http_main(address: &str) -> u8 {
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("lajush: {}", e.0);
+            return 2;
+        }
+    };
+    crate::job::keep_std_handles_private();
+    let program = match WorkerProgram::this_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("lajush: cannot find this program: {e}");
+            return 1;
+        }
+    };
+    output::sweep(&config.output_files.dir);
+    http::main(Arc::new(Core::new(config, program)), address)
+}
+
 pub fn main() -> u8 {
     main_as(true)
 }

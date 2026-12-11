@@ -1335,3 +1335,65 @@ fn a_relay_stays_when_an_update_does_not_answer() {
     let said = c.stderr.lock().unwrap().clone();
     assert_eq!(said.matches("cannot move to").count(), 2, "{said}");
 }
+
+/// One HTTP exchange with `lajush mcp --http`: the status, the session id
+/// header, and the body.
+fn http(port: u16, method: &str, headers: &[(&str, &str)], body: &str) -> (u16, Option<String>, String) {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut request = format!("{method} /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+    request.push_str(body);
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let session = head.lines().find_map(|l| l.strip_prefix("Mcp-Session-Id: ")).map(str::to_owned);
+    (status, session, body.to_owned())
+}
+
+#[test]
+fn http_serves_a_session_and_refuses_strangers() {
+    let mut server = Command::new(env!("CARGO_BIN_EXE_lajush"))
+        .args(["mcp", "--http", "127.0.0.1:0"])
+        .env("LAJUSH_HTTP_TOKEN", "t0ken")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(server.stderr.take().unwrap()).lines();
+    let line = lines.next().unwrap().unwrap();
+    let port: u16 = line.rsplit(':').next().unwrap().trim_end_matches("/mcp").parse().unwrap_or_else(|_| panic!("{line}"));
+    let auth = ("Authorization", "Bearer t0ken");
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}).to_string();
+
+    assert_eq!(http(port, "POST", &[], &init).0, 401, "no token");
+    assert_eq!(http(port, "POST", &[auth, ("Origin", "http://example.com")], &init).0, 403, "a foreign origin");
+    assert_eq!(http(port, "GET", &[auth], "").0, 405, "no server-sent stream");
+
+    let (status, session, body) = http(port, "POST", &[auth, ("Origin", "http://localhost:3000")], &init);
+    assert_eq!(status, 200, "{body}");
+    let session = session.expect("a session id");
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["id"], 1, "{body}");
+    let with = [auth, ("Mcp-Session-Id", session.as_str())];
+    let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string();
+    assert_eq!(http(port, "POST", &with, &initialized).0, 202);
+    let call =
+        json!({"jsonrpc": "2.0", "id": "c", "method": "tools/call", "params": {"name": "run", "arguments": {"command": "echo over-http"}}})
+            .to_string();
+    let (status, _, body) = http(port, "POST", &with, &call);
+    assert_eq!(status, 200, "{body}");
+    let reply: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(reply["id"], "c");
+    assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("over-http"), "{body}");
+
+    assert_eq!(http(port, "DELETE", &with, "").0, 200);
+    assert_eq!(http(port, "POST", &with, &call).0, 404, "the session has ended");
+    server.kill().unwrap();
+    server.wait().unwrap();
+}

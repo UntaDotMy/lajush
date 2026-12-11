@@ -7,7 +7,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: lajush --version
        lajush hook <client>
        lajush install [--dry-run] [client...]
-       lajush mcp
+       lajush mcp [--http 127.0.0.1:<port>]
        lajush run [option]... <command>        (lajush run --help)
        lajush run_batch [option]... <command>... (lajush run_batch --help)
        lajush uninstall [--dry-run] [client...]
@@ -77,6 +77,7 @@ fn main() -> ExitCode {
             }
             ExitCode::from(lajush::mcp::main())
         }
+        ["mcp", "--http", address] => ExitCode::from(lajush::mcp::http_main(address)),
         ["hook", rest @ ..] => ExitCode::from(lajush::hook::main(rest)),
         ["install", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Install, rest)),
         ["uninstall", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Uninstall, rest)),
