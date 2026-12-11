@@ -226,6 +226,8 @@ fn lists_run_and_run_batch_with_fixed_schemas() {
     for phrase in ["fresh shell", "do not carry over", "keeps running until the server exits", "dropped", "run side by side"] {
         assert!(description.contains(phrase), "{phrase:?} missing from {description:?}");
     }
+    // Sent to the model on every turn: kept short.
+    assert!(description.len() <= 700, "{} bytes: {description:?}", description.len());
     assert_eq!(tools[1]["name"], "run_batch");
     assert_eq!(
         tools[1]["inputSchema"],
@@ -263,6 +265,8 @@ fn lists_run_and_run_batch_with_fixed_schemas() {
     for phrase in ["side by side", "in the order given", "fresh shell", "`after`"] {
         assert!(description.contains(phrase), "{phrase:?} missing from {description:?}");
     }
+    // Sent to the model on every turn: kept short.
+    assert!(description.len() <= 450, "{} bytes: {description:?}", description.len());
 }
 
 #[test]
@@ -643,6 +647,9 @@ fn long_output_is_cut_by_lines_and_kept_whole_in_a_file() {
     let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
     assert_eq!(head, (1..a).map(|i| format!("{i}\n")).collect::<String>(), "{line}");
     assert_eq!(tail, (b + 1..=2000).map(|i| format!("{i}\n")).collect::<String>(), "{line}");
+    // Short: the command that prints the part cut names the file once.
+    let slashed = path.to_str().unwrap();
+    assert_eq!(line, format!("[... lines {a}-{b} of 2000 cut: sed -n '{a},{b}p' \"{slashed}\" ...]"));
     // One line longer than the cap: cut by bytes.
     let (text, _) = c.call(json!({"command": "printf '%05000d\\n' 7"}));
     let (line, path) = spill_marker(&text);
@@ -727,6 +734,9 @@ fn a_repeated_output_is_named_not_sent_again() {
     if let Some((line, path)) = same_note(&second) {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), seq500, "{line}");
         assert!(mask(&second).ends_with("]\n[exit 0 · N ms]") && second.lines().count() == 2, "{second}");
+        let ago = line.strip_prefix("[same output as ").and_then(|r| r.split_once(" s ago")).map(|(n, _)| n);
+        assert!(ago.is_some_and(|n| n.parse::<u64>().is_ok()), "{line}");
+        assert!(line.ends_with(&format!(" s ago: 500 lines, 1892 bytes, in \"{}\"]", path.display())), "{line}");
     }
     expect("third run", &call("seq 1 500"), true);
 
@@ -807,10 +817,11 @@ fn a_changed_output_is_sent_as_the_lines_that_changed() {
     std::fs::write(dir.join("f.txt"), lines(150)).unwrap();
     let second = call("cat f.txt");
     let head = second.lines().next().unwrap();
-    assert!(head.starts_with("[stdout changed since this command ran in this folder "), "{second}");
+    assert!(head.starts_with("[stdout changed since "), "{second}");
     let path = head.split_once(" \"").unwrap().1.split_once('"').unwrap().0;
     assert!(!path.contains('\\'), "{path}");
     assert_eq!(std::fs::read_to_string(path).unwrap(), lines(150), "{head}");
+    assert!(head.ends_with(&format!(" s ago; all 300 lines in \"{path}\"; changed lines:]")), "{head}");
     let hunk = "@@ -148,5 +148,5 @@\n line 148\n line 149\n-line 150\n+changed\n line 151\n line 152\n";
     assert_eq!(mask(&second), format!("{head}\n{hunk}[exit 0 · N ms]"));
 

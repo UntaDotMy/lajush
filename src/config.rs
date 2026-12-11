@@ -247,6 +247,11 @@ mod tests {
     }
 
     #[test]
+    fn output_is_capped_at_4_kib_a_stream_by_default() {
+        assert_eq!(Config::default().output_cap, 4 * 1024);
+    }
+
+    #[test]
     fn the_largest_values_are_accepted() {
         let c = with(&[
             ("LAJUSH_TIMEOUT_MS", "86400000"),
