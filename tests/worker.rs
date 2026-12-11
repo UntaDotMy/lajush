@@ -182,7 +182,8 @@ fn commands_never_read_the_request_stream() {
     let mut w = Worker::start(&[]);
     let r = w.run(1, "cat");
     assert_eq!((r.out(), r.exit), (String::new(), 0));
-    let r = w.run(2, "findstr x");
+    // A system program that reads stdin: it must find it empty.
+    let r = w.run(2, if cfg!(windows) { "findstr x" } else { "/usr/bin/grep x" });
     assert_eq!((r.out(), r.exit), (String::new(), 1));
     assert_eq!(w.run(3, "echo still here").out(), "still here\n");
 }
