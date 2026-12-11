@@ -295,6 +295,11 @@ impl Listener {
         Ok(Waiting { pipe: Some(pipe), event, overlapped, started: false })
     }
 
+    /// Nothing on Windows: the name stays while the waiting instance is open;
+    /// a client that connected to it is taken by the next [`Listener::accept`].
+    /// (On Unix this takes the socket file away.)
+    pub fn close_name(&mut self) {}
+
     /// The next client to connect, waiting at most `wait`; `None` if none did.
     pub fn accept(&mut self, wait: Duration) -> io::Result<Option<Connection>> {
         let mut waiting = match self.waiting.take() {

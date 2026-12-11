@@ -260,9 +260,17 @@ pub fn core_main(name: &str) -> u8 {
     let core = Arc::new(Core::new(config, program));
     let clients = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut last_seen = Instant::now();
+    let mut ending = false;
+    // Once the name is closed, the core ends as soon as its last client goes.
+    let mut closed = false;
     loop {
-        match listener.accept(Duration::from_millis(200)) {
+        // Once idle long enough, the name goes first and what connected
+        // meanwhile is taken at once: a client that connected just as the core
+        // ended would otherwise get a connection that closes before a reply.
+        let wait = if ending { Duration::ZERO } else { Duration::from_millis(200) };
+        match listener.accept(wait) {
             Ok(Some(connection)) => {
+                ending = false;
                 clients.fetch_add(1, Ordering::AcqRel);
                 let (core, clients) = (core.clone(), clients.clone());
                 std::thread::spawn(move || {
@@ -270,6 +278,7 @@ pub fn core_main(name: &str) -> u8 {
                     clients.fetch_sub(1, Ordering::AcqRel);
                 });
             }
+            Ok(None) if ending => break,
             Ok(None) => {}
             Err(e) => {
                 eprintln!("lajush: {name}: {e}");
@@ -278,8 +287,10 @@ pub fn core_main(name: &str) -> u8 {
         }
         if clients.load(Ordering::Acquire) > 0 {
             last_seen = Instant::now();
-        } else if last_seen.elapsed() >= idle {
-            break;
+        } else if closed || last_seen.elapsed() >= idle {
+            listener.close_name();
+            closed = true;
+            ending = true;
         }
     }
     drop(listener);

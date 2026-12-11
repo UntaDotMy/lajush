@@ -71,6 +71,8 @@ pub fn default_name() -> io::Result<String> {
 pub struct Listener {
     listener: UnixListener,
     path: PathBuf,
+    /// Whether [`Listener::close_name`] removed the socket file already.
+    closed: bool,
 }
 
 impl Listener {
@@ -88,7 +90,17 @@ impl Listener {
         }
         let listener = UnixListener::bind(&path)?;
         listener.set_nonblocking(true)?;
-        Ok(Self { listener, path })
+        Ok(Self { listener, path, closed: false })
+    }
+
+    /// Takes the socket file away, so no client can connect any more; those
+    /// that did are still accepted. Once: a later core may have made the
+    /// file again by then.
+    pub fn close_name(&mut self) {
+        if !self.closed {
+            self.closed = true;
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 
     /// The next client, waiting up to `wait`; `None` when none came.
@@ -115,7 +127,7 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        self.close_name();
     }
 }
 
