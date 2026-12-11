@@ -1971,6 +1971,39 @@ fn bash_and_sh_run_a_new_shell() {
     assert!(bad.is_empty(), "{} of 12 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `egrep`/`fgrep` (GNU grep 3.0's scripts), `gzip`/`gunzip`/`zcat` (GNU
+/// gzip) and `dos2unix`/`unix2dos` answer as Git Bash's do. Recorded from
+/// Git Bash, standard error joined to standard output.
+#[test]
+fn egrep_gzip_and_dos2unix_answer_as_git_bash_does() {
+    let d = command_fixtures("gz");
+    let rows = [
+        ("printf 'one\\ntwo\\nthree\\n' > x.txt; egrep 'o|e' x.txt; echo $?", "one\ntwo\nthree\n0\n"),
+        ("printf 'a.b\\naxb\\n' > d.txt; fgrep 'a.b' d.txt; echo $?", "a.b\n0\n"),
+        (
+            "mkdir w && cd w && printf 'hello gzip\\n' > g.txt; gzip g.txt; ls; zcat g.txt.gz; gunzip g.txt.gz; cat g.txt; ls",
+            "g.txt.gz\nhello gzip\nhello gzip\ng.txt\n",
+        ),
+        ("mkdir w && cd w && printf 'x\\n' > k.txt; gzip -k k.txt; ls; gzip -d -c k.txt.gz", "k.txt\nk.txt.gz\nx\n"),
+        ("printf 'abc\\n' | gzip | gunzip", "abc\n"),
+        ("printf 'x\\n' > k.txt; gzip k.txt; gzip k.txt.gz 2>&1; echo $?", "gzip: k.txt.gz already has .gz suffix -- unchanged\n0\n"),
+        ("gunzip nothere.gz 2>&1; echo $?", "gzip: nothere.gz: No such file or directory\n1\n"),
+        (
+            "printf 'a\\r\\nb\\r\\n' > w.txt; dos2unix w.txt 2>&1; od -c w.txt | head -2",
+            "dos2unix: converting file w.txt to Unix format...\n0000000   a  \\n   b  \\n\n0000004\n",
+        ),
+        (
+            "printf 'a\\nb\\n' > u.txt; unix2dos u.txt 2>&1; od -c u.txt | head -2",
+            "unix2dos: converting file u.txt to DOS format...\n0000000   a  \\r  \\n   b  \\r  \\n\n0000006\n",
+        ),
+        ("printf 'a\\r\\n' | dos2unix | od -c | head -1", "0000000   a  \\n\n"),
+        ("printf 'a\\r\\n' > w.txt; dos2unix -q w.txt; echo $?", "0\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|&(c, out)| (c, out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 11 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
