@@ -174,7 +174,7 @@ fn dump(out: &mut impl Write, bytes: &[u8], o: &Options, name: Option<&str>) -> 
 fn unhex(out: &mut impl Write, text: &[u8], mode: Mode) -> io::Result<()> {
     let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let mut bytes = Vec::new();
-    let mut take = |part: &[u8], bytes: &mut Vec<u8>| {
+    let take = |part: &[u8], bytes: &mut Vec<u8>| {
         let mut high: Option<u8> = None;
         for &c in part {
             if let Some(d) = digit(c) {

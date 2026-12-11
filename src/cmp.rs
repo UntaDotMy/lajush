@@ -6,7 +6,7 @@
 
 use std::io::Write;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
+use crate::builtin_io::BROKEN_PIPE_STATUS;
 use crate::tool::{Io, broken_pipe, tool};
 
 tool!(Cmp, "cmp", "compare two files byte by byte", run);
@@ -53,14 +53,14 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             "-l" | "--verbose" => mode = Mode::All,
             "-b" | "--print-bytes" => print_bytes = true,
             _ if a.starts_with("-n") || a.starts_with("--bytes") => {
-                let v = if a.starts_with("-n") { take(&a[2..]) } else { take(&a[7..]) };
+                let v = take(a.strip_prefix("--bytes").or(a.strip_prefix("-n")).unwrap_or_default());
                 match v.and_then(|v| v.parse().ok()) {
                     Some(n) => limit = Some(n),
                     None => return usage(io, "invalid --bytes value"),
                 }
             }
             _ if a.starts_with("-i") || a.starts_with("--ignore-initial") => {
-                let v = if a.starts_with("-i") { take(&a[2..]) } else { take(&a[16..]) };
+                let v = take(a.strip_prefix("--ignore-initial").or(a.strip_prefix("-i")).unwrap_or_default());
                 match v.and_then(|v| v.split(':').next().and_then(|n| n.parse().ok())) {
                     Some(n) => skip = n,
                     None => return usage(io, "invalid --ignore-initial value"),
@@ -88,7 +88,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         match io.read_all(name) {
             Ok(bytes) => data.push(bytes),
             Err(e) => {
-                io.complain("cmp", &format!("{name}: {}", os_error_text(&e)));
+                io.complain_io("cmp", name, &e);
                 return 2;
             }
         }

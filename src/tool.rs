@@ -18,8 +18,6 @@ pub(crate) struct Io<'a> {
     stdin: Box<dyn Read>,
     open_device: &'a dyn Fn(&str) -> Option<Box<dyn Read>>,
     absolute: &'a dyn Fn(&str) -> PathBuf,
-    /// The shell's working folder.
-    pub cwd: PathBuf,
 }
 
 impl Io<'_> {
@@ -79,7 +77,6 @@ pub(crate) fn run_tool<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, 
         stdin: Box::new(context.stdin()),
         open_device: &open_device,
         absolute: &absolute,
-        cwd: context.shell.working_dir().to_path_buf(),
     };
     let status = run(&mut io, args);
     match io.out.flush() {
