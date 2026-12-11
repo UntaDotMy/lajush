@@ -987,9 +987,15 @@ fn after(value: Option<&Value>, count: usize) -> Result<Vec<Vec<usize>>, String>
     Ok(all)
 }
 
-/// An error naming the first argument not in `names`.
+/// Arguments of a client's own shell tool that agents send out of habit:
+/// taken and ignored, as refusing them only costs the agent another call.
+/// `run_in_background` needs nothing: a client moves a long call to the
+/// background itself.
+const IGNORED: &[&str] = &["run_in_background", "description"];
+
+/// An error naming the first argument not in `names` (or [`IGNORED`]).
 fn known(arguments: &Map<String, Value>, names: &[&str], listed: &str) -> Result<(), String> {
-    match arguments.keys().find(|k| !names.contains(&k.as_str())) {
+    match arguments.keys().find(|k| !names.contains(&k.as_str()) && !IGNORED.contains(&k.as_str())) {
         Some(key) => Err(format!("unknown argument `{key}`; the arguments are {listed}")),
         None => Ok(()),
     }

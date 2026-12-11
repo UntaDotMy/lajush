@@ -306,6 +306,17 @@ fn lists_run_and_run_batch_with_fixed_schemas() {
     assert!(description.len() <= 450, "{} bytes: {description:?}", description.len());
 }
 
+/// A client shell tool's `run_in_background` and `description` are taken and
+/// ignored by both tools, not refused.
+#[test]
+fn shell_tool_habits_are_ignored() {
+    let mut c = Client::start();
+    let (text, error) = c.call(json!({"command": "echo hi", "run_in_background": true, "description": "say hi"}));
+    assert_eq!((mask(&text).as_str(), error), ("hi\n[exit 0 · N ms]", false));
+    let (text, error) = c.batch(json!({"commands": ["echo hi"], "run_in_background": "true", "description": "say hi"}));
+    assert!(!error && text.contains("hi\n"), "{text}");
+}
+
 #[test]
 fn renders_output_and_status() {
     let mut c = Client::start();
