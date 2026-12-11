@@ -499,7 +499,7 @@ pub(super) struct Interp<'p> {
     /// Which parameters of each function are arrays.
     array_params: Vec<Vec<bool>>,
     record: Rc<str>,
-    fields: Vec<Value>,
+    fields: Vec<Field>,
     split_done: bool,
     /// Fields changed: `$0` must be rebuilt.
     dirty: bool,
@@ -774,11 +774,28 @@ impl<'p> Interp<'p> {
         }
         let record = self.record.clone();
         let mode = self.record_split.clone();
-        let (fields, _) = self.split_text(&record, &mode, self.paragraph, false)?;
-        self.fields = fields.into_iter().map(Value::input).collect();
-        self.nf = self.fields.len();
+        let mut fields = std::mem::take(&mut self.fields);
+        fields.clear();
+        let icase = matches!(mode, Split::Char(_)) && self.icase();
+        if !split_spans(&mut fields, &record, &mode, self.paragraph, icase) {
+            let (texts, _) = self.split_text(&record, &mode, self.paragraph, false)?;
+            fields.extend(texts.into_iter().map(|t| Field::Val(Value::input(t))));
+        }
+        self.nf = fields.len();
+        self.fields = fields;
         self.split_done = true;
         Ok(())
+    }
+
+    /// Field `i` (from 0) as a value, made from its place in the record the
+    /// first time it is asked for.
+    fn field(&mut self, i: usize) -> Value {
+        let value = match &self.fields[i] {
+            Field::At(start, end) => Value::input(Rc::from(&self.record[*start..*end])),
+            Field::Val(v) => return v.clone(),
+        };
+        self.fields[i] = Field::Val(value.clone());
+        value
     }
 
     fn rebuild(&mut self) {
@@ -786,7 +803,12 @@ impl<'p> Interp<'p> {
             return;
         }
         let ofs = self.gstr(OFS);
-        let parts: Vec<Rc<str>> = self.fields[..self.nf].iter().map(|v| self.text(v)).collect();
+        // Every field becomes a value first: a place would name the old record.
+        let mut parts: Vec<Rc<str>> = Vec::with_capacity(self.nf);
+        for i in 0..self.nf {
+            let value = self.field(i);
+            parts.push(self.text(&value));
+        }
         self.record = Rc::from(parts.join(&*ofs));
         self.dirty = false;
     }
@@ -797,7 +819,7 @@ impl<'p> Interp<'p> {
             return Ok(Value::input(self.record.clone()));
         }
         self.ensure_split()?;
-        Ok(if n <= self.nf { self.fields[n - 1].clone() } else { Value::Uninit })
+        Ok(if n <= self.nf { self.field(n - 1) } else { Value::Uninit })
     }
 
     fn set_field(&mut self, n: usize, value: Value) -> R<()> {
@@ -807,10 +829,10 @@ impl<'p> Interp<'p> {
         }
         self.ensure_split()?;
         if n > self.nf {
-            self.fields.resize(n, Value::str(""));
+            self.fields.resize(n, Field::Val(Value::str("")));
             self.nf = n;
         }
-        self.fields[n - 1] = value;
+        self.fields[n - 1] = Field::Val(value);
         self.dirty = true;
         Ok(())
     }
@@ -821,7 +843,7 @@ impl<'p> Interp<'p> {
             return fatal("NF set to negative value");
         }
         let n = n as usize;
-        self.fields.resize(n, Value::str(""));
+        self.fields.resize(n, Field::Val(Value::str("")));
         self.nf = n;
         self.dirty = true;
         Ok(())
@@ -2447,6 +2469,57 @@ fn expand(out: &mut String, repl: &str, text: &str, regs: &[Option<(usize, usize
     }
 }
 
+/// A field of the current record: its place in the record until it is read
+/// or set, so a record costs no allocation for the fields nobody reads.
+#[derive(Clone)]
+enum Field {
+    At(usize, usize),
+    Val(Value),
+}
+
+/// Pushes the places of `text`'s fields when `mode` splits at blanks or at
+/// one ASCII character matched as is; false, with nothing pushed, for any
+/// other split (which [`Interp::split_text`] makes). Blanks and an ASCII
+/// character are single bytes that no UTF-8 sequence holds, so a byte scan
+/// finds the same fields as a scan of characters.
+fn split_spans(fields: &mut Vec<Field>, text: &str, mode: &Split, paragraph: bool, icase: bool) -> bool {
+    let bytes = text.as_bytes();
+    match mode {
+        Split::Default => {
+            let blank = |b: u8| matches!(b, b' ' | b'\t' | b'\n');
+            let mut i = 0;
+            loop {
+                while i < bytes.len() && blank(bytes[i]) {
+                    i += 1;
+                }
+                if i == bytes.len() {
+                    return true;
+                }
+                let start = i;
+                while i < bytes.len() && !blank(bytes[i]) {
+                    i += 1;
+                }
+                fields.push(Field::At(start, i));
+            }
+        }
+        Split::Char(c) if c.is_ascii() && !paragraph && !(icase && c.is_ascii_alphabetic()) => {
+            if bytes.is_empty() {
+                return true;
+            }
+            let c = *c as u8;
+            let mut start = 0;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == c {
+                    fields.push(Field::At(start, i));
+                    start = i + 1;
+                }
+            }
+            fields.push(Field::At(start, bytes.len()));
+            true
+        }
+        _ => false,
+    }
+}
 /// How `FS` (or `split`'s separator) splits.
 fn fs_split(fs: &str) -> Split {
     let mut chars = fs.chars();
@@ -2755,6 +2828,33 @@ impl Scan<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fields `split_spans` finds in `text`, or `None` when it leaves the
+    /// split to `split_text`.
+    fn spans<'a>(text: &'a str, mode: Split, paragraph: bool, icase: bool) -> Option<Vec<&'a str>> {
+        let mut fields = Vec::new();
+        if !split_spans(&mut fields, text, &mode, paragraph, icase) {
+            assert!(fields.is_empty());
+            return None;
+        }
+        Some(fields.iter().map(|f| if let Field::At(a, b) = f { &text[*a..*b] } else { panic!("a value") }).collect())
+    }
+
+    #[test]
+    fn split_spans_finds_the_fields_a_split_by_characters_finds() {
+        assert_eq!(spans("  a\tbé  c\n", Split::Default, false, false), Some(vec!["a", "bé", "c"]));
+        assert_eq!(spans("a\nb", Split::Default, true, false), Some(vec!["a", "b"]));
+        assert_eq!(spans("", Split::Default, false, false), Some(vec![]));
+        assert_eq!(spans(" \t ", Split::Default, false, false), Some(vec![]));
+        assert_eq!(spans(":a::é:", Split::Char(':'), false, false), Some(vec!["", "a", "", "é", ""]));
+        assert_eq!(spans("a\tb", Split::Char('\t'), false, false), Some(vec!["a", "b"]));
+        assert_eq!(spans("", Split::Char(':'), false, false), Some(vec![]));
+        assert_eq!(spans("x:y", Split::Char(':'), false, true), Some(vec!["x", "y"]), "case does not matter to ':'");
+        assert_eq!(spans("aéb", Split::Char('é'), false, false), None, "a character of more bytes than one");
+        assert_eq!(spans("aAb", Split::Char('a'), false, true), None, "a letter, case ignored");
+        assert_eq!(spans("a:b\nc", Split::Char(':'), true, false), None, "paragraph mode splits at newlines too");
+        assert_eq!(spans("a,b", Split::Regex(Rc::from(",+")), false, false), None);
+    }
 
     #[test]
     fn awk_patterns_become_gnu_ere() {
