@@ -203,7 +203,7 @@ pub fn run(args: &[&str]) -> u8 {
     // Ends everything the command left running.
     drop(session);
     drop(stdin);
-    out.finish();
+    drop(out.finish());
     let mut err = err.finish();
     exit_status(&status, start.elapsed().as_millis(), &mut err)
 }
