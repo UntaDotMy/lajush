@@ -80,9 +80,79 @@ pub fn dispatch(args: &[OsString]) -> Option<i32> {
     // Must run before the command first asks uucore for its name (it is cached).
     uucore::set_utility_is_second_arg();
     if name == "cp" && args.iter().any(|a| a.eq_ignore_ascii_case("NUL")) {
-        return Some(cp_with_null(*func, args));
+        return Some(quiet_broken_pipe(name, || cp_with_null(*func, args)));
     }
-    Some(func(args.to_vec()))
+    Some(quiet_broken_pipe(name, || func(args.to_vec())))
+}
+
+/// Runs a bundled command as a GNU program runs when its reader goes away
+/// (`seq 9 | od | head -1`): `SIGPIPE` ends it, with status 141 and no
+/// message. Unix: `SIGPIPE` is put back to its default, which Rust's runtime
+/// changed to ignored.
+#[cfg(unix)]
+fn quiet_broken_pipe(_name: &str, run: impl FnOnce() -> i32) -> i32 {
+    // SAFETY: setting a signal's disposition to its default.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    run()
+}
+
+/// Windows has no `SIGPIPE`: a write to a pipe with no reader fails, and the
+/// command says so on stderr and exits 1. While stdout is a pipe and stderr
+/// is not a console, stderr goes through a filter that drops those messages;
+/// a command that had one ends with 141.
+#[cfg(windows)]
+fn quiet_broken_pipe(name: &str, run: impl FnOnce() -> i32) -> i32 {
+    use std::io::{BufRead, Write};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_CHAR, FILE_TYPE_PIPE, GetFileType};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+    // SAFETY: plain queries of this process's standard handles.
+    let (out, err) = unsafe { (GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)) };
+    // SAFETY: as above; an invalid handle gives FILE_TYPE_UNKNOWN.
+    if unsafe { GetFileType(out) != FILE_TYPE_PIPE || GetFileType(err) == FILE_TYPE_CHAR } {
+        return run();
+    }
+    let Ok((reader, writer)) = std::io::pipe() else { return run() };
+    // SAFETY: the handle stays this process's stderr, put back below.
+    if unsafe { SetStdHandle(STD_ERROR_HANDLE, writer.as_raw_handle()) } == 0 {
+        return run();
+    }
+    let prefix = format!("{name}: ");
+    let raw_err = err as usize;
+    let filter = std::thread::spawn(move || {
+        // SAFETY: the original stderr outlives this thread (joined below)
+        // and is never closed through this File.
+        let target = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(raw_err as _) });
+        let mut target: &std::fs::File = &target;
+        let mut lines = std::io::BufReader::new(reader);
+        let mut line = Vec::new();
+        let mut dropped = false;
+        while lines.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            if is_broken_pipe_message(&line, &prefix) {
+                dropped = true;
+            } else {
+                let _ = target.write_all(&line);
+            }
+            line.clear();
+        }
+        dropped
+    });
+    let code = run();
+    // SAFETY: putting back the handle taken above.
+    unsafe { SetStdHandle(STD_ERROR_HANDLE, err) };
+    drop(writer);
+    let dropped = filter.join().unwrap_or(false);
+    if dropped && code != 0 { i32::from(crate::builtin_io::BROKEN_PIPE_STATUS) } else { code }
+}
+
+/// Whether `line` is a command's (`prefix`) or its runtime's message that
+/// its stdout's reader went away.
+#[cfg(any(windows, test))]
+fn is_broken_pipe_message(line: &[u8], prefix: &str) -> bool {
+    let text = String::from_utf8_lossy(line);
+    let text = text.trim_end();
+    (text.starts_with(prefix) || text.starts_with("brush: error flushing stdout: "))
+        && (text.ends_with(": Broken pipe") || text.contains("The pipe is being closed") || text.ends_with("(os error 232)"))
 }
 
 /// Runs `cp` with each `NUL` source operand (what `/dev/null` reaches a
@@ -172,6 +242,17 @@ async fn relaunch<SE: ShellExtensions>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broken_pipe_messages_are_told_apart() {
+        let p = "od: ";
+        assert!(is_broken_pipe_message(b"od: Broken pipe\n", p));
+        assert!(is_broken_pipe_message(b"od: error writing 'standard output': The pipe is being closed.\r\n", p));
+        assert!(is_broken_pipe_message(b"brush: error flushing stdout: The pipe is being closed. (os error 232)\n", p));
+        assert!(!is_broken_pipe_message(b"base64: Broken pipe\n", p), "another command's message");
+        assert!(!is_broken_pipe_message(b"od: x: No such file or directory\n", p));
+        assert!(!is_broken_pipe_message(b"Broken pipe\n", p));
+    }
 
     #[test]
     fn no_subcommand_is_a_bundled_name() {

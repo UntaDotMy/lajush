@@ -206,3 +206,22 @@ fn bundled_commands_run_after_the_running_file_is_moved() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "x\n");
     assert_eq!(out.status.code(), Some(0));
 }
+
+/// A bundled command whose reader goes away ends as a GNU program ends by
+/// `SIGPIPE`: status 141, no message.
+#[test]
+fn a_bundled_command_with_no_reader_ends_quietly_with_141() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("broken-pipe");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = lajush()
+        .args([
+            "run",
+            "--cwd",
+            dir.to_str().unwrap(),
+            "seq 200000 > f; od f | head -1 >/dev/null; echo ${PIPESTATUS[0]}; base64 f | head -1 >/dev/null; echo ${PIPESTATUS[0]}",
+        ])
+        .output()
+        .expect("run lajush");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "141\n141\n");
+}
