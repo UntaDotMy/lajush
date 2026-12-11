@@ -34,6 +34,15 @@ pub struct Config {
     /// sent as the lines that changed (`LAJUSH_DELTA`, `on` or `off`); it
     /// needs `same_min`.
     pub delta: bool,
+    /// Whether `lajush mcp` relays to a core shared by the clients started
+    /// the same way (`LAJUSH_SHARED`, `on` or `off`).
+    pub shared: bool,
+    /// The shared core's pipe (`LAJUSH_PIPE`, `\\.\pipe\...`); by default one
+    /// named for this program, the user and the environment.
+    pub pipe: Option<String>,
+    /// How long a shared core with no client waits before it ends
+    /// (`LAJUSH_CORE_IDLE_MS`).
+    pub core_idle: Duration,
     /// How long to wait for output pipes to close after a command ends
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is
     /// reported, not waited for.
@@ -83,6 +92,14 @@ impl std::error::Error for ConfigError {}
 /// Longest accepted command timeout: one day.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// What every pipe name starts with.
+const PIPE_PREFIX: &str = r"\\.\pipe\";
+
+/// Whether `name` names a pipe: `\\.\pipe\` and more.
+fn is_pipe_name(name: &str) -> bool {
+    name.len() > PIPE_PREFIX.len() && name.get(..PIPE_PREFIX.len()).is_some_and(|s| s.eq_ignore_ascii_case(PIPE_PREFIX))
+}
+
 /// Longest accepted output drain wait: one minute.
 pub const MAX_DRAIN: Duration = Duration::from_secs(60);
 
@@ -109,6 +126,9 @@ impl Default for Config {
             same_min: Some(1024),
             cache: true,
             delta: true,
+            shared: false,
+            pipe: None,
+            core_idle: Duration::from_secs(10 * 60),
             drain: Duration::from_millis(200),
             ready: Duration::from_secs(10),
             max_calls: std::thread::available_parallelism().map_or(1, usize::from).min(MAX_CALLS),
@@ -157,6 +177,18 @@ impl Config {
                 Some("off") => false,
                 Some(other) => return Err(ConfigError(format!("LAJUSH_DELTA={other} must be on or off"))),
             },
+            shared: match lookup("LAJUSH_SHARED").as_deref().map(str::trim) {
+                None => d.shared,
+                Some("on") => true,
+                Some("off") => false,
+                Some(other) => return Err(ConfigError(format!("LAJUSH_SHARED={other} must be on or off"))),
+            },
+            pipe: match lookup("LAJUSH_PIPE") {
+                None => None,
+                Some(p) if is_pipe_name(&p) => Some(p),
+                Some(other) => return Err(ConfigError(format!("LAJUSH_PIPE={other} must name a pipe, as {PIPE_PREFIX}name"))),
+            },
+            core_idle: Duration::from_millis(number(&lookup, "LAJUSH_CORE_IDLE_MS", ms(d.core_idle), 1, ms(MAX_TIMEOUT))?),
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
             max_calls: number(&lookup, "LAJUSH_MAX_CALLS", d.max_calls as u64, 1, MAX_CALLS as u64)? as usize,
@@ -220,6 +252,9 @@ mod tests {
             ("LAJUSH_SAME_MIN", "1"),
             ("LAJUSH_CACHE", "off"),
             ("LAJUSH_DELTA", "off"),
+            ("LAJUSH_SHARED", "on"),
+            ("LAJUSH_PIPE", r"\\.\pipe\x"),
+            ("LAJUSH_CORE_IDLE_MS", "5"),
         ])
         .unwrap();
         assert_eq!(
@@ -232,6 +267,9 @@ mod tests {
                 same_min: Some(1),
                 cache: false,
                 delta: false,
+                shared: true,
+                pipe: Some(r"\\.\pipe\x".into()),
+                core_idle: Duration::from_millis(5),
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
                 max_calls: 3,
@@ -303,6 +341,10 @@ mod tests {
             ("LAJUSH_SAME_MIN", ""),
             ("LAJUSH_CACHE", "maybe"),
             ("LAJUSH_DELTA", "maybe"),
+            ("LAJUSH_SHARED", "maybe"),
+            ("LAJUSH_PIPE", "pipe"),
+            ("LAJUSH_PIPE", r"\\.\pipe\"),
+            ("LAJUSH_CORE_IDLE_MS", "0"),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");
