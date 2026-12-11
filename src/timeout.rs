@@ -572,13 +572,16 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
         }
         // Unix sends the signal itself, as GNU does: the command may catch it,
         // and its status says how it ended. Only `KILL` is reported as such.
+        // The job first: it finds the tree below the command while the
+        // command still holds it together (ended first, its children would
+        // move to init, out of reach).
         #[cfg(unix)]
         {
-            if let Some(pid) = pid {
-                let _ = crate::job::send_signal(pid, signal);
-            }
             if !plan.foreground {
                 job.signal(signal);
+            }
+            if let Some(pid) = pid {
+                let _ = crate::job::send_signal(pid, signal);
             }
             if signal == KILL {
                 ended_by = Some(KILL);
