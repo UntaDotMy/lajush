@@ -280,7 +280,7 @@ fn run_as(io: &mut Io, args: &[&str], yaml: bool) -> u8 {
                     let start = if documents > 1 { "---\n" } else { "" };
                     io.out.write_all(format!("{start}{}", crate::yaml::write(&v)).as_bytes())
                 }
-                _ => jaq_json::write::write(&mut io.out, &pp, 0, &v) .and_then(|()| if o.join { Ok(()) } else { io.out.write_all(b"\n") }),
+                _ => jaq_json::write::write(&mut io.out, &pp, 0, &v).and_then(|()| if o.join { Ok(()) } else { io.out.write_all(b"\n") }),
             };
             if let Err(e) = written {
                 return if broken_pipe(&e) { crate::builtin_io::BROKEN_PIPE_STATUS } else { 2 };
