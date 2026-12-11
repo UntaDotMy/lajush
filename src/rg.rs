@@ -289,16 +289,18 @@ fn matcher(o: &Options, patterns: &[String]) -> Result<meta::Regex, String> {
 }
 
 /// Ignore rules from one folder's `.gitignore`/`.ignore`/`.rgignore`.
-struct Rules {
+pub(crate) struct Rules {
     /// The folder they came from, relative to the search root ("" for it).
     base: String,
     /// (pattern, negated, folders only, anchored).
     rules: Vec<(Vec<char>, bool, bool, bool)>,
 }
 
-fn read_rules(dir: &Path, base: &str, git: bool) -> Option<Rules> {
+/// Reads `.gitignore` (in a git work tree), `.ignore` and the tool's own file
+/// (`own`: `.rgignore`, `.fdignore`) in `dir`.
+pub(crate) fn read_rules(dir: &Path, base: &str, git: bool, own: &str) -> Option<Rules> {
     let mut rules = Vec::new();
-    let names: &[&str] = if git { &[".gitignore", ".ignore", ".rgignore"] } else { &[".ignore", ".rgignore"] };
+    let names = if git { vec![".gitignore", ".ignore", own] } else { vec![".ignore", own] };
     for name in names {
         let Ok(text) = std::fs::read_to_string(dir.join(name)) else { continue };
         for line in text.lines() {
@@ -323,7 +325,7 @@ fn read_rules(dir: &Path, base: &str, git: bool) -> Option<Rules> {
 }
 
 /// Whether the rules in force leave out `rel` (relative to the root).
-fn ignored(stack: &[Rules], rel: &str, name: &str, is_dir: bool) -> bool {
+pub(crate) fn ignored(stack: &[Rules], rel: &str, name: &str, is_dir: bool) -> bool {
     let mut verdict = false;
     for rules in stack {
         let below = rel.strip_prefix(rules.base.as_str()).and_then(|r| r.strip_prefix('/'));
@@ -380,7 +382,7 @@ fn selected(o: &Options, rel: &str, name: &str) -> bool {
 }
 
 /// Whether `dir` or a folder above it holds `.git`.
-fn in_git_tree(dir: &Path) -> bool {
+pub(crate) fn in_git_tree(dir: &Path) -> bool {
     dir.ancestors().any(|d| d.join(".git").exists())
 }
 
@@ -389,7 +391,7 @@ fn in_git_tree(dir: &Path) -> bool {
 fn walk(o: &Options, dir: &Path, shown: &str, rel: &str, stack: &mut Vec<Rules>, git: bool, out: &mut Vec<(PathBuf, String)>) {
     let pushed = if o.no_ignore {
         false
-    } else if let Some(rules) = read_rules(dir, rel, git) {
+    } else if let Some(rules) = read_rules(dir, rel, git, ".rgignore") {
         stack.push(rules);
         true
     } else {
