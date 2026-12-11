@@ -471,19 +471,25 @@ fn started_programs_read_process_substitutions() {
     let d = fresh_dir("psub");
     let temp = fresh_dir("psub_temp");
     let temp_text = temp.to_str().unwrap();
+    // A started program of the system's own: findstr on Windows, grep elsewhere.
+    #[cfg(windows)]
+    let (find, exact, numbered) = ("findstr", "findstr /c:99999", "findstr /n . <(echo a) <(echo b) | cut -d: -f3-");
+    #[cfg(unix)]
+    let (find, exact, numbered) = ("/usr/bin/grep", "/usr/bin/grep -x 99999", "/usr/bin/grep -n . <(echo a) <(echo b) | cut -d: -f2-");
     let cases = [
-        ("findstr . <(echo hi)", "hi\n"),
-        ("findstr /c:99999 <(seq 1 100000)", "99999\n"),
-        ("findstr /n . <(echo a) <(echo b) | cut -d: -f3-", "1:a\n1:b\n"),
-        ("cp <(echo hi) out.txt && cat out.txt", "hi\n"),
-        ("head -1 <(seq 1 1000000)", "1\n"),
-        ("seq 1 200000 | findstr . <(echo hi)", "hi\n"),
-        ("paste <(echo a) <(echo b)", "a\tb\n"),
-        ("findstr x /dev/null; echo $?", "1\n"),
-        ("findstr . <(echo hi) & wait", "hi\n"),
+        (format!("{find} . <(echo hi)"), "hi\n"),
+        (format!("{exact} <(seq 1 100000)"), "99999\n"),
+        (numbered.to_owned(), "1:a\n1:b\n"),
+        ("cp <(echo hi) out.txt && cat out.txt".to_owned(), "hi\n"),
+        ("head -1 <(seq 1 1000000)".to_owned(), "1\n"),
+        (format!("seq 1 200000 | {find} . <(echo hi)"), "hi\n"),
+        ("paste <(echo a) <(echo b)".to_owned(), "a\tb\n"),
+        (format!("{find} x /dev/null; echo $?"), "1\n"),
+        (format!("{find} . <(echo hi) & wait"), "hi\n"),
     ];
     let mut bad = Vec::new();
-    for (script, want) in cases {
+    for (script, want) in &cases {
+        let (script, want) = (script.as_str(), *want);
         let o = lajush_env(&d, &["run", script], &[("TMP", temp_text), ("TEMP", temp_text)]);
         if (o.code, o.stdout.as_str(), o.stderr.as_str()) != (Some(0), want, "") {
             bad.push(format!("{script}\n  want: {want:?}\n  got:  {:?}", (o.code, o.stdout, o.stderr)));
@@ -669,7 +675,8 @@ fn cat_matches_bundled_cat() {
         ("cat a.txt sub b.txt", &["a.txt", "sub", "b.txt"]),
         ("cat -- -n", &["--", "-n"]),
         ("cat 'a b.txt'", &["a b.txt"]),
-        (r"cat sub\f.txt", &[r"sub\f.txt"]),
+        // bash's backslash on Unix: the file `subf.txt`.
+        (r"cat sub\f.txt", &[if cfg!(windows) { r"sub\f.txt" } else { "subf.txt" }]),
         ("cat -n a.txt b.txt", &["-n", "a.txt", "b.txt"]),
         ("cat -A crlf.txt", &["-A", "crlf.txt"]),
         ("cat -n a.txt crlf.txt bin.dat b.txt a.txt", &["-n", "a.txt", "crlf.txt", "bin.dat", "b.txt", "a.txt"]),
@@ -1931,6 +1938,7 @@ fn fd_answers_as_fd_does() {
 /// Serves fixed answers on 127.0.0.1 for `fetch`'s rows, until the test
 /// ends: `/page` (HTML), `/data` (JSON), `/moved` (a redirect to `/page`),
 /// `/private` (a redirect to a private address), anything else 404.
+#[cfg(windows)]
 fn serve_pages() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
