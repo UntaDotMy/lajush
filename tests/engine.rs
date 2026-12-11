@@ -2099,6 +2099,43 @@ fn chmod_tar_xz_bzip2_and_iconv_answer_as_git_bash_does() {
     assert!(bad.is_empty(), "{} of 16 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `xz`, `bzip2` and `tar` read what Git Bash's GNU tools wrote (recorded
+/// there: xz 5.8.1, bzip2 1.0.8, GNU tar 1.35, names past 100 bytes in GNU
+/// and pax form), and `xz` and `bzip2` compress, not only store.
+#[test]
+fn xz_bzip2_and_tar_read_what_git_bash_wrote() {
+    let d = command_fixtures("archive_fixtures");
+    let xz = "/Td6WFoAAATm1rRGBMANCSEBFgAAAAAAAAAAAF9PM+QBAAhoZWxsbyB4egoAAAAAwUk6+mNSFFoAASkJZJIcHR+2830BAAAAAARZWg==";
+    let bz = "QlpoOTFBWSZTWQ7qzPwAAAJRgAAQQAASRIAQIAAiGmjahDAgHNhR4u5IpwoSAd1Zn4A=";
+    let gnu = "H4sIAAAAAAAAA+3W3wqCMBQG8F33FD6B7riz7bbufYnACqkUdEGP34yE/hBY5gz8fjdneOGmZ/tYnn8vEf1Iz2otpPHVcFtJSro+vxGklTTGEpMSMmUmEpHu+f5BTo1b11EkVvmxKIvG1WtX1SEm/g9xEifLrCp3WVHuR5qjbbBh7vr9XCVZ9bAX/C6xlkWUjbSeB13/Z2rA8c+TzQB9wwNGFaL/H+e/YtKM/A/hH/I/vRt3+W8U8j+E6fJ/G7uzm/rzZy9U/l/P/9v816/57+//MsQPmHn+H3z0L6ZeBAAAAAAAAAAAAAAAAPzMBYaQLlMAKAAA";
+    let pax = "H4sIAAAAAAAAA+3WS07DMBAGYK97ipwg8WNsJ4su2LHkChYJEIk+lBgpx8dB5aHQpEUBp8D/bWZhqW4ynX+aZjeuu65cWTVtVs7AxvHAEL3UYFi5kMSEVtwYK0goxiVxI1nSTXzmt3lqvWvCV4lx1wWSebLx9aZaC1uYwgiudCrzgow1q3DmJs5ux86WfiY435yRz868o59xqzXjJlRDfRVh6t/mv8+CwfyTFizRP/rkB6/zf1Vu6m3d+sb5XRPj4sswq/8fVkc14VT+KzXovwrFIv9jEEome+cf1rN+CFPdPyVbHd1BhSSTq+M76P3s8w46nC39Xn+LGG3/cv4rkoKQ/zHE6v90/uth/muJ/I9CKLt0/t+lvvNYAsuIOv+j+T+c/5D/4f9/lJn85/n/uNveY04AAAAAAAAAAAAA/p5nKxmPIgAoAAA=";
+    let list = "tar -tzf a.tgz | awk '{print length}' && tar -xzf a.tgz && cat d*/e*/f.txt";
+    let rows = [
+        format!("echo {xz} | base64 -d | xz -d"),
+        format!("echo {bz} | base64 -d | bzip2 -d"),
+        format!("echo {gnu} | base64 -d > a.tgz && {list}"),
+        format!("echo {pax} | base64 -d > a.tgz && {list}"),
+        // Git Bash: 160 and 45 bytes.
+        "n=$(yes | head -c 100000 | xz | wc -c); [ \"$n\" -lt 1000 ] && echo small".to_owned(),
+        "n=$(yes | head -c 100000 | bzip2 | wc -c); [ \"$n\" -lt 1000 ] && echo small".to_owned(),
+    ];
+    let wants = ["hello xz\n", "hello bz\n", "61\n122\n127\nlong\n", "61\n122\n127\nlong\n", "small\n", "small\n"];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().zip(wants).map(|(c, want)| (c.as_str(), want, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 6 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// A member whose name climbs out of the folder (`..\x`: GNU tar on
+/// Windows writes `\` as a separator) is not unpacked outside it.
+#[test]
+fn tar_keeps_members_inside_the_folder() {
+    let d = command_fixtures("tar_climb");
+    let climbs = "H4sIAAAAAAAAA+3OMQrCQBSE4Vd7ij1BmJfdvNTewyZgk0KFzQo5vhpvIEQt/q8ZmGam606r7UxPUYoppDG2dMm3/q03H7IiRi8xmNz7nC1p72Mv96VNNSU7ni/zdV5andqtfmP4P6yHXz8AAAAAAAAAAAAAAAAAAHziAUKP0UAAKAAA";
+    let row = format!("echo {climbs} | base64 -d > e.tgz && mkdir -p w/o && cd w && tar -xzf ../e.tgz -C o >/dev/null 2>&1; ls -A");
+    let bad = outcomes_differ(&d, &[(row.as_str(), "o\n", "", 0)]);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
