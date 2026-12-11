@@ -18,6 +18,10 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+/// The shells the `bash` and `sh` built-ins run: lajush itself, started
+/// again with the name first (`lajush sh -c ...`).
+pub const SHELL_NAMES: &[&str] = &["bash", "sh"];
+
 /// Whether this binary was started under bash's name (`bash.exe`, `sh`, any case).
 pub fn invoked_as_bash(argv0: &Path) -> bool {
     argv0.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("bash") || s.eq_ignore_ascii_case("sh"))
@@ -138,9 +142,10 @@ fn parse(args: &[String]) -> Result<Invocation, Other> {
     Ok(Invocation { script, name, args: rest.to_vec(), set, shopt })
 }
 
-/// Runs bash's command line `args` (without the program name); returns the
+/// Runs bash's command line `args` (without the program name) as the shell
+/// named `shell_name` (`$0` when no name is given); returns the
 /// exit status.
-pub fn main(args: &[OsString]) -> u8 {
+pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
     let Some(args) = args.iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<Vec<String>>>() else {
         eprintln!("bash: arguments must be valid Unicode");
         return 2;
@@ -179,7 +184,7 @@ pub fn main(args: &[OsString]) -> u8 {
         }
     };
     runtime.block_on(async {
-        let name = invocation.name.clone().or_else(|| Some("bash".to_owned()));
+        let name = invocation.name.clone().or_else(|| Some(shell_name.to_owned()));
         let mut shell = match crate::engine::new_named_shell(name, invocation.args.clone()).await {
             Ok(s) => s,
             Err(e) => {

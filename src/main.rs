@@ -15,14 +15,22 @@ fn main() -> ExitCode {
     // A bundled command is run by starting this program again with its name
     // first (`bash.exe seq 2`; Windows has no separate argv[0]); bash would
     // only fail there, finding no script of that name.
-    let internal = args
-        .first()
-        .and_then(|a| a.to_str())
-        .is_some_and(|a| matches!(a, "worker" | "timeout-run") || (lajush::bundled::is_bundled(a) && !std::path::Path::new(a).exists()));
+    // `bash`/`sh` first: the `bash` built-in starts this program again so.
+    let first = args.first().and_then(|a| a.to_str());
+    let relaunched = |a: &str| lajush::bundled::is_bundled(a) || lajush::bash_cli::SHELL_NAMES.contains(&a);
+    let internal = first.is_some_and(|a| matches!(a, "worker" | "timeout-run") || (relaunched(a) && !std::path::Path::new(a).exists()));
     if !internal && lajush::bash_cli::invoked_as_bash(std::path::Path::new(&argv0)) {
         #[cfg(windows)]
         lajush::job::keep_std_handles_private();
-        return ExitCode::from(lajush::bash_cli::main(&args));
+        let name = std::path::Path::new(&argv0).file_stem().and_then(|s| s.to_str()).unwrap_or("bash").to_ascii_lowercase();
+        return ExitCode::from(lajush::bash_cli::main(&name, &args));
+    }
+    // `bash`/`sh` run in a shell: lajush starts itself so (see
+    // lajush::bash_cli::SHELL_NAMES).
+    if let Some(name) = first.filter(|a| lajush::bash_cli::SHELL_NAMES.contains(a)) {
+        #[cfg(windows)]
+        lajush::job::keep_std_handles_private();
+        return ExitCode::from(lajush::bash_cli::main(name, &args[1..]));
     }
     if let Some(code) = lajush::bundled::dispatch(&args) {
         // Internal busybox-style call (`lajush <bundled name> <args>`). Bundled
