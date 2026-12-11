@@ -1840,7 +1840,8 @@ fn jq_answers_as_jq_does() {
 
 /// `yq` is jq over YAML (as kislyuk's yq is): each YAML document is one
 /// input, the output is JSON as jq writes it, and `-y` writes YAML instead,
-/// a `---` line between outputs, strings quoted where YAML would read them
+/// a `---` line between outputs, strings quoted where YAML (1.1 too, so
+/// `y` and `on`) would read them
 /// as something else. Git Bash has no `yq`, so these rows are lajush's own.
 #[test]
 fn yq_is_jq_over_yaml() {
@@ -1852,8 +1853,8 @@ fn yq_is_jq_over_yaml() {
         (format!("{f}yq -r '.b[]' < f.yaml"), "x\ny\n"),
         ("printf 'a: 1\\n---\\na: 2\\n' | yq .a".to_owned(), "1\n2\n"),
         ("printf 'n: ~\\ns: \"1\"\\nf: 1.5\\n' | yq -c .".to_owned(), "{\"n\":null,\"s\":\"1\",\"f\":1.5}\n"),
-        (format!("{f}yq -y . f.yaml"), "a: 1\nb:\n  - x\n  - y\nc:\n  d: true\n"),
-        (format!("{f}yq -y '.a, .b' f.yaml"), "1\n---\n- x\n- y\n"),
+        (format!("{f}yq -y . f.yaml"), "a: 1\nb:\n  - x\n  - \"y\"\nc:\n  d: true\n"),
+        (format!("{f}yq -y '.a, .b' f.yaml"), "1\n---\n- x\n- \"y\"\n"),
         ("yq -n -y '{\"k\": null, \"t\": \"true\", \"e\": [], \"o\": {}}'".to_owned(), "k: null\nt: \"true\"\ne: []\no: {}\n"),
         ("printf 'a: [\\n' | yq . 2> /dev/null; echo $?".to_owned(), "2\n"),
     ];
