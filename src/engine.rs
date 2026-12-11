@@ -82,6 +82,7 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("patch", Registration::of::<crate::patch::Patch>());
     builtins.register_if_absent("unzip", Registration::of::<crate::unzip::Unzip>());
     builtins.register_if_absent("jq", Registration::of::<crate::jq::Jq>());
+    builtins.register_if_absent("fd", Registration::of::<crate::fd::Fd>());
     for name in bundled::shim_names() {
         builtins.register_if_absent(name.clone(), Registration::of::<bundled::Shim>());
     }

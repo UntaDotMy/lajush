@@ -358,7 +358,7 @@ fn invocations(items: Vec<Item>, o: &Options) -> Vec<Vec<String>> {
 }
 
 /// A word quoted for bash.
-fn quote(word: &str) -> String {
+pub(crate) fn quote(word: &str) -> String {
     if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+%@".contains(c)) {
         return word.to_owned();
     }
@@ -430,7 +430,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Xargs {
 
 /// A copy of the calling shell (a subshell) reading the null device and
 /// writing where xargs writes; `None` if the null device cannot be opened.
-fn subshell<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> Option<brush_core::Shell<SE>> {
+pub(crate) fn subshell<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> Option<brush_core::Shell<SE>> {
     let mut sub = context.shell.clone();
     let null = brush_core::openfiles::null().ok()?;
     let mut files: Vec<(brush_core::ShellFd, OpenFile)> = vec![(OpenFiles::STDIN_FD, null)];

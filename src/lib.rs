@@ -18,6 +18,7 @@ pub mod cut;
 pub mod cygpath;
 pub mod diff;
 pub mod engine;
+pub mod fd;
 pub mod file;
 #[cfg(windows)]
 pub mod find;
