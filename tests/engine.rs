@@ -2554,6 +2554,9 @@ fn unix_modes_owners_and_links_are_the_file_systems() {
 /// bash reports a GNU producer that signal ended.
 #[test]
 fn a_closed_reader_gives_the_sigpipe_status() {
-    let o = run("sigpipe_status", "set -o pipefail; seq 1 1000000 | head -1; echo $?; yes | head -c 2 >/dev/null; seq 1 1000000 | head -1 >/dev/null; echo ${PIPESTATUS[0]}");
+    let o = run(
+        "sigpipe_status",
+        "set -o pipefail; seq 1 1000000 | head -1; echo $?; yes | head -c 2 >/dev/null; seq 1 1000000 | head -1 >/dev/null; echo ${PIPESTATUS[0]}",
+    );
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "1\n141\n141\n", ""));
 }
