@@ -1756,6 +1756,57 @@ fn patch_answers_as_gnu_does() {
     assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// A zip made by Windows' Compress-Archive: `sub/big.txt` (200 lines) and
+/// `a.txt` (`hello zip`), both deflated, dated 2026-12-11 10:01.
+const TEST_ZIP_HEX: &str = concat!(
+    "504b030414000000080037508b5d0e865f00b0010000dc0c00000b0000007375622f6269672e74787465d53b6ea5501445c1dca37843605de00203b2",
+    "254b963b71d0c36f75668af0644b7c767d7d7ebfbf7afdf978fdbcfffd79fbfa7f8efbb9decfed7eeef773decfe37e9ef7f3ba9f2ddc74455894455a",
+    "b4455cd4455ef40dfa86cf8dbe41dfa06fd037e81bf40dfa067d2b7d2b7dab2f96be95be95be95be95be95be95be8dbe8dbe8dbecd2f8fbe8dbe8dbe",
+    "8dbe8dbe8dbe9dbe9dbe9dbe9dbedd5f83be9dbe9dbe9dbe9dbe49dfa46fd237e99bf44dff5dfa267d93be49df41df41df41df41df41df41dfe1b8d0",
+    "77d077d077d277d277d277d277d277d277d277ba7ef49df45df45df45df45df45df45df45df45df45dcef3639f1de8c5855e9ce8c58d5e1ce9c5955e",
+    "9ce9c59d5e1ceac5d22725963e307968f2e0e4e1c9039487280f523425514955929574256149599296b42571495d9297f42581496192983426914965",
+    "92997426a14969929ab426b1496d929bf426c14971929c3427d14975929d7427e14979929eb427f1497d929ff427014a8192a03428114a8592a17428",
+    "214a8992a2b428314a8d92a3f428414a9192a43429514a9592a57429614a9992a6b429714a9d92a7f429814aa192a8346afc32ea1f504b0304140000",
+    "00080037508b5d48c911480c0000000a00000005000000612e747874cb48cdc9c957a8ca2ce00200504b0102140014000000080037508b5d0e865f00",
+    "b0010000dc0c00000b00000000000000000000000000000000007375622f6269672e747874504b0102140014000000080037508b5d48c911480c0000",
+    "000a0000000500000000000000000000000000d9010000612e747874504b050600000000020002006c000000080200000000",
+);
+
+/// `unzip` lists, extracts and prints zip members as Info-ZIP's `unzip` 6.0
+/// does, with its messages for a missing archive or member and for a file
+/// it would replace when no one can be asked.
+#[test]
+fn unzip_answers_as_info_zip_does() {
+    let d = command_fixtures("unzip");
+    let bytes: Vec<u8> = (0..TEST_ZIP_HEX.len()).step_by(2).map(|i| u8::from_str_radix(&TEST_ZIP_HEX[i..i + 2], 16).unwrap()).collect();
+    std::fs::write(d.join("t.zip"), bytes).unwrap();
+    let listing = concat!(
+        "Archive:  t.zip\n",
+        "  Length      Date    Time    Name\n",
+        "---------  ---------- -----   ----\n",
+        "     3292  2026-12-11 10:01   sub/big.txt\n",
+        "       10  2026-12-11 10:01   a.txt\n",
+        "---------                     -------\n",
+        "     3302                     2 files\n",
+    );
+    let extracted = "Archive:  t.zip\n  inflating: out/sub/big.txt         \n  inflating: out/a.txt               \nhello zip\n200\n";
+    let replace = "replace sub/big.txt? [y]es, [n]o, [A]ll, [N]one, [r]ename:  NULL\n(EOF or read error, treating as \"[N]one\" ...)\n";
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("unzip -l t.zip", listing, "", 0),
+            ("unzip -d out t.zip; cat out/a.txt; wc -l < out/sub/big.txt", extracted, "", 0),
+            ("unzip -p t.zip a.txt", "hello zip\n", "", 0),
+            ("unzip -q -d out t.zip; echo $?; ls out", "0\na.txt\nsub\n", "", 0),
+            ("unzip t.zip nothere; echo $?", "Archive:  t.zip\n11\n", "caution: filename not matched:  nothere\n", 0),
+            ("unzip missing.zip; echo $?", "9\n", "unzip:  cannot find or open missing.zip, missing.zip.zip or missing.zip.ZIP.\n", 0),
+            ("unzip -q -d o t.zip; unzip -d o t.zip; echo $?", "Archive:  t.zip\n1\n", replace.replace("sub/", "o/sub/").as_str(), 0),
+            ("unzip -q -d o t.zip; unzip -o -q -d o t.zip; echo $?", "0\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 8 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
