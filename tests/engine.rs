@@ -1938,7 +1938,6 @@ fn fd_answers_as_fd_does() {
 /// Serves fixed answers on 127.0.0.1 for `fetch`'s rows, until the test
 /// ends: `/page` (HTML), `/data` (JSON), `/moved` (a redirect to `/page`),
 /// `/private` (a redirect to a private address), anything else 404.
-#[cfg(windows)]
 fn serve_pages() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1983,7 +1982,6 @@ fn serve_pages() -> u16 {
 /// `fetch` reads a web page with lajush's own HTTP client and shows HTML as
 /// markdown, other text as it is; it follows redirects, reports an HTTP
 /// error with status 22 (as `curl -f`), and refuses private addresses.
-#[cfg(windows)]
 #[test]
 fn fetch_reads_pages_as_markdown() {
     let d = command_fixtures("fetch");

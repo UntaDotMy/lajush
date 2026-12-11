@@ -1,5 +1,6 @@
-//! `fetch URL`: reads a web page with lajush's own client (WinHTTP, which
-//! Windows has built in: TLS, proxies and compressed answers come with it)
+//! `fetch URL`: reads a web page with lajush's own client (on Windows WinHTTP, which
+//! Windows has built in: TLS, proxies and compressed answers come with it;
+//! elsewhere ureq, see `get`)
 //! and shows HTML as markdown ([`crate::html`]), other text as it is. No
 //! outside service is asked anything.
 //!
@@ -7,7 +8,7 @@
 //! private and link-local addresses (10/8, 172.16/12, 192.168/16,
 //! 169.254/16, 100.64/10, fc00::/7, fe80::/10) are refused; this machine's
 //! own (127/8, ::1) is allowed, for servers it runs. A name is checked as
-//! it resolves when asked; WinHTTP resolves it again when it connects.
+//! it resolves when asked; the client resolves it again when it connects.
 //!
 //! A page's markdown up to 3 KiB is shown whole; a longer one as a map of
 //! its headings with their line numbers ([`crate::outline`]), so that only
@@ -271,9 +272,43 @@ fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Resu
     winhttp::get(url, headers, max_bytes, timeout_ms)
 }
 
+/// Off Windows, the request goes through ureq (rustls, with Mozilla's root
+/// certificates from webpki-roots, and gzip): Linux has no HTTP client
+/// built in that every machine is sure to hold. As with WinHTTP, it follows
+/// no redirect itself (each is checked here) and an HTTP error status is an
+/// answer, not a failure.
 #[cfg(not(windows))]
-fn get(_url: &Url, _headers: &[String], _max_bytes: usize, _timeout_ms: i32) -> Result<Response, String> {
-    Err("fetch needs Windows".to_owned())
+fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
+    let host = if url.host.contains(':') { format!("[{}]", url.host) } else { url.host.clone() };
+    let address = format!("{}://{host}:{}{}", if url.https { "https" } else { "http" }, url.port, url.path);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(30_000))))
+        .user_agent(concat!("lajush-fetch/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
+    let mut request = agent.get(&address);
+    for header in headers {
+        let (name, value) = header.split_once(':').ok_or_else(|| format!("a header is 'Name: value', not '{header}'"))?;
+        request = request.header(name.trim(), value.trim());
+    }
+    let mut answer = request.call().map_err(|e| e.to_string())?;
+    let status = answer.status();
+    let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let (content_type, location) = (header("content-type").unwrap_or_default(), header("location"));
+    let body = match answer.body_mut().with_config().limit(max_bytes as u64).read_to_vec() {
+        Ok(body) => body,
+        Err(ureq::Error::BodyExceedsLimit { .. }) => return Err(format!("the answer is over {max_bytes} bytes (--max-bytes)")),
+        Err(e) => return Err(format!("the answer stopped: {e}")),
+    };
+    Ok(Response {
+        status: u32::from(status.as_u16()),
+        reason: status.canonical_reason().unwrap_or_default().to_owned(),
+        content_type,
+        location,
+        body,
+    })
 }
 
 #[cfg(windows)]
