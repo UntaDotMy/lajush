@@ -210,14 +210,17 @@ fn steady_output_does_not_hold_off_cancel_or_the_deadline() {
 /// a timeout goes, over several runs (with the session's own timing lines).
 #[test]
 fn diagnostic_where_the_time_after_a_timeout_goes() {
-    let mut s = session(&[]);
     let mut seen = Vec::new();
-    for _ in 0..8 {
-        let start = Instant::now();
-        let o = s.run("yes", None, Some(CallTimeout::from_millis("timeout_ms", 1000).unwrap()), None);
-        seen.push((o.status, start.elapsed(), o.elapsed));
+    // Controlled: the same calls with the kept file at its default cap and at 64 KiB.
+    for cap in ["16777216", "65536"] {
+        let mut s = session(&[("LAJUSH_OUTPUT_FILE_CAP", cap)]);
+        for _ in 0..4 {
+            let start = Instant::now();
+            let o = s.run("yes", None, Some(CallTimeout::from_millis("timeout_ms", 1000).unwrap()), None);
+            seen.push((cap, o.status, start.elapsed()));
+        }
     }
-    panic!("diagnostic (status, wall, session count): {seen:#?}");
+    panic!("diagnostic (file cap, status, wall): {seen:?}");
 }
 
 #[test]
