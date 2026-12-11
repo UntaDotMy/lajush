@@ -1838,6 +1838,30 @@ fn jq_answers_as_jq_does() {
     assert!(bad.is_empty(), "{} of 16 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `yq` is jq over YAML (as kislyuk's yq is): each YAML document is one
+/// input, the output is JSON as jq writes it, and `-y` writes YAML instead,
+/// a `---` line between outputs, strings quoted where YAML would read them
+/// as something else. Git Bash has no `yq`, so these rows are lajush's own.
+#[test]
+fn yq_is_jq_over_yaml() {
+    let d = command_fixtures("yq");
+    let f = "printf 'a: 1\\nb: [x, y]\\nc: {d: true}\\n' > f.yaml; ";
+    let rows: Vec<(String, &str)> = vec![
+        (format!("{f}yq -c . f.yaml"), "{\"a\":1,\"b\":[\"x\",\"y\"],\"c\":{\"d\":true}}\n"),
+        (format!("{f}yq .a f.yaml"), "1\n"),
+        (format!("{f}yq -r '.b[]' < f.yaml"), "x\ny\n"),
+        ("printf 'a: 1\\n---\\na: 2\\n' | yq .a".to_owned(), "1\n2\n"),
+        ("printf 'n: ~\\ns: \"1\"\\nf: 1.5\\n' | yq -c .".to_owned(), "{\"n\":null,\"s\":\"1\",\"f\":1.5}\n"),
+        (format!("{f}yq -y . f.yaml"), "a: 1\nb:\n  - x\n  - y\nc:\n  d: true\n"),
+        (format!("{f}yq -y '.a, .b' f.yaml"), "1\n---\n- x\n- y\n"),
+        ("yq -n -y '{\"k\": null, \"t\": \"true\", \"e\": [], \"o\": {}}'".to_owned(), "k: null\nt: \"true\"\ne: []\no: {}\n"),
+        ("printf 'a: [\\n' | yq . 2> /dev/null; echo $?".to_owned(), "2\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// `fd` finds files as fd 10 does (with `/` between names, as lajush shows
 /// paths): a regex on names with smart case, folders ending in `/`, hidden
 /// and ignored files left out, `-e`, `-t`, `-H`, `-g`, `-p`, `-d`, `-a`,
