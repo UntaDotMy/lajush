@@ -640,6 +640,25 @@ impl<'p> Interp<'p> {
         self.gstr(CONVFMT)
     }
 
+    /// Whether the variable `slot` still holds the very string `text` (the
+    /// same allocation): a check per record that copies nothing, for the
+    /// caches of what `RS` and `FS` were last made from. Sound because the
+    /// cache keeps its `Rc` alive, so no other string can take its address;
+    /// a false answer only means the slower comparison by value.
+    fn holds(&self, slot: usize, text: &Rc<str>) -> bool {
+        matches!(&self.globals[slot], Cell::Val(Value::Str(s) | Value::Input(s)) if Rc::ptr_eq(s, text))
+    }
+
+    /// Whether the variable `slot` is the empty string, as [`Self::gstr`]
+    /// would give it (a number never converts to ""), without copying it.
+    fn is_empty_text(&self, slot: usize) -> bool {
+        match &self.globals[slot] {
+            Cell::Val(Value::Str(s) | Value::Input(s)) => s.is_empty(),
+            Cell::Val(Value::Num(_)) => false,
+            _ => true,
+        }
+    }
+
     fn icase(&self) -> bool {
         matches!(&self.globals[IGNORECASE], Cell::Val(v) if v.truthy())
     }
@@ -762,6 +781,11 @@ impl<'p> Interp<'p> {
             FieldMode::Fpat => Split::Fpat(self.gstr(FPAT)),
             FieldMode::Fs => {
                 // Asked for every record: made again only when FS changes.
+                if let Some((made_from, split)) = &self.fs_cache
+                    && self.holds(FS, made_from)
+                {
+                    return Ok(split.clone());
+                }
                 let fs = self.gstr(FS);
                 match &self.fs_cache {
                     Some((made_from, split)) if *made_from == fs => split.clone(),
@@ -780,7 +804,7 @@ impl<'p> Interp<'p> {
         self.split_done = false;
         self.dirty = false;
         self.record_split = self.split_mode()?;
-        self.paragraph = self.gstr(RS).is_empty();
+        self.paragraph = self.is_empty_text(RS);
         Ok(())
     }
 
@@ -1668,6 +1692,12 @@ impl<'p> Interp<'p> {
     /// How `RS` ends records, worked out again only when `RS` or
     /// `IGNORECASE` changed.
     fn rs(&mut self) -> R<Rc<Rs>> {
+        if let Some(((made_from, icase), rs)) = &self.rs_cache
+            && *icase == self.icase()
+            && self.holds(RS, made_from)
+        {
+            return Ok(rs.clone());
+        }
         let key = (self.gstr(RS), self.icase());
         if let Some((k, rs)) = &self.rs_cache
             && *k == key
