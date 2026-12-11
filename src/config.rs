@@ -30,6 +30,10 @@ pub struct Config {
     /// again while the files they name are unchanged (`LAJUSH_CACHE`, `on`
     /// or `off`).
     pub cache: bool,
+    /// Whether a changed output of the same command in the same folder is
+    /// sent as the lines that changed (`LAJUSH_DELTA`, `on` or `off`); it
+    /// needs `same_min`.
+    pub delta: bool,
     /// How long to wait for output pipes to close after a command ends
     /// (`LAJUSH_DRAIN_MS`); a background process holding them past this is
     /// reported, not waited for.
@@ -104,6 +108,7 @@ impl Default for Config {
             },
             same_min: Some(1024),
             cache: true,
+            delta: true,
             drain: Duration::from_millis(200),
             ready: Duration::from_secs(10),
             max_calls: std::thread::available_parallelism().map_or(1, usize::from).min(MAX_CALLS),
@@ -145,6 +150,12 @@ impl Config {
                 Some("on") => true,
                 Some("off") => false,
                 Some(other) => return Err(ConfigError(format!("LAJUSH_CACHE={other} must be on or off"))),
+            },
+            delta: match lookup("LAJUSH_DELTA").as_deref().map(str::trim) {
+                None => d.delta,
+                Some("on") => true,
+                Some("off") => false,
+                Some(other) => return Err(ConfigError(format!("LAJUSH_DELTA={other} must be on or off"))),
             },
             drain: Duration::from_millis(number(&lookup, "LAJUSH_DRAIN_MS", ms(d.drain), 0, ms(MAX_DRAIN))?),
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
@@ -208,6 +219,7 @@ mod tests {
             ("LAJUSH_OUTPUT_TOTAL_CAP", "2"),
             ("LAJUSH_SAME_MIN", "1"),
             ("LAJUSH_CACHE", "off"),
+            ("LAJUSH_DELTA", "off"),
         ])
         .unwrap();
         assert_eq!(
@@ -219,6 +231,7 @@ mod tests {
                 output_files: OutputFiles { dir: r"Z:\not\made\yet".into(), file_cap: 1, total_cap: 2 },
                 same_min: Some(1),
                 cache: false,
+                delta: false,
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
                 max_calls: 3,
@@ -230,6 +243,7 @@ mod tests {
     fn same_output_notes_can_be_turned_off() {
         assert_eq!(with(&[("LAJUSH_SAME_MIN", "off")]).map(|c| c.same_min), Ok(None));
         assert_eq!(Config::default().same_min, Some(1024));
+        assert!(Config::default().delta);
     }
 
     #[test]
@@ -283,6 +297,7 @@ mod tests {
             ("LAJUSH_SAME_MIN", "lots"),
             ("LAJUSH_SAME_MIN", ""),
             ("LAJUSH_CACHE", "maybe"),
+            ("LAJUSH_DELTA", "maybe"),
         ] {
             let err = with(&[(var, value)]).unwrap_err();
             assert!(err.0.contains(var) && err.0.contains(value), "{var}={value}: {err}");
