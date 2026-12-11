@@ -57,6 +57,11 @@ impl Replies {
 
 /// Serves requests until the request stream ends; returns the exit status.
 pub fn main() -> u8 {
+    // Taken first, while this is the only thread: the variable is not for
+    // the commands to see.
+    let stdin = passed_stdin();
+    // SAFETY: no other thread runs yet, so none reads the environment.
+    unsafe { std::env::remove_var(STDIN_VAR) };
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -64,6 +69,10 @@ pub fn main() -> u8 {
             return 2;
         }
     };
+    // Unix has no kill-on-close job: the worker ends its own tree once the
+    // server that owned it is gone.
+    #[cfg(unix)]
+    crate::job::watch_parent(PARENT_POLL);
     let (mut requests, frames) = match crate::job::take_std_streams() {
         Ok(s) => s,
         Err(e) => {
@@ -88,7 +97,7 @@ pub fn main() -> u8 {
     let limit = config.frame_limit;
     let replies = Replies { frames: Arc::new(Mutex::new(frames)), limit };
     let readers = Readers::new(replies.clone(), chunk_capacity(limit).min(64 * 1024));
-    let mut next = Prepared::new(&template).ok();
+    let mut next = Prepared::new(&template, stdin.as_ref()).ok();
     // The processes of this worker's job before any command ran. Taken at the
     // first request, by when the server has put the worker in its job.
     let mut baseline: Option<Option<Vec<u32>>> = None;
@@ -106,7 +115,7 @@ pub fn main() -> u8 {
             Err(_) => return 1,
         };
         let Ok(Request::Run { id, cwd, command }) = request else { return 1 };
-        let prepared = next.take().map_or_else(|| Prepared::new(&template), Ok);
+        let prepared = next.take().map_or_else(|| Prepared::new(&template, stdin.as_ref()), Ok);
         let baseline = baseline.get_or_insert_with(|| {
             crate::job::own_job_process_ids().ok().map(|mut ids| {
                 ids.sort_unstable();
@@ -115,9 +124,13 @@ pub fn main() -> u8 {
         });
         let call = Call { id, cwd: cwd.as_deref(), command: &command, baseline: baseline.as_deref() };
         runtime.block_on(run_one(prepared, &config, &replies, &readers, call));
-        next = Prepared::new(&template).ok();
+        next = Prepared::new(&template, stdin.as_ref()).ok();
     }
 }
+
+/// How often a worker on Unix checks that its server still runs.
+#[cfg(unix)]
+const PARENT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// How often a worker whose requests have ended checks for remaining work.
 const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -136,19 +149,39 @@ struct Prepared {
     shell: Shell,
     out: (PipeReader, PipeWriter),
     err: (PipeReader, PipeWriter),
-    null: OpenFile,
+    /// The null device, or the input the server passed on ([`STDIN_VAR`]).
+    input: OpenFile,
 }
 
 impl Prepared {
-    fn new(template: &Shell) -> Result<Self, String> {
+    fn new(template: &Shell, stdin: Option<&File>) -> Result<Self, String> {
         let pipe = || std::io::pipe().map_err(|e| format!("lajush: cannot create output pipes: {e}\n"));
-        Ok(Self {
-            out: pipe()?,
-            err: pipe()?,
-            null: brush_core::openfiles::null().map_err(|e| format!("lajush: cannot open the null device: {e}\n"))?,
-            shell: template.clone(),
-        })
+        let input = match stdin {
+            Some(file) => OpenFile::from(file.try_clone().map_err(|e| format!("lajush: cannot use the input passed on: {e}\n"))?),
+            None => brush_core::openfiles::null().map_err(|e| format!("lajush: cannot open the null device: {e}\n"))?,
+        };
+        Ok(Self { out: pipe()?, err: pipe()?, input, shell: template.clone() })
     }
+}
+
+/// The variable that names input a server passes on to its worker's
+/// commands, instead of the null device: an inherited file descriptor (Unix)
+/// or handle (Windows), by number. `lajush run` passes its own stdin so.
+pub const STDIN_VAR: &str = "LAJUSH_WORKER_STDIN";
+
+/// The input [`STDIN_VAR`] names, kept from programs the commands start
+/// later (they get it as their stdin when they read it).
+fn passed_stdin() -> Option<File> {
+    let raw: i64 = std::env::var(STDIN_VAR).ok()?.parse().ok()?;
+    // SAFETY: the server made the descriptor or handle inheritable for this
+    // worker alone and names it nowhere else; it is owned from here on.
+    #[cfg(unix)]
+    let file = unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(i32::try_from(raw).ok()?) };
+    // SAFETY: as above.
+    #[cfg(windows)]
+    let file = unsafe { <File as std::os::windows::io::FromRawHandle>::from_raw_handle(raw as usize as std::os::windows::io::RawHandle) };
+    let _ = crate::job::make_uninheritable(&file);
+    Some(file)
 }
 
 /// Whether anything besides this worker's own idle state is running: an
@@ -178,7 +211,7 @@ async fn run_one(prepared: Result<Prepared, String>, config: &Config, replies: &
         replies.send(Reply::Stderr { id, bytes: message.into_bytes() });
         replies.send(Reply::Done { id, exit: 1, pipes_closed: true, background: 0 });
     };
-    let Prepared { mut shell, out: (out_r, out_w), err: (err_r, err_w), null } = match prepared {
+    let Prepared { mut shell, out: (out_r, out_w), err: (err_r, err_w), input } = match prepared {
         Ok(p) => p,
         Err(message) => return fail(message),
     };
@@ -188,7 +221,7 @@ async fn run_one(prepared: Result<Prepared, String>, config: &Config, replies: &
         return fail(format!("lajush: cannot use {dir} as the working directory: {e}\n"));
     }
     shell.replace_open_files(
-        [(OpenFiles::STDIN_FD, null), (OpenFiles::STDOUT_FD, OpenFile::from(out_w)), (OpenFiles::STDERR_FD, OpenFile::from(err_w))]
+        [(OpenFiles::STDIN_FD, input), (OpenFiles::STDOUT_FD, OpenFile::from(out_w)), (OpenFiles::STDERR_FD, OpenFile::from(err_w))]
             .into_iter(),
     );
     let (closed_tx, closed) = channel();

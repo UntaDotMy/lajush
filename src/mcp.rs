@@ -36,12 +36,27 @@ use crate::output;
 use crate::same::{Note, Same};
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
-const DESCRIPTION: &str = "Run a bash command line on Windows; returns stdout, then stderr after `[stderr]`, then a status line such as \
+/// The `run` tool's description, naming the system the commands run on.
+macro_rules! description {
+    ($system:literal) => {
+        concat!(
+            "Run a bash command line on ",
+            $system,
+            "; returns stdout, then stderr after `[stderr]`, then a status line such as \
 `[exit 0 · 12 ms]`. Each call is a fresh shell: `cd`, variables and functions do not carry over; stdin is empty. \
 Long output keeps its first and last lines; its `[... cut: <command> ...]` line prints the rest from a file. \
 Output given before may come as a `[same output as ...]` note or as the lines that changed (`[stdout changed since ...]`), \
 each naming a file with all of it; `· cached` marks an answer from memory. Calls sent together run side by side. \
-Work left in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
+Work left in the background (`cmd &`) keeps running until the server exits; its later output is dropped."
+        )
+    };
+}
+#[cfg(windows)]
+const DESCRIPTION: &str = description!("Windows");
+#[cfg(target_os = "linux")]
+const DESCRIPTION: &str = description!("Linux");
+#[cfg(all(unix, not(target_os = "linux")))]
+const DESCRIPTION: &str = description!("Unix");
 
 const BATCH_DESCRIPTION: &str = "Run several bash command lines side by side, each in its own fresh shell; returns each one's part \
 in the order given (`[n] command`, output, status), then a `[batch: ...]` summary. With `after`, a command waits for the \
@@ -58,7 +73,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
 /// Least output kept per command of a batch, whatever its size.
-const MIN_BATCH_SHARE: usize = 2048;
+pub(crate) const MIN_BATCH_SHARE: usize = 2048;
 
 /// Serves MCP on this process's stdin and stdout until stdin ends, itself
 /// or through a relay (`LAJUSH_SHARED`, `LAJUSH_RELAY`).
@@ -180,14 +195,13 @@ fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Conn
     })
 }
 
-/// Starts `lajush core <name>`, detached: a hidden console of its own, no
-/// stdin or stdout, its program's folder (so no client's folder is held
-/// open), and out of this client's job where the job allows it, so it
-/// outlives the client. Its stderr goes to the file returned.
+/// Starts `lajush core <name>`, detached: no stdin or stdout, its program's
+/// folder (so no client's folder is held open), and out of this client's
+/// process tree (Windows: a hidden console and out of the client's job where
+/// the job allows it; Unix: a session of its own), so it outlives the
+/// client. Its stderr goes to the file returned.
 fn start_core(name: &str) -> io::Result<(std::process::Child, std::path::PathBuf)> {
-    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
-    use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
     let exe = std::env::current_exe()?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let log = std::env::temp_dir().join(format!("lajush-core-{}-{nanos}.txt", std::process::id()));
@@ -196,11 +210,21 @@ fn start_core(name: &str) -> io::Result<(std::process::Child, std::path::PathBuf
         command.current_dir(folder);
     }
     command.arg("core").arg(name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
-    let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-    // A job that does not allow breaking away refuses the flag.
-    let child = match command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn() {
-        Ok(child) => child,
-        Err(_) => command.creation_flags(flags).spawn()?,
+    #[cfg(windows)]
+    let child = {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+        // A job that does not allow breaking away refuses the flag.
+        match command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+            Ok(child) => child,
+            Err(_) => command.creation_flags(flags).spawn()?,
+        }
+    };
+    #[cfg(unix)]
+    let child = {
+        crate::job::prepare(&mut command);
+        command.spawn()?
     };
     Ok((child, log))
 }
@@ -983,7 +1007,7 @@ fn timeout(arguments: &Map<String, Value>) -> Result<Option<CallTimeout>, String
 /// The text a call returns, and whether it is a tool error. A command that
 /// exits non-zero is not an error: its status is in the text. A `note`
 /// stands in place of output sent before.
-fn render(outcome: &Outcome, note: Option<&Note>) -> (String, bool) {
+pub(crate) fn render(outcome: &Outcome, note: Option<&Note>) -> (String, bool) {
     let mut text = note.map_or_else(|| outcome.stdout.clone(), |n| n.text.clone());
     if note.is_none_or(|n| !n.covers_stderr) && !outcome.stderr.is_empty() {
         end_line(&mut text);
@@ -1005,13 +1029,13 @@ fn render(outcome: &Outcome, note: Option<&Note>) -> (String, bool) {
 }
 
 /// Whether a command ran to the end with status 0.
-fn exited_zero(status: &Status) -> bool {
+pub(crate) fn exited_zero(status: &Status) -> bool {
     matches!(status, Status::Done { exit: 0 } | Status::Background { exit: 0 })
 }
 
 /// Where one command of a batch is.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Slot {
+pub(crate) enum Slot {
     Waiting,
     Running,
     /// Exited 0.
@@ -1075,7 +1099,13 @@ fn next_slot(slots: &Mutex<Vec<Slot>>, changed: &Condvar, batch: &BatchArgs, can
 /// part in the order given (each already cut to its share of twice the cap,
 /// at least [`MIN_BATCH_SHARE`]), then a summary. It is an error when no
 /// command exited 0.
-fn render_batch(commands: &[String], outcomes: &[Option<Outcome>], slots: &[Slot], notes: &[Option<Note>], ms: u128) -> (String, bool) {
+pub(crate) fn render_batch(
+    commands: &[String],
+    outcomes: &[Option<Outcome>],
+    slots: &[Slot],
+    notes: &[Option<Note>],
+    ms: u128,
+) -> (String, bool) {
     let mut text = String::new();
     let mut zero = 0;
     for (i, ((command, outcome), note)) in commands.iter().zip(outcomes).zip(notes).enumerate() {

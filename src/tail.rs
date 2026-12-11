@@ -807,32 +807,35 @@ fn is_not_found(code: i32) -> bool {
 
 /// Whether a process with this id still runs (GNU: `kill (pid, 0)` does
 /// not fail with ESRCH).
-#[cfg(windows)]
 fn process_alive(pid: u32) -> bool {
     crate::job::process_alive(pid)
 }
 
-#[cfg(not(windows))]
-fn process_alive(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
-}
-
 /// Whether standard output is a pipe whose reader has gone (GNU's
 /// `check_output_alive`), asked without writing to it.
-#[cfg(windows)]
 fn reader_gone<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> bool {
     use brush_core::openfiles::OpenFile;
+    #[cfg(unix)]
+    use std::os::fd::AsRawFd;
+    #[cfg(windows)]
     use std::os::windows::io::AsRawHandle;
+    #[cfg(unix)]
+    macro_rules! raw {
+        ($f:expr) => {
+            $f.as_raw_fd()
+        };
+    }
+    #[cfg(windows)]
+    macro_rules! raw {
+        ($f:expr) => {
+            $f.as_raw_handle()
+        };
+    }
     match context.try_fd(OpenFiles::STDOUT_FD) {
-        Some(OpenFile::PipeWriter(pipe)) => crate::job::pipe_reader_gone(pipe.as_raw_handle()),
-        Some(OpenFile::Stdout(stdout)) => crate::job::pipe_reader_gone(stdout.as_raw_handle()),
+        Some(OpenFile::PipeWriter(pipe)) => crate::job::pipe_reader_gone(raw!(pipe)),
+        Some(OpenFile::Stdout(stdout)) => crate::job::pipe_reader_gone(raw!(stdout)),
         _ => false,
     }
-}
-
-#[cfg(not(windows))]
-fn reader_gone<SE: ShellExtensions>(_context: &ExecutionContext<'_, SE>) -> bool {
-    false
 }
 
 /// Follows `files` (GNU `tail_forever`, as when polling) until the processes

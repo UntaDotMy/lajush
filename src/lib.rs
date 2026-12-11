@@ -1,15 +1,16 @@
-//! lajush: a fast native Windows command runner and MCP server for AI agents.
+//! lajush: a fast native command runner and MCP server for AI agents, on
+//! Windows and Linux.
 
 pub mod awk;
 pub(crate) mod backtrack;
 pub mod bash_cli;
 pub mod builtin_io;
 pub mod bundled;
-#[cfg(windows)]
 pub mod cache;
 pub mod cat;
 pub(crate) mod cfmt;
 pub mod chmod;
+pub mod cli;
 pub mod cmp;
 pub mod column;
 pub mod config;
@@ -36,13 +37,15 @@ pub mod iconv;
 pub mod install;
 #[cfg(windows)]
 pub mod job;
+#[cfg(unix)]
+#[path = "job_unix.rs"]
+pub mod job;
 pub mod jq;
 pub mod jsonc;
 #[cfg(windows)]
 pub mod kill;
 pub(crate) mod ldouble;
 pub mod ls;
-#[cfg(windows)]
 pub mod mcp;
 pub mod mdblock;
 pub mod output;
@@ -52,6 +55,9 @@ pub mod pathname;
 pub mod pgrep;
 #[cfg(windows)]
 pub mod pipe;
+#[cfg(unix)]
+#[path = "pipe_unix.rs"]
+pub mod pipe;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;
@@ -59,15 +65,12 @@ pub mod proto;
 #[cfg(windows)]
 pub mod ps;
 pub mod psub;
-#[cfg(windows)]
 pub mod relay;
 pub mod rev;
 pub mod rg;
-#[cfg(windows)]
 pub mod same;
 pub mod sed;
 pub mod seq;
-#[cfg(windows)]
 pub mod session;
 pub mod sort;
 pub mod stamp;
@@ -75,7 +78,6 @@ pub mod stat;
 pub mod strings;
 pub mod tail;
 pub mod tar;
-#[cfg(windows)]
 pub mod timeout;
 pub mod toml_text;
 pub(crate) mod tool;
@@ -83,13 +85,11 @@ pub mod tr;
 pub mod tree;
 pub mod uniq;
 pub mod unzip;
-#[cfg(windows)]
 pub mod update;
 pub(crate) mod utf8;
 pub mod wc;
 pub mod which;
 pub mod winpath;
-#[cfg(windows)]
 pub mod worker;
 pub mod xargs;
 pub mod xxd;
@@ -100,4 +100,5 @@ pub mod zip;
 /// name must never be one of these (checked by a test in [`bundled`]); the
 /// CLI rejects any other first argument that is not a bundled name.
 /// `worker` and `timeout-run` are internal: lajush starts itself with them.
-pub const SUBCOMMANDS: &[&str] = &["--version", "core", "hook", "install", "mcp", "run", "timeout-run", "uninstall", "update", "worker"];
+pub const SUBCOMMANDS: &[&str] =
+    &["--help", "--version", "core", "hook", "install", "mcp", "run", "run_batch", "timeout-run", "uninstall", "update", "worker"];

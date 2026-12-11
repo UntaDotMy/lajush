@@ -18,6 +18,7 @@
 //! started end with it.
 
 use std::ffi::OsString;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -25,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::config::{CallTimeout, Config};
@@ -97,18 +99,26 @@ pub struct Session {
     current: Option<Worker>,
     retired: Vec<Worker>,
     next_id: u64,
+    /// Whether a new worker starts at once after each call, ready for the next.
+    spare: bool,
 }
 
 impl Session {
     /// Starts the first worker right away, so it is warm by the first call.
     pub fn new(config: Config, program: WorkerProgram) -> Self {
         let current = Worker::spawn(&program, config.frame_limit).ok();
-        Self { config, program, current, retired: Vec::new(), next_id: 1 }
+        Self { config, program, current, retired: Vec::new(), next_id: 1, spare: true }
     }
 
     /// A session with no worker yet: one starts with the first call.
     pub fn cold(config: Config, program: WorkerProgram) -> Self {
-        Self { config, program, current: None, retired: Vec::new(), next_id: 1 }
+        Self { config, program, current: None, retired: Vec::new(), next_id: 1, spare: true }
+    }
+
+    /// A session for one call: its worker starts with the call, and none
+    /// waits after it (`lajush run`).
+    pub fn single(config: Config, program: WorkerProgram) -> Self {
+        Self { spare: false, ..Self::cold(config, program) }
     }
 
     /// Whether a worker is started for the next call.
@@ -233,7 +243,7 @@ impl Session {
 
     /// Starts a new current worker if there is none.
     fn replace(&mut self) {
-        if self.current.is_none() {
+        if self.spare && self.current.is_none() {
             self.current = Worker::spawn(&self.program, self.config.frame_limit).ok();
         }
     }
@@ -298,15 +308,18 @@ struct Worker {
 impl Worker {
     /// Starts a worker and puts it in its job before it is sent anything.
     fn spawn(program: &WorkerProgram, frame_limit: u32) -> Result<Self, String> {
-        let mut child = Command::new(&program.program)
+        let mut command = Command::new(&program.program);
+        command
             .args(&program.args)
             .envs(program.envs.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("cannot start a worker ({}): {e}", program.program.display()))?;
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        #[cfg(unix)]
+        crate::job::prepare(&mut command);
+        let mut child = command.spawn().map_err(|e| format!("cannot start a worker ({}): {e}", program.program.display()))?;
         let job = match Job::new().and_then(|job| job.assign(&child).map(|()| job)) {
             Ok(job) => job,
             Err(e) => {

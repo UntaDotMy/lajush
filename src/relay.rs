@@ -25,6 +25,7 @@ use crate::job::Job;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -32,10 +33,11 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// What comes between a program's stem and the relay's process id in the
-/// name of a copy a core runs from: `lajush.core-1234-1.exe`.
+/// name of a copy a core runs from: `lajush.core-1234-1.exe` (no `.exe` on Unix).
 const COPY: &str = ".core-";
 
 /// One core: a child `lajush core`.
@@ -202,7 +204,7 @@ impl Relay {
     fn start_copy(&mut self, update: &Path) -> io::Result<(Core, Value)> {
         self.made += 1;
         let stem = self.program.file_stem().unwrap_or_default().to_string_lossy();
-        let copy = self.program.with_file_name(format!("{stem}{COPY}{}-{}.exe", std::process::id(), self.made));
+        let copy = self.program.with_file_name(format!("{stem}{COPY}{}-{}{}", std::process::id(), self.made, std::env::consts::EXE_SUFFIX));
         std::fs::copy(update, &copy)?;
         let place = self.cores.len();
         let mut core = match start(&copy, Some(copy.clone()), place, &self.job, &self.shared) {
@@ -285,13 +287,13 @@ fn greet(core: &mut Core, said: &Start, place: usize, shared: &Shared, ready: Du
 
 /// Starts core number `place` from `program`, in `job`, its output passed on.
 fn start(program: &Path, copy: Option<PathBuf>, place: usize, job: &Job, shared: &Shared) -> io::Result<Core> {
-    let mut process = Command::new(program)
-        .arg("core")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()?;
+    let mut command = Command::new(program);
+    command.arg("core").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    crate::job::prepare(&mut command);
+    let mut process = command.spawn()?;
     if let Err(e) = job.assign(&process) {
         let _ = process.kill();
         let _ = process.wait();

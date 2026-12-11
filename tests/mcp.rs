@@ -1,10 +1,9 @@
 //! End-to-end tests of `lajush mcp`: a line-JSON MCP client over the
 //! server's real stdin and stdout.
 
-#![cfg(windows)]
-
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -12,6 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const REPLY_WAIT: Duration = Duration::from_secs(20);
 
@@ -48,6 +48,11 @@ impl Client {
         if let Some(dir) = dir {
             command.current_dir(dir);
         }
+        // Windows' process creation flags; Unix has none.
+        #[cfg(windows)]
+        command.creation_flags(flags);
+        #[cfg(unix)]
+        let _ = flags;
         let mut child = command
             .arg("mcp")
             .env("LAJUSH_DRAIN_MS", "50")
@@ -55,7 +60,6 @@ impl Client {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .creation_flags(flags)
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -427,6 +431,7 @@ fn finished_commands_are_clean_with_no_drain_wait() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn works_without_a_console() {
     let mut c = Client::start_with(DETACHED_PROCESS, "50");
@@ -981,7 +986,10 @@ fn shared_clients_reach_one_core() {
     age(&dir.join("f.txt"), 60);
     let cwd = dir.to_str().unwrap();
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    #[cfg(windows)]
     let pipe = format!(r"\\.\pipe\lajush-test-{}-{nanos}", std::process::id());
+    #[cfg(unix)]
+    let pipe = std::env::temp_dir().join(format!("lajush-test-{}-{nanos}.sock", std::process::id())).to_string_lossy().into_owned();
     let vars = [("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe.as_str()), ("LAJUSH_CORE_IDLE_MS", "3000")];
 
     let mut a = Client::start_env(0, &vars);
@@ -1007,9 +1015,14 @@ fn shared_clients_reach_one_core() {
 
     // The core ends by itself: the name is free again.
     let until = Instant::now() + Duration::from_secs(20);
-    // Listed, not opened: opening a pipe connects to it.
+    // Listed, not opened: opening a pipe connects to it. A socket file goes
+    // when its core does.
+    #[cfg(windows)]
     let short = pipe.rsplit('\\').next().unwrap().to_owned();
+    #[cfg(windows)]
     let listed = || std::fs::read_dir(r"\\.\pipe\").unwrap().flatten().any(|e| e.file_name().to_string_lossy() == short);
+    #[cfg(unix)]
+    let listed = || Path::new(&pipe).exists();
     let free = loop {
         let gone = !listed();
         if gone || Instant::now() > until {
@@ -1169,6 +1182,7 @@ fn a_closed_stderr_does_not_stop_the_server_cleaning_up() {
 
 /// The lajush processes whose parent is `pid` (not, say, a `conhost.exe`):
 /// their ids and program file names.
+#[cfg(windows)]
 fn children_of(pid: u32) -> Vec<(u32, String)> {
     let all = lajush::job::processes().unwrap().into_iter().map(|p| (p.pid, p.parent, p.name.to_lowercase()));
     all.filter(|(_, parent, name)| *parent == pid && name.starts_with("lajush")).map(|(pid, _, name)| (pid, name)).collect()
@@ -1181,6 +1195,7 @@ fn children_of(pid: u32) -> Vec<(u32, String)> {
 /// answers kept in memory start again, while the earlier core stays, so the
 /// files its replies named stay readable. When the client goes, so do the
 /// cores and the copies.
+#[cfg(windows)]
 #[test]
 fn a_relay_moves_to_an_update_between_calls() {
     let dir = scratch("relay");
@@ -1219,6 +1234,7 @@ fn a_relay_moves_to_an_update_between_calls() {
 
 /// A relay's core runs the calls (its workers are its own children) and
 /// ends with the relay, workers and all, even when the relay is killed.
+#[cfg(windows)]
 #[test]
 fn a_relay_core_ends_with_its_relay() {
     let mut c = Client::start_env(0, &[("LAJUSH_RELAY", "on")]);
@@ -1244,6 +1260,7 @@ fn a_relay_core_ends_with_its_relay() {
 /// A relay moves only to a core that answers: an update that is not a
 /// lajush program (here `whoami.exe`), waiting when the relay starts or
 /// appearing later, is said to be passed over, and the running core goes on.
+#[cfg(windows)]
 #[test]
 fn a_relay_stays_when_an_update_does_not_answer() {
     let dir = scratch("relay_bad");

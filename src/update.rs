@@ -1,11 +1,13 @@
 //! Automatic updates within a release lane (see [`crate::stamp`]).
 //!
 //! Releases are the GitHub releases of `UntaDotMy/lajush`, each carrying
-//! `lajush.exe` and `SHA256SUMS`. A build updates only to a later release of
-//! its own lane; a `dev` build never updates.
+//! `lajush.exe` (Windows), `lajush-linux-x86_64` (Linux) and `SHA256SUMS`.
+//! A build updates only to a later release of its own lane; a `dev` build
+//! (one built from source, not by the release workflow) never updates.
 //!
 //! The MCP server checks for one in the background at most once a day
-//! ([`CHECK_EVERY`]), downloads it with Windows' own `curl.exe`, checks it
+//! ([`CHECK_EVERY`]), downloads it with curl (Windows' own `curl.exe`; on
+//! Unix the system's), checks it
 //! against the release's `SHA256SUMS`, and keeps it next to the program as
 //! `lajush.exe.update`. The program in use is never replaced while it runs:
 //! the next server start puts the update in place (the old program is kept as
@@ -32,8 +34,15 @@ use crate::stamp::Release;
 
 /// Where the releases are listed.
 const RELEASES: &str = "https://api.github.com/repos/UntaDotMy/lajush/releases?per_page=100";
-/// The program's asset name in a release.
+/// The program's asset name in a release: one per system release built.
+#[cfg(windows)]
 const PROGRAM: &str = "lajush.exe";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const PROGRAM: &str = "lajush-linux-x86_64";
+/// No release is built for this system: no release lists this name, so a
+/// build here finds no update.
+#[cfg(not(any(windows, all(target_os = "linux", target_arch = "x86_64"))))]
+const PROGRAM: &str = "lajush-unreleased";
 /// The checksums' asset name in a release.
 const SUMS: &str = "SHA256SUMS";
 /// How often the MCP server looks for an update.
@@ -63,12 +72,20 @@ pub fn staged(exe: &Path) -> PathBuf {
 }
 
 /// Windows' own `curl.exe`, by full path so no other `curl` on PATH stands in.
+#[cfg(windows)]
 fn curl() -> PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     Path::new(&root).join("System32").join("curl.exe")
 }
 
-/// curl.exe's arguments for fetching `url`, into `to` if given.
+/// The system's `curl`, from `/usr/bin` when it is there, else from PATH.
+#[cfg(unix)]
+fn curl() -> PathBuf {
+    let system = Path::new("/usr/bin/curl");
+    if system.is_file() { system.to_path_buf() } else { PathBuf::from("curl") }
+}
+
+/// curl's arguments for fetching `url`, into `to` if given.
 fn curl_args(url: &str, to: Option<&Path>) -> Vec<std::ffi::OsString> {
     let flags = ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--connect-timeout", "30"];
     let mut args: Vec<std::ffi::OsString> = flags.iter().map(Into::into).collect();
@@ -89,7 +106,8 @@ fn fetch(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
     let mut size_before = None;
     loop {
         let mut cmd = Command::new(curl());
-        let out = cmd.args(curl_args(url, to)).stdin(Stdio::null()).output().map_err(|e| format!("cannot run curl.exe: {e}"))?;
+        let out =
+            cmd.args(curl_args(url, to)).stdin(Stdio::null()).output().map_err(|e| format!("cannot run {}: {e}", curl().display()))?;
         if out.status.success() {
             return Ok(out.stdout);
         }
@@ -164,6 +182,13 @@ fn check_and_stage(exe: &Path, current: &Release) -> Result<Option<Release>, Str
         let _ = std::fs::remove_file(&part);
         return Err(format!("the download of {} does not match its checksum", found.release.tag()));
     }
+    // A download is not executable until it is told so.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("cannot make the update executable: {e}"))?;
+    }
     std::fs::rename(&part, staged(exe)).map_err(|e| format!("cannot keep the update: {e}"))?;
     Ok(Some(found.release))
 }
@@ -190,7 +215,10 @@ fn apply_staged(exe: &Path) -> Result<bool, String> {
 
 /// The names a copy of the program has beside it to be run as bash (see
 /// [`crate::bash_cli`]).
+#[cfg(windows)]
 const COPIES: [&str; 2] = ["bash.exe", "sh.exe"];
+#[cfg(unix)]
+const COPIES: [&str; 2] = ["bash", "sh"];
 
 /// After `exe` was updated, with its previous program now at `old`: each copy
 /// of the previous program beside it, named as in [`COPIES`], becomes a copy
@@ -297,7 +325,11 @@ pub fn at_server_start(args: &[&str]) -> Option<u8> {
 /// process's life; returns its exit status.
 fn run_in_place(exe: &Path, args: &[&str]) -> u8 {
     let job = crate::job::Job::new();
-    let mut child = match Command::new(exe).args(args).spawn() {
+    let mut command = Command::new(exe);
+    command.args(args);
+    #[cfg(unix)]
+    crate::job::prepare(&mut command);
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
             eprintln!("lajush: cannot start the updated program: {e}");
@@ -357,7 +389,7 @@ mod tests {
         ]);
         let found = newest(&tag("v0.0.1-alpha.4"), &list).unwrap();
         assert_eq!(found.release, tag("v0.0.1-alpha.10"));
-        assert_eq!(found.program, "https://x/v0.0.1-alpha.10/lajush.exe");
+        assert_eq!(found.program, format!("https://x/v0.0.1-alpha.10/{PROGRAM}"));
         assert_eq!(found.sums, "https://x/v0.0.1-alpha.10/SHA256SUMS");
         assert_eq!(newest(&tag("v0.0.1-alpha.10"), &list), None);
         assert_eq!(newest(&tag("v0.0.1"), &list), None);
@@ -406,16 +438,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lajush_update_copies_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("lajush.exe");
+        let exe = dir.join(format!("lajush{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&exe, "old").unwrap();
-        std::fs::write(dir.join("bash.exe"), "old").unwrap();
-        std::fs::write(dir.join("sh.exe"), "someone else's").unwrap();
+        std::fs::write(dir.join(COPIES[0]), "old").unwrap();
+        std::fs::write(dir.join(COPIES[1]), "someone else's").unwrap();
         std::fs::write(beside(&exe, ".update"), "new").unwrap();
         assert_eq!(apply_staged(&exe), Ok(true));
-        assert_eq!(std::fs::read_to_string(dir.join("bash.exe")).unwrap(), "new");
-        assert_eq!(std::fs::read_to_string(dir.join("bash.exe.old")).unwrap(), "old");
-        assert_eq!(std::fs::read_to_string(dir.join("sh.exe")).unwrap(), "someone else's");
-        assert!(!dir.join("sh.exe.old").exists());
+        assert_eq!(std::fs::read_to_string(dir.join(COPIES[0])).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(beside(&dir.join(COPIES[0]), ".old")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(dir.join(COPIES[1])).unwrap(), "someone else's");
+        assert!(!beside(&dir.join(COPIES[1]), ".old").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

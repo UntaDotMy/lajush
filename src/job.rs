@@ -360,6 +360,26 @@ pub fn keep_std_handles_private() {
     let _ = make_uninheritable(&io::stderr());
 }
 
+/// A copy of this process's standard input that processes started later
+/// inherit, and its handle as a number: for a worker to pass on to its
+/// commands (see [`crate::worker::STDIN_VAR`]). Closed when the file is
+/// dropped.
+pub fn inheritable_stdin() -> io::Result<(File, i64)> {
+    // SAFETY: GetStdHandle has no preconditions.
+    let original = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    if original.is_null() || original == INVALID_HANDLE_VALUE {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "there is no standard input"));
+    }
+    let mut copy: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle and `original` are valid; `copy` is writable.
+    check(unsafe {
+        let me = GetCurrentProcess();
+        DuplicateHandle(me, original, me, &mut copy, 0, 1, DUPLICATE_SAME_ACCESS)
+    })?;
+    // SAFETY: `copy` was just made and is owned by the File from here on.
+    Ok((unsafe { File::from_raw_handle(copy as _) }, copy as usize as i64))
+}
+
 /// Takes this process's standard input and output for private use and
 /// points both standard slots at the null device.
 ///

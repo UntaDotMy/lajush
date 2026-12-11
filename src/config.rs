@@ -41,7 +41,8 @@ pub struct Config {
     /// later program once an update leaves one beside it (`LAJUSH_RELAY`,
     /// `on` or `off`). `LAJUSH_SHARED=on` comes first.
     pub relay: bool,
-    /// The shared core's pipe (`LAJUSH_PIPE`, `\\.\pipe\...`); by default one
+    /// The shared core's pipe (`LAJUSH_PIPE`: `\\.\pipe\...` on Windows, a
+    /// socket's absolute path on Unix); by default one
     /// named for this program, the user and the environment.
     pub pipe: Option<String>,
     /// How long a shared core with no client waits before it ends
@@ -66,6 +67,9 @@ pub struct Config {
 pub struct CallTimeout(Duration);
 
 impl CallTimeout {
+    /// The longest timeout, [`MAX_TIMEOUT`].
+    pub const MAX: Self = Self(MAX_TIMEOUT);
+
     /// Checks `ms`, read from the setting or parameter `name`, against the
     /// accepted range.
     pub fn from_millis(name: &str, ms: u64) -> Result<Self, ConfigError> {
@@ -97,10 +101,15 @@ impl std::error::Error for ConfigError {}
 /// Longest accepted command timeout: one day.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// What every pipe name starts with.
+/// What every pipe name starts with: Windows' pipe folder, or on Unix the
+/// root of the absolute path of a socket.
+#[cfg(windows)]
 const PIPE_PREFIX: &str = r"\\.\pipe\";
+#[cfg(unix)]
+const PIPE_PREFIX: &str = "/";
 
-/// Whether `name` names a pipe: `\\.\pipe\` and more.
+/// Whether `name` names a pipe: `\\.\pipe\` and more (Windows), or an
+/// absolute path (Unix: a socket's).
 fn is_pipe_name(name: &str) -> bool {
     name.len() > PIPE_PREFIX.len() && name.get(..PIPE_PREFIX.len()).is_some_and(|s| s.eq_ignore_ascii_case(PIPE_PREFIX))
 }
@@ -238,6 +247,12 @@ fn folder(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: PathBuf
 mod tests {
     use super::*;
 
+    /// A pipe name this system takes.
+    #[cfg(windows)]
+    const GOOD_PIPE: &str = r"\\.\pipe\x";
+    #[cfg(unix)]
+    const GOOD_PIPE: &str = "/tmp/x.sock";
+
     fn with(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
         Config::from_lookup(|name| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()))
     }
@@ -266,7 +281,7 @@ mod tests {
             ("LAJUSH_DELTA", "off"),
             ("LAJUSH_SHARED", "on"),
             ("LAJUSH_RELAY", "on"),
-            ("LAJUSH_PIPE", r"\\.\pipe\x"),
+            ("LAJUSH_PIPE", GOOD_PIPE),
             ("LAJUSH_CORE_IDLE_MS", "5"),
         ])
         .unwrap();
@@ -282,7 +297,7 @@ mod tests {
                 delta: false,
                 shared: true,
                 relay: true,
-                pipe: Some(r"\\.\pipe\x".into()),
+                pipe: Some(GOOD_PIPE.into()),
                 core_idle: Duration::from_millis(5),
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
@@ -358,7 +373,7 @@ mod tests {
             ("LAJUSH_SHARED", "maybe"),
             ("LAJUSH_RELAY", "maybe"),
             ("LAJUSH_PIPE", "pipe"),
-            ("LAJUSH_PIPE", r"\\.\pipe\"),
+            ("LAJUSH_PIPE", PIPE_PREFIX),
             ("LAJUSH_CORE_IDLE_MS", "0"),
         ] {
             let err = with(&[(var, value)]).unwrap_err();

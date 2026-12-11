@@ -1,0 +1,438 @@
+//! Process trees on Unix, standing in for Windows Job Objects
+//! ([`crate::job`] there; this file is that module on Unix).
+//!
+//! A [`Job`] is a session: its first process calls `setsid` before it runs
+//! (see [`prepare`]), so it and everything it starts share that session
+//! unless they start one of their own. Ending the job sends `SIGKILL` to
+//! every process in the session, found in `/proc`, and to its process group.
+//! A process that starts a session of its own (a daemon) leaves the job, as
+//! a process that breaks away from a Windows job does.
+//!
+//! The kill-on-close half of a Windows job is [`watch_parent`]: a process
+//! whose parent ends (the server that owned its job) ends its own session.
+
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How often a process waiting for a tree to end looks again.
+const POLL: Duration = Duration::from_millis(10);
+
+/// How long [`Job::terminate`] keeps killing what is left of a tree, so
+/// processes forked while it ran are caught.
+const TERMINATE_FOR: Duration = Duration::from_secs(2);
+
+/// The sessions of the processes assigned to it, ended as one, and when
+/// dropped.
+pub struct Job {
+    /// Each assigned process's session id: that process's own id.
+    sessions: Mutex<Vec<i32>>,
+    /// Whether dropping the job ends its processes ([`Job::new`]'s do,
+    /// [`Job::named`]'s do not).
+    kill_on_drop: bool,
+}
+
+impl Job {
+    /// Creates a job; a process joins it with [`Job::assign`].
+    pub fn new() -> io::Result<Self> {
+        Ok(Self { sessions: Mutex::new(Vec::new()), kill_on_drop: true })
+    }
+
+    /// Puts `child`, started from a command [`prepare`]d for it, and its
+    /// session in the job.
+    pub fn assign(&self, child: &std::process::Child) -> io::Result<()> {
+        let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
+        // SAFETY: plain argument.
+        let session = unsafe { libc::getsid(pid) };
+        if session != pid {
+            return Err(io::Error::other(format!("process {pid} did not start a session of its own")));
+        }
+        self.ids().push(pid);
+        Ok(())
+    }
+
+    fn ids(&self) -> std::sync::MutexGuard<'_, Vec<i32>> {
+        self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Kills every process in the job. `exit_code` is not used: a process
+    /// ended by `SIGKILL` reports that signal.
+    pub fn terminate(&self, _exit_code: u32) -> io::Result<()> {
+        let sessions = self.ids().clone();
+        for session in sessions {
+            end_session(session);
+        }
+        Ok(())
+    }
+
+    /// The ids of the processes in the job that are still running.
+    pub fn process_ids(&self) -> io::Result<Vec<u32>> {
+        let sessions = self.ids().clone();
+        if sessions.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(all_pids()?.into_iter().filter(|&pid| proc_stat(pid).is_some_and(|s| sessions.contains(&s.session) && !s.zombie)).collect())
+    }
+
+    /// The number of processes in the job that are still running.
+    pub fn active_processes(&self) -> io::Result<u32> {
+        Ok(u32::try_from(self.process_ids()?.len()).unwrap_or(u32::MAX))
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if self.kill_on_drop {
+            let _ = self.terminate(1);
+        }
+    }
+}
+
+impl Job {
+    /// A job for one process that joins it itself with [`join_named`] (as
+    /// `timeout`'s command does), added with [`Job::adopt`]. Unlike
+    /// [`Job::new`]'s, its processes outlive it. `name` is not used: the
+    /// process's own id names its session.
+    pub fn named(_name: &str) -> io::Result<Self> {
+        Ok(Self { sessions: Mutex::new(Vec::new()), kill_on_drop: false })
+    }
+
+    /// Adds process `pid`, which joins the job itself ([`join_named`]): its
+    /// session and its process group, whether or not it has joined yet.
+    pub fn adopt(&self, pid: u32) -> io::Result<()> {
+        self.ids().push(i32::try_from(pid).map_err(io::Error::other)?);
+        Ok(())
+    }
+
+    /// Sends `signal` to every process in the job, once.
+    pub fn signal(&self, signal: u32) {
+        let Ok(sig) = i32::try_from(signal) else { return };
+        let sessions = self.ids().clone();
+        for session in sessions {
+            // SAFETY: plain arguments; a group that is gone gives an error.
+            unsafe { libc::kill(-session, sig) };
+            for pid in in_session(session).unwrap_or_default() {
+                // SAFETY: plain arguments.
+                unsafe { libc::kill(pid as i32, sig) };
+            }
+        }
+    }
+}
+
+/// Makes this process the first of a session of its own, the job that
+/// [`Job::adopt`] names by this process's id. A process that already leads
+/// its process group (the shell may start a program so) cannot start a
+/// session; the job reaches it and its children through that group.
+pub fn join_named(_name: &str) -> io::Result<()> {
+    // SAFETY: no preconditions.
+    if unsafe { libc::setsid() } == -1 {
+        let e = io::Error::last_os_error();
+        // SAFETY: no preconditions.
+        if e.raw_os_error() != Some(libc::EPERM) || unsafe { libc::getpgid(0) != libc::getpid() } {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Sends `signal` to process `pid`.
+pub fn send_signal(pid: u32, signal: u32) -> io::Result<()> {
+    let (Ok(pid), Ok(sig)) = (i32::try_from(pid), i32::try_from(signal)) else {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    };
+    // SAFETY: plain arguments.
+    if unsafe { libc::kill(pid, sig) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Makes the process `command` starts the first of a new session, so it
+/// can be [`Job::assign`]ed to a job.
+pub fn prepare(command: &mut Command) {
+    // SAFETY: `setsid` is async-signal-safe, as a `pre_exec` closure must be.
+    unsafe {
+        command.pre_exec(|| if libc::setsid() == -1 { Err(io::Error::last_os_error()) } else { Ok(()) });
+    }
+}
+
+/// Ends this process's whole session once its parent has ended: the
+/// server that owned this process's job is gone, and on Windows closing the
+/// job would have ended everything in it. Checked every `every`.
+pub fn watch_parent(every: Duration) {
+    // SAFETY: no preconditions.
+    let parent = unsafe { libc::getppid() };
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(every);
+            // SAFETY: no preconditions.
+            if unsafe { libc::getppid() } != parent {
+                // SAFETY: no preconditions.
+                end_session(unsafe { libc::getsid(0) });
+                std::process::exit(1);
+            }
+        }
+    });
+}
+
+/// Kills every process of `session` but this one, again until none is left
+/// or [`TERMINATE_FOR`] has passed.
+fn end_session(session: i32) {
+    // SAFETY: no preconditions.
+    let (me, my_group) = unsafe { (libc::getpid(), libc::getpgid(0)) };
+    let until = Instant::now() + TERMINATE_FOR;
+    loop {
+        // The session's first group at once, unless this process is in it
+        // (it would end before the rest).
+        if my_group != session {
+            // SAFETY: plain arguments; a group that is gone gives an error.
+            unsafe { libc::kill(-session, libc::SIGKILL) };
+        }
+        let left: Vec<u32> = in_session(session).unwrap_or_default().into_iter().filter(|&p| p as i32 != me).collect();
+        if left.is_empty() || Instant::now() >= until {
+            return;
+        }
+        for pid in left {
+            // SAFETY: plain arguments.
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// One process as `/proc/<pid>/stat` describes it.
+struct ProcStat {
+    parent: u32,
+    session: i32,
+    /// Ended, not yet waited for.
+    zombie: bool,
+    name: String,
+}
+
+fn proc_stat(pid: u32) -> Option<ProcStat> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name is in parentheses and may hold spaces or parentheses itself.
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    let name = text.get(open + 1..close)?.to_owned();
+    let mut rest = text.get(close + 1..)?.split_whitespace();
+    let state = rest.next()?;
+    let parent = rest.next()?.parse().ok()?;
+    let _group: i32 = rest.next()?.parse().ok()?;
+    let session = rest.next()?.parse().ok()?;
+    Some(ProcStat { parent, session, zombie: state == "Z" || state == "X", name })
+}
+
+/// The ids of every process `/proc` lists.
+fn all_pids() -> io::Result<Vec<u32>> {
+    Ok(std::fs::read_dir("/proc")?.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).collect())
+}
+
+/// The running (not ended) processes of `session`.
+fn in_session(session: i32) -> io::Result<Vec<u32>> {
+    Ok(all_pids()?.into_iter().filter(|&pid| proc_stat(pid).is_some_and(|s| s.session == session && !s.zombie)).collect())
+}
+
+/// Ends process `pid` and waits until it has ended. The caller must keep
+/// `pid` from being reused (by not yet waiting for its own child).
+pub fn terminate_process(pid: u32, _exit_code: u32) -> io::Result<()> {
+    let id = i32::try_from(pid).map_err(io::Error::other)?;
+    // SAFETY: plain arguments.
+    if unsafe { libc::kill(id, libc::SIGKILL) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    while proc_stat(pid).is_some_and(|s| !s.zombie) {
+        std::thread::sleep(POLL);
+    }
+    Ok(())
+}
+
+/// Whether process `pid` still runs, as `kill(pid, 0)` asks: one this
+/// process may not signal counts as running.
+pub fn process_alive(pid: u32) -> bool {
+    let Ok(id) = i32::try_from(pid) else { return false };
+    // SAFETY: signal 0 only checks.
+    if unsafe { libc::kill(id, 0) } == 0 {
+        return proc_stat(pid).is_none_or(|s| !s.zombie);
+    }
+    io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Whether the reading end of the pipe `fd` writes into has been closed,
+/// asked without writing: Linux marks such a pipe's writing end with an
+/// error. False for anything else.
+pub fn pipe_reader_gone(fd: RawFd) -> bool {
+    let mut poll = libc::pollfd { fd, events: 0, revents: 0 };
+    // SAFETY: one valid pollfd; a zero timeout does not wait.
+    let ready = unsafe { libc::poll(&raw mut poll, 1, 0) };
+    ready == 1 && poll.revents & libc::POLLERR != 0
+}
+
+/// The ids of the running processes in this process's own session.
+pub fn own_job_process_ids() -> io::Result<Vec<u32>> {
+    // SAFETY: no preconditions.
+    in_session(unsafe { libc::getsid(0) })
+}
+
+/// Stops `file` from being inherited by programs run later.
+pub fn make_uninheritable(file: &impl AsRawFd) -> io::Result<()> {
+    let fd = file.as_raw_fd();
+    // SAFETY: plain arguments on an open descriptor.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    // SAFETY: as above.
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether a process other than this one runs the program at `exe`.
+pub fn others_running(exe: &std::path::Path) -> io::Result<bool> {
+    let me = std::process::id();
+    Ok(processes()?.iter().any(|p| p.pid != me && p.image.as_deref().is_some_and(|i| std::path::Path::new(i) == exe)))
+}
+
+/// One running process.
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub parent: u32,
+    /// The program's name (`bash`).
+    pub name: String,
+    /// The program's full path, when this process may read it.
+    pub image: Option<String>,
+}
+
+/// Every running process.
+pub fn processes() -> io::Result<Vec<ProcessEntry>> {
+    Ok(all_pids()?
+        .into_iter()
+        .filter_map(|pid| {
+            let s = proc_stat(pid)?;
+            let image = std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.to_string_lossy().into_owned());
+            Some(ProcessEntry { pid, parent: s.parent, name: s.name, image })
+        })
+        .collect())
+}
+
+/// A copy of this process's standard input that programs started later
+/// inherit, and its number: for a worker to pass on to its commands (see
+/// [`crate::worker::STDIN_VAR`]). Closed when the file is dropped.
+pub fn inheritable_stdin() -> io::Result<(File, i64)> {
+    // SAFETY: plain argument; the result is checked. `dup`'s copy is not
+    // closed on exec.
+    let fd = unsafe { libc::dup(0) };
+    if fd == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just made and is owned by the File.
+    Ok((unsafe { File::from_raw_fd(fd) }, i64::from(fd)))
+}
+
+/// Nothing to do on Unix: a program gets only the descriptors it is given.
+pub fn keep_std_handles_private() {}
+
+/// Takes this process's standard input and output for private use and
+/// points both at the null device. The returned files are closed on exec,
+/// so no program run later holds them open. Standard error is left as it is.
+pub fn take_std_streams() -> io::Result<(File, File)> {
+    let take = |fd: RawFd| -> io::Result<File> {
+        // SAFETY: plain arguments; the result is checked.
+        let private = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        if private == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `private` was just made and is owned by the File.
+        Ok(unsafe { File::from_raw_fd(private) })
+    };
+    let input = take(0)?;
+    let output = take(1)?;
+    let null = std::fs::OpenOptions::new().read(true).write(true).open("/dev/null")?;
+    for fd in [0, 1] {
+        // SAFETY: both descriptors are open.
+        if unsafe { libc::dup2(null.as_raw_fd(), fd) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok((input, output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+
+    fn tree(job: &Job) -> std::process::Child {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30 & sleep 30 & wait"]).stdout(Stdio::null());
+        prepare(&mut command);
+        let child = command.spawn().unwrap();
+        job.assign(&child).unwrap();
+        child
+    }
+
+    fn wait_for(what: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            if what() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[test]
+    fn terminate_stops_the_whole_tree() {
+        let job = Job::new().unwrap();
+        let mut child = tree(&job);
+        assert!(wait_for(|| job.active_processes().unwrap() == 3), "sh and both sleeps: {:?}", job.process_ids());
+        let ids = job.process_ids().unwrap();
+        assert!(ids.contains(&child.id()));
+        job.terminate(1).unwrap();
+        child.wait().unwrap();
+        assert!(wait_for(|| job.active_processes().unwrap() == 0));
+        assert!(ids.iter().all(|&p| !process_alive(p) || p == child.id()));
+    }
+
+    #[test]
+    fn dropping_the_job_stops_the_tree() {
+        let job = Job::new().unwrap();
+        let mut child = tree(&job);
+        assert!(wait_for(|| job.active_processes().unwrap() == 3));
+        let ids = job.process_ids().unwrap();
+        drop(job);
+        child.wait().unwrap();
+        assert!(wait_for(|| ids.iter().all(|&p| p == child.id() || !process_alive(p))));
+    }
+
+    #[test]
+    fn a_process_not_prepared_cannot_be_assigned() {
+        let mut child = Command::new("sleep").arg("5").spawn().unwrap();
+        assert!(Job::new().unwrap().assign(&child).is_err());
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn processes_are_found_by_their_program() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let image = std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
+        assert!(others_running(&image).unwrap());
+        assert!(processes().unwrap().iter().any(|p| p.pid == child.id() && p.name == "sleep"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!others_running(std::path::Path::new("/no/such/program")).unwrap());
+    }
+
+    #[test]
+    fn a_closed_reader_is_seen_without_writing() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        assert!(!pipe_reader_gone(writer.as_raw_fd()));
+        drop(reader);
+        assert!(pipe_reader_gone(writer.as_raw_fd()));
+    }
+}

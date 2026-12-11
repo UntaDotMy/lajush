@@ -17,6 +17,12 @@
 //! started outlives it. With `--foreground` only the command's own process is
 //! ended, as GNU leaves its children alone then.
 //!
+//! On Unix that process starts a session of its own instead (its job, see
+//! [`crate::job`]), and the signal itself is sent, to the process and then
+//! (without `--foreground`) to every process of its session and process
+//! group, as GNU sends it to its group: the command may catch or ignore it,
+//! and `-k` sends `KILL` later.
+//!
 //! Windows has no signals. Ending a process stands for every signal whose
 //! default action on Linux ends one, and the command cannot catch or ignore
 //! it; the signals that by default do not end a process (`0`, `CHLD`, `CONT`,
@@ -44,7 +50,9 @@ use std::time::Duration;
 
 use crate::builtin_io::gnu_quote;
 use crate::getopt::{Item, Spec, scan_to_operand};
-use crate::job::{Job, terminate_process};
+use crate::job::Job;
+#[cfg(windows)]
+use crate::job::terminate_process;
 use crate::program::findable;
 
 /// The internal subcommand a timed command runs in: `lajush timeout-run
@@ -156,6 +164,7 @@ const SIGNALS: &[(&str, u32)] = &[
 ];
 
 /// Signals whose default action on Linux does not end a process.
+#[cfg(windows)]
 const NOT_ENDING: &[u32] = &[0, 17, 18, 19, 20, 21, 22, 23, 28];
 
 /// What to do, from the arguments.
@@ -522,6 +531,10 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
         Err(e) => return fail(&mut stderr, format!("cannot start lajush: {e}")),
     };
     let pid = child.pid().and_then(|p| u32::try_from(p).ok());
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        let _ = job.adopt(pid);
+    }
     let command = gnu_quote(brush_core::rawbytes::into_lossy(plan.command[0].clone()).as_bytes());
     let waiting = child.wait();
     tokio::pin!(waiting);
@@ -546,6 +559,7 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
         if plan.verbose {
             let _ = writeln!(stderr, "timeout: sending signal {} to command {command}", signal_name(signal));
         }
+        #[cfg(windows)]
         if !NOT_ENDING.contains(&signal) {
             // The process first, so it starts nothing more; then its job.
             if let Some(pid) = pid {
@@ -555,6 +569,20 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
                 let _ = job.terminate(128 + signal);
             }
             ended_by = Some(signal);
+        }
+        // Unix sends the signal itself, as GNU does: the command may catch it,
+        // and its status says how it ended. Only `KILL` is reported as such.
+        #[cfg(unix)]
+        {
+            if let Some(pid) = pid {
+                let _ = crate::job::send_signal(pid, signal);
+            }
+            if !plan.foreground {
+                job.signal(signal);
+            }
+            if signal == KILL {
+                ended_by = Some(KILL);
+            }
         }
         // Once ended, only the reaping is left; else `-k` sends KILL later.
         deadline = if ended_by.is_some() { None } else { kill_after.take() };
