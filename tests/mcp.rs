@@ -1167,9 +1167,11 @@ fn a_closed_stderr_does_not_stop_the_server_cleaning_up() {
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
 }
 
-/// The processes whose parent is `pid`: their ids and program file names.
+/// The lajush processes whose parent is `pid` (not, say, a `conhost.exe`):
+/// their ids and program file names.
 fn children_of(pid: u32) -> Vec<(u32, String)> {
-    lajush::job::processes().unwrap().into_iter().filter(|p| p.parent == pid).map(|p| (p.pid, p.name.to_lowercase())).collect()
+    let all = lajush::job::processes().unwrap().into_iter().map(|p| (p.pid, p.parent, p.name.to_lowercase()));
+    all.filter(|(_, parent, name)| *parent == pid && name.starts_with("lajush")).map(|(pid, _, name)| (pid, name)).collect()
 }
 
 /// With `LAJUSH_RELAY=on`, `lajush mcp` relays to a core of its own: a child
