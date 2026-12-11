@@ -109,6 +109,9 @@ pub struct Capped {
     last: Option<u8>,
     clean: Cleaner,
     raw: Raw,
+    /// The summary of a cut output, started once the output outgrows what a
+    /// reply keeps (when there is a file to name).
+    summary: Option<Summary>,
 }
 
 /// The raw bytes, for the file a cut names.
@@ -137,6 +140,7 @@ impl Capped {
             last: None,
             clean: Cleaner::default(),
             raw: Raw::Off,
+            summary: None,
         }
     }
 
@@ -205,6 +209,19 @@ impl Capped {
         if bytes.is_empty() {
             return;
         }
+        let over = self.total + bytes.len() as u64 > (self.head_cap + self.tail_cap) as u64;
+        if over && self.summary.is_none() && !matches!(self.raw, Raw::Off) {
+            // Nothing is cut yet: the head and the tail hold all of it so far.
+            let mut summary = Summary::new(self.head_cap);
+            summary.feed(&self.head);
+            let (front, back) = self.tail.as_slices();
+            summary.feed(front);
+            summary.feed(back);
+            self.summary = Some(summary);
+        }
+        if let Some(summary) = &mut self.summary {
+            summary.feed(bytes);
+        }
         self.total += bytes.len() as u64;
         self.newlines += bytes.iter().filter(|&&b| b == b'\n').count() as u64;
         self.last = bytes.last().copied();
@@ -249,7 +266,7 @@ impl Capped {
         if dropped > 0 {
             self.start_file();
         }
-        let Self { mut head, tail, total, newlines, last, raw, .. } = self;
+        let Self { mut head, tail, total, newlines, last, raw, summary, .. } = self;
         let mut tail = Vec::from(tail);
         if dropped == 0 {
             if let Raw::File { path, .. } = raw {
@@ -282,7 +299,7 @@ impl Capped {
             let end = lines - kept_after;
             let read = |path: &str| format!("sed -n '{first},{end}p' \"{path}\"");
             let marker = marker(&format!("lines {first}-{end} of {lines}"), &raw, read);
-            let summary = kept.as_ref().map(|k| summarize(&k.path, Some((first, end)))).unwrap_or_default();
+            let summary = kept.as_ref().and(summary).map(|s| s.render(Some((first, end)))).unwrap_or_default();
             return (format!("{}{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept);
         }
         let head_cut = incomplete_end(&head);
@@ -293,7 +310,7 @@ impl Capped {
         let end = total - tail.len() as u64;
         let read = |path: &str| format!("head -c {end} \"{path}\" | tail -c +{first}");
         let marker = marker(&format!("bytes {first}-{end} of {total}"), &raw, read);
-        let summary = kept.as_ref().map(|k| summarize(&k.path, None)).unwrap_or_default();
+        let summary = kept.as_ref().and(summary).map(|s| s.render(None)).unwrap_or_default();
         (format!("{}\n{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept)
     }
 }
@@ -304,82 +321,140 @@ const QUOTED: usize = 5;
 /// Most files a summary names.
 const NAMED: usize = 8;
 
-/// Most bytes of a kept file a summary reads.
+/// Most bytes of a cut output a summary reads.
 const SUMMARY_SCAN: u64 = 4 * 1024 * 1024;
 
-/// Lines summing up a cut output, read from its kept file; empty when there
-/// is nothing to say. When most lines start with a file name (as `grep -n`
-/// and compilers print them), the files most named, with their counts; and
-/// the error and warning lines, counted, a few quoted with their line
-/// numbers: errors first, then warnings, from the lines `cut` (first and
-/// last, counted from 1) when the reply leaves lines out, since it shows
-/// the others.
-fn summarize(path: &Path, cut: Option<(u64, u64)>) -> String {
-    let Ok(file) = File::open(path) else { return String::new() };
-    let whole = file.metadata().map_or(0, |m| m.len());
-    let mut buf = Vec::new();
-    if std::io::Read::read_to_end(&mut std::io::Read::take(file, SUMMARY_SCAN), &mut buf).is_err() {
-        return String::new();
+/// A quoted error or warning line: its number, whether it ended inside the
+/// head a reply keeps, and its text.
+type Quote = (u64, bool, String);
+
+/// The lines summing up a cut output, gathered as the output comes, so that
+/// nothing is read back once the command has ended (that read held up the
+/// reply after a timeout). When most lines start with a file name (as `grep
+/// -n` and compilers print them), the files most named, with their counts;
+/// and the error and warning lines, counted, a few quoted with their line
+/// numbers: errors first, then warnings, from the lines a reply leaves out,
+/// since it shows the others. Only the first [`SUMMARY_SCAN`] bytes count.
+struct Summary {
+    head_cap: u64,
+    /// The line still coming.
+    partial: Vec<u8>,
+    /// Bytes in the whole lines counted, and whether more came past the scan.
+    read: u64,
+    over: bool,
+    lines: u64,
+    named: usize,
+    /// Each file named: the order it was first seen in, and its count.
+    files: std::collections::HashMap<Vec<u8>, (usize, usize)>,
+    errors: usize,
+    warnings: usize,
+    /// The first few quotable lines of each kind ending in the head, and the
+    /// first few past it.
+    error_lines: Vec<Quote>,
+    warning_lines: Vec<Quote>,
+}
+
+impl Summary {
+    fn new(head_cap: usize) -> Self {
+        Self {
+            head_cap: head_cap as u64,
+            partial: Vec::new(),
+            read: 0,
+            over: false,
+            lines: 0,
+            named: 0,
+            files: std::collections::HashMap::new(),
+            errors: 0,
+            warnings: 0,
+            error_lines: Vec::new(),
+            warning_lines: Vec::new(),
+        }
     }
-    // Past the part read, a line cut in two is left out.
-    let partial = whole > buf.len() as u64;
-    if partial {
-        buf.truncate(buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1));
+
+    fn feed(&mut self, mut bytes: &[u8]) {
+        while !self.over && !bytes.is_empty() {
+            let Some(end) = bytes.iter().position(|&b| b == b'\n') else {
+                self.partial.extend_from_slice(bytes);
+                self.over = self.read + self.partial.len() as u64 > SUMMARY_SCAN;
+                return;
+            };
+            let length = (self.partial.len() + end + 1) as u64;
+            if self.read + length > SUMMARY_SCAN {
+                self.over = true;
+                return;
+            }
+            let line = if self.partial.is_empty() {
+                bytes[..end].to_vec()
+            } else {
+                let mut whole = std::mem::take(&mut self.partial);
+                whole.extend_from_slice(&bytes[..end]);
+                whole
+            };
+            self.read += length;
+            self.count(&line);
+            bytes = &bytes[end + 1..];
+        }
     }
-    let scope = if partial { format!(" (first {} bytes read)", buf.len()) } else { String::new() };
-    // The kept file is raw: quote and name what the reply would show.
-    let raw = buf;
-    let mut buf = Vec::with_capacity(raw.len());
-    let mut cleaner = Cleaner::default();
-    cleaner.feed(&raw, &mut |b: &[u8]| buf.extend_from_slice(b));
-    cleaner.end(&mut |b: &[u8]| buf.extend_from_slice(b));
-    drop(raw);
-    let mut files: std::collections::HashMap<&[u8], (usize, usize)> = std::collections::HashMap::new();
-    let (mut lines, mut named, mut errors, mut warnings) = (0, 0, 0, 0);
-    // Lines that may be quoted: errors, then warnings.
-    let (mut error_lines, mut warning_lines) = (Vec::new(), Vec::new());
-    let body = buf.strip_suffix(b"\n").unwrap_or(&buf);
-    for (n, line) in body.split(|&b| b == b'\n').enumerate() {
+
+    fn count(&mut self, line: &[u8]) {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        lines += 1;
+        self.lines += 1;
         if let Some(name) = file_named(line) {
-            named += 1;
-            let first = files.len();
-            files.entry(name).or_insert((first, 0)).1 += 1;
+            self.named += 1;
+            let first = self.files.len();
+            self.files.entry(name.to_vec()).or_insert((first, 0)).1 += 1;
         }
         let (count, quotes) = match issue(line) {
-            Some(true) => (&mut errors, &mut error_lines),
-            Some(false) => (&mut warnings, &mut warning_lines),
-            None => continue,
+            Some(true) => (&mut self.errors, &mut self.error_lines),
+            Some(false) => (&mut self.warnings, &mut self.warning_lines),
+            None => return,
         };
         *count += 1;
-        let number = n as u64 + 1;
-        if quotes.len() < QUOTED && cut.is_none_or(|(first, end)| (first..=end).contains(&number)) {
+        let in_head = self.read <= self.head_cap;
+        if quotes.iter().filter(|q| q.1 == in_head).count() < QUOTED {
             let shown: String = String::from_utf8_lossy(line).trim().chars().take(160).collect();
-            quotes.push((number, shown));
+            quotes.push((self.lines, in_head, shown));
         }
     }
-    warning_lines.truncate(QUOTED - error_lines.len());
-    let mut quoted = error_lines;
-    quoted.append(&mut warning_lines);
-    quoted.sort_unstable_by_key(|&(number, _)| number);
-    let mut out = String::new();
-    if files.len() >= 2 && named * 2 >= lines {
-        let mut most: Vec<(&[u8], (usize, usize))> = files.into_iter().collect();
-        most.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.1.0.cmp(&b.1.0)));
-        let list: Vec<String> =
-            most.iter().take(NAMED).map(|(name, (_, count))| format!("{} ({count})", String::from_utf8_lossy(name))).collect();
-        let more = if most.len() > NAMED { ", …" } else { "" };
-        out.push_str(&format!("[summary: {named} lines name {} files: {}{more}{scope}]\n", most.len(), list.join(", ")));
+
+    /// The summary lines, quoting from the lines `cut` (first and last,
+    /// counted from 1) when the reply leaves lines out.
+    fn render(mut self, cut: Option<(u64, u64)>) -> String {
+        if !self.over && !self.partial.is_empty() {
+            let line = std::mem::take(&mut self.partial);
+            // Unended, so never inside the head a reply keeps.
+            self.read += line.len() as u64 + 1;
+            self.count(&line);
+        }
+        let scope = if self.over { format!(" (first {} bytes read)", self.read) } else { String::new() };
+        let quotable = |quotes: Vec<Quote>| -> Vec<(u64, String)> {
+            let wanted = |n: u64| cut.is_none_or(|(first, end)| (first..=end).contains(&n));
+            quotes.into_iter().filter(|q| wanted(q.0)).take(QUOTED).map(|(n, _, shown)| (n, shown)).collect()
+        };
+        let mut quoted = quotable(self.error_lines);
+        let mut warning_lines = quotable(self.warning_lines);
+        warning_lines.truncate(QUOTED - quoted.len());
+        quoted.append(&mut warning_lines);
+        quoted.sort_unstable_by_key(|&(number, _)| number);
+        let mut out = String::new();
+        if self.files.len() >= 2 && self.named as u64 * 2 >= self.lines {
+            let mut most: Vec<(Vec<u8>, (usize, usize))> = self.files.into_iter().collect();
+            most.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.1.0.cmp(&b.1.0)));
+            let list: Vec<String> =
+                most.iter().take(NAMED).map(|(name, (_, count))| format!("{} ({count})", String::from_utf8_lossy(name))).collect();
+            let more = if most.len() > NAMED { ", …" } else { "" };
+            out.push_str(&format!("[summary: {} lines name {} files: {}{more}{scope}]\n", self.named, most.len(), list.join(", ")));
+        }
+        let (errors, warnings) = (self.errors, self.warnings);
+        if errors + warnings > 0 {
+            let count = |n: usize, what: &str| format!("{n} {what} line{}", if n == 1 { "" } else { "s" });
+            let kinds = [(errors, "error"), (warnings, "warning")];
+            let counts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|&(n, w)| count(n, w)).collect();
+            out.push_str(&format!("[summary: {}{scope}]\n", counts.join(", ")));
+            out.extend(quoted.into_iter().map(|(number, shown)| format!("[line {number}: {shown}]\n")));
+        }
+        out
     }
-    if errors + warnings > 0 {
-        let count = |n: usize, what: &str| format!("{n} {what} line{}", if n == 1 { "" } else { "s" });
-        let kinds = [(errors, "error"), (warnings, "warning")];
-        let counts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|&(n, w)| count(n, w)).collect();
-        out.push_str(&format!("[summary: {}{scope}]\n", counts.join(", ")));
-        out.extend(quoted.into_iter().map(|(number, shown)| format!("[line {number}: {shown}]\n")));
-    }
-    out
 }
 
 /// Whether `hay` holds `needle`, ASCII case ignored.
