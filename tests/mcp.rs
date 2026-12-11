@@ -9,6 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -19,6 +20,8 @@ struct Client {
     stdin: Option<ChildStdin>,
     lines: Receiver<Value>,
     next_id: u64,
+    /// What the server wrote to stderr, shown when it stops replying.
+    stderr: Arc<Mutex<String>>,
 }
 
 impl Client {
@@ -46,7 +49,7 @@ impl Client {
             .envs(vars.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(flags)
             .spawn()
             .unwrap();
@@ -60,7 +63,15 @@ impl Client {
                 }
             }
         });
-        let mut c = Self { stdin: child.stdin.take(), child, lines, next_id: 1 };
+        let stderr = Arc::new(Mutex::new(String::new()));
+        let (pipe, sink) = (child.stderr.take().unwrap(), stderr.clone());
+        std::thread::spawn(move || {
+            for line in BufReader::new(pipe).lines() {
+                let Ok(line) = line else { break };
+                sink.lock().unwrap().push_str(&format!("{line}\n"));
+            }
+        });
+        let mut c = Self { stdin: child.stdin.take(), child, lines, next_id: 1, stderr };
         let init = c.request(
             "initialize",
             json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}),
@@ -96,7 +107,7 @@ impl Client {
             match self.lines.recv_timeout(left) {
                 Ok(m) if m.get("id") == Some(&json!(id)) => return m,
                 Ok(_) => {}
-                Err(e) => panic!("no reply to {id}: {e:?}"),
+                Err(e) => panic!("no reply to {id}: {e:?}; stderr: {:?}", self.stderr.lock().unwrap()),
             }
         }
     }
