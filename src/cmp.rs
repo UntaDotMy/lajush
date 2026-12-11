@@ -110,14 +110,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
                 Mode::Silent => return 1,
                 Mode::First => {
                     let text = if print_bytes {
-                        format!(
-                            "{na} {nb} differ: byte {}, line {line} is {:3o} {} {:3o} {}\n",
-                            k + 1,
-                            a[k],
-                            show(a[k]),
-                            b[k],
-                            show(b[k])
-                        )
+                        format!("{na} {nb} differ: byte {}, line {line} is {:3o} {} {:3o} {}\n", k + 1, a[k], show(a[k]), b[k], show(b[k]))
                     } else {
                         format!("{na} {nb} differ: byte {}, line {line}\n", k + 1)
                     };

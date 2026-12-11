@@ -135,8 +135,10 @@ fn dump(out: &mut impl Write, bytes: &[u8], o: &Options, name: Option<&str>) -> 
             if let Some(var) = &var {
                 writeln!(out, "unsigned char {var}[] = {{")?;
             }
-            let lines: Vec<String> =
-                data.chunks(cols).map(|c| format!("  {}", c.iter().map(|&b| format!("0x{}", hex(b))).collect::<Vec<_>>().join(", "))).collect();
+            let lines: Vec<String> = data
+                .chunks(cols)
+                .map(|c| format!("  {}", c.iter().map(|&b| format!("0x{}", hex(b))).collect::<Vec<_>>().join(", ")))
+                .collect();
             if !lines.is_empty() {
                 writeln!(out, "{}", lines.join(",\n"))?;
             }
@@ -214,7 +216,10 @@ mod tests {
     #[test]
     fn dumps_as_xxd_does() {
         assert_eq!(show(b"hello\n", &opts(Mode::Dump)), "00000000: 6865 6c6c 6f0a                           hello.\n");
-        assert_eq!(show(b"hello\n", &Options { cols: Some(4), ..opts(Mode::Dump) }), "00000000: 6865 6c6c  hell\n00000004: 6f0a       o.\n");
+        assert_eq!(
+            show(b"hello\n", &Options { cols: Some(4), ..opts(Mode::Dump) }),
+            "00000000: 6865 6c6c  hell\n00000004: 6f0a       o.\n"
+        );
         assert_eq!(
             show(b"hello\n", &Options { group: Some(1), ..opts(Mode::Dump) }),
             "00000000: 68 65 6c 6c 6f 0a                                hello.\n"

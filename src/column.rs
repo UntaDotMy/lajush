@@ -42,10 +42,12 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             },
             None => (a[1..2].to_owned(), (a.len() > 2).then(|| a[2..].to_owned())),
         };
-        let mut value = || inline.clone().or_else(|| {
-            i += 1;
-            args.get(i - 1).map(|s| (*s).to_owned())
-        });
+        let mut value = || {
+            inline.clone().or_else(|| {
+                i += 1;
+                args.get(i - 1).map(|s| (*s).to_owned())
+            })
+        };
         match key.as_str() {
             "t" | "table" => o.table = true,
             "x" | "fillrows" => o.across = true,
@@ -138,9 +140,7 @@ fn fill(out: &mut impl Write, lines: &[String], o: &Options) -> io::Result<()> {
     let rows = lines.len().div_ceil(cols);
     for r in 0..rows {
         let mut line = String::new();
-        let items: Vec<&String> = (0..cols)
-            .filter_map(|c| lines.get(if o.across { r * cols + c } else { c * rows + r }))
-            .collect();
+        let items: Vec<&String> = (0..cols).filter_map(|c| lines.get(if o.across { r * cols + c } else { c * rows + r })).collect();
         for (k, item) in items.iter().enumerate() {
             line.push_str(item);
             if k + 1 < items.len() {

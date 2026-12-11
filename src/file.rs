@@ -45,7 +45,10 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         }
     }
     if names.is_empty() {
-        let _ = writeln!(io.err, "Usage: file [-bchikLlNnprsSvzZ0] [--apple] [--extension] [--mime-encoding]\n            [--mime-type] [-e <testname>] [-F <separator>]  [-f <namefile>]\n            [-m <magicfiles>] [-P <parameter=value>] [--exclude-quiet]\n            <file> ...");
+        let _ = writeln!(
+            io.err,
+            "Usage: file [-bchikLlNnprsSvzZ0] [--apple] [--extension] [--mime-encoding]\n            [--mime-type] [-e <testname>] [-F <separator>]  [-f <namefile>]\n            [-m <magicfiles>] [-P <parameter=value>] [--exclude-quiet]\n            <file> ..."
+        );
         return 1;
     }
     for name in names {
@@ -116,7 +119,8 @@ fn binary(b: &[u8]) -> Option<(String, &'static str)> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         let mut words = "PNG image data".to_owned();
         if b.get(12..16) == Some(b"IHDR")
-            && let (Some(w), Some(h), Some(&depth), Some(&color), Some(&interlace)) = (be32(b, 16), be32(b, 20), b.get(24), b.get(25), b.get(28))
+            && let (Some(w), Some(h), Some(&depth), Some(&color), Some(&interlace)) =
+                (be32(b, 16), be32(b, 20), b.get(24), b.get(25), b.get(28))
         {
             let color = match color {
                 0 => "grayscale",
