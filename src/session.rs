@@ -215,21 +215,12 @@ impl Session {
                 Err(RecvTimeoutError::Timeout) => {}
             }
         };
-        // Diagnostic, to be removed: where the time after a deadline goes.
-        #[cfg(debug_assertions)]
-        let at_end = start.elapsed();
         match status {
             Status::Done { .. } => self.current = Some(worker),
             Status::Background { .. } => self.retire(worker),
             _ => worker.stop(),
         }
-        #[cfg(debug_assertions)]
-        let at_stop = start.elapsed();
         self.replace();
-        #[cfg(debug_assertions)]
-        if matches!(status, Status::Timeout | Status::Cancelled) {
-            eprintln!("session timing: loop ended {at_end:?}, worker stopped {at_stop:?}, replaced {:?}", start.elapsed());
-        }
         let made = stdout.total() + stderr.total();
         let ((stdout, stdout_file), (stderr, stderr_file)) = (stdout.finish_kept(), stderr.finish_kept());
         Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed(), cached: false, made }
