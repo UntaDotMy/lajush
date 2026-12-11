@@ -311,6 +311,18 @@ fn spec(name: &str) -> Option<Spec> {
         "tr" => ("cdst", "", false),
         "seq" => ("w", "sf", false),
         "echo" => ("neE", "", false),
+        "rev" => ("", "", true),
+        "strings" => ("a", "nt", true),
+        "cmp" => ("lsb", "in", true),
+        "diff" => ("qsiwbuctaE", "UC", true),
+        "column" => ("tx", "sc", true),
+        "file" => ("bi", "", true),
+        "od" => ("bcdosxv", "AtNj", true),
+        "tac" => ("br", "s", true),
+        "base64" => ("di", "w", true),
+        // `-c` reads the files a list names: not followed, so left out.
+        "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" | "b2sum" | "cksum" => ("btz", "", true),
+        "jq" => ("rcSjanCMe", "", true),
         _ => return None,
     };
     Some(Spec { flags, valued, files })
@@ -373,6 +385,18 @@ fn operands(stage: &[String]) -> Option<Vec<String>> {
             return None;
         }
         operands.remove(0);
+    }
+    // jq's first operand is the filter; one reading the clock, the
+    // environment or more input is not cached.
+    if name == "jq" {
+        if operands.is_empty() {
+            return None;
+        }
+        let filter = operands.remove(0);
+        let words = ["now", "env", "$ENV", "input", "$__loc__", "debug", "stderr", "halt"];
+        if words.iter().any(|w| filter.contains(w)) {
+            return None;
+        }
     }
     if name == "uniq" && operands.len() > 1 {
         return None;
