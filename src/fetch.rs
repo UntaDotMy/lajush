@@ -23,6 +23,10 @@
 //! a page its server says is unchanged (by its `ETag`) is read from the
 //! copy kept.
 //!
+//! Of an HTML page only its content is shown: its main element when it has
+//! one, its menus, banners and side bars left out ([`crate::html::to_markdown`]);
+//! `--whole-page` shows all of it.
+//!
 //! Options: `-o FILE` (save the answer as it came), `--raw` (no markdown),
 //! `-H 'Name: value'`, `--max-bytes N` (default 10 MiB), `--timeout S`
 //! (default 30). Status: 0; 22 for an HTTP error (as `curl -f`), its body
@@ -36,7 +40,7 @@ use crate::tool::{Io, tool};
 
 tool!(Fetch, "fetch", "read a web page as markdown", run);
 
-const USAGE: &str = "usage: fetch [-o FILE] [--raw] [--fresh] [-H 'Name: value'] [--max-bytes N] [--timeout S] [--section TEXT | --find TEXT | --query WORDS | --lines A-B | --full] URL";
+const USAGE: &str = "usage: fetch [-o FILE] [--raw] [--whole-page] [--fresh] [-H 'Name: value'] [--max-bytes N] [--timeout S] [--section TEXT | --find TEXT | --query WORDS | --lines A-B | --full] URL";
 
 /// An answer.
 #[derive(Clone)]
@@ -140,6 +144,8 @@ struct Options {
     url: Option<String>,
     output: Option<String>,
     raw: bool,
+    /// The whole page, menus, banners and side bars too ([`crate::html::to_markdown`]).
+    whole_page: bool,
     /// Ask the server even when the page was kept less than [`KEEP`] ago.
     fresh: bool,
     headers: Vec<String>,
@@ -154,6 +160,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
         url: None,
         output: None,
         raw: false,
+        whole_page: false,
         fresh: false,
         headers: Vec::new(),
         max_bytes: 10 << 20,
@@ -174,6 +181,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
         match a {
             "-o" | "--output" => o.output = Some(value()?),
             "--raw" => o.raw = true,
+            "--whole-page" => o.whole_page = true,
             "--fresh" => o.fresh = true,
             "-H" | "--header" => o.headers.push(value()?),
             "--max-bytes" => o.max_bytes = value()?.parse().map_err(|_| "--max-bytes takes a number".to_owned())?,
@@ -316,7 +324,7 @@ fn show(io: &mut Io, o: &Options, url: &str, response: Response) -> u8 {
     }
     let kind = response.content_type.to_ascii_lowercase();
     let shown = if !o.raw && (kind.contains("html") || (kind.is_empty() && looks_like_html(&response.body))) {
-        let markdown = crate::html::to_markdown(&String::from_utf8_lossy(&response.body), url);
+        let markdown = crate::html::to_markdown(&String::from_utf8_lossy(&response.body), url, o.whole_page);
         crate::outline::show(&markdown, crate::outline::Kind::Markdown, &o.ask).map(String::into_bytes)
     } else if (is_text(&kind, &response.body) || o.raw) && o.ask.any() {
         crate::outline::show(&String::from_utf8_lossy(&response.body), crate::outline::Kind::Code, &o.ask).map(String::into_bytes)

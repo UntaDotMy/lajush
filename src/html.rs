@@ -1,8 +1,10 @@
 //! HTML read as markdown, for `fetch`: headings, paragraphs, links (made
 //! absolute against the page's address), lists, code, quotes, emphasis,
 //! images and simple tables. Scripts, styles, the head and other parts
-//! no reader sees are left out. A small, forgiving tokenizer of its own,
-//! enough for what pages hold; it never fails, at worst it keeps text.
+//! no reader sees are left out, and so are a page's menus, banners and side
+//! bars unless the whole page is asked for ([`to_markdown`]). A small,
+//! forgiving tokenizer of its own, enough for what pages hold; it never
+//! fails, at worst it keeps text.
 
 /// Elements whose content is not shown.
 const HIDDEN: &[&str] = &["head", "script", "style", "noscript", "template", "svg", "iframe", "object", "canvas", "select"];
@@ -31,9 +33,55 @@ const BLOCKS: &[&str] = &[
     "center",
 ];
 
-/// The markdown of `html`, links made absolute against `base`.
-pub fn to_markdown(html: &str, base: &str) -> String {
-    let mut w = Writer { out: String::new(), base: base.to_owned(), ..Writer::default() };
+/// Elements that never have content or a closing tag.
+const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+
+/// ARIA roles of the parts around a page's content.
+const CHROME_ROLES: &[&str] = &["navigation", "banner", "contentinfo", "complementary", "search"];
+
+/// When the content found is shorter than this (characters that are not
+/// blank), the whole page is shown instead: on a page built unusually,
+/// leaving parts out could leave next to nothing.
+const CONTENT_MIN: usize = 200;
+
+/// The markdown of `html`, links made absolute against `base`: the page's
+/// content only, unless `whole_page`. The content is the page's `<main>`
+/// (or the element whose role is `main`) when it has one; and wherever it
+/// is, navigation (`<nav>`, role `navigation` or `search`) is left out, as
+/// are `<header>`, `<footer>` and `<aside>` (and roles `banner`,
+/// `contentinfo`, `complementary`) outside an `<article>` or the main
+/// element: menus, banners and side bars repeat on every page and are not
+/// what was asked for. When that leaves under [`CONTENT_MIN`] characters,
+/// the whole page is shown.
+pub fn to_markdown(html: &str, base: &str, whole_page: bool) -> String {
+    if whole_page {
+        return convert(html, base, Filter::None);
+    }
+    let lower = html.to_ascii_lowercase();
+    let has_main = lower.match_indices("<main").any(|(at, _)| lower[at + 5..].starts_with(['>', ' ', '\t', '\n', '\r', '/']))
+        || ["role=\"main\"", "role='main'", "role=main"].iter().any(|r| lower.contains(r));
+    let content = convert(html, base, if has_main { Filter::MainOnly } else { Filter::Chrome });
+    if content.chars().filter(|c| !c.is_whitespace()).count() >= CONTENT_MIN {
+        return content;
+    }
+    let whole = convert(html, base, Filter::None);
+    if whole.len() > content.len() { whole } else { content }
+}
+
+/// What [`convert`] leaves out.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Filter {
+    /// Nothing.
+    #[default]
+    None,
+    /// The parts around the content ([`to_markdown`]).
+    Chrome,
+    /// Those, and everything outside the main element.
+    MainOnly,
+}
+
+fn convert(html: &str, base: &str, filter: Filter) -> String {
+    let mut w = Writer { out: String::new(), base: base.to_owned(), filter, ..Writer::default() };
     let b = html.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -56,13 +104,15 @@ pub fn to_markdown(html: &str, base: &str) -> String {
                         });
                         continue;
                     }
-                    w.tag(&tag);
+                    w.element(&tag);
                 }
                 continue;
             }
         }
         let next = b[i + 1..].iter().position(|&c| c == b'<').map_or(b.len(), |at| i + 1 + at);
-        w.text(&decode_entities(&html[i..next]));
+        if w.shown() {
+            w.text(&decode_entities(&html[i..next]));
+        }
         i = next;
     }
     w.finish()
@@ -297,9 +347,77 @@ struct Writer {
     row_cells: usize,
     rows: usize,
     first_row_cells: usize,
+    /// What is left out ([`to_markdown`]).
+    filter: Filter,
+    /// The element being left out, and how many elements of its name are
+    /// open inside it and it: it ends when that is 0.
+    skip: Option<(String, usize)>,
+    /// With [`Filter::MainOnly`], the main element being shown, counted as
+    /// `skip` is; nothing is shown outside it.
+    main: Option<(String, usize)>,
+    /// Open `<article>` elements.
+    articles: usize,
+}
+
+/// One more or one fewer open element of `open`'s name, for `tag`: `true`
+/// when the last one has closed.
+fn count(open: &mut (String, usize), tag: &Tag) -> bool {
+    if open.0 == tag.name && !tag.self_closing && !VOID.contains(&tag.name.as_str()) {
+        if tag.closing {
+            open.1 -= 1;
+        } else {
+            open.1 += 1;
+        }
+    }
+    open.1 == 0
 }
 
 impl Writer {
+    /// Whether text here is shown.
+    fn shown(&self) -> bool {
+        self.skip.is_none() && (self.filter != Filter::MainOnly || self.main.is_some())
+    }
+
+    /// A tag, unless it is in or starts a part left out ([`to_markdown`]).
+    fn element(&mut self, tag: &Tag) {
+        if let Some(open) = self.skip.as_mut() {
+            if count(open, tag) {
+                self.skip = None;
+            }
+            return;
+        }
+        let opens = !tag.closing && !tag.self_closing && !VOID.contains(&tag.name.as_str());
+        let role = tag.attr("role").unwrap_or("").to_ascii_lowercase();
+        if self.filter == Filter::MainOnly {
+            match self.main.as_mut() {
+                Some(open) => {
+                    if count(open, tag) {
+                        self.main = None;
+                    }
+                }
+                None if opens && (tag.name == "main" || role == "main") => self.main = Some((tag.name.clone(), 1)),
+                None => return,
+            }
+        }
+        if self.filter != Filter::None && !tag.closing {
+            let in_content = self.articles > 0 || self.main.is_some();
+            let around = tag.name == "nav"
+                || role == "navigation"
+                || role == "search"
+                || (!in_content && (matches!(tag.name.as_str(), "header" | "footer" | "aside") || CHROME_ROLES.contains(&role.as_str())));
+            if around {
+                // An element with no content (an image) is only dropped.
+                if opens {
+                    self.skip = Some((tag.name.clone(), 1));
+                }
+                return;
+            }
+        }
+        if tag.name == "article" && !tag.self_closing {
+            self.articles = if tag.closing { self.articles.saturating_sub(1) } else { self.articles + 1 };
+        }
+        self.tag(tag);
+    }
     /// Ends the current line with `n` line breaks in all (`n` = 2 leaves a
     /// blank line).
     fn breaks(&mut self, n: usize) {
@@ -490,7 +608,7 @@ mod tests {
                     <ol><li>one</li><li>two</li></ol><blockquote><p>said</p></blockquote>\
                     <table><tr><th>k</th><th>v</th></tr><tr><td>a</td><td>1</td></tr></table></body></html>";
         assert_eq!(
-            to_markdown(html, "https://e.org/dir/page"),
+            to_markdown(html, "https://e.org/dir/page", false),
             "## Title\n\nA *b* [link](https://e.org/dir/x/y)\n\n1. one\n2. two\n\n> said\n\n| k | v |\n| --- | --- |\n| a | 1 |\n"
         );
     }
@@ -498,10 +616,47 @@ mod tests {
     #[test]
     fn text_outside_ascii_is_kept() {
         let page = "<p>é</p><p>日本 <a href=\"/x\">リンク</a></p>";
-        assert_eq!(to_markdown(page, "https://e.org/"), "é\n\n日本 [リンク](https://e.org/x)\n");
+        assert_eq!(to_markdown(page, "https://e.org/", false), "é\n\n日本 [リンク](https://e.org/x)\n");
         // A link closed after the quote around it was rewritten starts inside
         // a character now: its text is left as it is, never a panic.
-        assert_eq!(to_markdown("<blockquote>日<a href=\"/a\">本</blockquote></a>", "https://e.org/"), "> 日本\n");
+        assert_eq!(to_markdown("<blockquote>日<a href=\"/a\">本</blockquote></a>", "https://e.org/", false), "> 日本\n");
+    }
+
+    /// Enough text (over `CONTENT_MIN` characters) to count as content.
+    fn body() -> String {
+        "words of the article itself. ".repeat(10)
+    }
+
+    #[test]
+    fn menus_banners_and_side_bars_are_left_out() {
+        let page = format!(
+            "<header><a href=\"/\">Site</a></header><nav><ul><li><a href=\"/a\">A</a></li><nav>inner</nav><li>B</li></ul></nav>\
+             <div role=\"navigation\"><div>menu</div></div><article><header><h1>Title</h1></header><p>{}</p>\
+             <aside>a note</aside><footer>by me</footer></article><aside>ads</aside><img role=\"banner\" src=\"/b.png\"><p>after</p>\
+             <footer>copyright</footer>",
+            body()
+        );
+        let got = to_markdown(&page, "https://e.org/", false);
+        assert_eq!(got, format!("# Title\n\n{}\n\na note\n\nby me\n\nafter\n", body().trim_end()));
+        let whole = to_markdown(&page, "https://e.org/", true);
+        for kept in ["[Site](https://e.org/)", "inner", "menu", "ads", "copyright"] {
+            assert!(whole.contains(kept), "{kept}: {whole}");
+        }
+    }
+
+    #[test]
+    fn with_a_main_element_only_it_is_shown() {
+        let page = format!("<p>before</p><div><main class=x><h2>Doc</h2><div><p>{}</p></div></main></div><p>after</p>", body());
+        assert_eq!(to_markdown(&page, "https://e.org/", false), format!("## Doc\n\n{}\n", body().trim_end()));
+        let page = format!("<p>before</p><div role=\"main\"><div><p>{}</p></div></div><p>after</p>", body());
+        assert_eq!(to_markdown(&page, "https://e.org/", false), format!("{}\n", body().trim_end()));
+    }
+
+    #[test]
+    fn a_page_left_with_too_little_is_shown_whole() {
+        // An unclosed <nav> would leave nothing.
+        let page = format!("<nav>menu<p>{}</p>", body());
+        assert_eq!(to_markdown(&page, "https://e.org/", false), format!("menu\n\n{}\n", body().trim_end()));
     }
 
     #[test]

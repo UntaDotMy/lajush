@@ -1979,6 +1979,13 @@ fn serve_pages() -> u16 {
                     let parts: String = (1..=4).map(|n| format!("<h2>Part {n}</h2><p>{}</p>", "word ".repeat(200))).collect();
                     ("200 OK", "text/html", format!("<html><body>{parts}</body></html>"), String::new())
                 }
+                "/site" => {
+                    let body = format!(
+                        "<nav><ul><li><a href=\"/\">Home</a></li></ul></nav><main><h2>Site doc</h2><p>{}</p></main><footer>copyright</footer>",
+                        "word ".repeat(60)
+                    );
+                    ("200 OK", "text/html", format!("<html><body>{body}</body></html>"), String::new())
+                }
                 "/moved" => ("301 Moved Permanently", "text/plain", String::new(), "Location: /page\r\n".to_owned()),
                 "/private" => ("302 Found", "text/plain", String::new(), "Location: http://10.1.2.3/x\r\n".to_owned()),
                 // As Marginalia's search API: its one result names the query
@@ -2042,6 +2049,10 @@ fn fetch_reads_pages_as_markdown() {
             String::new(),
         ),
         (format!("fetch {url}/tagged?{run}; fetch --fresh {url}/tagged?{run}"), "tagged 1\ntagged 1\n".to_owned(), String::new()),
+        // Of a page only its content is shown: here its main element, not
+        // its menu or footer; `--whole-page` shows those too.
+        (format!("fetch {url}/site"), format!("## Site doc\n\n{}\n", "word ".repeat(60).trim_end()), String::new()),
+        (format!("fetch --whole-page {url}/site | head -1"), format!("- [Home]({url}/)\n"), String::new()),
         // A long page comes as a map of its headings, then a part of it.
         (format!("fetch {url}/long | grep -c '^[0-9]*: ## Part'"), "4\n".to_owned(), String::new()),
         (format!("fetch --section 'part 2' {url}/long | sed -n 2p"), "## Part 2\n".to_owned(), String::new()),
