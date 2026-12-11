@@ -1224,7 +1224,11 @@ fn a_relay_moves_to_an_update_between_calls() {
     let (again, _) = c.call(json!({"command": "cat f.txt", "cwd": cwd}));
     assert!(again.ends_with(" · cached]"), "{again}");
 
-    std::fs::copy(&program, dir.join("lajush.exe.update")).unwrap();
+    // A later release: other bytes (a relay knows an update by its content).
+    // Bytes past the end of a Windows program are not read when it runs.
+    let mut later = std::fs::read(&program).unwrap();
+    later.push(0);
+    std::fs::write(dir.join("lajush.exe.update"), later).unwrap();
     let (moved, _) = c.call(json!({"command": "cat f.txt", "cwd": cwd}));
     assert!(moved.starts_with("x\nx\n") && !moved.contains("cached"), "{moved}");
     assert!(kept.is_file(), "{} went with the move", kept.display());
