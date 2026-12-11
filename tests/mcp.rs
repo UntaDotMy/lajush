@@ -783,6 +783,64 @@ fn a_repeated_output_is_named_not_sent_again() {
     }
 }
 
+/// When the same command in the same folder gives a different stdout, of at
+/// least `LAJUSH_SAME_MIN` bytes and cut neither time, the reply holds only
+/// the lines that changed, as unified-diff hunks with two lines around each,
+/// under a line naming a file that holds all of it. Where the hunks would
+/// not be under half the output, it is sent whole. `LAJUSH_DELTA=off` sends
+/// it whole always.
+#[test]
+fn a_changed_output_is_sent_as_the_lines_that_changed() {
+    let dir = scratch("delta");
+    let out = scratch("delta_out");
+    let lines = |changed: usize| -> String {
+        (1..=300).map(|i| if i == changed { "changed\n".to_owned() } else { format!("line {i}\n") }).collect()
+    };
+    let vars = [("LAJUSH_OUTPUT_DIR", out.to_str().unwrap()), ("LAJUSH_CACHE", "off")];
+    let mut c = Client::start_env(0, &vars);
+    let cwd = dir.to_str().unwrap();
+    let mut call = |command: &str| c.call(json!({"command": command, "cwd": cwd})).0;
+
+    std::fs::write(dir.join("f.txt"), lines(0)).unwrap();
+    let first = call("cat f.txt");
+    assert!(first.starts_with("line 1\nline 2\n"), "{first}");
+    std::fs::write(dir.join("f.txt"), lines(150)).unwrap();
+    let second = call("cat f.txt");
+    let head = second.lines().next().unwrap();
+    assert!(head.starts_with("[stdout changed since this command ran in this folder "), "{second}");
+    let path = head.split_once(" \"").unwrap().1.split_once('"').unwrap().0;
+    assert!(!path.contains('\\'), "{path}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), lines(150), "{head}");
+    let hunk = "@@ -148,5 +148,5 @@\n line 148\n line 149\n-line 150\n+changed\n line 151\n line 152\n";
+    assert_eq!(mask(&second), format!("{head}\n{hunk}[exit 0 · N ms]"));
+
+    // The same again is the same-output note; a change everywhere is sent whole.
+    let third = call("cat f.txt");
+    assert!(same_note(&third).is_some(), "{third}");
+    std::fs::write(dir.join("f.txt"), lines(0).replace("line", "LINE")).unwrap();
+    let whole = call("cat f.txt");
+    assert!(whole.starts_with("LINE 1\nLINE 2\n"), "{whole}");
+
+    // In a batch too, with stderr sent as usual.
+    std::fs::write(dir.join("f.txt"), lines(0)).unwrap();
+    let both = "cat f.txt; echo warn >&2";
+    c.batch(json!({"commands": [both], "cwd": cwd}));
+    std::fs::write(dir.join("f.txt"), lines(150)).unwrap();
+    let (batch, _) = c.batch(json!({"commands": [both], "cwd": cwd}));
+    assert!(batch.contains(&format!("\n{hunk}[stderr]\nwarn\n[exit 0 · ")), "{batch}");
+
+    // Turned off, and a bad value.
+    let mut c = Client::start_env(0, &[("LAJUSH_OUTPUT_DIR", out.to_str().unwrap()), ("LAJUSH_DELTA", "off")]);
+    std::fs::write(dir.join("f.txt"), lines(0)).unwrap();
+    c.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    std::fs::write(dir.join("f.txt"), lines(150)).unwrap();
+    let (text, _) = c.call(json!({"command": "cat f.txt", "cwd": cwd}));
+    assert!(text.starts_with("line 1\n") && text.contains("\nchanged\n"), "{text}");
+    let out = Command::new(env!("CARGO_BIN_EXE_lajush")).arg("mcp").env("LAJUSH_DELTA", "maybe").stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("LAJUSH_DELTA"), "{out:?}");
+}
+
 /// Sets `path`'s last write time `secs` seconds in the past, as an old file
 /// has; a file written within a few seconds is never cached.
 fn age(path: &Path, secs: u64) {
