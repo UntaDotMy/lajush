@@ -1,5 +1,5 @@
 //! End-to-end checks of `lajush install` and `lajush uninstall`, each run in
-//! a made-up profile folder (USERPROFILE and APPDATA point into a fresh
+//! a made-up profile folder (USERPROFILE and APPDATA, or HOME, point into a fresh
 //! directory), never the real one.
 
 use std::collections::BTreeMap;
@@ -27,13 +27,31 @@ fn profile(name: &str) -> PathBuf {
     dir
 }
 
+/// The folder the clients' APPDATA settings are under: `%APPDATA%` on
+/// Windows, `~/.config` on Unix.
 fn appdata(home: &Path) -> PathBuf {
-    home.join("AppData").join("Roaming")
+    if cfg!(windows) { home.join("AppData").join("Roaming") } else { home.join(".config") }
+}
+
+/// The variable naming the profile folder.
+const PROFILE_VAR: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
+/// This system's name for a program called `stem`: `lajush.exe`, `lajush`.
+fn program(stem: &str) -> String {
+    format!("{stem}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Makes `link` a symbolic link to the file `real`.
+fn link_file(real: &Path, link: &Path) {
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(real, link).expect("make a file link (the CI runner may make links)");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(real, link).expect("make a file link");
 }
 
 fn command(exe: &Path, home: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(exe);
-    cmd.args(args).env("USERPROFILE", home).env("APPDATA", appdata(home));
+    cmd.args(args).env("USERPROFILE", home).env("APPDATA", appdata(home)).env("HOME", home);
     for name in MOVERS {
         cmd.env_remove(name);
     }
@@ -276,7 +294,7 @@ fn a_path_with_a_space_and_an_apostrophe_is_written_so_clients_read_it_back() {
     mark(&home, &["cursor", "codex"]);
     let dir = home.join("it's a dir");
     std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("lajush.exe");
+    let exe = dir.join(program("lajush"));
     std::fs::copy(EXE, &exe).unwrap();
     let out = command(&exe, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -321,9 +339,9 @@ fn omp_and_pi_are_left_alone_when_their_folder_is_moved() {
 #[test]
 fn without_a_profile_folder_it_stops() {
     let home = profile("noprofile");
-    let out = command(Path::new(EXE), &home, &["install"]).env_remove("USERPROFILE").output().unwrap();
+    let out = command(Path::new(EXE), &home, &["install"]).env_remove(PROFILE_VAR).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("USERPROFILE"), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(PROFILE_VAR), "{}", text(&out.stderr));
 }
 
 #[test]
@@ -334,7 +352,7 @@ fn a_settings_file_that_is_a_link_is_left_alone() {
     std::fs::create_dir_all(real.parent().unwrap()).unwrap();
     std::fs::write(&real, "{}").unwrap();
     let link = home.join(".cursor").join("mcp.json");
-    std::os::windows::fs::symlink_file(&real, &link).expect("make a file link (the CI runner may make links)");
+    link_file(&real, &link);
     let out = run(&home, &["install"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
@@ -415,7 +433,7 @@ fn a_rules_file_that_is_a_link_is_left_alone() {
     std::fs::create_dir_all(real.parent().unwrap()).unwrap();
     std::fs::write(&real, "# Mine\n").unwrap();
     let link = home.join(".grok").join("AGENTS.md");
-    std::os::windows::fs::symlink_file(&real, &link).expect("make a file link (the CI runner may make links)");
+    link_file(&real, &link);
     let out = run(&home, &["install"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("link"), "{}", text(&out.stderr));
@@ -513,7 +531,7 @@ fn a_hook_that_cannot_be_taken_out_keeps_the_servers_of_every_client_that_reads_
     std::fs::create_dir_all(real.parent().unwrap()).unwrap();
     std::fs::copy(&settings, &real).unwrap();
     std::fs::remove_file(&settings).unwrap();
-    std::os::windows::fs::symlink_file(&real, &settings).expect("make a file link (the CI runner may make links)");
+    link_file(&real, &settings);
     let out = run(&home, &["uninstall"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(json_at(&home.join(".claude.json"))["mcpServers"]["lajush"]["command"], EXE, "claude-code keeps its server beside its hook");
@@ -589,13 +607,13 @@ fn a_hook_from_lajush_in_another_folder_is_replaced_not_doubled() {
 fn a_renamed_copy_adds_no_hook_that_uninstall_could_not_find() {
     let home = profile("hookrenamed");
     mark(&home, &["claude-code"]);
-    let exe = home.join("lajush (1).exe");
+    let exe = home.join(program("lajush (1)"));
     std::fs::copy(EXE, &exe).unwrap();
     let out = command(&exe, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(!claude_settings(&home).exists(), "no hook from a copy named otherwise");
     let said = text(&out.stdout);
-    assert!(said.contains("hook left out") && said.contains("lajush.exe"), "{said}");
+    assert!(said.contains("hook left out") && said.contains(&program("lajush")), "{said}");
 }
 
 #[test]
@@ -630,8 +648,12 @@ fn the_cursor_hook_goes_in_and_comes_out_byte_for_byte_with_or_without_a_file() 
     assert_eq!(v["version"], 1, "{v}");
     let line = v["hooks"]["beforeShellExecution"][0]["command"].as_str().unwrap().to_owned();
     assert_eq!(line, hook_line(EXE, "cursor"));
-    // Run through PowerShell, as Cursor runs hooks on Windows, the line denies the call.
+    // Run through PowerShell, as Cursor runs hooks on Windows (elsewhere a
+    // POSIX shell), the line denies the call.
+    #[cfg(windows)]
     let denied = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &line]).output().unwrap();
+    #[cfg(unix)]
+    let denied = Command::new("sh").args(["-c", &line]).output().unwrap();
     assert_eq!(denied.status.code(), Some(0), "{}", text(&denied.stderr));
     assert_eq!(serde_json::from_slice::<Value>(&denied.stdout).unwrap()["permission"], "deny");
     let out = run(&home, &["uninstall"]);
@@ -689,7 +711,7 @@ fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
     assert!(line_hooks(&home).iter().all(|f| f.exists()), "{:?}", line_hooks(&home));
     let spaced = home.join("a b");
     std::fs::create_dir_all(&spaced).unwrap();
-    let exe = spaced.join("lajush.exe");
+    let exe = spaced.join(program("lajush"));
     std::fs::copy(EXE, &exe).unwrap();
     let out = command(&exe, &home, &["uninstall"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -703,10 +725,10 @@ fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
     assert!(said.contains("hook left out") && said.contains("folder"), "{said}");
 
     // A renamed copy there is told about its name first.
-    let renamed = spaced.join("lajush (1).exe");
+    let renamed = spaced.join(program("lajush (1)"));
     std::fs::copy(EXE, &renamed).unwrap();
     let said = text(&command(&renamed, &home, &["install"]).output().unwrap().stdout);
-    assert!(said.contains("not lajush.exe"), "{said}");
+    assert!(said.contains(&format!("not {}", program("lajush"))), "{said}");
 }
 
 #[test]
@@ -897,7 +919,7 @@ fn the_antigravity_hook_is_a_named_hook_that_comes_out_byte_for_byte() {
     assert!(!backup(&antigravity_hooks(&home)).exists());
 
     // A hook found by its name: a copy under another name on a safe path may write it.
-    let renamed = home.join("lajush-2.exe");
+    let renamed = home.join(program("lajush-2"));
     std::fs::copy(EXE, &renamed).unwrap();
     let out = command(&renamed, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -940,10 +962,10 @@ fn an_antigravity_hook_file_with_comments_or_an_unsafe_path_leaves_the_hook_out(
     // A hook found by its name: a renamed copy is told about its path, not its name.
     let spaced = home.join("a b");
     std::fs::create_dir_all(&spaced).unwrap();
-    let renamed = spaced.join("lajush (1).exe");
+    let renamed = spaced.join(program("lajush (1)"));
     std::fs::copy(EXE, &renamed).unwrap();
     let said = text(&command(&renamed, &home, &["install"]).output().unwrap().stdout);
-    assert!(said.contains("hook left out") && said.contains("folder") && !said.contains("not lajush.exe"), "{said}");
+    assert!(said.contains("hook left out") && said.contains("folder") && !said.contains(&format!("not {}", program("lajush"))), "{said}");
     assert!(!antigravity_hooks(&home).exists());
 }
 

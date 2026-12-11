@@ -49,16 +49,27 @@ const NAME: &str = "lajush";
 
 const TOML_TABLE: &[&str] = &["mcp_servers", NAME];
 
-/// The rule for agents put in the instructions file a client reads: what
-/// the lajush tools are, and to use them for shell commands.
-pub const RULE: &str = "## Shell commands go through lajush
+/// [`RULE`]'s text, naming the system lajush runs on.
+macro_rules! rule {
+    ($system:literal) => {
+        concat!("## Shell commands go through lajush
 
 When the lajush MCP server's tools are available to you, run shell commands with them, not with a built-in shell or terminal tool:
 
 - `run` runs one bash command line (`command`, with optional `cwd` and `timeout_ms`) and replies with its output and exit status.
 - `run_batch` runs several command lines (`commands`) side by side and replies with each one's output, in the order given.
 
-Each call starts a fresh shell: `cd`, variables and functions do not carry over to the next call, so pass `cwd` (or join steps with `&&` in one command line). lajush runs bash syntax natively on Windows, with grep, sed, awk, find and the coreutils built in.";
+Each call starts a fresh shell: `cd`, variables and functions do not carry over to the next call, so pass `cwd` (or join steps with `&&` in one command line). lajush runs bash syntax natively on ", $system, ", with grep, sed, awk, find and the coreutils built in.")
+    };
+}
+/// The rule for agents put in the instructions file a client reads: what
+/// the lajush tools are, and to use them for shell commands.
+#[cfg(windows)]
+pub const RULE: &str = rule!("Windows");
+#[cfg(target_os = "linux")]
+pub const RULE: &str = rule!("Linux");
+#[cfg(all(unix, not(target_os = "linux")))]
+pub const RULE: &str = rule!("Unix");
 
 /// lajush's longest command timeout, in seconds. A client that ends a tool
 /// call sooner by default is told this, so lajush's own timeout ends a call.
@@ -79,13 +90,23 @@ pub struct Places {
 }
 
 impl Places {
-    /// Reads the environment through `lookup`; USERPROFILE and APPDATA must be set.
+    /// Reads the environment through `lookup`. On Windows USERPROFILE and
+    /// APPDATA must be set; on Unix HOME, and the folder APPDATA stands for
+    /// is XDG_CONFIG_HOME, else `~/.config`.
     pub fn from_env(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, String> {
         let get = |name: &str| lookup(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         let need = |name: &str| get(name).ok_or_else(|| format!("{name} is not set, so the clients' folders cannot be found"));
+        #[cfg(windows)]
+        let (profile, roaming) = (need("USERPROFILE")?, need("APPDATA")?);
+        #[cfg(unix)]
+        let (profile, roaming) = {
+            let home = need("HOME")?;
+            let config = get("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            (home, config)
+        };
         Ok(Places {
-            profile: need("USERPROFILE")?,
-            roaming: need("APPDATA")?,
+            profile,
+            roaming,
             claude_config_dir: get("CLAUDE_CONFIG_DIR"),
             codex_home: get("CODEX_HOME"),
             grok_home: get("GROK_HOME"),
@@ -154,10 +175,17 @@ struct Hook {
     note: Option<&'static str>,
 }
 
-/// Whether `path` names a file called `lajush.exe`, the name by which
-/// uninstall knows a hook as lajush's.
+/// The program's file name uninstall knows a hook by: `lajush.exe` on
+/// Windows, `lajush` on Unix.
+const PROGRAM_NAME: &str = if cfg!(windows) { "lajush.exe" } else { "lajush" };
+
+/// Whether `path` names a file called [`PROGRAM_NAME`] (on Windows in any
+/// case), the name by which uninstall knows a hook as lajush's.
 fn is_lajush_exe(path: &str) -> bool {
-    Path::new(path).file_name().is_some_and(|n| n.eq_ignore_ascii_case("lajush.exe"))
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| if cfg!(windows) { n.eq_ignore_ascii_case(PROGRAM_NAME) } else { n == PROGRAM_NAME })
 }
 
 /// Whether a hook command line runs `lajush hook`, from wherever lajush was.
@@ -728,12 +756,17 @@ fn told(text: String) -> Result<Done, String> {
 /// runs a hook command gets: `<lajush> hook <client>`, or `None` when this
 /// program's path could be read otherwise by some shell.
 pub fn hook_command(exe: &str, client: &str) -> Option<String> {
-    // A drive letter, then only letters, digits, `-`, `_`, `.` and slashes:
-    // nothing cmd, PowerShell or bash would split, quote or expand. Bash
-    // drops backslashes, so the line has forward ones, which all three take.
+    // An absolute path (Windows: from a drive letter), then only letters,
+    // digits, `-`, `_`, `.` and slashes: nothing cmd, PowerShell or a POSIX
+    // shell would split, quote or expand. Bash drops backslashes, so the line
+    // has forward ones, which all of them take.
     let b = exe.as_bytes();
-    let drive = b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
-    let plain = drive && exe[3..].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '\\' | '/'));
+    let root = if cfg!(windows) {
+        (b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')).then_some(3)
+    } else {
+        (b.len() > 1 && b[0] == b'/').then_some(1)
+    };
+    let plain = root.is_some_and(|r| exe[r..].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '\\' | '/')));
     plain.then(|| format!("{} hook {client}", exe.replace('\\', "/")))
 }
 
@@ -874,7 +907,7 @@ fn hook(
         }
         let renamed = || {
             left_out(format!(
-                "this program is {exe}, not lajush.exe, so uninstall could not find the hook again; name it lajush.exe and install again"
+                "this program is {exe}, not {PROGRAM_NAME}, so uninstall could not find the hook again; name it {PROGRAM_NAME} and install again"
             ))
         };
         // An element is told apart by the program's name; a named member by its name.
@@ -1142,11 +1175,40 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
     }
 
+    #[cfg(windows)]
     #[test]
     fn appdata_must_be_set() {
         let err = Places::from_env(|name| (name == "USERPROFILE").then(|| OsString::from("C:\\p"))).err().unwrap();
         assert!(err.contains("APPDATA"), "{err}");
         let both = |name: &str| ["USERPROFILE", "APPDATA"].contains(&name).then(|| OsString::from("C:\\p"));
         assert!(Places::from_env(both).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn home_must_be_set_and_the_config_folder_follows_xdg() {
+        let err = Places::from_env(|_| None).err().unwrap();
+        assert!(err.contains("HOME"), "{err}");
+        let home = |name: &str| (name == "HOME").then(|| OsString::from("/h"));
+        assert_eq!(Places::from_env(home).unwrap().roaming, PathBuf::from("/h/.config"));
+        let moved = |name: &str| match name {
+            "HOME" => Some(OsString::from("/h")),
+            "XDG_CONFIG_HOME" => Some(OsString::from("/x")),
+            _ => None,
+        };
+        assert_eq!(Places::from_env(moved).unwrap().roaming, PathBuf::from("/x"));
+    }
+
+    #[test]
+    fn a_hook_is_known_by_this_system_s_program_name() {
+        assert!(is_lajush_exe(&format!("/a/{PROGRAM_NAME}")));
+        assert!(!is_lajush_exe("/a/lajush (1)"));
+        #[cfg(unix)]
+        {
+            assert_eq!(hook_command("/usr/local/bin/lajush", "codex").as_deref(), Some("/usr/local/bin/lajush hook codex"));
+            assert_eq!(hook_command("/a b/lajush", "codex"), None);
+            assert_eq!(hook_command("lajush", "codex"), None);
+            assert!(!is_lajush_exe("/a/lajush.exe"));
+        }
     }
 }
