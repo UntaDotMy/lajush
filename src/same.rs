@@ -150,10 +150,7 @@ impl Same {
         }
         let path = output::slashed(&output::keep_text(&self.files, &outcome.stdout).ok()?);
         let (ago, lines) = (previous.at.elapsed().as_secs(), outcome.stdout.lines().count());
-        let mut text = format!(
-            "[stdout changed since this command ran in this folder {ago} s ago; all {lines} lines are in \"{path}\" (cat \"{path}\"); \
-             the lines that changed:]\n"
-        );
+        let mut text = format!("[stdout changed since {ago} s ago; all {lines} lines in \"{path}\"; changed lines:]\n");
         text.push_str(&String::from_utf8_lossy(&hunks));
         Some(Note { text, covers_stderr: false, delta: true })
     }
@@ -162,14 +159,14 @@ impl Same {
     /// that hold it; makes `entry.note_file` when no stream was cut.
     fn write_note(&self, outcome: &Outcome, entry: &mut Last) -> Option<Note> {
         let ago = entry.at.elapsed().as_secs();
-        let head = format!("[same output as this command gave in this folder {ago} s ago");
+        let head = format!("[same output as {ago} s ago");
         if outcome.stdout_file.is_some() || outcome.stderr_file.is_some() {
             let mut text = head;
             let mut sep = ';';
             for (name, file) in [("stdout", &outcome.stdout_file), ("stderr", &outcome.stderr_file)] {
                 if let Some(file) = file {
                     let path = output::slashed(&file.path);
-                    text.push_str(&format!("{sep} all of its {name} is in \"{path}\""));
+                    text.push_str(&format!("{sep} {name} in \"{path}\""));
                     sep = ',';
                 }
             }
@@ -193,8 +190,8 @@ impl Same {
             entry.note_file = output::keep_text(&self.files, &all).ok();
         }
         let path = output::slashed(entry.note_file.as_ref()?);
-        let (lines, bytes, read) = (all.lines().count(), all.len(), format!("cat \"{path}\""));
-        Some(Note { text: format!("{head}: {lines} lines, {bytes} bytes, in \"{path}\" ({read})]"), covers_stderr: true, delta: false })
+        let (lines, bytes) = (all.lines().count(), all.len());
+        Some(Note { text: format!("{head}: {lines} lines, {bytes} bytes, in \"{path}\"]"), covers_stderr: true, delta: false })
     }
 }
 

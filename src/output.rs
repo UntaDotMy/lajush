@@ -281,7 +281,7 @@ impl Capped {
             let first = head.iter().filter(|&&b| b == b'\n').count() as u64 + 1;
             let end = lines - kept_after;
             let read = |path: &str| format!("sed -n '{first},{end}p' \"{path}\"");
-            let marker = marker(&format!("lines {first}-{end} of {lines}"), &raw, &format!("all {lines} lines"), read);
+            let marker = marker(&format!("lines {first}-{end} of {lines}"), &raw, read);
             let summary = kept.as_ref().map(|k| summarize(&k.path, Some((first, end)))).unwrap_or_default();
             return (format!("{}{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept);
         }
@@ -292,7 +292,7 @@ impl Capped {
         let first = head.len() as u64 + 1;
         let end = total - tail.len() as u64;
         let read = |path: &str| format!("head -c {end} \"{path}\" | tail -c +{first}");
-        let marker = marker(&format!("bytes {first}-{end} of {total}"), &raw, &format!("all {total} bytes"), read);
+        let marker = marker(&format!("bytes {first}-{end} of {total}"), &raw, read);
         let summary = kept.as_ref().map(|k| summarize(&k.path, None)).unwrap_or_default();
         (format!("{}\n{marker}\n{summary}{}", String::from_utf8_lossy(&head), String::from_utf8_lossy(tail)), kept)
     }
@@ -441,12 +441,12 @@ pub fn keep_text(files: &OutputFiles, text: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The line standing for a cut: what was cut, where all of it is, and how
-/// to read just that part.
-fn marker(cut: &str, raw: &Result<(String, u64, u64), String>, all: &str, read: impl Fn(&str) -> String) -> String {
+/// The line standing for a cut: what was cut, and the command that prints
+/// that part from the file holding all of it.
+fn marker(cut: &str, raw: &Result<(String, u64, u64), String>, read: impl Fn(&str) -> String) -> String {
     match raw {
         Ok((path, written, total)) if written < total => format!("[... {cut} cut; the first {written} bytes are in \"{path}\" ...]"),
-        Ok((path, ..)) => format!("[... {cut} cut; {all} are in \"{path}\": {} ...]", read(path)),
+        Ok((path, ..)) => format!("[... {cut} cut: {} ...]", read(path)),
         Err(e) if e.is_empty() => format!("[... {cut} cut ...]"),
         Err(e) => format!("[... {cut} cut; the whole output could not be kept: {e} ...]"),
     }

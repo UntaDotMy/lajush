@@ -36,25 +36,16 @@ use crate::output;
 use crate::same::{Note, Same};
 use crate::session::{Outcome, Session, Status, WorkerProgram};
 
-const DESCRIPTION: &str = "Run a bash command line on Windows and return its output. \
-Each call runs in a fresh shell: variables, functions, aliases and `cd` do not carry over, and stdin is empty. \
-The reply is stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`; \
-colour codes and text a carriage return overwrites are left out (pipe through `od -c` for raw bytes). \
-Long output keeps its first and last lines; a `[... lines A-B of N cut ...]` line names a file holding all of it and the command that prints the part cut. \
-Output the same command in the same folder gave last time comes as a `[same output as ...]` note naming a file that holds it; \
-changed output may come as the lines that changed (unified-diff hunks) under a `[stdout changed since ...]` line naming a file with all of it. \
-A read-only pipeline of built-ins over unchanged files may be answered from memory (`· cached` in the status line). \
-Calls sent together run side by side, up to the server's limit (LAJUSH_MAX_CALLS, else one per processor); later ones wait their turn. \
-Work left running in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
+const DESCRIPTION: &str = "Run a bash command line on Windows; returns stdout, then stderr after `[stderr]`, then a status line such as \
+`[exit 0 · 12 ms]`. Each call is a fresh shell: `cd`, variables and functions do not carry over; stdin is empty. \
+Long output keeps its first and last lines; its `[... cut: <command> ...]` line prints the rest from a file. \
+Output given before may come as a `[same output as ...]` note or as the lines that changed (`[stdout changed since ...]`), \
+each naming a file with all of it; `· cached` marks an answer from memory. Calls sent together run side by side. \
+Work left in the background (`cmd &`) keeps running until the server exits; its later output is dropped.";
 
-const BATCH_DESCRIPTION: &str = "Run several bash command lines side by side on Windows, each in its own fresh shell, \
-and return every one's output in the order given: a `[n] command` line, its stdout, its stderr after a `[stderr]` line \
-and its status line, then a `[batch: ...]` summary. \
-Commands start as soon as the server has room (LAJUSH_MAX_CALLS). Output is cleaned, cut and noted as `run` does, \
-each command's cut to its share of the cap. \
-With `after`, a command waits for the earlier commands it names and is not run when one of them did not exit 0; \
-the others still run side by side. \
-The result is an error only when no command exited 0.";
+const BATCH_DESCRIPTION: &str = "Run several bash command lines side by side, each in its own fresh shell; returns each one's part \
+in the order given (`[n] command`, output, status), then a `[batch: ...]` summary. With `after`, a command waits for the \
+earlier ones it names and is skipped if one did not exit 0. An error only when no command exited 0.";
 
 /// Protocol versions with an `initialize` handshake that this server speaks,
 /// oldest first; a client asking for another one gets the newest.
