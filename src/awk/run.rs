@@ -2831,7 +2831,7 @@ mod tests {
 
     /// The fields `split_spans` finds in `text`, or `None` when it leaves the
     /// split to `split_text`.
-    fn spans<'a>(text: &'a str, mode: Split, paragraph: bool, icase: bool) -> Option<Vec<&'a str>> {
+    fn spans(text: &str, mode: Split, paragraph: bool, icase: bool) -> Option<Vec<&str>> {
         let mut fields = Vec::new();
         if !split_spans(&mut fields, text, &mode, paragraph, icase) {
             assert!(fields.is_empty());
