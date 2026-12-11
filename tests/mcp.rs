@@ -1240,3 +1240,31 @@ fn a_relay_core_ends_with_its_relay() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// A relay moves only to a core that answers: an update that is not a
+/// lajush program (here `whoami.exe`), waiting when the relay starts or
+/// appearing later, is said to be passed over, and the running core goes on.
+#[test]
+fn a_relay_stays_when_an_update_does_not_answer() {
+    let dir = scratch("relay_bad");
+    let program = dir.join("lajush.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &program).unwrap();
+    let whoami = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("whoami.exe");
+    std::fs::copy(&whoami, dir.join("lajush.exe.update")).unwrap();
+    let vars = [("LAJUSH_RELAY", "on"), ("LAJUSH_READY_MS", "2000")];
+    let mut c = Client::start_program(&program, 0, &vars, None);
+    assert_eq!(mask(&c.call(json!({"command": "echo one"})).0), "one\n[exit 0 · N ms]");
+    // Another program, written later: looked at once more.
+    std::fs::remove_file(dir.join("lajush.exe.update")).unwrap();
+    std::fs::copy(&whoami, dir.join("lajush.exe.update")).unwrap();
+    std::fs::File::options().write(true).open(dir.join("lajush.exe.update")).unwrap().set_len(1).unwrap();
+    assert_eq!(mask(&c.call(json!({"command": "echo two"})).0), "two\n[exit 0 · N ms]");
+    drop(c.stdin.take());
+    assert_eq!(c.child.wait().unwrap().code(), Some(0));
+    let until = Instant::now() + Duration::from_secs(5);
+    while c.stderr.lock().unwrap().matches("cannot move to").count() < 2 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said = c.stderr.lock().unwrap().clone();
+    assert_eq!(said.matches("cannot move to").count(), 2, "{said}");
+}
