@@ -12,8 +12,8 @@ tool!(Kill, "kill", "end processes", run);
 
 /// The signal names bash lists, by number.
 const SIGNALS: &[&str] = &[
-    "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT",
-    "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS",
+    "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD",
+    "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS",
 ];
 
 /// The number of a signal given as `9`, `KILL` or `SIGKILL` (any case).
@@ -131,7 +131,8 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         }
         let code = u32::try_from(128 + signal).unwrap_or(143);
         if let Err(e) = crate::job::terminate_process(pid, code) {
-            let reason = if e.kind() == std::io::ErrorKind::PermissionDenied { "Operation not permitted".to_owned() } else { e.to_string() };
+            let reason =
+                if e.kind() == std::io::ErrorKind::PermissionDenied { "Operation not permitted".to_owned() } else { e.to_string() };
             io.complain("kill", &format!("({pid}) - {reason}"));
             status = 1;
         }
