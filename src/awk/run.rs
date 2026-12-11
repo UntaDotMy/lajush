@@ -1188,8 +1188,7 @@ impl<'p> Interp<'p> {
 
     fn compare_values(&self, op: CmpOp, a: &Value, b: &Value) -> bool {
         let convfmt = self.convfmt();
-        let numeric = matches!(a, Value::Uninit | Value::Num(_) | Value::StrNum(..))
-            && matches!(b, Value::Uninit | Value::Num(_) | Value::StrNum(..));
+        let numeric = a.number().is_some() && b.number().is_some();
         let ord = if !numeric && self.icase() {
             let x = a.text(&convfmt).to_lowercase();
             let y = b.text(&convfmt).to_lowercase();
@@ -1461,8 +1460,8 @@ impl<'p> Interp<'p> {
                 for (i, (label, _)) in cases.iter().enumerate() {
                     let hit = match label {
                         None => false,
-                        Some(Label::Num(n)) => match &v {
-                            Value::Num(x) | Value::StrNum(_, x) => x == n,
+                        Some(Label::Num(n)) => match v.number() {
+                            Some(x) if !matches!(v, Value::Uninit) => x == *n,
                             _ => *text == *num_to_str(*n, "%.6g"),
                         },
                         Some(Label::Str(s)) => *text == **s,
@@ -2112,7 +2111,7 @@ impl<'p> Interp<'p> {
                 let repl = self.arg_text(args, 1)?;
                 let how = self.arg(args, 2)?;
                 let which = match &how {
-                    Value::Str(s) | Value::StrNum(s, _) if s.starts_with(['g', 'G']) => 0,
+                    Value::Str(s) | Value::Input(s) if s.starts_with(['g', 'G']) => 0,
                     v => {
                         let n = v.num();
                         if n >= 1.0 { n as usize } else { 1 }
@@ -2321,11 +2320,11 @@ impl<'p> Interp<'p> {
                     Some(Expr::Var(v)) => match self.cell(*v).clone() {
                         Cell::Arr(_) => "array",
                         Cell::Uninit => "untyped",
-                        Cell::Val(v) => type_name(&v),
+                        Cell::Val(v) => v.type_name(),
                     },
                     Some(e) => {
                         let v = self.eval(e)?;
-                        type_name(&v)
+                        v.type_name()
                     }
                 };
                 Ok(Value::str(kind))
@@ -2391,15 +2390,6 @@ impl<'p> Interp<'p> {
 /// The largest value gawk's bit functions keep: 53 bits.
 const MAX_BITS: u64 = (1 << 53) - 1;
 
-fn type_name(v: &Value) -> &'static str {
-    match v {
-        Value::Uninit => "untyped",
-        Value::Num(_) => "number",
-        Value::Str(_) => "string",
-        Value::StrNum(..) => "strnum",
-    }
-}
-
 fn now_secs() -> i64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -2449,12 +2439,11 @@ fn strtonum(text: &str) -> f64 {
 /// Order for `asort` and value-sorted loops: numbers first, by value; then
 /// strings, by their bytes.
 fn sort_order(x: &Value, y: &Value) -> std::cmp::Ordering {
-    let numeric = |v: &Value| matches!(v, Value::Num(_) | Value::StrNum(..) | Value::Uninit);
-    match (numeric(x), numeric(y)) {
-        (true, true) => x.num().total_cmp(&y.num()),
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        (false, false) => x.text("").as_bytes().cmp(y.text("").as_bytes()),
+    match (x.number(), y.number()) {
+        (Some(a), Some(b)) => a.total_cmp(&b),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => x.text("").as_bytes().cmp(y.text("").as_bytes()),
     }
 }
 

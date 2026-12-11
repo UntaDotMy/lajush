@@ -12,8 +12,12 @@ pub(super) enum Value {
     Uninit,
     Num(f64),
     Str(Rc<str>),
-    /// Input that looks like a number: compared as one.
-    StrNum(Rc<str>, f64),
+    /// Input (a field, `getline var`, `-v`, `split`): gawk's "strnum" when
+    /// it looks like a number, compared as one, else a string. Whether it
+    /// does is looked at only where that matters ([`Value::number`]), so a
+    /// field that is only printed is never parsed (perf put that parse at
+    /// about a tenth of `{print $2,$1}`).
+    Input(Rc<str>),
 }
 
 impl Value {
@@ -24,17 +28,37 @@ impl Value {
     /// A value from input (a field, `getline var`, `-v`, `split`): a number
     /// if it looks like one.
     pub(super) fn input(s: Rc<str>) -> Value {
-        match looks_numeric(&s) {
-            Some(n) => Value::StrNum(s, n),
-            None => Value::Str(s),
-        }
+        Value::Input(s)
     }
 
     pub(super) fn num(&self) -> f64 {
         match self {
             Value::Uninit => 0.0,
-            Value::Num(n) | Value::StrNum(_, n) => *n,
+            Value::Num(n) => *n,
             Value::Str(s) => str_to_num(s),
+            Value::Input(s) => looks_numeric(s).unwrap_or_else(|| str_to_num(s)),
+        }
+    }
+
+    /// The number, when this is one for comparing and sorting: never
+    /// assigned (0), a number, or input that looks like one.
+    pub(super) fn number(&self) -> Option<f64> {
+        match self {
+            Value::Uninit => Some(0.0),
+            Value::Num(n) => Some(*n),
+            Value::Str(_) => None,
+            Value::Input(s) => looks_numeric(s),
+        }
+    }
+
+    /// gawk's `typeof`.
+    pub(super) fn type_name(&self) -> &'static str {
+        match self {
+            Value::Uninit => "untyped",
+            Value::Num(_) => "number",
+            Value::Str(_) => "string",
+            Value::Input(s) if looks_numeric(s).is_some() => "strnum",
+            Value::Input(_) => "string",
         }
     }
 
@@ -43,27 +67,24 @@ impl Value {
         match self {
             Value::Uninit => Rc::from(""),
             Value::Num(n) => Rc::from(num_to_str(*n, convfmt)),
-            Value::Str(s) | Value::StrNum(s, _) => s.clone(),
+            Value::Str(s) | Value::Input(s) => s.clone(),
         }
     }
 
     pub(super) fn truthy(&self) -> bool {
         match self {
             Value::Uninit => false,
-            Value::Num(n) | Value::StrNum(_, n) => *n != 0.0,
+            Value::Num(n) => *n != 0.0,
             Value::Str(s) => !s.is_empty(),
+            Value::Input(s) => looks_numeric(s).map_or(!s.is_empty(), |n| n != 0.0),
         }
-    }
-
-    fn numeric(&self) -> bool {
-        matches!(self, Value::Uninit | Value::Num(_) | Value::StrNum(..))
     }
 }
 
 /// How two values compare: as numbers when both are, else as strings.
 pub(super) fn compare(a: &Value, b: &Value, convfmt: &str) -> Option<Ordering> {
-    if a.numeric() && b.numeric() {
-        return a.num().partial_cmp(&b.num());
+    if let (Some(x), Some(y)) = (a.number(), b.number()) {
+        return x.partial_cmp(&y);
     }
     Some(a.text(convfmt).as_bytes().cmp(b.text(convfmt).as_bytes()))
 }
@@ -300,6 +321,30 @@ pub(super) fn format(fmt: &str, args: &[Value], convfmt: &str) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Input is a strnum only when the whole of it looks like a number, as
+    /// gawk's `typeof` says, though that is decided only when asked.
+    #[test]
+    fn input_is_a_number_only_when_the_whole_of_it_looks_like_one() {
+        let i = |s: &str| Value::input(Rc::from(s));
+        for (s, kind, number, truthy) in [
+            (" 12 ", "strnum", 12.0, true),
+            ("1e3", "strnum", 1000.0, true),
+            ("0", "strnum", 0.0, false),
+            ("-0.0", "strnum", 0.0, false),
+            ("12abc", "string", 12.0, true),
+            ("abc", "string", 0.0, true),
+            ("", "string", 0.0, false),
+        ] {
+            let v = i(s);
+            assert_eq!((v.type_name(), v.num(), v.truthy()), (kind, number, truthy), "{s:?}");
+            assert_eq!(v.number().is_some(), kind == "strnum", "{s:?}");
+        }
+        // As numbers when both look like one, else as text.
+        assert_eq!(compare(&i("10"), &i(" 9"), ""), Some(Ordering::Greater));
+        assert_eq!(compare(&i("10"), &i("9x"), ""), Some(Ordering::Less));
+        assert_eq!(compare(&i("10"), &Value::Uninit, ""), Some(Ordering::Greater));
+    }
 
     fn f(fmt: &str, args: &[Value]) -> String {
         format(fmt, args, "%.6g").unwrap_or_else(|e| e.0)
