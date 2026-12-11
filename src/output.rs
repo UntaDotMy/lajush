@@ -51,9 +51,21 @@ const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Files kept by this process and not yet removed.
 static KEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// Makes a new file in `files.dir` to keep output in, listed for
+/// [`remove_kept_files`].
+pub(crate) fn new_kept_file(files: &OutputFiles) -> std::io::Result<(PathBuf, File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = format!("{PREFIX}{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let path = files.dir.join(name);
+    std::fs::create_dir_all(&files.dir)?;
+    let file = File::options().write(true).create_new(true).open(&path)?;
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).push(path.clone());
+    Ok((path, file))
+}
+
 /// Removes this process's oldest kept files in `files.dir` while together
 /// they hold more than `files.total_cap` bytes; the newest stays.
-fn keep_under_cap(files: &OutputFiles) {
+pub(crate) fn keep_under_cap(files: &OutputFiles) {
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     let mut sizes: Vec<(usize, u64)> = Vec::new();
     for (i, path) in kept.iter().enumerate() {
@@ -183,18 +195,13 @@ impl Capped {
             return;
         }
         let Raw::Held(held, files) = std::mem::replace(&mut self.raw, Raw::Off) else { return };
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let name = format!("{PREFIX}{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let path = files.dir.join(name);
-        let made = std::fs::create_dir_all(&files.dir).and_then(|()| File::options().write(true).create_new(true).open(&path));
-        let mut file = match made {
-            Ok(file) => file,
+        let (path, mut file) = match new_kept_file(&files) {
+            Ok(made) => made,
             Err(e) => {
                 self.raw = Raw::Failed(e.to_string());
                 return;
             }
         };
-        KEPT.lock().unwrap_or_else(PoisonError::into_inner).push(path.clone());
         let room = usize::try_from(files.file_cap).unwrap_or(usize::MAX).min(held.len());
         if let Err(e) = file.write_all(&held[..room]) {
             self.raw = Raw::Failed(e.to_string());

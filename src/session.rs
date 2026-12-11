@@ -58,6 +58,13 @@ impl WorkerProgram {
     }
 }
 
+/// Which of a command's output streams some bytes came on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream {
+    Stdout,
+    Stderr,
+}
+
 /// How a call ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -152,6 +159,28 @@ impl Session {
         cancel: Option<&AtomicBool>,
         cap: usize,
     ) -> Outcome {
+        let files = self.config.output_files.clone();
+        let (mut stdout, mut stderr) = (Capped::with_files(cap, &files), Capped::with_files(cap, &files));
+        let (status, start) = self.run_raw(command, cwd, timeout, cancel, &mut |stream, bytes| match stream {
+            Stream::Stdout => stdout.push(bytes),
+            Stream::Stderr => stderr.push(bytes),
+        });
+        let made = stdout.total() + stderr.total();
+        let ((stdout, stdout_file), (stderr, stderr_file)) = (stdout.finish_kept(), stderr.finish_kept());
+        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed(), cached: false, made }
+    }
+
+    /// Runs `command` as [`Session::run`] does, but hands each piece of its
+    /// output to `sink` as it comes, unchanged (not cleaned, not capped).
+    /// Returns how the command ended and when the call started.
+    pub fn run_raw(
+        &mut self,
+        command: &str,
+        cwd: Option<&str>,
+        timeout: Option<CallTimeout>,
+        cancel: Option<&AtomicBool>,
+        sink: &mut dyn FnMut(Stream, &[u8]),
+    ) -> (Status, Instant) {
         let start = Instant::now();
         self.reap();
         let deadline = start + timeout.unwrap_or(self.config.timeout).get();
@@ -161,13 +190,13 @@ impl Session {
         let limit = self.config.frame_limit;
         if request.len() > limit as usize {
             let message = format!("the command is {} bytes; the most is {limit} (LAJUSH_FRAME_LIMIT)", request.len());
-            return failed(Status::Error(message), start);
+            return (Status::Error(message), start);
         }
         let mut worker = match self.current.take() {
             Some(w) => w,
             None => match Worker::spawn(&self.program, limit) {
                 Ok(w) => w,
-                Err(e) => return failed(Status::Error(e), start),
+                Err(e) => return (Status::Error(e), start),
             },
         };
         let ready_by = Instant::now() + self.config.ready;
@@ -177,7 +206,7 @@ impl Session {
             // just be slow to start.
             Err(NotReady::TimedOut) if deadline < ready_by => {
                 self.current = Some(worker);
-                return failed(Status::Timeout, start);
+                return (Status::Timeout, start);
             }
             Err(e) => {
                 worker.stop();
@@ -186,18 +215,16 @@ impl Session {
                     NotReady::TimedOut => format!("the worker did not start within {} ms (LAJUSH_READY_MS)", self.config.ready.as_millis()),
                     NotReady::Ended => "the worker ended while starting".into(),
                 };
-                return failed(Status::Error(message), start);
+                return (Status::Error(message), start);
             }
         }
         let sent = worker.requests.as_mut().is_some_and(|r| write_frame(r, &request, limit).is_ok());
         if !sent {
             worker.stop();
             self.replace();
-            return failed(Status::WorkerDied, start);
+            return (Status::WorkerDied, start);
         }
 
-        let files = &self.config.output_files;
-        let (mut stdout, mut stderr) = (Capped::with_files(cap, files), Capped::with_files(cap, files));
         let events = worker.events.as_ref().expect("a live worker has its events");
         let status = loop {
             // Checked on every pass: a command that prints steadily never
@@ -212,8 +239,8 @@ impl Session {
             let left = deadline - now;
             let wait = if cancel.is_some() { left.min(CANCEL_POLL) } else { left };
             match events.recv_timeout(wait) {
-                Ok(Event::Reply(Reply::Stdout { id: i, bytes })) if i == id => stdout.push(&bytes),
-                Ok(Event::Reply(Reply::Stderr { id: i, bytes })) if i == id => stderr.push(&bytes),
+                Ok(Event::Reply(Reply::Stdout { id: i, bytes })) if i == id => sink(Stream::Stdout, &bytes),
+                Ok(Event::Reply(Reply::Stderr { id: i, bytes })) if i == id => sink(Stream::Stderr, &bytes),
                 Ok(Event::Reply(Reply::Done { id: i, exit, pipes_closed, background })) if i == id => {
                     let clean = pipes_closed && background == 0 && !worker.has_new_processes();
                     break if clean { Status::Done { exit } } else { Status::Background { exit } };
@@ -231,9 +258,7 @@ impl Session {
             _ => worker.stop(),
         }
         self.replace();
-        let made = stdout.total() + stderr.total();
-        let ((stdout, stdout_file), (stderr, stderr_file)) = (stdout.finish_kept(), stderr.finish_kept());
-        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed(), cached: false, made }
+        (status, start)
     }
 
     /// Retired workers whose work has not ended yet.
@@ -266,19 +291,6 @@ impl Session {
             }
             !done
         });
-    }
-}
-
-fn failed(status: Status, start: Instant) -> Outcome {
-    Outcome {
-        stdout: String::new(),
-        stderr: String::new(),
-        stdout_file: None,
-        stderr_file: None,
-        status,
-        elapsed: start.elapsed(),
-        cached: false,
-        made: 0,
     }
 }
 

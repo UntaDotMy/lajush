@@ -8,12 +8,14 @@
 //! is left running. `run` passes its own standard input on to the command;
 //! `run_batch` gives its commands none, as the MCP tools do.
 //!
-//! Each output stream is kept to a cap: past it the first and last lines
-//! stay, with a line naming the lines cut and the file holding all of them
-//! ([`crate::output`]). Files older than a day are removed when lajush next
-//! runs. `--cap 0` runs the command in this process instead, with this
+//! `run` writes the command's bytes unchanged, the first half of the cap as
+//! they come. Past the cap the first and last parts stay, with a line naming
+//! the file that holds all of it (`run_batch` cuts and cleans as the MCP tool
+//! does: [`crate::output`]). Files older than a day are removed when lajush
+//! next runs. `--cap 0` runs the command in this process instead, with this
 //! process's own streams, uncut, as earlier releases did.
 
+use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -21,7 +23,8 @@ use std::time::Instant;
 use crate::config::{CallTimeout, Config};
 use crate::mcp::{MIN_BATCH_SHARE, Slot, exited_zero, render_batch};
 use crate::output;
-use crate::session::{Outcome, Session, Status, WorkerProgram};
+use crate::output::OutputFiles;
+use crate::session::{Outcome, Session, Status, Stream, WorkerProgram};
 
 /// `lajush run --help`.
 pub const RUN_HELP: &str = "usage: lajush run [option]... [--] <command>
@@ -29,9 +32,10 @@ pub const RUN_HELP: &str = "usage: lajush run [option]... [--] <command>
 Runs a bash command line in a fresh shell and exits with its status.
 
   --cwd <dir>         run the command in <dir>
-  --cap <bytes>       keep at most this much of stdout and of stderr each; past it
-                      the first and last lines stay, with a line naming the file
-                      that holds all of them (default: LAJUSH_OUTPUT_CAP, 4096).
+  --cap <bytes>       write at most this much of stdout and of stderr each, byte
+                      for byte; past it the first and last parts stay, with a line
+                      naming the file that holds all of it (default:
+                      LAJUSH_OUTPUT_CAP, 4096).
                       0 keeps everything and runs the command in this process
   --timeout-ms <ms>   stop the command and everything it started after <ms>
                       milliseconds (default: one day)
@@ -182,37 +186,38 @@ pub fn run(args: &[&str]) -> u8 {
         Err(code) => return code,
     };
     let cap = args.cap.unwrap_or(config.output_cap);
+    let files = config.output_files.clone();
     // Standard input is passed on unless --file - has read it.
     let stdin = if args.file.as_deref() == Some("-") { None } else { crate::job::inheritable_stdin().ok() };
     if let Some((_, raw)) = &stdin {
         program.envs.push((crate::worker::STDIN_VAR.into(), raw.to_string().into()));
     }
     let mut session = Session::single(config, program);
-    let outcome = session.run_capped(&command, args.cwd.as_deref(), Some(args.timeout.unwrap_or(MAX_TIMEOUT_CALL)), None, cap);
+    let mut out = RawCap::new(std::io::stdout().lock(), cap, files.clone());
+    let mut err = RawCap::new(std::io::stderr().lock(), cap, files);
+    let timeout = Some(args.timeout.unwrap_or(MAX_TIMEOUT_CALL));
+    let (status, start) = session.run_raw(&command, args.cwd.as_deref(), timeout, None, &mut |stream, bytes| match stream {
+        Stream::Stdout => out.push(bytes),
+        Stream::Stderr => err.push(bytes),
+    });
     // Ends everything the command left running.
     drop(session);
     drop(stdin);
-    print_outcome(&outcome)
+    out.finish();
+    let mut err = err.finish();
+    exit_status(&status, start.elapsed().as_millis(), &mut err)
 }
 
 /// The longest a command runs on the command line unless told otherwise.
 const MAX_TIMEOUT_CALL: CallTimeout = CallTimeout::MAX;
 
-/// Writes a call's output to this process's own streams, and says how it
-/// ended when the command did not end by itself; returns the exit status.
-fn print_outcome(outcome: &Outcome) -> u8 {
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(outcome.stdout.as_bytes());
-    let _ = out.flush();
-    let mut err = std::io::stderr().lock();
-    let _ = err.write_all(outcome.stderr.as_bytes());
-    let ms = outcome.elapsed.as_millis();
-    match &outcome.status {
-        Status::Done { exit } => *exit,
-        Status::Background { exit } => {
-            let _ = writeln!(err, "lajush: work the command left running was stopped");
-            *exit
-        }
+/// Says on `err` how a call ended when the command did not end by itself;
+/// returns `lajush run`'s exit status. Work the command left running was
+/// ended with the worker, as nothing of it may outlive lajush: that is not
+/// said, as bash would not say it either.
+fn exit_status(status: &Status, ms: u128, err: &mut impl Write) -> u8 {
+    match status {
+        Status::Done { exit } | Status::Background { exit } => *exit,
         Status::Timeout => {
             let _ = writeln!(err, "lajush: timed out after {ms} ms");
             124
@@ -225,6 +230,118 @@ fn print_outcome(outcome: &Outcome) -> u8 {
         Status::Error(message) => {
             let _ = writeln!(err, "lajush: {message}");
             125
+        }
+    }
+}
+
+/// Where a stream past its cap is kept whole.
+enum Kept {
+    File { path: std::path::PathBuf, file: std::fs::File, written: u64 },
+    Failed(String),
+}
+
+/// One output stream of `lajush run`: the command's bytes, unchanged. The
+/// first half of the cap goes out as it comes; the rest is held, and goes out
+/// at the end when the whole stream fits in the cap, so such output is byte
+/// for byte the command's. Past the cap, every byte goes to a file, and the
+/// stream ends with a line naming the file and the last lines that fit in
+/// the other half.
+struct RawCap<W: Write> {
+    out: W,
+    cap: usize,
+    half: usize,
+    /// What went out already (at most `half` bytes), for the file.
+    head: Vec<u8>,
+    held: VecDeque<u8>,
+    total: u64,
+    files: OutputFiles,
+    kept: Option<Kept>,
+}
+
+impl<W: Write> RawCap<W> {
+    fn new(out: W, cap: usize, files: OutputFiles) -> Self {
+        let half = cap / 2;
+        Self { out, cap, half, head: Vec::new(), held: VecDeque::new(), total: 0, files, kept: None }
+    }
+
+    fn push(&mut self, mut bytes: &[u8]) {
+        self.total += bytes.len() as u64;
+        if self.kept.is_none() && self.head.len() < self.half {
+            let n = bytes.len().min(self.half - self.head.len());
+            let _ = self.out.write_all(&bytes[..n]).and_then(|()| self.out.flush());
+            self.head.extend_from_slice(&bytes[..n]);
+            bytes = &bytes[n..];
+        }
+        if bytes.is_empty() {
+            return;
+        }
+        self.held.extend(bytes);
+        if let Some(kept) = &mut self.kept {
+            keep(kept, bytes, self.files.file_cap);
+        } else if self.head.len() + self.held.len() > self.cap {
+            let mut kept = match output::new_kept_file(&self.files) {
+                Ok((path, file)) => Kept::File { path, file, written: 0 },
+                Err(e) => Kept::Failed(e.to_string()),
+            };
+            let (a, b) = self.held.as_slices();
+            for part in [self.head.as_slice(), a, b] {
+                keep(&mut kept, part, self.files.file_cap);
+            }
+            output::keep_under_cap(&self.files);
+            self.kept = Some(kept);
+        }
+        if self.kept.is_some() {
+            let tail = self.cap - self.half;
+            let extra = self.held.len().saturating_sub(tail);
+            self.held.drain(..extra);
+        }
+    }
+
+    /// Writes what is held and, past the cap, the line naming the file;
+    /// returns the stream.
+    fn finish(mut self) -> W {
+        let held: Vec<u8> = std::mem::take(&mut self.held).into();
+        match self.kept.take() {
+            None => {
+                let _ = self.out.write_all(&held);
+            }
+            Some(kept) => {
+                if self.head.last().is_some_and(|&b| b != b'\n') {
+                    let _ = self.out.write_all(b"\n");
+                }
+                // The tail from its first whole line, if it has one.
+                let from = held.iter().position(|&b| b == b'\n').map_or(0, |i| i + 1);
+                let from = if from < held.len() { from } else { 0 };
+                let tail = &held[from..];
+                let cut = self.total - (self.head.len() + tail.len()) as u64;
+                let total = self.total;
+                let line = match kept {
+                    Kept::File { path, mut file, written } => {
+                        let _ = file.flush();
+                        let path = output::slashed(&path);
+                        if written == total {
+                            format!("[... {cut} bytes cut; all {total} are in \"{path}\" ...]\n")
+                        } else {
+                            format!("[... {cut} bytes cut; the first {written} of {total} are in \"{path}\" ...]\n")
+                        }
+                    }
+                    Kept::Failed(e) => format!("[... {cut} bytes cut; they could not be kept: {e} ...]\n"),
+                };
+                let _ = self.out.write_all(line.as_bytes()).and_then(|()| self.out.write_all(tail));
+            }
+        }
+        let _ = self.out.flush();
+        self.out
+    }
+}
+
+/// Adds `bytes` to the kept file, up to `cap` bytes in all.
+fn keep(kept: &mut Kept, bytes: &[u8], cap: u64) {
+    if let Kept::File { file, written, .. } = kept {
+        let room = usize::try_from(cap.saturating_sub(*written)).unwrap_or(usize::MAX).min(bytes.len());
+        match file.write_all(&bytes[..room]) {
+            Ok(()) => *written += room as u64,
+            Err(e) => *kept = Kept::Failed(e.to_string()),
         }
     }
 }
