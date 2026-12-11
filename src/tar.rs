@@ -263,6 +263,13 @@ fn stored_name(name: &str) -> String {
     name.trim_start_matches('/').to_owned()
 }
 
+/// Where a member goes, under the folder it is unpacked in: its stored name,
+/// with `\` read as `/`; `None` when a part of it is `..`.
+fn place_of(name: &str) -> Option<String> {
+    let relative = stored_name(name);
+    (!relative.split('/').any(|p| p == "..")).then_some(relative)
+}
+
 fn glob(pattern: &str, name: &str) -> bool {
     fnmatch(&pattern.chars().collect::<Vec<_>>(), &name.chars().collect::<Vec<_>>(), false)
 }
@@ -411,12 +418,12 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         if o.verbose {
             let _ = writeln!(io.out, "{}", m.name);
         }
-        if name.split('/').any(|p| p == "..") {
+        let Some(relative) = place_of(&name) else {
             io.complain("tar", &format!("{name}: Member name contains '..'"));
             status = 2;
             continue;
-        }
-        let path = target.join(stored_name(&name));
+        };
+        let path = target.join(relative);
         let result = if m.dir {
             std::fs::create_dir_all(&path)
         } else if o.keep_old && path.exists() {
@@ -493,7 +500,17 @@ fn create(io: &mut Io, o: &Options, file: &str) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Member, append, members, parse, stripped};
+    use super::{Member, append, members, parse, place_of, stripped};
+
+    #[test]
+    fn members_stay_under_the_folder_they_are_unpacked_in() {
+        for bad in ["..\\..\\x", "a/../../x", "../x", "C:..\\x", "/../x"] {
+            assert_eq!(place_of(bad), None, "{bad}");
+        }
+        assert_eq!(place_of("/abs/x").as_deref(), Some("abs/x"));
+        assert_eq!(place_of("C:\\x\\y").as_deref(), Some("x/y"));
+        assert_eq!(place_of("d/..e/f..").as_deref(), Some("d/..e/f.."));
+    }
 
     #[test]
     fn members_read_back_as_written() {
