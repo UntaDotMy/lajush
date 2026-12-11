@@ -144,35 +144,49 @@ fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Conn
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         other => return other,
     }
-    start_core(name)?;
+    let (mut core, log) = start_core(name)?;
     let until = Instant::now() + ready;
-    loop {
+    let result = loop {
         match crate::pipe::connect(name, until.saturating_duration_since(Instant::now())) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
-            other => return other,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < until && matches!(core.try_wait(), Ok(None)) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other => break other,
         }
-    }
+    };
+    // What the core wrote before it served, or before it ended: only kept
+    // to explain a failure. Removed while the core still writes to it.
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&log);
+    result.map_err(|e| match core.try_wait() {
+        Ok(Some(status)) => io::Error::new(e.kind(), format!("{e}; the core ended ({status}): {}", said.trim())),
+        _ => e,
+    })
 }
 
 /// Starts `lajush core <name>`, detached: a hidden console of its own, no
-/// stdio, its program's folder (so no client's folder is held open), and out of
-/// this client's job where the job allows it, so it outlives the client.
-fn start_core(name: &str) -> io::Result<()> {
+/// stdin or stdout, its program's folder (so no client's folder is held
+/// open), and out of this client's job where the job allows it, so it
+/// outlives the client. Its stderr goes to the file returned.
+fn start_core(name: &str) -> io::Result<(std::process::Child, std::path::PathBuf)> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
     let exe = std::env::current_exe()?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let log = std::env::temp_dir().join(format!("lajush-core-{}-{nanos}.txt", std::process::id()));
     let mut command = Command::new(&exe);
     if let Some(folder) = exe.parent() {
         command.current_dir(folder);
     }
-    command.arg("core").arg(name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command.arg("core").arg(name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
     let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
     // A job that does not allow breaking away refuses the flag.
-    match command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn() {
-        Ok(_) => Ok(()),
-        Err(_) => command.creation_flags(flags).spawn().map(drop),
-    }
+    let child = match command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+        Ok(child) => child,
+        Err(_) => command.creation_flags(flags).spawn()?,
+    };
+    Ok((child, log))
 }
 
 /// The shared core: serves every client that connects to `name` until none
@@ -193,8 +207,14 @@ pub fn core_main(name: &str) -> u8 {
             return 1;
         }
     };
-    // Another core claimed the name first: it serves the clients.
-    let Ok(mut listener) = crate::pipe::Listener::bind(name) else { return 0 };
+    let mut listener = match crate::pipe::Listener::bind(name) {
+        Ok(l) => l,
+        Err(e) => {
+            // Also when another core claimed the name first: it serves the clients.
+            let _ = writeln!(io::stderr(), "lajush: cannot serve {name}: {e}");
+            return 1;
+        }
+    };
     output::sweep(&config.output_files.dir);
     let idle = config.core_idle;
     let core = Arc::new(Core::new(config, program));
