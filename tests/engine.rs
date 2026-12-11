@@ -2090,7 +2090,7 @@ fn msys_drive_paths_name_drives_in_file_commands() {
         (format!("echo g > g; mv {m}/g {m}/h; cat h; test -e g; echo $?"), "g\n1\n", "", 0),
         (format!("echo i > i; rm {m}/i; test -e i; echo $?"), "1\n", "", 0),
         (format!("mkdir j; rmdir {m}/j; test -e j; echo $?"), "1\n", "", 0),
-        (format!("echo k > k; md5sum {m}/k | cut -c1-8"), "60b725f1\n", "", 0),
+        (format!("echo k > k; md5sum {m}/k | cut -c1-8"), "ccc87e72\n", "", 0),
         (format!("echo l > l; nl {m}/l"), "     1\tl\n", "", 0),
         // The value of a `--name=value` option is a path too.
         (format!("mkdir n; echo o > o; cp --target-directory={m}/n o; cat n/o"), "o\n", "", 0),
