@@ -62,14 +62,22 @@ fn curl() -> PathBuf {
     Path::new(&root).join("System32").join("curl.exe")
 }
 
+/// curl.exe's arguments for fetching `url`, into `to` if given.
+fn curl_args(url: &str, to: Option<&Path>) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> =
+        ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "300"].iter().map(Into::into).collect();
+    if let Some(to) = to {
+        args.push("--output".into());
+        args.push(to.into());
+    }
+    args.push(url.into());
+    args
+}
+
 /// Fetches `url` over HTTPS: its body, or into `to` if given.
 fn fetch(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new(curl());
-    cmd.args(["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "300"]);
-    if let Some(to) = to {
-        cmd.arg("--output").arg(to);
-    }
-    let out = cmd.arg(url).stdin(Stdio::null()).output().map_err(|e| format!("cannot run curl.exe: {e}"))?;
+    let out = cmd.args(curl_args(url, to)).stdin(Stdio::null()).output().map_err(|e| format!("cannot run curl.exe: {e}"))?;
     if !out.status.success() {
         return Err(format!("cannot fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -288,6 +296,22 @@ fn run_in_place(exe: &Path, args: &[&str]) -> u8 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A connection to GitHub's download host can crawl at 23 KB/s while a
+    /// new one runs at 2.3 MB/s: a download that slows below 100 KB/s for
+    /// 10 s is dropped and taken up again where it stopped, over a new
+    /// connection, and no overall time limit cuts a slow but moving one.
+    #[test]
+    fn a_stalled_download_starts_again_where_it_stopped() {
+        let args = curl_args("https://example.invalid/x", Some(Path::new("x.part")));
+        let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let pairs = [("--speed-limit", "102400"), ("--speed-time", "10"), ("--retry", "5"), ("--continue-at", "-")];
+        for (flag, value) in pairs {
+            let at = args.iter().position(|a| a == flag).unwrap_or_else(|| panic!("{flag} missing: {args:?}"));
+            assert_eq!(args.get(at + 1).map(String::as_str), Some(value), "{args:?}");
+        }
+        assert!(!args.iter().any(|a| a == "--max-time"), "{args:?}");
+    }
 
     fn tag(t: &str) -> Release {
         Release::from_tag(t).unwrap()
