@@ -32,6 +32,8 @@ pub mod install;
 #[cfg(windows)]
 pub mod job;
 pub mod jsonc;
+#[cfg(windows)]
+pub mod kill;
 pub(crate) mod ldouble;
 pub mod ls;
 #[cfg(windows)]
@@ -43,6 +45,8 @@ pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;
 pub mod proto;
+#[cfg(windows)]
+pub mod ps;
 pub mod psub;
 pub mod rev;
 pub mod rg;

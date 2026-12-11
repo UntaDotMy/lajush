@@ -292,6 +292,45 @@ pub fn others_running(exe: &std::path::Path) -> io::Result<bool> {
     Ok(found)
 }
 
+/// One running process, as a snapshot lists it.
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub parent: u32,
+    /// The program's file name (`cmd.exe`).
+    pub name: String,
+    /// The program's full path, when this process may read it.
+    pub image: Option<String>,
+}
+
+/// Every running process, in the order the snapshot lists them.
+pub fn processes() -> io::Result<Vec<ProcessEntry>> {
+    // SAFETY: no preconditions; the snapshot handle is closed below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: PROCESSENTRY32W is plain data, valid when zeroed.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+    let mut out = Vec::new();
+    // SAFETY: the snapshot is open and `entry` is a PROCESSENTRY32W with its size set.
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    while more {
+        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        out.push(ProcessEntry {
+            pid: entry.th32ProcessID,
+            parent: entry.th32ParentProcessID,
+            name: String::from_utf16_lossy(&entry.szExeFile[..len]),
+            image: image_of(entry.th32ProcessID),
+        });
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: the snapshot is open and closed once.
+    unsafe { CloseHandle(snapshot) };
+    Ok(out)
+}
+
 /// The full path of process `pid`'s program, if it can be read.
 fn image_of(pid: u32) -> Option<String> {
     // SAFETY: no preconditions; a null result is checked.
