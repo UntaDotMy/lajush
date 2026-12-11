@@ -93,6 +93,8 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("fd", Registration::of::<crate::fd::Fd>());
     builtins.register_if_absent("gzip", Registration::of::<crate::gzip::Gzip>());
     builtins.register_if_absent("tree", Registration::of::<crate::tree::Tree>());
+    builtins.register_if_absent("chmod", Registration::of::<crate::chmod::Chmod>());
+    builtins.register_if_absent("chown", Registration::of::<crate::chmod::Chown>());
     builtins.register_if_absent("gunzip", Registration::of::<crate::gzip::Gunzip>());
     builtins.register_if_absent("zcat", Registration::of::<crate::gzip::Zcat>());
     builtins.register_if_absent("dos2unix", Registration::of::<crate::dos2unix::Dos2unix>());

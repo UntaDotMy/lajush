@@ -10,6 +10,7 @@ pub mod bundled;
 pub mod cache;
 pub mod cat;
 pub(crate) mod cfmt;
+pub mod chmod;
 pub mod cmp;
 pub mod column;
 pub mod config;
