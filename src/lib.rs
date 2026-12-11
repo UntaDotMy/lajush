@@ -86,6 +86,7 @@ pub mod tree;
 pub mod uniq;
 pub mod unzip;
 pub mod update;
+pub mod usage;
 pub(crate) mod utf8;
 pub mod wc;
 pub mod which;
@@ -101,4 +102,4 @@ pub mod zip;
 /// CLI rejects any other first argument that is not a bundled name.
 /// `worker` and `timeout-run` are internal: lajush starts itself with them.
 pub const SUBCOMMANDS: &[&str] =
-    &["--help", "--version", "core", "hook", "install", "mcp", "run", "run_batch", "timeout-run", "uninstall", "update", "worker"];
+    &["--help", "--version", "core", "hook", "install", "mcp", "run", "run_batch", "timeout-run", "uninstall", "update", "usage", "worker"];

@@ -10,7 +10,8 @@ const USAGE: &str = "usage: lajush --version
        lajush run [option]... <command>        (lajush run --help)
        lajush run_batch [option]... <command>... (lajush run_batch --help)
        lajush uninstall [--dry-run] [client...]
-       lajush update";
+       lajush update
+       lajush usage <transcript.jsonl>...";
 
 fn main() -> ExitCode {
     let mut argv = std::env::args_os();
@@ -75,6 +76,7 @@ fn main() -> ExitCode {
         ["install", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Install, rest)),
         ["uninstall", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Uninstall, rest)),
         ["update"] => ExitCode::from(lajush::update::update_now()),
+        ["usage", rest @ ..] => ExitCode::from(lajush::usage::main(rest)),
         ["worker"] => ExitCode::from(lajush::worker::main()),
         // Internal: the core of its own `lajush mcp` relays to with LAJUSH_RELAY=on.
         // Relays of earlier releases start later ones this way: keep its meaning.
