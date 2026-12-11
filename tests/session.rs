@@ -202,7 +202,8 @@ fn steady_output_does_not_hold_off_cancel_or_the_deadline() {
     let start = Instant::now();
     let o = s.run("yes", None, Some(CallTimeout::from_millis("timeout_ms", 1000).unwrap()), None);
     assert_eq!(o.status, Status::Timeout);
-    assert!(start.elapsed() < Duration::from_secs(2), "timeout took {:?}", start.elapsed());
+    // The session prints where the time went (debug builds); see the captured output.
+    assert!(start.elapsed() < Duration::from_secs(2), "timeout took {:?} (session's own count {:?})", start.elapsed(), o.elapsed);
 }
 
 #[test]
