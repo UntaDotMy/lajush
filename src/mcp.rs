@@ -89,9 +89,10 @@ pub fn main() -> u8 {
     server.spawn_follower(&mut server.state());
     server.serve();
     server.join_threads();
-    eprintln!("lajush: {}", server.stats.line());
     // Replies named these files; nobody can ask for them once stdin has ended.
     output::remove_kept_files();
+    // Nobody may be reading stderr any more.
+    let _ = writeln!(io::stderr(), "lajush: {}", server.stats.line());
     // Dropping the last handle drops every session, which closes every job.
     0
 }
