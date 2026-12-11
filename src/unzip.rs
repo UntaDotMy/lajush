@@ -197,7 +197,11 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         let _ = writeln!(io.out, "Archive:  {shown}");
         let _ = io.out.flush();
         let _ = writeln!(io.err, "  End-of-central-directory signature not found.  Either this file is not");
-        let _ = writeln!(io.err, "  a zipfile, or it constitutes one disk of a multi-part archive.");
+        let _ = writeln!(io.err, "  a zipfile, or it constitutes one disk of a multi-part archive.  In the");
+        let _ = writeln!(io.err, "  latter case the central directory and zipfile comment will be found on");
+        let _ = writeln!(io.err, "  the last disk(s) of this archive.");
+        let _ = writeln!(io.err, "unzip:  cannot find zipfile directory in one of {shown} or");
+        let _ = writeln!(io.err, "        {shown}.zip, and cannot find {shown}.ZIP, period.");
         return 9;
     };
     let mut status = 0u8;
@@ -224,8 +228,9 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             if e.name.ends_with('/') {
                 if !o.pipe && !o.test && !o.junk {
                     let target = join(o.dir.as_deref(), &e.name);
-                    let _ = std::fs::create_dir_all(io.path(&target));
-                    if !o.quiet {
+                    // Info-ZIP names only the folders it makes.
+                    let made = !io.path(&target).is_dir() && std::fs::create_dir_all(io.path(&target)).is_ok();
+                    if made && !o.quiet {
                         let _ = writeln!(io.out, "   creating: {target}");
                     }
                 }
