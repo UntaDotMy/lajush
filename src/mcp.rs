@@ -60,7 +60,8 @@ const DESCRIPTION: &str = description!("Unix");
 
 const BATCH_DESCRIPTION: &str = "Run several bash command lines side by side, each in its own fresh shell; returns each one's part \
 in the order given (`[n] command`, output, status), then a `[batch: ...]` summary. With `after`, a command waits for the \
-earlier ones it names and is skipped if one did not exit 0. An error only when no command exited 0.";
+earlier ones it names and is skipped if one did not exit 0. At most LAJUSH_MAX_CALLS run at once (one per logical processor by \
+default); the rest wait their turn. An error only when no command exited 0.";
 
 /// Protocol versions with an `initialize` handshake that this server speaks,
 /// oldest first; a client asking for another one gets the newest.
