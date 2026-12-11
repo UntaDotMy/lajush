@@ -177,14 +177,17 @@ struct Hook {
     /// The client's own shell tools named in its `permissions.deny` beside
     /// the hook, each with what tells its entry: a tool denied there is
     /// taken out of the agent's tool list, so no call is spent on a denial.
-    deny: &'static [(&'static str, fn(&serde_json::Value) -> bool)],
+    deny: &'static [DenyTool],
 }
 
 /// Where Claude Code's settings list the tools it takes away.
 const DENY_PATH: &[&str] = &["permissions", "deny"];
 
 /// Claude Code's own shell tools, denied whole.
-const CLAUDE_DENY: &[(&str, fn(&serde_json::Value) -> bool)] = &[("Bash", |v| v == "Bash"), ("PowerShell", |v| v == "PowerShell")];
+/// A tool a client denies, with what tells its entry in the deny list.
+type DenyTool = (&'static str, fn(&serde_json::Value) -> bool);
+
+const CLAUDE_DENY: &[DenyTool] = &[("Bash", |v| v == "Bash"), ("PowerShell", |v| v == "PowerShell")];
 
 /// The program's file name uninstall knows a hook by: `lajush.exe` on
 /// Windows, `lajush` on Unix.
@@ -982,7 +985,8 @@ fn hook(
         Action::Install => {
             let mut done = hook_edit();
             if done.is_ok() {
-                for &(tool, ours) in hook.deny {
+                // Each goes in first in the list: last first, to keep their order.
+                for &(tool, ours) in hook.deny.iter().rev() {
                     join(&mut done, deny_edit(&file, tool, ours, action, dry));
                 }
             }
