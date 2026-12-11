@@ -94,7 +94,8 @@ fn encode_char(to: Charset, c: char, out: &mut Vec<u8>) -> bool {
         }
         Charset::Utf32 { big, .. } => out.extend_from_slice(&if big { u32::from(c).to_be_bytes() } else { u32::from(c).to_le_bytes() }),
         Charset::Web(e) => {
-            let (bytes, _, unmappable) = e.encode(c.encode_utf8(&mut [0; 4]));
+            let mut buffer = [0; 4];
+            let (bytes, _, unmappable) = e.encode(c.encode_utf8(&mut buffer));
             if unmappable {
                 return false;
             }
