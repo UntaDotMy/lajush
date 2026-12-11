@@ -251,8 +251,14 @@ impl Relay {
         while self.job.active_processes().is_ok_and(|n| n > 0) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
+        // On Windows a program's file can stay open for a moment after its
+        // last process ended (its image going away, a virus scanner reading
+        // a new program): try again until the same deadline. A copy still
+        // left is removed by the next relay (remove_stale_copies).
         for copy in copies {
-            let _ = std::fs::remove_file(copy);
+            while std::fs::remove_file(&copy).is_err() && copy.exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         status
     }
