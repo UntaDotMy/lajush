@@ -16,6 +16,7 @@ pub mod config;
 pub(crate) mod count;
 pub mod cut;
 pub mod cygpath;
+pub mod diff;
 pub mod engine;
 pub mod file;
 #[cfg(windows)]
