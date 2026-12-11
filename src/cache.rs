@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn the_newer_read_only_commands_are_planned_too() {
-        let yes: [(&str, &[&str]); 12] = [
+        let yes: [(&str, &[&str]); 13] = [
             ("rev f", &["f"]),
             ("strings -n 8 f", &["f"]),
             ("cmp a b", &["a", "b"]),
