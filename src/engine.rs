@@ -81,11 +81,18 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("ps", Registration::of::<crate::ps::Ps>());
     #[cfg(windows)]
     builtins.register_if_absent("kill", Registration::of::<crate::kill::Kill>());
+    #[cfg(windows)]
+    builtins.register_if_absent("pgrep", Registration::of::<crate::pgrep::Pgrep>());
+    #[cfg(windows)]
+    builtins.register_if_absent("pkill", Registration::of::<crate::pgrep::Pkill>());
+    #[cfg(windows)]
+    builtins.register_if_absent("killall", Registration::of::<crate::pgrep::Killall>());
     builtins.register_if_absent("patch", Registration::of::<crate::patch::Patch>());
     builtins.register_if_absent("unzip", Registration::of::<crate::unzip::Unzip>());
     builtins.register_if_absent("jq", Registration::of::<crate::jq::Jq>());
     builtins.register_if_absent("fd", Registration::of::<crate::fd::Fd>());
     builtins.register_if_absent("gzip", Registration::of::<crate::gzip::Gzip>());
+    builtins.register_if_absent("tree", Registration::of::<crate::tree::Tree>());
     builtins.register_if_absent("gunzip", Registration::of::<crate::gzip::Gunzip>());
     builtins.register_if_absent("zcat", Registration::of::<crate::gzip::Zcat>());
     builtins.register_if_absent("dos2unix", Registration::of::<crate::dos2unix::Dos2unix>());

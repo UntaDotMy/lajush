@@ -17,7 +17,7 @@ const SIGNALS: &[&str] = &[
 ];
 
 /// The number of a signal given as `9`, `KILL` or `SIGKILL` (any case).
-fn signal_number(text: &str) -> Option<usize> {
+pub(crate) fn signal_number(text: &str) -> Option<usize> {
     if let Ok(n) = text.parse::<usize>() {
         return (n <= SIGNALS.len()).then_some(n);
     }

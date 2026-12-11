@@ -48,6 +48,8 @@ pub mod mdblock;
 pub mod output;
 pub mod patch;
 pub mod pathname;
+#[cfg(windows)]
+pub mod pgrep;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;
@@ -73,6 +75,7 @@ pub mod timeout;
 pub mod toml_text;
 pub(crate) mod tool;
 pub mod tr;
+pub mod tree;
 pub mod uniq;
 pub mod unzip;
 #[cfg(windows)]
