@@ -51,8 +51,8 @@ fn decode(from: Charset, data: &[u8]) -> Result<String, usize> {
             if body.len() % 2 != 0 {
                 return Err(data.len() - 1);
             }
-            let unit = |c: &[u8]| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) };
-            let units: Vec<u16> = body.chunks_exact(2).map(unit).collect();
+            let unit = |c: &[u8; 2]| if big { u16::from_be_bytes(*c) } else { u16::from_le_bytes(*c) };
+            let units: Vec<u16> = body.as_chunks::<2>().0.iter().map(unit).collect();
             String::from_utf16(&units).map_err(|_| 0)
         }
         Charset::Utf32 { big, bom } => {
