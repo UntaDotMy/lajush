@@ -25,6 +25,7 @@
 //! damaged download, not a forged release: the release itself is trusted.
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -270,7 +271,7 @@ pub fn update_now() -> u8 {
     let release = match check_and_stage(&exe, &current) {
         Ok(Some(release)) => release,
         Ok(None) => {
-            println!("lajush {} is the latest {} release", current.tag(), current.lane.name());
+            let _ = writeln!(std::io::stdout(), "lajush {} is the latest {} release", current.tag(), current.lane.name());
             return 0;
         }
         Err(e) => {
@@ -279,8 +280,16 @@ pub fn update_now() -> u8 {
         }
     };
     match apply_staged(&exe) {
-        Ok(true) => println!("lajush updated to {}", release.tag()),
-        Ok(false) => println!("lajush {} is downloaded; it takes over once no other process runs this program", release.tag()),
+        Ok(true) => {
+            let _ = writeln!(std::io::stdout(), "lajush updated to {}", release.tag());
+        }
+        Ok(false) => {
+            let _ = writeln!(
+                std::io::stdout(),
+                "lajush {} is downloaded; it takes over once no other process runs this program",
+                release.tag()
+            );
+        }
         Err(e) => {
             eprintln!("lajush: {e}");
             return 1;

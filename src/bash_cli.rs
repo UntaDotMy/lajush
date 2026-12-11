@@ -16,6 +16,7 @@
 //! script named `seq` exists.
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::Path;
 
 /// The shells the `bash` and `sh` built-ins run: lajush itself, started
@@ -153,11 +154,11 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
     let invocation = match parse(&args) {
         Ok(invocation) => invocation,
         Err(Other::Version) => {
-            println!("lajush {}, a bash-compatible shell", env!("CARGO_PKG_VERSION"));
+            let _ = writeln!(std::io::stdout(), "lajush {}, a bash-compatible shell", env!("CARGO_PKG_VERSION"));
             return 0;
         }
         Err(Other::Help) => {
-            println!("{USAGE}");
+            let _ = writeln!(std::io::stdout(), "{USAGE}");
             return 0;
         }
         Err(Other::Usage(message)) => {

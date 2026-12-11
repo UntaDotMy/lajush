@@ -158,7 +158,7 @@ pub fn run(args: &[&str]) -> u8 {
         Err(e) => return usage(&e, RUN_HELP),
     };
     if args.help {
-        println!("{RUN_HELP}");
+        let _ = writeln!(std::io::stdout(), "{RUN_HELP}");
         return 0;
     }
     let command = match (&args.file, args.commands.as_slice()) {
@@ -353,7 +353,7 @@ pub fn run_batch(args: &[&str]) -> u8 {
         Err(e) => return usage(&e, BATCH_HELP),
     };
     if args.help {
-        println!("{BATCH_HELP}");
+        let _ = writeln!(std::io::stdout(), "{BATCH_HELP}");
         return 0;
     }
     let commands: Vec<String> = match (&args.file, args.commands.is_empty()) {
@@ -395,7 +395,7 @@ pub fn run_batch(args: &[&str]) -> u8 {
         outcomes.iter().map(|o| if o.as_ref().is_some_and(|o| exited_zero(&o.status)) { Slot::Ok } else { Slot::Failed }).collect();
     let notes: Vec<_> = (0..commands.len()).map(|_| None).collect();
     let (text, _) = render_batch(&commands, &outcomes, &slots, &notes, start.elapsed().as_millis());
-    println!("{text}");
+    let _ = writeln!(std::io::stdout(), "{text}");
     u8::from(slots.iter().any(|s| *s != Slot::Ok))
 }
 

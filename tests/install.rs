@@ -1190,3 +1190,19 @@ fn omp_and_pi_are_told_their_shell_stays_on() {
         .collect();
     assert!(missing.is_empty(), "not told: {missing:?}\n{said}");
 }
+
+/// Output to a reader that is gone: install and uninstall end as usual, with
+/// no panic (exit 101) on the broken pipe.
+#[test]
+fn a_closed_output_pipe_is_no_panic() {
+    let home = profile("closed_pipe");
+    mark(&home, &["claude-code", "cursor"]);
+    for action in ["install", "uninstall"] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out =
+            command(Path::new(EXE), &home, &[action, "--dry-run"]).stdout(writer).stderr(std::process::Stdio::piped()).output().unwrap();
+        assert_ne!(out.status.code(), Some(101), "{action}: {}", text(&out.stderr));
+        assert!(!text(&out.stderr).contains("panicked"), "{action}: {}", text(&out.stderr));
+    }
+}

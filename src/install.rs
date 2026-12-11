@@ -18,6 +18,7 @@
 //! write it too).
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::{jsonc, mdblock, toml_text};
@@ -1094,7 +1095,8 @@ pub fn main(action: Action, args: &[&str]) -> u8 {
     let mut changed = false;
     let mut show = |id: &str, result: Result<Done, String>| match result {
         Ok(Done(text, did)) => {
-            println!("{id}: {text}");
+            // A reader gone (`| head -1`) is no failure of install.
+            let _ = writeln!(std::io::stdout(), "{id}: {text}");
             changed |= did;
         }
         Err(e) => {
@@ -1135,7 +1137,7 @@ pub fn main(action: Action, args: &[&str]) -> u8 {
         }
     }
     if changed {
-        println!("Start the changed clients again to load the change.");
+        let _ = writeln!(std::io::stdout(), "Start the changed clients again to load the change.");
     }
     u8::from(failed)
 }

@@ -1,6 +1,7 @@
 //! `lajush` command-line entry point.
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: lajush --version
@@ -58,11 +59,11 @@ fn main() -> ExitCode {
     }
     match args.as_slice() {
         ["--version"] => {
-            println!("{}", lajush::stamp::version_line());
+            let _ = writeln!(std::io::stdout(), "{}", lajush::stamp::version_line());
             ExitCode::SUCCESS
         }
         ["--help"] => {
-            println!("{USAGE}");
+            let _ = writeln!(std::io::stdout(), "{USAGE}");
             ExitCode::SUCCESS
         }
         ["run", rest @ ..] => {
