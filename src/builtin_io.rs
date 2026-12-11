@@ -300,7 +300,8 @@ mod tests {
     fn os_errors_use_posix_wording() {
         let e = io::Error::from_raw_os_error(2);
         assert_eq!(os_error_text(&e), "No such file or directory");
-        let e = io::Error::from_raw_os_error(5);
+        // ERROR_ACCESS_DENIED on Windows, EACCES on Unix.
+        let e = io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
         assert_eq!(os_error_text(&e), "Permission denied");
         let e = io::Error::from_raw_os_error(123);
         assert_eq!(os_error_text(&e), describe(&e));

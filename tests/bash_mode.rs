@@ -113,6 +113,7 @@ fn fresh_dir(name: &str) -> TempDir {
 }
 
 /// `C:\dir\f` as Git Bash writes it: `/c/dir/f`.
+#[cfg(windows)]
 fn msys(p: &Path) -> String {
     let s = p.to_str().unwrap().replace('\\', "/");
     let (drive, rest) = s.split_once(':').unwrap();
@@ -120,6 +121,7 @@ fn msys(p: &Path) -> String {
 }
 
 /// `dir`'s real path the way `pwd -W` prints it: `C:/dir`.
+#[cfg(windows)]
 fn windows_form(dir: &Path) -> String {
     let real = std::fs::canonicalize(dir).unwrap();
     let text = real.to_str().unwrap();
@@ -175,6 +177,7 @@ fn a_script_comes_from_a_file_or_standard_input() {
 
 /// The shape of a coding agent's tool call: source the shell snapshot by its MSYS path, run
 /// the command, and leave the working directory in a file named by its MSYS path.
+#[cfg(windows)]
 #[test]
 fn agent_tool_call_shape() {
     let d = fresh_dir("tool_call");
@@ -199,8 +202,12 @@ fn agent_tool_call_shape() {
 #[test]
 fn commands_lajush_starts_itself_for_still_run() {
     let d = fresh_dir("self");
-    let o = bash(&d, &["-c", "timeout 20 cmd /c echo hi; factor 6"], None);
-    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "hi\r\n6: 2 3\n"), "stderr: {}", o.stderr);
+    #[cfg(windows)]
+    let (program, hi) = ("cmd /c echo hi", "hi\r\n");
+    #[cfg(unix)]
+    let (program, hi) = ("/bin/echo hi", "hi\n");
+    let o = bash(&d, &["-c", &format!("timeout 20 {program}; factor 6")], None);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), format!("{hi}6: 2 3\n").as_str()), "stderr: {}", o.stderr);
     let o = bash(&d, &["-c", "bash -c 'echo $0 $1' x y; sh -c 'echo $0'"], None);
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "x y\nsh\n"), "stderr: {}", o.stderr);
 }

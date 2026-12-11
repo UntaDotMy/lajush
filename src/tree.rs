@@ -1,4 +1,4 @@
-//! `tree`: folders listed as a tree, as GNU-style `tree` (Steve Baker's)
+//! `tree`: folders listed as a tree, as `tree` 2 (Steve Baker's)
 //! lists them in a UTF-8 locale, instead of Windows' `tree.com`.
 //!
 //! Options: `-a` (hidden names too), `-d` (folders only), `-L LEVEL`, `-I
@@ -163,8 +163,11 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         let path = io.path(root);
         let written = match std::fs::read_dir(&path) {
             Ok(_) => {
+                // tree 2 counts each root it lists, and marks it with -F too.
+                counts.dirs += 1;
                 let shown = if o.full { root.as_str() } else { "" };
-                writeln!(io.out, "{root}").and_then(|()| walk(&o, &mut io.out, &path, shown, "", 1, &mut counts))
+                let mark = if o.classify { "/" } else { "" };
+                writeln!(io.out, "{root}{mark}").and_then(|()| walk(&o, &mut io.out, &path, shown, "", 1, &mut counts))
             }
             Err(e) => {
                 status = 2;

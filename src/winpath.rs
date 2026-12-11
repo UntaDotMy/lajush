@@ -277,6 +277,8 @@ mod tests {
         normalize(cmd).into_owned()
     }
 
+    // Windows only: elsewhere a backslash is bash's.
+    #[cfg(windows)]
     #[test]
     fn windows_paths_keep_their_backslashes() {
         for (input, expected) in [
@@ -315,6 +317,8 @@ mod tests {
         }
     }
 
+    // Windows only: elsewhere a backslash is bash's.
+    #[cfg(windows)]
     #[test]
     fn rewrite_uses_byte_offsets_across_non_ascii_and_lines() {
         assert_eq!(n(r"é cat C:\a\b"), r"é cat C:\\a\\b");
@@ -322,6 +326,8 @@ mod tests {
         assert_eq!(n("cat a \\\n  sub\\f.txt"), "cat a \\\n  sub\\\\f.txt");
     }
 
+    // Windows only: elsewhere a backslash is bash's.
+    #[cfg(windows)]
     #[test]
     fn in_only_starts_case_patterns_right_after_the_subject() {
         assert_eq!(n(r"grep -rn case src; for f in C:\a\x; do cat $f; done"), r"grep -rn case src; for f in C:\\a\\x; do cat $f; done");

@@ -239,7 +239,8 @@ mod tests {
 
     #[test]
     fn bash_names_start_bash_mode() {
-        for name in ["bash.exe", r"C:\Git\bin\BASH.EXE", "/usr/bin/bash", "sh.exe", "sh"] {
+        let windows_path = cfg!(windows).then_some(r"C:\Git\bin\BASH.EXE");
+        for name in ["bash.exe", "/usr/bin/bash", "sh.exe", "sh"].into_iter().chain(windows_path) {
             assert!(invoked_as_bash(Path::new(name)), "{name}");
         }
         for name in ["lajush.exe", "bashful.exe", "zsh"] {

@@ -221,9 +221,17 @@ fn wait_for_file(path: &Path) {
     }
 }
 
+#[cfg(windows)]
 fn alive(pid: u32) -> bool {
     let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).split_whitespace().any(|w| w == pid.to_string())
+}
+
+/// Running: listed in `/proc` and not ended (a zombie is ended).
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|s| s.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()).is_some_and(|state| state != "Z"))
 }
 
 #[test]
@@ -420,7 +428,9 @@ fn finished_commands_are_clean_with_no_drain_wait() {
     let dir = scratch("drain");
     std::fs::write(dir.join("f.txt"), "x\n").unwrap();
     let cwd = dir.to_str().unwrap();
-    let mut c = Client::start_with(0, "0");
+    // The cache off: once f.txt is old enough an answer kept over it would
+    // be marked so, which is not what this counts.
+    let mut c = Client::start_env(0, &[("LAJUSH_DRAIN_MS", "0"), ("LAJUSH_CACHE", "off")]);
     for i in 0..1500 {
         let (text, _) = c.call(json!({"command": "echo hi"}));
         assert_eq!(mask(&text), "hi\n[exit 0 · N ms]", "echo call {i}");

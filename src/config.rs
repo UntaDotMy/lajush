@@ -253,6 +253,12 @@ mod tests {
     #[cfg(unix)]
     const GOOD_PIPE: &str = "/tmp/x.sock";
 
+    /// An absolute folder path, not made yet.
+    #[cfg(windows)]
+    const GOOD_DIR: &str = r"Z:\not\made\yet";
+    #[cfg(unix)]
+    const GOOD_DIR: &str = "/not/made/yet";
+
     fn with(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
         Config::from_lookup(|name| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()))
     }
@@ -273,7 +279,7 @@ mod tests {
             ("LAJUSH_DRAIN_MS", "0"),
             ("LAJUSH_READY_MS", "1"),
             ("LAJUSH_MAX_CALLS", "3"),
-            ("LAJUSH_OUTPUT_DIR", r"Z:\not\made\yet"),
+            ("LAJUSH_OUTPUT_DIR", GOOD_DIR),
             ("LAJUSH_OUTPUT_FILE_CAP", "1"),
             ("LAJUSH_OUTPUT_TOTAL_CAP", "2"),
             ("LAJUSH_SAME_MIN", "1"),
@@ -291,7 +297,7 @@ mod tests {
                 frame_limit: 1_048_576,
                 timeout: CallTimeout(Duration::from_millis(2500)),
                 output_cap: 4096,
-                output_files: OutputFiles { dir: r"Z:\not\made\yet".into(), file_cap: 1, total_cap: 2 },
+                output_files: OutputFiles { dir: GOOD_DIR.into(), file_cap: 1, total_cap: 2 },
                 same_min: Some(1),
                 cache: false,
                 delta: false,

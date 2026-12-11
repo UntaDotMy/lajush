@@ -181,5 +181,5 @@ fn find_and_timeout_work() {
     let out = run_with(&["run", "timeout 1 sleep 0; echo rc=$?; find . -maxdepth 0 -type d"], None);
     assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), "rc=0\n.\n".to_owned()), "{}", text(&out.stderr));
     let out = run_with(&["run", "awk --version | head -1"], None);
-    assert!(text(&out.stdout).starts_with("GNU Awk 5.4.2"), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).starts_with("awk (lajush)"), "{}", text(&out.stdout));
 }

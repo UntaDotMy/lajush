@@ -10,6 +10,16 @@ use serde_json::{Value, json};
 
 const EXE: &str = env!("CARGO_BIN_EXE_lajush");
 
+/// Puts this build's program at `to`. On Unix a hard link, not a copy: a
+/// copy just written may not run yet ("Text file busy") while another test
+/// thread's fork still holds it open for writing.
+fn copy_program(to: &Path) {
+    #[cfg(windows)]
+    std::fs::copy(EXE, to).unwrap();
+    #[cfg(unix)]
+    std::fs::hard_link(EXE, to).unwrap();
+}
+
 /// lajush's longest command timeout, in seconds: the clients' tool limits are
 /// set to it so lajush's own timeout is what ends a call.
 const DAY: u64 = 24 * 60 * 60;
@@ -295,7 +305,7 @@ fn a_path_with_a_space_and_an_apostrophe_is_written_so_clients_read_it_back() {
     let dir = home.join("it's a dir");
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(program("lajush"));
-    std::fs::copy(EXE, &exe).unwrap();
+    copy_program(&exe);
     let out = command(&exe, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let exe = exe.to_str().unwrap();
@@ -596,7 +606,8 @@ fn a_dry_run_counts_the_servers_it_would_add_and_writes_no_hook() {
 fn a_hook_from_lajush_in_another_folder_is_replaced_not_doubled() {
     let home = profile("hookold");
     mark(&home, &["claude-code"]);
-    let old = json!({"hooks": {"PreToolUse": [claude_hook("D:\\old place\\LAJUSH.EXE")]}});
+    let old_place = if cfg!(windows) { "D:\\old place\\LAJUSH.EXE" } else { "/old place/lajush" };
+    let old = json!({"hooks": {"PreToolUse": [claude_hook(old_place)]}});
     std::fs::write(claude_settings(&home), old.to_string()).unwrap();
     let out = run(&home, &["install"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -608,7 +619,7 @@ fn a_renamed_copy_adds_no_hook_that_uninstall_could_not_find() {
     let home = profile("hookrenamed");
     mark(&home, &["claude-code"]);
     let exe = home.join(program("lajush (1)"));
-    std::fs::copy(EXE, &exe).unwrap();
+    copy_program(&exe);
     let out = command(&exe, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(!claude_settings(&home).exists(), "no hook from a copy named otherwise");
@@ -712,7 +723,7 @@ fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
     let spaced = home.join("a b");
     std::fs::create_dir_all(&spaced).unwrap();
     let exe = spaced.join(program("lajush"));
-    std::fs::copy(EXE, &exe).unwrap();
+    copy_program(&exe);
     let out = command(&exe, &home, &["uninstall"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(line_hooks(&home).iter().all(|f| !f.exists()), "uninstall from anywhere takes the hooks out");
@@ -726,7 +737,7 @@ fn a_hook_line_comes_out_from_any_copy_and_goes_in_only_from_a_safe_path() {
 
     // A renamed copy there is told about its name first.
     let renamed = spaced.join(program("lajush (1)"));
-    std::fs::copy(EXE, &renamed).unwrap();
+    copy_program(&renamed);
     let said = text(&command(&renamed, &home, &["install"]).output().unwrap().stdout);
     assert!(said.contains(&format!("not {}", program("lajush"))), "{said}");
 }
@@ -920,7 +931,7 @@ fn the_antigravity_hook_is_a_named_hook_that_comes_out_byte_for_byte() {
 
     // A hook found by its name: a copy under another name on a safe path may write it.
     let renamed = home.join(program("lajush-2"));
-    std::fs::copy(EXE, &renamed).unwrap();
+    copy_program(&renamed);
     let out = command(&renamed, &home, &["install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let renamed = renamed.to_str().unwrap();
@@ -963,7 +974,7 @@ fn an_antigravity_hook_file_with_comments_or_an_unsafe_path_leaves_the_hook_out(
     let spaced = home.join("a b");
     std::fs::create_dir_all(&spaced).unwrap();
     let renamed = spaced.join(program("lajush (1)"));
-    std::fs::copy(EXE, &renamed).unwrap();
+    copy_program(&renamed);
     let said = text(&command(&renamed, &home, &["install"]).output().unwrap().stdout);
     assert!(said.contains("hook left out") && said.contains("folder") && !said.contains(&format!("not {}", program("lajush"))), "{said}");
     assert!(!antigravity_hooks(&home).exists());

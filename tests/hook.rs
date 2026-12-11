@@ -3,11 +3,22 @@
 //! never deny when it does not know the client.
 
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
 const EXE: &str = env!("CARGO_BIN_EXE_lajush");
+
+/// Puts this build's program at `to`. On Unix a hard link, not a copy: a
+/// copy just written may not run yet ("Text file busy") while another test
+/// thread's fork still holds it open for writing.
+fn copy_program(to: &Path) {
+    #[cfg(windows)]
+    std::fs::copy(EXE, to).unwrap();
+    #[cfg(unix)]
+    std::fs::hard_link(EXE, to).unwrap();
+}
 
 /// What a client sends a hook before a shell call (Claude Code's shape).
 const EVENT: &str = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
@@ -119,10 +130,10 @@ fn denied(out: &Output) -> bool {
 #[test]
 fn the_hook_command_line_runs_alike_in_cmd_powershell_git_bash_and_with_no_shell() {
     use std::os::windows::process::CommandExt;
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-shell_{}.d", std::process::id()));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-shell_{}.d", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("lajush.exe");
-    std::fs::copy(EXE, &exe).unwrap();
+    copy_program(&exe);
     let line = lajush::install::hook_command(exe.to_str().unwrap(), "grok").expect("a path of letters, digits, - _ . is safe");
     // Git for Windows in its usual folder, as on the CI runners.
     let bash = r"C:\Program Files\Git\bin\bash.exe";
@@ -175,10 +186,10 @@ fn no_hook_command_line_is_written_for_a_path_a_shell_could_read_otherwise() {
 #[cfg(unix)]
 #[test]
 fn the_hook_command_line_runs_alike_in_sh_and_with_no_shell() {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-shell_{}.d", std::process::id()));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-shell_{}.d", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("lajush");
-    std::fs::copy(EXE, &exe).unwrap();
+    copy_program(&exe);
     let line = lajush::install::hook_command(exe.to_str().unwrap(), "grok").expect("a path of letters, digits, - _ . is safe");
     let mut sh = Command::new("sh");
     sh.args(["-c", &line]);

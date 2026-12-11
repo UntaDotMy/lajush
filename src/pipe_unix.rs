@@ -181,6 +181,10 @@ mod tests {
         assert_eq!(connect(&name, Duration::ZERO).err().map(|e| e.kind()), Some(io::ErrorKind::NotFound));
         let mut listener = Listener::bind(&name).unwrap();
         assert!(Listener::bind(&name).is_err(), "one core per socket");
+        // That bind looked by connecting: the core sees a client that has gone.
+        let (probe, _) = listener.accept(Duration::from_secs(10)).unwrap().unwrap().split().unwrap();
+        let mut nothing = String::new();
+        assert_eq!(io::BufReader::new(probe).read_line(&mut nothing).unwrap(), 0);
         let client = std::thread::spawn({
             let name = name.clone();
             move || {

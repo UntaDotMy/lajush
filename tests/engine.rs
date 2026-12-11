@@ -30,6 +30,15 @@ fn system_path() -> String {
     "/usr/bin:/bin".into()
 }
 
+/// A program of the system's own that echoes its arguments, and the line end
+/// it writes: `cmd /c echo` (CRLF) on Windows, `/bin/echo` elsewhere.
+fn system_echo() -> (&'static str, &'static str) {
+    if cfg!(windows) { ("cmd /c echo", "\r\n") } else { ("/bin/echo", "\n") }
+}
+
+/// A program on the system's PATH that lajush does not provide itself.
+const SYSTEM_PROGRAM: &str = if cfg!(windows) { "cmd" } else { "getent" };
+
 /// Runs the lajush binary with `args` in `dir`, killing it at the deadline.
 fn lajush_in(dir: &Path, args: &[&str]) -> Out {
     lajush_env(dir, args, &[])
@@ -129,6 +138,7 @@ fn run(name: &str, cmd: &str) -> Out {
 }
 
 /// `C:\dir\f` as Git Bash writes it: `/c/dir/f`.
+#[cfg(windows)]
 fn msys(p: &Path) -> String {
     let s = p.to_str().unwrap().replace('\\', "/");
     let (drive, rest) = s.split_once(':').unwrap();
@@ -137,6 +147,7 @@ fn msys(p: &Path) -> String {
 
 /// A path written the MSYS way (`/c/dir`) names that drive, as in Git Bash, wherever the
 /// shell itself uses a path: files read, globs (shown as written), `cd`, tests, programs.
+#[cfg(windows)]
 #[test]
 fn msys_drive_paths_name_windows_drives() {
     let d = fresh_dir("msys");
@@ -158,8 +169,9 @@ fn bash_control_flow_runs() {
 /// that the shell holds open must not stop it from starting.
 #[test]
 fn programs_start_while_a_descriptor_above_2_is_open() {
-    let o = run("fd3_open", "exec 3>&2; cmd /c echo X; echo $?; cmd /c echo Y 3>/dev/null");
-    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "X\r\n0\nY\r\n"), "stderr: {}", o.stderr);
+    let (echo, nl) = system_echo();
+    let o = run("fd3_open", &format!("exec 3>&2; {echo} X; echo $?; {echo} Y 3>/dev/null"));
+    assert_eq!((o.code, o.stdout), (Some(0), format!("X{nl}0\nY{nl}")), "stderr: {}", o.stderr);
 }
 
 /// bash 5.2 reads a `case` pattern's `)` inside `$(...)` as the pattern's end.
@@ -246,6 +258,7 @@ fn windows_paths_work_with_forward_slashes_and_quoted_backslashes() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn unquoted_windows_paths_work() {
     let d = fresh_dir("winpath_unquoted");
@@ -291,6 +304,7 @@ fn escaped_backslashes_keep_bash_meaning() {
     assert_eq!((o.code, o.stdout.trim()), (Some(0), "2"), "stderr: {}", o.stderr);
 }
 
+#[cfg(windows)]
 #[test]
 fn variable_followed_by_windows_path_works() {
     let d = fresh_dir("winpath_var");
@@ -301,6 +315,7 @@ fn variable_followed_by_windows_path_works() {
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "VAR\n"), "stderr: {}", o.stderr);
 }
 
+#[cfg(windows)]
 #[test]
 fn windows_paths_inside_command_substitution_work() {
     let d = fresh_dir("winpath_cmdsub");
@@ -614,10 +629,11 @@ fn cat_reports_missing_files_and_bad_options() {
     let d = cat_fixture("cat_errors");
     let o = lajush_in(&d, &["run", r"cat a.txt nope 'no pe' sub\nope.txt b.txt"]);
     assert_eq!((o.code, o.stdout.as_str()), (Some(1), "alpha\nbeta"), "stderr: {}", o.stderr);
+    // An unquoted backslash is a Windows path's on Windows, bash's elsewhere.
+    let sub = if cfg!(windows) { r"sub\nope.txt" } else { "subnope.txt" };
     assert_eq!(
         o.stderr,
-        "cat: nope: No such file or directory\ncat: 'no pe': No such file or directory\n\
-         cat: sub\\nope.txt: No such file or directory\n"
+        format!("cat: nope: No such file or directory\ncat: 'no pe': No such file or directory\ncat: {sub}: No such file or directory\n")
     );
     for (script, named) in [("cat -x a.txt", "-- 'x'"), ("cat --foo a.txt", "'--foo'"), ("cat --num a.txt", "'--num'")] {
         let o = lajush_in(&d, &["run", script]);
@@ -715,8 +731,9 @@ fn cat_reads_and_feeds_pipes() {
 fn cat_output_comes_before_the_next_command() {
     let d = fresh_dir("cat_order");
     std::fs::write(d.join("b.txt"), "beta").unwrap();
-    let o = lajush_in(&d, &["run", "cat b.txt; cmd /c echo X"]);
-    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "betaX\r\n"), "stderr: {}", o.stderr);
+    let (echo, nl) = system_echo();
+    let o = lajush_in(&d, &["run", &format!("cat b.txt; {echo} X")]);
+    assert_eq!((o.code, o.stdout), (Some(0), format!("betaX{nl}")), "stderr: {}", o.stderr);
 }
 
 #[test]
@@ -1290,13 +1307,13 @@ fn tail_reports_errors_as_gnu_tail_does() {
     }
 }
 
-/// tail +N streams, and a closed reader ends tail quietly (status 13, as
+/// tail +N streams, and a closed reader ends tail quietly (status 141, as
 /// the in-process cat ends; GNU dies of SIGPIPE).
 #[test]
 fn tail_stops_when_its_reader_goes() {
     let d = tail_fixture("tail_early");
     for (script, want) in
-        [("yes | tail -n +2 | head -n 1", "y\n"), ("tail -n +1 big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")]
+        [("yes | tail -n +2 | head -n 1", "y\n"), ("tail -n +1 big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n141\n")]
     {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
@@ -1305,13 +1322,13 @@ fn tail_stops_when_its_reader_goes() {
     }
 }
 
-/// A closed reader ends cut quietly (status 13, as the in-process cat ends;
+/// A closed reader ends cut quietly (status 141, as the in-process cat ends;
 /// GNU dies of SIGPIPE).
 #[test]
 fn cut_stops_when_its_reader_goes() {
     let d = tail_fixture("cut_early");
     for (script, want) in
-        [("yes | cut -c1 | head -n 1", "y\n"), ("cut -c1- big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n13\n")]
+        [("yes | cut -c1 | head -n 1", "y\n"), ("cut -c1- big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "line 1\n141\n")]
     {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
@@ -1320,13 +1337,13 @@ fn cut_stops_when_its_reader_goes() {
     }
 }
 
-/// A closed reader ends tr quietly (status 13, as the in-process cat ends;
+/// A closed reader ends tr quietly (status 141, as the in-process cat ends;
 /// GNU dies of SIGPIPE).
 #[test]
 fn tr_stops_when_its_reader_goes() {
     let d = tail_fixture("tr_early");
     for (script, want) in
-        [("yes | tr y n | head -n 1", "n\n"), ("tr a-z A-Z < big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "LINE 1\n13\n")]
+        [("yes | tr y n | head -n 1", "n\n"), ("tr a-z A-Z < big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"", "LINE 1\n141\n")]
     {
         let start = Instant::now();
         let o = lajush_in(&d, &["run", script]);
@@ -1342,7 +1359,7 @@ fn sort_stops_when_its_reader_goes() {
     let d = tail_fixture("sort_early");
     let script = "sort big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"";
     let o = lajush_in(&d, &["run", script]);
-    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n13\n", ""), "{script}");
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n141\n", ""), "{script}");
 }
 
 /// cut's messages show U+FFFD for a byte that is not UTF-8, in a file name
@@ -1358,7 +1375,7 @@ fn cut_messages_show_bad_bytes_as_replacement_characters() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// A closed reader ends uniq quietly (status 13, as the in-process cat ends;
+/// A closed reader ends uniq quietly (status 141, as the in-process cat ends;
 /// GNU dies of SIGPIPE).
 #[test]
 fn uniq_stops_when_its_reader_goes() {
@@ -1366,7 +1383,7 @@ fn uniq_stops_when_its_reader_goes() {
     let script = "uniq big.txt | head -n 1; echo \"${PIPESTATUS[0]}\"";
     let start = Instant::now();
     let o = lajush_in(&d, &["run", script]);
-    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n13\n", ""), "{script}");
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n141\n", ""), "{script}");
     assert!(start.elapsed() < Duration::from_secs(5), "{script} took {:?}", start.elapsed());
 }
 
@@ -1621,13 +1638,15 @@ fn long_here_documents_reach_the_command() {
     let d = fresh_dir("long_heredoc");
     let body = vec!["x".repeat(99); 50].join("\n");
     let big = vec!["y".repeat(99); 10_000].join("\n");
+    // A started program of the system's own.
+    let finder = if cfg!(windows) { "findstr" } else { "/usr/bin/grep" };
     std::fs::write(d.join("big.sh"), format!("cat <<'EOF' | wc -c\n{big}\nEOF\n")).unwrap();
     let scripts = [
         format!("cat <<'EOF' | wc -c\n{body}\nEOF"),
         format!("cat <<EOF > f.txt\n{body}\nEOF\nwc -c < f.txt"),
         format!("x=$(cat <<'EOF'\n{body}\nEOF\n); echo ${{#x}}"),
         format!("wc -c <<< '{body}'"),
-        format!("findstr x <<'EOF' | wc -l\n{body}\nEOF"),
+        format!("{finder} x <<'EOF' | wc -l\n{body}\nEOF"),
         format!(": <<'EOF'\n{body}\nEOF\necho ok"),
         format!("head -c 3 <<'EOF'\n{body}\nEOF"),
         ". ./big.sh".to_owned(),
@@ -1697,12 +1716,14 @@ fn fill_command_fixtures(d: &Path) {
 #[test]
 fn which_finds_programs_and_built_in_commands() {
     let d = command_fixtures("which");
+    let found = format!("which {SYSTEM_PROGRAM} > /dev/null; echo $?");
+    let same = format!("[ \"$(which {SYSTEM_PROGRAM})\" = \"$(type -P {SYSTEM_PROGRAM})\" ]; echo $?");
     let bad = outcomes_differ(
         &d,
         &[
             ("PATH=\"$PWD\" which rev", "rev: shell built-in command\n", "", 0),
-            ("which cmd > /dev/null; echo $?", "0\n", "", 0),
-            ("[ \"$(which cmd)\" = \"$(type -P cmd)\" ]; echo $?", "0\n", "", 0),
+            (found.as_str(), "0\n", "", 0),
+            (same.as_str(), "0\n", "", 0),
             ("which no_such_command_x 2> /dev/null; echo $?", "1\n", "", 0),
             ("PATH=\"$PWD\" which rev no_such_command_x 2> /dev/null; echo $?", "rev: shell built-in command\n1\n", "", 0),
         ],
@@ -1712,6 +1733,7 @@ fn which_finds_programs_and_built_in_commands() {
 
 /// `ps` lists Windows processes and `kill` ends them by id; signal 0 only
 /// asks whether one runs, as bash's `kill` does.
+#[cfg(windows)]
 #[test]
 fn ps_and_kill_work_on_windows_processes() {
     let d = command_fixtures("ps_kill");
@@ -1949,6 +1971,7 @@ fn serve_pages() -> u16 {
 /// `fetch` reads a web page with lajush's own HTTP client and shows HTML as
 /// markdown, other text as it is; it follows redirects, reports an HTTP
 /// error with status 22 (as `curl -f`), and refuses private addresses.
+#[cfg(windows)]
 #[test]
 fn fetch_reads_pages_as_markdown() {
     let d = command_fixtures("fetch");
@@ -2038,30 +2061,49 @@ fn egrep_gzip_and_dos2unix_answer_as_git_bash_does() {
     assert!(bad.is_empty(), "{} of 11 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
-/// `tree` lists folders as GNU-style tree does in a UTF-8 locale, not as
-/// Windows' `tree.com`. Expected text follows tree's documented layout
-/// (Git Bash has no tree to record from).
+/// `tree` lists folders as `tree` 2 does in a UTF-8 locale, not as Windows'
+/// `tree.com`. Expected text recorded from tree 2.1.1 (Ubuntu 24.04), which
+/// counts each root it lists as a directory and marks it with `-F` too.
 #[test]
 fn tree_lists_folders_as_tree_does() {
     let d = command_fixtures("tree");
     let make = "mkdir -p t/d1/sub t/d2 && : > t/a.txt && : > t/d1/x.txt && : > t/d1/sub/y.txt && : > t/.h; ";
-    let full = "t\n├── a.txt\n├── d1\n│   ├── sub\n│   │   └── y.txt\n│   └── x.txt\n└── d2\n\n3 directories, 3 files\n";
+    let full = "t\n├── a.txt\n├── d1\n│   ├── sub\n│   │   └── y.txt\n│   └── x.txt\n└── d2\n\n4 directories, 3 files\n";
     let rows: Vec<(String, &str)> = vec![
         (format!("{make}tree t"), full),
-        (format!("{make}tree -L 1 t"), "t\n├── a.txt\n├── d1\n└── d2\n\n2 directories, 1 file\n"),
-        (format!("{make}tree -d t"), "t\n├── d1\n│   └── sub\n└── d2\n\n3 directories\n"),
+        (format!("{make}tree -L 1 t"), "t\n├── a.txt\n├── d1\n└── d2\n\n3 directories, 1 file\n"),
+        (format!("{make}tree -d t"), "t\n├── d1\n│   └── sub\n└── d2\n\n4 directories\n"),
         (format!("{make}tree --noreport -I 'd*' t"), "t\n└── a.txt\n"),
-        (format!("{make}tree -F --noreport -L 1 t"), "t\n├── a.txt\n├── d1/\n└── d2/\n"),
+        (format!("{make}tree -F --noreport -L 1 t"), "t/\n├── a.txt\n├── d1/\n└── d2/\n"),
+        (
+            format!("{make}tree -F -f -L 2 t"),
+            "t/\n├── t/a.txt\n├── t/d1/\n│   ├── t/d1/sub/\n│   └── t/d1/x.txt\n└── t/d2/\n\n4 directories, 2 files\n",
+        ),
+        (
+            format!("{make}tree t t/d1"),
+            "t\n├── a.txt\n├── d1\n│   ├── sub\n│   │   └── y.txt\n│   └── x.txt\n└── d2\nt/d1\n├── sub\n│   └── y.txt\n└── x.txt\n\n6 directories, 5 files\n",
+        ),
+        (format!("{make}tree -a -i -L 1 t"), "t\n.h\na.txt\nd1\nd2\n\n3 directories, 2 files\n"),
+        (
+            format!("{make}tree --dirsfirst t"),
+            "t\n├── d1\n│   ├── sub\n│   │   └── y.txt\n│   └── x.txt\n├── d2\n└── a.txt\n\n4 directories, 3 files\n",
+        ),
+        (format!("{make}tree -P 'x*' t"), "t\n├── d1\n│   ├── sub\n│   └── x.txt\n└── d2\n\n4 directories, 1 file\n"),
+        (
+            format!("{make}tree -L 1 t nothere; echo $?"),
+            "t\n├── a.txt\n├── d1\n└── d2\nnothere  [error opening dir]\n\n3 directories, 1 file\n2\n",
+        ),
         ("tree nothere; echo $?".to_owned(), "nothere  [error opening dir]\n\n0 directories, 0 files\n2\n"),
     ];
     let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
     let bad = outcomes_differ(&d, &cases);
-    assert!(bad.is_empty(), "{} of 6 differ:\n{}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
 }
 
 /// `pgrep`, `pkill` and `killall` find Windows processes by name without
 /// `.exe`, as procps and psmisc find them; messages and statuses follow
 /// their manuals.
+#[cfg(windows)]
 #[test]
 fn pgrep_and_pkill_find_processes_by_name() {
     let d = command_fixtures("pgrep");
