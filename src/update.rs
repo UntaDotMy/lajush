@@ -56,6 +56,12 @@ fn beside(exe: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Where a checked download of a later release waits beside `exe` until it
+/// takes `exe`'s place (and where a relay finds the program it moves to).
+pub fn staged(exe: &Path) -> PathBuf {
+    beside(exe, ".update")
+}
+
 /// Windows' own `curl.exe`, by full path so no other `curl` on PATH stands in.
 fn curl() -> PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
@@ -158,14 +164,14 @@ fn check_and_stage(exe: &Path, current: &Release) -> Result<Option<Release>, Str
         let _ = std::fs::remove_file(&part);
         return Err(format!("the download of {} does not match its checksum", found.release.tag()));
     }
-    std::fs::rename(&part, beside(exe, ".update")).map_err(|e| format!("cannot keep the update: {e}"))?;
+    std::fs::rename(&part, staged(exe)).map_err(|e| format!("cannot keep the update: {e}"))?;
     Ok(Some(found.release))
 }
 
 /// Puts a downloaded update in `exe`'s place, unless there is none or
 /// another process runs `exe`. Returns whether it did.
 fn apply_staged(exe: &Path) -> Result<bool, String> {
-    let staged = beside(exe, ".update");
+    let staged = staged(exe);
     if !staged.is_file() || crate::job::others_running(exe).unwrap_or(true) {
         return Ok(false);
     }
