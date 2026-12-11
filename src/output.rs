@@ -325,6 +325,13 @@ fn summarize(path: &Path) -> String {
         buf.truncate(buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1));
     }
     let scope = if partial { format!(" (first {} bytes read)", buf.len()) } else { String::new() };
+    // The kept file is raw: quote and name what the reply would show.
+    let raw = buf;
+    let mut buf = Vec::with_capacity(raw.len());
+    let mut cleaner = Cleaner::default();
+    cleaner.feed(&raw, &mut |b: &[u8]| buf.extend_from_slice(b));
+    cleaner.end(&mut |b: &[u8]| buf.extend_from_slice(b));
+    drop(raw);
     let mut files: std::collections::HashMap<&[u8], (usize, usize)> = std::collections::HashMap::new();
     let (mut lines, mut named, mut errors, mut warnings) = (0, 0, 0, 0);
     let mut quoted = Vec::new();
