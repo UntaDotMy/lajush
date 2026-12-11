@@ -2123,6 +2123,72 @@ fn chmod_tar_xz_bzip2_and_iconv_answer_as_git_bash_does() {
     assert!(bad.is_empty(), "{} of 16 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `unzip` answers as Git Bash's Info-ZIP unzip 6.00 does (recorded there,
+/// on archives Windows' bsdtar wrote: deflated and stored members, sizes
+/// only in the central directory): listing, extracting, `-q`, `-p`,
+/// `-d`, `-o`, `-n`, named and wildcard members, a member already
+/// there with nobody to ask, and its messages for a missing or bad archive.
+#[test]
+fn unzip_answers_as_git_bash_does() {
+    let d = command_fixtures("unzip");
+    let t = "echo UEsDBBQAAAAAAG5ui10AAAAAAAAAAAAAAAACACAAZC91eAsAAQQAAAAABAAAAABVVA0AB2CPG2tgjxtrYI8ba1BLAwQUAAgACABubotdAAAAAAAAAAAAAAAABwAgAGQvYS50eHR1eAsAAQQAAAAABAAAAABVVA0AB2CPG2tgjxtrYI8ba0vkAgBQSwcIB6Hq3QQAAAACAAAAUEsDBBQAAAAAAG5ui10AAAAAAAAAAAAAAAAEACAAZC9zL3V4CwABBAAAAAAEAAAAAFVUDQAHYI8ba2CPG2tgjxtrUEsDBBQACAAIAG5ui10AAAAAAAAAAAAAAAAJACAAZC9zL2IudHh0dXgLAAEEAAAAAAQAAAAAVVQNAAdgjxtrYI8ba2CPG2tLSuICAFBLBwhnJgwDBQAAAAMAAABQSwECFAMUAAAAAABubotdAAAAAAAAAAAAAAAAAgAYAAAAAAAAAAAA/0EAAAAAZC91eAsAAQQAAAAABAAAAABVVAUAAWCPG2tQSwECFAMUAAgACABubotdB6Hq3QQAAAACAAAABwAYAAAAAAAAAAAAtoFAAAAAZC9hLnR4dHV4CwABBAAAAAAEAAAAAFVUBQABYI8ba1BLAQIUAxQAAAAAAG5ui10AAAAAAAAAAAAAAAAEABgAAAAAAAAAAAD/QZkAAABkL3MvdXgLAAEEAAAAAAQAAAAAVVQFAAFgjxtrUEsBAhQDFAAIAAgAbm6LXWcmDAMFAAAAAwAAAAkAGAAAAAAAAAAAALaB2wAAAGQvcy9iLnR4dHV4CwABBAAAAAAEAAAAAFVUBQABYI8ba1BLBQYAAAAABAAEAC4BAAA3AQAAAAA= | base64 -d > t.zip; ";
+    let s = "echo UEsDBBQAAAAAAG5ui10AAAAAAAAAAAAAAAACACAAZC91eAsAAQQAAAAABAAAAABVVA0AB2CPG2tgjxtrYI8ba1BLAwQKAAgAAABubotdAAAAAAAAAAAAAAAABwAgAGQvYS50eHR1eAsAAQQAAAAABAAAAABVVA0AB2CPG2tgjxtrYI8ba2EKUEsHCAeh6t0CAAAAAgAAAFBLAwQUAAAAAABubotdAAAAAAAAAAAAAAAABAAgAGQvcy91eAsAAQQAAAAABAAAAABVVA0AB2CPG2tgjxtrYI8ba1BLAwQKAAgAAABubotdAAAAAAAAAAAAAAAACQAgAGQvcy9iLnR4dHV4CwABBAAAAAAEAAAAAFVUDQAHYI8ba2CPG2tgjxtrYmIKUEsHCGcmDAMDAAAAAwAAAFBLAQIUAxQAAAAAAG5ui10AAAAAAAAAAAAAAAACABgAAAAAAAAAAAD/QQAAAABkL3V4CwABBAAAAAAEAAAAAFVUBQABYI8ba1BLAQIKAwoACAAAAG5ui10HoerdAgAAAAIAAAAHABgAAAAAAAAAAAC2gUAAAABkL2EudHh0dXgLAAEEAAAAAAQAAAAAVVQFAAFgjxtrUEsBAhQDFAAAAAAAbm6LXQAAAAAAAAAAAAAAAAQAGAAAAAAAAAAAAP9BlwAAAGQvcy91eAsAAQQAAAAABAAAAABVVAUAAWCPG2tQSwECCgMKAAgAAABubotdZyYMAwMAAAADAAAACQAYAAAAAAAAAAAAtoHZAAAAZC9zL2IudHh0dXgLAAEEAAAAAAQAAAAAVVQFAAFgjxtrUEsFBgAAAAAEAAQALgEAADMBAAAAAA== | base64 -d > s.zip; ";
+    let entries = "        0  2026-12-11 13:51   d/\n        2  2026-12-11 13:51   d/a.txt\n        0  2026-12-11 13:51   d/s/\n        3  2026-12-11 13:51   d/s/b.txt\n";
+    let head = "Archive:  t.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n";
+    let list = format!("{head}{entries}---------                     -------\n        5                     4 files\n");
+    let some = format!("{head}        0  2026-12-11 13:51   d/s/\n        3  2026-12-11 13:51   d/s/b.txt\n---------                     -------\n        3                     2 files\n");
+    let made = "Archive:  t.zip\n   creating: d/\n  inflating: d/a.txt                 \n   creating: d/s/\n  inflating: d/s/b.txt               \n";
+    let stored = "Archive:  s.zip\n   creating: d/\n extracting: d/a.txt                 \n   creating: d/s/\n extracting: d/s/b.txt               \n";
+    let asked = "Archive:  t.zip\nreplace d/a.txt? [y]es, [n]o, [A]ll, [N]one, [r]ename:  NULL\n(EOF or read error, treating as \"[N]one\" ...)\n1\n";
+    let bad = "Archive:  bad.zip\n  End-of-central-directory signature not found.  Either this file is not\n  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n  latter case the central directory and zipfile comment will be found on\n  the last disk(s) of this archive.\nunzip:  cannot find zipfile directory in one of bad.zip or\n        bad.zip.zip, and cannot find bad.zip.ZIP, period.\n9\n";
+    let rows: Vec<(String, String)> = vec![
+        (format!("{t}unzip -l t.zip"), list),
+        (format!("{t}unzip -l t.zip 'd/s/*'"), some),
+        (format!("{t}unzip t.zip; echo $?; cat d/s/b.txt"), format!("{made}0\nbb\n")),
+        (format!("{s}unzip s.zip; cat d/a.txt"), format!("{stored}a\n")),
+        (format!("{t}unzip -q t.zip; echo $?; cat d/a.txt"), "0\na\n".to_owned()),
+        (format!("{t}unzip -p t.zip d/s/b.txt"), "bb\n".to_owned()),
+        (format!("{t}unzip -d x t.zip d/a.txt; cat x/d/a.txt"), "Archive:  t.zip\n  inflating: x/d/a.txt               \na\n".to_owned()),
+        (format!("{t}unzip -q t.zip; unzip t.zip 2>&1; echo $?"), asked.to_owned()),
+        (
+            format!("{t}unzip -q t.zip; unzip -o t.zip; echo $?"),
+            "Archive:  t.zip\n  inflating: d/a.txt                 \n  inflating: d/s/b.txt               \n0\n".to_owned(),
+        ),
+        (format!("{t}unzip -q t.zip; unzip -n t.zip; echo $?"), "Archive:  t.zip\n0\n".to_owned()),
+        (format!("{t}unzip t.zip nothere 2>&1; echo $?"), "Archive:  t.zip\ncaution: filename not matched:  nothere\n11\n".to_owned()),
+        (
+            "unzip nothere.zip 2>&1; echo $?".to_owned(),
+            "unzip:  cannot find or open nothere.zip, nothere.zip.zip or nothere.zip.ZIP.\n9\n".to_owned(),
+        ),
+        ("printf PK > bad.zip; unzip bad.zip 2>&1; echo $?".to_owned(), bad.to_owned()),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), out.as_str(), "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 13 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `zip` writes archives `unzip` reads back whole: `-r` for folders,
+/// members deflated when that makes them smaller and stored otherwise,
+/// `-q`, `-j` (names without folders), and status 12 when there is
+/// nothing to add. Git Bash has no `zip`; its `adding:` lines are Info-ZIP's form.
+#[test]
+fn zip_writes_what_unzip_reads() {
+    let d = command_fixtures("zip");
+    let tree = "rm -rf d o z.zip && mkdir -p d/s && printf 'a\\n' > d/a.txt && yes | head -c 2000 > d/s/y.txt && ";
+    let rows: Vec<(String, &str)> = vec![
+        (
+            format!("{tree}zip -r z.zip d"),
+            "  adding: d/ (stored 0%)\n  adding: d/a.txt (stored 0%)\n  adding: d/s/ (stored 0%)\n  adding: d/s/y.txt (deflated 99%)\n",
+        ),
+        (format!("{tree}zip -qr z.zip d && unzip -q -d o z.zip && cmp d/s/y.txt o/d/s/y.txt && cat o/d/a.txt"), "a\n"),
+        (format!("{tree}zip -qj z.zip d/a.txt d/s/y.txt && unzip -l z.zip | awk 'NR>3 && NR<6 {{print $1, $4}}'"), "2 a.txt\n2000 y.txt\n"),
+        (format!("{tree}zip -q z.zip nothere 2> /dev/null; echo $?"), "12\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 4 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// `xz`, `bzip2` and `tar` read what Git Bash's GNU tools wrote (recorded
 /// there: xz 5.8.1, bzip2 1.0.8, GNU tar 1.35, names past 100 bytes in GNU
 /// and pax form), and `xz` and `bzip2` compress, not only store.
