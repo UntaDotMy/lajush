@@ -578,16 +578,9 @@ mod tests {
         for (command, want) in yes {
             assert_eq!(files(command), Some(want.iter().map(|s| s.to_string()).collect()), "{command}");
         }
-        for command in [
-            "sha256sum -c sums",
-            "md5sum --check sums",
-            "jq now f",
-            "jq -n env",
-            "jq 'input' f",
-            "jq --arg a b . f",
-            "stat f",
-            "xxd f g",
-        ] {
+        for command in
+            ["sha256sum -c sums", "md5sum --check sums", "jq now f", "jq -n env", "jq 'input' f", "jq --arg a b . f", "stat f", "xxd f g"]
+        {
             assert_eq!(files(command), None, "{command}");
         }
     }
