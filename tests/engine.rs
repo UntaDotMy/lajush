@@ -1651,3 +1651,309 @@ fn cp_reads_and_writes_the_null_device() {
     );
     assert!(bad.is_empty(), "{} of 4 differ:\n{}", bad.len(), bad.join("\n"));
 }
+
+/// Fills `d` with the files the command rows below read (as the script that
+/// recorded GNU's answers made them), after emptying it.
+fn fill_command_fixtures(d: &Path) {
+    let _ = std::fs::remove_dir_all(d);
+    for dir in ["d1/sub", "d2/sub"] {
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+    }
+    let files: [(&str, &[u8]); 19] = [
+        ("a.txt", b"one\ntwo\nthree\n"),
+        ("b.txt", b"one\n2\nthree\nfour\n"),
+        ("same.txt", b"one\ntwo\nthree\n"),
+        ("case.txt", b"ONE\nTWO\nthree\n"),
+        ("space.txt", b"one\nt w o\nthree\n"),
+        ("crlf.txt", b"one\r\ntwo\r\n"),
+        ("utf8.txt", "caf\u{e9}\n".as_bytes()),
+        ("empty", b""),
+        ("bin.dat", b"\x00\x01hello world\x00\xffabc\x00longer string here\n"),
+        ("table.txt", b"name size kind\nalpha 10 file\nb 2000 dir\n"),
+        ("csv.txt", b"a,b,c\nlonger,x,y\n"),
+        ("hex.txt", b"hello\n"),
+        ("png.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"),
+        ("d1/x.txt", b"same\n"),
+        ("d2/x.txt", b"same\n"),
+        ("d1/sub/y.txt", b"left\n"),
+        ("d2/sub/y.txt", b"right\n"),
+        ("d1/only1.txt", b"1\n"),
+        ("d2/only2.txt", b"2\n"),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(d.join(name), bytes).unwrap();
+    }
+}
+
+/// A folder for one command's rows.
+fn command_fixtures(name: &str) -> TempDir {
+    fresh_dir(&format!("cmd_{name}"))
+}
+
+/// Runs each row in freshly made fixtures; returns the rows whose
+/// stdout, stderr or status differ from the expected ones.
+fn outcomes_differ(dir: &Path, cases: &[(&str, &str, &str, i32)]) -> Vec<String> {
+    cases
+        .iter()
+        .filter_map(|&(script, out, err, code)| {
+            fill_command_fixtures(dir);
+            let o = lajush_in(dir, &["run", script]);
+            let got = (o.code, o.stdout.as_str(), o.stderr.as_str());
+            (got != (Some(code), out, err)).then(|| format!("{script}\n  want: {:?}\n  got:  {got:?}", (code, out, err)))
+        })
+        .collect()
+}
+
+/// `diff` answers as GNU's (Git Bash) does.
+#[test]
+fn diff_answers_as_gnu_does() {
+    let d = command_fixtures("diff");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("diff a.txt b.txt; echo $?", "2c2\n< two\n---\n> 2\n3a4\n> four\n1\n", "", 0),
+            ("diff a.txt same.txt; echo $?", "0\n", "", 0),
+            ("diff -q a.txt b.txt; echo $?", "Files a.txt and b.txt differ\n1\n", "", 0),
+            ("diff -u a.txt b.txt | tail -n +3", "@@ -1,3 +1,4 @@\n one\n-two\n+2\n three\n+four\n", "", 0),
+            ("diff -U1 a.txt b.txt | tail -n +3", "@@ -1,3 +1,4 @@\n one\n-two\n+2\n three\n+four\n", "", 0),
+            ("diff -c a.txt b.txt | tail -n +4", "*** 1,3 ****\n  one\n! two\n  three\n--- 1,4 ----\n  one\n! 2\n  three\n+ four\n", "", 0),
+            ("diff -i a.txt case.txt; echo $?", "0\n", "", 0),
+            ("diff -w a.txt space.txt; echo $?", "0\n", "", 0),
+            ("diff - a.txt < b.txt", "2c2\n< 2\n---\n> two\n4d3\n< four\n", "", 1),
+            (
+                "diff -r d1 d2; echo $?",
+                "Only in d1: only1.txt\nOnly in d2: only2.txt\ndiff -r d1/sub/y.txt d2/sub/y.txt\n1c1\n< left\n---\n> right\n1\n",
+                "",
+                0,
+            ),
+            (
+                "diff -rq d1 d2; echo $?",
+                "Only in d1: only1.txt\nOnly in d2: only2.txt\nFiles d1/sub/y.txt and d2/sub/y.txt differ\n1\n",
+                "",
+                0,
+            ),
+            ("diff -N a.txt nothere.txt | head -3", "1,3d0\n< one\n< two\n", "", 0),
+            ("diff missing.txt a.txt; echo $?", "2\n", "diff: missing.txt: No such file or directory\n", 0),
+            ("diff --brief a.txt same.txt; echo $?", "0\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 14 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `cmp` answers as GNU's (Git Bash) does.
+#[test]
+fn cmp_answers_as_gnu_does() {
+    let d = command_fixtures("cmp");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("cmp a.txt b.txt; echo $?", "a.txt b.txt differ: byte 5, line 2\n1\n", "", 0),
+            ("cmp -s a.txt b.txt; echo $?", "1\n", "", 0),
+            ("cmp a.txt same.txt; echo $?", "0\n", "", 0),
+            ("cmp -l a.txt b.txt | head -3; echo $?", " 5 164  62\n 6 167  12\n 7 157 164\n0\n", "cmp: EOF on ‘a.txt’ after byte 14\n", 0),
+            ("cmp a.txt hex.txt; echo $?", "a.txt hex.txt differ: byte 1, line 1\n1\n", "", 0),
+            ("cmp b.txt empty; echo $?", "1\n", "cmp: EOF on ‘empty’ which is empty\n", 0),
+            ("cmp missing.txt a.txt; echo $?", "2\n", "cmp: missing.txt: No such file or directory\n", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 7 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `xargs` answers as GNU's (Git Bash) does.
+#[test]
+fn xargs_answers_as_gnu_does() {
+    let d = command_fixtures("xargs");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("printf 'a\\nb\\nc\\n' | xargs echo", "a b c\n", "", 0),
+            ("printf 'a\\nb\\nc\\n' | xargs -n1 echo x", "x a\nx b\nx c\n", "", 0),
+            ("printf 'a\\nb\\n' | xargs -I{} echo '<{}>'", "<a>\n<b>\n", "", 0),
+            ("printf 'a b\\0c\\0' | xargs -0 -n1 echo", "a b\nc\n", "", 0),
+            ("printf '' | xargs echo hi; echo $?", "hi\n0\n", "", 0),
+            ("printf '' | xargs -r echo hi; echo $?", "0\n", "", 0),
+            ("printf 'a.txt\\nb.txt\\n' | xargs grep -l two", "a.txt\n", "", 0),
+            ("printf 'a.txt\\nmissing.txt\\n' | xargs cat 2>/dev/null; echo $?", "one\ntwo\nthree\n123\n", "", 0),
+            ("printf 'x,y,z' | xargs -d, -n2 echo", "x y\nz\n", "", 0),
+            ("printf 'a b\\nc d\\n' | xargs -L1 echo line", "line a b\nline c d\n", "", 0),
+            ("printf 'a\\nb\\n' | xargs -t echo 2>&1", "echo a b\na b\n", "", 0),
+            ("printf \"'quoted arg' plain\\n\" | xargs -n1 echo", "quoted arg\nplain\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 12 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `rev` answers as GNU's (Git Bash) does.
+#[test]
+fn rev_answers_as_gnu_does() {
+    let d = command_fixtures("rev");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("printf 'abc\\nxyz\\n' | rev", "cba\nzyx\n", "", 0),
+            ("printf 'caf\\xc3\\xa9\\n' | rev", "éfac\n", "", 0),
+            ("rev a.txt", "eno\nowt\neerht\n", "", 0),
+            ("printf 'no newline' | rev", "enilwen on", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 4 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `strings` answers as GNU's (Git Bash) does.
+#[test]
+fn strings_answers_as_gnu_does() {
+    let d = command_fixtures("strings");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("strings bin.dat", "hello world\nlonger string here\n", "", 0),
+            ("strings -n 3 bin.dat", "hello world\nabc\nlonger string here\n", "", 0),
+            ("printf 'ab\\0hello world\\0x' | strings", "hello world\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 3 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `stat` answers as GNU's (Git Bash) does.
+#[test]
+fn stat_answers_as_gnu_does() {
+    let d = command_fixtures("stat");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("stat -c '%s %n' a.txt b.txt", "14 a.txt\n17 b.txt\n", "", 0),
+            ("stat -c %F a.txt d1", "regular file\ndirectory\n", "", 0),
+            ("stat --printf='%s|%n\\n' a.txt", "14|a.txt\n", "", 0),
+            ("stat missing.txt; echo $?", "1\n", "stat: cannot stat 'missing.txt': No such file or directory\n", 0),
+            ("stat -c '%s' empty", "0\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 5 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `xxd` answers as GNU's (Git Bash) does.
+#[test]
+fn xxd_answers_as_gnu_does() {
+    let d = command_fixtures("xxd");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("xxd hex.txt", "00000000: 6865 6c6c 6f0a                           hello.\n", "", 0),
+            ("printf 'hello' | xxd -p", "68656c6c6f\n", "", 0),
+            ("xxd -l 3 hex.txt", "00000000: 6865 6c                                  hel\n", "", 0),
+            ("xxd -c 4 hex.txt", "00000000: 6865 6c6c  hell\n00000004: 6f0a       o.\n", "", 0),
+            ("xxd -g 1 hex.txt", "00000000: 68 65 6c 6c 6f 0a                                hello.\n", "", 0),
+            ("xxd -u -p bin.dat", "000168656C6C6F20776F726C6400FF616263006C6F6E6765722073747269\n6E6720686572650A\n", "", 0),
+            ("printf '68656c6c6f0a' | xxd -r -p", "hello\n", "", 0),
+            ("xxd -s 2 hex.txt", "00000002: 6c6c 6f0a                                llo.\n", "", 0),
+            (
+                "xxd -i hex.txt",
+                "unsigned char hex_txt[] = {\n  0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x0a\n};\nunsigned int hex_txt_len = 6;\n",
+                "",
+                0,
+            ),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `column` answers as GNU's (Git Bash) does.
+#[test]
+fn column_answers_as_gnu_does() {
+    let d = command_fixtures("column");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("column -t table.txt", "name   size  kind\nalpha  10    file\nb      2000  dir\n", "", 0),
+            ("column -t -s, csv.txt", "a       b  c\nlonger  x  y\n", "", 0),
+            ("column -t -s, -o ' | ' csv.txt", "a      | b | c\nlonger | x | y\n", "", 0),
+            ("printf 'a\\nb\\nc\\nd\\n' | column -c 10", "a\nb\nc\nd\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 4 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `file` answers as GNU's (Git Bash) does.
+#[test]
+fn file_answers_as_gnu_does() {
+    let d = command_fixtures("file");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("file a.txt", "a.txt: ASCII text\n", "", 0),
+            ("file -b a.txt", "ASCII text\n", "", 0),
+            ("file d1", "d1: directory\n", "", 0),
+            ("file empty", "empty: empty\n", "", 0),
+            ("file crlf.txt", "crlf.txt: ASCII text, with CRLF line terminators\n", "", 0),
+            ("file utf8.txt", "utf8.txt: Unicode text, UTF-8 text\n", "", 0),
+            ("file png.png", "png.png: PNG image data, 1 x 1, 8-bit/color RGB, non-interlaced\n", "", 0),
+            ("file -i a.txt", "a.txt: text/plain; charset=us-ascii\n", "", 0),
+            ("file missing.txt; echo $?", "missing.txt: cannot open `missing.txt' (No such file or directory)\n0\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 9 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `cygpath` answers as GNU's (Git Bash) does.
+#[test]
+fn cygpath_answers_as_gnu_does() {
+    let d = command_fixtures("cygpath");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("cygpath -w /c/Data/x", "C:\\Data\\x\n", "", 0),
+            ("cygpath -u 'C:\\Windows\\System32'", "/c/Windows/System32\n", "", 0),
+            ("cygpath -m 'C:\\Windows'", "C:/Windows\n", "", 0),
+            ("cygpath -w 'C:/a/b'", "C:\\a\\b\n", "", 0),
+            ("cygpath -u 'D:\\x y\\z'", "/d/x y/z\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 5 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `rg` answers as GNU's (Git Bash) does (rg 15.2, paths with `/`).
+#[test]
+fn rg_answers_as_gnu_does() {
+    let d = command_fixtures("rg");
+    let bad = outcomes_differ(
+        &d,
+        &[
+            ("rg two | sort", "a.txt:two\ncrlf.txt:two\r\nsame.txt:two\n", "", 0),
+            ("rg -n two a.txt", "2:two\n", "", 0),
+            ("rg -i ONE a.txt", "one\n", "", 0),
+            ("rg -l two | sort", "a.txt\ncrlf.txt\nsame.txt\n", "", 0),
+            ("rg -c e a.txt", "2\n", "", 0),
+            ("rg -w one a.txt b.txt", "b.txt:one\na.txt:one\n", "", 0),
+            ("rg -v one a.txt", "two\nthree\n", "", 0),
+            (
+                "rg --files | sort",
+                "a.txt\nb.txt\nbin.dat\ncase.txt\ncrlf.txt\ncsv.txt\nd1/only1.txt\nd1/sub/y.txt\nd1/x.txt\nd2/only2.txt\nd2/sub/y.txt\nd2/x.txt\nempty\nhex.txt\npng.png\nsame.txt\nspace.txt\ntable.txt\nutf8.txt\n",
+                "",
+                0,
+            ),
+            ("rg -g '*.txt' -l three | sort", "a.txt\nb.txt\ncase.txt\nsame.txt\nspace.txt\n", "", 0),
+            ("rg -o 't[a-z]+' a.txt", "two\nthree\n", "", 0),
+            ("rg nomatch; echo $?", "1\n", "", 0),
+            ("rg -A1 one a.txt", "one\ntwo\n", "", 0),
+            ("rg -B1 three a.txt", "two\nthree\n", "", 0),
+            ("rg -m1 e a.txt", "one\n", "", 0),
+            ("rg -e one -e two a.txt", "one\ntwo\n", "", 0),
+            ("rg -F 'o.e' a.txt; echo $?", "1\n", "", 0),
+            ("rg -q two a.txt; echo $?", "0\n", "", 0),
+            ("rg -n left d1", "d1/sub/y.txt:1:left\n", "", 0),
+            ("rg --files d1 | sort", "d1/only1.txt\nd1/sub/y.txt\nd1/x.txt\n", "", 0),
+            ("rg -l right d2", "d2/sub/y.txt\n", "", 0),
+            ("printf 'd2\\n' > .ignore; rg -l right; echo $?", "1\n", "", 0),
+            ("printf 'x\\n' | rg x", "x\n", "", 0),
+            ("rg -c two a.txt b.txt same.txt | sort", "a.txt:1\nsame.txt:1\n", "", 0),
+            ("rg -N two a.txt", "two\n", "", 0),
+            ("rg --hidden --files d1 | sort", "d1/only1.txt\nd1/sub/y.txt\nd1/x.txt\n", "", 0),
+            ("rg -S One a.txt; rg -S one a.txt", "one\n", "", 0),
+            ("rg 'tw(o|x)' a.txt", "two\n", "", 0),
+            ("rg -t txt -l three | sort", "a.txt\nb.txt\ncase.txt\nsame.txt\nspace.txt\n", "", 0),
+            ("rg missing.txt-pattern missing.txt; echo $?", "2\n", "rg: missing.txt: No such file or directory (os error 2)\n", 0),
+            ("rg -x 'one' a.txt", "one\n", "", 0),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of 30 differ:\n{}", bad.len(), bad.join("\n"));
+}
