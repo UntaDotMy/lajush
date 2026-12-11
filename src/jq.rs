@@ -15,6 +15,7 @@ use crate::builtin_io::os_error_text;
 use crate::tool::{Io, broken_pipe, tool};
 
 tool!(Jq, "jq", "filter JSON", run);
+tool!(Yq, "yq", "filter YAML with jq's language", run_yq);
 
 #[derive(Default)]
 struct Options {
@@ -26,6 +27,10 @@ struct Options {
     sort_keys: bool,
     exit_status: bool,
     raw_input: bool,
+    /// `yq`: the inputs are YAML.
+    yaml: bool,
+    /// `yq -y`: the outputs are YAML.
+    yaml_output: bool,
     indent: Option<String>,
     /// `--arg` / `--argjson` values, with their `$` names.
     vars: Vec<(String, Val)>,
@@ -48,8 +53,8 @@ def @tsv: if type != "array" then error("\(type) (\(tojson)) cannot be tsv-forma
       else error("\(type) (\(tojson)) is not valid in a tsv row") end) | join("\t") end;
 "#;
 
-fn parse(args: &[&str]) -> Result<Options, String> {
-    let mut o = Options::default();
+fn parse(args: &[&str], yaml: bool) -> Result<Options, String> {
+    let mut o = Options { yaml, ..Options::default() };
     let mut i = 0;
     let mut options_end = false;
     while i < args.len() {
@@ -73,6 +78,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
             "--sort-keys" => o.sort_keys = true,
             "--exit-status" => o.exit_status = true,
             "--raw-input" => o.raw_input = true,
+            "--yaml-output" if yaml => o.yaml_output = true,
             "--tab" => o.indent = Some("\t".to_owned()),
             "--color-output" | "--monochrome-output" | "--ascii-output" | "--seq" | "--stream-errors" => {}
             "--indent" => {
@@ -104,6 +110,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
                         'S' => o.sort_keys = true,
                         'e' => o.exit_status = true,
                         'R' => o.raw_input = true,
+                        'y' if yaml => o.yaml_output = true,
                         'M' | 'C' | 'a' => {}
                         _ => return Err(format!("Unknown arguments: {a}")),
                     }
@@ -145,6 +152,11 @@ fn inputs(io: &mut Io, o: &Options) -> Result<Vec<Val>, (String, u8)> {
             }
             continue;
         }
+        if o.yaml {
+            let text = String::from_utf8_lossy(&data);
+            values.extend(crate::yaml::read(&text).map_err(|e| (format!("{e} (while parsing {name})"), 2))?);
+            continue;
+        }
         for v in jaq_json::read::parse_many(&data) {
             values.push(v.map_err(|e| (format!("{e} (while parsing {name})"), 2))?);
         }
@@ -159,7 +171,16 @@ fn inputs(io: &mut Io, o: &Options) -> Result<Vec<Val>, (String, u8)> {
 }
 
 fn run(io: &mut Io, args: &[&str]) -> u8 {
-    let o = match parse(args) {
+    run_as(io, args, false)
+}
+
+fn run_yq(io: &mut Io, args: &[&str]) -> u8 {
+    run_as(io, args, true)
+}
+
+/// `jq`, or with `yaml` set, `yq`.
+fn run_as(io: &mut Io, args: &[&str], yaml: bool) -> u8 {
+    let o = match parse(args, yaml) {
         Ok(o) => o,
         Err(message) => return usage(io, &message),
     };
@@ -232,6 +253,8 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     };
     let vars: Vec<Val> = o.vars.iter().map(|(_, v)| v.clone()).collect();
     let mut last: Option<bool> = None;
+    // `yq -y`: a `---` line between documents.
+    let mut documents = 0;
     for input in values {
         let ctx = Ctx::<data::JustLut<Val>>::new(&filter.lut, Vars::new(vars.clone()));
         for out in filter.id.run((ctx, input)) {
@@ -251,10 +274,14 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             };
             last = Some(!matches!(v, Val::Null | Val::Bool(false)));
             let written = match (&v, o.raw_output) {
-                (Val::TStr(s), true) => io.out.write_all(s),
-                _ => jaq_json::write::write(&mut io.out, &pp, 0, &v),
-            }
-            .and_then(|()| if o.join { Ok(()) } else { io.out.write_all(b"\n") });
+                (Val::TStr(s), true) => io.out.write_all(s).and_then(|()| if o.join { Ok(()) } else { io.out.write_all(b"\n") }),
+                _ if o.yaml_output => {
+                    documents += 1;
+                    let start = if documents > 1 { "---\n" } else { "" };
+                    io.out.write_all(format!("{start}{}", crate::yaml::write(&v)).as_bytes())
+                }
+                _ => jaq_json::write::write(&mut io.out, &pp, 0, &v) .and_then(|()| if o.join { Ok(()) } else { io.out.write_all(b"\n") }),
+            };
             if let Err(e) = written {
                 return if broken_pipe(&e) { crate::builtin_io::BROKEN_PIPE_STATUS } else { 2 };
             }

@@ -93,6 +93,7 @@ pub mod winpath;
 pub mod worker;
 pub mod xargs;
 pub mod xxd;
+pub(crate) mod yaml;
 
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command
 /// name must never be one of these (checked by a test in [`bundled`]); the
