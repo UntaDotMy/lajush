@@ -1807,6 +1807,35 @@ fn unzip_answers_as_info_zip_does() {
     assert!(bad.is_empty(), "{} of 8 differ:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `jq` filters JSON as jq 1.7 does: pretty and compact output, raw
+/// strings, `-n`, `-s`, `-e`, `-S`, `--arg`, `--argjson`, files, and its
+/// exit statuses for a bad program and a missing file.
+#[test]
+fn jq_answers_as_jq_does() {
+    let d = command_fixtures("jq");
+    let j = "printf '{\"a\":1,\"b\":[1,2],\"name\":\"x\"}' > j.json; ";
+    let rows: Vec<(String, &str)> = vec![
+        (format!("{j}jq . j.json"), "{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2\n  ],\n  \"name\": \"x\"\n}\n"),
+        (format!("{j}jq -c .b j.json"), "[1,2]\n"),
+        (format!("{j}jq -r .name j.json"), "x\n"),
+        (format!("{j}jq '.b[]' < j.json"), "1\n2\n"),
+        (format!("{j}jq -c 'map_values(.)|keys' j.json"), "[\"a\",\"b\",\"name\"]\n"),
+        (format!("{j}jq -c '.b|map(.+1)' j.json"), "[2,3]\n"),
+        (format!("{j}jq -e .missing j.json; echo $?"), "null\n1\n"),
+        ("jq -n '1+2'".to_owned(), "3\n"),
+        ("jq -n --arg v hi '$v'".to_owned(), "\"hi\"\n"),
+        ("jq -nc --argjson v '{\"k\":[1]}' '$v.k'".to_owned(), "[1]\n"),
+        ("echo 1 2 3 | jq -s length".to_owned(), "3\n"),
+        ("echo '{\"b\":1,\"a\":2}' | jq -S -c .".to_owned(), "{\"a\":2,\"b\":1}\n"),
+        ("echo '[[1,\"a\"]]' | jq -r '.[]|@csv'".to_owned(), "1,\"a\"\n"),
+        ("jq -n '.[' 2> /dev/null; echo $?".to_owned(), "3\n"),
+        ("jq . missing.json 2> /dev/null; echo $?".to_owned(), "2\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of 15 differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// A folder for one command's rows.
 fn command_fixtures(name: &str) -> TempDir {
     fresh_dir(&format!("cmd_{name}"))
