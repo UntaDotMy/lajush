@@ -950,7 +950,13 @@ impl<SE: ShellExtensions> Builtin<SE> for Grep {
     type Error = brush_core::Error;
 
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        let args = crate::builtin_io::arg_texts(&self.args);
+        let mut args = crate::builtin_io::arg_texts(&self.args);
+        // `egrep` and `fgrep` are `grep -E "$@"` and `grep -F "$@"`, as GNU's scripts.
+        match context.command_name.as_str() {
+            "egrep" => args.insert(0, "-E".to_owned()),
+            "fgrep" => args.insert(0, "-F".to_owned()),
+            _ => {}
+        }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let status = match parse(&args) {
             Ok(Parsed::Run(o)) => run(&context, &o),

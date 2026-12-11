@@ -49,6 +49,8 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("cut", Registration::of::<crate::cut::Cut>());
     builtins.register_if_absent("head", Registration::of::<crate::head::Head>());
     builtins.register_if_absent("grep", Registration::of::<crate::grep::Grep>());
+    builtins.register_if_absent("egrep", Registration::of::<crate::grep::Grep>());
+    builtins.register_if_absent("fgrep", Registration::of::<crate::grep::Grep>());
     builtins.register_if_absent("sort", Registration::of::<crate::sort::Sort>());
     builtins.register_if_absent("ls", Registration::of::<crate::ls::Ls>());
     builtins.register_if_absent("sed", Registration::of::<crate::sed::Sed>());
@@ -83,6 +85,11 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
     builtins.register_if_absent("unzip", Registration::of::<crate::unzip::Unzip>());
     builtins.register_if_absent("jq", Registration::of::<crate::jq::Jq>());
     builtins.register_if_absent("fd", Registration::of::<crate::fd::Fd>());
+    builtins.register_if_absent("gzip", Registration::of::<crate::gzip::Gzip>());
+    builtins.register_if_absent("gunzip", Registration::of::<crate::gzip::Gunzip>());
+    builtins.register_if_absent("zcat", Registration::of::<crate::gzip::Zcat>());
+    builtins.register_if_absent("dos2unix", Registration::of::<crate::dos2unix::Dos2unix>());
+    builtins.register_if_absent("unix2dos", Registration::of::<crate::dos2unix::Unix2dos>());
     for &name in crate::bash_cli::SHELL_NAMES {
         builtins.register_if_absent(name, Registration::of::<crate::bundled::Shim>());
     }
