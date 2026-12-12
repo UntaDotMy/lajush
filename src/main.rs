@@ -33,10 +33,8 @@ fn main() -> ExitCode {
     // (so the rollback fails with a usage error). Every other command
     // still runs as the version the pointer names.
     let supervisor = first == Some("mcp") || (first == Some("update") && args.len() == 2 && args[1].to_str() == Some("--rollback"));
-    if !supervisor {
-        if let Some(code) = lajush::layout::shim(&args, shell) {
-            return ExitCode::from(code);
-        }
+    if !supervisor && let Some(code) = lajush::layout::shim(&args, shell) {
+        return ExitCode::from(code);
     }
     // Copied as bash.exe: bash's command line, for tools that run Git Bash.
     // Calls lajush makes to itself (a worker, a command under `timeout`) keep
