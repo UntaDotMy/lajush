@@ -208,10 +208,13 @@ impl Session {
     /// worker process is started here, so `initialize` is answered at once
     /// instead of waiting on one (starting a worker can stall on Windows,
     /// and a stalled `initialize` is answered with nothing at all); the
-    /// worker starts with the session's first call.
+    /// worker starts in the background with the session instead (see
+    /// [`Core::warm`]), so the first call takes it rather than starting
+    /// one itself.
     fn start(config: super::Config) -> io::Result<Arc<Self>> {
         let program = WorkerProgram::current()?;
         let core = Arc::new(Core::cold(config, program));
+        core.warm();
         let (tx, rx): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = channel();
         let rx = Mutex::new(rx);
         let input: ReadLine = Box::new(move |line: &mut Vec<u8>| match rx.lock().unwrap_or_else(PoisonError::into_inner).recv() {

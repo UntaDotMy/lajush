@@ -14,12 +14,18 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const REPLY_WAIT: Duration = Duration::from_secs(20);
-/// How long one HTTP step may wait: the server answers in milliseconds
-/// when it is alive, so a wait this long means it never will. The server
-/// only closes the connection after it answers, and its wait for a
-/// session's answer is 24 h, so an unbounded read here would hang the
-/// test until CI kills the run.
-const HTTP_WAIT: Duration = Duration::from_secs(10);
+/// How long one HTTP step may wait. Most steps answer in milliseconds
+/// when the server is alive, so a wait this long means it never will; but
+/// the first `tools/call` starts a worker, and on Windows CI starting one
+/// (a new process under a job object, a cold debug binary) has taken
+/// longer than the product's 10 s ready bound (run 415: the spawn alone
+/// held `initialize` past 10 s), so a 10 s budget cannot pass a cold
+/// start even when the server works as designed. The bound must exceed
+/// the ready bound the server is given (30 s here). The server only
+/// closes the connection after it answers, and its wait for a session's
+/// answer is 24 h, so an unbounded read here would hang the test until
+/// CI kills the run.
+const HTTP_WAIT: Duration = Duration::from_secs(30);
 
 struct Client {
     child: Child,
@@ -1401,6 +1407,11 @@ fn http_serves_a_session_and_refuses_strangers() {
     let mut server = Command::new(env!("CARGO_BIN_EXE_lajush"))
         .args(["mcp", "--http", "127.0.0.1:0"])
         .env("LAJUSH_HTTP_TOKEN", "t0ken")
+        // The first call starts a worker; on Windows CI that start has
+        // taken longer than the 10 s default ready bound, so the server
+        // is given 30 s for it (matching HTTP_WAIT above), else the call
+        // fails with "the worker did not start" before the worker is up.
+        .env("LAJUSH_READY_MS", "30000")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

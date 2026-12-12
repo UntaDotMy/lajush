@@ -24,6 +24,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -408,13 +409,23 @@ struct Core {
     program: WorkerProgram,
     /// Sessions not in use.
     idle: Mutex<Vec<Session>>,
+    /// A session whose worker started with this core (see [`Core::warm`]),
+    /// handed over when it arrives; `None` once it has been taken.
+    warming: Mutex<Option<Receiver<Session>>>,
 }
 
 impl Core {
     fn new(config: Config, program: WorkerProgram) -> Self {
         // The first session starts its worker now, so it is warm by the first call.
         let first = Session::new(config.clone(), program.clone());
-        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, program, idle: Mutex::new(vec![first]) }
+        Self {
+            cache: Cache::new(config.cache),
+            stats: Stats::default(),
+            config,
+            program,
+            idle: Mutex::new(vec![first]),
+            warming: Mutex::new(None),
+        }
     }
 
     /// A core whose first session starts its worker only when a call needs
@@ -423,18 +434,59 @@ impl Core {
     /// Windows (a new process under a job object, a cold binary), and a
     /// stalled `initialize` is answered with nothing at all; a call that
     /// starts the worker instead waits at most `LAJUSH_READY_MS` and gets a
-    /// proper error when the worker will not start.
+    /// proper error when the worker will not start. Call [`Core::warm`]
+    /// after this so the worker starts in the background instead.
     fn cold(config: Config, program: WorkerProgram) -> Self {
-        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, program, idle: Mutex::new(Vec::new()) }
+        Self {
+            cache: Cache::new(config.cache),
+            stats: Stats::default(),
+            config,
+            program,
+            idle: Mutex::new(Vec::new()),
+            warming: Mutex::new(None),
+        }
+    }
+
+    /// Starts this core's first worker in the background: the worker starts
+    /// with the session, while the client is still on `initialize`, instead
+    /// of inside the first call, where the whole start (a new process under
+    /// a job object, a cold binary) sits on the call's answer. On Windows
+    /// that start alone has taken longer than `LAJUSH_READY_MS`, so a first
+    /// call that starts the worker itself is answered with nothing at all;
+    /// a call that takes the warming worker instead only waits for the
+    /// rest of its start. The worker is handed over by [`Core::take_session`].
+    fn warm(&self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.warming.lock().unwrap_or_else(PoisonError::into_inner) = Some(rx);
+        let config = self.config.clone();
+        let program = self.program.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Session::new(config, program));
+        });
     }
 
     /// A session for one command: a warm one if there is one.
     fn take_session(&self) -> Session {
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-        match idle.iter().rposition(Session::is_warm) {
-            Some(i) => idle.swap_remove(i),
-            None => idle.pop().unwrap_or_else(|| Session::cold(self.config.clone(), self.program.clone())),
+        if let Some(i) = idle.iter().rposition(Session::is_warm) {
+            return idle.swap_remove(i);
         }
+        if let Some(session) = idle.pop() {
+            return session;
+        }
+        // Nothing idle: a worker started with the session may still be on
+        // its way (see [`Core::warm`]). Wait for it, at most as long as a
+        // call waits for a worker to become ready; a later call may still
+        // take it if it arrives after this wait.
+        let rx = self.warming.lock().unwrap_or_else(PoisonError::into_inner).take();
+        drop(idle);
+        if let Some(rx) = rx {
+            match rx.recv_timeout(self.config.ready) {
+                Ok(session) => return session,
+                Err(_) => *self.warming.lock().unwrap_or_else(PoisonError::into_inner) = Some(rx),
+            }
+        }
+        Session::cold(self.config.clone(), self.program.clone())
     }
 
     /// Keeps a session for later; its worker is stopped when another idle
