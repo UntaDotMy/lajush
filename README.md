@@ -77,6 +77,16 @@ Times from [one benchmark run](docs/benchmark.md) on a GitHub Windows runner, ms
 
 lajush won all 28 rows of that run, against fastsh v1.4.2 and warm PowerShell too. `run_batch` also runs several commands side by side in one tool call.
 
+### Against fastsh
+
+fastsh (QwinkleTee/fastsh) is a Windows-only command runner and MCP server. On the Windows run above, lajush beat fastsh v1.4.2 on all 28 rows: `true` 0.246 ms vs 0.301 ms, `head -5` 0.354 ms vs 0.787 ms, `grep -n 'line 29'` 0.400 ms vs 3.000 ms, `awk 'END{print NR}'` over 105,000 lines 12.594 ms vs 22.015 ms. fastsh has no Linux binary; on Linux, lajush wins by availability. The full head-to-head, with the Linux numbers measured here, is in [docs/fastsh-comparison.md](docs/fastsh-comparison.md).
+
+### On Linux (measured here, 12 Dec 2026)
+
+lajush v0.0.8 vs native bash, 28 rows, same method as the Windows run, on this Linux VM while it was heavily loaded, so absolute times are inflated; the relative comparison holds. lajush MCP (cache off) is faster than native bash on median in 26 of 28 rows, with 6 strict wins and 0 strict losses. A repeated call answered from memory costs about 0.06 to 0.3 ms. `run_batch` beats sequential native 3x to 4x at 10x and 20x commands. A 1.29 MB output reaches the agent as about 4.2 KB (about a 300x reduction). The MCP server holds about 2.4 MB RSS, flat over 100 calls.
+
+Honest gaps, filed for Engineering: awk on a 200,000-line file is slower than native (`awk '{s += length($0)} END {print s}'` 1278 ms vs 396 ms); a small 5-command `run_batch` loses to sequential native (1.4 to 3.9 s vs 1.0 s) while 10x and 20x win; and the CLI is much slower than the MCP server, so the MCP server is the fast path. See [docs/fastsh-comparison.md](docs/fastsh-comparison.md) for the full numbers.
+
 What it costs you: each call gets a fresh shell, so `cd` and variables do not carry to the next call (pass `cwd`); permission rules written for the client's own shell tool do not apply to lajush's `run`; it is an alpha, first made for Windows; and some coreutils (`cp`, `mkdir`, …) still start a bundled process of about 10 ms.
 
 ## Documentation
