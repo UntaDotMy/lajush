@@ -241,7 +241,15 @@ def wait_for_worker(tag, timeout=15):
 def bump_tag(tag):
     """One release later than `tag` (v0.0.9 -> v0.0.10, v0.0.8-alpha.9
     -> v0.0.8-alpha.10): the tag a corrupt staged version hides under."""
-    m = re.match(r"^(v\d+\.\d+\.\d+(?:-[a-z]+\.)?)(\d+)$", tag)
+    # A lane tag first: the lane and its build number are the last
+    # segment. A plain release tag has no lane, so its patch number is
+    # the last segment instead — one pattern cannot bump both, because
+    # the plain form's patch number is the same digits the lane form's
+    # version part already consumed (v0.0.9 failed the single pattern).
+    m = re.match(r"^(v\d+\.\d+\.\d+-[a-z]+\.)(\d+)$", tag)
+    if m is not None:
+        return m.group(1) + str(int(m.group(2)) + 1)
+    m = re.match(r"^(v\d+\.\d+\.)(\d+)$", tag)
     check(m is not None, "new tag %s can be bumped for the corrupt case" % tag)
     return m.group(1) + str(int(m.group(2)) + 1)
 
