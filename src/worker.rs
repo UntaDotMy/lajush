@@ -135,10 +135,17 @@ const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// How long a pipe reader that has finished reading gets to deliver its
 /// close signal after the drain wait has passed, before the worker decides
-/// whether anything is still running. A reader that only needs scheduling
-/// is not background work; real background work holds the pipe far longer
-/// than this, so the bound keeps the drain's design intent.
-const READER_GRACE: std::time::Duration = std::time::Duration::from_millis(10);
+/// whether anything is still running. The grace applies whenever the pipes
+/// are still unclosed after the drain wait, at any drain value, not only
+/// when the drain is zero. A reader that only needs scheduling is not
+/// background work; real background work holds the pipe far longer than
+/// this, so the bound keeps the drain's design intent. The 50 ms bound is
+/// sized against Windows scheduling (timer granularity ~15.6 ms, thread
+/// quantum ~20 ms), so it covers a missed quantum. This mitigates the
+/// transient-sample race: the exact firing gate in the original failure
+/// was never proven from the log, so this is mitigation, not a proven
+/// root-cause fix.
+const READER_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Waits until no in-process task is running and no output pipe is still
 /// held open: a process started outside the shell's jobs may hold one, and
