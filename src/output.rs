@@ -342,7 +342,10 @@ type Quote = (u64, bool, String);
 /// and the error and warning lines, counted, a few quoted with their line
 /// numbers: errors first, then warnings, from the lines a reply leaves out,
 /// since it shows the others. Only the first [`SUMMARY_SCAN`] bytes count.
-struct Summary {
+///
+/// Also used by CLI `run` ([`crate::cli`]): its raw cap feeds the same
+/// summary, so a cut run prints the same `[summary:]` lines as the MCP path.
+pub(crate) struct Summary {
     head_cap: u64,
     /// The line still coming.
     partial: Vec<u8>,
@@ -362,7 +365,7 @@ struct Summary {
 }
 
 impl Summary {
-    fn new(head_cap: usize) -> Self {
+    pub(crate) fn new(head_cap: usize) -> Self {
         Self {
             head_cap: head_cap as u64,
             partial: Vec::new(),
@@ -378,7 +381,7 @@ impl Summary {
         }
     }
 
-    fn feed(&mut self, mut bytes: &[u8]) {
+    pub(crate) fn feed(&mut self, mut bytes: &[u8]) {
         while !self.over && !bytes.is_empty() {
             let Some(end) = bytes.iter().position(|&b| b == b'\n') else {
                 self.partial.extend_from_slice(bytes);
@@ -425,8 +428,9 @@ impl Summary {
     }
 
     /// The summary lines, quoting from the lines `cut` (first and last,
-    /// counted from 1) when the reply leaves lines out.
-    fn render(mut self, cut: Option<(u64, u64)>) -> String {
+    /// counted from 1) when the reply leaves lines out. With `None` every
+    /// quoted line is shown: the byte-cut case, as CLI `run` cuts by bytes.
+    pub(crate) fn render(mut self, cut: Option<(u64, u64)>) -> String {
         if !self.over && !self.partial.is_empty() {
             let line = std::mem::take(&mut self.partial);
             // Unended, so never inside the head a reply keeps.

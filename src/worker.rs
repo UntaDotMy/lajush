@@ -100,9 +100,11 @@ pub fn main() -> u8 {
     let replies = Replies { frames: Arc::new(Mutex::new(frames)), limit };
     let readers = Readers::new(replies.clone(), chunk_capacity(limit).min(64 * 1024));
     let mut next = Prepared::new(&template, stdin.as_ref()).ok();
-    // The processes of this worker's job before any command ran. Taken at the
-    // first request, by when the server has put the worker in its job.
-    let mut baseline: Option<Option<Vec<u32>>> = None;
+    // The processes of this worker's job before any command ran. The worker
+    // is a fresh session leader and has started nothing yet, so the only
+    // process in its job is itself: no /proc scan is needed to know that.
+    // (A scan here cost a full walk of /proc on every worker start.)
+    let baseline: Vec<u32> = vec![std::process::id()];
     replies.send(Reply::Ready);
     loop {
         let request = match read_frame(&mut requests, limit) {
@@ -118,13 +120,7 @@ pub fn main() -> u8 {
         };
         let Ok(Request::Run { id, cwd, command }) = request else { return 1 };
         let prepared = next.take().map_or_else(|| Prepared::new(&template, stdin.as_ref()), Ok);
-        let baseline = baseline.get_or_insert_with(|| {
-            crate::job::own_job_process_ids().ok().map(|mut ids| {
-                ids.sort_unstable();
-                ids
-            })
-        });
-        let call = Call { id, cwd: cwd.as_deref(), command: &command, baseline: baseline.as_deref() };
+        let call = Call { id, cwd: cwd.as_deref(), command: &command, baseline: Some(baseline.as_slice()) };
         runtime.block_on(run_one(prepared, &config, &replies, &readers, call));
         next = Prepared::new(&template, stdin.as_ref()).ok();
     }
