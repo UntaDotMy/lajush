@@ -374,7 +374,11 @@ fn staged_tags_newest_first(root: &Path) -> Vec<String> {
 /// The newest version with a staged directory in `root` that is later
 /// than the pointer's version on its lane (or than nothing, when the
 /// pointer is missing): the first [`staged_tags_newest_first`] would try.
-#[cfg(test)]
+///
+/// Unix tests only: its callers are `#[cfg(unix)]`, so compiling it on
+/// Windows leaves it with no caller and Clippy's `dead_code` (denied by
+/// `-D warnings`) fires.
+#[cfg(all(test, unix))]
 fn newest_staged_tag(root: &Path) -> Option<String> {
     staged_tags_newest_first(root).into_iter().next()
 }

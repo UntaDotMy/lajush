@@ -189,9 +189,13 @@ impl Relay {
     fn move_to_update(&mut self) -> Option<Value> {
         self.said.initialize.as_ref()?;
         // `new_update` records the move in `known` before the new core
-        // has started; if the move then fails, roll that back, or the
-        // relay would keep serving the old core while believing it
-        // serves the new one, and the update would never be retried.
+        // has started; if the move then fails, the versioned-layout part
+        // of that record is rolled back, or the relay would keep serving
+        // the old core while believing it serves the new one, and the
+        // update would never be retried. The single-file part is not
+        // rolled back: the staged file was looked at, and it is offered
+        // again only when it is rewritten (a new write time and length,
+        // or new bytes).
         let before = self.known.clone();
         let update = new_update(&self.program, &mut self.known)?;
         match self.start_copy(&update) {
@@ -201,7 +205,18 @@ impl Relay {
                 Some(greeting)
             }
             Err(e) => {
-                self.known = before;
+                // A blanket rollback re-offered one unchanged staged
+                // file on every idle request: the relay said "cannot
+                // move to" for it on `initialize` and again on the next
+                // call, so one bad staged file was counted twice (three
+                // messages for two staged files in
+                // `a_relay_stays_when_an_update_does_not_answer`).
+                // Only the versioned-layout latches are rolled back,
+                // so a failed versioned move is still retried; the
+                // single-file file stays looked-at.
+                self.known.pointer_tag = before.pointer_tag;
+                self.known.core_tag = before.core_tag;
+                self.known.core_content = before.core_content;
                 eprintln!("lajush: cannot move to {}: {e}", update.display());
                 None
             }
