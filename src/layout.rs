@@ -177,24 +177,32 @@ fn write_tag_file(path: &Path, tag: &str) -> std::io::Result<()> {
 }
 
 /// Whether `a` and `b` are the same file under two names (as a hard
-/// link is): equal device and inode on Unix, equal file index on
-/// Windows. `canonicalize` does not see hard links, so this is the
-/// check for them.
+/// link is): equal device and inode on Unix, equal volume serial and
+/// file index on Windows. `canonicalize` does not see hard links, so
+/// this is the check for them.
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
     #[cfg(unix)]
     {
+        let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
         use std::os::unix::fs::MetadataExt;
-        return ma.dev() == mb.dev() && ma.ino() == mb.ino();
+        ma.dev() == mb.dev() && ma.ino() == mb.ino()
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        return ma.file_index() == mb.file_index();
+        // `MetadataExt::file_index` is unstable (rust-lang/rust#63010),
+        // so compare the stable identity the `same-file` crate already
+        // provides (volume serial + file index, via
+        // GetFileInformationByHandle): a hard link is still the same
+        // file. No new dependency: the crate is already used by cat.rs.
+        let (Ok(fa), Ok(fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+        let (Ok(ha), Ok(hb)) = (::same_file::Handle::from_file(fa), ::same_file::Handle::from_file(fb)) else {
+            return false;
+        };
+        ha == hb
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (ma, mb);
+        let _ = (a, b);
         false
     }
 }
@@ -657,7 +665,7 @@ pub fn swap_to(root: &Path, tag: &str) -> Result<(bool, Option<String>), String>
         // No pointer before: a previous file from an earlier install
         // would name a version that may no longer exist; drop it.
         None => {
-            let _ = std::fs::remove_file(&previous_path(root));
+            let _ = std::fs::remove_file(previous_path(root));
         }
     }
     prune(root);
