@@ -151,7 +151,9 @@ fn parent_of(pid: u32) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let after_comm = stat.rfind(')')?;
     let fields: Vec<&str> = stat[after_comm + 2..].split_whitespace().collect();
-    fields.first()?.parse().ok()
+    // After `(comm)` the fields are state, ppid, ... — the parent is the
+    // second field, not the first (the state letter never parses as a pid).
+    fields.get(1)?.parse().ok()
 }
 
 /// Children of `pid` whose argv[1] is `want` (`core` or `worker`).
@@ -162,6 +164,37 @@ fn children_named(pid: u32, want: &str) -> Vec<(u32, String, Vec<String>)> {
         .filter_map(proc_entry)
         .filter(|(_, _, argv)| argv.get(1).is_some_and(|a| a == want))
         .collect()
+}
+
+/// `parent_of` reads the real parent: a child started here reports this
+/// process as its parent, and `children_named` finds it. Regression test:
+/// `parent_of` used to read the state letter (the first field after the
+/// comm), which never parses as a pid, so it returned `None` for every
+/// process and `children_named` found nothing — the relay and HTTP tests
+/// then failed with "no core process" and "no worker process" while the
+/// cores and workers were running.
+#[test]
+fn parent_of_reports_the_real_parent() {
+    let mut child = Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    assert_eq!(
+        parent_of(pid),
+        Some(std::process::id()),
+        "parent_of({pid}) did not report this process"
+    );
+    // `sleep 30` has argv[1] "30", so `children_named` looks for "30".
+    assert!(
+        children_named(std::process::id(), "30").iter().any(|(p, _, _)| *p == pid),
+        "children_named missed a live child"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn wait_until<F: Fn() -> bool>(timeout: Duration, what: &str, mut f: F) {
