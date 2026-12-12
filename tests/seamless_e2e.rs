@@ -175,24 +175,11 @@ fn children_named(pid: u32, want: &str) -> Vec<(u32, String, Vec<String>)> {
 /// cores and workers were running.
 #[test]
 fn parent_of_reports_the_real_parent() {
-    let mut child = Command::new("sleep")
-        .arg("30")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = Command::new("sleep").arg("30").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let pid = child.id();
-    assert_eq!(
-        parent_of(pid),
-        Some(std::process::id()),
-        "parent_of({pid}) did not report this process"
-    );
+    assert_eq!(parent_of(pid), Some(std::process::id()), "parent_of({pid}) did not report this process");
     // `sleep 30` has argv[1] "30", so `children_named` looks for "30".
-    assert!(
-        children_named(std::process::id(), "30").iter().any(|(p, _, _)| *p == pid),
-        "children_named missed a live child"
-    );
+    assert!(children_named(std::process::id(), "30").iter().any(|(p, _, _)| *p == pid), "children_named missed a live child");
     let _ = child.kill();
     let _ = child.wait();
 }
