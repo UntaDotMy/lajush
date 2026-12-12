@@ -414,6 +414,7 @@ pub(crate) fn runs_version(candidate: &Path) -> Result<(), ProbeError> {
         // The tag the candidate's directory names is what its
         // `--version` must report: a staged directory holding the
         // wrong version's binary would otherwise pass on exit 0.
+        // (A dev build is the exception: see `is_dev_version_line`.)
         let expected = candidate.parent().and_then(|dir| dir.file_name()).and_then(|name| name.to_str()).and_then(expected_version_line);
         run_version(&probe, expected.as_deref()).map_err(ProbeError::Refused)
     })();
@@ -444,12 +445,34 @@ fn expected_version_line(tag: &str) -> Option<String> {
     })
 }
 
+/// Whether `line` is a dev build's `--version` line (`lajush X.Y.Z (dev)`):
+/// a dev build reports the Cargo version whatever tag directory it sits
+/// in, so its version number can never be the tag's — the tag match in
+/// [`run_version`] cannot apply to it, and the probe accepts it on the
+/// strength of the line's shape alone (a binary that runs and answers
+/// as lajush). A line that only looks dev-shaped (a short version, extra
+/// text after `(dev)`) is not one, so it still falls under the tag match
+/// and is refused.
+fn is_dev_version_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("lajush ") else { return false };
+    let Some((version, lane)) = rest.split_once(' ') else { return false };
+    if lane != "(dev)" {
+        return false;
+    }
+    let mut parts = version.split('.');
+    let [Some(a), Some(b), Some(c)] = [parts.next(), parts.next(), parts.next()] else { return false };
+    parts.next().is_none() && is_plain_number(a) && is_plain_number(b) && is_plain_number(c)
+}
+
 /// Runs `probe --version` and requires exit 0 within 10 seconds, and —
 /// when the probe answers with a version line — that it names the
 /// candidate's tag (`expected`): a staged directory holding the wrong
 /// version's binary is refused instead of passing on exit 0 alone. A
-/// probe that prints no version line (a stand-in, or a binary that
-/// answers `--version` silently) is still judged on exit 0 only.
+/// dev build's line is the exception: it reports the Cargo version, not
+/// the tag's, so it passes on its shape alone (see
+/// [`is_dev_version_line`]). A probe that prints no version line (a
+/// stand-in, or a binary that answers `--version` silently) is still
+/// judged on exit 0 only.
 fn run_version(probe: &Path, expected: Option<&str>) -> Result<(), String> {
     let mut command = Command::new(probe);
     command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -471,6 +494,7 @@ fn run_version(probe: &Path, expected: Option<&str>) -> Result<(), String> {
                 if let Some(expected) = expected
                     && output.trim_start().starts_with("lajush ")
                     && !output.contains(expected)
+                    && !is_dev_version_line(output.trim())
                 {
                     return Err(format!("{} --version names the wrong version: {}", probe.display(), output.trim()));
                 }
@@ -675,15 +699,18 @@ pub fn swap_to(root: &Path, tag: &str) -> Result<(bool, Option<String>), String>
 /// Puts the previous version back as the current one, keeping the version
 /// it replaces as the new previous, so a second rollback goes forward
 /// again. Fails, leaving the pointer as it was, when no previous version
-/// is kept or it does not run.
+/// is kept or it does not run. Succeeds without moving when the previous
+/// version is already current: two rollbacks racing read the same
+/// previous version, and the loser finds the winner already moved the
+/// pointer to it — that is the move it wanted, not a failure (erroring
+/// here made one of eight parallel rollbacks fail spuriously).
 pub fn rollback(root: &Path) -> Result<String, String> {
     let Some(previous) = read_previous(root) else {
         return Err(format!("no previous version is kept in {}", root.display()));
     };
-    let (changed, _) = swap_to(root, &previous)?;
-    if !changed {
-        return Err(format!("{previous} is already the current version"));
-    }
+    // `swap_to` reports whether the pointer moved; an already-current
+    // target is a success, not an error — see above.
+    let (_changed, _) = swap_to(root, &previous)?;
     Ok(previous)
 }
 
@@ -1141,6 +1168,55 @@ mod tests {
         assert!(runs_version(&candidate).is_err(), "the wrong version's binary does not pass");
         std::fs::write(&candidate, "#!/bin/sh\necho 'lajush 0.0.9 (release, deadbee)'\n").unwrap();
         assert!(runs_version(&candidate).is_ok(), "the right version's binary passes");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A dev build's `--version` line passes the probe whatever tag it
+    /// sits under: it reports the Cargo version, not the tag's, so the
+    /// tag match cannot apply to it — the probe accepts it on the
+    /// line's shape alone. A dev-shaped line that is not exactly a dev
+    /// line is still refused, as a release line naming the wrong
+    /// version is (see the test above).
+    #[test]
+    #[cfg(unix)]
+    fn a_dev_build_passes_the_probe_under_any_tag() {
+        let dir = prefix("probe_dev");
+        let root = root(&dir);
+        let candidate = version_exe(&root, "v0.0.9");
+        std::fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&candidate, "#!/bin/sh\necho 'lajush 0.0.8 (dev)'\n").unwrap();
+        std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(runs_version(&candidate).is_ok(), "a dev 0.0.8 binary under v0.0.9 passes");
+        assert!(swap_to(&root, "v0.0.9").is_ok(), "and so is swapped to");
+        std::fs::write(&candidate, "#!/bin/sh\necho 'lajush 0.0.8 (dev) extra'\n").unwrap();
+        assert!(runs_version(&candidate).is_err(), "extra text after (dev) is not a dev line");
+        std::fs::write(&candidate, "#!/bin/sh\necho 'lajush 0.8 (dev)'\n").unwrap();
+        assert!(runs_version(&candidate).is_err(), "a two-part version is not a dev line");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two rollbacks racing the same previous version converge: the
+    /// loser finds the pointer already on its target and succeeds
+    /// instead of erroring "already the current version" (S13).
+    #[test]
+    #[cfg(unix)]
+    fn a_rollback_to_the_current_version_succeeds() {
+        let dir = prefix("rollback_same");
+        let root = root(&dir);
+        stand_in(&version_dir(&root, "v0.0.8"));
+        stand_in(&version_dir(&root, "v0.0.9"));
+        std::fs::write(pointer_path(&root), "v0.0.9").unwrap();
+        std::fs::write(previous_path(&root), "v0.0.8").unwrap();
+        assert_eq!(rollback(&root), Ok("v0.0.8".to_owned()));
+        assert_eq!(read_pointer(&root), Some("v0.0.8".to_owned()));
+        assert_eq!(read_previous(&root), Some("v0.0.9".to_owned()));
+        // The loser of the race read the same previous version before
+        // the winner swapped: put it back and roll back again.
+        std::fs::write(previous_path(&root), "v0.0.8").unwrap();
+        assert_eq!(rollback(&root), Ok("v0.0.8".to_owned()), "already current is a success, not an error");
+        assert_eq!(read_pointer(&root), Some("v0.0.8".to_owned()));
+        assert_eq!(read_previous(&root), Some("v0.0.8".to_owned()), "nothing moved");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -327,6 +327,10 @@ struct Known {
     /// to a different tag with identical bytes.
     core_tag: Option<String>,
     core_content: Option<String>,
+    /// Versioned layout: the tag last reported as not installed yet, so
+    /// a version the pointer names before its binary appears is logged
+    /// once, not on every idle request while it stays missing.
+    missing_logged: Option<String>,
 }
 
 /// The update waiting beside `program`, unless there is none or one with
@@ -362,7 +366,20 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
                     }
                     known.core_tag = Some(own);
                 }
-                None => known.core_tag = Some(tag.clone()),
+                None => {
+                    known.core_tag = Some(tag.clone());
+                    // The relay runs from the launcher, not from a
+                    // versioned binary, so the core it serves is the
+                    // version the pointer names (the shim started that
+                    // one): its bytes are the baseline the
+                    // identical-bytes skip below compares against.
+                    // Without this the skip never fires for a
+                    // launcher-started relay — core_content stays None
+                    // and every new tag looks like a move.
+                    if let Ok(bytes) = std::fs::read(crate::layout::version_exe(&root, &tag)) {
+                        known.core_content = Some(crate::update::sha256_hex(&bytes));
+                    }
+                }
             }
         }
         // The pointer has not moved since the last look: nothing to do,
@@ -384,8 +401,25 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
         // A failed read records nothing: the version may appear later
         // (a swap racing the read, a transient lock on the new binary),
         // and the next idle request retries it, as the old code did
-        // before this latch existed.
-        let bytes = std::fs::read(&update).ok()?;
+        // before this latch existed. But a skipped move must never be
+        // silent: say once per tag that the version is not installed
+        // yet — not "cannot move to", which would claim a failure
+        // (nothing failed; the version simply is not there yet), and
+        // not on every look, which would spam stderr while the version
+        // stays missing.
+        let bytes = match std::fs::read(&update) {
+            Ok(bytes) => {
+                known.missing_logged = None;
+                bytes
+            }
+            Err(_) => {
+                if known.missing_logged.as_deref() != Some(tag.as_str()) {
+                    known.missing_logged = Some(tag.clone());
+                    eprintln!("lajush: {tag} is not installed yet; waiting for its binary to appear");
+                }
+                return None;
+            }
+        };
         let hash = crate::update::sha256_hex(&bytes);
         known.pointer_tag = Some(tag.clone());
         // Identical bytes under a new tag: the core already serves
@@ -603,6 +637,66 @@ mod tests {
         std::fs::create_dir_all(missing.parent().unwrap()).unwrap();
         std::fs::write(&missing, b"nine").unwrap();
         assert_eq!(new_update(&program, &mut known), Some(missing), "the version is picked up once it appears");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A pointer naming a version with no binary yet logs the skipped
+    /// move once per tag — not "cannot move to", and not on every look
+    /// — and the version is still picked up when it appears.
+    #[test]
+    fn a_missing_version_is_logged_once_and_retried() {
+        let dir = std::env::temp_dir().join(format!("lajush_relay_missing_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("lib").join("lajush");
+        let exe = crate::layout::version_exe(&root, "v0.0.8");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"old").unwrap();
+        std::fs::write(crate::layout::pointer_path(&root), "v9.9.9").unwrap();
+        let program = crate::layout::version_exe(&root, "v0.0.8");
+        let mut known = Known::default();
+        assert_eq!(new_update(&program, &mut known), None, "no such version yet");
+        assert_eq!(known.missing_logged.as_deref(), Some("v9.9.9"), "the skipped move is logged");
+        assert_eq!(new_update(&program, &mut known), None, "still missing");
+        assert_eq!(known.missing_logged.as_deref(), Some("v9.9.9"), "logged once, not on every look");
+        let missing = crate::layout::version_exe(&root, "v9.9.9");
+        std::fs::create_dir_all(missing.parent().unwrap()).unwrap();
+        std::fs::write(&missing, b"nine").unwrap();
+        assert_eq!(new_update(&program, &mut known), Some(missing), "the version is picked up once it appears");
+        assert_eq!(known.missing_logged, None, "the log latch clears once the version appears");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A relay started from the launcher learns the running core's bytes
+    /// on its first look, so identical bytes under a new tag are skipped
+    /// there too — not only when the relay runs from a versioned binary.
+    #[test]
+    fn a_launcher_started_relay_skips_identical_bytes() {
+        let dir = std::env::temp_dir().join(format!("lajush_relay_launcher_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("lib").join("lajush");
+        let exe8 = crate::layout::version_exe(&root, "v0.0.8");
+        std::fs::create_dir_all(exe8.parent().unwrap()).unwrap();
+        std::fs::write(&exe8, b"old").unwrap();
+        std::fs::write(crate::layout::pointer_path(&root), "v0.0.8").unwrap();
+        let program = dir.join("bin").join("lajush");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, b"launcher").unwrap();
+        let mut known = Known::default();
+        assert_eq!(new_update(&program, &mut known), None, "the pointer names the running version");
+        let old_hash = crate::update::sha256_hex(b"old");
+        assert_eq!(known.core_content.as_deref(), Some(old_hash.as_str()), "the first look learns the core's bytes");
+        // Identical bytes under a new tag: no move.
+        let exe10 = crate::layout::version_exe(&root, "v0.0.10");
+        std::fs::create_dir_all(exe10.parent().unwrap()).unwrap();
+        std::fs::write(&exe10, b"old").unwrap();
+        std::fs::write(crate::layout::pointer_path(&root), "v0.0.10").unwrap();
+        assert_eq!(new_update(&program, &mut known), None, "the same bytes under a new tag change nothing");
+        // Different bytes under another new tag: a move.
+        let exe11 = crate::layout::version_exe(&root, "v0.0.11");
+        std::fs::create_dir_all(exe11.parent().unwrap()).unwrap();
+        std::fs::write(&exe11, b"new").unwrap();
+        std::fs::write(crate::layout::pointer_path(&root), "v0.0.11").unwrap();
+        assert_eq!(new_update(&program, &mut known), Some(exe11), "different bytes under a new tag move");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -23,8 +23,20 @@ fn main() -> ExitCode {
     // instead, so every new process is current. A shell's name is passed
     // on as the first argument, so the current version still runs as it.
     let shell = lajush::bash_cli::shell_name(std::path::Path::new(&argv0));
-    if let Some(code) = lajush::layout::shim(&args, shell) {
-        return ExitCode::from(code);
+    let first = args.first().and_then(|a| a.to_str());
+    // The relay and the rollback own the install layout, so they run in
+    // the binary the user invoked — the newest code — instead of the
+    // version the pointer names: a pointer naming an older release
+    // would exec this process into that release, whose relay has no
+    // versioned logic at all (so pointer moves are never seen and the
+    // relay stays silent), and whose `update` takes no `--rollback`
+    // (so the rollback fails with a usage error). Every other command
+    // still runs as the version the pointer names.
+    let supervisor = first == Some("mcp") || (first == Some("update") && args.len() == 2 && args[1].to_str() == Some("--rollback"));
+    if !supervisor {
+        if let Some(code) = lajush::layout::shim(&args, shell) {
+            return ExitCode::from(code);
+        }
     }
     // Copied as bash.exe: bash's command line, for tools that run Git Bash.
     // Calls lajush makes to itself (a worker, a command under `timeout`) keep
@@ -33,7 +45,6 @@ fn main() -> ExitCode {
     // first (`bash.exe seq 2`; Windows has no separate argv[0]); bash would
     // only fail there, finding no script of that name.
     // `bash`/`sh` first: the `bash` built-in starts this program again so.
-    let first = args.first().and_then(|a| a.to_str());
     // A bundled command does not start lajush again; anything else may.
     if !first.is_some_and(lajush::bundled::is_bundled) {
         lajush::self_exe::remember();
