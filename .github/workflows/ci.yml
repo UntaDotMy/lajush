@@ -5,9 +5,7 @@ name: ci
 
 on:
   push:
-    branches: [dev, mutants]
   pull_request:
-    branches: [dev]
 
 permissions:
   contents: read
