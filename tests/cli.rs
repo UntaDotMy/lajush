@@ -146,6 +146,64 @@ fn run_survives_its_shell_and_leaves_nothing_running() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The ids of processes running this program as `lajush sleep 61`: the
+/// bundled `sleep`'s own process, not the `lajush run` that started it
+/// (whose command is one argument, `sleep 61`).
+#[cfg(unix)]
+fn sleep_grandchildren() -> Vec<u32> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else { return found };
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_str().unwrap_or("").parse::<u32>() else { continue };
+        if pid == std::process::id() {
+            continue;
+        }
+        let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
+        let args: Vec<&[u8]> = cmdline.split(|&b| b == 0).filter(|a| !a.is_empty()).collect();
+        let is_sleep = args.len() == 3 && args[0].ends_with(b"lajush") && args[1] == b"sleep" && args[2] == b"61";
+        if is_sleep {
+            found.push(pid);
+        }
+    }
+    found
+}
+
+/// `--cap 0` runs in a worker of its own too: a command that ends its shell
+/// ends the worker, not lajush, and killing lajush leaves nothing running.
+#[test]
+fn run_cap_zero_survives_its_shell_and_leaves_nothing_running() {
+    let out = run_with(&["run", "--cap", "0", "kill -9 $$"], None);
+    assert_eq!(out.status.code(), Some(137), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("died"), "{}", text(&out.stderr));
+    #[cfg(unix)]
+    {
+        let mut top = lajush()
+            .args(["run", "--cap", "0", "sleep 61"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("run lajush");
+        let start = std::time::Instant::now();
+        let mut grandchild = Vec::new();
+        while start.elapsed() < std::time::Duration::from_secs(10) {
+            grandchild = sleep_grandchildren();
+            if !grandchild.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!grandchild.is_empty(), "the sleep grandchild never started");
+        top.kill().expect("kill lajush");
+        let _ = top.wait();
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(10) && !sleep_grandchildren().is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(sleep_grandchildren().is_empty(), "the sleep grandchild outlived lajush: {:?}", grandchild);
+    }
+}
+
 /// A command line longer than one argument may be is read from a file.
 #[test]
 fn run_reads_a_long_command_from_a_file() {

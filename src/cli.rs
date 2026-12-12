@@ -12,8 +12,9 @@
 //! they come. Past the cap the first and last parts stay, with a line naming
 //! the file that holds all of it and a `[summary:]` of what was cut, as the
 //! MCP tool does ([`crate::output`]). Files older than a day are removed when lajush
-//! next runs. `--cap 0` runs the command in this process instead, with this
-//! process's own streams, uncut, as earlier releases did.
+//! next runs. `--cap 0` writes the command's bytes unchanged as they come,
+//! with no cap and no file: the command still runs in the worker, so it
+//! cannot end lajush or leave work running either.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -36,7 +37,7 @@ Runs a bash command line in a fresh shell and exits with its status.
                       for byte; past it the first and last parts stay, with a line
                       naming the file that holds all of it and a [summary:] of
                       what was cut (default: LAJUSH_OUTPUT_CAP, 4096).
-                      0 keeps everything and runs the command in this process
+                      0 keeps everything, uncut
   --timeout-ms <ms>   stop the command and everything it started after <ms>
                       milliseconds (default: one day)
   --file <path>       read the command line from <path> ('-': standard input),
@@ -172,15 +173,6 @@ pub fn run(args: &[&str]) -> u8 {
         (None, [command]) => command.clone(),
         _ => return usage("give one command, or --file", RUN_HELP),
     };
-    if args.cap == Some(0) {
-        if let Some(dir) = &args.cwd
-            && let Err(e) = std::env::set_current_dir(dir)
-        {
-            eprintln!("lajush: cannot use {dir} as the working directory: {e}");
-            return 125;
-        }
-        return crate::engine::run(&command);
-    }
     let (config, mut program) = match prepare() {
         Ok(p) => p,
         Err(code) => return code,
@@ -193,9 +185,26 @@ pub fn run(args: &[&str]) -> u8 {
         program.envs.push((crate::worker::STDIN_VAR.into(), raw.to_string().into()));
     }
     let mut session = Session::single(config, program);
+    let timeout = Some(args.timeout.unwrap_or(MAX_TIMEOUT_CALL));
+    if args.cap == Some(0) {
+        // No cap: the bytes go out unchanged as they come, still from the
+        // worker, so a command that ends its shell ends the worker, not
+        // lajush, and what it left running ends with the session.
+        let mut out = std::io::stdout().lock();
+        let mut err = std::io::stderr().lock();
+        let (status, start) = session.run_raw(&command, args.cwd.as_deref(), timeout, None, &mut |stream, bytes| {
+            let w: &mut dyn Write = match stream {
+                Stream::Stdout => &mut out,
+                Stream::Stderr => &mut err,
+            };
+            let _ = w.write_all(bytes).and_then(|()| w.flush());
+        });
+        drop(session);
+        drop(stdin);
+        return exit_status(&status, start.elapsed().as_millis(), &mut err);
+    }
     let mut out = RawCap::new(std::io::stdout().lock(), cap, files.clone());
     let mut err = RawCap::new(std::io::stderr().lock(), cap, files);
-    let timeout = Some(args.timeout.unwrap_or(MAX_TIMEOUT_CALL));
     let (status, start) = session.run_raw(&command, args.cwd.as_deref(), timeout, None, &mut |stream, bytes| match stream {
         Stream::Stdout => out.push(bytes),
         Stream::Stderr => err.push(bytes),
