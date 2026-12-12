@@ -335,6 +335,20 @@ fn run_batch_after_rejects_bad_dependencies_and_help_names_the_new_options() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// `mcp --help` prints dedicated help — the --http form, the token, the
+/// loopback and Origin rules — and exits 0, as `run --help` does.
+#[test]
+fn mcp_help_names_the_http_form_the_token_and_the_loopback_rules() {
+    let help = run_with(&["mcp", "--help"], None);
+    assert_eq!(help.status.code(), Some(0), "{}", text(&help.stderr));
+    let said = text(&help.stdout);
+    for needle in ["--http", "127.0.0.1", "LAJUSH_HTTP_TOKEN", "Bearer", "loopback", "Origin", "run_batch", "Mcp-Session-Id"] {
+        assert!(said.contains(needle), "{said}");
+    }
+    // Not the general usage: it names the tools, not every subcommand.
+    assert!(!said.contains("lajush uninstall"), "{said}");
+}
+
 /// `find` and `timeout` are lajush's own on every system.
 #[test]
 fn find_and_timeout_work() {

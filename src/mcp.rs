@@ -63,6 +63,29 @@ in the order given (`[n] command`, output, status), then a `[batch: ...]` summar
 earlier ones it names and is skipped if one did not exit 0. At most LAJUSH_MAX_CALLS run at once (one per logical processor by \
 default); the rest wait their turn. An error only when no command exited 0.";
 
+/// `lajush mcp --help`.
+pub const MCP_HELP: &str = "usage: lajush mcp
+       lajush mcp --http 127.0.0.1:<port>
+Serves an MCP server with two tools, `run` and `run_batch`, that run bash
+command lines in fresh shells. Without --http it speaks JSON-RPC 2.0 on
+standard input and output, one message per line, until stdin ends; with
+--http it serves Streamable HTTP at /mcp instead.
+
+  --http <address>  serve HTTP at <address>, for example 127.0.0.1:8808;
+                    the address must be a loopback one
+
+The HTTP server takes only requests from this computer: an Origin other
+than localhost or a loopback address is refused, and every request needs
+`Authorization: Bearer <token>`, the token from LAJUSH_HTTP_TOKEN or, when
+that is unset, one printed on stderr at start. A session begun by
+`initialize` is named in the Mcp-Session-Id header, which every later
+message must carry; DELETE /mcp ends it. The server runs until stdin ends
+(or, over HTTP, until it is stopped).
+
+Examples:
+  lajush mcp
+  LAJUSH_HTTP_TOKEN=my-token lajush mcp --http 127.0.0.1:8808";
+
 /// Protocol versions with an `initialize` handshake that this server speaks,
 /// oldest first; a client asking for another one gets the newest.
 const PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
