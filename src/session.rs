@@ -56,6 +56,15 @@ impl WorkerProgram {
     pub fn this_exe() -> std::io::Result<Self> {
         Ok(Self { program: crate::self_exe::path()?, args: vec!["worker".into()], envs: Vec::new() })
     }
+
+    /// The install's current version's `worker` mode, when the versioned
+    /// layout is in place, else this executable's. A long-lived server
+    /// (HTTP) calls this when a new session starts, so the session's
+    /// workers come from the version the install points at now, not from
+    /// the binary the server was started from.
+    pub fn current() -> std::io::Result<Self> {
+        Ok(Self { program: crate::self_exe::current_program()?, args: vec!["worker".into()], envs: Vec::new() })
+    }
 }
 
 /// Which of a command's output streams some bytes came on.

@@ -206,6 +206,11 @@ pub fn default_name() -> io::Result<String> {
     let mut vars: Vec<_> = std::env::vars_os().collect();
     vars.sort();
     vars.hash(&mut hasher);
+    // Versioned by release: a client of a new release computes a different
+    // name, so it starts a new core instead of joining the old one, and the
+    // old core drains when idle. Dev builds use "dev" and still differ by
+    // the binary's length and modification time above.
+    crate::stamp::this_release().map(|r| r.tag()).unwrap_or_else(|| "dev".to_owned()).hash(&mut hasher);
     Ok(format!(r"\\.\pipe\lajush-{:016x}", hasher.finish()))
 }
 

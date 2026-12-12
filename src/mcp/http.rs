@@ -27,6 +27,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{Core, ReadLine, Server};
+use crate::session::WorkerProgram;
 
 /// The most a request's headers and body may hold together.
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
@@ -36,7 +37,13 @@ const MAX_REQUEST: usize = 16 * 1024 * 1024;
 const ANSWER_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Serves MCP over HTTP at `address` until the process is stopped.
-pub(super) fn main(core: Arc<Core>, address: &str) -> u8 {
+///
+/// Every session gets a [`Core`] of its own, created when the session
+/// starts, so a session's workers come from the version the install points
+/// at now (see [`WorkerProgram::current`]) rather than from the binary
+/// this server was started from. A session that is already connected keeps
+/// its own Core until it ends; it is not moved to a new version.
+pub(super) fn main(config: super::Config, address: &str) -> u8 {
     let address: SocketAddr = match address.parse() {
         Ok(a) => a,
         Err(e) => {
@@ -65,7 +72,7 @@ pub(super) fn main(core: Arc<Core>, address: &str) -> u8 {
     };
     let bound = listener.local_addr().map_or_else(|_| address.to_string(), |a| a.to_string());
     eprintln!("lajush: serving MCP at http://{bound}/mcp");
-    let service = Arc::new(Service { core, token, sessions: Mutex::new(HashMap::new()) });
+    let service = Arc::new(Service { config, token, sessions: Mutex::new(HashMap::new()) });
     for stream in listener.incoming().flatten() {
         let service = service.clone();
         std::thread::spawn(move || {
@@ -75,9 +82,10 @@ pub(super) fn main(core: Arc<Core>, address: &str) -> u8 {
     0
 }
 
-/// The sessions of one HTTP server.
+/// The sessions of one HTTP server. The settings every new session's
+/// Core is created from; each session gets a Core of its own.
 struct Service {
-    core: Arc<Core>,
+    config: super::Config,
     token: String,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
 }
@@ -147,7 +155,10 @@ impl Service {
         let (session, new_id) = match (method, session_id) {
             (Some("initialize"), _) => {
                 let id = new_id();
-                let session = Session::start(self.core.clone());
+                let session = match Session::start(self.config.clone()) {
+                    Ok(s) => s,
+                    Err(e) => return error(500, &format!("cannot start a session: {e}")),
+                };
                 self.lock().insert(id.clone(), session.clone());
                 (session, Some(id))
             }
@@ -188,8 +199,15 @@ impl Service {
 }
 
 impl Session {
-    /// A session whose server runs on threads of its own until it ends.
-    fn start(core: Arc<Core>) -> Arc<Self> {
+    /// A session whose server runs on threads of its own until it ends. The
+    /// Core is created here, from the settings and the version the install
+    /// points at now, so a new session's workers come from the current
+    /// version rather than from the binary this server was started from.
+    /// A session that is already connected keeps its own Core until it
+    /// ends; it is not moved to a new version.
+    fn start(config: super::Config) -> io::Result<Arc<Self>> {
+        let program = WorkerProgram::current()?;
+        let core = Arc::new(Core::new(config, program));
         let (tx, rx): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = channel();
         let rx = Mutex::new(rx);
         let input: ReadLine = Box::new(move |line: &mut Vec<u8>| match rx.lock().unwrap_or_else(PoisonError::into_inner).recv() {
@@ -209,7 +227,7 @@ impl Session {
             server.serve();
             server.join_threads();
         });
-        Arc::new(Self { input: Mutex::new(Some(tx)), waiting })
+        Ok(Arc::new(Self { input: Mutex::new(Some(tx)), waiting }))
     }
 
     fn send(&self, message: &[u8]) {
