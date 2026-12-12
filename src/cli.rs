@@ -10,8 +10,8 @@
 //!
 //! `run` writes the command's bytes unchanged, the first half of the cap as
 //! they come. Past the cap the first and last parts stay, with a line naming
-//! the file that holds all of it (`run_batch` cuts and cleans as the MCP tool
-//! does: [`crate::output`]). Files older than a day are removed when lajush
+//! the file that holds all of it and a `[summary:]` of what was cut, as the
+//! MCP tool does ([`crate::output`]). Files older than a day are removed when lajush
 //! next runs. `--cap 0` runs the command in this process instead, with this
 //! process's own streams, uncut, as earlier releases did.
 
@@ -23,7 +23,7 @@ use std::time::Instant;
 use crate::config::{CallTimeout, Config};
 use crate::mcp::{MIN_BATCH_SHARE, Slot, exited_zero, render_batch};
 use crate::output;
-use crate::output::OutputFiles;
+use crate::output::{OutputFiles, Summary};
 use crate::session::{Outcome, Session, Status, Stream, WorkerProgram};
 
 /// `lajush run --help`.
@@ -34,8 +34,8 @@ Runs a bash command line in a fresh shell and exits with its status.
   --cwd <dir>         run the command in <dir>
   --cap <bytes>       write at most this much of stdout and of stderr each, byte
                       for byte; past it the first and last parts stay, with a line
-                      naming the file that holds all of it (default:
-                      LAJUSH_OUTPUT_CAP, 4096).
+                      naming the file that holds all of it and a [summary:] of
+                      what was cut (default: LAJUSH_OUTPUT_CAP, 4096).
                       0 keeps everything and runs the command in this process
   --timeout-ms <ms>   stop the command and everything it started after <ms>
                       milliseconds (default: one day)
@@ -244,8 +244,9 @@ enum Kept {
 /// first half of the cap goes out as it comes; the rest is held, and goes out
 /// at the end when the whole stream fits in the cap, so such output is byte
 /// for byte the command's. Past the cap, every byte goes to a file, and the
-/// stream ends with a line naming the file and the last lines that fit in
-/// the other half.
+/// stream ends with a line naming the file, a `[summary:]` of what was cut
+/// (the MCP tool's [`Summary`], fed the raw bytes as they come), and the last
+/// lines that fit in the other half.
 struct RawCap<W: Write> {
     out: W,
     cap: usize,
@@ -256,12 +257,15 @@ struct RawCap<W: Write> {
     total: u64,
     files: OutputFiles,
     kept: Option<Kept>,
+    /// Started once the stream outgrows the cap, so the summary covers every
+    /// byte, not only the part cut.
+    summary: Option<Summary>,
 }
 
 impl<W: Write> RawCap<W> {
     fn new(out: W, cap: usize, files: OutputFiles) -> Self {
         let half = cap / 2;
-        Self { out, cap, half, head: Vec::new(), held: VecDeque::new(), total: 0, files, kept: None }
+        Self { out, cap, half, head: Vec::new(), held: VecDeque::new(), total: 0, files, kept: None, summary: None }
     }
 
     fn push(&mut self, mut bytes: &[u8]) {
@@ -278,6 +282,9 @@ impl<W: Write> RawCap<W> {
         self.held.extend(bytes);
         if let Some(kept) = &mut self.kept {
             keep(kept, bytes, self.files.file_cap);
+            if let Some(summary) = &mut self.summary {
+                summary.feed(bytes);
+            }
         } else if self.head.len() + self.held.len() > self.cap {
             let mut kept = match output::new_kept_file(&self.files) {
                 Ok((path, file)) => Kept::File { path, file, written: 0 },
@@ -288,6 +295,13 @@ impl<W: Write> RawCap<W> {
                 keep(&mut kept, part, self.files.file_cap);
             }
             output::keep_under_cap(&self.files);
+            // The head and what is held are every byte so far: nothing was
+            // cut yet, so the summary fed them covers the whole stream.
+            let mut summary = Summary::new(self.half);
+            summary.feed(&self.head);
+            summary.feed(a);
+            summary.feed(b);
+            self.summary = Some(summary);
             self.kept = Some(kept);
         }
         if self.kept.is_some() {
@@ -297,8 +311,8 @@ impl<W: Write> RawCap<W> {
         }
     }
 
-    /// Writes what is held and, past the cap, the line naming the file;
-    /// returns the stream.
+    /// Writes what is held and, past the cap, the line naming the file, the
+    /// summary of what was cut, and the tail; returns the stream.
     fn finish(mut self) -> W {
         let held: Vec<u8> = std::mem::take(&mut self.held).into();
         match self.kept.take() {
@@ -315,6 +329,12 @@ impl<W: Write> RawCap<W> {
                 let tail = &held[from..];
                 let cut = self.total - (self.head.len() + tail.len()) as u64;
                 let total = self.total;
+                // As the MCP path does, the summary is rendered only when the
+                // cut output was kept in a file.
+                let summary = match &kept {
+                    Kept::File { .. } => self.summary.take().map(|s| s.render(None)).unwrap_or_default(),
+                    Kept::Failed(_) => String::new(),
+                };
                 let line = match kept {
                     Kept::File { path, mut file, written } => {
                         let _ = file.flush();
@@ -327,7 +347,11 @@ impl<W: Write> RawCap<W> {
                     }
                     Kept::Failed(e) => format!("[... {cut} bytes cut; they could not be kept: {e} ...]\n"),
                 };
-                let _ = self.out.write_all(line.as_bytes()).and_then(|()| self.out.write_all(tail));
+                let _ = self
+                    .out
+                    .write_all(line.as_bytes())
+                    .and_then(|()| self.out.write_all(summary.as_bytes()))
+                    .and_then(|()| self.out.write_all(tail));
             }
         }
         let _ = self.out.flush();
@@ -421,5 +445,78 @@ mod tests {
     #[test]
     fn the_default_limit_is_the_longest_one() {
         assert_eq!(MAX_TIMEOUT_CALL.get(), MAX_TIMEOUT);
+    }
+
+    fn files_in(name: &str) -> OutputFiles {
+        let dir = std::env::temp_dir().join(format!("lajush_cli_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        OutputFiles { dir, file_cap: 1 << 30, total_cap: 1 << 30 }
+    }
+
+    /// The `[summary: …]` and `[line N: …]` lines of an output.
+    fn summaries(out: &str) -> Vec<&str> {
+        out.lines().filter(|l| l.starts_with("[summary: ") || l.starts_with("[line ")).collect()
+    }
+
+    #[test]
+    fn cut_file_naming_output_gets_a_summary() {
+        let files = files_in("cli_summary_files");
+        let mut text = String::new();
+        for (file, n) in [("src/a.rs", 40), ("src/b.rs", 12), ("lib/c.go", 3)] {
+            for i in 0..n {
+                text.push_str(&format!("{file}:{}:    let x = {i};\n", i + 1));
+            }
+        }
+        let mut cap = RawCap::new(Vec::new(), 200, files.clone());
+        cap.push(text.as_bytes());
+        let out = String::from_utf8(cap.finish()).expect("output is UTF-8");
+        assert_eq!(summaries(&out), ["[summary: 55 lines name 3 files: src/a.rs (40), src/b.rs (12), lib/c.go (3)]"], "{out}");
+        // The head stays the command's bytes, and the summary follows the cut marker.
+        assert!(out.starts_with(&text[..100]), "{out:?}");
+        let lines: Vec<&str> = out.lines().collect();
+        let marker = lines.iter().position(|l| l.starts_with("[... ")).expect("a cut marker: {out}");
+        assert!(lines[marker + 1].starts_with("[summary: "), "{out}");
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
+    fn cut_error_output_gets_a_summary() {
+        let files = files_in("cli_summary_errors");
+        let mut text = String::new();
+        for i in 1..=300 {
+            match i {
+                120 => text.push_str("error[E0308]: mismatched types\n"),
+                130 => text.push_str("warning: unused variable: `x`\n"),
+                200 => text.push_str("test parse::tests::bad ... FAILED\n"),
+                _ => text.push_str(&format!("   Compiling crate{i} v0.1.0\n")),
+            }
+        }
+        // In pieces, so the summary starts on one push and is fed by later ones.
+        let bytes = text.as_bytes();
+        let mut cap = RawCap::new(Vec::new(), 200, files.clone());
+        cap.push(&bytes[..500]);
+        cap.push(&bytes[500..1500]);
+        cap.push(&bytes[1500..]);
+        let out = String::from_utf8(cap.finish()).expect("output is UTF-8");
+        assert_eq!(
+            summaries(&out),
+            [
+                "[summary: 2 error lines, 1 warning line]",
+                "[line 120: error[E0308]: mismatched types]",
+                "[line 130: warning: unused variable: `x`]",
+                "[line 200: test parse::tests::bad ... FAILED]",
+            ],
+            "{out}"
+        );
+        let _ = std::fs::remove_dir_all(&files.dir);
+    }
+
+    #[test]
+    fn uncut_output_has_no_summary_and_is_unchanged() {
+        let files = files_in("cli_summary_uncut");
+        let mut cap = RawCap::new(Vec::new(), 200, files.clone());
+        cap.push(b"hello\n");
+        assert_eq!(cap.finish(), b"hello\n");
+        let _ = std::fs::remove_dir_all(&files.dir);
     }
 }
