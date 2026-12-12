@@ -137,6 +137,20 @@ const PARENT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 /// How often a worker whose requests have ended checks for remaining work.
 const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// How long a pipe reader that has finished reading gets to deliver its
+/// close signal after the drain wait has passed, before the worker decides
+/// whether anything is still running. The grace applies whenever the pipes
+/// are still unclosed after the drain wait, at any drain value, not only
+/// when the drain is zero. A reader that only needs scheduling is not
+/// background work; real background work holds the pipe far longer than
+/// this, so the bound keeps the drain's design intent. The 50 ms bound is
+/// sized against Windows scheduling (timer granularity ~15.6 ms, thread
+/// quantum ~20 ms), so it covers a missed quantum. This mitigates the
+/// transient-sample race: the exact firing gate in the original failure
+/// was never proven from the log, so this is mitigation, not a proven
+/// root-cause fix.
+const READER_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Waits until no in-process task is running and no output pipe is still
 /// held open: a process started outside the shell's jobs may hold one, and
 /// would lose its output (or fail) if the worker left first.
@@ -244,6 +258,21 @@ async fn run_one(prepared: Result<Prepared, String>, config: &Config, replies: &
     let mut pipes_closed = 0;
     while pipes_closed < 2 && closed.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_ok() {
         pipes_closed += 1;
+    }
+    // The drain wait collects only close signals already delivered. A
+    // reader that has finished reading but has not yet been scheduled to
+    // send its signal looks, at this instant, like a pipe still held open —
+    // and a single instantaneous `others_running` sample taken in that same
+    // instant can then skip the late-reader wait for good, so a finished
+    // command is reported as background work. Give the readers a short
+    // bounded grace to deliver their signals, then re-sample: a reader that
+    // only needs scheduling is not background work, and real background
+    // work holds the pipe far longer than this grace.
+    if pipes_closed < 2 {
+        let grace = Instant::now() + READER_GRACE;
+        while pipes_closed < 2 && closed.recv_timeout(grace.saturating_duration_since(Instant::now())).is_ok() {
+            pipes_closed += 1;
+        }
     }
     // A pipe still open after the drain time with nothing else running that
     // could hold it only has a late reader: wait for that reader. A handle
