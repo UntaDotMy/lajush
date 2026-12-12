@@ -2,6 +2,8 @@
 
 Comparison Lead: Imran. Date: 12 December 2026. lajush v0.0.8
 (release, 69256f4). fastsh v1.4.3 (latest stable, 10 December 2026).
+The quoted Windows run below is the older lajush 0.0.1 vs fastsh v1.4.2
+pair, not this pair.
 
 ## What fastsh is
 
@@ -40,6 +42,9 @@ methodology of lajush `benches/calls.rs`:
 
 - 28 rows, the same commands as the Windows bench (adapted to the local
   test files: `f300.txt` 300 lines, `big.txt` 200,000 lines, 7,498,012 bytes).
+  Fixture note: the Windows bench's `big.txt` is 105,000 lines, so
+  absolute times are not comparable across the two runs; only the
+  within-run comparisons are.
 - Each row's expected text is verified in every contender's first answer
   before anything is timed; a wrong answer is a failure, not a timing.
 - Contenders are interleaved in every round, so drift hits all of them.
@@ -122,19 +127,21 @@ No row is a strict loss.
 
 ### Batch (run_batch vs sequential native)
 
-`sleep 0.2` repeated, milliseconds. lajush MCP `run_batch`, cache OFF.
-Re-measured 3 trials after the first run showed an anomaly at 5x.
+`sleep 0.2` repeated, milliseconds, one saved trial per size
+(`results2.json`, `batch_ms`). lajush MCP `run_batch`, cache OFF.
+An earlier 3-trial re-measurement was not saved, so only the single
+saved trial is published here.
 
 | batch | lajush MCP run_batch | native sequential | result |
 |---|---|---|---|
-| 5x `sleep 0.2` | 1413.1 / 2573.5 / 3949.1 | 1036.9 / 1025.5 / 1030.0 | lajush LOSES, 1.4x to 3.8x slower, highly variable |
-| 10x `sleep 0.2` | 853.5 / 642.2 / 1095.2 | 2158.7 / 2054.3 / 2096.2 | lajush wins, about 2.5x to 3.2x faster |
-| 20x `sleep 0.2` | 1129.7 / 1075.0 / 1056.4 | 4275.7 / 4105.3 / 4125.6 | lajush wins, about 3.8x to 4.0x faster |
+| 5x `sleep 0.2` | 3925.6 | 1033.9 | lajush LOSES, about 3.8x slower |
+| 10x `sleep 0.2` | 638.3 | 2055.3 | lajush wins, about 3.2x faster |
+| 20x `sleep 0.2` | 1375.4 | 4228.0 | lajush wins, about 3.1x faster |
 
 The 5x batch is a genuine gap (see Gaps). Note all three batch sizes
 are far above the theoretical parallel minimum (~200 ms): the machine
 was loaded, and run_batch carries per-batch overhead. Even so, 10x and
-20x beat sequential native by a wide margin.
+20x beat sequential native by about 3x.
 
 ### Token efficiency (output cap)
 
@@ -170,15 +177,18 @@ not directly comparable, but lajush's whole server fits in under 2.5 MB.
 
 With the answer cache and same-output notes ON, a repeated read-only
 call is answered from memory in about 0.06 to 0.3 ms for most rows
-(e.g. `grep -c . big.txt` 0.065 ms, `tail -c 100 big.txt` 0.259 ms).
+(e.g. `grep -c . big.txt` 0.162 ms, `tail -c 100 big.txt` 0.136 ms,
+medians of 7 rounds).
 The verdict leaves this column out; it is the number an agent actually
 sees on a repeated call.
 
 ## Windows results (quoted)
 
 lajush `docs/benchmark.md` (run 48611577046, 10 Dec 2026, windows-latest):
-lajush won all 28 rows against fastsh v1.4.2, warm pwsh 7, PowerShell 5.1,
-and new-process Git Bash and pwsh. Head-to-head medians:
+that run was **lajush 0.0.1 vs fastsh v1.4.2**, not the v0.0.8 / v1.4.3
+pair in this doc's header. lajush won all 28 rows against fastsh v1.4.2,
+warm pwsh 7, PowerShell 5.1, and new-process Git Bash and pwsh.
+Head-to-head medians:
 
 | command | lajush (MCP) | fastsh (MCP) |
 |---|---|---|
@@ -192,7 +202,9 @@ and new-process Git Bash and pwsh. Head-to-head medians:
 
 Verdict rule in that doc: "won" means lajush's slowest round beats every
 other contender's fastest. Input files: `f300.txt` 300 lines, `big.txt`
-105,000 lines. Each value is the median of 7 rounds.
+105,000 lines. Each value is the median of 7 rounds. Shared runners
+vary: read these numbers as a comparison within this one run, not as
+absolute speeds; a different runner or day gives different milliseconds.
 
 fastsh's own BENCHMARKS.md (author-reported, Windows 11, Ryzen 9 9950X3D):
 up to about 3,730x faster than PowerShell 5.1 on 50 mixed micro-commands
@@ -204,7 +216,7 @@ to 228 ms). Its MCP `run` cap is 16,384 B and `run_batch` cap 8,800 B.
 fastsh has no Linux release and no Linux support in its marketing: it is
 a Windows 10/11 tool. I cloned v1.4.3 and tried to build it from source
 on Linux. Its `Cargo.toml` lists `windows-sys 0.61` as an unconditional
-dependency and its source has 32 `#[cfg(windows)]` gates across 12 files.
+dependency and its source has 40 `#[cfg(windows)]` gates across 12 files.
 The build ran for hours across two attempts and a VM reboot; the first
 attempt failed because /tmp is a 512 MB tmpfs that filled up, the second
 is still compiling dependencies on this shared, overloaded VM (load
@@ -218,7 +230,7 @@ Linux head-to-head numbers will be added in a follow-up.
 ## Verdict per metric
 
 - **Speed (Windows, quoted):** lajush wins. 28/28 rows against fastsh
-  v1.4.2 on the published Windows run, including `true` 0.246 ms vs
+  v1.4.2 (lajush 0.0.1) on the published Windows run, including `true` 0.246 ms vs
   0.301 ms and `grep -n 'line 29'` 0.400 ms vs 3.000 ms.
 - **Speed (Linux, measured here):** lajush wins on median in 26/28 rows
   vs native bash, with 6 strict wins and 0 strict losses under the
@@ -251,13 +263,14 @@ They do not change the overall verdict, but they are real.
    Likely cause: lajush's awk is slower than the system awk/mawk on
    large input. Fix: investigate the awk path and close the gap.
 2. **Small `run_batch` (5x) loses to sequential native.** 5x `sleep
-   0.2`: lajush 1413.1 / 2573.5 / 3949.1 ms vs native 1036.9 /
-   1025.5 / 1030.0 ms, across 3 trials. It is 1.4x to 3.8x slower and
-   highly variable, while 10x and 20x win by 2.5x to 4x. A 5-command
-   batch should take about 200 ms in parallel; it takes 1.4 to 3.9 s.
-   Likely cause: per-batch worker-spawn or pool cold-start cost that
-   the 5x call absorbs. Fix: warm the worker pool or remove the
-   per-batch fixed cost so small batches are fast too.
+   0.2`: lajush 3925.6 ms vs native 1033.9 ms in the single saved
+   trial, about 3.8x slower, while 10x and 20x win by about 3.2x and
+   3.1x. A 5-command batch should take about 200 ms in parallel; it
+   takes 3.9 s. Likely cause: per-batch worker-spawn or pool
+   cold-start cost that the 5x call absorbs. Fix: warm the worker
+   pool or remove the per-batch fixed cost so small batches are fast
+   too. (One saved trial only; re-run the batch sizes several times
+   on a quiet machine to confirm.)
 3. **CLI is much slower than the MCP server.** Every row: CLI 38 to
    1,965 ms a call vs MCP 2 to 1,278 ms, under load. On a quiet machine
    the CLI is about 10 ms, but under load it degrades badly because
