@@ -101,10 +101,10 @@ fn new_exe() -> PathBuf {
 /// The installed 0.0.8 release binary: `LAJUSH_E2E_OLD_EXE`, else downloaded
 /// from the v0.0.8 GitHub release into `dir` and checked with `--version`.
 fn old_exe(dir: &Path) -> PathBuf {
-    if let Ok(p) = std::env::var("LAJUSH_E2E_OLD_EXE") {
-        if !p.trim().is_empty() {
-            return PathBuf::from(p);
-        }
+    if let Ok(p) = std::env::var("LAJUSH_E2E_OLD_EXE")
+        && !p.trim().is_empty()
+    {
+        return PathBuf::from(p);
     }
     let dest = dir.join("old-lajush");
     let status = Command::new("curl")
@@ -197,7 +197,7 @@ fn parent_of_reports_the_real_parent() {
     let _ = child.wait();
 }
 
-fn wait_until<F: Fn() -> bool>(timeout: Duration, what: &str, mut f: F) {
+fn wait_until<F: Fn() -> bool>(timeout: Duration, what: &str, f: F) {
     let start = Instant::now();
     while start.elapsed() < timeout {
         if f() {
@@ -249,10 +249,10 @@ impl Client {
                 match reader.read_line(&mut line) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
-                        if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                            if tx.send(value).is_err() {
-                                break;
-                            }
+                        if let Ok(value) = serde_json::from_str::<Value>(&line)
+                            && tx.send(value).is_err()
+                        {
+                            break;
                         }
                     }
                 }
