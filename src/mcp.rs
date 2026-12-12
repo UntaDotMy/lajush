@@ -1327,7 +1327,7 @@ mod tests {
     #[test]
     fn after_entries_may_name_only_earlier_commands() {
         assert_eq!(check_after(vec![vec![], vec![1], vec![1, 2]], 3).unwrap(), vec![vec![], vec![0], vec![0, 1]]);
-        assert_eq!(check_after(vec![vec![]], 3).unwrap(), vec![vec![]]);
+        assert_eq!(check_after(vec![Vec::<usize>::new()], 3).unwrap(), vec![Vec::<usize>::new()]);
         assert!(check_after(vec![vec![], vec![], vec![]], 2).unwrap_err().contains("has 3 entries for 2 commands"));
         assert!(check_after(vec![vec![1]], 2).unwrap_err().contains("entry 1 may name only earlier commands (1 to 0), not 1"));
         assert!(check_after(vec![vec![], vec![2]], 2).unwrap_err().contains("entry 2 may name only earlier commands (1 to 1), not 2"));
