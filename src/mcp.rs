@@ -91,15 +91,8 @@ pub fn http_main(address: &str) -> u8 {
         }
     };
     crate::job::keep_std_handles_private();
-    let program = match WorkerProgram::this_exe() {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("lajush: cannot find this program: {e}");
-            return 1;
-        }
-    };
     output::sweep(&config.output_files.dir);
-    http::main(Arc::new(Core::new(config, program)), address)
+    http::main(config, address)
 }
 
 pub fn main() -> u8 {

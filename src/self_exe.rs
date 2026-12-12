@@ -41,6 +41,36 @@ pub fn path() -> std::io::Result<PathBuf> {
     Ok(moved().unwrap_or(exe))
 }
 
+/// The program to spawn workers from: the install's current version when
+/// the versioned layout is in place (Phase 2), else this process's own
+/// file. The versioned layout is `<root>/<tag>/<exe>` with a pointer file
+/// `<root>/current` naming the current tag; this process's own file is
+/// `<root>/<tag>/<exe>`, so the root is its grandparent.
+pub fn current_program() -> std::io::Result<PathBuf> {
+    if let Some(current) = path().ok().and_then(|exe| current_install_exe_from(&exe)) {
+        return Ok(current);
+    }
+    path()
+}
+
+/// The install's current versioned binary, from the pointer file, if the
+/// versioned layout is in place. `None` when it is not (the single-file
+/// install, or no pointer file), so the caller falls back to this
+/// process's own file. The pointer is a plain file (not a symlink) so it
+/// works on Windows too, where symlinks need Developer Mode.
+fn current_install_exe_from(exe: &std::path::Path) -> Option<PathBuf> {
+    let name = exe.file_name()?;
+    let version_dir = exe.parent()?;
+    let root = version_dir.parent()?;
+    let tag = std::fs::read_to_string(root.join("current")).ok()?;
+    let tag = tag.trim();
+    if tag.is_empty() || tag.contains('/') || tag.contains('\\') || tag.contains('\0') {
+        return None;
+    }
+    let candidate = root.join(tag).join(name);
+    candidate.is_file().then_some(candidate)
+}
+
 /// Where this program's file is now, by the handle [`remember`] opened.
 #[cfg(windows)]
 fn moved() -> Option<PathBuf> {
@@ -101,5 +131,39 @@ mod tests {
         assert_eq!(strip_verbatim(PathBuf::from(r"\\?\D:\a\b.exe")), PathBuf::from(r"D:\a\b.exe"));
         assert_eq!(strip_verbatim(PathBuf::from(r"\\?\UNC\h\s\b.exe")), PathBuf::from(r"\\h\s\b.exe"));
         assert_eq!(strip_verbatim(PathBuf::from(r"D:\b.exe")), PathBuf::from(r"D:\b.exe"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The pointer file names the current versioned binary, and a missing
+    /// or bad pointer falls back (returns None) so the caller uses this
+    /// process's own file.
+    #[test]
+    fn the_pointer_file_names_the_current_version() {
+        let root = std::env::temp_dir().join(format!("lajush-self-exe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let v8 = root.join("v0.0.8");
+        let v9 = root.join("v0.0.9");
+        std::fs::create_dir_all(&v8).unwrap();
+        std::fs::create_dir_all(&v9).unwrap();
+        let exe8 = v8.join("lajush");
+        let exe9 = v9.join("lajush");
+        std::fs::write(&exe8, b"v8").unwrap();
+        std::fs::write(&exe9, b"v9").unwrap();
+        std::fs::write(root.join("current"), "v0.0.8\n").unwrap();
+        assert_eq!(current_install_exe_from(&exe8), Some(exe8.clone()));
+        assert_eq!(current_install_exe_from(&exe9), Some(exe8.clone()), "the pointer, not the caller's version, decides");
+        std::fs::write(root.join("current"), "v0.0.9").unwrap();
+        assert_eq!(current_install_exe_from(&exe8), Some(exe9.clone()));
+        std::fs::write(root.join("current"), "../etc").unwrap();
+        assert_eq!(current_install_exe_from(&exe8), None, "a tag with a separator is refused");
+        std::fs::write(root.join("current"), "v9.9.9").unwrap();
+        assert_eq!(current_install_exe_from(&exe8), None, "a tag with no such binary is refused");
+        std::fs::remove_file(root.join("current")).unwrap();
+        assert_eq!(current_install_exe_from(&exe8), None, "no pointer file, no install exe");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
