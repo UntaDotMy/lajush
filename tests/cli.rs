@@ -111,6 +111,8 @@ fn run_has_options_and_help() {
     assert_eq!(slow.status.code(), Some(124));
     let bad = run_with(&["run", "--nope", "true"], None);
     assert_eq!(bad.status.code(), Some(2));
+    let batch_only = run_with(&["run", "--fail-fast", "true"], None);
+    assert_eq!(batch_only.status.code(), Some(2));
     let usage = run_with(&["--help"], None);
     assert_eq!(usage.status.code(), Some(0));
     assert!(text(&usage.stdout).contains("run_batch"));
@@ -231,6 +233,106 @@ fn run_batch_runs_its_commands_and_reports_each() {
     let help = run_with(&["run_batch", "--help"], None);
     assert_eq!(help.status.code(), Some(0));
     assert!(text(&help.stdout).contains("run_batch"));
+}
+
+/// `--fail-fast` stops starting commands still waiting after one fails:
+/// with two places, the failing command and one sleeper run, the other
+/// eight never start.
+#[test]
+fn run_batch_fail_fast_skips_waiting_commands() {
+    use std::process::Stdio;
+    let mut args = vec!["run_batch", "--fail-fast", "false"];
+    args.extend(vec!["sleep 0.2"; 9]);
+    let out = lajush()
+        .args(&args)
+        .env("LAJUSH_MAX_CALLS", "2")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run lajush");
+    assert_eq!(out.status.code(), Some(1));
+    let said = text(&out.stdout);
+    assert!(said.contains("[1] false\n[exit 1"), "{said}");
+    assert!(said.contains("[2] sleep 0.2\n[exit 0"), "{said}");
+    for n in 3..=10 {
+        assert!(said.contains(&format!("[{n}] sleep 0.2\n[not run: an earlier command failed]")), "{said}");
+    }
+    assert!(said.contains("[batch: 10 commands, 1 exited 0"), "{said}");
+}
+
+/// `--after` orders commands and skips ones waiting on a failure, as the
+/// MCP batch does.
+#[test]
+fn run_batch_after_orders_commands_and_skips_those_waiting_on_a_failure() {
+    let dir = std::env::temp_dir().join(format!("lajush_cli_after_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = run_with(
+        &[
+            "run_batch",
+            "--cwd",
+            dir.to_str().unwrap(),
+            "--after",
+            "",
+            "--after",
+            "1",
+            "--after",
+            "",
+            "--after",
+            "3",
+            "--after",
+            "",
+            "--after",
+            "4",
+            "sleep 0.3; echo a > f.txt",
+            "cat f.txt",
+            "exit 2",
+            "echo > never",
+            "echo free",
+            "echo > nor",
+        ],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("[1] sleep 0.3; echo a > f.txt\n[exit 0"), "{said}");
+    assert!(said.contains("[2] cat f.txt\na\n[exit 0"), "{said}");
+    assert!(said.contains("[3] exit 2\n[exit 2"), "{said}");
+    assert!(said.contains("[4] echo > never\n[not run: command 3 did not exit 0]"), "{said}");
+    assert!(said.contains("[5] echo free\nfree\n[exit 0"), "{said}");
+    assert!(said.contains("[6] echo > nor\n[not run: command 4 did not exit 0]"), "{said}");
+    assert!(said.contains("[batch: 6 commands, 3 exited 0"), "{said}");
+    assert!(!dir.join("never").exists() && !dir.join("nor").exists());
+    assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "a\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `--after` takes only earlier command numbers, and `--help` names the
+/// new options.
+#[test]
+fn run_batch_after_rejects_bad_dependencies_and_help_names_the_new_options() {
+    let help = run_with(&["run_batch", "--help"], None);
+    assert_eq!(help.status.code(), Some(0));
+    let said = text(&help.stdout);
+    assert!(said.contains("--fail-fast") && said.contains("--after"), "{said}");
+    // More --after entries than commands.
+    let out = run_with(&["run_batch", "--after", "", "--after", "", "--after", "", "true", "true"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("`after` has 3 entries for 2 commands"), "{}", text(&out.stderr));
+    // A command may only wait for earlier ones, never itself or a later one.
+    let out = run_with(&["run_batch", "--after", "1", "true", "true"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("`after` entry 1 may name only earlier commands (1 to 0), not 1"), "{}", text(&out.stderr));
+    let out = run_with(&["run_batch", "--after", "", "--after", "2", "true", "true"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("`after` entry 2 may name only earlier commands (1 to 1), not 2"), "{}", text(&out.stderr));
+    // Not a command number at all.
+    let out = run_with(&["run_batch", "--after", "x", "true"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("--after"), "{}", text(&out.stderr));
+    // --fail-fast takes no value.
+    let out = run_with(&["run_batch", "--fail-fast=true", "true"], None);
+    assert_eq!(out.status.code(), Some(2));
 }
 
 /// `find` and `timeout` are lajush's own on every system.
