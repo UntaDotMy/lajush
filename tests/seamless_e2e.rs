@@ -563,15 +563,23 @@ fn wait_for_http(addr: &str) {
     wait_until(Duration::from_secs(15), "the HTTP server to listen", || TcpStream::connect(addr).is_ok());
 }
 
-/// The worker exes of `server_pid` right now: children whose argv is
-/// `lajush worker`.
-fn worker_exes(server_pid: u32) -> Vec<String> {
-    children_named(server_pid, "worker").into_iter().map(|(_, exe, _)| exe).collect()
+/// The worker processes of `server_pid` right now: children whose argv is
+/// `lajush worker`, each as (pid, exe path). A worker's argv names no
+/// session, so a session's workers are told apart by pid (see
+/// [`run_and_watch_workers`]).
+fn workers(server_pid: u32) -> Vec<(u32, String)> {
+    children_named(server_pid, "worker").into_iter().map(|(pid, exe, _)| (pid, exe)).collect()
 }
 
 /// Runs `sleep 6` on `session` in a thread and records every worker exe the
 /// server spawns while it runs; returns the run's output text.
-fn run_and_watch_workers(addr: &str, token: &str, session: &str, server_pid: u32) -> (String, Vec<String>) {
+///
+/// `exclude` names the pids of workers that belong to earlier sessions.
+/// Workers are children of the server process with nothing in their argv
+/// naming a session, so a new session's workers are the ones that appear
+/// after it starts; an earlier session's idle warm worker stays alive (it
+/// keeps its own version) and must not be counted as this session's.
+fn run_and_watch_workers(addr: &str, token: &str, session: &str, server_pid: u32, exclude: &[u32]) -> (String, Vec<String>) {
     let addr = addr.to_owned();
     let token = token.to_owned();
     let session = session.to_owned();
@@ -591,8 +599,8 @@ fn run_and_watch_workers(addr: &str, token: &str, session: &str, server_pid: u32
     let mut seen: Vec<String> = Vec::new();
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
-        for exe in worker_exes(server_pid) {
-            if !seen.contains(&exe) {
+        for (pid, exe) in workers(server_pid) {
+            if !exclude.contains(&pid) && !seen.contains(&exe) {
                 seen.push(exe);
             }
         }
@@ -657,15 +665,18 @@ fn http_new_session_uses_current_install() {
 
     // Session 1: the pointer names v0.0.8, so its workers come from v0.0.8.
     let session1 = http_initialize(&addr, token);
-    let (_, workers1) = run_and_watch_workers(&addr, token, &session1, server_pid);
+    let (_, workers1) = run_and_watch_workers(&addr, token, &session1, server_pid, &[]);
     assert!(!workers1.is_empty(), "no worker process was seen for session 1");
     assert!(workers1.iter().all(|exe| Path::new(exe) == v8), "session 1 workers came from {workers1:?}, not {}", v8.display());
     println!("http: session 1 workers from {}", v8.display());
 
     // Move the pointer; the next session's workers must move with it.
     std::fs::write(root.join("current"), "v0.0.9").unwrap();
+    // Session 1's idle warm worker stays alive under the server (it keeps
+    // its own version); remember its pid so it is not counted as session 2's.
+    let prior_workers: Vec<u32> = workers(server_pid).into_iter().map(|(pid, _)| pid).collect();
     let session2 = http_initialize(&addr, token);
-    let (_, workers2) = run_and_watch_workers(&addr, token, &session2, server_pid);
+    let (_, workers2) = run_and_watch_workers(&addr, token, &session2, server_pid, &prior_workers);
     assert!(!workers2.is_empty(), "no worker process was seen for session 2");
     assert!(workers2.iter().all(|exe| Path::new(exe) == v9), "session 2 workers came from {workers2:?}, not {}", v9.display());
     println!("http: session 2 workers from {}", v9.display());
@@ -701,7 +712,7 @@ fn http_new_session_uses_current_install() {
     let server2_pid = server2.id();
     wait_for_http(&addr2);
     let session3 = http_initialize(&addr2, token);
-    let (_, workers3) = run_and_watch_workers(&addr2, token, &session3, server2_pid);
+    let (_, workers3) = run_and_watch_workers(&addr2, token, &session3, server2_pid, &[]);
     assert!(!workers3.is_empty(), "no worker process was seen for the plain-install session");
     assert!(
         workers3.iter().all(|exe| Path::new(exe) == plain),
