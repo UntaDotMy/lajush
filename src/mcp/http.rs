@@ -204,10 +204,14 @@ impl Session {
     /// points at now, so a new session's workers come from the current
     /// version rather than from the binary this server was started from.
     /// A session that is already connected keeps its own Core until it
-    /// ends; it is not moved to a new version.
+    /// ends; it is not moved to a new version. The Core starts cold: no
+    /// worker process is started here, so `initialize` is answered at once
+    /// instead of waiting on one (starting a worker can stall on Windows,
+    /// and a stalled `initialize` is answered with nothing at all); the
+    /// worker starts with the session's first call.
     fn start(config: super::Config) -> io::Result<Arc<Self>> {
         let program = WorkerProgram::current()?;
-        let core = Arc::new(Core::new(config, program));
+        let core = Arc::new(Core::cold(config, program));
         let (tx, rx): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = channel();
         let rx = Mutex::new(rx);
         let input: ReadLine = Box::new(move |line: &mut Vec<u8>| match rx.lock().unwrap_or_else(PoisonError::into_inner).recv() {

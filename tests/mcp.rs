@@ -1358,13 +1358,23 @@ fn a_relay_stays_when_an_update_does_not_answer() {
 /// header, and the body. Every wait is bounded by [`HTTP_WAIT`]: a request
 /// the server never answers fails here with `what` naming the step,
 /// instead of hanging the test (the reply is read to the end of the
-/// connection, which only closes once the server has answered).
-fn http(port: u16, method: &str, headers: &[(&str, &str)], body: &str, what: &str) -> (u16, Option<String>, String) {
+/// connection, which only closes once the server has answered). `stderr` is
+/// what the server has printed so far: a server that never answers may have
+/// said why on its own stderr (a panic in its session thread, say), and
+/// without it the failure shows only this side of the connection.
+fn http(
+    port: u16,
+    method: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    what: &str,
+    stderr: &Arc<Mutex<Vec<String>>>,
+) -> (u16, Option<String>, String) {
     use std::io::Read;
     use std::net::SocketAddr;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = std::net::TcpStream::connect_timeout(&address, HTTP_WAIT)
-        .unwrap_or_else(|e| panic!("http {what}: connect to {address} failed: {e}"));
+        .unwrap_or_else(|e| panic!("http {what}: connect to {address} failed: {e}; server stderr: {:?}", stderr.lock().unwrap()));
     stream.set_read_timeout(Some(HTTP_WAIT)).unwrap();
     stream.set_write_timeout(Some(HTTP_WAIT)).unwrap();
     let mut request = format!("{method} /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
@@ -1373,11 +1383,13 @@ fn http(port: u16, method: &str, headers: &[(&str, &str)], body: &str, what: &st
     }
     request.push_str("\r\n");
     request.push_str(body);
-    stream.write_all(request.as_bytes()).unwrap_or_else(|e| panic!("http {what}: write to {address} failed: {e}"));
-    let mut reply = String::new();
     stream
-        .read_to_string(&mut reply)
-        .unwrap_or_else(|e| panic!("http {what}: no reply within {HTTP_WAIT:?}: the server never answered: {e}"));
+        .write_all(request.as_bytes())
+        .unwrap_or_else(|e| panic!("http {what}: write to {address} failed: {e}; server stderr: {:?}", stderr.lock().unwrap()));
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap_or_else(|e| {
+        panic!("http {what}: no reply within {HTTP_WAIT:?}: the server never answered: {e}; server stderr: {:?}", stderr.lock().unwrap())
+    });
     let (head, body) = reply.split_once("\r\n\r\n").unwrap();
     let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
     let session = head.lines().find_map(|l| l.strip_prefix("Mcp-Session-Id: ")).map(str::to_owned);
@@ -1425,28 +1437,32 @@ fn http_serves_a_session_and_refuses_strangers() {
     let auth = ("Authorization", "Bearer t0ken");
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}).to_string();
 
-    assert_eq!(http(port, "POST", &[], &init, "no token").0, 401, "no token");
-    assert_eq!(http(port, "POST", &[auth, ("Origin", "http://example.com")], &init, "a foreign origin").0, 403, "a foreign origin");
-    assert_eq!(http(port, "GET", &[auth], "", "no server-sent stream").0, 405, "no server-sent stream");
+    assert_eq!(http(port, "POST", &[], &init, "no token", &stderr_lines).0, 401, "no token");
+    assert_eq!(
+        http(port, "POST", &[auth, ("Origin", "http://example.com")], &init, "a foreign origin", &stderr_lines).0,
+        403,
+        "a foreign origin"
+    );
+    assert_eq!(http(port, "GET", &[auth], "", "no server-sent stream", &stderr_lines).0, 405, "no server-sent stream");
 
-    let (status, session, body) = http(port, "POST", &[auth, ("Origin", "http://localhost:3000")], &init, "initialize");
+    let (status, session, body) = http(port, "POST", &[auth, ("Origin", "http://localhost:3000")], &init, "initialize", &stderr_lines);
     assert_eq!(status, 200, "{body}");
     let session = session.expect("a session id");
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["id"], 1, "{body}");
     let with = [auth, ("Mcp-Session-Id", session.as_str())];
     let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string();
-    assert_eq!(http(port, "POST", &with, &initialized, "notifications/initialized").0, 202);
+    assert_eq!(http(port, "POST", &with, &initialized, "notifications/initialized", &stderr_lines).0, 202);
     let call =
         json!({"jsonrpc": "2.0", "id": "c", "method": "tools/call", "params": {"name": "run", "arguments": {"command": "echo over-http"}}})
             .to_string();
-    let (status, _, body) = http(port, "POST", &with, &call, "tools/call run echo over-http");
+    let (status, _, body) = http(port, "POST", &with, &call, "tools/call run echo over-http", &stderr_lines);
     assert_eq!(status, 200, "{body}");
     let reply: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(reply["id"], "c");
     assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("over-http"), "{body}");
 
-    assert_eq!(http(port, "DELETE", &with, "", "DELETE ends the session").0, 200);
-    assert_eq!(http(port, "POST", &with, &call, "POST after the session ended").0, 404, "the session has ended");
+    assert_eq!(http(port, "DELETE", &with, "", "DELETE ends the session", &stderr_lines).0, 200);
+    assert_eq!(http(port, "POST", &with, &call, "POST after the session ended", &stderr_lines).0, 404, "the session has ended");
     server.kill().unwrap();
     let until = Instant::now() + HTTP_WAIT;
     loop {

@@ -417,6 +417,17 @@ impl Core {
         Self { cache: Cache::new(config.cache), stats: Stats::default(), config, program, idle: Mutex::new(vec![first]) }
     }
 
+    /// A core whose first session starts its worker only when a call needs
+    /// it ([`Session::cold`]): for an HTTP session, whose `initialize` must
+    /// not wait on starting a worker process. Starting one can stall on
+    /// Windows (a new process under a job object, a cold binary), and a
+    /// stalled `initialize` is answered with nothing at all; a call that
+    /// starts the worker instead waits at most `LAJUSH_READY_MS` and gets a
+    /// proper error when the worker will not start.
+    fn cold(config: Config, program: WorkerProgram) -> Self {
+        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, program, idle: Mutex::new(Vec::new()) }
+    }
+
     /// A session for one command: a warm one if there is one.
     fn take_session(&self) -> Session {
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
