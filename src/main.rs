@@ -87,7 +87,10 @@ fn main() -> ExitCode {
             lajush::job::keep_std_handles_private();
             ExitCode::from(lajush::cli::run(rest))
         }
-        ["run_batch", rest @ ..] => ExitCode::from(lajush::cli::run_batch(rest)),
+        ["run_batch", rest @ ..] => {
+            lajush::job::keep_std_handles_private();
+            ExitCode::from(lajush::cli::run_batch(rest))
+        }
         ["mcp"] => {
             if let Some(code) = lajush::update::at_server_start(&args) {
                 return ExitCode::from(code);

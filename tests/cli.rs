@@ -335,6 +335,22 @@ fn run_batch_after_rejects_bad_dependencies_and_help_names_the_new_options() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// `run_batch` keeps the standard handles private like `run` does, so a
+/// batch child cannot inherit them (F27). The effect is Windows-only: on
+/// Unix the call is a no-op, so there is no observable Linux behavior to
+/// assert — this guards the dispatch in source instead, and CI's Windows
+/// leg is the verification path for the behavior itself.
+#[test]
+fn run_batch_arm_keeps_std_handles_private_like_run() {
+    let main = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).expect("read src/main.rs");
+    for arm in ["[\"run\", rest @ ..]", "[\"run_batch\", rest @ ..]"] {
+        let start = main.find(arm).unwrap_or_else(|| panic!("{arm} arm missing from src/main.rs"));
+        let dispatch = start + main[start..].find("ExitCode::from(lajush::cli::").expect("dispatch after the arm");
+        let body = &main[start..dispatch];
+        assert!(body.contains("keep_std_handles_private"), "{arm} arm must call keep_std_handles_private before dispatching");
+    }
+}
+
 /// `mcp --help` prints dedicated help — the --http form, the token, the
 /// loopback and Origin rules — and exits 0, as `run --help` does.
 #[test]
