@@ -3,7 +3,7 @@
     "version": "grep (GNU grep) 3.12",
     "path": "/home/runner/work/_temp/gnu/grep-3.12/src/grep",
     "locale": "C.UTF-8",
-    "commit": "97621e9fdf7a571a4ee2bda547e7e686b44c32c4"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -586,6 +586,18 @@
       "cmd": "printf 'foo\\0bar\\n' | grep foo; printf 'foo\\0bar\\n' | grep -c 'foo$'; printf 'foo\\0bar\\n' | grep -H -c 'foo$'; echo $?",
       "stdout": "1\n(standard input):1\n0\n",
       "stderr": "grep: (standard input): binary file matches\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' > p1; POSIXLY_CORRECT=1 grep a p1 -c; echo \"[$?]\"; rm p1",
+      "stdout": "p1:a\n[2]\n",
+      "stderr": "grep: -c: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' > p1; POSIXLY_CORRECT=1 grep -c a p1; echo \"[$?]\"; rm p1",
+      "stdout": "1\n[0]\n",
+      "stderr": "",
       "status": 0
     }
   ]

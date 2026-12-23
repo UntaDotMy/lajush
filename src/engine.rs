@@ -160,6 +160,15 @@ async fn build_shell(
     builtins.register_if_absent("find", program::<crate::find::Find>());
     builtins.register_if_absent("timeout", program::<crate::timeout::Timeout>());
     builtins.register_if_absent("touch", program::<crate::touch::Touch>());
+    builtins.register_if_absent("realpath", program::<crate::realpath::Realpath>());
+    builtins.register_if_absent("readlink", program::<crate::realpath::Readlink>());
+    builtins.register_if_absent("mktemp", program::<crate::mktemp::Mktemp>());
+    builtins.register_if_absent("rm", program::<crate::rm::Rm>());
+    builtins.register_if_absent("rmdir", program::<crate::rm::Rmdir>());
+    builtins.register_if_absent("unlink", program::<crate::rm::Unlink>());
+    builtins.register_if_absent("ln", program::<crate::ln::Ln>());
+    builtins.register_if_absent("link", program::<crate::ln::Link>());
+    builtins.register_if_absent("mkdir", program::<crate::mkdir::Mkdir>());
     builtins.register_if_absent("awk", program::<crate::awk::Awk>());
     builtins.register_if_absent("rev", program::<crate::rev::Rev>());
     builtins.register_if_absent("strings", program::<crate::strings::Strings>());

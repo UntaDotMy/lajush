@@ -56,6 +56,8 @@ pub(crate) struct Want {
     pub chars: bool,
     pub bytes: bool,
     pub max_line: bool,
+    /// No-break spaces are part of a word, as with `POSIXLY_CORRECT`.
+    pub joins_no_break: bool,
 }
 
 impl Want {
@@ -371,6 +373,7 @@ impl Counter {
         self.line_pos = 0;
     }
 
+    /// Counts one character. @param c: the character.
     fn char(&mut self, c: char) {
         self.counts.chars += 1;
         match c {
@@ -384,7 +387,8 @@ impl Counter {
             '\x0b' => {}
             _ => {
                 self.line_pos += display_width(c);
-                if !wide_space(c) {
+                let is_joining = self.want.joins_no_break && matches!(c, '\u{00A0}' | '\u{2007}' | '\u{202F}' | '\u{2060}');
+                if !wide_space(c) || is_joining {
                     self.start_word();
                     return;
                 }
@@ -530,11 +534,15 @@ the following order: newline, word, character, byte, maximum line length.
 impl<SE: ShellExtensions> Builtin<SE> for Wc {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let status = match parse(&args) {
-            Ok(Parsed::Run(o)) => run(&context, &o),
+        let status = match crate::builtin_io::scanned(&context, || parse(&args)) {
+            Ok(Parsed::Run(mut o)) => {
+                o.want.joins_no_break = o.want.words && context.shell.exported_str("POSIXLY_CORRECT").is_some();
+                run(&context, &o)
+            }
             Ok(Parsed::Help) => print(&context, USAGE),
             Ok(Parsed::Version) => print(&context, &format!("wc (lajush) {}\n", env!("CARGO_PKG_VERSION"))),
             Err(UsageText(message)) => {
@@ -741,8 +749,8 @@ fn write_failed<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, e: &io:
 mod tests {
     use super::*;
 
-    const DEFAULT: Want = Want { lines: true, words: true, chars: false, bytes: true, max_line: false };
-    const LINES: Want = Want { lines: true, words: false, chars: false, bytes: false, max_line: false };
+    const DEFAULT: Want = Want { lines: true, words: true, chars: false, bytes: true, max_line: false, joins_no_break: false };
+    const LINES: Want = Want { lines: true, words: false, chars: false, bytes: false, max_line: false, joins_no_break: false };
 
     /// Counts `data` fed in reads of `step` bytes.
     fn counts_in_steps(data: &[u8], want: Want, step: usize) -> Counts {
@@ -754,7 +762,7 @@ mod tests {
     }
 
     fn all() -> Want {
-        Want { lines: true, words: true, chars: true, bytes: true, max_line: true }
+        Want { lines: true, words: true, chars: true, bytes: true, max_line: true, joins_no_break: false }
     }
 
     /// A word, a multibyte character and a bad sequence split across reads

@@ -233,7 +233,12 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
         let options = shell.options_mut();
         options.login_shell = invocation.is_login;
         options.reads_env_file = shell_name != "sh";
-        options.posix_mode = shell_name == "sh";
+        if shell_name == "sh"
+            && let Err(e) = shell.set_posix_mode(true)
+        {
+            eprintln!("bash: {e}");
+            return 2;
+        }
         for command in invocation.commands() {
             match shell.run_string(command, &source, &params).await {
                 Ok(result) if result.is_success() => {}

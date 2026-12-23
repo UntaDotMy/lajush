@@ -1,0 +1,40 @@
+# Replayed through lajush by tests/engine.rs; recorded with GNU coreutils by
+# .github/workflows/oracle.yml. A path is printed with `/` on Windows too.
+# Every row runs in a folder of its own, shown as `.`.
+# What has to be there
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; r .; r x; r -e x; r x/y; r -E x/y; r -m x/y; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir d; r d/ d/. d/.. d/../d d//x d/x/y; r x/; r x/.; r x/..; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir d; : > d/f; r d/f/ d/f/. d/f/x d/f/..; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir d; : > d/f; r -m d/f/ d/f/x d/f/../g no/such/../z; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir d; : > d/f; r -e d/f/ d/f d d/ d/. d/x; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; r -eE x; r -me x; r -em x/y; r -Em x/y; r -mE x/y; cd ..; rm -rf t
+# Links
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; : > d/f; r k k/ k/.. k/../f; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; r -s k k/ k/.. k/../f k/x/y; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; r -L k k/ k/.. k/../f; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; r -Ls k; r -sL k; r -sP k; r -LP k/../f; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; ln -s a b; ln -s b a; r a; r -m a a/x; r -s a; r -e -s a; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; ln -s no k; r k k/ k/x; r -e k; r -m k/x; r -es k; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir d; ln -s "$PWD/d" k; cd k; realpath . x .. | sed "s|^$(cd -P ..; pwd)|.|"; cd ..; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir d; ln -s ../x d/k; r d/k d/k/..; : > x; r d/k d/k/ d/k/..; r -m d/k/..; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b; ln -s a k1; ln -s k1/b k2; ln -s k2/../c k3; r k1 k2 k3; r -e k3; cd ..; rm -rf t
+# Relative names
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b/c x; r --relative-to=a a/b a a/b/c x . no; r --relative-to a/b a/b a a/b/c x .; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b/c x; r --relative-base=a a/b a a/b/c x .; r --relative-base=. a/b a .; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b/c x; r --relative-base=a --relative-to=a/b a/b a a/b/c x .; r --relative-base=a/b --relative-to=a a/b a a/b/c x .; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir a; r --relative-to=no/such a; r -m --relative-to=no/such a; r -e --relative-to=no a; r -q --relative-to=no/such a; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; : > f; r -e --relative-to=f f; r --relative-to=f f; r -e --relative-base=f f; cd ..; rm -rf t
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; mkdir a; ln -s a k; r --relative-to=k a k; r -s --relative-to=k a k; cd ..; rm -rf t
+realpath --relative-to=/ / /no-such; realpath -m --relative-to=/no/such / /no; realpath -m --relative-base=/no /no /no/x /
+realpath -m / // /// /.. /../no //no /no/../no | sed "s|^$(realpath /)|/|"
+# The command line
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; r ''; r -m ''; r 'a b' "it's"; r -e 'a b' "it's"; r -q no/x; r -qe no x; cd ..; rm -rf t
+realpath; echo $?
+realpath --foo; echo $?
+realpath --relative; echo $?
+realpath -x; echo $?
+realpath --relative-to; echo $?
+realpath --c; echo $?
+mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; realpath -z . x | sed 's|[^\x00]*/||g' | tr '\0' '\n'; r -- -x; r --canonicalize-ex x; r --str x --phy; cd ..; rm -rf t
+# POSIXLY_CORRECT, and variables that are not exported
+mkdir p; cd p; POSIXLY_CORRECT=1 realpath . -z | sed 's|.*/p|p|'; cd ..; rm -r p

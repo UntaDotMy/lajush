@@ -624,12 +624,13 @@ Each range is one of:
 impl<SE: ShellExtensions> Builtin<SE> for Cut {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         // The raw text, not `arg_texts`: `-d` and `-O` take the bytes the
         // shell carries.
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let status = match parse(&args) {
+        let status = match crate::builtin_io::scanned(&context, || parse(&args)) {
             Ok(Parsed::Run(o)) => run(&context, &o),
             Ok(Parsed::Help) => print(&context, USAGE),
             Ok(Parsed::Version) => print(&context, &format!("cut (lajush) {}\n", env!("CARGO_PKG_VERSION"))),

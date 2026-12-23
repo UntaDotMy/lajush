@@ -1,0 +1,28 @@
+{
+  "oracle": {
+    "version": "link (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/link",
+    "locale": "C.UTF-8",
+    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > a; r link a b; cat b; r link a b; r link no c; r link a no/x; r link '' x; r link a ''; mkdir d; r link d e; r link a d; ls; cd ../..; rm -rf t",
+      "stdout": "[0]\n1\nlink: cannot create link 'b' to 'a': File exists\n[1]\nlink: cannot create link 'c' to 'no': No such file or directory\n[1]\nlink: cannot create link 'no/x' to 'a': No such file or directory\n[1]\nlink: cannot create link 'x' to '': No such file or directory\n[1]\nlink: cannot create link '' to 'a': No such file or directory\n[1]\nlink: cannot create link 'e' to 'd': Operation not permitted\n[1]\nlink: cannot create link 'd' to 'a': File exists\n[1]\na\nb\nd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > a; ln -s a k; r link k l; [ -L l ] && readlink l; r link a a/x; ls; cd ../..; rm -rf t",
+      "stdout": "[0]\na\nlink: cannot create link 'a/x' to 'a': Not a directory\n[1]\na\nk\nl\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r link; r link a; r link a b c; r link a b c d; r link -x; r link --foo; r link -- -x; cd ../..; rm -rf t",
+      "stdout": "link: missing operand\nTry 'link --help' for more information.\n[1]\nlink: missing operand after ‘a’\nTry 'link --help' for more information.\n[1]\nlink: extra operand ‘c’\nTry 'link --help' for more information.\n[1]\nlink: extra operand ‘c’\nTry 'link --help' for more information.\n[1]\nlink: invalid option -- 'x'\nTry 'link --help' for more information.\n[1]\nlink: unrecognized option '--foo'\nTry 'link --help' for more information.\n[1]\nlink: missing operand after ‘-x’\nTry 'link --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

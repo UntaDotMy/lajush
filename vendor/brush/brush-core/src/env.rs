@@ -113,7 +113,12 @@ pub struct ShellEnvironment {
     export_variables_on_modification: bool,
     /// Count of total entries (may include duplicates with shadowed variables).
     entry_count: usize,
+    /// Whether [`POSIX_VARIABLE`] was ever here, and so is worth looking for.
+    had_posix_variable: bool,
 }
+
+/// The variable a shell is in POSIX mode while it's set.
+const POSIX_VARIABLE: &str = "POSIXLY_CORRECT";
 
 impl Default for ShellEnvironment {
     fn default() -> Self {
@@ -128,12 +133,28 @@ impl ShellEnvironment {
             scopes: vec![(EnvironmentScope::Global, ShellVariableMap::default())],
             export_variables_on_modification: false,
             entry_count: 0,
+            had_posix_variable: false,
         }
     }
 
     /// Returns how many scopes deep the environment is.
     pub(crate) const fn scope_depth(&self) -> usize {
         self.scopes.len()
+    }
+
+    /// Whether the variable that asks for POSIX mode is set.
+    pub(crate) fn asks_for_posix(&self) -> bool {
+        self.had_posix_variable && self.is_set(POSIX_VARIABLE)
+    }
+
+    /// Sets the variable that asks for POSIX mode, or takes it away, after the option.
+    /// @param asks: whether the mode is on.
+    pub(crate) fn ask_for_posix(&mut self, asks: bool) -> Result<(), error::Error> {
+        if asks {
+            self.set_global(POSIX_VARIABLE, ShellVariable::new("y"))
+        } else {
+            self.unset(POSIX_VARIABLE).map(drop)
+        }
     }
 
     /// Pushes a new scope of the given type onto the environment's scope stack.
@@ -173,6 +194,31 @@ impl ShellEnvironment {
         self.scopes
             .pop_if(|(scope, _)| *scope == EnvironmentScope::Command)
             .map(TakenScope)
+    }
+
+    /// Has the variables set for a command be the shell's own, exported: those of a special
+    /// builtin outlast it in POSIX mode.
+    pub(crate) fn keep_command_variables(&mut self) -> Result<(), error::Error> {
+        let Some((EnvironmentScope::Command, map)) = self.scopes.last_mut() else {
+            return Ok(());
+        };
+        for (name, var) in std::mem::take(&mut map.variables) {
+            let ShellValue::String(value) = var.value() else {
+                self.add(name, var, EnvironmentScope::Global)?;
+                continue;
+            };
+            self.update_or_add(
+                name,
+                variables::ShellValueLiteral::Scalar(value.clone()),
+                |kept| {
+                    kept.export();
+                    Ok(())
+                },
+                EnvironmentLookup::Anywhere,
+                EnvironmentScope::Global,
+            )?;
+        }
+        Ok(())
     }
 
     /// Puts a scope back on top.
@@ -666,6 +712,8 @@ impl ShellEnvironment {
             var.export();
         }
 
+        let name = name.into();
+        self.had_posix_variable |= name == POSIX_VARIABLE;
         for (scope_type, map) in self.scopes.iter_mut().rev() {
             if *scope_type == target_scope {
                 let prev_var = map.set(name, var);

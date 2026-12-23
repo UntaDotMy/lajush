@@ -106,9 +106,11 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
         let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
+        // @param name: a file.
         let path = |name: &str| context.shell.absolute_path(name);
         let device = |name: &str| device(&context, name);
-        let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
+        // @param name: the variable.
+        let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
         // @param command: its text.
         let exec = |command: &[u8]| crate::popen::run_command(&context, command);
         let host = Host { stdin: &stdin, path: &path, device: &device, env: &env, exec: &exec };

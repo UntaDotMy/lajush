@@ -173,3 +173,5 @@ cut -d $'\xe3\x80' -f1 csv.txt
 printf 'a\tb\n' | cut -f1,2 -O $'\xff' | od -An -tx1
 cut -f "1,x'\\" cutf.txt
 cut -f $'1,\t' cutf.txt
+# POSIXLY_CORRECT, and variables that are not exported
+printf 'abc\n' > p1; POSIXLY_CORRECT=1 cut -c1 p1 -c2; echo "[$?]"; rm p1

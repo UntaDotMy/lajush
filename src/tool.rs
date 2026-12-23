@@ -10,7 +10,7 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
 use crate::stop::Watched;
 
 /// Opens an input operand when it is called.
@@ -89,7 +89,8 @@ impl Io<'_> {
             if path.is_dir() {
                 return Err(io::Error::new(io::ErrorKind::IsADirectory, "Is a directory"));
             }
-            Ok(Box::new(Watched(std::fs::File::open(path)?)))
+            let file = std::fs::File::open(&path).map_err(|e| unix_error(&path, e))?;
+            Ok(Box::new(Watched(file)))
         })
     }
 
@@ -138,8 +139,9 @@ impl Io<'_> {
         &mut self.stdin
     }
 
-    /// Writes `tool: message` and a newline to stderr.
+    /// Writes `tool: message` and a newline to stderr, after what the command has said so far, as glibc's `error` does. @param tool: the command; @param message: what is wrong.
     pub fn complain(&mut self, tool: &str, message: &str) {
+        let _ = self.out.flush();
         let _ = writeln!(self.err, "{tool}: {message}");
     }
 
@@ -150,10 +152,22 @@ impl Io<'_> {
         drop(std::mem::replace(&mut self.out, BufWriter::new(Box::new(io::sink()))).into_parts());
     }
 
-    /// `tool: name: reason` for an I/O error on `name`.
+    /// Refuses a command line as GNU's tools do; returns the status. @param tool: the command; @param message: what is wrong.
+    pub fn misused(&mut self, tool: &str, message: &str) -> u8 {
+        self.complain(tool, message);
+        let _ = writeln!(self.err, "Try '{tool} --help' for more information.");
+        1
+    }
+
+    /// Says what was asked for, a help or a version, and nothing else; returns the status. @param text: what to say.
+    pub fn say(&mut self, text: &str) -> u8 {
+        let _ = self.out.write_all(text.as_bytes());
+        0
+    }
+
+    /// `tool: name: reason` for an I/O error on `name`. @param tool: the command; @param name: the file; @param e: what the system said.
     pub fn complain_io(&mut self, tool: &str, name: &str, e: &io::Error) {
-        let reason = os_error_text(e);
-        let _ = writeln!(self.err, "{tool}: {name}: {reason}");
+        self.complain(tool, &format!("{name}: {}", os_error_text(e)));
     }
 }
 
@@ -181,8 +195,10 @@ fn run_tool<SE: ShellExtensions>(
 ) -> Result<u8, PathBuf> {
     // @param name: the device.
     let open_device = |name: &str| -> Option<Box<dyn Read>> { device(context, name).map(|f| Box::new(Watched(f)) as Box<dyn Read>) };
+    // @param name: a file.
     let absolute = |name: &str| context.shell.absolute_path(name);
-    let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
+    // @param name: the variable.
+    let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
     let system = || crate::system::program(context);
     let stdin_file = || context.try_fd(OpenFiles::STDIN_FD).and_then(system_file);
     let stdout_file = || context.try_fd(OpenFiles::STDOUT_FD).map(system_file).ok_or_else(|| io::Error::other("Bad file descriptor"));
@@ -210,7 +226,8 @@ fn run_tool<SE: ShellExtensions>(
         left_to: None,
         environment: &environment,
     };
-    let status = run(&mut io, args);
+    let is_strict = io.env("POSIXLY_CORRECT").is_some();
+    let status = crate::getopt::in_order(is_strict, || run(&mut io, args));
     if let Some(program) = io.left_to.take() {
         return Err(program);
     }

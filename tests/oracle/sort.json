@@ -3,7 +3,7 @@
     "version": "sort (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sort",
     "locale": "C.UTF-8",
-    "commit": "3ec781a65fde8bb0fe22300a848f75751c685172"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -1564,6 +1564,36 @@
       "cmd": "printf 'b\\0a\\0' | sort --debug -z | od -An -c",
       "stdout": "   a  \\n   _  \\n   b  \\n   _  \\n\n",
       "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' > p1; POSIXLY_CORRECT=1 sort p1 -r; echo \"[$?]\"; rm p1",
+      "stdout": "[2]\n",
+      "stderr": "sort: cannot read: -r: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' > p1; POSIXLY_CORRECT=1 sort p1 -o p2; echo \"[$?]\"; cat p2; rm -f p1 p2",
+      "stdout": "[0]\na\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' > p1; POSIXLY_CORRECT=1 sort -r p1 -op2; echo \"[$?]\"; cat p2; rm -f p1 p2",
+      "stdout": "[0]\nb\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' > p1; POSIXLY_CORRECT=1 sort -c p1 -o p2; echo \"[$?]\"; rm p1",
+      "stdout": "[2]\n",
+      "stderr": "sort: extra operand '-o' not allowed with -c\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\n' > p1; POSIXLY_CORRECT=1 sort -- p1 -o; echo \"[$?]\"; rm p1",
+      "stdout": "[2]\n",
+      "stderr": "sort: cannot read: -o: No such file or directory\n",
       "status": 0
     }
   ]

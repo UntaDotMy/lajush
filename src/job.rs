@@ -246,6 +246,11 @@ pub fn process_alive(pid: u32) -> bool {
     }
 }
 
+/// Whether a process is stopped: Windows knows no such state. @param _pid: unused.
+pub fn is_stopped(_pid: u32) -> bool {
+    false
+}
+
 /// Process `pid`'s creation time, as a `FILETIME` count: with the pid it
 /// names one process for its whole life, so a pid recorded when a command
 /// started and found again at teardown is the same process, not a later

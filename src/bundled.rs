@@ -210,21 +210,13 @@ const FILE_NAMES: &[&str] = &[
     "fmt",
     "fold",
     "join",
-    "link",
-    "ln",
     "md5sum",
-    "mkdir",
-    "mktemp",
     "mv",
     "nl",
     "od",
     "paste",
     "pr",
     "ptx",
-    "readlink",
-    "realpath",
-    "rm",
-    "rmdir",
     "sha1sum",
     "sha224sum",
     "sha256sum",
@@ -239,12 +231,8 @@ const FILE_NAMES: &[&str] = &[
     "truncate",
     "tsort",
     "unexpand",
-    "unlink",
     "vdir",
 ];
-
-/// Those of [`FILE_NAMES`] that read a `..` themselves: `ln` keeps the text, `mkdir -p` makes what is missing before it, and the others look at each name.
-const OWN_PARENTS: &[&str] = &["ln", "mkdir", "readlink", "realpath"];
 
 /// An argument with the path in it made the one the shell reads: an MSYS drive path the Windows path it names, and `x/../f` nothing where there is no `x` ([`brush_core::sys::fs::with_real_parents`]). The path is the whole argument, or the value of `--name=value` (and of `dd`'s `if=` and `of=`).
 /// Anything else, and every argument off Windows, is kept. @param name: the command. @param dir: where it runs. @param arg: the argument.
@@ -257,10 +245,7 @@ fn file_arg(name: &str, dir: &Path, arg: CommandArg) -> CommandArg {
     let written = Path::new(value);
     let drive = brush_core::sys::fs::msys_drive_path(written);
     let is_drive = drive.is_some();
-    let mut path = drive.unwrap_or_else(|| written.to_path_buf());
-    if !OWN_PARENTS.contains(&name) {
-        path = brush_core::sys::fs::with_real_parents(dir, path);
-    }
+    let path = brush_core::sys::fs::with_real_parents(dir, drive.unwrap_or_else(|| written.to_path_buf()));
     if !is_drive && path == written {
         return arg;
     }
@@ -344,7 +329,7 @@ mod tests {
         // @param name: the command. @param text: its argument.
         let given = |name: &str, text: &str| file_arg(name, Path::new(""), CommandArg::String(text.to_owned())).to_string();
         assert_eq!(given("cp", "/c/dir/f"), "C:/dir/f");
-        assert_eq!(given("rm", "/d"), "D:\\");
+        assert_eq!(given("mv", "/d"), "D:\\");
         assert_eq!(given("cp", "--target-directory=/c/x"), "--target-directory=C:/x");
         assert_eq!(given("dd", "of=/c/x"), "of=C:/x");
         // Not a drive path, or not where the command reads a path.
@@ -352,9 +337,8 @@ mod tests {
         assert_eq!(given("cp", "/cd/x"), "/cd/x");
         assert_eq!(given("cp", "dir/f"), "dir/f");
         assert_eq!(given("cp", "-r"), "-r");
-        assert_eq!(given("rm", "no_such_dir/../f"), r"no_such_dir\f");
-        assert_eq!(given("rm", "src/../f"), "src/../f");
-        assert_eq!(given("mkdir", "no_such_dir/../f"), "no_such_dir/../f");
+        assert_eq!(given("mv", "no_such_dir/../f"), r"no_such_dir\f");
+        assert_eq!(given("mv", "src/../f"), "src/../f");
     }
 
     #[test]

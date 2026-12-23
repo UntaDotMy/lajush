@@ -507,10 +507,11 @@ M 1024*1024, GB, G, T, P, E, Z, Y, R, Q; binary prefixes like KiB=K also work.
 impl<SE: ShellExtensions> Builtin<SE> for Tail {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let status = match parse(&args) {
+        let status = match crate::builtin_io::scanned(&context, || parse(&args)) {
             Ok(Parsed::Run(o)) => {
                 let mut followed = Vec::new();
                 let mut first = true;

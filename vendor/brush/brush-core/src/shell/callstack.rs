@@ -322,12 +322,24 @@ impl<SE: crate::extensions::ShellExtensions> ShellGuard<'_, SE> {
         self.shell.env.scope_depth() == depth && self.shell.env.pop_scope(scope_type).is_ok()
     }
 
-    /// Has the options `set` changes be those given again.
-    fn restore_options(&mut self, outer: &options::RuntimeOptions) {
+    /// Has the options `set` changes be those given again, and those POSIX mode brought in be as
+    /// they were.
+    /// @param outer: the options.
+    fn restore_options(&mut self, outer: &options::RuntimeOptions) -> Result<(), error::Error> {
+        let leaves_posix = self.shell.options.posix_mode && !outer.posix_mode;
         for option in namedoptions::options(namedoptions::ShellOptionKind::SetO).iter() {
             let value = option.definition.get(outer);
             option.definition.set(&mut self.shell.options, value);
         }
+        if leaves_posix {
+            let options = &mut self.shell.options;
+            options.expand_aliases = outer.expand_aliases;
+            options.shift_verbose = outer.shift_verbose;
+            options.interactive_comments = outer.interactive_comments;
+            options.source_builtin_searches_path = outer.source_builtin_searches_path;
+            options.command_subst_inherits_errexit = outer.command_subst_inherits_errexit;
+        }
+        self.shell.set_posix_mode(outer.posix_mode)
     }
 
     /// Reports that what ran in this guard didn't leave everything it entered.
@@ -364,7 +376,9 @@ impl<SE: crate::extensions::ShellExtensions> Drop for ShellGuard<'_, SE> {
                     && let callstack::FrameType::Function(call) = frame.frame_type
                 {
                     if let Some(outer) = &frame.outer_options {
-                        self.restore_options(outer);
+                        if let Err(error) = self.restore_options(outer) {
+                            tracing::error!("options not put back: {error}");
+                        }
                     }
                     if tracing::enabled!(target: trace_categories::FUNCTIONS, tracing::Level::DEBUG)
                     {

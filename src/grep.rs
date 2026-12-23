@@ -1284,7 +1284,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Grep {
         if let Some(status) = exclude_before_error(&context, &args) {
             return Ok(ExecutionResult::new(status));
         }
-        let status = match parse(&args) {
+        let status = match crate::builtin_io::scanned(&context, || parse(&args)) {
             Ok(Parsed::Run(o)) => run(&context, &o),
             Ok(Parsed::Help(files)) => match check_exclude_from(&context, &files) {
                 Some(status) => status,

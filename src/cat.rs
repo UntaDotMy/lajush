@@ -277,10 +277,11 @@ With no FILE, or when FILE is -, read standard input.
 impl<SE: ShellExtensions> Builtin<SE> for Cat {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let text = match parse(&args) {
+        let text = match crate::builtin_io::scanned(&context, || parse(&args)) {
             Ok(Parsed::Run { show, files }) => return Ok(ExecutionResult::new(run(&context, show, &files))),
             Ok(Parsed::Help) => USAGE.to_string(),
             Ok(Parsed::Version) => format!("cat (lajush) {}\n", env!("CARGO_PKG_VERSION")),

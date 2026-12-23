@@ -333,6 +333,8 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         for (var_name, var_value) in options.vars {
             shell.env.set_global(var_name, var_value)?;
         }
+        let is_posix = shell.options.posix_mode || shell.env.asks_for_posix();
+        shell.set_posix_mode(is_posix)?;
 
         // Set up history, if relevant. The history file itself is loaded later, once startup
         // files have run, since they may change HISTFILE.

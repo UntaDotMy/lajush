@@ -27,20 +27,81 @@ pub(crate) fn describe(e: &io::Error) -> String {
     }
 }
 
-/// Moves a file over another; a read-only one is replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
+/// Moves a file over another; a read-only one and a link to a folder are replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
 pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
-    writable_for(to, || std::fs::rename(from, to))
+    let done = writable_for(to, || std::fs::rename(from, to));
+    #[cfg(windows)]
+    if done.is_err() && to.symlink_metadata().is_ok_and(|meta| std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type())) {
+        std::fs::remove_dir(to)?;
+        return std::fs::rename(from, to);
+    }
+    done
 }
 
-/// Removes a file; a read-only one too, which only Windows refuses. @param path: the file.
+/// Removes a file or a link. Windows has links to folders apart, and refuses them where a file is to be removed; with a `/` at its end a name is a folder. @param path: the file.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
-    writable_for(path, || std::fs::remove_file(path))
+    let done = std::fs::remove_file(path);
+    #[cfg(windows)]
+    if done.is_err() {
+        use std::os::windows::fs::FileTypeExt;
+        match path.symlink_metadata().map(|meta| meta.file_type()) {
+            Ok(kind) if kind.is_symlink() && names_folder(path) => return Err(io::ErrorKind::NotADirectory.into()),
+            Ok(kind) if kind.is_symlink_dir() => return std::fs::remove_dir(path),
+            Ok(kind) if kind.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
+            _ => {}
+        }
+    }
+    done
+}
+
+/// Removes an empty folder, and nothing else. Windows would take a link for the folder it leads to, and refuses a read-only one. @param path: the folder.
+pub(crate) fn remove_folder(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    if path.symlink_metadata()?.is_symlink() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    writable_for(path, || std::fs::remove_dir(path))
+}
+
+/// Whether a path says that it is a folder, by a `/` at its end. @param path: the path.
+#[cfg(windows)]
+pub(crate) fn names_folder(path: &Path) -> bool {
+    matches!(path.as_os_str().as_encoded_bytes().last(), Some(b'/' | b'\\'))
+}
+
+/// Makes a hard link. Windows does not say that something is a folder, or which of the two names is at fault. @param from: the file; @param path: its new name.
+pub(crate) fn hard_link(from: &Path, path: &Path) -> io::Result<()> {
+    let Err(e) = std::fs::hard_link(from, path) else { return Ok(()) };
+    if cfg!(unix) {
+        return Err(e);
+    }
+    Err(match from.symlink_metadata() {
+        Err(missing) => unix_error(from, missing),
+        Ok(_) if path.symlink_metadata().is_ok() => io::ErrorKind::AlreadyExists.into(),
+        Ok(meta) if meta.is_dir() && path.parent().is_some_and(Path::is_dir) => io::Error::other("Operation not permitted"),
+        Ok(_) => unix_error(path, e),
+    })
+}
+
+/// Makes a symbolic link. Windows follows one only if it is written with `\\`, has links to folders apart (what it is comes from what the link would lead to), and forbids one where a folder is in the way.
+/// @param to: what it holds; @param path: where it goes.
+pub(crate) fn symbolic_link(to: &str, path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(to, path);
+    #[cfg(windows)]
+    {
+        let leads_to = path.parent().map_or_else(|| to.into(), |folder| folder.join(to));
+        let to = to.replace('/', "\\");
+        let made =
+            if leads_to.is_dir() { std::os::windows::fs::symlink_dir(to, path) } else { std::os::windows::fs::symlink_file(to, path) };
+        made.map_err(|e| if path.symlink_metadata().is_ok() { io::ErrorKind::AlreadyExists.into() } else { e })
+    }
 }
 
 /// Does what Windows refuses for a read-only file, which stays read-only if that fails. @param path: the file. @param act: does it.
 #[cfg(windows)]
 fn writable_for(path: &Path, act: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    let old = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.permissions().readonly());
+    let old = std::fs::symlink_metadata(path).ok().filter(|m| !m.is_symlink() && m.permissions().readonly());
     let Some(old) = old.map(|m| m.permissions()) else { return act() };
     let mut rights = old.clone();
     #[expect(clippy::permissions_set_readonly_false, reason = "only until it is gone")]
@@ -141,21 +202,37 @@ impl<'r, R: io::Read> Lines<'r, R> {
     }
 }
 
-/// An OS error's text as GNU tools print it: the common kinds by their
-/// POSIX wording, others as the system words them without ` (os error N)`.
+/// An OS error's text as GNU tools print it: as Unix words it, and on Windows too for the common kinds; others as the system words them. Never with ` (os error N)`.
+/// @param e: the error.
 pub(crate) fn os_error_text(e: &io::Error) -> String {
     use io::ErrorKind::*;
-    if e.raw_os_error().is_none() {
-        return e.to_string();
+    if (cfg!(unix) && e.raw_os_error().is_some()) || e.get_ref().is_some() {
+        return describe(e);
+    }
+    #[cfg(windows)]
+    match e.raw_os_error().and_then(|code| u32::try_from(code).ok()) {
+        Some(windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME) => return "Too many levels of symbolic links".to_owned(),
+        Some(windows_sys::Win32::Foundation::ERROR_FILENAME_EXCED_RANGE) => return "File name too long".to_owned(),
+        _ => {}
     }
     match e.kind() {
         NotFound => "No such file or directory",
         PermissionDenied => "Permission denied",
         BrokenPipe => "Broken pipe",
-        AlreadyExists => "Already exists",
-        InvalidInput => "Invalid input",
+        AlreadyExists => "File exists",
+        InvalidInput => "Invalid argument",
         InvalidData => "Invalid data",
         IsADirectory => "Is a directory",
+        NotADirectory => "Not a directory",
+        DirectoryNotEmpty => "Directory not empty",
+        CrossesDevices => "Invalid cross-device link",
+        TooManyLinks => "Too many links",
+        ReadOnlyFilesystem => "Read-only file system",
+        StorageFull => "No space left on device",
+        QuotaExceeded => "Disk quota exceeded",
+        FileTooLarge => "File too large",
+        ResourceBusy => "Device or resource busy",
+        OutOfMemory => "Cannot allocate memory",
         _ => return describe(e),
     }
     .to_string()
@@ -172,10 +249,20 @@ pub(crate) fn link_text(path: &Path) -> io::Result<String> {
 
 /// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder. @param path: what was looked for; @param e: the error.
 pub(crate) fn unix_error(path: &Path, e: io::Error) -> io::Error {
-    let is_below_file = cfg!(windows)
-        && e.kind() == io::ErrorKind::NotFound
-        && path.parent().is_some_and(|parent| parent.metadata().is_ok_and(|meta| !meta.is_dir()));
-    if is_below_file { io::Error::other("Not a directory") } else { e }
+    let is_below_file =
+        cfg!(windows) && path.ancestors().skip(1).find_map(|above| above.metadata().ok()).is_some_and(|meta| !meta.is_dir());
+    if is_below_file { io::ErrorKind::NotADirectory.into() } else { e }
+}
+
+/// @param path: a path. @returns its last name, without a `/` at the end.
+pub(crate) fn last_name(path: &str) -> &str {
+    let path = path.trim_end_matches(is_separator);
+    path.rsplit(is_separator).next().unwrap_or(path)
+}
+
+/// @param c: a character of a path.
+pub(crate) fn is_separator(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
 }
 
 /// A word quoted for bash. @param word: the word.
@@ -332,6 +419,12 @@ fn clone_std(fd: impl std::os::fd::AsFd) -> Option<File> {
     fd.as_fd().try_clone_to_owned().ok().map(File::from)
 }
 
+/// Reads a command's options, which end at its first operand when `POSIXLY_CORRECT` is set.
+/// @param context: execution context; @param read: reads them.
+pub(crate) fn scanned<SE: ShellExtensions, T>(context: &ExecutionContext<'_, SE>, read: impl FnOnce() -> T) -> T {
+    crate::getopt::in_order(context.shell.exported_str("POSIXLY_CORRECT").is_some(), read)
+}
+
 /// A builtin's arguments as text. The shell carries bytes that are not UTF-8
 /// as stand-in characters; the builtins see U+FFFD in their place, as before
 /// the shell carried them.
@@ -343,6 +436,23 @@ pub(crate) fn arg_texts(args: &[brush_core::commands::CommandArg]) -> Vec<String
 mod tests {
     use super::*;
     use brush_core::rawbytes::{decode, encode, into_lossy, lossy, redecode, restore};
+
+    #[test]
+    fn last_names_come_without_the_slashes() {
+        for (path, name) in [
+            ("a/b", "b"),
+            ("a/b//", "b"),
+            (".", "."),
+            ("./", "."),
+            ("a/..", ".."),
+            ("../", ".."),
+            ("a/.//", "."),
+            ("/", ""),
+            ("..a", "..a"),
+        ] {
+            assert_eq!(last_name(path), name, "{path}");
+        }
+    }
 
     /// Bytes read into the shell come back out as the same bytes, and leave
     /// as text as `from_utf8_lossy` makes them: every one- and two-byte input,
@@ -420,12 +530,14 @@ mod tests {
     fn os_errors_use_posix_wording() {
         let e = io::Error::from_raw_os_error(2);
         assert_eq!(os_error_text(&e), "No such file or directory");
-        // ERROR_ACCESS_DENIED on Windows, EACCES on Unix.
+        #[cfg(unix)]
+        assert_eq!(os_error_text(&io::Error::from_raw_os_error(1)), "Operation not permitted");
         let e = io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
         assert_eq!(os_error_text(&e), "Permission denied");
         let e = io::Error::from_raw_os_error(123);
         assert_eq!(os_error_text(&e), describe(&e));
         assert_eq!(os_error_text(&io::Error::other("custom")), "custom");
+        assert_eq!(os_error_text(&io::ErrorKind::NotADirectory.into()), "Not a directory");
     }
 
     #[test]

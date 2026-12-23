@@ -208,6 +208,23 @@ pub struct RuntimeOptions {
 }
 
 impl RuntimeOptions {
+    /// Turns POSIX mode on or off, and with it, as bash does, the options that it brings; errors
+    /// in command substitutions still count once it's off.
+    /// @param on: whether it's to be on.
+    pub const fn follow_posix(&mut self, on: bool) {
+        if on == self.posix_mode {
+            return;
+        }
+        self.posix_mode = on;
+        self.expand_aliases = on || self.interactive;
+        self.shift_verbose = on;
+        if on {
+            self.interactive_comments = true;
+            self.source_builtin_searches_path = true;
+            self.command_subst_inherits_errexit = true;
+        }
+    }
+
     /// Creates a default set of runtime options based on the given creation options.
     ///
     /// # Arguments
@@ -229,7 +246,6 @@ impl RuntimeOptions {
             command_string_mode: create_options.command_string_mode,
             sh_mode: create_options.sh_mode,
             reads_env_file: !create_options.sh_mode,
-            posix_mode: create_options.posix,
             print_commands_and_arguments: create_options.print_commands_and_arguments,
             print_shell_input_lines: create_options.verbose,
             treat_unset_variables_as_error: create_options.treat_unset_variables_as_error,
@@ -265,6 +281,7 @@ impl RuntimeOptions {
             options.emacs_mode = !create_options.no_editing;
             options.expand_aliases = true;
         }
+        options.follow_posix(create_options.posix);
 
         // Update any options.
         for enabled_option in &create_options.enabled_options {

@@ -1,0 +1,28 @@
+{
+  "oracle": {
+    "version": "unlink (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/unlink",
+    "locale": "C.UTF-8",
+    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > a; ln -s a k; mkdir d; ln -s d l; r unlink a; r unlink k; r unlink l; r unlink l; r unlink d; r unlink no; r unlink ''; r unlink no/x; ls; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\n[0]\nunlink: cannot unlink 'l': No such file or directory\n[1]\nunlink: cannot unlink 'd': Is a directory\n[1]\nunlink: cannot unlink 'no': No such file or directory\n[1]\nunlink: cannot unlink '': No such file or directory\n[1]\nunlink: cannot unlink 'no/x': No such file or directory\n[1]\nd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > f; r unlink f/; r unlink f/x; ls; cd ../..; rm -rf t",
+      "stdout": "unlink: cannot unlink 'f/': Not a directory\n[1]\nunlink: cannot unlink 'f/x': Not a directory\n[1]\nf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r unlink; r unlink a b; r unlink a b c; r unlink -x; r unlink --foo; r unlink -- -x; r unlink --; cd ../..; rm -rf t",
+      "stdout": "unlink: missing operand\nTry 'unlink --help' for more information.\n[1]\nunlink: extra operand ‘b’\nTry 'unlink --help' for more information.\n[1]\nunlink: extra operand ‘b’\nTry 'unlink --help' for more information.\n[1]\nunlink: invalid option -- 'x'\nTry 'unlink --help' for more information.\n[1]\nunlink: unrecognized option '--foo'\nTry 'unlink --help' for more information.\n[1]\nunlink: cannot unlink '-x': No such file or directory\n[1]\nunlink: missing operand\nTry 'unlink --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

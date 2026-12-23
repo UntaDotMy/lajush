@@ -2,3 +2,5 @@ tail -n "1'\\" u1.txt
 tail -c $'1\t' u1.txt
 tail -s "x'\\" -n 1 u1.txt
 tail --pid=$'x\t' -n 1 u1.txt
+# POSIXLY_CORRECT, and variables that are not exported
+printf 'a\nb\n' > p1; POSIXLY_CORRECT=1 tail p1 -n1; echo "[$?]"; rm p1

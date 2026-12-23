@@ -381,11 +381,7 @@ dependencies = [
  "uu_fold",
  "uu_head",
  "uu_join",
- "uu_link",
- "uu_ln",
  "uu_md5sum",
- "uu_mkdir",
- "uu_mktemp",
  "uu_mv",
  "uu_nl",
  "uu_nproc",
@@ -397,10 +393,6 @@ dependencies = [
  "uu_printf",
  "uu_ptx",
  "uu_pwd",
- "uu_readlink",
- "uu_realpath",
- "uu_rm",
- "uu_rmdir",
  "uu_seq",
  "uu_sha1sum",
  "uu_sha224sum",
@@ -421,7 +413,6 @@ dependencies = [
  "uu_tsort",
  "uu_uname",
  "uu_unexpand",
- "uu_unlink",
  "uu_vdir",
  "uu_yes",
  "uucore",
@@ -3651,30 +3642,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "uu_link"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50af1219ea0db13447ef438d3ab47ad1bbe9823286076b58149b8c06ef9d43d6"
-dependencies = [
- "clap",
- "fluent",
- "uucore",
-]
-
-[[package]]
-name = "uu_ln"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90a942fbe008800998bdde259ae54c73b61febce9f7a35b7cf734bdeae40d3f6"
-dependencies = [
- "clap",
- "fluent",
- "rustix",
- "thiserror",
- "uucore",
-]
-
-[[package]]
 name = "uu_ls"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3702,32 +3669,6 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
-]
-
-[[package]]
-name = "uu_mkdir"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "665e031110e8de62ebe483eb50b21c19f57c6f02c571e3c57cfb6cf344209370"
-dependencies = [
- "clap",
- "fluent",
- "rustix",
- "uucore",
-]
-
-[[package]]
-name = "uu_mktemp"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71146f15c55f02214362b2357630e0b8078e249657b234b52f25469dbbead79b"
-dependencies = [
- "clap",
- "fluent",
- "rand 0.10.4",
- "tempfile",
- "thiserror",
  "uucore",
 ]
 
@@ -3872,54 +3813,6 @@ checksum = "905aa087f76dcfbd22cf9549f56d2713be97f80d68a7638334c8afc91ae528f9"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
-]
-
-[[package]]
-name = "uu_readlink"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4390796d1f70cfd2393ce3d6c8ba855352d5057e57f6527bca80a8638dd37d07"
-dependencies = [
- "clap",
- "fluent",
- "uucore",
-]
-
-[[package]]
-name = "uu_realpath"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bf967086871590e1d92d32e402b152045cd2c09156cbd877c97b6a7d82aabf0"
-dependencies = [
- "clap",
- "fluent",
- "uucore",
-]
-
-[[package]]
-name = "uu_rm"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c16cd2b5f4e7647a10a316c001b804e688a80aba77685578cdf11bdf4b31f780"
-dependencies = [
- "clap",
- "fluent",
- "indicatif",
- "libc",
- "thiserror",
- "uucore",
-]
-
-[[package]]
-name = "uu_rmdir"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6d5df882bcefc05b9e4d915a51ffe8475b3b2baabb07d04c9708c5b8b6fbf5d"
-dependencies = [
- "clap",
- "fluent",
- "libc",
  "uucore",
 ]
 
@@ -4182,17 +4075,6 @@ dependencies = [
  "fluent",
  "rustix",
  "thiserror",
- "uucore",
-]
-
-[[package]]
-name = "uu_unlink"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e3ca22bbb2d23bdd136ec8a6260c12c2550f9ae44c679323bee246bf460494b"
-dependencies = [
- "clap",
- "fluent",
  "uucore",
 ]
 

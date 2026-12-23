@@ -49,10 +49,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.fold",
     "coreutils.head",
     "coreutils.join",
-    "coreutils.link",
-    "coreutils.ln",
-    "coreutils.mkdir",
-    "coreutils.mktemp",
     "coreutils.mv",
     "coreutils.nl",
     "coreutils.nproc",
@@ -64,10 +60,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.printf",
     "coreutils.ptx",
     "coreutils.pwd",
-    "coreutils.readlink",
-    "coreutils.realpath",
-    "coreutils.rm",
-    "coreutils.rmdir",
     "coreutils.seq",
     "coreutils.shred",
     "coreutils.shuf",
@@ -83,7 +75,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.tsort",
     "coreutils.uname",
     "coreutils.unexpand",
-    "coreutils.unlink",
     "coreutils.vdir",
     "coreutils.yes",
 ]}
@@ -95,6 +86,7 @@ encoding_rs = "0.8.44"
 fancy-regex = { version = "0.20.2", features = ["leftmost_longest"] }
 flate2 = "1.1.11"
 foldhash = "0.2"
+getrandom = "0.4"
 globset = "0.4.22"
 grep-cli = "0.1.13"
 grep-matcher = "0.1.10"
@@ -176,13 +168,9 @@ uu_df.opt-level = "s"
 uu_dircolors.opt-level = "s"
 uu_du.opt-level = "s"
 uu_env.opt-level = "s"
-uu_ln.opt-level = "s"
-uu_mkdir.opt-level = "s"
-uu_mktemp.opt-level = "s"
 uu_mv.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"
-uu_rm.opt-level = "s"
 uu_shred.opt-level = "s"
 uu_split.opt-level = "s"
 uu_test.opt-level = "s"
@@ -200,5 +188,4 @@ tokio = { version = "1", default-features = false, features = ["io-util", "net",
 ureq = "3.6"
 
 [target.'cfg(windows)'.dependencies]
-getrandom = "0.4"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Threading"] }

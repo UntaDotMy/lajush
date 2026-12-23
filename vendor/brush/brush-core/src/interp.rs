@@ -946,6 +946,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
             return Ok(ExecutionSpawnResult::Completed(ExecutionResult::success()));
         }
 
+        pipeline_context.shell.follow_posix_variable();
         // Updates the shell with information about the currently executing command.
         pipeline_context.shell.set_current_cmd(self);
 
@@ -1927,6 +1928,17 @@ fn runs_in_shell(shell: &Shell<impl extensions::ShellExtensions>, name: &str) ->
     shell.funcs().get(name).is_some() || shell.builtins().get(name).is_some_and(|b| b.is_enabled())
 }
 
+/// Returns whether a command is a special builtin of a shell in POSIX mode.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `name` - The command's name.
+fn is_special_in_posix(shell: &Shell<impl extensions::ShellExtensions>, name: &str) -> bool {
+    let builtin = shell.builtins().get(name);
+    shell.options().posix_mode && builtin.is_some_and(|b| b.is_enabled() && b.is_special())
+}
+
 /// Returns whether an error of a command's ends the shell: whether it's a special builtin of a
 /// shell in POSIX mode.
 ///
@@ -1935,13 +1947,7 @@ fn runs_in_shell(shell: &Shell<impl extensions::ShellExtensions>, name: &str) ->
 /// * `shell` - The shell.
 /// * `name` - The command's name.
 fn ends_posix_shell(shell: &Shell<impl extensions::ShellExtensions>, name: &str) -> bool {
-    let options = shell.options();
-    options.posix_mode
-        && !options.interactive
-        && shell
-            .builtins()
-            .get(name)
-            .is_some_and(|b| b.is_enabled() && b.is_special())
+    !shell.options().interactive && is_special_in_posix(shell, name)
 }
 
 /// Runs a simple command whose words have been expanded.
@@ -1965,12 +1971,12 @@ async fn execute_command(
     stderr: &mut Option<OpenFile>,
 ) -> Result<ExecutionSpawnResult, error::Error> {
     // Run the command in a new ephemeral environment scope, for its variable assignments.
-    let mut scoped;
+    let mut scoped = None;
     let mut shell = match context.shell {
         commands::ShellForCommand::ParentShell(shell) => {
             // The scope is left however the command ends, even if it's cancelled.
-            scoped = shell.enter_scope(EnvironmentScope::Command);
-            commands::ShellForCommand::ParentShell(&mut scoped)
+            let scoped = scoped.insert(shell.enter_scope(EnvironmentScope::Command));
+            commands::ShellForCommand::ParentShell(scoped)
         }
         commands::ShellForCommand::OwnedShell { mut target, parent } => {
             // The command's shell is discarded after it runs, scope and all.
@@ -1992,6 +1998,7 @@ async fn execute_command(
         .await
         .map_err(error::Error::abandoning_command)?;
     }
+    shell.follow_posix_variable();
 
     if shell.options().print_commands_and_arguments {
         shell
@@ -2026,6 +2033,7 @@ async fn execute_command(
         }
         *stderr = params.try_stderr(&shell);
     }
+    let outlast = !assignments.is_empty() && is_special_in_posix(&shell, &cmd_name);
 
     // Construct the command struct.
     let mut cmd = commands::SimpleCommand::new(shell, params, cmd_name, args);
@@ -2033,7 +2041,11 @@ async fn execute_command(
 
     // Execute
     // TODO(jobs): do we need to move self back to foreground on error here?
-    cmd.execute().await
+    let result = cmd.execute().await;
+    if let Some(shell) = scoped.as_mut().filter(|_| outlast) {
+        shell.env_mut().keep_command_variables()?;
+    }
+    result
 }
 
 /// Expands the given words, with splitting enabled, yielding the fields they expand to.
