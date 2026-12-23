@@ -4,7 +4,7 @@
 # Names
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; r mv -v f g; r mv f g; r mv g no/x; r mv g g; r mv g ./g; r mv -v g ./h; cat h; r mv h x/; r mv h/ x; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; echo 2 > g; r mv f g no; r mv f g f; r mv -v f g d; ls . d; r mv -v d/f d/g .; r mv f no d; ls . d; cd ../..; rm -rf t
-mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > f; r mv '' x; r mv f ''; r mv '' ''; mkdir d; r mv f '' d; ls . d; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > f; r mv '' x; r mv '' ''; mkdir d; r mv f '' d; ls . d; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d e; echo 1 > f; echo 2 > g; r mv -T f d; r mv -Tv f g; r mv -T f g h; r mv -T d e; r mv -T e g; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; echo 2 > g; r mv -vt d f; r mv -t no g; r mv -t g f; r mv -t d; r mv -t d -T g; r mv -t d -t d g; r mv g -t d; ls . d; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > 'a b'; r mv -v 'a b' "it's"; r mv -v "it's" 'c d/x'; r mv -v no "it's"; ls; cd ../..; rm -rf t
@@ -31,7 +31,7 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; r
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; r mv -bn f g; r mv -b --update=none-fail f g; r mv --backup=bad f g; r mv -b --exchange f g; r mv -b f f; r mv --backup=off f g; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > f~; r mv -b f f~; r mv -b f~ f; r mv -bv f~ ./f; ls; export VERSION_CONTROL=t; echo 3 > g; r mv -bv g f; ls; cd ../..; rm -rf t
 # Names that are exchanged, and moves that copy nothing
-mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; echo 2 > d/g; r mv --exchange -v f d/g; cat f d/g; r mv --exchange f d; ls . d; r mv --exchange -T f d; ls . f; r mv --exchange f no; r mv --exchange no f; r mv --no-copy -v d h; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; echo 2 > d/g; r mv --exchange -v f d/g; cat f d/g; mv --exchange f d 2>/dev/null; echo "[$?]"; ls . d; r mv --exchange -T f d; ls . f; mv --exchange f no 2>/dev/null; echo "[$?]"; r mv --exchange no f; r mv --no-copy -v d h; ls; cd ../..; rm -rf t
 # Modes
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; umask 022; echo 1 > f; echo 2 > g; chmod 444 g; echo n | r mv -i f g; cat g; r mv f g < /dev/null; stat -c %a g; echo 3 > f; chmod 751 f; r mv -v f g; stat -c %a g; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d e; echo 1 > f; echo 2 > d/g; chmod 555 d; r mv f d; r mv d/g x; r mv -f d/g x; r mv -b d/g x; r mv d e; ls . d; chmod 755 d; cd ../..; rm -rf t

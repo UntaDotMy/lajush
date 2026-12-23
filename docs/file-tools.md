@@ -125,6 +125,7 @@ Both do what GNU's do, but for this:
 - `cp -r` stops where a folder would be copied into itself through a link (`cp -rl t/ld ld`, where both lead to one folder). GNU's goes on until no name is long enough.
 - `cp --parents` looks at the place of every file; GNU's takes each for new once it has made a folder, and then fails with `File exists`.
 - `mv --strip-trailing-slashes link/ new` moves the link, as the option says. GNU's tries it with the `/` first and keeps that error.
+- `mv --exchange` says why it could not (`No such file or directory`), and so does `mv f ''`. GNU's say `Unknown error -1`, and that `''` is a folder.
 - On Linux `-Z` and `--context` go to the system's program where SELinux is on (those of `mkdir` too). Without it they warn or do nothing, as GNU's do.
 - Windows copies files itself, with the streams beside their content and in blocks shared where the drive can do it (ReFS). A folder of any depth and a path of any length will do. Of a mode only whether a file is read-only is kept (`-p`, and for new files), owners stay those of who copies, and `--sparse` has no effect. `mv foo Foo` changes the letters.
 
