@@ -145,6 +145,13 @@ fn run(name: &str, cmd: &str) -> Out {
     lajush_in(&fresh_dir(name), &["run", cmd])
 }
 
+/// Runs a script that is longer than Windows lets a command line be. @param name: names its folder; @param script: the script.
+fn run_long(name: &str, script: &str) -> Out {
+    let dir = fresh_dir(name);
+    std::fs::write(dir.join("long.sh"), script).unwrap();
+    lajush_in(&dir, &["run", ". ./long.sh"])
+}
+
 /// `C:\dir\f` as Git Bash writes it: `/c/dir/f`.
 #[cfg(windows)]
 fn msys(p: &Path) -> String {
@@ -6452,7 +6459,7 @@ fn nest(n: usize, open: &str, middle: &str, close: &str) -> String {
 fn what_nests_goes_as_deep_as_in_bash() {
     for (command, printed) in [
         ("f() { ((n--)) && f; }; n=5000; f; echo $n".to_owned(), "-1"),
-        ("f() { if [ $1 -gt 0 ]; then f $(($1-1)); else echo ${#FUNCNAME[@]}; fi; }; f 4000".into(), "4001"),
+        ("f() { if [ $1 -gt 0 ]; then f $(($1-1)); else echo ${#FUNCNAME[@]}; fi; }; f 4000".into(), "4002"),
         ("x='((n--)) && eval \"$x\"'; n=3000; eval \"$x\"; echo $n".into(), "-1"),
         (format!("echo $(({}0))", "1+".repeat(50_000)), "50000"),
         (nest(1000, "{ ", "echo in", "; }"), "in"),
@@ -6462,7 +6469,7 @@ fn what_nests_goes_as_deep_as_in_bash() {
         (format!("[[ {} ]]; echo $?", nest(3000, "( ", "a", " )")), "0"),
         (format!("echo ${{{}y{}}}", "x:-${".repeat(200), "}".repeat(200)), ""),
     ] {
-        let o = run("nests", &command);
+        let o = run_long("nests", &command);
         let shown: String = command.chars().take(80).collect();
         assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{shown}");
     }
@@ -6509,7 +6516,7 @@ fn nested_programs_of_the_tools() {
         (format!("find . -maxdepth 0 -false{}", " -o -true".repeat(10_000)), "."),
         (format!("expr {}", nest(5000, "\\( ", "7", " \\)")), "7"),
     ] {
-        let o = run("programs_nest", &command);
+        let o = run_long("programs_nest", &command);
         let shown: String = command.chars().take(80).collect();
         assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{shown}");
     }
@@ -6517,7 +6524,7 @@ fn nested_programs_of_the_tools() {
         (format!("echo a | grep -E '{}'", nest(20_000, "(", "a", ")")), 2, "grep: Regular expression too big\n"),
         ("awk 'function f() { return f() } BEGIN { f() }'".into(), 2, "awk: cmd. line:1: fatal: function `f': calls nested too deeply\n"),
     ] {
-        let o = run("programs_nest", &command);
+        let o = run_long("programs_nest", &command);
         assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(code), "", error));
     }
 }

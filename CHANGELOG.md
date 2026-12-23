@@ -751,6 +751,8 @@ published version.
     where bash gets to between 3,000 and 6,400, and what never ends is
     an error with bash's words. `FUNCNEST` is honoured. Nested `case`, subscripts
     and brackets that are not closed took twice the time with every level.
+    On Windows, some 500 `$( … )` at the same time, one in another or in background
+    jobs, waited for each other for ever: each took two of the shell's threads.
   - **Reading nested text.** `(case a in a) echo x;; esac)` was refused, so were
     `$((++1))` and expansions more than 32 deep; `case esac in esac) …` was taken, which
     bash refuses; `[ A -o B -a C ]` was worked out from left to right, where
