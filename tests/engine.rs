@@ -5209,7 +5209,7 @@ fn a_read_only_file_is_replaced() {
         ("echo b | gzip > g.gz; echo c > g; chmod 444 g; gunzip -f g.gz; echo $?; cat g", "0\nb\n"),
         ("gzip f; echo $?; ls -A f*", "0\nf.gz\n"),
         ("mkdir t; echo b > t/f; tar -cf t.tar -C t f; tar -xf t.tar; echo $?; cat f", "0\nb\n"),
-        ("printf -- '--- f\\n+++ f\\n@@ -1 +1 @@\\n-a\\n+b\\n' | patch -s f; echo $?; cat f", "0\nb\n"),
+        ("printf -- '--- f\\n+++ f\\n@@ -1 +1 @@\\n-a\\n+b\\n' | patch -s f > said; echo $?; cat f", "0\nb\n"),
         ("find . -name f -delete; echo $?; ls -A f || :", "0\n"),
         ("rm -f f; echo $?; ls -A f || :", "0\n"),
         ("echo b > g; mv -f g f; echo $?; cat f", "0\nb\n"),
