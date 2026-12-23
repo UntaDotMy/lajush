@@ -631,9 +631,9 @@ published version.
   asked for a folder of its own (#166). `realpath` gives each name as its folder
   has it there, whatever letters or short name (`RUNNER~1`) it was asked with.
 - `date` is lajush's own, compared with GNU's: every CI run replays answers
-  recorded from coreutils 9.12 for 560 commands. Of 1,011 readings of texts for
-  `date -d` the bundled copy gave 143 another answer than GNU's, and now none
-  is left. `2020-01-02 03:04:05 +1 day` was another time (GNU reads `+1` as the
+  recorded from coreutils 9.12 for 557 commands. Of 1,011 readings of texts for
+  `date -d` the bundled copy gave 143 another answer than GNU's 9.4; now nine
+  are left, all of them answers that 9.12 changed. `2020-01-02 03:04:05 +1 day` was another time (GNU reads `+1` as the
   time zone), `Fri 2020-01-02` another date, `BST`, `AST` and `GST` other zones,
   `TZ="EST5EDT" …`, `Jan. 2, 2020` and years after 9999 no dates at all, and
   `%-z`, `%10x` or `%Ez` in a format were shown otherwise. `touch -d`,
@@ -641,6 +641,8 @@ published version.
   `diff -u`, `tar -tv`, `gzip -lv`, `zip` and `unzip` go through the same code,
   also for years after 9999, where they showed `-`, `?` or nothing. Twelve
   crates left the program with the copy, and a call no longer starts a process.
+- An option cut short that could be several, as `ls --co`, is refused with the
+  names that glibc lists: those that mean the same as the first are left out.
 - `printf '%(…)T'`, `\D{…}` and `HISTTIMEFORMAT` know summer time after the year
   9999 too.
 - `rm`, `ln`, `mkdir`, `rmdir`, `unlink` and `link` are lajush's own as well and
