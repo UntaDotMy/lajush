@@ -3,7 +3,7 @@
     "version": "touch (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/touch",
     "locale": "C.UTF-8",
-    "commit": "9a3815744251d8c3a81ef0f1803d992a878e7bf3"
+    "commit": "2e38a58b3d80df1cc0a2d84f8f374b44f771a233"
   },
   "cases": [
     {
@@ -505,8 +505,8 @@
       "status": 1
     },
     {
-      "cmd": "touch --help | sed '/^GNU coreutils online help/,$d'",
-      "stdout": "Usage: touch [OPTION]... FILE...\nUpdate the access and modification times of each FILE to the current time.\n\nA FILE argument that does not exist is created empty, unless -c or -h\nis supplied.\n\nA FILE argument string of - is handled specially and causes touch to\nchange the times of the file associated with standard output.\n\nMandatory arguments to long options are mandatory for short options too.\n  -a\n         change only the access time\n  -c, --no-create\n         do not create any files\n  -d, --date=STRING\n         parse STRING and use it instead of current time\n  -f\n         (ignored)\n  -h, --no-dereference\n         affect each symbolic link instead of any referenced file;\n         useful only on systems that can change the timestamps of a symlink\n  -m\n         change only the modification time\n  -r, --reference=FILE\n         use this file's times instead of current time\n  -t [[CC]YY]MMDDhhmm[.ss]\n         use specified time instead of current time,\n         with a date-time format that differs from -d's\n      --time=WORD\n         specify which time to change:\n         access time (-a): 'access', 'atime', 'use';\n         modification time (-m): 'modify', 'mtime'\n      --help\n         display this help and exit\n      --version\n         output version information and exit\n\nReport bugs to: <bug-coreutils@gnu.org>.\nGNU coreutils home page: <https://www.gnu.org/software/coreutils/>\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>\nFull documentation <https://www.gnu.org/software/coreutils/touch>\nor available locally via: info '(coreutils) touch invocation'\n",
+      "cmd": "touch --help | sed '/^Report bugs to/,$d'",
+      "stdout": "Usage: touch [OPTION]... FILE...\nUpdate the access and modification times of each FILE to the current time.\n\nA FILE argument that does not exist is created empty, unless -c or -h\nis supplied.\n\nA FILE argument string of - is handled specially and causes touch to\nchange the times of the file associated with standard output.\n\nMandatory arguments to long options are mandatory for short options too.\n  -a\n         change only the access time\n  -c, --no-create\n         do not create any files\n  -d, --date=STRING\n         parse STRING and use it instead of current time\n  -f\n         (ignored)\n  -h, --no-dereference\n         affect each symbolic link instead of any referenced file;\n         useful only on systems that can change the timestamps of a symlink\n  -m\n         change only the modification time\n  -r, --reference=FILE\n         use this file's times instead of current time\n  -t [[CC]YY]MMDDhhmm[.ss]\n         use specified time instead of current time,\n         with a date-time format that differs from -d's\n      --time=WORD\n         specify which time to change:\n         access time (-a): 'access', 'atime', 'use';\n         modification time (-m): 'modify', 'mtime'\n      --help\n         display this help and exit\n      --version\n         output version information and exit\n\n",
       "stderr": "",
       "status": 0
     },
