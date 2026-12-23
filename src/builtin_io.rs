@@ -141,8 +141,8 @@ impl<'r, R: io::Read> Lines<'r, R> {
     }
 }
 
-/// An OS error's text as GNU tools print it: the common kinds by their
-/// POSIX wording, others as the system words them without ` (os error N)`.
+/// An OS error's text as GNU tools print it: the common kinds by their POSIX wording, others as the system words them without ` (os error N)`.
+/// @param e: the error.
 pub(crate) fn os_error_text(e: &io::Error) -> String {
     use io::ErrorKind::*;
     if e.raw_os_error().is_none() {
