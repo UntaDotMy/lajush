@@ -4247,7 +4247,11 @@ fn a_full_disk_is_told_as_gnu_tells_it() {
     ] {
         let got = lajush_raw(&dir, &["run", "--cap", "0", &format!("{command} < w > /dev/full")], &[], None);
         let name = command.split(' ').next().unwrap();
-        assert_eq!((String::from_utf8_lossy(&got.stderr).as_ref(), got.code), (format!("{name}: write error: No space left on device\n").as_str(), Some(status)), "{command}");
+        assert_eq!(
+            (String::from_utf8_lossy(&got.stderr).as_ref(), got.code),
+            (format!("{name}: write error: No space left on device\n").as_str(), Some(status)),
+            "{command}"
+        );
     }
 }
 
