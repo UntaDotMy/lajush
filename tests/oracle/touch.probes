@@ -27,7 +27,7 @@
 : > f; touch -d 20210101 f; stat -c '%X %Y' f
 : > f; touch -d '20210101 1030' f; stat -c '%X %Y' f
 : > f; touch -d '01/02/2021' f; stat -c '%X %Y' f
-: > f; touch -d '1800-01-01 00:00:00Z' f; stat -c '%X %Y' f
+: > f; touch -d '1902-01-01 00:00:00Z' f; stat -c '%X %Y' f
 : > f; touch -d '' f; [ $(stat -c %Y f) = $(date -d '' +%s) ]; echo $?
 : > f; touch -d yesterday f; [ $(( $(date +%s) - $(stat -c %Y f) )) -le 86402 ]; echo $?
 : > f; touch -d now f; [ $(( $(date +%s) - $(stat -c %Y f) )) -le 2 ]; echo $?

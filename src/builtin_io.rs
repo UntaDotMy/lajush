@@ -161,6 +161,23 @@ pub(crate) fn os_error_text(e: &io::Error) -> String {
     .to_string()
 }
 
+/// What a link holds, as the shell shows a path: with `/` on Windows, and a byte that is not UTF-8 as its stand-in. @param path: the link.
+pub(crate) fn link_text(path: &Path) -> io::Result<String> {
+    let target = std::fs::read_link(path)?;
+    Ok(match target.to_str() {
+        Some(text) if cfg!(windows) => text.replace('\\', "/"),
+        _ => brush_core::rawbytes::decode(target.as_os_str().as_encoded_bytes()),
+    })
+}
+
+/// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder. @param path: what was looked for; @param e: the error.
+pub(crate) fn unix_error(path: &Path, e: io::Error) -> io::Error {
+    let is_below_file = cfg!(windows)
+        && e.kind() == io::ErrorKind::NotFound
+        && path.parent().is_some_and(|parent| parent.metadata().is_ok_and(|meta| !meta.is_dir()));
+    if is_below_file { io::Error::other("Not a directory") } else { e }
+}
+
 /// A word quoted for bash. @param word: the word.
 pub(crate) fn bash_quote(word: &str) -> String {
     if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+%@".contains(c)) {

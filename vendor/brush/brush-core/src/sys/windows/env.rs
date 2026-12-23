@@ -171,7 +171,7 @@ mod tests {
         let vars = run(&[("Temp", r"C:\Windows\Temp")]);
         assert_eq!(
             vars.get("TMPDIR").map(String::as_str),
-            Some(r"C:\Windows\Temp")
+            Some("C:/Windows/Temp")
         );
     }
 

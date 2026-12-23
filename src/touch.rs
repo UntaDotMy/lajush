@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
-use crate::builtin_io::{gnu_quote, os_error_text, quote};
+use crate::builtin_io::{gnu_quote, os_error_text, quote, unix_error};
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::tool::{Io, tool};
 
@@ -270,11 +270,12 @@ fn touch(io: &Io, name: &str, options: &Options) -> Result<(), String> {
         Some(Ok(file)) => set_times(file, options),
         _ => set_times_of(&path, options),
     };
+    let set = set.map_err(|e| unix_error(&path, e));
     match (set, opened) {
         (Ok(()), _) => Ok(()),
         (Err(e), _) if options.no_create && e.kind() == io::ErrorKind::NotFound => Ok(()),
         (Err(_), Some(Err(e))) if e.kind() != io::ErrorKind::IsADirectory && !path.is_dir() => {
-            Err(format!("cannot touch {}: {}", quote(name), os_error_text(&e)))
+            Err(format!("cannot touch {}: {}", quote(name), os_error_text(&unix_error(&path, e))))
         }
         (Err(e), _) => Err(format!("setting times of {}: {}", quote(name), os_error_text(&e))),
     }

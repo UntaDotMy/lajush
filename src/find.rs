@@ -50,7 +50,7 @@ use regex_automata::meta;
 use regex_syntax::hir::{Hir, Look};
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, link_text, os_error_text};
 use crate::fnmatch::fnmatch;
 use crate::gnu_regex::{self, Syntax};
 use crate::ls::{self, Stat};
@@ -2292,9 +2292,9 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 if !e.lmeta.file_type().is_symlink() {
                     return false;
                 }
-                match fs::read_link(&e.fs) {
+                match link_text(&e.fs) {
                     Ok(target) => {
-                        let target: Vec<char> = target.to_string_lossy().chars().collect();
+                        let target: Vec<char> = target.chars().collect();
                         fnmatch(pattern, &target, *fold)
                     }
                     Err(_) => false,
@@ -2503,11 +2503,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             'H' => text(&e.path[..e.start_len.min(e.path.len())]),
             'i' => text(&e.stat(false).map_or(0, |s| s.ino).to_string()),
             'l' => {
-                let target = if e.lmeta.file_type().is_symlink() {
-                    fs::read_link(&e.fs).map(|t| t.to_string_lossy().into_owned()).unwrap_or_default()
-                } else {
-                    String::new()
-                };
+                let target = if e.lmeta.file_type().is_symlink() { link_text(&e.fs).unwrap_or_default() } else { String::new() };
                 text(&target)
             }
             'm' => spec.octal(e.perm_bits()),
@@ -2571,10 +2567,10 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         let mut line = format!("{ino:>9} {blocks:>6} {mode} {nlink:>3} {owner:<8} {group:<8} {size:>8} {date} ").into_bytes();
         line.extend(rawbytes::encode(&e.path).iter());
         if e.lmeta.file_type().is_symlink()
-            && let Ok(target) = fs::read_link(&e.fs)
+            && let Ok(target) = link_text(&e.fs)
         {
             line.extend(b" -> ");
-            line.extend(target.to_string_lossy().as_bytes());
+            line.extend(rawbytes::encode(&target).iter());
         }
         line.push(b'\n');
         line
