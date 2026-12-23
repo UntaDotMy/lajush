@@ -13,6 +13,9 @@ permissions:
   contents: read
   actions: read
 
+env:
+  CARGO_BUILD_WARNINGS: deny
+
 jobs:
   check:
     runs-on: ubuntu-latest

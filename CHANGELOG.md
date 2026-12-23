@@ -648,7 +648,8 @@ published version.
     `sed`'s `e` gives it sed's; it was empty;
   - `length(NF)` was 0;
   - `\x1b` and `\033` in a pattern are the character, so
-    `gsub(/\x1b\[[0-9;]*m/, "")` takes colours out.
+    `gsub(/\x1b\[[0-9;]*m/, "")` takes colours out. As in gawk, a special
+    character written so stays special: `/a\x2eb/` is `/a.b/`.
 - `ls` on Linux: `+` for an access control list, link targets with `\`, the mark
   behind a link under `-lF`, pipes and sockets under `--file-type`; `-q` shows
   every character that cannot be printed as `?`.
@@ -723,8 +724,8 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 5,137
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,844
+- **The shell engine stands in this repository** (`vendor/brush`), and 5,132
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,839
   are answered as by bash, the other 293 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,

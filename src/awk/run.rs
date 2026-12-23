@@ -4872,7 +4872,7 @@ fn escaped(chars: &[char], at: usize) -> Option<(char, usize)> {
     Some((c, at + 1))
 }
 
-/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_sed`]: awk's escapes are the characters they stand for, `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
+/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_sed`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
 /// @param src: the expression.
 pub(super) fn gnu_text(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
@@ -4883,9 +4883,6 @@ pub(super) fn gnu_text(src: &str) -> String {
         match chars[i] {
             '\\' if i + 1 < chars.len() => {
                 if let Some((c, next)) = escaped(&chars, i + 1) {
-                    if ".[]()*+?{}|^$\\".contains(c) {
-                        out.push('\\');
-                    }
                     has_bytes |= !c.is_ascii();
                     out.push(c);
                     i = next;
@@ -4920,7 +4917,7 @@ pub(super) fn gnu_text(src: &str) -> String {
     if has_bytes { rawbytes::decode(&rawbytes::encode(&out)) } else { out }
 }
 
-/// Copies the inside of a bracket expression, with what an escape stands for written so that it is only itself; returns what comes after the closing `]`.
+/// Copies the inside of a bracket expression, with a character behind a backslash written so that it is only itself; returns what comes after the closing `]`.
 /// @param chars: the expression. @param at: where the inside starts. @param out: gets it.
 fn copy_bracket(chars: &[char], at: usize, out: &mut String) -> usize {
     let mut i = at;
@@ -4937,10 +4934,14 @@ fn copy_bracket(chars: &[char], at: usize, out: &mut String) -> usize {
             i += 1;
             continue;
         }
-        let (c, next) = escaped(chars, i + 1).unwrap_or((chars[i + 1], i + 2));
-        i = next;
-        match c {
-            ']' | '[' | '-' | '^' => out.extend(['[', '.', c, '.', ']']),
+        if let Some((c, next)) = escaped(chars, i + 1) {
+            out.push(c);
+            i = next;
+            continue;
+        }
+        i += 2;
+        match chars[i - 1] {
+            c @ (']' | '[' | '-' | '^') => out.extend(['[', '.', c, '.', ']']),
             c => out.push(c),
         }
     }

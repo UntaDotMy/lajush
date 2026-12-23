@@ -10,6 +10,11 @@ repository = "https://github.com/UntaDotMy/lajush"
 documentation = "https://github.com/UntaDotMy/lajush/blob/dev/docs/index.md"
 readme = "README.md"
 
+[[bin]]
+name = "lajush"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 brush-builtins = { path = "vendor/brush/brush-builtins", version = "0.3" }
 brush-core = { path = "vendor/brush/brush-core", version = "0.6" }
