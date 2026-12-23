@@ -56,6 +56,9 @@ pub(crate) mod ldouble;
 pub mod ls;
 pub mod mcp;
 pub mod mdblock;
+mod orphans;
+#[cfg(unix)]
+mod os_signals;
 pub mod outline;
 pub mod output;
 pub mod patch;

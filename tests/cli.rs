@@ -162,12 +162,15 @@ fn run_keeps_status_streams_and_stdin() {
     assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), "hello\n2\n".to_owned()), "{}", text(&out.stderr));
 }
 
-/// A command that ends its own shell gets status 137 (the worker ends,
-/// or single-process intercepts its own `kill` builtin); nothing the
-/// command started outlives lajush.
+/// A command that ends the process its shell runs in, from outside the shell.
+const END_SHELL: &str = if cfg!(windows) { "taskkill /F /PID $$ >/dev/null" } else { "/bin/sh -c 'kill -9 $PPID'" };
+
+/// A shell that ends itself gives status 137, one whose process is ended is reported, and nothing a command started outlives lajush.
 #[test]
 fn run_survives_its_shell_and_leaves_nothing_running() {
-    let out = run_with(&["run", "kill -9 $$"], None);
+    let out = run_with(&["run", "kill -9 $$; echo after"], None);
+    assert_eq!((out.status.code(), text(&out.stdout), text(&out.stderr)), (Some(137), String::new(), String::new()));
+    let out = run_with(&["run", END_SHELL], None);
     assert_eq!(out.status.code(), Some(137), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("died"), "{}", text(&out.stderr));
     let dir = std::env::temp_dir().join(format!("lajush_cli_orphan_{}", std::process::id()));
@@ -207,7 +210,7 @@ fn sleep_grandchildren() -> Vec<u32> {
 /// and killing lajush leaves nothing running.
 #[test]
 fn run_cap_zero_survives_its_shell_and_leaves_nothing_running() {
-    let out = run_with(&["run", "--cap", "0", "kill -9 $$"], None);
+    let out = run_with(&["run", "--cap", "0", END_SHELL], None);
     assert_eq!(out.status.code(), Some(137), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("died"), "{}", text(&out.stderr));
     #[cfg(unix)]
@@ -284,7 +287,7 @@ fn run_batch_reuses_a_worker_but_not_its_shell() {
 fn run_batch_recovers_in_one_place_after_death_and_timeout() {
     let out = lajush()
         .env("LAJUSH_MAX_CALLS", "1")
-        .args(["run_batch", "--timeout-ms", "2000", "kill -9 $$", "sleep 30", "echo after"])
+        .args(["run_batch", "--timeout-ms", "2000", END_SHELL, "sleep 30", "echo after"])
         .output()
         .expect("run lajush");
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
