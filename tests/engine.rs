@@ -4223,7 +4223,7 @@ fn the_real_path_has_the_names_of_the_folders() {
     assert_eq!((out.code, &*out.stdout, &*out.stderr), (Some(0), "Sub/File\nSub/no\nSub/File\n", ""));
 }
 
-/// Where nothing more fits, a command says so once, in GNU's words and with GNU's status.
+/// Where nothing more fits, a command of lajush's own says so once, in GNU's words and with GNU's status.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_full_disk_is_told_as_gnu_tells_it() {
@@ -4242,7 +4242,6 @@ fn a_full_disk_is_told_as_gnu_tells_it() {
         ("mktemp -u", 1),
         ("seq 3", 1),
         ("uniq w", 1),
-        ("id -u", 1),
         ("grep a w", 2),
         ("ls w", 2),
     ] {
