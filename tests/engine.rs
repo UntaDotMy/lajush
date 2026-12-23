@@ -133,6 +133,14 @@ fn fresh_dir(name: &str) -> TempDir {
     TempDir(d)
 }
 
+/// A folder by the names that the folders above it have. The temporary folder may be given by a short name (`RUNNER~1`) or through a link, and `realpath` answers with the real one.
+/// @param dir: the folder.
+fn real_dir(dir: &Path) -> PathBuf {
+    let real = dir.canonicalize().unwrap();
+    let text = real.to_str().unwrap();
+    text.strip_prefix(r"\\?\").map_or_else(|| real.clone(), PathBuf::from)
+}
+
 fn run(name: &str, cmd: &str) -> Out {
     lajush_in(&fresh_dir(name), &["run", cmd])
 }
@@ -4170,6 +4178,7 @@ fn oracle_goldens_match() {
         assert_eq!(recorded, probes, "{tool}.json is stale: rerun the oracle workflow for {tool}.probes");
         let dir = fresh_dir(&format!("oracle_{tool}"));
         copy_tree(&root.join("fixtures"), &dir);
+        let place = real_dir(&dir);
         for case in cases {
             let mut cmd = case["cmd"].as_str().unwrap().to_owned();
             if cfg!(windows) && is_other_on_windows(&tool, &cmd) || is_about_modes(&tool, &cmd) && !obeys_modes() {
@@ -4184,7 +4193,7 @@ fn oracle_goldens_match() {
             }
             let want_err = ascii_quotes(case["stderr"].as_str().unwrap());
             let want_code = case["status"].as_i64().and_then(|s| i32::try_from(s).ok());
-            let got = lajush_raw(&dir, &["run", "--cap", "0", &cmd], &[("TZ", "UTC")], None);
+            let got = lajush_raw(&place, &["run", "--cap", "0", &cmd], &[("TZ", "UTC")], None);
             if (got.code, got.stdout.as_slice(), got.stderr.as_slice()) != (want_code, want_out.as_bytes(), want_err.as_bytes()) {
                 failures.push(format!(
                     "{tool}: {cmd}\n  gnu    {want_out:?} {want_err:?} [{want_code:?}]\n  lajush {:?} {:?} [{:?}]",
@@ -4197,6 +4206,21 @@ fn oracle_goldens_match() {
     }
     assert!(goldens > 0, "no goldens in {}", root.display());
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Windows finds a file by other letters too; `realpath` and `readlink -f` say how its folder writes it.
+#[cfg(windows)]
+#[test]
+fn the_real_path_has_the_names_of_the_folders() {
+    let dir = fresh_dir("real_names");
+    let out = lajush_in(
+        &dir,
+        &[
+            "run",
+            "mkdir Sub; : > Sub/File; realpath sub/FILE SUB/no | sed 's|.*/\\([^/]*/\\)|\\1|'; readlink -f SUB/file | sed 's|.*/\\([^/]*/\\)|\\1|'",
+        ],
+    );
+    assert_eq!((out.code, &*out.stdout, &*out.stderr), (Some(0), "Sub/File\nSub/no\nSub/File\n", ""));
 }
 
 /// A `/`, `/.` or `/..` at the end of a name says that it is a folder, which Windows overlooks: it would remove a link by such a name, or make what stands before it. The answers are GNU's.

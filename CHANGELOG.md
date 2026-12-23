@@ -628,13 +628,16 @@ published version.
 - `realpath`, `readlink` and `mktemp` are lajush's own too, compared with GNU's
   the same way, and run in process. On Windows they give paths with `/`; the
   bundled copies gave `\`, and `$(mktemp -d)` with it in every script that
-  asked for a folder of its own (#166).
+  asked for a folder of its own (#166). `realpath` gives each name as its folder
+  has it there, whatever letters or short name (`RUNNER~1`) it was asked with.
 - `rm`, `ln`, `mkdir`, `rmdir`, `unlink` and `link` are lajush's own as well and
   run in process, where each call of the bundled copies started a program
   (about 10 ms). On Windows `rm -rf` failed on a link to a folder, and
   `ln -s d/e x` made a link that Windows cannot follow.
 - Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
   the times of a zone that no program would have been told of.
+- `timeout` ends a command also where what started lajush ignores the signal, as
+  a script's background jobs ignore `INT`: the command went on to its end.
 - `POSIXLY_CORRECT` counts in the built-in commands (options end at the first
   operand, `ls -s` counts in 512 bytes, a no-break space ends no word of `wc`)
   and in the shell, which is in POSIX mode while it is set, as bash is.
