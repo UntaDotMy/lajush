@@ -11,7 +11,8 @@ const USAGE: &str = "usage: lajush --version
        lajush run_batch [option]... <command>... (lajush run_batch --help)
        lajush uninstall [--dry-run] [client...]
        lajush update [--rollback]
-       lajush usage <transcript.jsonl>...      (lajush usage --help)";
+       lajush usage <transcript.jsonl>...      (lajush usage --help)
+       lajush verify <attestation> <file>...";
 
 fn main() -> ExitCode {
     lajush::startup_trace::mark("main");
@@ -111,6 +112,7 @@ fn main() -> ExitCode {
         ["uninstall", rest @ ..] => ExitCode::from(lajush::install::main(lajush::install::Action::Uninstall, rest)),
         ["update", rest @ ..] => ExitCode::from(lajush::update::update_now(rest)),
         ["usage", rest @ ..] => ExitCode::from(lajush::usage::main(rest)),
+        ["verify", rest @ ..] => ExitCode::from(lajush::provenance::main(rest)),
         ["worker"] => {
             // The gap from "main" to here is the worker process's own
             // entry cost (shim, remember, dispatch) before worker init.

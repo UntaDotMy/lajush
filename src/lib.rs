@@ -30,10 +30,12 @@ pub mod file;
 pub mod find;
 pub(crate) mod fnmatch;
 pub(crate) mod fold;
+mod foreground;
 pub mod frame;
 pub(crate) mod getopt;
 pub(crate) mod gnu_regex;
 pub mod grep;
+pub(crate) mod group;
 pub mod gzip;
 pub mod head;
 pub mod hook;
@@ -55,6 +57,12 @@ pub(crate) mod ldouble;
 pub mod ls;
 pub mod mcp;
 pub mod mdblock;
+mod orphans;
+#[cfg(unix)]
+mod os_signals;
+#[cfg(windows)]
+#[path = "os_signals_windows.rs"]
+mod os_signals;
 pub mod outline;
 pub mod output;
 pub mod patch;
@@ -73,6 +81,7 @@ pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;
 pub mod proto;
+pub mod provenance;
 #[cfg(windows)]
 pub mod ps;
 pub mod psub;
@@ -119,5 +128,19 @@ pub mod zip;
 /// name must never be one of these (checked by a test in [`bundled`]); the
 /// CLI rejects any other first argument that is not a bundled name.
 /// `worker` and `timeout-run` are internal: lajush starts itself with them.
-pub const SUBCOMMANDS: &[&str] =
-    &["--help", "--version", "core", "hook", "install", "mcp", "run", "run_batch", "timeout-run", "uninstall", "update", "usage", "worker"];
+pub const SUBCOMMANDS: &[&str] = &[
+    "--help",
+    "--version",
+    "core",
+    "hook",
+    "install",
+    "mcp",
+    "run",
+    "run_batch",
+    "timeout-run",
+    "uninstall",
+    "update",
+    "usage",
+    "verify",
+    "worker",
+];

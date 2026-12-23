@@ -17,6 +17,7 @@ Review date: 19 December 2026
 | `lajush uninstall [--dry-run] [client...]` | Remove agent-client configuration. |
 | `lajush update [--rollback]` | Apply a newer release in the current lane or return to the previous version. |
 | `lajush usage <transcript.jsonl>...` | Report token and tool-call usage from supported transcript files. |
+| `lajush verify <attestation> <file>...` | Check that this repository's release workflow built each file, by the `lajush.sigstore.json` of its release. Exit 1 when one is not. |
 | `lajush hook <client>` | Answer a supported client shell-tool hook. |
 
 ## `run`

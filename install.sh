@@ -155,20 +155,6 @@ sha256_of() {
     fi
 }
 
-# @param $1 - downloaded program, verified fail-closed within 120 seconds.
-verify_attestation() {
-    command -v gh >/dev/null 2>&1 || \
-        die "GitHub CLI (gh) is required to verify build provenance; install gh and sign in (gh auth login), then retry; nothing installed"
-    gh_status=0
-    timeout 120 gh attestation verify "$1" -R UntaDotMy/lajush \
-        --signer-workflow UntaDotMy/lajush/.github/workflows/release.yml \
-        --predicate-type https://slsa.dev/provenance/v1 || gh_status=$?
-    [ "$gh_status" -ne 124 ] || \
-        die "build provenance attestation verification for $ASSET did not finish within 120 seconds; nothing installed"
-    [ "$gh_status" -eq 0 ] || \
-        die "build provenance attestation verification failed for $ASSET; nothing installed"
-}
-
 install_from_release() {
     command -v curl >/dev/null 2>&1 || die "curl is required"
     if [ -n "${LAJUSH_RELEASE_BASE_URL:-}" ]; then
@@ -211,9 +197,6 @@ install_from_release() {
     say "SHA-256 verified."
     [ "$(elf_machine "$tmp_dir/$ASSET")" = "$EXPECTED_ELF" ] || \
         die "downloaded program is not native $arch; nothing installed"
-
-    verify_attestation "$tmp_dir/$ASSET"
-    say "Build provenance attestation verified."
 
     env chmod +x "$tmp_dir/$ASSET"
     version_line=$("$tmp_dir/$ASSET" --version 2>/dev/null) || \

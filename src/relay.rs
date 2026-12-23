@@ -88,6 +88,8 @@ struct Core {
     /// The copy of a program it runs from, removed once it has ended.
     copy: Option<PathBuf>,
     output: JoinHandle<()>,
+    /// The detached programs that were here before it (see [`crate::orphans`]): what comes later is what it leaves.
+    beside: Vec<u32>,
 }
 
 /// The first core in this process: the MCP server on threads of its
@@ -105,6 +107,7 @@ struct LocalCore {
 }
 
 impl LocalCore {
+    /// Starts the first core on threads of this process. @param config: the settings. @param shared: what the relay's threads share.
     fn start(config: Config, shared: &Shared) -> Self {
         let (tx, rx) = channel::<Vec<u8>>();
         let input: crate::mcp::ReadLine = Box::new(move |line: &mut Vec<u8>| match rx.recv() {
@@ -133,6 +136,7 @@ impl LocalCore {
                 let state = lock(&monitor_shared);
                 if state.current == Some(0) && !state.ending {
                     eprintln!("lajush: the core ended");
+                    crate::orphans::end();
                     std::process::exit(1);
                 }
             }
@@ -305,11 +309,8 @@ pub fn main(config: &Config) -> i32 {
     relay.end()
 }
 
-/// The delayed housekeeping thread: stale copies beside `program`,
-/// the kept-output sweep, and the baseline hash of `program` (sent
-/// back for [`Known::baseline`]). Detached on purpose: a relay that
-/// ends before the delay leaves all three to the next relay, and
-/// ending never waits on them.
+/// The delayed housekeeping thread: stale copies beside `program`, the kept-output sweep, and the baseline hash of `program` (sent back for [`Known::baseline`]). Detached on purpose: a relay that ends before the delay leaves all three to the next relay, and ending never waits on them.
+/// @param program: the program this process runs. @param config: where kept output is.
 fn housekeeping(program: &Path, config: &Config) -> Receiver<Option<String>> {
     let (tx, rx) = channel();
     let program = program.to_path_buf();
@@ -318,7 +319,7 @@ fn housekeeping(program: &Path, config: &Config) -> Receiver<Option<String>> {
         std::thread::sleep(HOUSEKEEPING_DELAY);
         remove_stale_copies(&program);
         crate::output::sweep(&files);
-        let hash = std::fs::read(&program).ok().map(|bytes| crate::update::sha256_hex(&bytes));
+        let hash = crate::update::sha256_file(&program).ok();
         let _ = tx.send(hash);
     });
     rx
@@ -502,6 +503,7 @@ impl Relay {
             match self.cores[place].process.try_wait() {
                 Ok(Some(_)) => {
                     let core = self.cores.remove(place);
+                    crate::orphans::end_since(&core.beside);
                     join_output(core.output, self.ready);
                     if let Some(copy) = core.copy {
                         let _ = std::fs::remove_file(copy);
@@ -513,6 +515,7 @@ impl Relay {
                     let mut core = self.cores.remove(place);
                     let _ = core.process.kill();
                     let _ = core.process.wait();
+                    crate::orphans::end_since(&core.beside);
                     join_output(core.output, self.ready);
                     if let Some(copy) = core.copy {
                         let _ = std::fs::remove_file(copy);
@@ -547,11 +550,10 @@ impl Relay {
         }
     }
 
-    /// Ends one old core: its input closes, it is given the ready time to
-    /// end by itself, then it is killed and waited for, its output thread
-    /// joined and its copy removed. No lock is held while waiting.
+    /// Ends one old core: its input closes, it is given the ready time to end by itself, then it is killed and waited for, what it left is ended, its output thread joined and its copy removed. No lock is held while waiting.
+    /// @param core: the core.
     fn end_core(&self, core: Core) {
-        let Core { mut process, input, copy, output, .. } = core;
+        let Core { mut process, input, copy, output, beside, .. } = core;
         drop(input);
         let until = Instant::now() + self.ready;
         loop {
@@ -565,6 +567,7 @@ impl Relay {
                 }
             }
         }
+        crate::orphans::end_since(&beside);
         join_output(output, self.ready);
         if let Some(copy) = copy {
             // A copy still held (a program a command started may run from
@@ -583,7 +586,7 @@ impl Relay {
         };
         let (mut status, mut copies) = (1, Vec::new());
         for core in self.cores {
-            let Core { id, mut process, input, copy, output } = core;
+            let Core { id, mut process, input, copy, output, .. } = core;
             drop(input);
             let code = process.wait().ok().and_then(|s| s.code());
             join_output(output, self.ready);
@@ -615,6 +618,7 @@ impl Relay {
                 status = 0;
             }
         }
+        crate::orphans::end();
         status
     }
 }
@@ -694,30 +698,8 @@ fn stat_of(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// The update waiting beside `program`, unless there is none or one with
-/// its content was looked at already (or is the program itself).
-///
-/// In the versioned layout there is no file waiting beside the program:
-/// the wait is for the pointer to name another version than the one the
-/// current core runs, and that version's binary is the update. The
-/// pointer is read on every idle request, but the versioned binary is
-/// read only when the pointer tag changes, so an unchanged pointer
-/// costs no re-read; a move back to a version the relay served before
-/// (a rollback) moves, and only identical bytes under a new tag are
-/// skipped. A binary whose bytes change under an unchanged tag is
-/// picked up too (#25): its stat is checked on every look (cheap),
-/// and its content re-read when the stat changed or once a minute,
-/// so a same-size change with a preserved write time is caught as
-/// well, just not instantly.
-///
-/// The first look reads no binary at all: it learns the starting tag
-/// and stat only, and the starting bytes' hash arrives later from
-/// the housekeeping thread ([`Known::baseline`]). Hashing ~26 MB on
-/// `initialize` put that read on every cold start for a comparison
-/// only an actual candidate needs; a candidate that beats the
-/// baseline is hashed itself and moved to even if its bytes turn
-/// out identical, so the deferral can cost a pointless move, never
-/// a missed update.
+/// The update waiting beside `program`, unless there is none or one with its content was looked at already (or is the program itself). In the versioned layout there is no file waiting beside the program: the wait is for the pointer to name another version than the one the current core runs, and that version's binary is the update. The pointer is read on every idle request, but the versioned binary is read only when the pointer tag changes, so an unchanged pointer costs no re-read; a move back to a version the relay served before (a rollback) moves, and only identical bytes under a new tag are skipped. A binary whose bytes change under an unchanged tag is picked up too (#25): its stat is checked on every look (cheap), and its content re-read when the stat changed or once a minute, so a same-size change with a preserved write time is caught as well, just not instantly. The first look reads no binary at all: it learns the starting tag and stat only, and the starting bytes' hash arrives later from the housekeeping thread ([`Known::baseline`]). Hashing ~26 MB on `initialize` put that read on every cold start for a comparison only an actual candidate needs; a candidate that beats the baseline is hashed itself and moved to even if its bytes turn out identical, so the deferral can cost a pointless move, never a missed update.
+/// @param program: the program this process runs. @param known: what earlier looks found.
 fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
     known.apply_baseline(program);
     if let Some(root) = crate::layout::root_for(program) {
@@ -765,10 +747,10 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
                 known.pointer_tag = Some(tag);
                 return None;
             }
-            let bytes = match std::fs::read(&exe) {
-                Ok(bytes) => {
+            let hash = match crate::update::sha256_file(&exe) {
+                Ok(hash) => {
                     known.missing_logged = None;
-                    bytes
+                    hash
                 }
                 Err(_) => {
                     if known.missing_logged.as_deref() != Some(tag.as_str()) {
@@ -778,7 +760,6 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
                     return None;
                 }
             };
-            let hash = crate::update::sha256_hex(&bytes);
             known.pointer_tag = Some(tag);
             let stat_changed = stat != known.core_stat;
             known.core_stat = stat;
@@ -812,10 +793,10 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
         // (nothing failed; the version simply is not there yet), and
         // not on every look, which would spam stderr while the version
         // stays missing.
-        let bytes = match std::fs::read(&update) {
-            Ok(bytes) => {
+        let hash = match crate::update::sha256_file(&update) {
+            Ok(hash) => {
                 known.missing_logged = None;
-                bytes
+                hash
             }
             Err(_) => {
                 if known.missing_logged.as_deref() != Some(tag.as_str()) {
@@ -825,7 +806,6 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
                 return None;
             }
         };
-        let hash = crate::update::sha256_hex(&bytes);
         known.pointer_tag = Some(tag.clone());
         // Identical bytes under a new tag: the core already serves
         // them, so a move would change nothing.
@@ -846,12 +826,11 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
     }
     if !known.program_read {
         known.program_read = true;
-        if let Ok(bytes) = std::fs::read(program) {
-            known.contents.insert(crate::update::sha256_hex(&bytes));
+        if let Ok(hash) = crate::update::sha256_file(program) {
+            known.contents.insert(hash);
         }
     }
-    let bytes = std::fs::read(&update).ok()?;
-    known.contents.insert(crate::update::sha256_hex(&bytes)).then_some(update)
+    known.contents.insert(crate::update::sha256_file(&update).ok()?).then_some(update)
 }
 
 /// Joins a core's output thread, waiting at most `grace`: a descendant
@@ -888,8 +867,8 @@ fn greet(core: &mut Core, said: &Start, place: usize, shared: &Shared, ready: Du
     Ok(reply)
 }
 
-/// Starts core number `place` from `program`, in `job`, its output passed on.
-/// The number is the core's name for its whole life (see [`Core::id`]).
+/// Starts a core, its output passed on. @param program: what to run. @param copy: the copy of a program that this is, if it is one. @param place: its number, the core's name for its whole life (see [`Core::id`]).
+/// @param job: what it runs in. @param shared: what the relay's threads share.
 fn start(program: &Path, copy: Option<PathBuf>, place: usize, job: &Job, shared: &Shared) -> io::Result<Core> {
     let mut command = Command::new(program);
     command.arg("core").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
@@ -897,7 +876,8 @@ fn start(program: &Path, copy: Option<PathBuf>, place: usize, job: &Job, shared:
     command.creation_flags(CREATE_NO_WINDOW);
     #[cfg(unix)]
     crate::job::prepare(&mut command);
-    let mut process = command.spawn()?;
+    let beside = crate::orphans::adopted();
+    let mut process = crate::orphans::spawn(&mut command)?;
     if let Err(e) = job.assign(&process) {
         let _ = process.kill();
         let _ = process.wait();
@@ -906,14 +886,15 @@ fn start(program: &Path, copy: Option<PathBuf>, place: usize, job: &Job, shared:
     let (Some(input), Some(out)) = (process.stdin.take(), process.stdout.take()) else {
         return Err(io::Error::other("the core has no pipes"));
     };
-    let shared = shared.clone();
-    let output = std::thread::spawn(move || pass_on(out, place, &shared));
-    Ok(Core { id: place, process, input, copy, output })
+    let (shared, pid) = (shared.clone(), process.id());
+    let output = std::thread::spawn(move || pass_on(out, (place, pid), &shared));
+    Ok(Core { id: place, process, input, copy, output, beside })
 }
 
-/// Passes core number `place`'s lines to the client: replies to the
-/// client's requests, and anything else while it is the current core.
-fn pass_on(out: ChildStdout, place: usize, shared: &Shared) {
+/// Passes a core's lines to the client: replies to the client's requests, and anything else while it is the current core.
+/// @param out: the core's output. @param core: its number and its process ID. @param shared: what the relay's threads share.
+fn pass_on(out: ChildStdout, core: (usize, u32), shared: &Shared) {
+    let (place, pid) = core;
     let mut reader = BufReader::new(out);
     let mut line = Vec::new();
     loop {
@@ -946,6 +927,8 @@ fn pass_on(out: ChildStdout, place: usize, shared: &Shared) {
     let state = lock(shared);
     if state.current == Some(place) && !state.ending {
         eprintln!("lajush: the core ended");
+        crate::orphans::gone(pid);
+        crate::orphans::end();
         std::process::exit(1);
     }
 }

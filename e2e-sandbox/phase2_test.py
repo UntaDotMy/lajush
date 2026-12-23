@@ -319,23 +319,7 @@ def main():
         env["APPDATA"] = os.path.join(home, "AppData", "Roaming")
     else:
         env["HOME"] = home
-    fake_gh_dir = os.path.join(work, "fake-gh")
-    os.makedirs(fake_gh_dir, exist_ok=True)
-    if os.name == "nt":
-        src = os.path.join(fake_gh_dir, "gh.cs")
-        with open(src, "w") as f:
-            f.write("class P { static int Main() { return 0; } }")
-        csc = os.path.join(os.environ.get("SystemRoot", "C:\\Windows"),
-                           "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
-        proc = subprocess.run([csc, "/nologo", "/out:" + os.path.join(fake_gh_dir, "gh.exe"), src],
-                              capture_output=True, text=True, timeout=120)
-        check(proc.returncode == 0, "fake gh.exe compiles: %s" % proc.stdout.strip())
-    else:
-        fake_gh = os.path.join(fake_gh_dir, "gh")
-        with open(fake_gh, "w") as f:
-            f.write("#!/bin/sh\nexit 0\n")
-        os.chmod(fake_gh, 0o755)
-    env["PATH"] = fake_gh_dir + os.pathsep + bindir + os.pathsep + env.get("PATH", "")
+    env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
 
     def version():
         proc = run_cmd([launcher, "--version"], env)

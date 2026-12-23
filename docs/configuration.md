@@ -14,12 +14,12 @@ placed in command lines, repository files or logs.
 | Variable | Purpose |
 |---|---|
 | `LAJUSH_OUTPUT_CAP` | Most bytes of an output stream shown whole; default 30000 (4096 in v0.0.10). Of a longer stream at most 8000 bytes are shown: its first and last lines, a summary, and the command that prints the next part. One MCP or `run_batch` reply holds at most 48000 bytes of output, or 1.6 times this if that is more; its longest streams are cut first. See [MCP server](mcp.md#what-a-reply-shows). |
-| `LAJUSH_FOLD` | Set to `off` to show runs of routine lines (tests that passed, crates compiled, the same line again) in full. By default, in a stream past 4096 bytes, the first line of such a run stays and the others are counted. Unreleased. |
+| `LAJUSH_FOLD` | Set to `off` to show runs of routine lines (tests that passed, crates compiled, the same line again) in full. By default, in a stream past 4096 bytes, the first line of such a run stays and the others are counted. It also turns off the headings that search hits in one file and paths in one folder get in place of the name on every line. Unreleased. |
 | `LAJUSH_OUTPUT_DIR` | Directory for complete-output files named by cut replies. |
 | `LAJUSH_OUTPUT_FILE_CAP` | Maximum bytes in one complete-output file; default 16 MiB. |
 | `LAJUSH_OUTPUT_TOTAL_CAP` | Maximum total bytes retained for complete-output files; default 256 MiB, oldest removed first. |
 | `LAJUSH_MAX_CALLS` | Maximum concurrent MCP or batch calls; default one per logical processor. |
-| `LAJUSH_MAX_SHELL_TASKS` | Maximum admitted shell tasks per engine, from 1 to 48; default 48. Tasks past the limit are rejected. |
+| `LAJUSH_MAX_SHELL_TASKS` | Maximum admitted shell tasks per engine, from 1 to 1024; default 1024. Tasks past the limit are rejected. |
 | `LAJUSH_TIMEOUT_MS` | Default MCP command timeout in milliseconds; default 120000 (120 seconds), accepted range 1 to 86400000. A per-call `timeout_ms` overrides it. This differs from the one-day CLI default. |
 | `LAJUSH_FRAME_LIMIT` | Largest command frame in bytes; default 16 MiB, minimum 64 KiB. |
 | `LAJUSH_DRAIN_MS` | Time to wait for output pipes to close after a command ends; default 200 ms, maximum 60000 ms. A background process holding the pipes past the limit is reported rather than waited for; what the command itself wrote is always in its reply, whatever the limit. |
@@ -59,7 +59,7 @@ placed in command lines, repository files or logs.
 | `LAJUSH_BOOTSTRAP_BASE_URL` | Overrides the documented one-liners' pinned download base for a trusted mirror or testing; must be an `https://` or `file://` URL. When set without `LAJUSH_RELEASE_BASE_URL`, the same base is used for the program download. |
 | `LAJUSH_NO_CLIENT_INSTALL` | Set to `1` to skip agent-client configuration during scripted installation. |
 | `LAJUSH_NO_PATH` | Set to `1` to skip PATH modification during scripted installation. |
-| `LAJUSH_RELEASE_BASE_URL` | Overrides the installer download base URL for a mirror or testing; must be `https://` or `file://`. The downloaded program is still verified against `SHA256SUMS` from that base and against its build-provenance attestation with `gh`; without `gh`, or on any attestation failure, nothing is installed. |
+| `LAJUSH_RELEASE_BASE_URL` | Overrides the installer download base URL for a mirror or testing; must be `https://` or `file://`. The downloaded program is still verified against `SHA256SUMS` from that base. |
 | `LAJUSH_FORCE_DOWNLOAD` | Set to `1` to make installer update download the release instead of delegating to `lajush update`. |
 | `LAJUSH_MODE` | Installer mode when no mode argument is supplied: `install`, `update` or `uninstall`. A mode argument takes precedence. |
 
