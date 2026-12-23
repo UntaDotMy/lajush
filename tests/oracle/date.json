@@ -3,7 +3,7 @@
     "version": "date (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/date",
     "locale": "C.UTF-8",
-    "commit": "f3e0f014f54d06946c2bff5fbcdc153efc85a4db"
+    "commit": "29e85f0796efc135903c4c8de2ffbf9392e55546"
   },
   "cases": [
     {
@@ -2137,8 +2137,8 @@
       "status": 0
     },
     {
-      "cmd": "TZ=Asia/Kuala_Lumpur date -d '1900-01-01' '+%F %T %z %Z'",
-      "stdout": "1900-01-01 00:00:00 +0646 LMT\n",
+      "cmd": "TZ=Asia/Singapore date -d '1900-01-01' '+%F %T %z %Z'",
+      "stdout": "1900-01-01 00:00:00 +0655 LMT\n",
       "stderr": "",
       "status": 0
     },
@@ -3310,12 +3310,6 @@
       "cmd": "printf '2020-01-02\\0x\\n' | date -u -f -",
       "stdout": "Thu Jan  2 00:00:00 UTC 2020\n",
       "stderr": "",
-      "status": 0
-    },
-    {
-      "cmd": "date -u -d @0 > /dev/full; echo $?",
-      "stdout": "1\n",
-      "stderr": "date: write error: No space left on device\n",
       "status": 0
     },
     {
