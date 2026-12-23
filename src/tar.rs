@@ -585,12 +585,7 @@ fn stripped(name: &str, strip: usize) -> Option<String> {
 /// A `tar -tv` line, as GNU tar lays it out.
 /// @param m: archive member. @param o: the options. @param tz: time zone.
 fn long_line(m: &Member, o: &Options, tz: &jiff::tz::TimeZone) -> String {
-    let mut when = String::new();
-    if let Ok(seconds) = i64::try_from(m.mtime)
-        && let Ok(t) = jiff::Timestamp::from_second(seconds)
-    {
-        when = t.to_zoned(tz.clone()).strftime("%Y-%m-%d %H:%M").to_string();
-    }
+    let when = i64::try_from(m.mtime).ok().and_then(|seconds| crate::clock::text((seconds, 0), "%Y-%m-%d %H:%M", tz)).unwrap_or_default();
     let (letter, link) = match &m.kind {
         Kind::File => ('-', String::new()),
         Kind::Dir => ('d', String::new()),

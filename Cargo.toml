@@ -33,7 +33,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.comm",
     "coreutils.cp",
     "coreutils.csplit",
-    "coreutils.date",
     "coreutils.dd",
     "coreutils.df",
     "coreutils.dir",
@@ -101,7 +100,6 @@ lexopt = "0.3"
 libm = "0.2"
 lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 memchr = "2"
-parse_datetime = "0.16.0"
 pcre2-sys = "0.2.10"
 regex-automata = "0.4"
 regex-syntax = "0.8"
@@ -144,9 +142,7 @@ clap_lex.opt-level = "s"
 fluent-bundle.opt-level = "s"
 fluent-syntax.opt-level = "s"
 http.opt-level = "s"
-icu_calendar.opt-level = "s"
 icu_collator.opt-level = "s"
-icu_datetime.opt-level = "s"
 icu_decimal.opt-level = "s"
 icu_locale_core.opt-level = "s"
 icu_normalizer.opt-level = "s"
@@ -154,7 +150,6 @@ indicatif.opt-level = "s"
 jiff.opt-level = "s"
 jiff-core.opt-level = "s"
 num-prime.opt-level = "s"
-parse_datetime.opt-level = "s"
 rustls.opt-level = "s"
 rustls-webpki.opt-level = "s"
 terminfo.opt-level = "s"
@@ -163,7 +158,6 @@ ureq.opt-level = "s"
 ureq-proto.opt-level = "s"
 uu_cp.opt-level = "s"
 uu_csplit.opt-level = "s"
-uu_date.opt-level = "s"
 uu_dd.opt-level = "s"
 uu_df.opt-level = "s"
 uu_dircolors.opt-level = "s"
@@ -190,4 +184,4 @@ tokio = { version = "1", default-features = false, features = ["io-util", "net",
 ureq = "3.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }

@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, describe, os_error_text};
+use crate::clock;
 use crate::getopt::{Item, Spec, argmatch, scan};
 
 /// `LS_FAILURE`: a serious trouble.
@@ -1921,11 +1922,8 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         line
     }
 
-    /// @param t: instant to format.
+    /// A time as the long format shows it. For a file from the future the clock is read again, which may have moved since. @param t: the time.
     fn format_time(&self, t: SystemTime) -> Option<String> {
-        let ts = jiff::Timestamp::try_from(t).ok()?;
-        let zoned = ts.to_zoned(self.tz.clone());
-        // A file from the future: the clock may have moved since it was read.
         if self.now.get() < t {
             self.now.set(SystemTime::now());
         }
@@ -1933,38 +1931,15 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         let six_months_ago = now.checked_sub(std::time::Duration::from_secs(31_556_952 / 2))?;
         let recent = six_months_ago < t && t < now;
         let format = &self.o.time_formats[usize::from(recent)];
-        strftime(&zoned, format)
+        clock::text(clock::since_1970(t), format, &self.tz)
     }
 
     fn long_time_expected_width(&self) -> usize {
-        let epoch = jiff::Timestamp::UNIX_EPOCH.to_zoned(self.tz.clone());
-        strftime(&epoch, &self.o.time_formats[0]).map_or(0, |s| text_width(s.as_bytes()))
+        clock::text((0, 0), &self.o.time_formats[0], &self.tz).map_or(0, |s| text_width(s.as_bytes()))
     }
 }
 
-/// `nstrftime` for one time, with `%N` filled in first.
-/// @param zoned: zoned date and time. @param format: strftime format.
-pub(crate) fn strftime(zoned: &jiff::Zoned, format: &str) -> Option<String> {
-    let mut spec = String::with_capacity(format.len() + 8);
-    let mut chars = format.chars();
-    while let Some(c) = chars.next() {
-        if c != '%' {
-            spec.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('N') => spec.push_str(&format!("{:09}", zoned.subsec_nanosecond())),
-            Some(other) => {
-                spec.push('%');
-                spec.push(other);
-            }
-            None => spec.push_str("%%"),
-        }
-    }
-    jiff::fmt::strtime::format(spec.as_str(), zoned).ok()
-}
-
-/// The time `ls` shows or sorts by.
+/// The time `ls` shows or sorts by. @param stat: the file's; @param time: which one.
 fn time_of(stat: &Stat, time: TimeType) -> Option<SystemTime> {
     match time {
         TimeType::Mtime => stat.mtime,
@@ -2576,14 +2551,7 @@ Sort entries alphabetically if none of -cftuvSUX nor --sort is specified.
 /// The time zone `TZ` names, or the system's when it is not set. As in glibc, an unknown name is UTC, and `EST5EDT`,
 /// which newer systems have no file for, changes to summer time with the United States. @param tz: the value of `TZ`.
 pub(crate) fn time_zone(tz: Option<&str>) -> jiff::tz::TimeZone {
-    use jiff::tz::TimeZone;
-    match tz.map(|tz| tz.strip_prefix(':').unwrap_or(tz)) {
-        None => TimeZone::try_system().unwrap_or(TimeZone::UTC),
-        Some(tz) => TimeZone::posix(tz)
-            .or_else(|_| TimeZone::get(tz))
-            .or_else(|_| TimeZone::posix(&format!("{tz},M3.2.0,M11.1.0")))
-            .unwrap_or(TimeZone::UTC),
-    }
+    tz.map_or_else(brush_core::strftime::system_zone, brush_core::strftime::zone_named)
 }
 
 /// Runs `ls` as GNU's `main` does; returns its status.

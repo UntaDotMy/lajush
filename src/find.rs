@@ -45,17 +45,20 @@ use std::time::SystemTime;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{self, CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::strftime::Moment;
 use brush_core::{ExecutionResult, rawbytes};
 use regex_automata::meta;
 use regex_syntax::hir::{Hir, Look};
 
 use crate::backtrack::Backtrack;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, link_text, os_error_text};
+use crate::clock;
 use crate::fnmatch::fnmatch;
 use crate::gnu_regex::{self, Syntax};
 use crate::ls::{self, Stat};
 use crate::program::findable;
 use crate::stop::Watched;
+use crate::when;
 
 /// Seconds in a day, and nanoseconds in a second: times are nanoseconds
 /// since the epoch.
@@ -137,6 +140,11 @@ fn fatal(message: impl std::fmt::Display) -> Fatal {
 /// A file name quoted for a message.
 fn quoted(name: &str) -> String {
     gnu_quote(&rawbytes::encode(name))
+}
+
+/// @param t: nanoseconds since 1970; @returns the seconds and the rest, if the system can count so far.
+fn split(t: i128) -> Option<(i64, u32)> {
+    Some((i64::try_from(t.div_euclid(NANOS)).ok()?, u32::try_from(t.rem_euclid(NANOS)).ok()?))
 }
 
 /// Nanoseconds since the epoch. @param t: the time.
@@ -660,9 +668,9 @@ impl Host {
         brush_core::path_in(&self.base, Path::new(name))
     }
 
-    /// @param t: nanoseconds since the Unix epoch.
-    fn zoned(&self, t: i128) -> Option<jiff::Zoned> {
-        Some(jiff::Timestamp::from_nanosecond(t).ok()?.to_zoned(self.tz.clone()))
+    /// A time shown by a format; nothing in a year that no system can count. @param t: nanoseconds since 1970; @param format: the format.
+    fn shown(&self, t: i128, format: &str) -> Option<String> {
+        clock::text(split(t)?, format, &self.tz)
     }
 }
 
@@ -966,10 +974,8 @@ impl Parser<'_> {
                 if !self.o.full_days {
                     let tomorrow = self.o.day_start + DAY * NANOS;
                     let whole = tomorrow.div_euclid(NANOS) * NANOS;
-                    let into_day = self.host.zoned(whole).map_or(whole.div_euclid(NANOS).rem_euclid(DAY), |z| {
-                        i128::from(z.hour()) * 3600 + i128::from(z.minute()) * 60 + i128::from(z.second())
-                    });
-                    self.o.day_start = whole - into_day * NANOS;
+                    let into_day = split(whole).map_or(0, |then| Moment::new(then.0, &self.host.tz).second);
+                    self.o.day_start = whole - i128::from(into_day) * NANOS;
                     self.o.full_days = true;
                 }
                 true
@@ -1199,12 +1205,11 @@ impl Parser<'_> {
             _ => Which::Modify,
         };
         let time = if b[7] == b't' {
-            let date =
-                self.host.zoned(nanos(self.host.now)).and_then(|now| crate::touch::relative(&reference, now.timestamp(), now.time_zone()));
+            let date = when::meant(&reference, clock::since_1970(self.host.now), &self.host.tz);
             let Some(date) = date else {
                 return Err(fatal(format!("I cannot figure out how to interpret {} as a date or time", quoted(&reference))));
             };
-            date.as_nanosecond()
+            i128::from(date.0) * NANOS + i128::from(date.1)
         } else {
             let y = match b[7] {
                 b'a' => Which::Access,
@@ -2324,29 +2329,20 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         }
     }
 
-    /// @param t: nanoseconds since the Unix epoch.
-    fn zoned(&self, t: i128) -> Option<jiff::Zoned> {
-        self.host.zoned(t)
-    }
-
-    /// GNU's `ctime_format`: `Thu Jan  2 03:04:05.0000000000 2020`.
+    /// GNU's `ctime_format`: `Thu Jan  2 03:04:05.0000000000 2020`. @param t: nanoseconds since 1970.
     fn ctime(&self, t: i128) -> String {
-        let Some(z) = self.zoned(t) else { return self.date(t, '@') };
-        let names = ls::strftime(&z, "%a %b").unwrap_or_default();
-        format!("{} {:2} {:02}:{:02}:{:02}.{:09}0 {:04}", names, z.day(), z.hour(), z.minute(), z.second(), z.subsec_nanosecond(), z.year())
+        self.host.shown(t, "%a %b %e %H:%M:%S.%N0 %Y").unwrap_or_else(|| self.date(t, '@'))
     }
 
-    /// GNU's `format_date`: `%Tk` and kin.
+    /// GNU's `format_date`: `%Tk` and kin. @param t: nanoseconds since 1970; @param kind: the letter.
     fn date(&self, t: i128, kind: char) -> String {
         let ns = format!(".{:09}0", t.rem_euclid(NANOS));
         let with_ns = matches!(kind, '+' | 'S' | 'T' | 'X' | '@');
+        let format = if kind == '+' { "%Y-%m-%d+%H:%M:%S".to_string() } else { format!("%{kind}") };
         if kind != '@'
-            && let Some(z) = self.zoned(t)
+            && let Some(s) = self.host.shown(t, &format)
         {
-            let format = if kind == '+' { "%Y-%m-%d+%H:%M:%S".to_string() } else { format!("%{kind}") };
-            if let Some(s) = ls::strftime(&z, &format) {
-                return if with_ns { s + &ns } else { s };
-            }
+            return if with_ns { s + &ns } else { s };
         }
         let mut s = t.div_euclid(NANOS).to_string();
         if with_ns {
@@ -2455,7 +2451,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         let now = nanos(self.host.now);
         let six_months = 31_556_952 / 2 * NANOS;
         let recent = now - six_months < mtime && mtime <= now;
-        let date = self.zoned(mtime).and_then(|z| ls::strftime(&z, if recent { "%b %e %H:%M" } else { "%b %e  %Y" })).unwrap_or_default();
+        let date = self.host.shown(mtime, if recent { "%b %e %H:%M" } else { "%b %e  %Y" }).unwrap_or_default();
         let mut line = format!("{ino:>9} {blocks:>6} {mode} {nlink:>3} {owner:<8} {group:<8} {size:>8} {date} ").into_bytes();
         line.extend(rawbytes::encode(&e.path).iter());
         if e.lmeta.file_type().is_symlink()

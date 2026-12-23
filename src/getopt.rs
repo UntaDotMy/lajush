@@ -32,7 +32,22 @@ pub(crate) enum Item {
 }
 
 /// Long options with one meaning, so that a start of both is not ambiguous: `grep --col`, `rmdir --pa`.
-const ALIASES: [(&str, &str); 3] = [("color", "colour"), ("fixed-regexp", "fixed-strings"), ("path", "parents")];
+const ALIASES: [(&str, &str); 9] = [
+    ("color", "colour"),
+    ("fixed-regexp", "fixed-strings"),
+    ("path", "parents"),
+    ("rfc-822", "rfc-2822"),
+    ("rfc-email", "rfc-822"),
+    ("rfc-email", "rfc-2822"),
+    ("uct", "utc"),
+    ("uct", "universal"),
+    ("utc", "universal"),
+];
+
+/// Whether two long options mean the same. The list of an ambiguous one leaves out what means the same as its first, as glibc's does. @param a: one; @param b: the other.
+fn is_alias(a: &str, b: &str) -> bool {
+    ALIASES.contains(&(a, b)) || ALIASES.contains(&(b, a))
+}
 
 thread_local! {
     /// Whether the command running now takes no options after its first operand.
@@ -160,7 +175,7 @@ fn scan_into(
             }
             let mut groups: Vec<&str> = Vec::new();
             for (l, _) in &matches {
-                if !groups.iter().any(|g| ALIASES.contains(&(*g, *l)) || ALIASES.contains(&(*l, *g))) {
+                if !groups.iter().any(|g| is_alias(g, l)) {
                     groups.push(l);
                 }
             }
@@ -171,7 +186,7 @@ fn scan_into(
                 (None, _) => {
                     let mut list = String::new();
                     for (l, _) in &matches {
-                        if name.is_empty() || *l != "fixed-strings" {
+                        if !is_alias(matches[0].0, l) {
                             list.push_str(&format!(" '--{l}'"));
                         }
                     }
@@ -271,7 +286,7 @@ mod tests {
         assert_eq!(one("--col"), Ok(vec![Long("color", None)]));
         assert_eq!(one("--colo=x"), Ok(vec![Long("color", Some("x".to_string()))]));
         assert_eq!(one("--pa"), Ok(vec![Long("path", None)]));
-        assert_eq!(one("--co"), Err("option '--co' is ambiguous; possibilities: '--color' '--colour' '--count'".to_string()));
+        assert_eq!(one("--co"), Err("option '--co' is ambiguous; possibilities: '--color' '--count'".to_string()));
     }
 
     /// Synonyms share a line in the error and do not make a prefix

@@ -35,11 +35,14 @@ const MONTHS: [&str; 12] = [
 /// Seconds in a day.
 const DAY: i64 = 86_400;
 
+/// Seconds in the 400 years after which the calendar repeats itself, weekdays included.
+const CYCLE: i64 = 146_097 * DAY;
+
 /// The widest a field is written; a program that asks for more gets this.
 const WIDEST: usize = 1 << 20;
 
 /// The system's time zone, whatever the `TZ` this process was started with says.
-pub(crate) fn system_zone() -> TimeZone {
+pub fn system_zone() -> TimeZone {
     let of_file = || {
         std::env::var_os("TZ")?;
         let bytes = std::fs::read("/etc/localtime").ok()?;
@@ -82,24 +85,27 @@ pub fn zone_named(value: &str) -> TimeZone {
 }
 
 /// A moment in one time zone, by the calendar.
-struct Moment {
+pub struct Moment {
     /// Seconds since 1970 in UTC.
-    timestamp: i64,
-    year: i64,
+    pub timestamp: i64,
+    /// The year; before the year 1 it goes on with 0.
+    pub year: i64,
     /// From 1.
-    month: i64,
+    pub month: i64,
     /// Of the month, from 1.
-    day: i64,
+    pub day: i64,
     /// Of the year, from 0.
-    year_day: i64,
+    pub year_day: i64,
     /// From Sunday, 0.
-    weekday: i64,
+    pub weekday: i64,
     /// Since midnight.
-    second: i64,
+    pub second: i64,
     /// Seconds east of UTC.
-    offset: i64,
+    pub offset: i64,
+    /// Whether summer time is in force.
+    pub is_summer: bool,
     /// The time zone's short name.
-    zone: String,
+    pub zone: String,
 }
 
 impl Moment {
@@ -109,12 +115,13 @@ impl Moment {
     ///
     /// * `timestamp` - Seconds since 1970 in UTC.
     /// * `zone` - The time zone.
-    fn new(timestamp: i64, zone: &TimeZone) -> Self {
-        // Years the time zone library doesn't reach take the rules of the nearest one it does.
-        let reached = timestamp.clamp(
-            jiff::Timestamp::MIN.as_second() + 2 * DAY,
-            jiff::Timestamp::MAX.as_second() - 2 * DAY,
-        );
+    pub fn new(timestamp: i64, zone: &TimeZone) -> Self {
+        // Years after the last one the time zone library reaches take the rules of one with the
+        // same calendar, those before the first take that one's.
+        let last = jiff::Timestamp::MAX.as_second() - 2 * DAY;
+        let beyond = timestamp.saturating_sub(last).max(0);
+        let reached = (timestamp - (beyond + CYCLE - 1) / CYCLE * CYCLE)
+            .max(jiff::Timestamp::MIN.as_second() + 2 * DAY);
         let reached = jiff::Timestamp::from_second(reached).unwrap_or_default();
         let info = zone.to_offset_info(reached);
         let offset = i64::from(info.offset().seconds());
@@ -145,12 +152,13 @@ impl Moment {
             weekday: (days + 4).rem_euclid(7),
             second: local.rem_euclid(DAY),
             offset,
+            is_summer: info.dst().is_dst(),
             zone: info.abbreviation().to_owned(),
         }
     }
 
     /// The year and the week of ISO 8601.
-    fn iso_week(&self) -> (i64, i64) {
+    pub fn iso_week(&self) -> (i64, i64) {
         // A week belongs to the year of its Thursday.
         let thursday = self.year_day - (self.weekday + 6) % 7 + 3;
         let length = 365 + i64::from(is_leap(self.year));
