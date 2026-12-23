@@ -4,7 +4,7 @@ use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-use crate::builtin_io::{gnu_quote, os_error_text, unix_error};
+use crate::builtin_io::{gnu_quote, is_separator, os_error_text, unix_error};
 use crate::getopt::{Item, Spec, scan};
 use crate::tool::{Io, tool};
 
@@ -167,11 +167,6 @@ fn template(io: &Io, name: String, options: &Options) -> Result<Template, String
         before.insert_str(0, &format!("{folder}{slash}"));
     }
     Ok(Template { before, count, suffix: suffix.to_owned() })
-}
-
-/// @param c: a character of a path.
-fn is_separator(c: char) -> bool {
-    c == '/' || (cfg!(windows) && c == '\\')
 }
 
 /// Makes the file or the folder under a name that nothing has, and returns the name.

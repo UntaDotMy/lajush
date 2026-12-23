@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::path::Path;
 
-use crate::builtin_io::{remove, remove_folder, unix_error};
+use crate::builtin_io::{is_separator, last_name, remove, remove_folder, unix_error};
 use crate::getopt::{Item, Spec, argmatch, scan, scan_with_origins};
 use crate::ls::quoteaf;
 use crate::tool::{Io, tool};
@@ -485,17 +485,6 @@ impl Removal<'_, '_> {
 /// How many folders inside each other are held open; one further out is opened again through `..`.
 const MOST_OPEN: usize = 64;
 
-/// @param path: a path. @returns its last name, without a `/` at the end.
-fn last_name(path: &str) -> &str {
-    let path = path.trim_end_matches(is_separator);
-    path.rsplit(is_separator).next().unwrap_or(path)
-}
-
-/// @param c: a character of a path.
-fn is_separator(c: char) -> bool {
-    c == '/' || (cfg!(windows) && c == '\\')
-}
-
 /// Runs `rmdir`; returns its status.
 /// @param io: the command's streams. @param args: its arguments.
 fn rmdir(io: &mut Io, args: &[&str]) -> u8 {
@@ -830,9 +819,16 @@ mod tree {
         folder.map_or_else(|| PathBuf::from(name), |folder| folder.path.join(name))
     }
 
-    /// @param folder: where it is. @param name: its name there. @returns what it is, itself where it is a link.
+    /// @param folder: where it is. @param name: its name there. @returns what it is, itself where it is a link; with a `/` at its end it is what the link leads to, and a folder.
     pub(super) fn look(folder: Option<&Folder>, name: &OsStr) -> io::Result<Meta> {
-        let meta = place(folder, name).symlink_metadata()?;
+        let path = place(folder, name);
+        let mut meta = path.symlink_metadata()?;
+        if meta.is_symlink() && builtin_io::names_folder(&path) {
+            meta = path.metadata()?;
+            if !meta.is_dir() {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+        }
         let kind = match meta.file_type() {
             kind if kind.is_dir() => "directory",
             kind if kind.is_symlink() => "symbolic link",
@@ -854,10 +850,15 @@ mod tree {
         Ok(Folder { path: place(folder, name) })
     }
 
-    /// @param folder: where it is. @param name: its name there. @param is_folder: whether it is a folder.
+    /// Windows would remove the folder that a `.` at the end stands for. @param folder: where it is. @param name: its name there. @param is_folder: whether it is a folder.
     pub(super) fn remove(folder: Option<&Folder>, name: &OsStr, is_folder: bool) -> io::Result<()> {
         let path = place(folder, name);
-        if is_folder { builtin_io::remove_folder(&path) } else { builtin_io::remove(&path) }
+        match builtin_io::last_name(&path.to_string_lossy()) {
+            "." => Err(io::ErrorKind::InvalidInput.into()),
+            ".." => Err(io::ErrorKind::DirectoryNotEmpty.into()),
+            _ if is_folder => builtin_io::remove_folder(&path),
+            _ => builtin_io::remove(&path),
+        }
     }
 
     /// Whether a folder is the root of a drive. @param path: where it is; @param _meta: unused.
@@ -920,22 +921,5 @@ mod tests {
         assert!(is_root(&here.ancestors().nth(here.ancestors().count() - 2).unwrap().join("..")));
         assert!(!is_root(&here));
         assert!(!is_root(&here.join("src")));
-    }
-
-    #[test]
-    fn last_names_are_those_of_what_is_removed() {
-        for (path, name) in [
-            ("a/b", "b"),
-            ("a/b//", "b"),
-            (".", "."),
-            ("./", "."),
-            ("a/..", ".."),
-            ("../", ".."),
-            ("a/.//", "."),
-            ("/", ""),
-            ("..a", "..a"),
-        ] {
-            assert_eq!(last_name(path), name, "{path}");
-        }
     }
 }

@@ -386,17 +386,21 @@ pub fn shell_path(path: PathBuf) -> PathBuf {
 /// Windows takes a `..` and the name before it away unseen, so that `x/../f` is `f` even with no
 /// `x`, where Unix finds nothing, and `link/..` is the link's directory, not that of what it leads
 /// to. Here the first `..` is left out, as nothing stands below a name that is no directory either,
-/// and the second goes from where the link leads. A relative path is one from `dir`.
+/// and the second goes from where the link leads. Where such a path ends with the first, a name
+/// stands for the `..`, or the path would be that of `x`. A relative path is one from `dir`.
 pub fn with_real_parents(dir: &Path, path: PathBuf) -> PathBuf {
     let mut real = PathBuf::new();
     let mut is_changed = false;
+    let mut ends_nowhere = false;
     if path.components().any(|part| part == Component::ParentDir) {
         for part in path.components() {
+            ends_nowhere = false;
             let is_after_name = matches!(real.components().next_back(), Some(Component::Normal(_)));
             if part == Component::ParentDir && is_after_name {
                 let place = dir.join(&real);
                 if !place.is_dir() {
                     is_changed = true;
+                    ends_nowhere = true;
                     continue;
                 }
                 if place.is_symlink()
@@ -408,6 +412,9 @@ pub fn with_real_parents(dir: &Path, path: PathBuf) -> PathBuf {
             }
             real.push(part);
         }
+    }
+    if ends_nowhere {
+        real.push("_");
     }
     if is_changed { real } else { path }
 }
@@ -576,6 +583,9 @@ mod tests {
             (r"x\..\f", r"x\f"),
             (r"f\..\a", r"f\a"),
             (r"a\..\x\..\..\a", r"a\..\x\a"),
+            (r"a\..", r"a\.."),
+            (r"x\..", r"x\_"),
+            (r"f\..", r"f\_"),
         ] {
             assert_eq!(
                 with_real_parents(Path::new(""), dir.join(path)),

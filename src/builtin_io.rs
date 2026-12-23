@@ -38,13 +38,14 @@ pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
     done
 }
 
-/// Removes a file or a link. Windows has links to folders apart, and refuses them where a file is to be removed. @param path: the file.
+/// Removes a file or a link. Windows has links to folders apart, and refuses them where a file is to be removed; with a `/` at its end a name is a folder. @param path: the file.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
     let done = std::fs::remove_file(path);
     #[cfg(windows)]
     if done.is_err() {
         use std::os::windows::fs::FileTypeExt;
         match path.symlink_metadata().map(|meta| meta.file_type()) {
+            Ok(kind) if kind.is_symlink() && names_folder(path) => return Err(io::ErrorKind::NotADirectory.into()),
             Ok(kind) if kind.is_symlink_dir() => return std::fs::remove_dir(path),
             Ok(kind) if kind.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
             _ => {}
@@ -62,7 +63,27 @@ pub(crate) fn remove_folder(path: &Path) -> io::Result<()> {
     writable_for(path, || std::fs::remove_dir(path))
 }
 
-/// Makes a symbolic link. Windows follows one only if it is written with `\\`, and has links to folders apart: what it is comes from what the link would lead to.
+/// Whether a path says that it is a folder, by a `/` at its end. @param path: the path.
+#[cfg(windows)]
+pub(crate) fn names_folder(path: &Path) -> bool {
+    matches!(path.as_os_str().as_encoded_bytes().last(), Some(b'/' | b'\\'))
+}
+
+/// Makes a hard link. Windows does not say that something is a folder, or which of the two names is at fault. @param from: the file; @param path: its new name.
+pub(crate) fn hard_link(from: &Path, path: &Path) -> io::Result<()> {
+    let Err(e) = std::fs::hard_link(from, path) else { return Ok(()) };
+    if cfg!(unix) {
+        return Err(e);
+    }
+    Err(match from.symlink_metadata() {
+        Err(missing) => unix_error(from, missing),
+        Ok(_) if path.symlink_metadata().is_ok() => io::ErrorKind::AlreadyExists.into(),
+        Ok(meta) if meta.is_dir() && path.parent().is_some_and(Path::is_dir) => io::Error::other("Operation not permitted"),
+        Ok(_) => unix_error(path, e),
+    })
+}
+
+/// Makes a symbolic link. Windows follows one only if it is written with `\\`, has links to folders apart (what it is comes from what the link would lead to), and forbids one where a folder is in the way.
 /// @param to: what it holds; @param path: where it goes.
 pub(crate) fn symbolic_link(to: &str, path: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -71,7 +92,9 @@ pub(crate) fn symbolic_link(to: &str, path: &Path) -> io::Result<()> {
     {
         let leads_to = path.parent().map_or_else(|| to.into(), |folder| folder.join(to));
         let to = to.replace('/', "\\");
-        if leads_to.is_dir() { std::os::windows::fs::symlink_dir(to, path) } else { std::os::windows::fs::symlink_file(to, path) }
+        let made =
+            if leads_to.is_dir() { std::os::windows::fs::symlink_dir(to, path) } else { std::os::windows::fs::symlink_file(to, path) };
+        made.map_err(|e| if path.symlink_metadata().is_ok() { io::ErrorKind::AlreadyExists.into() } else { e })
     }
 }
 
@@ -186,6 +209,12 @@ pub(crate) fn os_error_text(e: &io::Error) -> String {
     if (cfg!(unix) && e.raw_os_error().is_some()) || e.get_ref().is_some() {
         return describe(e);
     }
+    #[cfg(windows)]
+    match e.raw_os_error().and_then(|code| u32::try_from(code).ok()) {
+        Some(windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME) => return "Too many levels of symbolic links".to_owned(),
+        Some(windows_sys::Win32::Foundation::ERROR_FILENAME_EXCED_RANGE) => return "File name too long".to_owned(),
+        _ => {}
+    }
     match e.kind() {
         NotFound => "No such file or directory",
         PermissionDenied => "Permission denied",
@@ -200,6 +229,10 @@ pub(crate) fn os_error_text(e: &io::Error) -> String {
         TooManyLinks => "Too many links",
         ReadOnlyFilesystem => "Read-only file system",
         StorageFull => "No space left on device",
+        QuotaExceeded => "Disk quota exceeded",
+        FileTooLarge => "File too large",
+        ResourceBusy => "Device or resource busy",
+        OutOfMemory => "Cannot allocate memory",
         _ => return describe(e),
     }
     .to_string()
@@ -216,10 +249,20 @@ pub(crate) fn link_text(path: &Path) -> io::Result<String> {
 
 /// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder. @param path: what was looked for; @param e: the error.
 pub(crate) fn unix_error(path: &Path, e: io::Error) -> io::Error {
-    let is_below_file = cfg!(windows)
-        && e.kind() == io::ErrorKind::NotFound
-        && path.parent().is_some_and(|parent| parent.metadata().is_ok_and(|meta| !meta.is_dir()));
-    if is_below_file { io::Error::other("Not a directory") } else { e }
+    let is_below_file =
+        cfg!(windows) && path.ancestors().skip(1).find_map(|above| above.metadata().ok()).is_some_and(|meta| !meta.is_dir());
+    if is_below_file { io::ErrorKind::NotADirectory.into() } else { e }
+}
+
+/// @param path: a path. @returns its last name, without a `/` at the end.
+pub(crate) fn last_name(path: &str) -> &str {
+    let path = path.trim_end_matches(is_separator);
+    path.rsplit(is_separator).next().unwrap_or(path)
+}
+
+/// @param c: a character of a path.
+pub(crate) fn is_separator(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
 }
 
 /// A word quoted for bash. @param word: the word.
@@ -393,6 +436,23 @@ pub(crate) fn arg_texts(args: &[brush_core::commands::CommandArg]) -> Vec<String
 mod tests {
     use super::*;
     use brush_core::rawbytes::{decode, encode, into_lossy, lossy, redecode, restore};
+
+    #[test]
+    fn last_names_come_without_the_slashes() {
+        for (path, name) in [
+            ("a/b", "b"),
+            ("a/b//", "b"),
+            (".", "."),
+            ("./", "."),
+            ("a/..", ".."),
+            ("../", ".."),
+            ("a/.//", "."),
+            ("/", ""),
+            ("..a", "..a"),
+        ] {
+            assert_eq!(last_name(path), name, "{path}");
+        }
+    }
 
     /// Bytes read into the shell come back out as the same bytes, and leave
     /// as text as `from_utf8_lossy` makes them: every one- and two-byte input,

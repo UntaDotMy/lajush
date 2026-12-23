@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use crate::builtin_io::{gnu_quote, unix_error};
+use crate::builtin_io::{gnu_quote, is_separator, last_name, unix_error};
 use crate::getopt::{Item, Spec, scan};
 use crate::ls::quoteaf;
 use crate::mode::{self, Change};
@@ -77,26 +77,43 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     status
 }
 
-/// Makes a folder; with `-p` those above it first, where they are not there; what `x/..` stands for on Windows is only known once there is an `x`. An error comes with the name it is about.
+/// Makes a folder; with `-p` those above it first, where they are not there. An error comes with the name it is about.
 /// @param io: the command's streams. @param name: the folder. @param o: what was asked for.
 fn make<'n>(io: &mut Io, name: &'n str, o: &Options) -> Result<(), (&'n str, io::Error)> {
     if name.is_empty() {
         return Err((name, io::ErrorKind::NotFound.into()));
     }
-    let mut path = io.path(name);
-    let mut made = create(&path, o.mode.as_deref());
-    if made.is_err() && o.has_parents && !path.is_dir() {
+    let mut made = make_one(io, name, o);
+    if made.is_err() && o.has_parents && !io.path(name).is_dir() {
         make_above(io, name, o)?;
-        path = io.path(name);
-        made = create(&path, o.mode.as_deref());
+        made = make_one(io, name, o);
     }
     match made {
         Ok(()) => tell(io, name, o),
-        Err(_) if o.has_parents && path.is_dir() => {}
-        Err(_) if cfg!(windows) && path.symlink_metadata().is_ok() => return Err((name, io::ErrorKind::AlreadyExists.into())),
-        Err(e) => return Err((name, unix_error(&path, e))),
+        Err(_) if o.has_parents && io.path(name).is_dir() => {}
+        Err(e) => return Err((name, e)),
     }
     Ok(())
+}
+
+/// Makes the last folder of a path. Windows would make `x` for `x/.`, and what `x/..` stands for there is only known once there is an `x`; nor does it always say that something is in the way.
+/// @param io: the command's streams. @param name: the folder. @param o: what was asked for.
+fn make_one(io: &Io, name: &str, o: &Options) -> io::Result<()> {
+    let path = io.path(name);
+    if cfg!(unix) {
+        return create(&path, o.mode.as_deref());
+    }
+    let last = last_name(name);
+    if matches!(last, "." | "..") {
+        let above = io.path(name.trim_end_matches(is_separator).strip_suffix(last).filter(|above| !above.is_empty()).unwrap_or("."));
+        return Err(match above.metadata() {
+            Ok(meta) if meta.is_dir() => io::ErrorKind::AlreadyExists.into(),
+            Ok(_) => io::ErrorKind::NotADirectory.into(),
+            Err(e) => unix_error(&above, e),
+        });
+    }
+    create(&path, o.mode.as_deref())
+        .map_err(|e| if path.symlink_metadata().is_ok() { io::ErrorKind::AlreadyExists.into() } else { unix_error(&path, e) })
 }
 
 /// Makes the folders above one, from the outermost. @param io: the command's streams; @param name: the folder; @param o: what was asked for.
@@ -125,11 +142,6 @@ fn tell(io: &mut Io, name: &str, o: &Options) {
     if o.is_verbose {
         let _ = writeln!(io.out, "mkdir: created directory {}", quoteaf(name.as_bytes()));
     }
-}
-
-/// @param c: a character of a path.
-fn is_separator(c: char) -> bool {
-    c == '/' || (cfg!(windows) && c == '\\')
 }
 
 /// Makes one folder, at no time open to more than was asked for. @param path: where; @param changes: its mode, if not what the umask leaves.

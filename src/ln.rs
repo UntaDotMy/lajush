@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::builtin_io::{move_over, remove, symbolic_link, unix_error};
+use crate::builtin_io::{hard_link, is_separator, last_name, move_over, remove, symbolic_link, unix_error};
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::layout::same_file;
 use crate::ls::{quoteaf, quotef};
@@ -229,17 +229,6 @@ fn is_target(io: &Io, name: &str, is_second: bool) -> Result<(), String> {
     }
 }
 
-/// @param path: a path. @returns its last name, without a `/` at the end.
-fn last_name(path: &str) -> &str {
-    let path = path.trim_end_matches(is_separator);
-    path.rsplit(is_separator).next().unwrap_or(path)
-}
-
-/// @param c: a character of a path.
-fn is_separator(c: char) -> bool {
-    c == '/' || (cfg!(windows) && c == '\\')
-}
-
 /// One run of `ln`.
 struct Links<'a, 'b> {
     io: &'a mut Io<'b>,
@@ -333,11 +322,7 @@ impl Links<'_, '_> {
             Err(io::ErrorKind::NotFound.into())
         } else {
             let from = self.io.path(file);
-            if self.o.follows {
-                from.canonicalize().and_then(|from| std::fs::hard_link(from, path))
-            } else {
-                std::fs::hard_link(from, path)
-            }
+            if self.o.follows { from.canonicalize().and_then(|from| hard_link(&from, path)) } else { hard_link(&from, path) }
         };
         made.map_err(|e| unix_error(path, e))
     }
@@ -473,9 +458,7 @@ fn link(io: &mut Io, args: &[&str]) -> u8 {
         [_, _, extra, ..] => return io.misused("link", &format!("extra operand {}", quoteaf(extra.as_bytes()))),
     };
     let path = io.path(to);
-    let done =
-        if from.is_empty() || to.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { std::fs::hard_link(io.path(from), &path) };
-    match done.map_err(|e| unix_error(&path, e)) {
+    match if from.is_empty() || to.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { hard_link(&io.path(from), &path) } {
         Ok(()) => 0,
         Err(e) => {
             let (from, to) = (quoteaf(from.as_bytes()), quoteaf(to.as_bytes()));

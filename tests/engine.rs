@@ -4199,6 +4199,60 @@ fn oracle_goldens_match() {
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
 }
 
+/// A `/`, `/.` or `/..` at the end of a name says that it is a folder, which Windows overlooks: it would remove a link by such a name, or make what stands before it. The answers are GNU's.
+#[test]
+fn an_end_that_says_folder_is_heeded() {
+    let dir = fresh_dir("says_folder");
+    let script = r#"r() { "$@" 2>&1; echo "[$?]"; }
+mkdir d; ln -s d k; echo 1 > f; ln -s f l; ln -s no m
+r unlink k/; r unlink l/; r unlink m/; r unlink d/
+r touch no/..; r touch f/..; r touch k/..
+r mkdir no/..; r mkdir f/.; r mkdir d/..; r mkdir -p no/../x/.
+r link d e; r link none f/x; r link f f/x/y; r ln -s f f/x/y; r mkdir -p f/x/y
+ls"#;
+    let want = "unlink: cannot unlink 'k/': Not a directory
+[1]
+unlink: cannot unlink 'l/': Not a directory
+[1]
+unlink: cannot unlink 'm/': Not a directory
+[1]
+unlink: cannot unlink 'd/': Is a directory
+[1]
+touch: cannot touch 'no/..': No such file or directory
+[1]
+touch: cannot touch 'f/..': Not a directory
+[1]
+[0]
+mkdir: cannot create directory 'no/..': No such file or directory
+[1]
+mkdir: cannot create directory 'f/.': Not a directory
+[1]
+mkdir: cannot create directory 'd/..': File exists
+[1]
+[0]
+link: cannot create link 'e' to 'd': Operation not permitted
+[1]
+link: cannot create link 'f/x' to 'none': No such file or directory
+[1]
+link: cannot create link 'f/x/y' to 'f': Not a directory
+[1]
+ln: failed to create symbolic link 'f/x/y': Not a directory
+[1]
+mkdir: cannot create directory 'f': Not a directory
+[1]
+d
+f
+k
+l
+m
+no
+x
+";
+    let got = lajush_raw(&dir, &["run", "--cap", "0", script], &[], None);
+    assert_eq!(String::from_utf8_lossy(&got.stdout), want);
+    assert_eq!((String::from_utf8_lossy(&got.stderr).as_ref(), got.code), ("", Some(0)));
+}
+
 /// Starts `lajush sleep SECS`: a process whose id `tail --pid` can wait for.
 fn sleeper(secs: &str) -> std::process::Child {
     Command::new(env!("CARGO_BIN_EXE_lajush"))

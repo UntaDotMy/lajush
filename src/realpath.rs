@@ -355,7 +355,7 @@ fn resolve(io: &Io, here: &mut Option<Real>, name: &str, how: How) -> io::Result
     if how.then_follows { walk(Real::default(), real.path().as_os_str(), how.need, true) } else { Ok(real) }
 }
 
-/// Goes through a path name by name.
+/// Goes through a path name by name. On Windows the names of what is there are then those that the folders have: `RUNNER~1` and other letters find it as well.
 /// @param at: where a relative one begins; @param name: the path; @param need: what has to be there; @param follows: whether links are followed.
 fn walk(mut at: Real, name: &OsStr, need: Need, follows: bool) -> io::Result<Real> {
     let mut left = VecDeque::new();
@@ -398,7 +398,28 @@ fn walk(mut at: Real, name: &OsStr, need: Need, follows: bool) -> io::Result<Rea
             }
         }
     }
+    #[cfg(windows)]
+    if follows {
+        name_truly(&mut at);
+    }
     Ok(at)
+}
+
+/// Puts the names that the folders themselves have in the place of the short ones and those in other letters. @param real: a path without links, of which not all has to be there.
+#[cfg(windows)]
+fn name_truly(real: &mut Real) {
+    for count in (1..=real.names.len()).rev() {
+        let mut path = real.root.clone();
+        path.extend(&real.names[..count]);
+        let Ok(found) = path.canonicalize() else { continue };
+        // @param part: a part of the path.
+        let is_name = |part: &std::path::Component| matches!(part, std::path::Component::Normal(_));
+        let names: Vec<OsString> = found.components().filter(is_name).map(|part| part.as_os_str().to_owned()).collect();
+        if let Some(first) = names.len().checked_sub(count) {
+            real.names.splice(..count, names.into_iter().skip(first));
+        }
+        return;
+    }
 }
 
 /// How many links one path may lead through: a link to a path below itself has no end.
