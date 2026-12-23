@@ -1,6 +1,6 @@
 //! `date` after GNU coreutils 9.12: options, texts for a date, formats and messages. See `docs/file-tools.md`.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::time::SystemTime;
 
 use brush_core::strftime::Moment;
@@ -230,7 +230,8 @@ fn lines(io: &mut Io, name: &str, style: &Style) -> u8 {
         match io.opener(name)() {
             Ok(input) => input,
             Err(e) => {
-                io.complain_io("date", &shown, &e);
+                let what = if e.kind() == ErrorKind::IsADirectory { format!("{shown}: read error") } else { shown };
+                io.complain_io("date", &what, &e);
                 return 1;
             }
         }

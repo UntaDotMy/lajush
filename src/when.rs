@@ -733,7 +733,7 @@ impl Said<'_> {
         let mut at = placed(local, is_summer, 0, zone);
         let mut east = offset(at, zone);
         if at + east != local {
-            east = self.zone?;
+            east = self.zone.filter(|_| is_summer != Some(true))?;
             at = local - east;
         }
         let (mut month, mut day) = (year * 12 + self.month - 1, self.day);
@@ -843,6 +843,14 @@ fn placed(local: i64, is_summer: Option<bool>, near: i64, zone: &TimeZone) -> i6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Midnight in UTC, asked for in the first half hour of a summer time that began after midnight: GNU finds no such time.
+    #[test]
+    fn a_zone_alone_fails_where_summer_time_has_just_begun() {
+        let zone = zone_named("Australia/Lord_Howe");
+        assert_eq!(meant("UTC", (1_601_740_800, 0), &zone), None);
+        assert_eq!(meant("UTC 00:00", (1_601_740_800, 0), &zone), Some((1_601_769_600, 0)));
+    }
 
     /// Texts that count from now, answered by GNU date 9.4 with its clock at 02:05:05 on the day New York's summer time ended.
     #[test]

@@ -537,7 +537,7 @@ date -u x
 date -d @1 -d @2 +%s
 date -d @1 -s @2 --bad
 TZ=Asia/Tokyo date -d @0
-TZ= date -d @0
+TZ=: date -u -d @0
 TZ=XYZ-3:30 date -d @0
 TZ=nowhere date -d @0
 TZ=EST5EDT date -d '2020-07-01'
