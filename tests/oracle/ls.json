@@ -3,7 +3,7 @@
     "version": "ls (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/ls",
     "locale": "C.UTF-8",
-    "commit": "28b17c750eddfb881ae3672527f464d1dcb8c559"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -483,6 +483,18 @@
     {
       "cmd": "ls -R h sub",
       "stdout": "h:\nw.exe\ny\nz~\n\nsub:\nx.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls p -l; echo \"[$?]\"; rm -r p",
+      "stdout": "p:\na\n[2]\n",
+      "stderr": "ls: cannot access '-l': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls -1 p; echo \"[$?]\"; rm -r p",
+      "stdout": "a\n[0]\n",
       "stderr": "",
       "status": 0
     }

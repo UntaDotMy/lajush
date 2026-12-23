@@ -3,7 +3,7 @@
     "version": "rm (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/rm",
     "locale": "C.UTF-8",
-    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -298,6 +298,12 @@
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r rm --f no; r rm --o no; r rm --ver no no2 | head -c 5; r rm --verbos=1 no; r rm --re=1 no; cd ../..; rm -rf t",
       "stdout": "[0]\nrm: cannot remove 'no': No such file or directory\n[1]\nrm: orm: option '--verbose' doesn't allow an argument\nTry 'rm --help' for more information.\n[1]\nrm: option '--recursive' doesn't allow an argument\nTry 'rm --help' for more information.\n[1]\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mkdir a; POSIXLY_CORRECT=1 rm a -r; echo \"[$?]\"; ls -1; cd ..; rm -r t",
+      "stdout": "[1]\na\n",
+      "stderr": "rm: cannot remove 'a': Is a directory\nrm: cannot remove '-r': No such file or directory\n",
       "status": 0
     }
   ]

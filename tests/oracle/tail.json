@@ -3,7 +3,7 @@
     "version": "tail (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tail",
     "locale": "C.UTF-8",
-    "commit": "3b15987e3197a4f1a6b829028f8f47f1c9ddb7af"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -29,6 +29,12 @@
       "stdout": "",
       "stderr": "tail: invalid PID: ‘x\\t’\n",
       "status": 1
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' > p1; POSIXLY_CORRECT=1 tail p1 -n1; echo \"[$?]\"; rm p1",
+      "stdout": "==> p1 <==\na\nb\n[1]\n",
+      "stderr": "tail: cannot open '-n1' for reading: No such file or directory\n",
+      "status": 0
     }
   ]
 }

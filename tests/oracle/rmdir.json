@@ -3,7 +3,7 @@
     "version": "rmdir (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/rmdir",
     "locale": "C.UTF-8",
-    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -58,6 +58,12 @@
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r rmdir -x; r rmdir --foo; r rmdir --p no; r rmdir --; r rmdir -pv; r rmdir --i no; mkdir ./-a; r rmdir -a; r rmdir -- -a; ls; cd ../..; rm -rf t",
       "stdout": "rmdir: invalid option -- 'x'\nTry 'rmdir --help' for more information.\n[1]\nrmdir: unrecognized option '--foo'\nTry 'rmdir --help' for more information.\n[1]\nrmdir: failed to remove 'no': No such file or directory\n[1]\nrmdir: missing operand\nTry 'rmdir --help' for more information.\n[1]\nrmdir: missing operand\nTry 'rmdir --help' for more information.\n[1]\nrmdir: failed to remove 'no': No such file or directory\n[1]\nrmdir: invalid option -- 'a'\nTry 'rmdir --help' for more information.\n[1]\n[0]\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mkdir a; POSIXLY_CORRECT=1 rmdir a -v; echo \"[$?]\"; ls -1; cd ..; rm -r t",
+      "stdout": "[1]\n",
+      "stderr": "rmdir: failed to remove '-v': No such file or directory\n",
       "status": 0
     }
   ]

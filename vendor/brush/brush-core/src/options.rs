@@ -210,15 +210,15 @@ pub struct RuntimeOptions {
 impl RuntimeOptions {
     /// Turns POSIX mode on or off, and with it, as bash does, the options that it brings; errors
     /// in command substitutions still count once it's off.
-    /// @param is_on: whether it's to be on.
-    pub const fn follow_posix(&mut self, is_on: bool) {
-        if is_on == self.posix_mode {
+    /// @param on: whether it's to be on.
+    pub const fn follow_posix(&mut self, on: bool) {
+        if on == self.posix_mode {
             return;
         }
-        self.posix_mode = is_on;
-        self.expand_aliases = is_on || self.interactive;
-        self.shift_verbose = is_on;
-        if is_on {
+        self.posix_mode = on;
+        self.expand_aliases = on || self.interactive;
+        self.shift_verbose = on;
+        if on {
             self.interactive_comments = true;
             self.source_builtin_searches_path = true;
             self.command_subst_inherits_errexit = true;

@@ -3,7 +3,7 @@
     "version": "touch (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/touch",
     "locale": "C.UTF-8",
-    "commit": "18c2a4e55b381967a6c8bfc9646f5a4682546517"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -531,6 +531,12 @@
     {
       "cmd": ": > f; find f -exec touch -d @9 {} +; stat -c '%X %Y' f",
       "stdout": "9 9\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir p; cd p; POSIXLY_CORRECT=1 touch a -c; echo \"[$?]\"; ls -1; cd ..; rm -r p",
+      "stdout": "[0]\n-c\na\n",
       "stderr": "",
       "status": 0
     }

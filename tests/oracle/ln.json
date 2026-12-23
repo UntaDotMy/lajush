@@ -3,7 +3,7 @@
     "version": "ln (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/ln",
     "locale": "C.UTF-8",
-    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -178,6 +178,12 @@
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > f; r ln -d f g; r ln --directory f h; r ln -F f i; r ln --no f j; r ln --no-d -s f j; r ln --sy --v f k; r ln --sy --verb f k; ls; cd ../..; rm -rf t",
       "stdout": "[0]\n[0]\n[0]\nln: option '--no' is ambiguous; possibilities: '--no-dereference' '--no-target-directory'\nTry 'ln --help' for more information.\n[1]\n[0]\nln: option '--v' is ambiguous; possibilities: '--verbose' '--version'\nTry 'ln --help' for more information.\n[1]\n'k' -> 'f'\n[0]\nf\ng\nh\ni\nj\nk\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; POSIXLY_CORRECT=1 ln x -s y; echo \"[$?]\"; ls -1; cd ..; rm -r t",
+      "stdout": "[1]\n",
+      "stderr": "ln: target 'y': No such file or directory\n",
       "status": 0
     }
   ]

@@ -3,7 +3,7 @@
     "version": "head (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/head",
     "locale": "C.UTF-8",
-    "commit": "819373c400a33db0c51259118567f4ea7af13f87"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -436,6 +436,12 @@
       "cmd": "head --q words.txt; echo $?",
       "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n0\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' > p1; POSIXLY_CORRECT=1 head p1 -n1; echo \"[$?]\"; rm p1",
+      "stdout": "==> p1 <==\na\nb\n[1]\n",
+      "stderr": "head: cannot open '-n1' for reading: No such file or directory\n",
       "status": 0
     }
   ]

@@ -38,13 +38,13 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     }
 
     /// Turns POSIX mode on or off, and `POSIXLY_CORRECT` with it.
-    /// @param is_on: whether it's to be on.
-    pub fn set_posix_mode(&mut self, is_on: bool) -> Result<(), error::Error> {
-        self.options.follow_posix(is_on);
-        if self.env.asks_for_posix() == is_on {
+    /// @param on: whether it's to be on.
+    pub fn set_posix_mode(&mut self, on: bool) -> Result<(), error::Error> {
+        self.options.follow_posix(on);
+        if self.env.asks_for_posix() == on {
             return Ok(());
         }
-        self.env.ask_for_posix(is_on)
+        self.env.ask_for_posix(on)
     }
 
     /// Whether the locale the shell's variables name is the `C` one, where every byte is a

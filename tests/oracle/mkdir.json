@@ -3,7 +3,7 @@
     "version": "mkdir (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/mkdir",
     "locale": "C.UTF-8",
-    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -67,34 +67,40 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; umask 0777; r mkdir -p u/v/w; umask 077; r mkdir -p y/v/w; umask 0277; r mkdir -p i/j; stat -c '%a %n' u u/v y y/v y/v/w i i/j; chmod 700 u/v/w i/j; cd ../..; rm -rf t",
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; umask 0777; r mkdir -p u/v/w; umask 077; r mkdir -p y/v/w; umask 0277; r mkdir -p i/j; stat -c '%a %n' u u/v y y/v y/v/w i i/j; chmod 700 u u/v u/v/w i i/j; cd ../..; rm -rf t",
       "stdout": "[0]\n[0]\n[0]\n300 u\n300 u/v\n700 y\n700 y/v\n700 y/v/w\n700 i\n500 i/j\n",
-      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
-      "status": 1
+      "stderr": "",
+      "status": 0
     },
     {
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir g; chmod 2775 g; umask 022; r mkdir g/a; r mkdir -m 755 g/b; r mkdir -m 00755 g/c; r mkdir -m u=rwx g/d; r mkdir -m g-s g/e; r mkdir -p g/f/h; stat -c '%a %n' g/* g/f/h; cd ../..; rm -rf t",
       "stdout": "[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n2755 g/a\n2755 g/b\n755 g/c\n2777 g/d\n777 g/e\n2755 g/f\n2755 g/f/h\n",
-      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
-      "status": 1
+      "stderr": "",
+      "status": 0
     },
     {
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir -m foo x; r mkdir -m '' x; r mkdir -m 8 x; r mkdir -m 77777 x; r mkdir -m u+q x; r mkdir -m u x; ls; cd ../..; rm -rf t",
-      "stdout": "mkdir: invalid mode ‘foo’\n[1]\nmkdir: invalid mode ‘’\n[1]\nmkdir: invalid mode ‘8’\n[1]\nmkdir: invalid mode ‘77777’\n[1]\nmkdir: invalid mode ‘u+q’\n[1]\nmkdir: invalid mode ‘u’\n[1]\nu\n",
-      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
-      "status": 1
+      "stdout": "mkdir: invalid mode ‘foo’\n[1]\nmkdir: invalid mode ‘’\n[1]\nmkdir: invalid mode ‘8’\n[1]\nmkdir: invalid mode ‘77777’\n[1]\nmkdir: invalid mode ‘u+q’\n[1]\nmkdir: invalid mode ‘u’\n[1]\n",
+      "stderr": "",
+      "status": 0
     },
     {
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; chmod 500 d; r mkdir d/x; r mkdir -p d/x/y; r mkdir -p d d/; chmod 700 d; ls d; cd ../..; rm -rf t",
       "stdout": "mkdir: cannot create directory ‘d/x’: Permission denied\n[1]\nmkdir: cannot create directory ‘d/x’: Permission denied\n[1]\n[0]\n",
-      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
-      "status": 1
+      "stderr": "",
+      "status": 0
     },
     {
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir -x; r mkdir --foo; r mkdir -m; r mkdir --mode; r mkdir --pa a/b; r mkdir -Z c; r mkdir --context d; r mkdir --context=foo e; r mkdir --v f; r mkdir -- -x; ls; cd ../..; rm -rf t",
-      "stdout": "mkdir: invalid option -- 'x'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: unrecognized option '--foo'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: option requires an argument -- 'm'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: option '--mode' requires an argument\nTry 'mkdir --help' for more information.\n[1]\n[0]\n[0]\n[0]\nmkdir: warning: ignoring --context; it requires an SELinux/SMACK-enabled kernel\n[0]\nmkdir: option '--v' is ambiguous; possibilities: '--verbose' '--version'\nTry 'mkdir --help' for more information.\n[1]\n[0]\n-x\na\nc\nd\ne\nu\n",
-      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
-      "status": 1
+      "stdout": "mkdir: invalid option -- 'x'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: unrecognized option '--foo'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: option requires an argument -- 'm'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: option '--mode' requires an argument\nTry 'mkdir --help' for more information.\n[1]\n[0]\n[0]\n[0]\nmkdir: warning: ignoring --context; it requires an SELinux/SMACK-enabled kernel\n[0]\nmkdir: option '--v' is ambiguous; possibilities: '--verbose' '--version'\nTry 'mkdir --help' for more information.\n[1]\n[0]\n-x\na\nc\nd\ne\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; POSIXLY_CORRECT=1 mkdir a -p; echo \"[$?]\"; ls -1; cd ..; rm -r t",
+      "stdout": "[0]\n-p\na\n",
+      "stderr": "",
+      "status": 0
     }
   ]
 }

@@ -3,7 +3,7 @@
     "version": "realpath (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/realpath",
     "locale": "C.UTF-8",
-    "commit": "3ca718cc26939747740cdc5cf5a9c467a2696894"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -190,6 +190,12 @@
       "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; realpath -z . x | sed 's|[^\\x00]*/||g' | tr '\\0' '\\n'; r -- -x; r --canonicalize-ex x; r --str x --phy; cd ..; rm -rf t",
       "stdout": "t\nx\n./-x\n0\n1\n./x\n0\n",
       "stderr": "realpath: x: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir p; cd p; POSIXLY_CORRECT=1 realpath . -z | sed 's/.*p$/p/'; cd ..; rm -r p",
+      "stdout": "p\n/home/runner/work/_temp/work-realpath/p/-z\n",
+      "stderr": "",
       "status": 0
     }
   ]
