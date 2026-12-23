@@ -252,7 +252,7 @@ fn folders(
 /// @param io: the command's streams. @param args: its arguments.
 fn readlink(io: &mut Io, args: &[&str]) -> u8 {
     let mut need = None;
-    let mut is_loud = io.env("POSIXLY_CORRECT").is_some();
+    let mut is_loud = false;
     let (mut is_bare, mut end) = (false, b'\n');
     let mut files = Vec::new();
     for item in scan(args, &READLINK) {
@@ -274,6 +274,7 @@ fn readlink(io: &mut Io, args: &[&str]) -> u8 {
     if files.is_empty() {
         return misused(io, "readlink", "missing operand");
     }
+    is_loud |= io.env("POSIXLY_CORRECT").is_some();
     if is_bare && files.len() > 1 {
         io.complain("readlink", "ignoring --no-newline with multiple arguments");
         is_bare = false;

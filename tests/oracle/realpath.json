@@ -1,0 +1,196 @@
+{
+  "oracle": {
+    "version": "realpath (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/realpath",
+    "locale": "C.UTF-8",
+    "commit": "3ca718cc26939747740cdc5cf5a9c467a2696894"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; r .; r x; r -e x; r x/y; r -E x/y; r -m x/y; cd ..; rm -rf t",
+      "stdout": ".\n0\n./x\n0\n1\n1\n1\n./x/y\n0\n",
+      "stderr": "realpath: x: No such file or directory\nrealpath: x/y: No such file or directory\nrealpath: x/y: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir d; r d/ d/. d/.. d/../d d//x d/x/y; r x/; r x/.; r x/..; cd ..; rm -rf t",
+      "stdout": "./d\n./d\n.\n./d\n./d/x\n1\n./x\n0\n1\n1\n",
+      "stderr": "realpath: d/x/y: No such file or directory\nrealpath: x/.: No such file or directory\nrealpath: x/..: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir d; : > d/f; r d/f/ d/f/. d/f/x d/f/..; cd ..; rm -rf t",
+      "stdout": "1\n",
+      "stderr": "realpath: d/f/: Not a directory\nrealpath: d/f/.: Not a directory\nrealpath: d/f/x: Not a directory\nrealpath: d/f/..: Not a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir d; : > d/f; r -m d/f/ d/f/x d/f/../g no/such/../z; cd ..; rm -rf t",
+      "stdout": "./d/f\n./d/f/x\n./d/g\n./no/z\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir d; : > d/f; r -e d/f/ d/f d d/ d/. d/x; cd ..; rm -rf t",
+      "stdout": "./d/f\n./d\n./d\n./d\n1\n",
+      "stderr": "realpath: d/f/: Not a directory\nrealpath: d/x: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; r -eE x; r -me x; r -em x/y; r -Em x/y; r -mE x/y; cd ..; rm -rf t",
+      "stdout": "./x\n0\n1\n./x/y\n0\n./x/y\n0\n1\n",
+      "stderr": "realpath: x: No such file or directory\nrealpath: x/y: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; : > d/f; r k k/ k/.. k/../f; cd ..; rm -rf t",
+      "stdout": "./d/e\n./d/e\n./d\n./d/f\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; r -s k k/ k/.. k/../f k/x/y; cd ..; rm -rf t",
+      "stdout": "./k\n./k\n.\n./f\n./k/x/y\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; r -L k k/ k/.. k/../f; cd ..; rm -rf t",
+      "stdout": "./d/e\n./d/e\n.\n./f\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p d/e; ln -s d/e k; r -Ls k; r -sL k; r -sP k; r -LP k/../f; cd ..; rm -rf t",
+      "stdout": "./k\n0\n./d/e\n0\n./d/e\n0\n./d/f\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; ln -s a b; ln -s b a; r a; r -m a a/x; r -s a; r -e -s a; cd ..; rm -rf t",
+      "stdout": "1\n./a\n./a/x\n0\n1\n1\n",
+      "stderr": "realpath: a: Too many levels of symbolic links\nrealpath: a: Too many levels of symbolic links\nrealpath: a: Too many levels of symbolic links\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; ln -s no k; r k k/ k/x; r -e k; r -m k/x; r -es k; cd ..; rm -rf t",
+      "stdout": "./no\n./no\n1\n1\n./no/x\n0\n1\n",
+      "stderr": "realpath: k/x: No such file or directory\nrealpath: k: No such file or directory\nrealpath: k: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir d; ln -s \"$PWD/d\" k; cd k; realpath . x .. | sed \"s|^$(cd -P ..; pwd)|.|\"; cd ..; cd ..; rm -rf t",
+      "stdout": "./d\n./d/x\n.\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir d; ln -s ../x d/k; r d/k d/k/..; : > x; r d/k d/k/ d/k/..; r -m d/k/..; cd ..; rm -rf t",
+      "stdout": "./x\n1\n./x\n1\n.\n0\n",
+      "stderr": "realpath: d/k/..: No such file or directory\nrealpath: d/k/: Not a directory\nrealpath: d/k/..: Not a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b; ln -s a k1; ln -s k1/b k2; ln -s k2/../c k3; r k1 k2 k3; r -e k3; cd ..; rm -rf t",
+      "stdout": "./a\n./a/b\n./a/c\n0\n1\n",
+      "stderr": "realpath: k3: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b/c x; r --relative-to=a a/b a a/b/c x . no; r --relative-to a/b a/b a a/b/c x .; cd ..; rm -rf t",
+      "stdout": "b\n.\nb/c\n../x\n..\n../no\n0\n.\n..\nc\n../../x\n../..\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b/c x; r --relative-base=a a/b a a/b/c x .; r --relative-base=. a/b a .; cd ..; rm -rf t",
+      "stdout": "b\n.\nb/c\n./x\n.\n0\na/b\na\n.\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir -p a/b/c x; r --relative-base=a --relative-to=a/b a/b a a/b/c x .; r --relative-base=a/b --relative-to=a a/b a a/b/c x .; cd ..; rm -rf t",
+      "stdout": ".\n..\nc\n./x\n.\n0\n./a/b\n./a\n./a/b/c\n./x\n.\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir a; r --relative-to=no/such a; r -m --relative-to=no/such a; r -e --relative-to=no a; r -q --relative-to=no/such a; cd ..; rm -rf t",
+      "stdout": "1\n../../a\n0\n1\n1\n",
+      "stderr": "realpath: no/such: No such file or directory\nrealpath: no: No such file or directory\nrealpath: no/such: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; : > f; r -e --relative-to=f f; r --relative-to=f f; r -e --relative-base=f f; cd ..; rm -rf t",
+      "stdout": "1\n.\n0\n1\n",
+      "stderr": "realpath: f: Not a directory\nrealpath: f: Not a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir a; ln -s a k; r --relative-to=k a k; r -s --relative-to=k a k; cd ..; rm -rf t",
+      "stdout": ".\n.\n0\n../a\n.\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "realpath --relative-to=/ / /no-such; realpath -m --relative-to=/no/such / /no; realpath -m --relative-base=/no /no /no/x /",
+      "stdout": ".\nno-such\n../..\n..\n.\nx\n/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "realpath -m / // /// /.. /../no //no /no/../no | sed \"s|^$(realpath /)|/|\"",
+      "stdout": "/\n/\n/\n/\n/no\n/no\n/no\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; r ''; r -m ''; r 'a b' \"it's\"; r -e 'a b' \"it's\"; r -q no/x; r -qe no x; cd ..; rm -rf t",
+      "stdout": "1\n1\n./a b\n./it's\n0\n1\n1\n1\n",
+      "stderr": "realpath: '': No such file or directory\nrealpath: '': No such file or directory\nrealpath: 'a b': No such file or directory\nrealpath: \"it's\": No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "realpath; echo $?",
+      "stdout": "1\n",
+      "stderr": "realpath: missing operand\nTry 'realpath --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "realpath --foo; echo $?",
+      "stdout": "1\n",
+      "stderr": "realpath: unrecognized option '--foo'\nTry 'realpath --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "realpath --relative; echo $?",
+      "stdout": "1\n",
+      "stderr": "realpath: option '--relative' is ambiguous; possibilities: '--relative-to' '--relative-base'\nTry 'realpath --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "realpath -x; echo $?",
+      "stdout": "1\n",
+      "stderr": "realpath: invalid option -- 'x'\nTry 'realpath --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "realpath --relative-to; echo $?",
+      "stdout": "1\n",
+      "stderr": "realpath: option '--relative-to' requires an argument\nTry 'realpath --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "realpath --c; echo $?",
+      "stdout": "1\n",
+      "stderr": "realpath: option '--c' is ambiguous; possibilities: '--canonicalize' '--canonicalize-existing' '--canonicalize-missing'\nTry 'realpath --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { realpath \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; realpath -z . x | sed 's|[^\\x00]*/||g' | tr '\\0' '\\n'; r -- -x; r --canonicalize-ex x; r --str x --phy; cd ..; rm -rf t",
+      "stdout": "t\nx\n./-x\n0\n1\n./x\n0\n",
+      "stderr": "realpath: x: No such file or directory\n",
+      "status": 0
+    }
+  ]
+}

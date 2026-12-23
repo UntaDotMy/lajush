@@ -1,0 +1,94 @@
+{
+  "oracle": {
+    "version": "readlink (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/readlink",
+    "locale": "C.UTF-8",
+    "commit": "3ca718cc26939747740cdc5cf5a9c467a2696894"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; ln -s no k; r k; r k/; r x; r -v x; : > f; r -v f; r f; r -v . k; cd ..; rm -rf t",
+      "stdout": "no\n0\n1\n1\n1\n1\n1\nno\n1\n",
+      "stderr": "readlink: x: No such file or directory\nreadlink: f: Invalid argument\nreadlink: .: Invalid argument\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; ln -s no k; readlink -n k; echo; readlink -n k k; echo $?; readlink -nz k | od -An -c; readlink -z k k | od -An -c; cd ..; rm -rf t",
+      "stdout": "no\nno\nno\n0\n   n   o\n   n   o  \\0   n   o  \\0\n",
+      "stderr": "readlink: ignoring --no-newline with multiple arguments\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; ln -s no k; r -f k; r -f k/; r -f k/x; r -e k; r -ve k; r -m k/x/y; cd ..; rm -rf t",
+      "stdout": "./no\n0\n./no\n0\n1\n1\n1\n./no/x/y\n0\n",
+      "stderr": "readlink: k: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; r -f ''; r -vf ''; r -v ''; r ''; cd ..; rm -rf t",
+      "stdout": "1\n1\n1\n1\n",
+      "stderr": "readlink: '': No such file or directory\nreadlink: '': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; r -f no/x; r -vf no/x; r -qvf no/x; r -vqf no/x; r -vsf no/x; r --verbose --canonicalize no/x; cd ..; rm -rf t",
+      "stdout": "1\n1\n1\n1\n1\n1\n",
+      "stderr": "readlink: no/x: No such file or directory\nreadlink: no/x: No such file or directory\nreadlink: no/x: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; : > f; r -vf f/x; r -vf f/; r -ve f/; r -m f/x; r -ve f; cd ..; rm -rf t",
+      "stdout": "1\n1\n1\n./f/x\n0\n./f\n0\n",
+      "stderr": "readlink: f/x: Not a directory\nreadlink: f/: Not a directory\nreadlink: f/: Not a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; ln -s 'a b' k; r k; r -f k; r -vf 'n o/x'; cd ..; rm -rf t",
+      "stdout": "a b\n0\n./a b\n0\n1\n",
+      "stderr": "readlink: 'n o/x': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; ln -s a b; ln -s b a; r a; r -vf a; r -m a; r -ve a/x; cd ..; rm -rf t",
+      "stdout": "b\n0\n1\n./a\n0\n1\n",
+      "stderr": "readlink: a: Too many levels of symbolic links\nreadlink: a/x: Too many levels of symbolic links\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; r() { readlink \"$@\" | sed \"s|^$PWD|.|\"; echo ${PIPESTATUS[0]}; }; mkdir d; ln -s d k; r -f k/x k/.. .; r -fe k/x; r -ef k/x; r -v d d/../k; cd ..; rm -rf t",
+      "stdout": "./d/x\n.\n.\n0\n1\n./d/x\n0\nd\n1\n",
+      "stderr": "readlink: d: Invalid argument\n",
+      "status": 0
+    },
+    {
+      "cmd": "readlink; echo $?",
+      "stdout": "1\n",
+      "stderr": "readlink: missing operand\nTry 'readlink --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "readlink -k; echo $?",
+      "stdout": "1\n",
+      "stderr": "readlink: invalid option -- 'k'\nTry 'readlink --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "readlink --canon; echo $?",
+      "stdout": "1\n",
+      "stderr": "readlink: option '--canon' is ambiguous; possibilities: '--canonicalize' '--canonicalize-existing' '--canonicalize-missing'\nTry 'readlink --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "readlink --can x; echo $?",
+      "stdout": "1\n",
+      "stderr": "readlink: option '--can' is ambiguous; possibilities: '--canonicalize' '--canonicalize-existing' '--canonicalize-missing'\nTry 'readlink --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "POSIXLY_CORRECT=1 readlink no; echo $?; POSIXLY_CORRECT=1 readlink -q no; echo $?",
+      "stdout": "1\n1\n",
+      "stderr": "readlink: no: No such file or directory\nreadlink: no: No such file or directory\n",
+      "status": 0
+    }
+  ]
+}
