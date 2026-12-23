@@ -77,7 +77,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     status
 }
 
-/// Makes a folder; with `-p` those above it first, where they are not there. An error comes with the name it is about.
+/// Makes a folder; with `-p` those above it first, where they are not there; what `x/..` stands for on Windows is only known once there is an `x`. An error comes with the name it is about.
 /// @param io: the command's streams. @param name: the folder. @param o: what was asked for.
 fn make<'n>(io: &mut Io, name: &'n str, o: &Options) -> Result<(), (&'n str, io::Error)> {
     if name.is_empty() {
@@ -87,7 +87,6 @@ fn make<'n>(io: &mut Io, name: &'n str, o: &Options) -> Result<(), (&'n str, io:
     let mut made = create(&path, o.mode.as_deref());
     if made.is_err() && o.has_parents && !path.is_dir() {
         make_above(io, name, o)?;
-        // Windows takes `x/..` as the shell does only once there is an `x`.
         path = io.path(name);
         made = create(&path, o.mode.as_deref());
     }
