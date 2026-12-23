@@ -191,12 +191,8 @@ fn cp_with_null(func: BundledFn, args: &[OsString]) -> i32 {
     code
 }
 
-/// Bundled commands whose operands name files. Run as programs of their own,
-/// they would read an MSYS drive path (`/c/dir/f`) as `\c\dir\f` on the
-/// current drive, so [`relaunch`] gives them the path the shell reads
-/// (`C:/dir/f`, by [`file_arg`]). Commands whose
-/// arguments are text, not files (`echo`, `printf`, `expr`, `basename`, …),
-/// get theirs as written.
+/// Bundled commands whose operands name files. Run as programs of their own, they would read an MSYS drive path (`/c/dir/f`) as `\c\dir\f` on the current drive, so [`relaunch`] gives them the path the shell reads (`C:/dir/f`, by [`file_arg`]).
+/// Commands whose arguments are text, not files (`echo`, `printf`, `expr`, `basename`, …), get theirs as written.
 const FILE_NAMES: &[&str] = &[
     "b2sum",
     "base32",
@@ -345,6 +341,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn drive_paths_become_the_windows_paths_they_name() {
+        // @param name: the command. @param text: its argument.
         let given = |name: &str, text: &str| file_arg(name, Path::new(""), CommandArg::String(text.to_owned())).to_string();
         assert_eq!(given("cp", "/c/dir/f"), "C:/dir/f");
         assert_eq!(given("rm", "/d"), "D:\\");
@@ -355,7 +352,6 @@ mod tests {
         assert_eq!(given("cp", "/cd/x"), "/cd/x");
         assert_eq!(given("cp", "dir/f"), "dir/f");
         assert_eq!(given("cp", "-r"), "-r");
-        // Nothing stands below a name that is not there.
         assert_eq!(given("rm", "no_such_dir/../f"), r"no_such_dir\f");
         assert_eq!(given("rm", "src/../f"), "src/../f");
         assert_eq!(given("mkdir", "no_such_dir/../f"), "no_such_dir/../f");

@@ -1204,6 +1204,7 @@ struct Widths {
 }
 
 impl<W: Write, E: Write> Lister<'_, W, E> {
+    /// @param name: a path as written.
     fn path(&self, name: &str) -> PathBuf {
         brush_core::path_in(&self.base, Path::new(name))
     }

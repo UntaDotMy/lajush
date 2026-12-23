@@ -1190,7 +1190,7 @@ impl Parser<'_> {
         Ok((!ok).then_some(Stop::Invalid))
     }
 
-    /// `-newerXY REFERENCE`.
+    /// `-newerXY REFERENCE`. @param name: the test as written.
     fn newer_xy(&mut self, name: &str) -> Result<Option<Stop>, Fatal> {
         let b = name.as_bytes();
         let valid = |c: u8| b"aBcmt".contains(&c);
