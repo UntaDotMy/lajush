@@ -32,7 +32,14 @@ pub(crate) enum Item {
 }
 
 /// Long options with one meaning, so that a start of both is not ambiguous: `grep --col`, `rmdir --pa`.
-const ALIASES: [(&str, &str); 3] = [("color", "colour"), ("fixed-regexp", "fixed-strings"), ("path", "parents")];
+const ALIASES: [(&str, &str); 6] = [
+    ("color", "colour"),
+    ("fixed-regexp", "fixed-strings"),
+    ("path", "parents"),
+    ("uct", "utc"),
+    ("uct", "universal"),
+    ("utc", "universal"),
+];
 
 thread_local! {
     /// Whether the command running now takes no options after its first operand.

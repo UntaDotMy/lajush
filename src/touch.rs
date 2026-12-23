@@ -3,14 +3,13 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
-
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
+use std::time::SystemTime;
 
 use crate::builtin_io::{gnu_quote, os_error_text, quote, unix_error};
+use crate::clock::since_1970;
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::tool::{Io, tool};
+use crate::when;
 
 tool!(Touch, "touch", "change file times, or make empty files", run);
 
@@ -82,7 +81,8 @@ enum Stamp {
     Kept,
     /// The present, which anyone who may write to the file may set.
     Now,
-    At(Timestamp),
+    /// Seconds since 1970 and nanoseconds.
+    At((i64, u32)),
 }
 
 /// The options that change what each file gets.
@@ -138,7 +138,8 @@ fn read(io: &mut Io, args: &[&str]) -> Result<Option<(Options, Vec<String>)>, Re
             Item::Short('r', value) | Item::Long("reference", value) => reference = value,
             Item::Short('t', value) => {
                 let text = value.unwrap_or_default();
-                stamp = Some(posix_time(&text, &zone).ok_or_else(|| invalid(&text))?);
+                let now = since_1970(SystemTime::now()).0;
+                stamp = Some((when::stamp(&text, false, now, &zone).ok_or_else(|| invalid(&text))?, 0));
             }
             Item::Long("time", value) => {
                 let words = [
@@ -180,19 +181,19 @@ fn read(io: &mut Io, args: &[&str]) -> Result<Option<(Options, Vec<String>)>, Re
             let meta = meta.map_err(failed)?;
             // @param time: one of the reference's times; @param is_asked: whether the files get it.
             let given = |time: io::Result<SystemTime>, is_asked: bool| -> Result<Stamp, Refusal> {
-                let time = Timestamp::try_from(time.map_err(failed)?).map_err(|e| failed(io::Error::other(e)))?;
+                let time = since_1970(time.map_err(failed)?);
                 Ok(match date.as_ref().filter(|_| is_asked) {
-                    Some(date) => Stamp::At(relative(date, time, &zone).ok_or_else(|| invalid(date))?),
+                    Some(date) => Stamp::At(when::meant(date, time, &zone).ok_or_else(|| invalid(date))?),
                     None => Stamp::At(time),
                 })
             };
             (given(meta.accessed(), access)?, given(meta.modified(), modification)?)
         }
         (None, Some(date)) => {
-            let now = Timestamp::now();
-            let time = relative(date, now, &zone).ok_or_else(|| invalid(date))?;
-            let later = now.checked_add(Duration::from_nanos(1)).ok().filter(|_| time == now && access && modification);
-            let is_now = later.is_some_and(|later| relative(date, later, &zone) == Some(later));
+            let now = since_1970(SystemTime::now());
+            let time = when::meant(date, now, &zone).ok_or_else(|| invalid(date))?;
+            let later = (now.0 + 1, now.1);
+            let is_now = time == now && access && modification && when::meant(date, later, &zone) == Some(later);
             let stamp = if is_now { Stamp::Now } else { Stamp::At(time) };
             (stamp, stamp)
         }
@@ -216,38 +217,6 @@ fn read(io: &mut Io, args: &[&str]) -> Result<Option<(Options, Vec<String>)>, Re
 /// @param text: what is no date.
 fn invalid(text: &str) -> Refusal {
     Refusal(format!("invalid date format {}", gnu_quote(text.as_bytes())), false)
-}
-
-/// The time a text of `touch -d` or `find -newermt` means, seen from another time; an empty one is that day's beginning.
-/// @param text: the text; @param from: that time; @param zone: the shell's time zone.
-pub(crate) fn relative(text: &str, from: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
-    let from = Zoned::new(from, zone.clone());
-    let text = if text.trim().is_empty() { "00:00" } else { text };
-    parse_datetime::parse_datetime_at_date(from, text).ok()?.as_zoned().map(Zoned::timestamp)
-}
-
-/// The time a `-t` stamp means, `[[CC]YY]MMDDhhmm[.ss]`; none in an hour that summer time leaves out. @param text: the stamp; @param zone: the shell's time zone.
-fn posix_time(text: &str, zone: &TimeZone) -> Option<Timestamp> {
-    let (date, seconds) = text.split_once('.').map_or((text, None), |(date, seconds)| (date, Some(seconds)));
-    // @param text: some of the stamp.
-    let is_number = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
-    if !matches!(date.len(), 8 | 10 | 12) || !is_number(date) || seconds.is_some_and(|s| s.len() != 2 || !is_number(s)) {
-        return None;
-    }
-    let (year, rest) = date.split_at(date.len() - 8);
-    let year: i16 = match (year.len(), year.parse()) {
-        (4, Ok(year)) => year,
-        (2, Ok(year @ 0..=68)) => 2000 + year,
-        (2, Ok(year)) => 1900 + year,
-        _ => Timestamp::now().to_zoned(zone.clone()).year(),
-    };
-    // @param at: which two digits.
-    let pair = |at: usize| rest.get(at..at + 2)?.parse::<i8>().ok();
-    let seconds: i8 = seconds.map_or(Some(0), |s| s.parse().ok()).filter(|s| *s <= 60)?;
-    let time = jiff::civil::DateTime::new(year, pair(0)?, pair(2)?, pair(4)?, pair(6)?, seconds.min(59), 0).ok()?;
-    let zoned = zone.to_ambiguous_zoned(time).compatible().ok()?;
-    let zoned = Some(zoned).filter(|z| z.datetime() == time)?;
-    zoned.timestamp().checked_add(Duration::from_secs(u64::from(seconds == 60))).ok()
 }
 
 /// Makes a file if there is none, and sets its times; returns the message if that fails.
@@ -299,10 +268,9 @@ fn times(options: &Options) -> [libc::timespec; 2] {
         match stamp {
             Stamp::Kept => at.tv_nsec = libc::UTIME_OMIT,
             Stamp::Now => at.tv_nsec = libc::UTIME_NOW,
-            Stamp::At(time) => {
-                let nanoseconds = time.as_nanosecond();
-                at.tv_sec = libc::time_t::try_from(nanoseconds.div_euclid(1_000_000_000)).unwrap_or(0);
-                at.tv_nsec = libc::c_long::try_from(nanoseconds.rem_euclid(1_000_000_000)).unwrap_or(0);
+            Stamp::At((seconds, nanos)) => {
+                at.tv_sec = seconds;
+                at.tv_nsec = nanos.into();
             }
         }
         at
@@ -336,7 +304,7 @@ fn set_times(file: &File, options: &Options) -> io::Result<()> {
     let time = |stamp: Stamp| match stamp {
         Stamp::Kept => None,
         Stamp::Now => Some(now),
-        Stamp::At(time) => Some(SystemTime::from(time)),
+        Stamp::At(time) => crate::clock::system_time(time),
     };
     let mut times = std::fs::FileTimes::new();
     if let Some(at) = time(options.access) {

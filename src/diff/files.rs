@@ -14,6 +14,7 @@ use super::script::changes;
 use super::show::{Page, Style};
 use super::text::{Text, lower, without_returns};
 use crate::builtin_io::{fill, os_error_text};
+use crate::clock;
 use crate::fnmatch::fnmatch;
 use crate::ls::{quotearg, quotef};
 use crate::stop::Watched;
@@ -163,10 +164,7 @@ fn word(kind: Kind, meta: &Metadata) -> &'static str {
 
 /// When a file was last changed, as the headers show it. @param io: the command's streams. @param time: the time.
 fn stamp(io: &Io, time: SystemTime) -> String {
-    match jiff::Timestamp::try_from(time) {
-        Ok(time) => time.to_zoned(io.time_zone()).strftime("%Y-%m-%d %H:%M:%S.%N %z").to_string(),
-        Err(_) => String::new(),
-    }
+    clock::text(clock::since_1970(time), "%Y-%m-%d %H:%M:%S.%N %z", &io.time_zone()).unwrap_or_default()
 }
 
 /// Whether two names order as one under `--ignore-file-name-case`. @param a: a name. @param b: another. @param fold: whether that is on.
