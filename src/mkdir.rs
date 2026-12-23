@@ -83,10 +83,12 @@ fn make<'n>(io: &mut Io, name: &'n str, o: &Options) -> Result<(), (&'n str, io:
     if name.is_empty() {
         return Err((name, io::ErrorKind::NotFound.into()));
     }
-    let path = io.path(name);
+    let mut path = io.path(name);
     let mut made = create(&path, o.mode.as_deref());
     if made.is_err() && o.has_parents && !path.is_dir() {
         make_above(io, name, o)?;
+        // Windows takes `x/..` as the shell does only once there is an `x`.
+        path = io.path(name);
         made = create(&path, o.mode.as_deref());
     }
     match made {
