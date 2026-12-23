@@ -5,7 +5,7 @@ use serde_json::Value;
 /// The attestation's name in a release.
 pub const ASSET: &str = "lajush.sigstore.json";
 /// The authority that signs the certificate of every attestation GitHub makes for a public repository, valid until October 2031. From `trusted_root.json` of the `sigstore` 4.6.0 package.
-const AUTHORITY: &str = include_str!("sigstore-intermediate.pem");
+const AUTHORITY: &str = include_str!("sigstore-intermediate.crt");
 /// The workflow a release comes from, as its certificate names it: this repository's release workflow on the protected branch, not one changed on another branch.
 const BUILDER: &str = "https://github.com/UntaDotMy/lajush/.github/workflows/release.yml@refs/heads/dev";
 /// Who vouched to the authority that this workflow was running: GitHub Actions.

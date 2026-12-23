@@ -27,7 +27,7 @@ no GitHub CLI and no sign-in, and take the program's SHA-256 from it, not
 from `SHA256SUMS`. An update goes on only when all of this holds:
 
 1. Sigstore's certificate authority signed the certificate in it. Its
-   certificate is part of lajush (`src/sigstore-intermediate.pem`).
+   certificate is part of lajush (`src/sigstore-intermediate.crt`).
 2. The certificate belongs to this repository's `release.yml` on `dev`, the
    protected branch, and GitHub Actions vouched for that. A copy of the
    workflow on another branch does not count, though `gh` accepts one.
