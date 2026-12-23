@@ -1,8 +1,7 @@
 //! The builtins registered with a shell.
 
-use std::collections::HashMap;
-
 use super::Registration;
+use crate::env::NameMap;
 use crate::extensions;
 
 /// The builtins registered with a shell, by name; see
@@ -15,7 +14,7 @@ use crate::extensions;
 /// change the other.
 #[derive(Clone, Default)]
 pub struct Registry<SE: extensions::ShellExtensions> {
-    registrations: HashMap<String, Registration<SE>>,
+    registrations: NameMap<Registration<SE>>,
 }
 
 impl<SE: extensions::ShellExtensions> Registry<SE> {

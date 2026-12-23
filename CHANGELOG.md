@@ -487,6 +487,18 @@ published version.
 
 ### Changed
 
+- `awk` reads its input and keeps its values another way. Of 37 programs over a
+  10 MB file on Linux, 30 take less time than with `mawk`; with v0.0.10 it was 5.
+  In milliseconds, v0.0.10, now and `mawk`: `/word1/` 69, 18 and 27,
+  `{c[$2]++}` 101, 40 and 48, `{sub(/ .*/,"")} 1` 384, 46 and 37,
+  `{a[NR]=$0}` printed backwards 629, 98 and 123, a loop that counts to
+  2,000,000 426, 70 and 55.
+- `find` asks for a file's status only where a test or an action needs it: over
+  `/usr/share`, `find -name '*.txt'` takes 27 ms where v0.0.10 took 66 and GNU's
+  `find` takes 33. `ls -la /usr/bin` takes 8 ms instead of 12 (GNU: 7).
+- Loops and functions of the shell cost less: 20,000 rounds of
+  `while [ $i -lt 20000 ]; do i=$((i+1)); done` take 76 ms instead of 149
+  (bash: 42).
 - On Linux the MCP server gives memory back once a command has freed it. After
   a few heavy commands (`sort` or `jq` over some megabytes) it held 90 to
   240 MB that it did not use; it holds under 10 now. Starting a program takes
@@ -612,6 +624,40 @@ published version.
 
 ### Fixed
 
+- Bytes that are not UTF-8, and the `C` locale (`docs/commands.md`):
+  - names with such bytes, as an old archive leaves them, can be listed,
+    globbed, copied, searched and removed. The shell gave programs another name
+    (`no\ufffd` for `$'no\x80'`), and most built-in commands did not find the file;
+  - a variable in the environment that is not UTF-8 ended lajush at its start
+    with a panic;
+  - `sed`, `grep`, `awk`, `find -name` and the shell match such bytes, also from
+    `-f FILE`, as GNU's do and as bash does;
+  - `LC_ALL=C` counts: `${#x}`, `${x:i:1}` and patterns in the shell, `sed`,
+    `grep`, `awk`, `wc -m`, `cut -c`, `uniq` and `diff` go by bytes there. A loop
+    that encodes a URL byte by byte gave `%E9` for `é`; it gives `%C3%A9`;
+  - halves of a character that come together again (`printf` of one byte after
+    another, `x+=…`) are that character;
+  - `$'\x41{b}'` lost the text between the braces.
+- On Linux `\` is a character like any other in a name. `basename`, `dirname`,
+  `find`, `patch`, `file`, `zip`, `unzip`, `gzip`, `which`, `fd` and `tar` took it
+  for a `/`, and `tar` dropped `a:` from the name `a:b`.
+- `awk`:
+  - `"cmd" | getline` reads the command while it writes: with a command that does
+    not end (`yes`) it never came back;
+  - `system()` and `"cmd" | getline` give the command awk's standard input, and
+    `sed`'s `e` gives it sed's; it was empty;
+  - `length(NF)` was 0;
+  - `\x1b` and `\033` in a pattern are the character, so
+    `gsub(/\x1b\[[0-9;]*m/, "")` takes colours out.
+- `ls` on Linux: `+` for an access control list, link targets with `\`, the mark
+  behind a link under `-lF`, pipes and sockets under `--file-type`; `-q` shows
+  every character that cannot be printed as `?`.
+- `find -L` reports a link that leads to itself and a folder that holds itself,
+  and goes on; `-printf %Y` gives `L` and `?`, `-xtype l` finds such links.
+- `shopt -s xpg_echo` works.
+- Commands name a file with a blank, a quote or a control character in it in
+  quotes, as GNU's do: `wc`, `stat`, `xargs -a`. `wc` also quotes a name that
+  holds a line feed in its counts, which made two lines of one.
 - Commands that write now do on Windows what they do in Git Bash (#166):
   - `pwd`, `$PWD`, `$OLDPWD`, `$HOME`, `$TMPDIR`, `~`, `command -v`, `type`
     and `hash` give paths with `/`. With `\`, `x=$(pwd); echo ${x##*/}`
@@ -677,9 +723,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 4,825
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,529
-  are answered as by bash, the other 296 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 5,137
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,844
+  are answered as by bash, the other 293 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

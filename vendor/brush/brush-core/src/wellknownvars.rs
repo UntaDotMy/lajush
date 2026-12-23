@@ -262,7 +262,7 @@ pub(crate) fn init_well_known_vars(
                 let below = shell.directory_stack().iter().rev();
                 std::iter::once(shell.working_dir())
                     .chain(below.map(std::path::PathBuf::as_path))
-                    .map(|p| p.to_string_lossy().to_string())
+                    .map(|p| crate::rawbytes::path_text(p).into_owned())
                     .collect::<Vec<_>>()
                     .into()
             },
@@ -523,7 +523,7 @@ pub(crate) fn init_well_known_vars(
         if let Some(default_shell) = sys::users::get_current_user_default_shell() {
             shell.env_mut().set_global(
                 "SHELL",
-                ShellVariable::new(default_shell.to_string_lossy().to_string()),
+                ShellVariable::new(crate::rawbytes::path_text(&default_shell).into_owned()),
             )?;
         }
     }
@@ -582,7 +582,7 @@ pub(crate) fn init_well_known_vars(
     // we inherited an out-of-sync version of the variable. Future updates
     // will be handled by set_working_dir().
     //
-    let pwd = shell.working_dir().to_string_lossy().to_string();
+    let pwd = crate::rawbytes::path_text(shell.working_dir()).into_owned();
     let mut pwd_var = ShellVariable::new(pwd);
     pwd_var.export();
     shell.env_mut().set_global("PWD", pwd_var)?;

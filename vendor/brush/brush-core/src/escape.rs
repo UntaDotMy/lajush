@@ -15,7 +15,21 @@ pub enum EscapeExpansionMode {
     AnsiCQuotes,
 }
 
-/// Expands backslash escapes in the provided string.
+/// Adds a character of shell text to bytes: as UTF-8, or as the byte it stands for.
+///
+/// # Arguments
+///
+/// * `bytes` - The bytes.
+/// * `c` - The character.
+fn push_char(bytes: &mut Vec<u8>, c: char) {
+    match crate::rawbytes::byte_for(c) {
+        Some(byte) => bytes.push(byte),
+        None => bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+    }
+}
+
+/// Expands backslash escapes in the provided string. Gives the bytes, and whether output goes on
+/// behind them.
 ///
 /// # Arguments
 ///
@@ -31,7 +45,7 @@ pub fn expand_backslash_escapes(
     while let Some(c) = it.next() {
         if c != '\\' {
             // Not a backslash, add and move on.
-            result.append(c.to_string().into_bytes().as_mut());
+            push_char(&mut result, c);
             continue;
         }
 
@@ -139,6 +153,7 @@ pub fn expand_backslash_escapes(
 
                     if matches!(mode, EscapeExpansionMode::AnsiCQuotes)
                         && !start_brace_consumed
+                        && hexits_consumed == 0
                         && next_c == '{'
                     {
                         start_brace_consumed = true;
@@ -250,7 +265,7 @@ pub fn expand_backslash_escapes(
             unknown => {
                 // Not a valid escape sequence.
                 result.push(b'\\');
-                result.append(unknown.to_string().into_bytes().as_mut());
+                push_char(&mut result, unknown);
             }
         }
     }

@@ -222,3 +222,13 @@ printf 'a;b\nc;d\n' | awk 'NR==1{RS=";"} {print NR": "$0}'
 awk 'NR==2{RS=""} {print NR": "$0}' para.txt
 printf 'aXbxcXd\n' | awk 'BEGIN{RS="x"} NR==1{IGNORECASE=1} {print NR": "$0}'
 printf 'a b:c\nd e:f\n' | awk -v FS=: 'NR==1{FS=" "} {print $1}'
+awk 'BEGIN{print ("a.b" ~ /a\x2eb/), ("axb" ~ /a\x2eb/), ("a*b" ~ /a\52b/), ("aab" ~ /a\052b/)}'
+awk 'BEGIN{s = "\033[31mred\033[0m"; gsub(/\x1b\[[0-9;]*m/, "", s); print s}'
+awk 'BEGIN{s = "tab\there"; gsub(/[\x09]/, "_", s); print s}'
+awk 'BEGIN{s = "abcd"; gsub(/[\x61-\143]/, "X", s); print s}'
+awk 'BEGIN{s = "a]b-c^d\\e"; gsub(/[\]\-\^\\]/, ".", s); print s}'
+awk 'BEGIN{s = "a/b"; gsub(/[\/]/, ".", s); gsub(/\./, "\x2f", s); print s}'
+printf 'a\nb\n' | awk 'BEGIN{system("cat"); print "end"}'
+printf 'a\nb\n' | awk 'BEGIN{while (("cat" | getline l) > 0) print "<" l ">"}'
+awk 'BEGIN{while (("yes" | getline x) > 0 && ++n < 3) print n, x; close("yes"); print "done"}'
+awk '{print length(NF), length($2), length(NR)}' kv.txt

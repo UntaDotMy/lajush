@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use normalize_path::NormalizePath as _;
 
+use crate::rawbytes::{path_text, to_os};
 use crate::sys::fs::PathExt as _;
 use crate::{
     ExecutionParameters, ShellFd,
@@ -38,7 +39,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         // Normalize the path (but don't canonicalize it).
         let cleaned_path = crate::sys::fs::shell_path(abs_path.normalize());
 
-        let pwd = cleaned_path.to_string_lossy().to_string();
+        let pwd = path_text(&cleaned_path).into_owned();
 
         self.env.update_or_add(
             "PWD",
@@ -51,7 +52,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
 
         self.env.update_or_add(
             "OLDPWD",
-            variables::ShellValueLiteral::Scalar(oldpwd.to_string_lossy().to_string()),
+            variables::ShellValueLiteral::Scalar(path_text(&oldpwd).into_owned()),
             |_| Ok(()),
             EnvironmentLookup::Anywhere,
             EnvironmentScope::Global,
@@ -97,9 +98,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         filename: &'a str,
     ) -> impl Iterator<Item = PathBuf> + 'a {
         let path_var = self.env.get_str("PATH", self).unwrap_or_default();
-        let paths = crate::sys::fs::split_paths(path_var.as_ref());
+        let path_var = to_os(&path_var);
+        let paths = crate::sys::fs::split_paths(&path_var);
 
-        pathsearch::search_for_executable(self.working_dir(), paths, filename)
+        pathsearch::search_for_executable(self.working_dir(), paths, to_os(filename))
     }
 
     /// Finds executables in the shell's current default PATH, with filenames matching the
@@ -173,8 +175,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `candidate_name` - The name of the command to resolve.
     pub fn resolve_command_in_path<S: AsRef<str>>(&self, candidate_name: S) -> Option<PathBuf> {
         let path_var = self.env.get_str("PATH", self).unwrap_or_default();
-        let paths = crate::sys::fs::split_paths(path_var.as_ref());
-        pathsearch::resolve_command(self.working_dir(), paths, candidate_name.as_ref())
+        let path_var = to_os(&path_var);
+        let paths = crate::sys::fs::split_paths(&path_var);
+        let name = to_os(candidate_name.as_ref());
+        pathsearch::resolve_command(self.working_dir(), paths, name)
     }
 
     /// Finds a script in the folders of the shell's current PATH: the first file of that name
@@ -185,8 +189,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `name` - The script's name.
     pub fn find_script_in_path(&self, name: &str) -> Option<PathBuf> {
         let path_var = self.env.get_str("PATH", self).unwrap_or_default();
-        let paths = crate::sys::fs::split_paths(path_var.as_ref());
-        pathsearch::find_readable(self.working_dir(), paths, name)
+        let path_var = to_os(&path_var);
+        let paths = crate::sys::fs::split_paths(&path_var);
+        pathsearch::find_readable(self.working_dir(), paths, to_os(name))
     }
 
     /// Returns where the shell found a program before. What it found in the current directory
@@ -252,8 +257,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `name` - The name of the command.
     pub fn resolve_external_command(&mut self, name: &str) -> Option<PathBuf> {
         if crate::sys::fs::contains_path_separator(name) {
-            let path = crate::sys::fs::msys_drive_path(Path::new(name))
-                .unwrap_or_else(|| PathBuf::from(name));
+            let name = to_os(name);
+            let path = Path::new(&name);
+            let path = crate::sys::fs::msys_drive_path(path).unwrap_or_else(|| path.to_path_buf());
             Some(crate::sys::fs::resolve_executable_path(
                 path,
                 self.working_dir(),
@@ -374,16 +380,8 @@ pub fn path_in(dir: &Path, path: &Path) -> PathBuf {
 /// * `dir` - The directory that a relative path starts from.
 /// * `path` - The path as written.
 fn written_path_in(dir: &Path, path: &Path) -> PathBuf {
-    // A path is text to the system, not the shell's stand-ins: see
-    // `rawbytes::lossy`.
-    let text;
-    let path = match path.to_str().map(crate::rawbytes::lossy) {
-        Some(std::borrow::Cow::Owned(fixed)) => {
-            text = PathBuf::from(fixed);
-            text.as_path()
-        }
-        _ => path,
-    };
+    let text = path.to_str().map(to_os);
+    let path = text.as_deref().map_or(path, Path::new);
     if let Some(drive_path) = crate::sys::fs::msys_drive_path(path) {
         drive_path
     } else if path.as_os_str().is_empty() || path.is_absolute() {

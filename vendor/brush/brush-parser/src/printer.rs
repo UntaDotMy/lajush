@@ -430,7 +430,8 @@ impl<'a> Printer<'a> {
             separator = " ";
         }
         if let Some(word) = &command.word_or_name {
-            self.push(std::format_args!("{separator}{word}"));
+            self.text.push_str(separator);
+            self.text.push_str(&word.value);
             separator = " ";
         }
         for item in suffix.clone().filter(|item| !is_redirect(item)) {
@@ -468,7 +469,7 @@ impl<'a> Printer<'a> {
         use ast::CommandPrefixOrSuffixItem as Item;
         match item {
             Item::IoRedirect(redirect) => self.redirect(redirect, None),
-            Item::Word(word) | Item::AssignmentWord(_, word) => self.push(word),
+            Item::Word(word) | Item::AssignmentWord(_, word) => self.text.push_str(&word.value),
             Item::ProcessSubstitution(kind, subshell) => self.process_substitution(kind, subshell),
         }
     }

@@ -29,7 +29,7 @@ pub(crate) async fn run<SE: ShellExtensions>(
     let mut command = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,
-        program.to_string_lossy().into_owned(),
+        brush_core::rawbytes::path_text(&program).into_owned(),
         words,
     );
     command.use_functions = false;

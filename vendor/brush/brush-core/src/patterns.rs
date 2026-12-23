@@ -1,5 +1,9 @@
 //! Shell patterns
 
+mod plain;
+
+use self::plain::Plain;
+use crate::rawbytes::{self, os_text, path_text};
 use crate::{error, regex, sys, trace_categories};
 use std::{borrow::Cow, collections::VecDeque, path::Path};
 
@@ -36,6 +40,8 @@ type PatternWord = Vec<PatternPiece>;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FilenameExpansionOptions {
     pub require_dot_in_pattern_to_match_dot_files: bool,
+    /// Whether every byte of a name is a character.
+    pub counts_bytes: bool,
 }
 
 /// Result of a pattern expansion, distinguishing "no glob metacharacters" from
@@ -154,6 +160,44 @@ impl Pattern {
         self
     }
 
+    /// Changes the texts that the pattern is made of.
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - Makes the new text of the old one.
+    #[must_use]
+    pub(crate) fn map_texts(mut self, change: impl Fn(&str) -> String) -> Self {
+        for piece in &mut self.pieces {
+            let (PatternPiece::Pattern(text) | PatternPiece::Literal(text)) = piece;
+            if !text.is_ascii() {
+                *text = change(text);
+            }
+        }
+        self
+    }
+
+    /// Whether a byte that belongs to no character is in the pattern.
+    fn holds_bytes(&self) -> bool {
+        self.pieces
+            .iter()
+            .any(|piece| rawbytes::holds_stand_in(piece.as_str()))
+    }
+
+    /// The pattern, and a text to hold against it, in what is compared: characters, or bytes
+    /// where one of the two isn't valid UTF-8, as in bash.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    pub(crate) fn as_compared<'a>(&'a self, text: &'a str) -> (Cow<'a, Self>, Cow<'a, str>) {
+        if rawbytes::holds_stand_in(text) || self.holds_bytes() {
+            let by_bytes = self.clone().map_texts(rawbytes::split);
+            (Cow::Owned(by_bytes), Cow::Owned(rawbytes::split(text)))
+        } else {
+            (Cow::Borrowed(self), Cow::Borrowed(text))
+        }
+    }
+
     /// Returns whether or not the pattern is empty.
     pub fn is_empty(&self) -> bool {
         self.pieces.iter().all(|p| p.as_str().is_empty())
@@ -215,15 +259,12 @@ impl Pattern {
 
         tracing::debug!(target: trace_categories::PATTERN, "expanding pattern: {self:?}");
 
-        // File names are text to the system, not the shell's stand-ins: see
-        // `rawbytes::lossy`.
         let mut components: Vec<PatternWord> = vec![];
         for piece in &self.pieces {
             let mut split_result: VecDeque<_> = sys::fs::split_path_for_pattern(piece.as_str())
-                .map(|s| crate::rawbytes::lossy(s).into_owned())
                 .map(|s| match piece {
-                    PatternPiece::Pattern(_) => PatternPiece::Pattern(s),
-                    PatternPiece::Literal(_) => PatternPiece::Literal(s),
+                    PatternPiece::Pattern(_) => PatternPiece::Pattern(s.to_owned()),
+                    PatternPiece::Literal(_) => PatternPiece::Literal(s.to_owned()),
                 })
                 .collect();
 
@@ -261,8 +302,7 @@ impl Pattern {
                     Some(drive) if is_literal => {
                         components.remove(1);
                         drive_shown_as = Some((
-                            sys::fs::normalize_path_separators(&drive.to_string_lossy())
-                                .into_owned(),
+                            sys::fs::normalize_path_separators(&path_text(&drive)).into_owned(),
                             format!("/{letter}/"),
                         ));
                         Some(drive)
@@ -286,7 +326,7 @@ impl Pattern {
             // also uses `/` on Windows (to avoid `PathBuf::push` drive-letter
             // semantics) — if we left `\` here, the strip_prefix below would
             // miss on Windows and leave results as absolute paths.
-            let working_dir_str = working_dir.to_string_lossy();
+            let working_dir_str = path_text(working_dir);
             let mut working_dir_str =
                 sys::fs::normalize_path_separators(&working_dir_str).into_owned();
             if !working_dir_str.ends_with('/') {
@@ -335,15 +375,22 @@ impl Pattern {
                 let allow_dot_files = !options.require_dot_in_pattern_to_match_dot_files
                     || subpattern_starts_with_dot;
 
-                let matches_dotfile_policy = |dir_entry: &std::fs::DirEntry| {
-                    !dir_entry.file_name().to_string_lossy().starts_with('.') || allow_dot_files
-                };
-
                 let regex = subpattern.to_regex(true, true)?;
-                let matches_regex = |dir_entry: &std::fs::DirEntry| {
-                    regex
-                        .is_match(dir_entry.file_name().to_string_lossy().as_ref())
-                        .unwrap_or(false)
+                let by_bytes = subpattern.clone().map_texts(rawbytes::split);
+                let by_bytes = by_bytes.to_regex(true, true)?;
+                let goes_by_bytes = options.counts_bytes || subpattern.holds_bytes();
+                let is_wanted = |entry: &std::fs::DirEntry| {
+                    let name = entry.file_name();
+                    let name = os_text(&name);
+                    if !allow_dot_files && name.starts_with('.') {
+                        return false;
+                    }
+                    let is_match = if goes_by_bytes || rawbytes::holds_stand_in(&name) {
+                        by_bytes.is_match(&rawbytes::split(&name))
+                    } else {
+                        regex.is_match(&*name)
+                    };
+                    is_match.unwrap_or(false)
                 };
 
                 let mut matching_paths_in_dir: Vec<_> = current_path
@@ -351,8 +398,7 @@ impl Pattern {
                     .map_or_else(|_| vec![], |dir| dir.into_iter().collect())
                     .into_iter()
                     .filter_map(|result| result.ok())
-                    .filter(matches_regex)
-                    .filter(matches_dotfile_policy)
+                    .filter(is_wanted)
                     .map(|entry| entry.path())
                     .collect();
 
@@ -375,7 +421,7 @@ impl Pattern {
                 // prefix so that `prefix_to_remove` (already normalized to
                 // use `/`) matches paths that may contain a mix of `\` and
                 // `/` on Windows.
-                let path_str = path.to_string_lossy();
+                let path_str = path_text(&path);
                 let normalized = sys::fs::normalize_path_separators(&path_str);
                 let mut path_ref: &str = normalized.as_ref();
 
@@ -459,8 +505,12 @@ impl Pattern {
     ///
     /// * `value` - The string to check for a match.
     pub fn exactly_matches(&self, value: &str) -> Result<bool, error::Error> {
-        let re = self.to_regex(true, true)?;
-        Ok(re.is_match(value)?)
+        let (pattern, value) = self.as_compared(value);
+        if let Some(plain) = Plain::of(&pattern, &value) {
+            return Ok(plain.matches(&value));
+        }
+        let re = pattern.to_regex(true, true)?;
+        Ok(re.is_match(&*value)?)
     }
 }
 
@@ -514,8 +564,13 @@ fn joined(pieces: &[PatternPiece]) -> String {
 /// * `pieces` - The pattern.
 /// * `enable_extended_globbing` - Whether extended patterns count.
 fn requires_expansion(pieces: &[PatternPiece], enable_extended_globbing: bool) -> bool {
-    let starts_one = |piece: &PatternPiece| matches!(piece, PatternPiece::Pattern(s) if s.contains(['*', '?', '[', '(']));
-    pieces.iter().any(starts_one)
+    let has = |wanted: &[char]| {
+        let mut patterns = pieces
+            .iter()
+            .filter(|p| matches!(p, PatternPiece::Pattern(_)));
+        patterns.any(|p| p.as_str().contains(wanted))
+    };
+    (has(&['*', '?', '(']) || (has(&['[']) && has(&[']'])))
         && brush_parser::pattern::pattern_has_glob_metacharacters(
             &joined(pieces),
             enable_extended_globbing,
@@ -532,6 +587,28 @@ fn pattern_to_regex_str(
     )?)
 }
 
+/// How a part that a pattern matches is taken off a text.
+type Remove = for<'a> fn(&'a str, Option<&Pattern>) -> Result<&'a str, error::Error>;
+
+/// A text without the part that a pattern matches.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+/// * `pattern` - The pattern; without one nothing is taken off.
+/// * `remove` - Which part is taken off, such as [`remove_largest_matching_prefix`].
+pub(crate) fn without(
+    text: &str,
+    pattern: Option<&Pattern>,
+    remove: Remove,
+) -> Result<String, error::Error> {
+    let Some(pattern) = pattern else {
+        return Ok(text.to_owned());
+    };
+    let (pattern, text) = pattern.as_compared(text);
+    remove(&text, Some(&pattern)).map(str::to_owned)
+}
+
 /// Removes the largest matching prefix from a string that matches the given pattern.
 ///
 /// # Arguments
@@ -543,6 +620,9 @@ pub(crate) fn remove_largest_matching_prefix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.behind_longest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
         let indices = s.char_indices().rev();
         let mut last_idx = s.len();
@@ -574,6 +654,9 @@ pub(crate) fn remove_smallest_matching_prefix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.behind_shortest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
 
         // The smallest match may be the empty string (e.g., for `*`).
@@ -609,6 +692,9 @@ pub(crate) fn remove_largest_matching_suffix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.before_longest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
         #[allow(
             clippy::string_slice,
@@ -635,6 +721,9 @@ pub(crate) fn remove_smallest_matching_suffix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.before_shortest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
 
         // The smallest match may be the empty string (e.g., for `*`).

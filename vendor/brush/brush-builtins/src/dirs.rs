@@ -280,7 +280,7 @@ impl DirsCommand {
                 Some(index) if place > 0 => below[index].as_path(),
                 _ => shell.working_dir(),
             };
-            let dir = dir.to_string_lossy().into_owned();
+            let dir = brush_core::rawbytes::path_text(dir).into_owned();
             text.push_str(&if self.tilde_long {
                 dir
             } else {

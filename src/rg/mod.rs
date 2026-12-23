@@ -255,7 +255,7 @@ fn paths<SE: ShellExtensions>(o: &mut Options, place: &mut Place<'_, '_, SE>) ->
         }
         let bytes = bytes.strip_suffix(&[end]).unwrap_or(&bytes);
         let lines = bytes.split(|byte| *byte == end).map(|line| if end == 0 { line } else { line.strip_suffix(b"\r").unwrap_or(line) });
-        paths.extend(lines.filter(|_| !bytes.is_empty()).map(|line| String::from_utf8_lossy(line).into_owned()));
+        paths.extend(lines.filter(|_| !bytes.is_empty()).map(brush_core::rawbytes::decode));
     }
     if only_lists && paths.is_empty() {
         return Err("when --in or --in0 are used, ripgrep requires at least one path".to_owned());

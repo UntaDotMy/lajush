@@ -170,8 +170,8 @@ fn ln(io: &mut Io, args: &[&str]) -> u8 {
     let mut name = None;
     match (&files[..], is_name) {
         (_, false) if folder.is_some() => {}
-        ([file], true) => return io.misused("ln", &format!("missing destination file operand after {}", quoteaf(file.as_bytes()))),
-        ([_, _, extra, ..], true) => return io.misused("ln", &format!("extra operand {}", quoteaf(extra.as_bytes()))),
+        ([file], true) => return io.misused("ln", &format!("missing destination file operand after {}", quoteaf(file))),
+        ([_, _, extra, ..], true) => return io.misused("ln", &format!("extra operand {}", quoteaf(extra))),
         ([_], false) => folder = Some(".".to_owned()),
         _ => {
             let last = files.pop().unwrap_or_default();
@@ -181,7 +181,7 @@ fn ln(io: &mut Io, args: &[&str]) -> u8 {
                 Ok(meta) if meta.is_dir() && !is_name && !last.is_empty() => folder = Some(last),
                 found if files.len() > 1 => {
                     let e = found.err().unwrap_or_else(|| io::ErrorKind::NotADirectory.into());
-                    io.complain_io("ln", &format!("target {}", quoteaf(last.as_bytes())), &e);
+                    io.complain_io("ln", &format!("target {}", quoteaf(&last)), &e);
                     return 1;
                 }
                 _ => name = Some(last),
@@ -221,7 +221,7 @@ fn is_target(io: &Io, name: &str, is_second: bool) -> Result<(), String> {
         return Err("multiple target directories specified".to_owned());
     }
     let path = io.path(name);
-    let quoted = quoteaf(name.as_bytes());
+    let quoted = quoteaf(name);
     match if name.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { path.metadata() } {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(format!("target {quoted} is not a directory")),
@@ -269,10 +269,10 @@ impl Links<'_, '_> {
             },
             made => (made, None),
         };
-        let (to, from) = (quoteaf(name.as_bytes()), quoteaf(file.as_bytes()));
+        let (to, from) = (quoteaf(name), quoteaf(file));
         let Err(e) = made else {
             if self.o.is_verbose {
-                let kept = kept.map_or_else(String::new, |kept| format!("{} ~ ", quoteaf(kept.as_bytes())));
+                let kept = kept.map_or_else(String::new, |kept| format!("{} ~ ", quoteaf(&kept)));
                 let _ = writeln!(self.io.out, "{kept}{to} {}> {from}", if self.o.is_symbolic { '-' } else { '=' });
             }
             if !self.o.is_symbolic {
@@ -306,7 +306,7 @@ impl Links<'_, '_> {
             None => ".",
         };
         let way = if file.is_empty() { None } else { crate::realpath::way(self.io, file, folder).ok() };
-        way.map_or_else(|| file.to_owned(), |way| brush_core::sys::fs::shell_path(way).to_string_lossy().into_owned())
+        way.map_or_else(|| file.to_owned(), |way| brush_core::rawbytes::path_text(&brush_core::sys::fs::shell_path(way)).into_owned())
     }
 
     /// Makes a link where nothing is yet. @param file: what it leads to; @param name: its name; @param path: where that is.
@@ -336,9 +336,9 @@ impl Links<'_, '_> {
             _ => path.symlink_metadata(),
         };
         match meta {
-            Err(e) => Some((format!("failed to access {}", quoteaf(file.as_bytes())), Some(unix_error(&path, e)))),
+            Err(e) => Some((format!("failed to access {}", quoteaf(file)), Some(unix_error(&path, e)))),
             Ok(meta) if meta.is_dir() && !self.o.links_folders => {
-                Some((format!("{}: hard link not allowed for directory", quotef(file.as_bytes())), None))
+                Some((format!("{}: hard link not allowed for directory", quotef(file)), None))
             }
             Ok(_) => None,
         }
@@ -354,14 +354,14 @@ impl Links<'_, '_> {
         path: &Path,
         first: io::Error,
     ) -> Result<(io::Result<()>, Option<String>), Option<(String, Option<io::Error>)>> {
-        let (to, from) = (quoteaf(name.as_bytes()), quoteaf(file.as_bytes()));
+        let (to, from) = (quoteaf(name), quoteaf(file));
         let there = match if name.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { path.symlink_metadata() } {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Err(first), None)),
             Err(e) => return Err(Some((format!("failed to access {to}"), Some(unix_error(path, e))))),
             Ok(there) => there,
         };
         if there.is_dir() {
-            return Err(Some((format!("{}: cannot overwrite directory", quotef(name.as_bytes())), None)));
+            return Err(Some((format!("{}: cannot overwrite directory", quotef(name)), None)));
         }
         if self.o.backup != Backup::Numbered && self.made.contains(path) {
             return Err(Some((format!("will not overwrite just-created {to} with {from}"), None)));
@@ -453,15 +453,15 @@ fn link(io: &mut Io, args: &[&str]) -> u8 {
     }
     let (from, to) = match &names[..] {
         [] => return io.misused("link", "missing operand"),
-        [name] => return io.misused("link", &format!("missing operand after {}", quoteaf(name.as_bytes()))),
+        [name] => return io.misused("link", &format!("missing operand after {}", quoteaf(name))),
         [from, to] => (from, to),
-        [_, _, extra, ..] => return io.misused("link", &format!("extra operand {}", quoteaf(extra.as_bytes()))),
+        [_, _, extra, ..] => return io.misused("link", &format!("extra operand {}", quoteaf(extra))),
     };
     let path = io.path(to);
     match if from.is_empty() || to.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { hard_link(&io.path(from), &path) } {
         Ok(()) => 0,
         Err(e) => {
-            let (from, to) = (quoteaf(from.as_bytes()), quoteaf(to.as_bytes()));
+            let (from, to) = (quoteaf(from), quoteaf(to));
             io.complain_io("link", &format!("cannot create link {to} to {from}"), &e);
             1
         }

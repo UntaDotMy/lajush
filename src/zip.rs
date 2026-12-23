@@ -10,11 +10,12 @@ use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use jiff::tz::TimeZone;
 
-use crate::builtin_io::os_error_text;
+use crate::builtin_io::{last_name, os_error_text};
 use crate::fnmatch::fnmatch;
 use crate::tar::stored_name;
 use crate::tool::{Io, tool};
 use crate::unzip::{Archive, Entry};
+use brush_core::rawbytes;
 
 tool!(Zip, "zip", "package files in a zip archive", run);
 
@@ -164,7 +165,7 @@ impl Source {
             return stdin.read_to_end(&mut data).map(|_| data);
         };
         if meta.is_symlink() {
-            return std::fs::read_link(&self.path).map(|to| to.to_string_lossy().replace('\\', "/").into_bytes());
+            return crate::builtin_io::link_text(&self.path).map(|to| rawbytes::encode(&to).into_owned());
         }
         if meta.is_dir() { Ok(Vec::new()) } else { crate::stop::read(&self.path) }
     }
@@ -208,7 +209,7 @@ impl Gathered<'_> {
             self.missing.push(name.to_owned());
             return;
         };
-        let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = entries.flatten().map(|e| rawbytes::os_text(&e.file_name()).into_owned()).collect();
         names.sort();
         for entry in names {
             let inner = if name.is_empty() || name == "." { entry.clone() } else { format!("{name}/{entry}") };
@@ -410,7 +411,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     };
     if o.names_from_stdin {
         match io.read_all("-") {
-            Ok(names) => o.paths.extend(String::from_utf8_lossy(&names).lines().map(str::to_owned)),
+            Ok(names) => o.paths.extend(rawbytes::decode(&names).lines().map(str::to_owned)),
             Err(e) => {
                 say(io, &format!("\nzip error: Could not read names from stdin ({})", os_error_text(&e)));
                 return 16;
@@ -418,7 +419,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         }
     }
     let to_stdout = archive == "-";
-    if !to_stdout && !archive.rsplit(['/', '\\']).next().unwrap_or(&archive).contains('.') {
+    if !to_stdout && !last_name(&archive).contains('.') {
         archive.push_str(".zip");
     }
     let target = io.path(&archive);

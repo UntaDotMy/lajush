@@ -1,8 +1,9 @@
 //! Commands run as GNU's `popen` and `system` run them through `/bin/sh`:
 //! for `sed`'s `e` command and `awk`'s pipes and `system()`.
 
-use std::io::{Read, Write};
+use std::io::{PipeReader, PipeWriter, Read};
 use std::path::PathBuf;
+use std::thread::JoinHandle;
 
 use brush_core::commands::ExecutionContext;
 use brush_core::extensions::ShellExtensions;
@@ -14,72 +15,64 @@ use crate::stop::Here;
 /// Why a command has no status: its thread is gone, or it was told to stop.
 const STOPPED: &str = "the command's thread stopped";
 
-/// Runs a command as GNU's `popen` runs it through `/bin/sh`: in a new shell, on a thread of its own, that has of the caller what a program has ([`Inherited`]) and reads nothing.
-/// Returns what it wrote to its standard output, not its status, at which GNU `sed` does not look. @param context: the running built-in; @param command: the command.
+/// Runs a command for its output, as GNU's `popen` does for reading, and gives all it wrote; not its status, at which GNU `sed` does not look.
+/// @param context: the running built-in; @param command: the command.
 pub(crate) fn run_command<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &[u8]) -> Result<Vec<u8>, String> {
-    run(context, &rawbytes::decode(command), None, None).map(|(_, out)| out)
+    let (mut output, running) = read_from(context, &rawbytes::decode(command))?;
+    let mut out = Vec::new();
+    let read = output.read_to_end(&mut out);
+    drop(output);
+    running.wait()?;
+    crate::stop::check();
+    read.map(|_| out).map_err(|e| e.to_string())
 }
 
-/// Runs a command as [`run_command`] does; returns its status, and its output when `stdout` is `None`. @param context: the running built-in;
-/// @param command: the command; @param stdin: its input; @param stdout: where its output goes.
-pub(crate) fn run<SE: ShellExtensions>(
-    context: &ExecutionContext<'_, SE>,
-    command: &str,
-    stdin: Option<Vec<u8>>,
-    stdout: Option<OpenFile>,
-) -> Result<(u8, Vec<u8>), String> {
-    let inherited = Inherited::of(context);
-    // As written: `/bin/sh` would see no Windows path rewriting either.
-    let command = command.to_string();
-    let stdin = match stdin {
-        None => Stdin::Null,
-        Some(bytes) => Stdin::Bytes(bytes),
-    };
-    let stdout = match stdout {
-        Some(out) => Stdout::File(out),
-        None => Stdout::Capture,
-    };
-    let here = Here::now();
-    let done = std::thread::scope(|scope| {
-        scope
-            .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .max_blocking_threads(crate::config::MAX_BLOCKING_THREADS)
-                    .build()
-                    .map_err(|e| e.to_string())?;
-                let spawner = crate::spawner::ShellTaskSpawner::within(&here);
-                let whole = run_in_new_shell(inherited, stdin, stdout, command, spawner.clone());
-                let result = here.run(whole, |whole| runtime.block_on(whole)).unwrap_or_else(|| Err(STOPPED.into()));
-                crate::spawner::finish_in_background(runtime, spawner);
-                result
-            })
-            .join()
-            .unwrap_or_else(|_| Err(STOPPED.into()))
-    });
+/// Runs a command as `system` does and gives its status. @param context: the running built-in; @param command: the command.
+pub(crate) fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &str) -> Result<u8, String> {
+    let done = start(context, command, None)?.wait();
     crate::stop::check();
     done
 }
 
-/// A command started by [`spawn`], still running: what awk writes to
-/// it, and the thread to join for its status once that writer is
-/// dropped (its EOF). Dropping the handle without joining leaves the
-/// thread to finish on its own; callers that owe the command a wait
-/// join it exactly once.
-pub(crate) struct PipeChild {
-    pub(crate) writer: std::io::PipeWriter,
-    pub(crate) join: std::thread::JoinHandle<Result<u8, String>>,
+/// Starts a command to write to: gives the write end of its input at once. Its own failures are its status.
+/// @param context: the running built-in; @param command: the command.
+pub(crate) fn write_to<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &str) -> Result<(PipeWriter, Running), String> {
+    let (reader, writer) = std::io::pipe().map_err(|e| crate::builtin_io::os_error_text(&e))?;
+    Ok((writer, start(context, command, Some((OpenFiles::STDIN_FD, reader.into())))?))
 }
 
-/// Starts a command as [`run`] does and returns the write end of its input at once; its own failures are its status, read from the join. Its output goes where the built-in's does.
+/// Starts a command to read from: gives the read end of its output at once, so that one that never ends can be read too. Its own failures are its status.
 /// @param context: the running built-in; @param command: the command.
-pub(crate) fn spawn<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &str) -> Result<PipeChild, String> {
-    let inherited = Inherited::of(context);
-    let command = command.to_string();
+pub(crate) fn read_from<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &str) -> Result<(PipeReader, Running), String> {
     let (reader, writer) = std::io::pipe().map_err(|e| crate::builtin_io::os_error_text(&e))?;
-    let stdout = context.try_fd(OpenFiles::STDOUT_FD).map_or(Stdout::Discard, Stdout::File);
+    Ok((reader, start(context, command, Some((OpenFiles::STDOUT_FD, writer.into())))?))
+}
+
+/// A command that was started and still runs, on a thread of its own. Dropped without a [`Running::wait`], it finishes on its own.
+pub(crate) struct Running(JoinHandle<Result<u8, String>>);
+
+impl Running {
+    /// Its status, once it has ended; the caller's end of a pipe to it is dropped before, or it may never.
+    pub(crate) fn wait(self) -> Result<u8, String> {
+        self.0.join().unwrap_or_else(|_| Err(STOPPED.into()))
+    }
+}
+
+/// Starts a command as GNU's `popen` starts it through `/bin/sh`: in a new shell that has of the caller what a program has ([`Inherited`]).
+/// @param context: the running built-in; @param command: the command, as written: `/bin/sh` would see no Windows path rewriting either; @param pipe: the end of a pipe it has, and in place of which descriptor.
+fn start<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    command: &str,
+    pipe: Option<(ShellFd, OpenFile)>,
+) -> Result<Running, String> {
+    let mut inherited = Inherited::of(context);
+    if let Some((fd, end)) = pipe {
+        inherited.files.retain(|(held, _)| *held != fd);
+        inherited.files.push((fd, end));
+    }
+    let command = command.to_string();
     let here = Here::now();
-    let join = std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -87,13 +80,13 @@ pub(crate) fn spawn<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, com
                 .build()
                 .map_err(|e| e.to_string())?;
             let spawner = crate::spawner::ShellTaskSpawner::within(&here);
-            let whole = run_in_new_shell(inherited, Stdin::Pipe(reader), stdout, command, spawner.clone());
-            let result = here.run(whole, |whole| runtime.block_on(whole)).unwrap_or_else(|| Err(STOPPED.into())).map(|(status, _)| status);
+            let whole = run_in_new_shell(inherited, command, spawner.clone());
+            let result = here.run(whole, |whole| runtime.block_on(whole)).unwrap_or_else(|| Err(STOPPED.into()));
             crate::spawner::finish_in_background(runtime, spawner);
             result
         })
         .map_err(|e| crate::builtin_io::os_error_text(&e))?;
-    Ok(PipeChild { writer, join })
+    Ok(Running(thread))
 }
 
 /// What `/bin/sh` has of the shell that starts it, as any program has: nothing else of that shell reaches it.
@@ -105,7 +98,7 @@ struct Inherited {
     limits: brush_core::limits::Limits,
     /// The signals that are ignored, and stay so.
     ignored: Vec<i32>,
-    /// The open files; standard input and output are the caller's to replace.
+    /// The open files.
     files: Vec<(ShellFd, OpenFile)>,
 }
 
@@ -148,91 +141,12 @@ impl Inherited {
     }
 }
 
-/// What the new shell reads.
-enum Stdin {
-    /// Nothing: the null device.
-    Null,
-    /// Bytes gathered before it started, fed from a thread.
-    Bytes(Vec<u8>),
-    /// The read end of a pipe whose write end the caller holds.
-    Pipe(std::io::PipeReader),
-}
-
-/// Where the new shell's standard output goes.
-enum Stdout {
-    /// Straight to this descriptor, as the caller's own output.
-    File(OpenFile),
-    /// Into the returned bytes, drained as it is written.
-    Capture,
-    /// Nowhere anyone can read: drained in bounded pieces and
-    /// dropped, so the command never blocks on a full pipe and
-    /// nothing gathers.
-    Discard,
-}
-
-/// The body of [`run`] and [`spawn`], on its own thread and runtime; returns the status and the captured output.
-/// @param inherited: what the shell has of its caller; @param stdin: what it reads; @param stdout: where its output goes; @param command: what `sh -c` would run; @param spawner: admits its tasks.
-async fn run_in_new_shell(
-    inherited: Inherited,
-    stdin: Stdin,
-    stdout: Stdout,
-    command: String,
-    spawner: crate::spawner::ShellTaskSpawner,
-) -> Result<(u8, Vec<u8>), String> {
-    let (stdin, feeder) = match stdin {
-        Stdin::Null => (brush_core::openfiles::null().map_err(|e| e.to_string())?, None),
-        Stdin::Bytes(bytes) => {
-            let (reader, mut writer) = std::io::pipe().map_err(|e| e.to_string())?;
-            // A command that stops reading early ends the write; that is fine.
-            let feeder = std::thread::spawn(move || {
-                let _ = writer.write_all(&bytes);
-            });
-            (OpenFile::from(reader), Some(feeder))
-        }
-        Stdin::Pipe(reader) => (OpenFile::from(reader), None),
-    };
-    let (stdout, collector) = match stdout {
-        Stdout::File(out) => (out, None),
-        Stdout::Capture => {
-            let (mut reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
-            let collector = std::thread::spawn(move || {
-                let mut out = Vec::new();
-                reader.read_to_end(&mut out).map(|_| out)
-            });
-            (OpenFile::from(writer), Some(collector))
-        }
-        Stdout::Discard => {
-            let (mut reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
-            let collector = std::thread::spawn(move || {
-                let mut buf = [0u8; 8192];
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
-                    }
-                }
-                Ok(Vec::new())
-            });
-            (OpenFile::from(writer), Some(collector))
-        }
-    };
-    let mut inherited = inherited;
-    inherited.files.retain(|(fd, _)| *fd != OpenFiles::STDIN_FD && *fd != OpenFiles::STDOUT_FD);
-    inherited.files.extend([(OpenFiles::STDIN_FD, stdin), (OpenFiles::STDOUT_FD, stdout)]);
+/// Runs the command in its new shell, whose descriptors go with it: a pipe's other end meets its end then. Gives the status.
+/// @param inherited: what the shell has of its caller; @param command: what `sh -c` would run; @param spawner: admits its tasks.
+async fn run_in_new_shell(inherited: Inherited, command: String, spawner: crate::spawner::ShellTaskSpawner) -> Result<u8, String> {
     let mut shell = inherited.into_shell(spawner).await.map_err(|e| e.to_string())?;
-    let status = match shell.run_dash_c_command(&command).await {
+    Ok(match shell.run_dash_c_command(&command).await {
         Ok(result) => result.exit_code.into(),
         Err(_) => 127,
-    };
-    // The pipes' last copies go with the shell, so the reader sees the end
-    // and the writer stops.
-    drop(shell);
-    if let Some(feeder) = feeder {
-        let _ = feeder.join();
-    }
-    let out = match collector {
-        Some(c) => c.join().map_err(|_| "the reader stopped".to_string())?.map_err(|e| e.to_string())?,
-        None => Vec::new(),
-    };
-    Ok((status, out))
+    })
 }

@@ -14,10 +14,11 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::rawbytes;
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, maybe_quote, os_error_text};
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::text_out::TextOut;
 use crate::utf8::{blank, step};
 
 const SPEC: Spec = Spec {
@@ -89,6 +90,7 @@ enum Parsed {
 }
 
 /// Parses a list such as `1,3-5,7-` as GNU's `set_fields` does.
+/// @param text: the list; @param positions: whether it counts bytes or characters rather than fields; @param complement: whether all the others are wanted.
 fn parse_list(text: &str, positions: bool, complement: bool) -> Result<Ranges, String> {
     let from_1 = if positions { "byte/character positions are numbered from 1" } else { "fields are numbered from 1" };
     let bytes = text.as_bytes();
@@ -163,7 +165,7 @@ fn parse_list(text: &str, positions: bool, complement: bool) -> Result<Ranges, S
                 }
             }
             Some(_) => {
-                let rest = gnu_quote(&text.as_bytes()[i..]);
+                let rest = gnu_quote(&text[i..]);
                 return Err(if positions {
                     format!("invalid byte/character position {rest}")
                 } else {
@@ -203,9 +205,9 @@ fn parse_list(text: &str, positions: bool, complement: bool) -> Result<Ranges, S
     Ok(out)
 }
 
-/// Reads `cut`'s arguments, which keep the shell's stand-ins for bytes
-/// that are not UTF-8; errors come in GNU's order.
-fn parse(args: &[&str]) -> Result<Parsed, String> {
+/// Reads `cut`'s arguments, which keep the shell's stand-ins for bytes that are not UTF-8; errors come in GNU's order.
+/// @param args: them. @param counts_bytes: whether every byte is a character.
+fn parse(args: &[&str], counts_bytes: bool) -> Result<Parsed, String> {
     let mut mode = None;
     let mut list: Option<String> = None;
     let mut delim: Option<Vec<u8>> = None;
@@ -216,7 +218,7 @@ fn parse(args: &[&str]) -> Result<Parsed, String> {
     let items = scan(args, &SPEC);
     for item in items {
         match item? {
-            Item::Operand(name) => files.push(rawbytes::lossy(&name).into_owned()),
+            Item::Operand(name) => files.push(name),
             Item::Short(c @ ('b' | 'c' | 'f' | 'F'), Some(v)) => {
                 mode = Some(match c {
                     'b' => Mode::Bytes,
@@ -243,7 +245,7 @@ fn parse(args: &[&str]) -> Result<Parsed, String> {
             Item::Short('d', Some(v)) | Item::Long("delimiter", Some(v)) => {
                 let mut chars = v.chars();
                 let first = chars.next();
-                if chars.next().is_some() {
+                if chars.next().is_some() || counts_bytes && first.is_some_and(|c| !c.is_ascii() && rawbytes::byte_for(c).is_none()) {
                     return Err("the delimiter must be a single character".into());
                 }
                 delim = Some(match first {
@@ -294,7 +296,7 @@ fn parse(args: &[&str]) -> Result<Parsed, String> {
         Delim::Blanks { trim }
     } else {
         match delim_bytes.as_slice() {
-            [b @ 0x80..=0xF4] => Delim::Bad(*b),
+            [b @ 0x80..=0xF4] if !counts_bytes => Delim::Bad(*b),
             [b] => Delim::Byte(*b),
             bytes => Delim::Seq(bytes.to_vec()),
         }
@@ -309,6 +311,7 @@ fn parse(args: &[&str]) -> Result<Parsed, String> {
     if files.is_empty() {
         files.push("-".to_string());
     }
+    let (mode, no_split) = if counts_bytes && mode == Mode::Characters { (Mode::Bytes, false) } else { (mode, no_split && !counts_bytes) };
     Ok(Parsed::Run(Options { mode, ranges, no_split, delim, out_delim, only_delimited, line_end, files }))
 }
 
@@ -630,12 +633,11 @@ impl<SE: ShellExtensions> Builtin<SE> for Cut {
         // shell carries.
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let status = match crate::builtin_io::scanned(&context, || parse(&args)) {
+        let status = match crate::builtin_io::scanned(&context, || parse(&args, context.shell.programs_count_bytes())) {
             Ok(Parsed::Run(o)) => run(&context, &o),
             Ok(Parsed::Help) => print(&context, USAGE),
             Ok(Parsed::Version) => print(&context, &format!("cut (lajush) {}\n", env!("CARGO_PKG_VERSION"))),
             Err(message) => {
-                let message = rawbytes::lossy(&message);
                 let _ = writeln!(context.stderr(), "cut: {message}\nTry 'cut --help' for more information.");
                 1
             }
@@ -652,10 +654,10 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
     }
 }
 
-/// Cuts each file in turn; a file that cannot be read is reported and
-/// skipped. Returns the status.
+/// Cuts each file in turn; a file that cannot be read is reported and skipped. Returns the status.
+/// @param context: the shell and the open files of the command; @param o: what is asked for.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> u8 {
-    let mut out = BufWriter::with_capacity(CHUNK, context.stdout());
+    let mut out = TextOut::with_capacity(CHUNK, context.stdout());
     let mut status = 0;
     for name in &o.files {
         let result = if name == "-" {
@@ -704,8 +706,10 @@ fn write_failed<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, e: &io:
 mod tests {
     use super::*;
 
+    /// What `cut`'s arguments ask for.
+    /// @param args: the arguments.
     fn options(args: &[&str]) -> Options {
-        match parse(args) {
+        match parse(args, false) {
             Ok(Parsed::Run(o)) => o,
             other => panic!("{args:?}: {other:?}"),
         }

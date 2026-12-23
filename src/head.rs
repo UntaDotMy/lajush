@@ -84,6 +84,7 @@ fn usage<T>(message: String) -> Result<T, ParseError> {
 }
 
 /// Reads `head`'s arguments.
+/// @param args: them.
 pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     let mut quiet = false;
     let mut verbose = false;
@@ -127,8 +128,8 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         None => Mode::FirstLines(10),
         Some((kind, text)) => {
             let what = if kind == 'c' { "bytes" } else { "lines" };
-            let (value, all_but_last) = signed_count(&text)
-                .map_err(|shown| ParseError::Count(format!("invalid number of {what}: {}", gnu_quote(shown.as_bytes()))))?;
+            let (value, all_but_last) =
+                signed_count(&text).map_err(|shown| ParseError::Count(format!("invalid number of {what}: {}", gnu_quote(shown))))?;
             match (kind, all_but_last) {
                 ('c', false) => Mode::FirstBytes(value),
                 ('c', true) => Mode::AllButLastBytes(value),

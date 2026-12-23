@@ -65,7 +65,7 @@ struct Trail<'t> {
 
 /// A name for a message, quoted where the shell would need it. @param name: the name.
 fn shown(name: &str) -> String {
-    quotef(&rawbytes::encode(name))
+    quotef(name)
 }
 
 /// A name inside a folder. @param folder: the folder. @param name: the name.
@@ -77,13 +77,7 @@ fn inside(folder: &str, name: &str) -> String {
 
 /// A name as the file system has it. @param name: the name, with [`rawbytes`] for what is not UTF-8.
 fn on_disk(name: &str) -> PathBuf {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt;
-        PathBuf::from(std::ffi::OsString::from_vec(rawbytes::encode(name).into_owned()))
-    }
-    #[cfg(not(unix))]
-    PathBuf::from(&*rawbytes::lossy(name))
+    PathBuf::from(rawbytes::to_os(name).into_owned())
 }
 
 /// The last part of a name. @param name: the name.
@@ -345,7 +339,7 @@ impl Run<'_, '_> {
         if targets[0] == targets[1] {
             return Ok(0);
         }
-        let quoted = [&a.name, &targets[0], &b.name, &targets[1]].map(|name| crate::builtin_io::gnu_quote(&rawbytes::encode(name)));
+        let quoted = [&a.name, &targets[0], &b.name, &targets[1]].map(crate::builtin_io::gnu_quote);
         let [a, to_a, b, to_b] = quoted;
         self.say(&format!("Symbolic links {a} -> {to_a} and {b} -> {to_b} differ"))?;
         Ok(1)

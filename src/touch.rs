@@ -216,7 +216,7 @@ fn read(io: &mut Io, args: &[&str]) -> Result<Option<(Options, Vec<String>)>, Re
 
 /// @param text: what is no date.
 fn invalid(text: &str) -> Refusal {
-    Refusal(format!("invalid date format {}", gnu_quote(text.as_bytes())), false)
+    Refusal(format!("invalid date format {}", gnu_quote(text)), false)
 }
 
 /// Makes a file if there is none, and sets its times; returns the message if that fails.

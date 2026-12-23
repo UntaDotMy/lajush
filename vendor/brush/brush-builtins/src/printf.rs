@@ -350,6 +350,7 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
         };
         if let Some(quoted) = text.strip_prefix(['\'', '"']) {
             let code = |c| rawbytes::byte_for(c).map_or_else(|| u32::from(c), u32::from);
+            let quoted = self.context.shell.characters(quoted);
             return Ok(of_code(quoted.chars().next().map_or(0, code)));
         }
         let number = read(text);

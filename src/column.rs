@@ -74,7 +74,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     for name in files {
         match io.read_all(name) {
             Ok(bytes) => {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let text = brush_core::rawbytes::decode(&bytes);
                 lines.extend(text.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned));
             }
             Err(e) => {

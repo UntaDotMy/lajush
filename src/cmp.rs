@@ -360,7 +360,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Err(Fault::Write(e)) => io.complain_out("cmp", &e),
         Err(Fault::Read(_, e)) if o.mode == Mode::Silent && e.kind() == io::ErrorKind::NotFound => {}
         Err(Fault::Read(at, e)) => {
-            let message = format!("{}: {}", quotef(&rawbytes::encode(&o.names[at])), os_error_text(&e));
+            let message = format!("{}: {}", quotef(&o.names[at]), os_error_text(&e));
             let _ = io.out.flush();
             io.complain("cmp", &message);
         }

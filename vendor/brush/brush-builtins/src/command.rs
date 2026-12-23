@@ -77,7 +77,11 @@ impl CommandCommand {
                         writeln!(context.stdout(), "{name}")?;
                     }
                     Resolved::File { path, .. } => {
-                        writeln!(context.stdout(), "{}", path.to_string_lossy())?;
+                        writeln!(
+                            context.stdout(),
+                            "{}",
+                            brush_core::rawbytes::path_text(path)
+                        )?;
                     }
                 }
             } else {

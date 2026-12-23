@@ -91,7 +91,10 @@ impl PathCache {
     pub fn to_value(&self) -> Result<variables::ShellValue, error::Error> {
         let pairs = self
             .iter()
-            .map(|(name, path, _)| (Some(name.to_owned()), path.to_string_lossy().to_string()))
+            .map(|(name, path, _)| {
+                let path = crate::rawbytes::path_text(path);
+                (Some(name.to_owned()), path.into_owned())
+            })
             .collect();
 
         variables::ShellValue::associative_array_from_literals(pairs)

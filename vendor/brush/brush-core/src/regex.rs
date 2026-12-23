@@ -78,6 +78,22 @@ impl Regex {
         self
     }
 
+    /// Changes the texts that the regular expression is made of.
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - Makes the new text of the old one.
+    #[must_use]
+    pub(crate) fn map_texts(mut self, change: impl Fn(&str) -> String) -> Self {
+        for piece in &mut self.pieces {
+            let (RegexPiece::Pattern(text) | RegexPiece::Literal(text)) = piece;
+            if !text.is_ascii() {
+                *text = change(text);
+            }
+        }
+        self
+    }
+
     /// Computes if the regular expression matches the given string.
     ///
     /// # Arguments

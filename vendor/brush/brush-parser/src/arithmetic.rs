@@ -9,7 +9,21 @@ use crate::error;
 ///
 /// * `input` - The arithmetic expression to parse, in string form.
 pub fn parse(input: &str) -> Result<ast::ArithmeticExpr, error::WordParseError> {
-    cacheable_parse(input)
+    plain_number(input).map_or_else(
+        || cacheable_parse(input),
+        |n| Ok(ast::ArithmeticExpr::Literal(n)),
+    )
+}
+
+/// Reads an expression that is no more than a decimal number, as most values of variables are.
+///
+/// # Arguments
+///
+/// * `input` - The expression.
+fn plain_number(input: &str) -> Option<i64> {
+    let is_decimal = matches!(input.as_bytes(), [b'0'] | [b'1'..=b'9', ..])
+        && input.bytes().all(|b| b.is_ascii_digit());
+    is_decimal.then(|| input.parse().ok()).flatten()
 }
 
 #[cached::macros::cached(max_size = 64, key = "String", convert = r#"{ input.to_owned() }"#)]

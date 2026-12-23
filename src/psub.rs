@@ -267,8 +267,8 @@ impl ProcessLauncher for Launcher {
         let mut found = Vec::new();
         for (i, arg) in request.args.iter_mut().enumerate() {
             if cfg!(windows) && arg == "/dev/null" {
-                "NUL".clone_into(arg);
-            } else if let Some(fd) = substitution_fd(arg)
+                *arg = "NUL".into();
+            } else if let Some(fd) = arg.to_str().and_then(substitution_fd)
                 && matches!(request.open_files.try_fd(fd), Some(OpenFile::PipeReader(_)))
             {
                 found.push((i, fd));
@@ -286,7 +286,7 @@ impl ProcessLauncher for Launcher {
             let mut files = TempFiles(Vec::new());
             for (i, pipe) in pipes {
                 let path = tokio::task::spawn_blocking(move || drain(pipe)).await.map_err(std::io::Error::other)??;
-                request.args[i] = path.display().to_string();
+                request.args[i] = path.clone().into_os_string();
                 files.0.push(path);
             }
             let mut child = launcher.start(request, work.as_ref())?;

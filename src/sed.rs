@@ -19,11 +19,13 @@ use crate::gnu_regex::{self, Syntax};
 use crate::posix_match::Regex;
 use crate::stop::{Unfinished, Watched};
 use crate::utf8;
+use crate::utf8::Chars;
 use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFile;
+use brush_core::rawbytes;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -113,7 +115,8 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
         let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
         // @param command: its text.
         let exec = |command: &[u8]| crate::popen::run_command(&context, command);
-        let host = Host { stdin: &stdin, path: &path, device: &device, env: &env, exec: &exec };
+        let chars = Chars::of_input(context.shell.programs_count_bytes());
+        let host = Host { stdin: &stdin, path: &path, device: &device, env: &env, exec: &exec, chars };
         let status = sed_main(&args, &host, Box::new(context.stdout()), Box::new(context.stderr()));
         Ok(ExecutionResult::new(status))
     }
@@ -129,6 +132,8 @@ struct Host<'h> {
     env: &'h dyn Fn(&str) -> Option<String>,
     /// Runs a command for `e`; returns its output.
     exec: &'h RunCommand<'h>,
+    /// What a character is.
+    chars: Chars,
 }
 
 /// How `e` runs a command: its text in, its standard output back.
@@ -625,7 +630,8 @@ fn convert_case(c: char, upper: bool) -> char {
 }
 
 /// GNU's `str_append_modified`: `text` added to `to` under `kind`.
-fn append_modified(to: &mut Vec<u8>, text: &[u8], mut kind: u8) {
+/// @param to: the text so far. @param text: what is added. @param kind: how its case is changed. @param chars: what a character is.
+fn append_modified(to: &mut Vec<u8>, text: &[u8], mut kind: u8, chars: Chars) {
     if kind == 0 {
         to.extend_from_slice(text);
         return;
@@ -636,9 +642,9 @@ fn append_modified(to: &mut Vec<u8>, text: &[u8], mut kind: u8) {
             to.extend_from_slice(&text[i..]);
             return;
         }
-        let (n, c) = utf8::step(&text[i..]);
+        let (n, c) = chars.step(&text[i..]);
         let Some(mut c) = c else {
-            if !text[i].is_ascii() && matches!(utf8::decode(&text[i..]), utf8::Decoded::Short) {
+            if !chars.are_bytes() && matches!(utf8::decode(&text[i..]), utf8::Decoded::Short) {
                 to.extend_from_slice(&text[i..]);
                 return;
             }
@@ -669,15 +675,15 @@ fn append_modified(to: &mut Vec<u8>, text: &[u8], mut kind: u8) {
     }
 }
 
-/// GNU's `append_replacement`: the replacement for a match whose groups are
-/// `regs` in `line`.
-fn append_replacement(buf: &mut Vec<u8>, parts: &[Part], regs: &[Option<(usize, usize)>], line: &[u8]) {
+/// GNU's `append_replacement`: the replacement for a match whose groups are `regs` in `line`.
+/// @param buf: gets it. @param parts: what it is made of. @param regs: the groups. @param line: the text matched. @param chars: what a character is.
+fn append_replacement(buf: &mut Vec<u8>, parts: &[Part], regs: &[Option<(usize, usize)>], line: &[u8], chars: Chars) {
     let mut repl_mod = 0;
     for p in parts {
         let mut curr = if p.kind & REPL_MODIFIERS != 0 { p.kind } else { p.kind | repl_mod };
         repl_mod = 0;
         if !p.prefix.is_empty() {
-            append_modified(buf, &p.prefix, curr);
+            append_modified(buf, &p.prefix, curr, chars);
             curr &= !REPL_MODIFIERS;
         }
         if let Some(i) = p.id
@@ -687,7 +693,7 @@ fn append_replacement(buf: &mut Vec<u8>, parts: &[Part], regs: &[Option<(usize, 
             if s == e && p.kind & REPL_MODIFIERS != 0 {
                 repl_mod = curr & REPL_MODIFIERS;
             } else if s != e {
-                append_modified(buf, &line[s..e], curr);
+                append_modified(buf, &line[s..e], curr, chars);
             }
         }
     }
@@ -1127,6 +1133,7 @@ impl<'h> Editor<'h> {
     }
 
     /// Reads the options, compiles the script and runs it.
+    /// @param args: what follows the name.
     fn main(&mut self, args: &[String]) -> Res<u8> {
         if let Some(cols) = (self.host.env)("COLS") {
             let t = strtoimax(&cols);
@@ -1149,7 +1156,7 @@ impl<'h> Editor<'h> {
             match code {
                 'n' => self.o.quiet = true,
                 'e' => {
-                    self.compile_string(value.as_bytes())?;
+                    self.compile_string(&rawbytes::encode(&value))?;
                     have_script = true;
                 }
                 'f' => {
@@ -1192,7 +1199,7 @@ impl<'h> Editor<'h> {
             let Some(script) = operands.next() else {
                 return Err(Exit { status: EXIT_BAD_USAGE, message: None, usage: true });
             };
-            self.compile_string(script.as_bytes())?;
+            self.compile_string(&rawbytes::encode(&script))?;
         }
         self.check_final_program()?;
         self.out.delim = self.o.delim;
@@ -1238,6 +1245,7 @@ impl<'h> Editor<'h> {
     }
 
     /// GNU's `compile_program`.
+    /// @param src: the script.
     fn compile_program(&mut self, src: &mut Source<'_>) -> Res<()> {
         if self.pending.is_some() {
             self.read_text(src, None, Some(b'\n'))?;
@@ -1423,7 +1431,7 @@ impl<'h> Editor<'h> {
                     } else {
                         true
                     };
-                    cmd.op = Op::Read(String::from_utf8_lossy(&name).into(), append);
+                    cmd.op = Op::Read(rawbytes::decode(&name).into(), append);
                 }
                 b'R' => cmd.op = Op::ReadLine(self.open_read_file(src)?),
                 b'W' | b'w' => {
@@ -1537,12 +1545,13 @@ impl<'h> Editor<'h> {
     }
 
     /// A `w` file: opened (emptied) now, shared by name.
+    /// @param src: the script, where the file's name stands.
     fn open_write_file(&mut self, src: &mut Source<'_>) -> Res<Out> {
         let name = self.read_filename(src)?;
         if name.is_empty() {
             return Err(src.error("missing filename in r/R/w/W commands"));
         }
-        let name = String::from_utf8_lossy(&name).into_owned();
+        let name = rawbytes::decode(&name);
         match name.as_str() {
             "/dev/stdout" => return Ok(Out::Stdout),
             "/dev/stderr" => return Ok(Out::Stderr),
@@ -1564,12 +1573,13 @@ impl<'h> Editor<'h> {
     }
 
     /// An `R` file: opened now if it can be, shared by name.
+    /// @param src: the script, where the file's name stands.
     fn open_read_file(&mut self, src: &mut Source<'_>) -> Res<usize> {
         let name = self.read_filename(src)?;
         if name.is_empty() {
             return Err(src.error("missing filename in r/R/w/W commands"));
         }
-        let name = String::from_utf8_lossy(&name).into_owned();
+        let name = rawbytes::decode(&name);
         if let Some(i) = self.rfiles.iter().position(|f| f.name == name) {
             return Ok(i);
         }
@@ -1693,6 +1703,7 @@ impl<'h> Editor<'h> {
     }
 
     /// GNU's `compile_regex`: `None` for an empty one (the last one used).
+    /// @param src: the script, for messages; @param b: the pattern; @param icase: the `I` flag; @param multiline: the `M` flag; @param needed_sub: the highest group the replacement names.
     fn compile_regex(&mut self, src: &Source<'_>, b: &[u8], icase: bool, multiline: bool, needed_sub: usize) -> Res<Option<usize>> {
         if b.is_empty() {
             if icase || multiline {
@@ -1701,9 +1712,9 @@ impl<'h> Editor<'h> {
             return Ok(None);
         }
         let source = normalize_text(b, TextKind::Regex, self.o.posix).map_err(|m| src.error(m))?;
-        let pattern = String::from_utf8_lossy(&source);
+        let pattern = rawbytes::decode(&source);
         let syntax = if self.o.extended { Syntax::Extended } else { Syntax::Basic };
-        let parsed = gnu_regex::parse_sed(&pattern, syntax, icase, multiline).map_err(|m| {
+        let parsed = gnu_regex::parse_sed(&pattern, syntax, icase, multiline, self.host.chars).map_err(|m| {
             // dfa's own check, which GNU sed reports as a fatal error.
             if m.starts_with("character class syntax is") { Exit::panic(m) } else { src.error(m) }
         })?;
@@ -1783,6 +1794,7 @@ impl<'h> Editor<'h> {
     }
 
     /// The rest of a `y` command: its pairs of characters.
+    /// @param src: the script.
     fn compile_translate(&mut self, src: &mut Source<'_>) -> Res<Vec<(Vec<u8>, Vec<u8>)>> {
         let slash = src.inchar();
         let Some(b) = self.match_slash(src, slash, false, false)? else {
@@ -1796,11 +1808,11 @@ impl<'h> Editor<'h> {
         let mut pairs = Vec::new();
         let (mut i, mut j) = (0, 0);
         while i < from.len() {
-            let n = char_len(&from[i..]);
+            let n = self.host.chars.step(&from[i..]).0;
             if j >= to.len() {
                 return Err(src.error("'y' command strings have different lengths"));
             }
-            let m = char_len(&to[j..]);
+            let m = self.host.chars.step(&to[j..]).0;
             pairs.push((from[i..i + n].to_vec(), to[j..j + m].to_vec()));
             i += n;
             j += m;
@@ -2049,13 +2061,15 @@ impl<'h> Editor<'h> {
         }
     }
 
+    /// Whether the current line is the one an address names.
+    /// @param a: the address.
     fn match_one(&mut self, a: Addr) -> Res<bool> {
         let line = self.input.line_number;
         Ok(match a.kind {
             AddrKind::Null => true,
             AddrKind::Regex(r) => {
                 let i = self.resolve_regex(r)?;
-                self.regexes[i].is_match(&self.line.text)
+                self.regexes[i].fits(&self.line.text)
             }
             AddrKind::NumMod(first, step) => line >= first && (line - first) % step == 0,
             AddrKind::Step(_) | AddrKind::StepMod(_) => a.number <= line,
@@ -2281,7 +2295,7 @@ impl<'h> Editor<'h> {
                     }
                     Op::FileName => {
                         self.out.missing_newline(Out::Main)?;
-                        let mut text = self.input.name.clone().into_bytes();
+                        let mut text = rawbytes::encode(&self.input.name).into_owned();
                         text.push(self.o.delim);
                         self.out.raw(&text, Out::Main)?;
                     }
@@ -2699,12 +2713,13 @@ impl<'h> Editor<'h> {
     }
 
     /// `y`, character by character.
+    /// @param pairs: each character and what it becomes.
     fn translate(&mut self, pairs: &[(Vec<u8>, Vec<u8>)]) {
         let line = &self.line.text;
         let mut out = Vec::with_capacity(line.len());
         let mut i = 0;
         while i < line.len() {
-            let n = char_len(&line[i..]);
+            let n = self.host.chars.step(&line[i..]).0;
             let c = &line[i..i + n];
             match pairs.iter().find(|(from, _)| from == c) {
                 Some((_, to)) => out.extend_from_slice(to),
@@ -2716,6 +2731,7 @@ impl<'h> Editor<'h> {
     }
 
     /// GNU's `do_subst`.
+    /// @param sub: the command.
     fn do_subst(&mut self, sub: &Subst) -> Res<()> {
         let r = self.resolve_regex(sub.regex)?;
         let groups = sub.max_id > 0 || self.o.debug;
@@ -2748,7 +2764,7 @@ impl<'h> Editor<'h> {
             }
             let again = if counts && count >= sub.numb {
                 self.replaced = true;
-                append_replacement(&mut accum, &sub.parts, &regs, &self.line.text);
+                append_replacement(&mut accum, &sub.parts, &regs, &self.line.text, self.host.chars);
                 sub.global
             } else {
                 if matched == 0 {
@@ -2814,15 +2830,8 @@ fn quit_status(n: i64) -> u8 {
     (n.clamp(0, i64::from(i32::MAX)) & 0xff) as u8
 }
 
-/// The length of the character starting `text` (non-empty): a byte that
-/// starts none counts as one.
-fn char_len(text: &[u8]) -> usize {
-    utf8::step(text).0
-}
-
-/// GNU's `snarf_char_class`: the rest of a bracket expression in an
-/// address or `s` regex, after its `[`, into `b`; returns the character
-/// that ended it (`]` when complete), not yet added.
+/// GNU's `snarf_char_class`: the rest of a bracket expression in an address or `s` regex, after its `[`; returns the character that ended it (`]` when complete), not yet added.
+/// @param src: the script; @param b: gets it.
 fn snarf_char_class(src: &mut Source<'_>, b: &mut Vec<u8>) -> Option<u8> {
     let mut state = 0;
     let mut delim = 0;
@@ -2974,9 +2983,10 @@ mod tests {
 
     #[test]
     fn case_conversions() {
+        // @param t: the text; @param k: how its case changes.
         let m = |t: &str, k| {
             let mut v = Vec::new();
-            append_modified(&mut v, t.as_bytes(), k);
+            append_modified(&mut v, t.as_bytes(), k, Chars::Utf8);
             String::from_utf8(v).unwrap()
         };
         assert_eq!(m("héllo", REPL_UPPERCASE), "HÉLLO");

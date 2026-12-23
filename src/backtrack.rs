@@ -15,7 +15,7 @@ use regex_automata::util::look::{Look, LookMatcher};
 use regex_syntax::hir::{Class, Hir, HirKind};
 
 use crate::gnu_regex::backref_of;
-use crate::utf8;
+use crate::utf8::Chars;
 
 /// One instruction.
 enum Inst {
@@ -56,6 +56,8 @@ pub(crate) struct Backtrack {
     slots: usize,
     marks: usize,
     ignore_case: bool,
+    /// What a character is.
+    chars: Chars,
     looks: LookMatcher,
 }
 
@@ -65,9 +67,9 @@ pub(crate) type Slots = Vec<Option<usize>>;
 
 impl Backtrack {
     /// Compiles `hir`; with `ignore_case`, a back-reference matches its
-    /// group's text in either case.
-    pub(crate) fn new(hir: &Hir, ignore_case: bool) -> Backtrack {
-        let mut b = Backtrack { prog: Vec::new(), slots: 2, marks: 0, ignore_case, looks: LookMatcher::new() };
+    /// group's text in either case. @param hir: the pattern. @param ignore_case: that. @param chars: what a character is.
+    pub(crate) fn new(hir: &Hir, ignore_case: bool, chars: Chars) -> Backtrack {
+        let mut b = Backtrack { prog: Vec::new(), slots: 2, marks: 0, ignore_case, chars, looks: LookMatcher::new() };
         b.compile(hir);
         b.prog.push(Inst::Match);
         b
@@ -153,7 +155,7 @@ impl Backtrack {
     }
 
     /// The leftmost-longest match in `hay[..to]` that starts at `from` or
-    /// later, with its groups.
+    /// later, with its groups. @param hay: the text. @param from: from which byte. @param to: up to which.
     pub(crate) fn search(&self, hay: &[u8], from: usize, to: usize) -> Option<Slots> {
         let hay = &hay[..to];
         let mut stack = Vec::new();
@@ -169,12 +171,12 @@ impl Backtrack {
             if start >= hay.len() || first_only {
                 return None;
             }
-            start += utf8::step(&hay[start..]).0;
+            start += self.chars.step(&hay[start..]).0;
         }
     }
 
-    /// The longest match starting at `start`, with the groups of the first
-    /// path that reaches its end.
+    /// The longest match starting at `start`, with the groups of the first path that reaches its end.
+    /// @param hay: the text; @param start: where the match starts; @param stack: room for the steps to come back to.
     fn longest_at(&self, hay: &[u8], start: usize, stack: &mut Vec<Frame>) -> Option<Slots> {
         let mut slots: Slots = vec![None; self.slots];
         let mut marks = vec![usize::MAX; self.marks];
@@ -188,7 +190,7 @@ impl Backtrack {
                     pos += if ok { lit.len() } else { 0 };
                     ok
                 }
-                Inst::Chars(ranges) => match (pos < hay.len()).then(|| utf8::step(&hay[pos..])) {
+                Inst::Chars(ranges) => match (pos < hay.len()).then(|| self.chars.step(&hay[pos..])) {
                     Some((len, Some(c))) if in_ranges(ranges, c) => {
                         pos += len;
                         true
@@ -264,7 +266,7 @@ impl Backtrack {
         }
     }
 
-    /// The length of `hay[s..e]` found again at `pos`, if it is there.
+    /// The length of `hay[s..e]` found again at `pos`, if it is there. @param hay: the text. @param s: where the first starts. @param e: where it ends. @param pos: where it is to be again.
     fn repeat_len(&self, hay: &[u8], s: usize, e: usize, pos: usize) -> Option<usize> {
         let (want, rest) = (&hay[s..e], &hay[pos..]);
         if !self.ignore_case {
@@ -275,8 +277,8 @@ impl Backtrack {
             if j >= rest.len() {
                 return None;
             }
-            let (a_len, a) = utf8::step(&want[i..]);
-            let (b_len, b) = utf8::step(&rest[j..]);
+            let (a_len, a) = self.chars.step(&want[i..]);
+            let (b_len, b) = self.chars.step(&rest[j..]);
             let same = match (a, b) {
                 (Some(a), Some(b)) => a == b || a.to_lowercase().eq(b.to_lowercase()),
                 _ => want[i..i + a_len] == rest[j..j + b_len],
@@ -305,10 +307,12 @@ mod tests {
     use super::*;
     use crate::gnu_regex::{Syntax, parse_sed};
 
+    /// Where the groups of the first match are.
+    /// @param pattern: an extended regular expression; @param icase: whether it takes no notice of case; @param hay: the text.
     fn find(pattern: &str, icase: bool, hay: &str) -> Option<Vec<Option<(usize, usize)>>> {
-        let parsed = parse_sed(pattern, Syntax::Basic, icase, false).unwrap();
+        let parsed = parse_sed(pattern, Syntax::Basic, icase, false, Chars::Utf8).unwrap();
         assert!(parsed.backrefs, "{pattern} holds a back-reference");
-        let b = Backtrack::new(&parsed.hir, icase);
+        let b = Backtrack::new(&parsed.hir, icase, Chars::Utf8);
         let slots = b.search(hay.as_bytes(), 0, hay.len())?;
         Some(
             (0..=parsed.groups as usize)

@@ -82,7 +82,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for TypeCommand {
                         }
                         Resolved::File { path, .. } => {
                             if self.show_path_only || self.force_path_search {
-                                writeln!(context.stdout(), "{}", path.to_string_lossy())?;
+                                writeln!(
+                                    context.stdout(),
+                                    "{}",
+                                    brush_core::rawbytes::path_text(path)
+                                )?;
                             } else {
                                 writeln!(context.stdout(), "file")?;
                             }
@@ -96,7 +100,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for TypeCommand {
                         Resolved::File { path, .. }
                             if self.show_path_only || self.force_path_search =>
                         {
-                            writeln!(context.stdout(), "{}", path.to_string_lossy())?;
+                            writeln!(
+                                context.stdout(),
+                                "{}",
+                                brush_core::rawbytes::path_text(path)
+                            )?;
                         }
                         _ => lookup::describe(context.stdout(), name, &resolved_type)?,
                     }

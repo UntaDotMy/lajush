@@ -6,11 +6,12 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::builtin_io::os_error_text;
+use crate::builtin_io::{is_separator, os_error_text, slashed};
 use crate::fnmatch::fnmatch;
 use crate::gzip::{BZIP2, Codec, GZIP, XZ};
 use crate::stop::Watched;
 use crate::tool::{Io, tool};
+use brush_core::rawbytes;
 
 tool!(Tar, "tar", "make, list and unpack archives", run);
 
@@ -344,8 +345,10 @@ fn read_number(field: &[u8]) -> u64 {
     u64::from_str_radix(text.trim(), 8).unwrap_or(0)
 }
 
+/// A text field of a header, which ends at its first NUL.
+/// @param field: it.
 fn text_field(field: &[u8]) -> String {
-    String::from_utf8_lossy(&field[..field.iter().position(|&b| b == 0).unwrap_or(field.len())]).into_owned()
+    rawbytes::decode(&field[..field.iter().position(|&b| b == 0).unwrap_or(field.len())])
 }
 
 /// Why an archive could not be read on.
@@ -483,7 +486,7 @@ impl Longer {
             if length <= space + 1 || length > body.len() {
                 return;
             }
-            let record = String::from_utf8_lossy(&body[space + 1..length - 1]).into_owned();
+            let record = rawbytes::decode(&body[space + 1..length - 1]);
             body = &body[length..];
             let Some((key, value)) = record.split_once('=') else { continue };
             let whole = || value.split('.').next().and_then(|v| v.parse().ok());
@@ -536,8 +539,8 @@ impl Longer {
 /// `name` as an archive stores it: `/` separators, no drive or leading `/`, and nothing up to its last `..`.
 /// @param name: the name.
 pub(crate) fn stored_name(name: &str) -> String {
-    let name = name.replace('\\', "/");
-    let name = name.split_once(':').filter(|(d, _)| d.len() == 1).map_or(name.as_str(), |(_, r)| r);
+    let name = slashed(name);
+    let name = name.split_once(':').filter(|(d, _)| cfg!(windows) && d.len() == 1).map_or(&*name, |(_, r)| r);
     let mut from = 0;
     let mut at = 0;
     for part in name.split('/') {
@@ -552,7 +555,7 @@ pub(crate) fn stored_name(name: &str) -> String {
 /// Whether a part of `name` is `..`.
 /// @param name: the name.
 fn climbs(name: &str) -> bool {
-    name.split(['/', '\\']).any(|p| p == "..") || name.split_once(':').is_some_and(|(_, r)| r.starts_with(".."))
+    name.split(is_separator).any(|p| p == "..") || (cfg!(windows) && name.split_once(':').is_some_and(|(_, r)| r.starts_with("..")))
 }
 
 /// Whether `pattern` matches `name` or a folder in it, from its start or from any `/`, as `--exclude` matches.
@@ -629,7 +632,7 @@ fn once(io: &mut Io, said: &mut Vec<String>, message: String) {
 /// @param io: the command's streams. @param said: messages written. @param name: the name. @param what: what it names, for the message.
 fn safe(io: &mut Io, said: &mut Vec<String>, name: &str, what: &str) -> String {
     let stored = stored_name(name);
-    let whole = name.replace('\\', "/");
+    let whole = slashed(name);
     let gone = &whole[..whole.len() - stored.len()];
     if !gone.is_empty() {
         once(io, said, format!("Removing leading `{gone}' from {what}"));
@@ -660,7 +663,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     for (files, names) in [(std::mem::take(&mut o.exclude_files), false), (std::mem::take(&mut o.name_files), true)] {
         for file in files {
             let text = match io.read_all(&file) {
-                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Ok(bytes) => rawbytes::decode(&bytes),
                 Err(e) => return fatal(io, &format!("{file}: Cannot open: {}", os_error_text(&e))),
             };
             for line in text.lines().filter(|l| !l.is_empty()) {
@@ -1132,7 +1135,7 @@ impl Gathered {
             m.kind = Kind::Dir;
             self.list.push((path.to_owned(), m));
             let mut entries: Vec<String> = match std::fs::read_dir(path) {
-                Ok(d) => d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+                Ok(d) => d.flatten().map(|e| rawbytes::os_text(&e.file_name()).into_owned()).collect(),
                 Err(e) => return self.trouble.push(format!("{shown}: Cannot open: {}", os_error_text(&e))),
             };
             entries.sort();
@@ -1143,8 +1146,8 @@ impl Gathered {
             return;
         }
         if meta.is_symlink() {
-            match std::fs::read_link(path) {
-                Ok(to) => m.kind = Kind::Symlink(to.to_string_lossy().replace('\\', "/")),
+            match crate::builtin_io::link_text(path) {
+                Ok(to) => m.kind = Kind::Symlink(to),
                 Err(e) => return self.trouble.push(format!("{shown}: Cannot readlink: {}", os_error_text(&e))),
             }
         } else if !meta.is_file() {
@@ -1197,7 +1200,7 @@ fn describe(o: &Options, meta: &Metadata, name: &str) -> Member {
         let s = crate::ls::win::from_metadata(meta, true);
         m.mode = s.mode.unwrap_or(m.mode) & 0o7777;
         (m.uid, m.gid) = (s.owner_id, s.group_id);
-        (m.user, m.group) = (s.owner.unwrap_or_default(), s.group.unwrap_or_default());
+        (m.user, m.group) = (s.owner.as_deref().unwrap_or_default().into(), s.group.as_deref().unwrap_or_default().into());
     }
     if let Some(uid) = o.set_uid {
         (m.uid, m.user) = (uid, if uid == 0 { "root".into() } else { String::new() });
@@ -1226,7 +1229,7 @@ fn create(io: &mut Io, o: &Options, file: &str) -> u8 {
     let mut found = Gathered::default();
     for (dir, name) in &o.names {
         let base = dir.as_deref().map_or_else(|| io.path("."), |d| io.path(d));
-        let stored = if o.absolute { name.replace('\\', "/") } else { safe(io, &mut said, name, "member names") };
+        let stored = if o.absolute { slashed(name).into_owned() } else { safe(io, &mut said, name, "member names") };
         found.add(o, &brush_core::path_in(&base, Path::new(name)), &stored, name, archive.as_deref());
     }
     let mut codec = o.codec;
@@ -1310,13 +1313,17 @@ mod tests {
     use super::{Archive, Kind, Member, climbs, left_out, padding, parse, put_header, stored_name, stripped};
     use std::io::Write;
 
+    /// A drive or a `\` is part of a name everywhere but on Windows.
     #[test]
     fn members_stay_under_the_folder_they_are_unpacked_in() {
-        for bad in ["..\\..\\x", "a/../../x", "../x", "C:..\\x", "/../x"] {
+        for bad in ["a/../../x", "../x", "/../x"] {
             assert!(climbs(bad), "{bad}");
         }
+        for name in ["..\\..\\x", "C:..\\x"] {
+            assert_eq!(climbs(name), cfg!(windows), "{name}");
+        }
         assert_eq!((climbs("/abs/x"), stored_name("/abs/x")), (false, "abs/x".into()));
-        assert_eq!((climbs("C:\\x\\y"), stored_name("C:\\x\\y")), (false, "x/y".into()));
+        assert_eq!((climbs("C:\\x\\y"), stored_name("C:\\x\\y")), (false, if cfg!(windows) { "x/y" } else { "C:\\x\\y" }.into()));
         assert_eq!((climbs("d/..e/f.."), stored_name("d/..e/f..")), (false, "d/..e/f..".into()));
         assert_eq!(stored_name("../../a/b"), "a/b");
     }

@@ -1,5 +1,6 @@
 //! Perl's patterns for `grep -P`, run by PCRE2 itself with the settings GNU grep 3.12 gives it. (`rg -P` uses ripgrep's own `grep-pcre2`.)
 
+use crate::utf8::Chars;
 use std::cell::{Cell, RefCell};
 use std::ptr::{self, NonNull};
 
@@ -73,8 +74,8 @@ fn message(code: i32) -> String {
 }
 
 impl Pcre {
-    /// @param pattern: in Perl's syntax. @param ignore_case: `-i`. @param line: `-x`. @param word: `-w`, which counts only without `line`.
-    pub(crate) fn new(pattern: &[u8], ignore_case: bool, line: bool, word: bool) -> Result<Self, String> {
+    /// @param pattern: in Perl's syntax. @param ignore_case: `-i`. @param line: `-x`. @param word: `-w`, which counts only without `line`. @param chars: what a character is.
+    pub(crate) fn new(pattern: &[u8], ignore_case: bool, line: bool, word: bool, chars: Chars) -> Result<Self, String> {
         let words;
         let pattern = if word && !line {
             words = [br"(?<!\w)(?:", pattern, br")(?!\w)"].concat();
@@ -82,7 +83,10 @@ impl Pcre {
         } else {
             pattern
         };
-        let mut flags = sys::PCRE2_DOLLAR_ENDONLY | sys::PCRE2_UTF | sys::PCRE2_MATCH_INVALID_UTF | sys::PCRE2_UCP;
+        let mut flags = sys::PCRE2_DOLLAR_ENDONLY;
+        if !chars.are_bytes() {
+            flags |= sys::PCRE2_UTF | sys::PCRE2_MATCH_INVALID_UTF | sys::PCRE2_UCP;
+        }
         if ignore_case {
             flags |= sys::PCRE2_CASELESS;
         }
@@ -146,6 +150,7 @@ impl Pcre {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{PAGE, Pcre};
+    use crate::utf8::Chars;
 
     #[test]
     fn a_text_may_end_where_memory_does() {
@@ -162,7 +167,7 @@ mod tests {
             std::slice::from_raw_parts(memory, page)
         };
         for pattern in ["o$", "(?i)ox", "ox?$", "[oO]x", "ab", "o", ""] {
-            let pcre = Pcre::new(pattern.as_bytes(), false, false, false).unwrap();
+            let pcre = Pcre::new(pattern.as_bytes(), false, false, false, Chars::Utf8).unwrap();
             for len in 0..40 {
                 let line = &text[text.len() - len..];
                 let want = match pattern {

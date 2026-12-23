@@ -70,11 +70,10 @@ pub fn run_as_script(
 ) -> Result<LaunchRequest, Refusal> {
     let interpreter = interpreter(shell, path, error)?;
     request.program = interpreter.program;
-    request.argv0 = request.program.to_string_lossy().into_owned();
-    let script = path.to_string_lossy().into_owned();
-    request
-        .args
-        .splice(0..0, interpreter.args.into_iter().chain([script]));
+    request.argv0 = request.program.clone().into_os_string();
+    let script = path.as_os_str().to_owned();
+    let words = interpreter.args.into_iter().map(crate::rawbytes::into_os);
+    request.args.splice(0..0, words.chain([script]));
     Ok(request)
 }
 
