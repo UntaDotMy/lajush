@@ -631,7 +631,7 @@ published version.
   asked for a folder of its own (#166). `realpath` gives each name as its folder
   has it there, whatever letters or short name (`RUNNER~1`) it was asked with.
 - `date` is lajush's own, compared with GNU's: every CI run replays answers
-  recorded from coreutils 9.12 for 557 commands. Of 1,011 readings of texts for
+  recorded from coreutils 9.12 for 556 commands. Of 1,011 readings of texts for
   `date -d` the bundled copy gave 143 another answer than GNU's 9.4; now nine
   are left, all of them answers that 9.12 changed. `2020-01-02 03:04:05 +1 day` was another time (GNU reads `+1` as the
   time zone), `Fri 2020-01-02` another date, `BST`, `AST` and `GST` other zones,

@@ -357,7 +357,7 @@ TZ=Australia/Lord_Howe date -d '2020-10-03 02:15 1 day' '+%F %T %z %Z'
 TZ=Pacific/Apia date -d '2011-12-30' '+%F %T %z %Z'
 TZ=Pacific/Apia date -d '2011-12-29 1 day' '+%F %T %z %Z'
 TZ=Pacific/Apia date -d '2011-12-31' '+%F %T %z %Z'
-TZ=Asia/Kuala_Lumpur date -d '1900-01-01' '+%F %T %z %Z'
+TZ=Asia/Singapore date -d '1900-01-01' '+%F %T %z %Z'
 TZ=Asia/Kuala_Lumpur date -d '1981-12-31 23:45' '+%F %T %z %Z'
 TZ=Asia/Kuala_Lumpur date -d '1982-01-01 00:15' '+%F %T %z %Z'
 TZ=Africa/Monrovia date -d '1960-01-01' '+%F %T %z %Z'
@@ -555,7 +555,7 @@ date -r ''
 printf 'TZ="Asia/Tokyo" 2020-01-02\n2020-01-02 (x\n\t2020-01-02\n' | TZ=UTC date -Is -f -
 printf '2020-01-02\r\n' | date -u -f -
 printf '2020-01-02\0x\n' | date -u -f -
-date -u -d @0 > /dev/full; echo $?
+# Not probed: > /dev/full, which Windows does not have (`a_full_disk_is_told_as_gnu_tells_it`), and zones whose oldest years a system may leave out.
 date -u -d @0 >&-; echo $?
 date -u -d @0 --help=x
 date --version | head -1 | grep -c date
