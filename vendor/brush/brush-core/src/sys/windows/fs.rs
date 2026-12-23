@@ -384,22 +384,53 @@ pub fn shell_path(path: PathBuf) -> PathBuf {
 /// Returns the path to ask the system for.
 ///
 /// Windows takes a `..` and the name before it away unseen, so that `x/../f` is `f` even with no
-/// `x`, where Unix finds nothing. Such a `..` is left out, as nothing stands below a name that is
-/// no directory either. A relative path is one from `dir`.
+/// `x`, where Unix finds nothing, and `link/..` is the link's directory, not that of what it leads
+/// to. Here the first `..` is left out, as nothing stands below a name that is no directory either,
+/// and the second goes from where the link leads. A relative path is one from `dir`.
 pub fn with_real_parents(dir: &Path, path: PathBuf) -> PathBuf {
     let mut real = PathBuf::new();
     let mut is_changed = false;
     if path.components().any(|part| part == Component::ParentDir) {
         for part in path.components() {
             let is_after_name = matches!(real.components().next_back(), Some(Component::Normal(_)));
-            if part == Component::ParentDir && is_after_name && !dir.join(&real).is_dir() {
-                is_changed = true;
-            } else {
-                real.push(part);
+            if part == Component::ParentDir && is_after_name {
+                let place = dir.join(&real);
+                if !place.is_dir() {
+                    is_changed = true;
+                    continue;
+                }
+                if place.is_symlink()
+                    && let Ok(target) = real_path(&place)
+                {
+                    is_changed = true;
+                    real = target;
+                }
             }
+            real.push(part);
         }
     }
     if is_changed { real } else { path }
+}
+
+/// Returns the path without links that names a file, in the usual form.
+///
+/// The system gives a verbatim one (`\\?\C:\dir`), which many programs do not read. One that only
+/// the verbatim form can name, with a dot or a space at the end of a name, stays as it is.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    let needs_verbatim = real.components().any(|part| {
+        matches!(part, Component::Normal(name) if name.to_string_lossy().ends_with(['.', ' ']))
+    });
+    let Some(text) = real.to_str().filter(|_| !needs_verbatim) else {
+        return Ok(real);
+    };
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return Ok(PathBuf::from(std::format!(r"\\{share}")));
+    }
+    Ok(match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => real,
+    })
 }
 
 #[cfg(test)]
@@ -558,6 +589,18 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_real_path_is_not_a_verbatim_one() {
+        let dir = std::env::temp_dir();
+        let real = real_path(&dir).unwrap();
+        assert!(
+            !real.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            real.display()
+        );
+        assert_eq!(real.canonicalize().unwrap(), dir.canonicalize().unwrap());
     }
 
     #[test]

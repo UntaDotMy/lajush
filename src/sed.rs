@@ -1991,18 +1991,18 @@ impl<'h> Editor<'h> {
             let _ = std::fs::set_permissions(&*temp, m.permissions());
         }
         let extension = self.o.in_place.clone().unwrap_or_default();
-        // @param from: the file. @param to: its new name. @param name: what a message calls it.
-        let rename = |from: &Path, to: &Path, name: &str| {
+        // @param from: the file. @param to: its new name. @param names: what a message calls the two.
+        let rename = |from: &Path, to: &Path, names: [&str; 2]| {
             move_over(from, to).map_err(|e| {
                 let _ = remove(&temp);
-                Exit::panic(format!("cannot rename {name}: {}", os_error_text(&e)))
+                Exit::panic(format!("cannot rename {} to {}: {}", names[0], names[1], os_error_text(&e)))
             })
         };
         if extension != "*" {
-            let backup = (self.host.path)(&extension.replace('*', &self.input.name));
-            rename(&target, &backup, &self.input.name)?;
+            let backup = extension.replace('*', &self.input.name);
+            rename(&target, &(self.host.path)(&backup), [&self.input.name, &backup])?;
         }
-        rename(&temp, &target, &temp.display().to_string())
+        rename(&temp, &target, [&temp.display().to_string(), &self.input.name])
     }
 
     /// GNU's `test_eof`: whether the current line is the last.

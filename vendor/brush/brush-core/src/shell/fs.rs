@@ -21,9 +21,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `target_dir` - The path to set as the working directory.
     pub fn set_working_dir(&mut self, target_dir: impl AsRef<Path>) -> Result<(), error::Error> {
         let target_dir = target_dir.as_ref();
-        let abs_path = self.absolute_path(target_dir);
+        let abs_path = written_path_in(self.working_dir(), target_dir);
 
-        let problem = match std::fs::metadata(&abs_path) {
+        let problem = match std::fs::metadata(self.absolute_path(target_dir)) {
             Ok(m) if !m.is_dir() => Some(std::io::ErrorKind::NotADirectory.into()),
             Ok(_) if !abs_path.enterable() => Some(std::io::ErrorKind::PermissionDenied.into()),
             Ok(_) => None,
@@ -364,6 +364,16 @@ fn shell_fd_path_to_fd(path: &Path) -> Option<ShellFd> {
 /// * `dir` - The directory.
 /// * `path` - The path as written.
 pub fn path_in(dir: &Path, path: &Path) -> PathBuf {
+    crate::sys::fs::with_real_parents(dir, written_path_in(dir, path))
+}
+
+/// Returns the absolute form of a path as written, with each `..` still in it.
+///
+/// # Arguments
+///
+/// * `dir` - The directory that a relative path starts from.
+/// * `path` - The path as written.
+fn written_path_in(dir: &Path, path: &Path) -> PathBuf {
     // A path is text to the system, not the shell's stand-ins: see
     // `rawbytes::lossy`.
     let text;
@@ -374,12 +384,11 @@ pub fn path_in(dir: &Path, path: &Path) -> PathBuf {
         }
         _ => path,
     };
-    let named = if let Some(drive_path) = crate::sys::fs::msys_drive_path(path) {
+    if let Some(drive_path) = crate::sys::fs::msys_drive_path(path) {
         drive_path
     } else if path.as_os_str().is_empty() || path.is_absolute() {
         path.to_owned()
     } else {
         dir.join(path)
-    };
-    crate::sys::fs::with_real_parents(dir, named)
+    }
 }

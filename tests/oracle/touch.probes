@@ -93,7 +93,7 @@ touch --nosuch f
 touch --no f
 touch -t
 touch --date
-touch --help | sed '/^GNU coreutils online help/,$d'
+touch --help | sed '/^Report bugs to/,$d'
 touch --help f nosuch/x | head -n 2
 : > f; touch -f f; echo $?
 rm -f n1 n2; echo n1 n2 | xargs touch; ls n1 n2
