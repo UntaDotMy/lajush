@@ -600,7 +600,7 @@ fn extract(io: &mut Io, o: &Options, zip: &Archive, selected: &[&Entry]) -> u8 {
         let made = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| if there.is_some() { std::fs::remove_file(&path) } else { Ok(()) });
+            .and_then(|()| if there.is_some() { crate::builtin_io::remove(&path) } else { Ok(()) });
         let result = if e.is_link() {
             let mut to = Vec::new();
             made.map_err(Fail::Write).and_then(|()| zip.copy(e, &mut to)).map(|()| {

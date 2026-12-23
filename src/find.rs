@@ -139,15 +139,6 @@ fn quoted(name: &str) -> String {
     gnu_quote(&rawbytes::encode(name))
 }
 
-/// An error's text as GNU prints it.
-fn error_text(e: &io::Error) -> String {
-    match e.kind() {
-        io::ErrorKind::NotADirectory => "Not a directory".into(),
-        io::ErrorKind::DirectoryNotEmpty => "Directory not empty".into(),
-        _ => os_error_text(e),
-    }
-}
-
 /// Nanoseconds since the epoch.
 fn nanos(t: SystemTime) -> i128 {
     match t.duration_since(SystemTime::UNIX_EPOCH) {
@@ -1144,7 +1135,7 @@ impl Parser<'_> {
                 let Some(file) = self.arg() else { return Ok(Some(Stop::Invalid)) };
                 let follow = self.o.follow != Follow::Never;
                 let stat = ls::win::stat(&self.host.path(&file), follow, false)
-                    .map_err(|e| fatal(format!("{}: {}", quoted(&file), error_text(&e))))?;
+                    .map_err(|e| fatal(format!("{}: {}", quoted(&file), os_error_text(&e))))?;
                 self.primary(Test::SameFile { dev: stat.dev, ino: stat.ino })?
             }
             "fstype" => {
@@ -1231,7 +1222,7 @@ impl Parser<'_> {
     fn file_time(&self, file: &str, which: Which) -> Result<i128, Fatal> {
         let path = self.host.path(file);
         let follow = self.o.follow != Follow::Never;
-        let missing = |e: io::Error| fatal(format!("{}: {}", quoted(file), error_text(&e)));
+        let missing = |e: io::Error| fatal(format!("{}: {}", quoted(file), os_error_text(&e)));
         let meta = if follow { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.map_err(missing)?;
         let time = match which {
             Which::Access => meta.accessed().ok(),
@@ -1301,7 +1292,7 @@ impl Parser<'_> {
         if let Some(i) = self.files.iter().position(|(p, _)| *p == path) {
             return Ok(Out::File(i));
         }
-        let f = File::create(&path).map_err(|e| fatal(format!("{}: {}", quoted(file), error_text(&e))))?;
+        let f = File::create(&path).map_err(|e| fatal(format!("{}: {}", quoted(file), os_error_text(&e))))?;
         self.files.push((path, BufWriter::new(f)));
         Ok(Out::File(self.files.len() - 1))
     }
@@ -1431,11 +1422,11 @@ impl Parser<'_> {
             _ => (PermKind::Exact, text),
         };
         let numeric_plus = text.starts_with('+') && text.as_bytes().get(1).is_some_and(|b| (b'0'..b'8').contains(b));
-        let Some(changes) = mode_compile(body).filter(|_| !numeric_plus) else {
+        let Some(changes) = crate::mode::read(body).filter(|_| !numeric_plus) else {
             return Err(fatal(format!("invalid file mode {}", quoted(text))));
         };
-        let file = mode_adjust(&changes, false);
-        let dir = mode_adjust(&changes, true);
+        let file = crate::mode::changed(0, false, 0, &changes);
+        let dir = crate::mode::changed(0, true, 0, &changes);
         if kind == PermKind::Any && file == 0 && dir == 0 {
             self.warn(format!(
                 "warning: you have specified a mode pattern {text} (which is equivalent to /000). The meaning of -perm /000 was changed in 2007 to be consistent with -perm -000; that is, while it used to match no files, it now matches all files. This warning message will be removed in a future findutils release."
@@ -1531,103 +1522,6 @@ fn relative(text: &str, origin: i128, unit: i128) -> Result<Option<(Cmp, i128)>,
     let seconds = total.trunc();
     let fraction = ((total - seconds) * 1e9) as i128;
     Ok(Some((cmp, origin - (seconds as i128 * NANOS + fraction))))
-}
-
-/// One clause of a symbolic mode, or a numeric mode.
-#[derive(Debug)]
-enum Change {
-    Set(u32),
-    Symbolic { who: u32, op: char, bits: u32, cap_x: bool, copy: Option<char> },
-}
-
-/// GNU's `mode_compile`: `None` if `text` is not a mode.
-fn mode_compile(text: &str) -> Option<Vec<Change>> {
-    if !text.is_empty() && text.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
-        let v = u32::from_str_radix(text, 8).ok()?;
-        return (v <= 0o7777).then(|| vec![Change::Set(v)]);
-    }
-    let mut changes = Vec::new();
-    for clause in text.split(',') {
-        let chars: Vec<char> = clause.chars().collect();
-        let mut i = 0;
-        let mut who = 0;
-        while let Some(&c) = chars.get(i) {
-            who |= match c {
-                'u' => 0o4700,
-                'g' => 0o2070,
-                'o' => 0o1007,
-                'a' => 0o7777,
-                _ => break,
-            };
-            i += 1;
-        }
-        if !matches!(chars.get(i), Some('+' | '-' | '=')) {
-            return None;
-        }
-        while let Some(&op) = chars.get(i).filter(|c| matches!(c, '+' | '-' | '=')) {
-            i += 1;
-            let mut bits = 0;
-            let mut cap_x = false;
-            let mut copy = None;
-            if let Some(&c @ ('u' | 'g' | 'o')) = chars.get(i) {
-                copy = Some(c);
-                i += 1;
-            } else {
-                while let Some(&c) = chars.get(i) {
-                    bits |= match c {
-                        'r' => 0o444,
-                        'w' => 0o222,
-                        'x' => 0o111,
-                        'X' => {
-                            cap_x = true;
-                            0
-                        }
-                        's' => 0o6000,
-                        't' => 0o1000,
-                        _ => break,
-                    };
-                    i += 1;
-                }
-            }
-            changes.push(Change::Symbolic { who, op, bits, cap_x, copy });
-        }
-        if i != chars.len() {
-            return None;
-        }
-    }
-    Some(changes)
-}
-
-/// GNU's `mode_adjust` from 0 with no umask: the bits `changes` give a
-/// file (or a directory, for `X`).
-fn mode_adjust(changes: &[Change], dir: bool) -> u32 {
-    let mut mode = 0u32;
-    for change in changes {
-        match *change {
-            Change::Set(v) => mode = v,
-            Change::Symbolic { who, op, bits, cap_x, copy } => {
-                let who = if who == 0 { 0o7777 } else { who };
-                let mut add = match copy {
-                    Some(class) => {
-                        let v = match class {
-                            'u' => (mode >> 6) & 7,
-                            'g' => (mode >> 3) & 7,
-                            _ => mode & 7,
-                        };
-                        v | (v << 3) | (v << 6)
-                    }
-                    None => bits | if cap_x && (dir || mode & 0o111 != 0) { 0o111 } else { 0 },
-                };
-                add &= who;
-                match op {
-                    '+' => mode |= add,
-                    '-' => mode &= !add,
-                    _ => mode = (mode & !(who & 0o777)) | add,
-                }
-            }
-        }
-    }
-    mode
 }
 
 /// The bits of a mode string such as `-rw-r--r--`.
@@ -1975,7 +1869,7 @@ enum Step {
 
 impl<SE: ShellExtensions> Finder<'_, SE> {
     fn error(&mut self, path: &str, e: &io::Error) {
-        let _ = writeln!(self.err, "find: {}: {}", quoted(path), error_text(e));
+        let _ = writeln!(self.err, "find: {}: {}", quoted(path), os_error_text(e));
         self.status = 1;
     }
 
@@ -1989,7 +1883,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             if matches!(out, Out::Stdout) && e.kind() == io::ErrorKind::BrokenPipe {
                 self.status = BROKEN_PIPE_STATUS;
             } else {
-                let _ = writeln!(self.err, "find: write error: {}", error_text(&e));
+                let _ = writeln!(self.err, "find: write error: {}", os_error_text(&e));
                 self.status = 1;
             }
             self.quit = true;
@@ -2418,14 +2312,10 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             return true;
         }
         let ft = e.lmeta.file_type();
-        let mut result = if ft.is_dir() { fs::remove_dir(&e.fs) } else { crate::builtin_io::remove(&e.fs) };
-        if result.is_err() && ft.is_symlink() {
-            result = fs::remove_dir(&e.fs);
-        }
-        match result {
+        match if ft.is_dir() { crate::builtin_io::remove_folder(&e.fs) } else { crate::builtin_io::remove(&e.fs) } {
             Ok(()) => true,
             Err(err) => {
-                let _ = writeln!(self.err, "find: cannot delete {}: {}", quoted(&e.path), error_text(&err));
+                let _ = writeln!(self.err, "find: cannot delete {}: {}", quoted(&e.path), os_error_text(&err));
                 self.status = 1;
                 false
             }
@@ -2723,7 +2613,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
                 File::open(host.path(from)).and_then(|mut f| f.read_to_end(&mut bytes))
             };
             if let Err(e) = read {
-                let _ = writeln!(err, "find: cannot open {} for reading: {}", quoted(from), error_text(&e));
+                let _ = writeln!(err, "find: cannot open {} for reading: {}", quoted(from), os_error_text(&e));
                 return Ok(ExecutionResult::new(1));
             }
             if bytes.last() == Some(&0) {
@@ -2769,7 +2659,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             if e.kind() == io::ErrorKind::BrokenPipe {
                 finder.status = BROKEN_PIPE_STATUS;
             } else {
-                let _ = writeln!(finder.err, "find: write error: {}", error_text(&e));
+                let _ = writeln!(finder.err, "find: write error: {}", os_error_text(&e));
                 finder.status = 1;
             }
         }
@@ -2854,12 +2744,7 @@ mod tests {
     }
 
     #[test]
-    fn symbolic_and_numeric_modes() {
-        assert_eq!(mode_adjust(&mode_compile("644").unwrap(), false), 0o644);
-        assert_eq!(mode_adjust(&mode_compile("u+w").unwrap(), false), 0o200);
-        assert_eq!(mode_adjust(&mode_compile("a=r,u+w").unwrap(), false), 0o644);
-        assert_eq!(mode_adjust(&mode_compile("go+X").unwrap(), true), 0o011);
-        assert!(mode_compile("q").is_none());
+    fn modes_are_read_from_ls() {
         assert_eq!(mode_bits("-rw-r--r--"), 0o644);
         assert_eq!(mode_bits("drwxr-xr-x"), 0o755);
     }

@@ -1040,16 +1040,10 @@ pub(crate) fn rights() -> (bool, u32) {
 /// Makes `path` a symbolic link to `to`; where the system does not allow that, a copy of what `to` names.
 /// @param to: what it names. @param path: where to make it.
 pub(crate) fn symlink(to: &str, path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    return std::os::unix::fs::symlink(to, path);
+    let made = crate::builtin_io::symbolic_link(to, path);
     #[cfg(windows)]
-    {
-        let from = path.parent().map_or_else(|| PathBuf::from(to), |p| p.join(to));
-        let native = to.replace('/', "\\");
-        let dir = from.is_dir();
-        let made = if dir { std::os::windows::fs::symlink_dir(&native, path) } else { std::os::windows::fs::symlink_file(&native, path) };
-        made.or_else(|_| copy_all(&from, path))
-    }
+    let made = made.or_else(|_| copy_all(&path.parent().map_or_else(|| PathBuf::from(to), |p| p.join(to)), path));
+    made
 }
 
 /// Copies the file or folder `from` to `to`.

@@ -139,8 +139,9 @@ impl Io<'_> {
         &mut self.stdin
     }
 
-    /// Writes `tool: message` and a newline to stderr.
+    /// Writes `tool: message` and a newline to stderr, after what the command has said so far, as glibc's `error` does. @param tool: the command; @param message: what is wrong.
     pub fn complain(&mut self, tool: &str, message: &str) {
+        let _ = self.out.flush();
         let _ = writeln!(self.err, "{tool}: {message}");
     }
 
@@ -151,10 +152,22 @@ impl Io<'_> {
         drop(std::mem::replace(&mut self.out, BufWriter::new(Box::new(io::sink()))).into_parts());
     }
 
+    /// Refuses a command line as GNU's tools do; returns the status. @param tool: the command; @param message: what is wrong.
+    pub fn misused(&mut self, tool: &str, message: &str) -> u8 {
+        self.complain(tool, message);
+        let _ = writeln!(self.err, "Try '{tool} --help' for more information.");
+        1
+    }
+
+    /// Says what was asked for, a help or a version, and nothing else; returns the status. @param text: what to say.
+    pub fn say(&mut self, text: &str) -> u8 {
+        let _ = self.out.write_all(text.as_bytes());
+        0
+    }
+
     /// `tool: name: reason` for an I/O error on `name`.
     pub fn complain_io(&mut self, tool: &str, name: &str, e: &io::Error) {
-        let reason = os_error_text(e);
-        let _ = writeln!(self.err, "{tool}: {name}: {reason}");
+        self.complain(tool, &format!("{name}: {}", os_error_text(e)));
     }
 }
 

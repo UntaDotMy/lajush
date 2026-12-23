@@ -4114,9 +4114,25 @@ fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
         "rg" => cmd.starts_with("cd t; rg foo src/*.ts "),
         "patch" => [". ./t.sh; m ", ". ./t.sh; l "].iter().any(|modes_or_links| cmd.starts_with(modes_or_links)),
         "diff" | "cmp" => ["; l ", "mkfifo ", "/proc/", "'q\"", "'tab\t", "'y/m:n'", " < h1;"].iter().any(|part| cmd.contains(part)),
-        "mktemp" => cmd.contains("umask "),
+        "mktemp" | "mkdir" => cmd.contains("umask "),
+        "readlink" | "realpath" => cmd.contains(" / /no-such; "),
+        "rm" | "unlink" => cmd.contains("\\n"),
         _ => false,
     }
+}
+
+/// Whether a recorded question is about what a mode forbids: nothing is forbidden to root, and Windows has no modes. @param tool: the command; @param cmd: the question.
+fn is_about_modes(tool: &str, cmd: &str) -> bool {
+    ["rm", "rmdir", "mkdir"].contains(&tool) && cmd.contains("chmod ")
+}
+
+/// Whether a mode forbids this process anything.
+fn obeys_modes() -> bool {
+    // SAFETY: no preconditions.
+    #[cfg(unix)]
+    return unsafe { libc::geteuid() } != 0;
+    #[cfg(windows)]
+    false
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -4156,7 +4172,7 @@ fn oracle_goldens_match() {
         copy_tree(&root.join("fixtures"), &dir);
         for case in cases {
             let mut cmd = case["cmd"].as_str().unwrap().to_owned();
-            if cfg!(windows) && is_other_on_windows(&tool, &cmd) {
+            if cfg!(windows) && is_other_on_windows(&tool, &cmd) || is_about_modes(&tool, &cmd) && !obeys_modes() {
                 continue;
             }
             if ["patch", "rg", "fd"].contains(&&*tool) {

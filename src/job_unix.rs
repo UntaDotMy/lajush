@@ -1209,6 +1209,12 @@ pub fn lower_thread_priority(id: u64) {
 #[cfg(not(target_os = "linux"))]
 pub fn lower_thread_priority(_id: u64) {}
 
+/// Whether a process is stopped, by a signal or a debugger. @param pid: the process.
+pub fn is_stopped(pid: u32) -> bool {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    text.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with(['T', 't']))
+}
+
 /// Process `pid`'s start time in clock ticks since boot (field 22 of `/proc/<pid>/stat`): with the pid it names one process for its whole life, not a later one that reused the id.
 /// @param pid: the process.
 pub fn process_start_time(pid: u32) -> Option<u64> {

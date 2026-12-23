@@ -1,0 +1,8 @@
+# Replayed through lajush by tests/engine.rs; recorded with GNU coreutils by
+# .github/workflows/oracle.yml. `r` runs a command, and shows what it says on
+# both streams in their order, and its status.
+# Files
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > a; ln -s a k; mkdir d; ln -s d l; r unlink a; r unlink k; r unlink l; r unlink l; r unlink d; r unlink no; r unlink ''; r unlink no/x; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > f; r unlink f/; r unlink f/x; ls; cd ../..; rm -rf t
+# The command line
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r unlink; r unlink a b; r unlink a b c; r unlink -x; r unlink --foo; r unlink -- -x; r unlink --; cd ../..; rm -rf t

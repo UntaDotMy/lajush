@@ -129,6 +129,15 @@ struct Real {
     names: Vec<OsString>,
 }
 
+/// The way to a path from a folder, without links, however little of either is there: what `ln -r` writes.
+/// @param io: the command's streams; @param to: the path; @param from: the folder.
+pub(crate) fn way(io: &Io, to: &str, from: &str) -> io::Result<PathBuf> {
+    let how = How { need: Need::Nothing, follows: true, then_follows: false };
+    let mut here = None;
+    let from = resolve(io, &mut here, from, how)?;
+    Ok(resolve(io, &mut here, to, how)?.relative(&from))
+}
+
 impl Real {
     fn path(&self) -> PathBuf {
         let mut path = self.root.clone();
@@ -175,7 +184,7 @@ fn realpath(io: &mut Io, args: &[&str]) -> u8 {
     let mut files = Vec::new();
     for item in scan(args, &REALPATH) {
         match item {
-            Err(message) => return misused(io, "realpath", &message),
+            Err(message) => return io.misused("realpath", &message),
             Ok(Item::Short('E', _) | Item::Long("canonicalize", _)) => how.need = Need::Parents,
             Ok(Item::Short('e', _) | Item::Long("canonicalize-existing", _)) => how.need = Need::All,
             Ok(Item::Short('m', _) | Item::Long("canonicalize-missing", _)) => how.need = Need::Nothing,
@@ -186,14 +195,14 @@ fn realpath(io: &mut Io, args: &[&str]) -> u8 {
             Ok(Item::Short('z', _) | Item::Long("zero", _)) => end = b'\0',
             Ok(Item::Long("relative-to", value)) => to = value,
             Ok(Item::Long("relative-base", value)) => base = value,
-            Ok(Item::Long("help", _)) => return say(io, REALPATH_USAGE),
-            Ok(Item::Long(..)) => return say(io, concat!("realpath (lajush) ", env!("CARGO_PKG_VERSION"), "\n")),
+            Ok(Item::Long("help", _)) => return io.say(REALPATH_USAGE),
+            Ok(Item::Long(..)) => return io.say(concat!("realpath (lajush) ", env!("CARGO_PKG_VERSION"), "\n")),
             Ok(Item::Operand(file)) => files.push(file),
             Ok(Item::Short(..)) => {}
         }
     }
     if files.is_empty() {
-        return misused(io, "realpath", "missing operand");
+        return io.misused("realpath", "missing operand");
     }
     let mut here = None;
     let (to, base) = match (to, base) {
@@ -257,7 +266,7 @@ fn readlink(io: &mut Io, args: &[&str]) -> u8 {
     let mut files = Vec::new();
     for item in scan(args, &READLINK) {
         match item {
-            Err(message) => return misused(io, "readlink", &message),
+            Err(message) => return io.misused("readlink", &message),
             Ok(Item::Short('f', _) | Item::Long("canonicalize", _)) => need = Some(Need::Parents),
             Ok(Item::Short('e', _) | Item::Long("canonicalize-existing", _)) => need = Some(Need::All),
             Ok(Item::Short('m', _) | Item::Long("canonicalize-missing", _)) => need = Some(Need::Nothing),
@@ -265,14 +274,14 @@ fn readlink(io: &mut Io, args: &[&str]) -> u8 {
             Ok(Item::Short('q' | 's', _) | Item::Long("quiet" | "silent", _)) => is_loud = false,
             Ok(Item::Short('v', _) | Item::Long("verbose", _)) => is_loud = true,
             Ok(Item::Short('z', _) | Item::Long("zero", _)) => end = b'\0',
-            Ok(Item::Long("help", _)) => return say(io, READLINK_USAGE),
-            Ok(Item::Long(..)) => return say(io, concat!("readlink (lajush) ", env!("CARGO_PKG_VERSION"), "\n")),
+            Ok(Item::Long("help", _)) => return io.say(READLINK_USAGE),
+            Ok(Item::Long(..)) => return io.say(concat!("readlink (lajush) ", env!("CARGO_PKG_VERSION"), "\n")),
             Ok(Item::Operand(file)) => files.push(file),
             Ok(Item::Short(..)) => {}
         }
     }
     if files.is_empty() {
-        return misused(io, "readlink", "missing operand");
+        return io.misused("readlink", "missing operand");
     }
     is_loud |= io.env("POSIXLY_CORRECT").is_some();
     if is_bare && files.len() > 1 {
@@ -309,19 +318,6 @@ fn target(io: &Io, file: &str) -> io::Result<PathBuf> {
         Some(target) => Ok(PathBuf::from(plain(target))),
         None => Err(io::Error::other("Invalid argument")),
     }
-}
-
-/// Says what was asked for, and nothing else. @param io: the command's streams; @param text: the help or the version.
-fn say(io: &mut Io, text: &str) -> u8 {
-    let _ = io.out.write_all(text.as_bytes());
-    0
-}
-
-/// Refuses a command line. @param io: the command's streams; @param tool: the command; @param message: what is wrong.
-fn misused(io: &mut Io, tool: &str, message: &str) -> u8 {
-    io.complain(tool, message);
-    let _ = writeln!(io.err, "Try '{tool} --help' for more information.");
-    1
 }
 
 /// Writes a path as the shell shows one. @param io: the command's streams; @param path: the path; @param end: the byte after it, if any.

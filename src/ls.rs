@@ -1301,7 +1301,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                             return 0;
                         }
                     }
-                    self.fail(command_line_arg, format!("cannot access {}: {}", quoteaf(&rawbytes::encode(&full_name)), error_text(&e)));
+                    self.fail(command_line_arg, format!("cannot access {}: {}", quoteaf(&rawbytes::encode(&full_name)), os_error_text(&e)));
                     if command_line_arg {
                         return 0;
                     }
@@ -1342,7 +1342,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 Err(e) => {
                     self.fail(
                         command_line_arg,
-                        format!("cannot read symbolic link {}: {}", quoteaf(&rawbytes::encode(&full_name)), error_text(&e)),
+                        format!("cannot read symbolic link {}: {}", quoteaf(&rawbytes::encode(&full_name)), os_error_text(&e)),
                     );
                 }
             }
@@ -1394,7 +1394,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             Ok(rd) => rd,
             Err(e) => {
                 let e = dir_error(&path, e);
-                self.fail(command_line_arg, format!("cannot open directory {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)));
+                self.fail(command_line_arg, format!("cannot open directory {}: {}", quoteaf(&rawbytes::encode(name)), os_error_text(&e)));
                 return Ok(());
             }
         };
@@ -1412,7 +1412,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     if e.kind() != io::ErrorKind::NotFound {
                         self.fail(
                             command_line_arg,
-                            format!("cannot determine device and inode of {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)),
+                            format!("cannot determine device and inode of {}: {}", quoteaf(&rawbytes::encode(name)), os_error_text(&e)),
                         );
                     }
                     return Ok(());
@@ -1450,7 +1450,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     names.push((text, ftype));
                 }
                 Err(e) => {
-                    self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)));
+                    self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(&rawbytes::encode(name)), os_error_text(&e)));
                     break;
                 }
             }
@@ -2162,14 +2162,6 @@ fn attach_concat(dirname: &str, name: &str) -> String {
     }
     s.push_str(name);
     s
-}
-
-/// An error's text as GNU prints it; Windows words `ENOTDIR` its own way.
-fn error_text(e: &io::Error) -> String {
-    if e.kind() == io::ErrorKind::NotADirectory {
-        return "Not a directory".into();
-    }
-    os_error_text(e)
 }
 
 /// The error opening a directory gives; a file is "Not a directory".

@@ -49,9 +49,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.fold",
     "coreutils.head",
     "coreutils.join",
-    "coreutils.link",
-    "coreutils.ln",
-    "coreutils.mkdir",
     "coreutils.mv",
     "coreutils.nl",
     "coreutils.nproc",
@@ -63,8 +60,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.printf",
     "coreutils.ptx",
     "coreutils.pwd",
-    "coreutils.rm",
-    "coreutils.rmdir",
     "coreutils.seq",
     "coreutils.shred",
     "coreutils.shuf",
@@ -80,7 +75,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.tsort",
     "coreutils.uname",
     "coreutils.unexpand",
-    "coreutils.unlink",
     "coreutils.vdir",
     "coreutils.yes",
 ]}
@@ -174,12 +168,9 @@ uu_df.opt-level = "s"
 uu_dircolors.opt-level = "s"
 uu_du.opt-level = "s"
 uu_env.opt-level = "s"
-uu_ln.opt-level = "s"
-uu_mkdir.opt-level = "s"
 uu_mv.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"
-uu_rm.opt-level = "s"
 uu_shred.opt-level = "s"
 uu_split.opt-level = "s"
 uu_test.opt-level = "s"

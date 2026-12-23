@@ -27,20 +27,58 @@ pub(crate) fn describe(e: &io::Error) -> String {
     }
 }
 
-/// Moves a file over another; a read-only one is replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
+/// Moves a file over another; a read-only one and a link to a folder are replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
 pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
-    writable_for(to, || std::fs::rename(from, to))
+    let done = writable_for(to, || std::fs::rename(from, to));
+    #[cfg(windows)]
+    if done.is_err() && to.symlink_metadata().is_ok_and(|meta| std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type())) {
+        std::fs::remove_dir(to)?;
+        return std::fs::rename(from, to);
+    }
+    done
 }
 
-/// Removes a file; a read-only one too, which only Windows refuses. @param path: the file.
+/// Removes a file or a link. Windows has links to folders apart, and refuses them where a file is to be removed. @param path: the file.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
-    writable_for(path, || std::fs::remove_file(path))
+    let done = std::fs::remove_file(path);
+    #[cfg(windows)]
+    if done.is_err() {
+        use std::os::windows::fs::FileTypeExt;
+        match path.symlink_metadata().map(|meta| meta.file_type()) {
+            Ok(kind) if kind.is_symlink_dir() => return std::fs::remove_dir(path),
+            Ok(kind) if kind.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
+            _ => {}
+        }
+    }
+    done
+}
+
+/// Removes an empty folder, and nothing else. Windows would take a link for the folder it leads to, and refuses a read-only one. @param path: the folder.
+pub(crate) fn remove_folder(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    if path.symlink_metadata()?.is_symlink() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    writable_for(path, || std::fs::remove_dir(path))
+}
+
+/// Makes a symbolic link. Windows follows one only if it is written with `\\`, and has links to folders apart: what it is comes from what the link would lead to.
+/// @param to: what it holds; @param path: where it goes.
+pub(crate) fn symbolic_link(to: &str, path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(to, path);
+    #[cfg(windows)]
+    {
+        let leads_to = path.parent().map_or_else(|| to.into(), |folder| folder.join(to));
+        let to = to.replace('/', "\\");
+        if leads_to.is_dir() { std::os::windows::fs::symlink_dir(to, path) } else { std::os::windows::fs::symlink_file(to, path) }
+    }
 }
 
 /// Does what Windows refuses for a read-only file, which stays read-only if that fails. @param path: the file. @param act: does it.
 #[cfg(windows)]
 fn writable_for(path: &Path, act: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    let old = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.permissions().readonly());
+    let old = std::fs::symlink_metadata(path).ok().filter(|m| !m.is_symlink() && m.permissions().readonly());
     let Some(old) = old.map(|m| m.permissions()) else { return act() };
     let mut rights = old.clone();
     #[expect(clippy::permissions_set_readonly_false, reason = "only until it is gone")]
@@ -141,12 +179,12 @@ impl<'r, R: io::Read> Lines<'r, R> {
     }
 }
 
-/// An OS error's text as GNU tools print it: the common kinds by their POSIX wording, others as the system words them without ` (os error N)`.
+/// An OS error's text as GNU tools print it: as Unix words it, and on Windows too for the common kinds; others as the system words them. Never with ` (os error N)`.
 /// @param e: the error.
 pub(crate) fn os_error_text(e: &io::Error) -> String {
     use io::ErrorKind::*;
-    if e.raw_os_error().is_none() {
-        return e.to_string();
+    if (cfg!(unix) && e.raw_os_error().is_some()) || e.get_ref().is_some() {
+        return describe(e);
     }
     match e.kind() {
         NotFound => "No such file or directory",
@@ -156,6 +194,12 @@ pub(crate) fn os_error_text(e: &io::Error) -> String {
         InvalidInput => "Invalid argument",
         InvalidData => "Invalid data",
         IsADirectory => "Is a directory",
+        NotADirectory => "Not a directory",
+        DirectoryNotEmpty => "Directory not empty",
+        CrossesDevices => "Invalid cross-device link",
+        TooManyLinks => "Too many links",
+        ReadOnlyFilesystem => "Read-only file system",
+        StorageFull => "No space left on device",
         _ => return describe(e),
     }
     .to_string()
@@ -420,12 +464,14 @@ mod tests {
     fn os_errors_use_posix_wording() {
         let e = io::Error::from_raw_os_error(2);
         assert_eq!(os_error_text(&e), "No such file or directory");
-        // ERROR_ACCESS_DENIED on Windows, EACCES on Unix.
+        #[cfg(unix)]
+        assert_eq!(os_error_text(&io::Error::from_raw_os_error(1)), "Operation not permitted");
         let e = io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
         assert_eq!(os_error_text(&e), "Permission denied");
         let e = io::Error::from_raw_os_error(123);
         assert_eq!(os_error_text(&e), describe(&e));
         assert_eq!(os_error_text(&io::Error::other("custom")), "custom");
+        assert_eq!(os_error_text(&io::ErrorKind::NotADirectory.into()), "Not a directory");
     }
 
     #[test]

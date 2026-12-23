@@ -91,21 +91,21 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     let mut names = Vec::new();
     for item in scan(args, &SPEC) {
         match item {
-            Err(message) => return misused(io, &message),
+            Err(message) => return io.misused("mktemp", &message),
             Ok(Item::Short('d', _) | Item::Long("directory", _)) => options.makes_folder = true,
             Ok(Item::Short('q', _) | Item::Long("quiet", _)) => options.is_quiet = true,
             Ok(Item::Short('u', _) | Item::Long("dry-run", _)) => options.is_dry = true,
             Ok(Item::Short('t', _)) => (options.is_in_folder, options.is_one_name) = (true, true),
             Ok(Item::Short('p', folder) | Item::Long("tmpdir", folder)) => (options.is_in_folder, options.folder) = (true, folder),
             Ok(Item::Long("suffix", suffix)) => options.suffix = suffix,
-            Ok(Item::Long("help", _)) => return say(io, USAGE),
-            Ok(Item::Long(..)) => return say(io, concat!("mktemp (lajush) ", env!("CARGO_PKG_VERSION"), "\n")),
+            Ok(Item::Long("help", _)) => return io.say(USAGE),
+            Ok(Item::Long(..)) => return io.say(concat!("mktemp (lajush) ", env!("CARGO_PKG_VERSION"), "\n")),
             Ok(Item::Operand(name)) => names.push(name),
             Ok(Item::Short(..)) => {}
         }
     }
     if names.len() > 1 {
-        return misused(io, "too many templates");
+        return io.misused("mktemp", "too many templates");
     }
     let name = names.pop().unwrap_or_else(|| {
         options.is_in_folder = true;
@@ -242,18 +242,5 @@ fn tell(io: &mut Io, name: &str, options: &Options) -> u8 {
     if !options.is_quiet {
         io.complain("mktemp", &format!("write error: {}", os_error_text(&e)));
     }
-    1
-}
-
-/// Says what was asked for, and nothing else. @param io: the command's streams; @param text: the help or the version.
-fn say(io: &mut Io, text: &str) -> u8 {
-    let _ = io.out.write_all(text.as_bytes());
-    0
-}
-
-/// Refuses a command line. @param io: the command's streams; @param message: what is wrong.
-fn misused(io: &mut Io, message: &str) -> u8 {
-    io.complain("mktemp", message);
-    let _ = writeln!(io.err, "Try 'mktemp --help' for more information.");
     1
 }
