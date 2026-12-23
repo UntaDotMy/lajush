@@ -665,7 +665,7 @@ struct Host {
 
 impl Host {
     fn path(&self, name: &str) -> PathBuf {
-        self.base.join(&*rawbytes::lossy(name))
+        brush_core::path_in(&self.base, Path::new(name))
     }
 
     /// @param t: nanoseconds since the Unix epoch.
@@ -1207,14 +1207,12 @@ impl Parser<'_> {
             _ => Which::Modify,
         };
         let time = if b[7] == b't' {
-            let date = self
-                .host
-                .zoned(nanos(self.host.now))
-                .and_then(|now| parse_datetime::parse_datetime_at_date(now, reference.as_str()).ok()?.as_zoned().cloned());
+            let date =
+                self.host.zoned(nanos(self.host.now)).and_then(|now| crate::touch::relative(&reference, now.timestamp(), now.time_zone()));
             let Some(date) = date else {
                 return Err(fatal(format!("I cannot figure out how to interpret {} as a date or time", quoted(&reference))));
             };
-            date.timestamp().as_nanosecond()
+            date.as_nanosecond()
         } else {
             let y = match b[7] {
                 b'a' => Which::Access,
@@ -2419,21 +2417,9 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             return true;
         }
         let ft = e.lmeta.file_type();
-        let mut result = if ft.is_dir() { fs::remove_dir(&e.fs) } else { fs::remove_file(&e.fs) };
+        let mut result = if ft.is_dir() { fs::remove_dir(&e.fs) } else { crate::builtin_io::remove(&e.fs) };
         if result.is_err() && ft.is_symlink() {
             result = fs::remove_dir(&e.fs);
-        }
-        if let Err(err) = &result
-            && err.kind() == io::ErrorKind::PermissionDenied
-            && e.lmeta.permissions().readonly()
-            && !ft.is_dir()
-        {
-            let mut perms = e.lmeta.permissions();
-            #[expect(clippy::permissions_set_readonly_false, reason = "deleting a read-only file, as Cygwin's unlink does")]
-            perms.set_readonly(false);
-            if fs::set_permissions(&e.fs, perms).is_ok() {
-                result = fs::remove_file(&e.fs);
-            }
         }
         match result {
             Ok(()) => true,

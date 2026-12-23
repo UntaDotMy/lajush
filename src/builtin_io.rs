@@ -8,6 +8,7 @@ use std::fs::File;
 #[cfg(windows)]
 use std::io::Write;
 use std::io::{self, Read};
+use std::path::Path;
 
 /// Bytes read and written at a time.
 pub(crate) const CHUNK: usize = 64 * 1024;
@@ -24,6 +25,38 @@ pub(crate) fn describe(e: &io::Error) -> String {
         Some(i) => text[..i].to_string(),
         None => text,
     }
+}
+
+/// Moves a file over another; a read-only one is replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
+pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
+    writable_for(to, || std::fs::rename(from, to))
+}
+
+/// Removes a file; a read-only one too, which only Windows refuses. @param path: the file.
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    writable_for(path, || std::fs::remove_file(path))
+}
+
+/// Does what Windows refuses for a read-only file, which stays read-only if that fails. @param path: the file. @param act: does it.
+#[cfg(windows)]
+fn writable_for(path: &Path, act: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let old = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.permissions().readonly());
+    let Some(old) = old.map(|m| m.permissions()) else { return act() };
+    let mut rights = old.clone();
+    #[expect(clippy::permissions_set_readonly_false, reason = "only until it is gone")]
+    rights.set_readonly(false);
+    std::fs::set_permissions(path, rights)?;
+    let done = act();
+    if done.is_err() {
+        let _ = std::fs::set_permissions(path, old);
+    }
+    done
+}
+
+/// The folder alone decides on Unix. @param _path: unused. @param act: is done.
+#[cfg(not(windows))]
+fn writable_for(_path: &Path, act: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    act()
 }
 
 /// A failed copy, by side.

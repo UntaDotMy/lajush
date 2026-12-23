@@ -54,11 +54,9 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PwdCommand {
         {
             text = rest.to_owned().into();
         }
-        if self.windows_form {
-            text = text.replace('\\', "/").into();
-        }
+        let shown = brush_core::sys::fs::normalize_path_separators(&text);
 
-        writeln!(context.stdout(), "{text}")?;
+        writeln!(context.stdout(), "{shown}")?;
 
         Ok(ExecutionResult::success())
     }

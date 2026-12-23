@@ -1,7 +1,7 @@
 //! Filesystem utilities for Windows.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use crate::error;
@@ -370,6 +370,38 @@ pub fn normalize_path_separators(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Returns the path as the shell keeps and shows it: with `/`, which scripts take a path apart at
+/// (`${PWD##*/}`). A verbatim one (`\\?\`) has no other separator than `\` and stays as it is.
+pub fn shell_path(path: PathBuf) -> PathBuf {
+    match path.to_str() {
+        Some(text) if text.contains('\\') && !text.starts_with(r"\\?\") => {
+            PathBuf::from(normalize_path_separators(text).into_owned())
+        }
+        _ => path,
+    }
+}
+
+/// Returns the path to ask the system for.
+///
+/// Windows takes a `..` and the name before it away unseen, so that `x/../f` is `f` even with no
+/// `x`, where Unix finds nothing. Such a `..` is left out, as nothing stands below a name that is
+/// no directory either. A relative path is one from `dir`.
+pub fn with_real_parents(dir: &Path, path: PathBuf) -> PathBuf {
+    let mut real = PathBuf::new();
+    let mut is_changed = false;
+    if path.components().any(|part| part == Component::ParentDir) {
+        for part in path.components() {
+            let is_after_name = matches!(real.components().next_back(), Some(Component::Normal(_)));
+            if part == Component::ParentDir && is_after_name && !dir.join(&real).is_dir() {
+                is_changed = true;
+            } else {
+                real.push(part);
+            }
+        }
+    }
+    if is_changed { real } else { path }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,6 +514,50 @@ mod tests {
         assert_eq!(normalized.as_ref(), "c:/foo/bar");
         let normalized = normalize_path_separators(r"c:\foo/bar");
         assert_eq!(normalized.as_ref(), "c:/foo/bar");
+    }
+
+    #[test]
+    fn shell_paths_have_forward_slashes() {
+        let cases = [
+            (r"C:\dir\sub", "C:/dir/sub"),
+            (r"C:\dir/sub", "C:/dir/sub"),
+            (r"\\server\share\dir", "//server/share/dir"),
+            (r"\\?\C:\dir\sub", r"\\?\C:\dir\sub"),
+            ("C:/dir", "C:/dir"),
+        ];
+        for (path, shown) in cases {
+            assert_eq!(
+                shell_path(PathBuf::from(path)).to_str(),
+                Some(shown),
+                "{path}"
+            );
+        }
+        assert!(shell_path(PathBuf::from(r"\\server\share\dir")).is_absolute());
+    }
+
+    #[test]
+    fn a_parent_is_taken_of_what_is_there() {
+        let dir = std::env::temp_dir().join(std::format!("brush-parents-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("f"), "").unwrap();
+        for (path, wanted) in [
+            (r"a\..\f", r"a\..\f"),
+            (r"x\..\f", r"x\f"),
+            (r"f\..\a", r"f\a"),
+            (r"a\..\x\..\..\a", r"a\..\x\a"),
+        ] {
+            assert_eq!(
+                with_real_parents(Path::new(""), dir.join(path)),
+                dir.join(wanted),
+                "{path}"
+            );
+            assert_eq!(
+                with_real_parents(&dir, path.into()),
+                Path::new(wanted),
+                "{path}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

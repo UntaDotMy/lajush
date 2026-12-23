@@ -350,6 +350,16 @@ pub(crate) const fn resolve_executable_path(path: PathBuf, _working_dir: &Path) 
     path
 }
 
+/// Returns the path as the shell keeps and shows it, which is the path itself.
+pub const fn shell_path(path: PathBuf) -> PathBuf {
+    path
+}
+
+/// Returns the path to ask the system for, which takes a `..` as the shell does.
+pub const fn with_real_parents(_dir: &Path, path: PathBuf) -> PathBuf {
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

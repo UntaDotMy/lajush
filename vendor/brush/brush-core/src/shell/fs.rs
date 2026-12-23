@@ -36,7 +36,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
 
         // Normalize the path (but don't canonicalize it).
-        let cleaned_path = abs_path.normalize();
+        let cleaned_path = crate::sys::fs::shell_path(abs_path.normalize());
 
         let pwd = cleaned_path.to_string_lossy().to_string();
 
@@ -66,7 +66,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ///
     /// * `s` - The string to shorten.
     pub fn tilde_shorten(&self, s: String) -> String {
-        if let Some(home_dir) = self.home_dir()
+        if let Some(home_dir) = self.home_dir().map(crate::sys::fs::shell_path)
             && let Some(stripped) = s.strip_prefix(home_dir.to_string_lossy().as_ref())
             // Home must match whole path components: /home/user is not a prefix of /home/users.
             && (stripped.is_empty() || stripped.starts_with(std::path::is_separator))
@@ -271,25 +271,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ///
     /// * `path` - The path to get the absolute form of.
     pub fn absolute_path(&self, path: impl AsRef<Path>) -> PathBuf {
-        let path = path.as_ref();
-        // A path is text to the system, not the shell's stand-ins: see
-        // `rawbytes::lossy`.
-        let text;
-        let path = match path.to_str().map(crate::rawbytes::lossy) {
-            Some(std::borrow::Cow::Owned(fixed)) => {
-                text = PathBuf::from(fixed);
-                text.as_path()
-            }
-            _ => path,
-        };
-        if let Some(drive_path) = crate::sys::fs::msys_drive_path(path) {
-            return drive_path;
-        }
-        if path.as_os_str().is_empty() || path.is_absolute() {
-            path.to_owned()
-        } else {
-            self.working_dir().join(path)
-        }
+        path_in(self.working_dir(), path.as_ref())
     }
 
     /// Opens the given file, using the context of this shell and the provided execution parameters.
@@ -372,4 +354,32 @@ fn shell_fd_path_to_fd(path: &Path) -> Option<ShellFd> {
     } else {
         None
     }
+}
+
+/// Returns the file that a path written in a script or an argument names, for a command that runs
+/// in the given directory. An empty path stays empty.
+///
+/// # Arguments
+///
+/// * `dir` - The directory.
+/// * `path` - The path as written.
+pub fn path_in(dir: &Path, path: &Path) -> PathBuf {
+    // A path is text to the system, not the shell's stand-ins: see
+    // `rawbytes::lossy`.
+    let text;
+    let path = match path.to_str().map(crate::rawbytes::lossy) {
+        Some(std::borrow::Cow::Owned(fixed)) => {
+            text = PathBuf::from(fixed);
+            text.as_path()
+        }
+        _ => path,
+    };
+    let named = if let Some(drive_path) = crate::sys::fs::msys_drive_path(path) {
+        drive_path
+    } else if path.as_os_str().is_empty() || path.is_absolute() {
+        path.to_owned()
+    } else {
+        dir.join(path)
+    };
+    crate::sys::fs::with_real_parents(dir, named)
 }
