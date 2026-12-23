@@ -627,6 +627,10 @@ published version.
   no longer fails.
 - A redirection that fails names the file as it was written, as bash does,
   and not its whole path.
+- The built-in `find` reads `/c/dir` as `C:/dir` on Windows, as `ls`, `cat` and
+  the shell do, for its starting folders and for the files its tests name
+  (`-newer`, `-samefile`). It answered "No such file or directory", which
+  `find /c/dir … 2>/dev/null | head` hid behind an empty answer (#163).
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.

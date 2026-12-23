@@ -664,6 +664,7 @@ struct Host {
 }
 
 impl Host {
+    /// @param name: a path as written; `/c/dir` is `C:/dir`, as the shell reads it.
     fn path(&self, name: &str) -> PathBuf {
         brush_core::path_in(&self.base, Path::new(name))
     }
