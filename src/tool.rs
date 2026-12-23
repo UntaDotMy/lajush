@@ -165,7 +165,7 @@ impl Io<'_> {
         0
     }
 
-    /// `tool: name: reason` for an I/O error on `name`.
+    /// `tool: name: reason` for an I/O error on `name`. @param tool: the command; @param name: the file; @param e: what the system said.
     pub fn complain_io(&mut self, tool: &str, name: &str, e: &io::Error) {
         self.complain(tool, &format!("{name}: {}", os_error_text(e)));
     }
@@ -195,8 +195,10 @@ fn run_tool<SE: ShellExtensions>(
 ) -> Result<u8, PathBuf> {
     // @param name: the device.
     let open_device = |name: &str| -> Option<Box<dyn Read>> { device(context, name).map(|f| Box::new(Watched(f)) as Box<dyn Read>) };
+    // @param name: a file.
     let absolute = |name: &str| context.shell.absolute_path(name);
-    let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
+    // @param name: the variable.
+    let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
     let system = || crate::system::program(context);
     let stdin_file = || context.try_fd(OpenFiles::STDIN_FD).and_then(system_file);
     let stdout_file = || context.try_fd(OpenFiles::STDOUT_FD).map(system_file).ok_or_else(|| io::Error::other("Bad file descriptor"));
@@ -224,7 +226,8 @@ fn run_tool<SE: ShellExtensions>(
         left_to: None,
         environment: &environment,
     };
-    let status = run(&mut io, args);
+    let is_strict = io.env("POSIXLY_CORRECT").is_some();
+    let status = crate::getopt::in_order(is_strict, || run(&mut io, args));
     if let Some(program) = io.left_to.take() {
         return Err(program);
     }

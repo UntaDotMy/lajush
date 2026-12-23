@@ -113,6 +113,10 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ShoptCommand {
                         option_definition.set(context.shell.options_mut(), true);
                     } else if self.unset {
                         option_definition.set(context.shell.options_mut(), false);
+                    }
+                    if self.set || self.unset {
+                        let is_posix = context.shell.options().posix_mode;
+                        context.shell.set_posix_mode(is_posix)?;
                     } else {
                         let option_value = option_definition.get(context.shell.options());
                         if !option_value {

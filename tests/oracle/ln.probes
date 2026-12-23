@@ -36,3 +36,5 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; ln -s f s; r 
 # The command line
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r ln; r ln -s; r ln -T f; r ln -T f g h; r ln -t . ; r ln -t . -T f; r ln -x; r ln --foo; r ln --s; r ln -t; r ln --suffix; r ln --b=t; r ln -S; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > f; r ln -d f g; r ln --directory f h; r ln -F f i; r ln --no f j; r ln --no-d -s f j; r ln --sy --v f k; r ln --sy --verb f k; ls; cd ../..; rm -rf t
+# POSIXLY_CORRECT, and variables that are not exported
+mkdir t; cd t; POSIXLY_CORRECT=1 ln x -s y; echo "[$?]"; ls -1; cd ..; rm -r t

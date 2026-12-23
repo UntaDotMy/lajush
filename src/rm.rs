@@ -140,7 +140,9 @@ struct Level {
 
 /// What came of a name.
 enum Outcome {
-    Gone,
+    /// It is gone, or was left at the word of the user, who is still asked about the folders above it.
+    Passed,
+    /// It keeps the folders above it.
     Stays,
     /// It is a folder, to be emptied first.
     Entered(Level),
@@ -350,7 +352,7 @@ impl Removal<'_, '_> {
                     levels.push(level);
                 }
                 Outcome::Stays => levels.last_mut().into_iter().for_each(|level| level.is_kept = true),
-                Outcome::Gone => {}
+                Outcome::Passed => {}
             }
             entry = loop {
                 let Some(mut level) = levels.pop() else { return };
@@ -378,11 +380,11 @@ impl Removal<'_, '_> {
         let Entry { name, is_folder } = entry;
         let folder = above.map(|level| &level.folder);
         if !is_folder {
-            let is_gone = self.allows(folder, &name, shown, false) != Answer::No && self.excise(folder, &name, shown, false, None);
-            return if is_gone { Outcome::Gone } else { Outcome::Stays };
+            let passes = self.allows(folder, &name, shown, false) == Answer::No || self.excise(folder, &name, shown, false, None);
+            return if passes { Outcome::Passed } else { Outcome::Stays };
         }
         if !self.o.is_recursive {
-            return if self.leave(above, &name, shown) { Outcome::Gone } else { Outcome::Stays };
+            return if self.leave(above, &name, shown) { Outcome::Passed } else { Outcome::Stays };
         }
         if self.o.is_one_system && above.is_some() && tree::look(folder, &name).is_ok_and(|meta| meta.system != self.system) {
             self.elsewhere(shown);
@@ -395,23 +397,23 @@ impl Removal<'_, '_> {
         match tree::open(folder, &name).and_then(|opened| Ok((opened.names()?, opened))) {
             Ok((names, _)) if answer == Answer::Yes && names.is_empty() => {
                 if self.excise(folder, &name, shown, true, None) {
-                    Outcome::Gone
+                    Outcome::Passed
                 } else {
                     Outcome::Stays
                 }
             }
             Ok((names, folder)) => Outcome::Entered(Level { folder, names, name, shown: shown.len(), is_kept: false }),
             Err(e) => {
-                let is_gone = self.allows(folder, &name, shown, false) != Answer::No && self.excise(folder, &name, shown, true, Some(e));
-                if is_gone { Outcome::Gone } else { Outcome::Stays }
+                let passes = self.allows(folder, &name, shown, false) == Answer::No || self.excise(folder, &name, shown, true, Some(e));
+                if passes { Outcome::Passed } else { Outcome::Stays }
             }
         }
     }
 
-    /// Removes a folder that has been emptied; returns whether it is gone. @param above: the folder it is in; @param name: its name there; @param shown: its path.
+    /// Removes a folder that has been emptied; returns whether it does not keep the folders above it. @param above: the folder it is in; @param name: its name there; @param shown: its path.
     fn leave(&mut self, above: Option<&Level>, name: &OsStr, shown: &[u8]) -> bool {
         let folder = above.map(|level| &level.folder);
-        self.allows(folder, name, shown, false) != Answer::No && self.excise(folder, name, shown, true, None)
+        self.allows(folder, name, shown, false) == Answer::No || self.excise(folder, name, shown, true, None)
     }
 
     /// Removes an entry, and says so; returns whether it is gone.

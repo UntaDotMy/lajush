@@ -5772,6 +5772,22 @@ fn patch_makes_a_file_again_that_it_removed() {
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "patching file a\npatching file a\ntwo\none\n", ""));
 }
 
+/// Commands see the variables that the shell exports, and no others.
+#[test]
+fn commands_see_only_exported_variables() {
+    let dir = fresh_dir("exported");
+    let show = "ls -l --time-style=+%H f | cut -d' ' -f6; find f -printf '%TH\\n'; awk 'BEGIN { print strftime(\"%H\", 0) }'; date -d @0 +%H; ls -C f f f";
+    // @param set: what comes before the commands.
+    let shown = |set: &str| {
+        let out = lajush_env(&dir, &["run", &format!("unset TZ COLUMNS; touch -d @0 f; {set}; {show}")], &[]);
+        assert_eq!(out.stderr, "");
+        out.stdout
+    };
+    let own = "TZ=UTC-9; COLUMNS=4";
+    assert_eq!(shown(own), shown(":"));
+    assert_eq!(shown(&format!("{own}; export TZ COLUMNS")), "09\n09\n09\n09\nf  f\nf\n");
+}
+
 /// The times that the archive tools and `stat` show are in the zone `TZ` names in the shell.
 #[test]
 fn times_are_shown_in_the_zone_of_the_shell() {

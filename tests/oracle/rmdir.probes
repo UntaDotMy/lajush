@@ -12,3 +12,5 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/x m; r rmdir -
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e; chmod 500 d; r rmdir d/e; r rmdir --ignore-fail-on-non-empty d/e; r rmdir --ignore-fail-on-non-empty -p d/e; chmod 700 d; cd ../..; rm -rf t
 # The command line
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r rmdir -x; r rmdir --foo; r rmdir --p no; r rmdir --; r rmdir -pv; r rmdir --i no; mkdir ./-a; r rmdir -a; r rmdir -- -a; ls; cd ../..; rm -rf t
+# POSIXLY_CORRECT, and variables that are not exported
+mkdir t; cd t; mkdir a; POSIXLY_CORRECT=1 rmdir a -v; echo "[$?]"; ls -1; cd ..; rm -r t

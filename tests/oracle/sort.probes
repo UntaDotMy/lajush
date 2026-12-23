@@ -258,3 +258,9 @@ printf 'b\na\n' | sort --debug -u -r -k1,1
 printf 'x\n' | sort --debug -n
 printf '\x80 1\n' | sort --debug -k2 | od -An -c
 printf 'b\0a\0' | sort --debug -z | od -An -c
+# POSIXLY_CORRECT, and variables that are not exported
+printf 'b\na\n' > p1; POSIXLY_CORRECT=1 sort p1 -r; echo "[$?]"; rm p1
+printf 'b\na\n' > p1; POSIXLY_CORRECT=1 sort p1 -o p2; echo "[$?]"; cat p2; rm -f p1 p2
+printf 'b\na\n' > p1; POSIXLY_CORRECT=1 sort -r p1 -op2; echo "[$?]"; cat p2; rm -f p1 p2
+printf 'b\na\n' > p1; POSIXLY_CORRECT=1 sort -c p1 -o p2; echo "[$?]"; rm p1
+printf 'b\na\n' > p1; POSIXLY_CORRECT=1 sort -- p1 -o; echo "[$?]"; rm p1

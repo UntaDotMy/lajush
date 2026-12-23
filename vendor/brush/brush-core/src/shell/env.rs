@@ -17,11 +17,34 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
 
     /// The time zone that local times are in: the one an exported `TZ` names, else the system's.
     pub fn time_zone(&self) -> jiff::tz::TimeZone {
-        let value = self.env_var("TZ").filter(|var| var.is_exported());
-        let Some(value) = value.map(|var| var.value().to_cow_str(self)) else {
+        let Some(value) = self.exported_str("TZ") else {
             return crate::strftime::system_zone();
         };
         crate::strftime::zone_named(&value)
+    }
+
+    /// A variable's text as a program started here would get it: nothing for one that isn't exported.
+    /// @param name: the variable.
+    pub fn exported_str(&self, name: &str) -> Option<Cow<'_, str>> {
+        let variable = self
+            .env_var(name)
+            .filter(|variable| variable.is_exported())?;
+        Some(variable.value().to_cow_str(self))
+    }
+
+    /// Has POSIX mode be on while `POSIXLY_CORRECT` is set, which any command may have changed.
+    pub(crate) fn follow_posix_variable(&mut self) {
+        self.options.follow_posix(self.env.asks_for_posix());
+    }
+
+    /// Turns POSIX mode on or off, and `POSIXLY_CORRECT` with it.
+    /// @param is_on: whether it's to be on.
+    pub fn set_posix_mode(&mut self, is_on: bool) -> Result<(), error::Error> {
+        self.options.follow_posix(is_on);
+        if self.env.asks_for_posix() == is_on {
+            return Ok(());
+        }
+        self.env.ask_for_posix(is_on)
     }
 
     /// Whether the locale the shell's variables name is the `C` one, where every byte is a

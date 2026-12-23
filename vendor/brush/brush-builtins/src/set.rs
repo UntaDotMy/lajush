@@ -172,6 +172,8 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for SetCommand {
                         return builtins::misused(&context);
                     };
                     definition.set(options, *on);
+                    let is_posix = options.posix_mode;
+                    context.shell.set_posix_mode(is_posix)?;
                 }
             }
         }

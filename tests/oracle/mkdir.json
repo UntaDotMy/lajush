@@ -1,0 +1,100 @@
+{
+  "oracle": {
+    "version": "mkdir (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/mkdir",
+    "locale": "C.UTF-8",
+    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir; r mkdir ''; r mkdir -p ''; r mkdir d; r mkdir d; r mkdir -p d; r mkdir -v a; r mkdir -v b d c; ls; cd ../..; rm -rf t",
+      "stdout": "mkdir: missing operand\nTry 'mkdir --help' for more information.\n[1]\nmkdir: cannot create directory ‘’: No such file or directory\n[1]\nmkdir: cannot create directory ‘’: No such file or directory\n[1]\n[0]\nmkdir: cannot create directory ‘d’: File exists\n[1]\n[0]\nmkdir: created directory 'a'\n[0]\nmkdir: created directory 'b'\nmkdir: cannot create directory ‘d’: File exists\nmkdir: created directory 'c'\n[1]\na\nb\nc\nd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir -pv a/b/c a/b/../x; r mkdir n/x; r mkdir -pv n/../m; r mkdir -p a/b/c/; r mkdir a/b/c/; ls -R; cd ../..; rm -rf t",
+      "stdout": "mkdir: created directory 'a'\nmkdir: created directory 'a/b'\nmkdir: created directory 'a/b/c'\nmkdir: created directory 'a/b/../x'\n[0]\nmkdir: cannot create directory ‘n/x’: No such file or directory\n[1]\nmkdir: created directory 'n'\nmkdir: created directory 'n/../m'\n[0]\n[0]\nmkdir: cannot create directory ‘a/b/c/’: File exists\n[1]\n.:\na\nm\nn\n\n./a:\nb\nx\n\n./a/b:\nc\n\n./a/b/c:\n\n./a/x:\n\n./m:\n\n./n:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > f; r mkdir f; r mkdir -p f; r mkdir -p f/x; r mkdir f/x; r mkdir -p f/x/y; r mkdir f/; r mkdir -p f/; ls; cd ../..; rm -rf t",
+      "stdout": "mkdir: cannot create directory ‘f’: File exists\n[1]\nmkdir: cannot create directory ‘f’: File exists\n[1]\nmkdir: cannot create directory ‘f’: Not a directory\n[1]\nmkdir: cannot create directory ‘f/x’: Not a directory\n[1]\nmkdir: cannot create directory ‘f’: Not a directory\n[1]\nmkdir: cannot create directory ‘f/’: File exists\n[1]\nmkdir: cannot create directory ‘f/’: File exists\n[1]\nf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir -pv p//q/./r/; r mkdir -pv p/q/s/.; r mkdir -pv ./z/y; r mkdir -pv z/y; r mkdir x/.; r mkdir -v x/ y//; ls -R; cd ../..; rm -rf t",
+      "stdout": "mkdir: created directory 'p'\nmkdir: created directory 'p//q'\nmkdir: created directory 'p//q/./r/'\n[0]\nmkdir: created directory 'p/q/s'\n[0]\nmkdir: created directory './z'\nmkdir: created directory './z/y'\n[0]\n[0]\nmkdir: cannot create directory ‘x/.’: No such file or directory\n[1]\nmkdir: created directory 'x/'\nmkdir: created directory 'y//'\n[0]\n.:\np\nx\ny\nz\n\n./p:\nq\n\n./p/q:\nr\ns\n\n./p/q/r:\n\n./p/q/s:\n\n./x:\n\n./y:\n\n./z:\ny\n\n./z/y:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; ln -s no k; r mkdir k; r mkdir -p k; r mkdir -p k/x; ln -sfn d k; r mkdir -pv k/x; r mkdir k; r mkdir -p k k/; ls d; cd ../..; rm -rf t",
+      "stdout": "mkdir: cannot create directory ‘k’: File exists\n[1]\nmkdir: cannot create directory ‘k’: File exists\n[1]\nmkdir: cannot create directory ‘k’: File exists\n[1]\nmkdir: created directory 'k/x'\n[0]\nmkdir: cannot create directory ‘k’: File exists\n[1]\n[0]\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir .; r mkdir -p . ..; r mkdir ..; r mkdir /; r mkdir -p /; cd ../..; rm -rf t",
+      "stdout": "mkdir: cannot create directory ‘.’: File exists\n[1]\n[0]\nmkdir: cannot create directory ‘..’: File exists\n[1]\nmkdir: cannot create directory ‘/’: File exists\n[1]\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir -v 'a b' \"it's\"; r mkdir 'a b' \"it's\"; ls; cd ../..; rm -rf t",
+      "stdout": "mkdir: created directory 'a b'\nmkdir: created directory \"it's\"\n[0]\nmkdir: cannot create directory ‘a b’: File exists\nmkdir: cannot create directory ‘it's’: File exists\n[1]\na b\nit's\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; umask 022; r mkdir -m 700 a; r mkdir -m u=rwx,go= b; r mkdir -m +w c; r mkdir -m =w d; r mkdir -m a+w e; r mkdir -m 1777 f; r mkdir -m 2755 g; r mkdir -m g+s h; stat -c '%a %n' *; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n700 a\n700 b\n777 c\n200 d\n777 e\n1777 f\n2755 g\n2777 h\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; umask 022; r mkdir -m -w a; r mkdir -m go-w,u=rx b; r mkdir -m o=u c; r mkdir -m +X d; r mkdir -m a-x+X e; r mkdir -m 0 f; r mkdir -m u+s,+t g; r mkdir -m a=,u+wx h; r mkdir -m 00755 i; stat -c '%a %n' *; chmod 700 *; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n577 a\n555 b\n777 c\n777 d\n777 e\n0 f\n5777 g\n300 h\n755 i\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; umask 022; r mkdir -pm 700 q/w; r mkdir -pm 700 q; r mkdir --mode=750 --mode=711 z; stat -c '%a %n' q q/w z; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\n[0]\n755 q\n700 q/w\n711 z\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; umask 0777; r mkdir -p u/v/w; umask 077; r mkdir -p y/v/w; umask 0277; r mkdir -p i/j; stat -c '%a %n' u u/v y y/v y/v/w i i/j; chmod 700 u/v/w i/j; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\n[0]\n300 u\n300 u/v\n700 y\n700 y/v\n700 y/v/w\n700 i\n500 i/j\n",
+      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
+      "status": 1
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir g; chmod 2775 g; umask 022; r mkdir g/a; r mkdir -m 755 g/b; r mkdir -m 00755 g/c; r mkdir -m u=rwx g/d; r mkdir -m g-s g/e; r mkdir -p g/f/h; stat -c '%a %n' g/* g/f/h; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\n[0]\n[0]\n[0]\n[0]\n2755 g/a\n2755 g/b\n755 g/c\n2777 g/d\n777 g/e\n2755 g/f\n2755 g/f/h\n",
+      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
+      "status": 1
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir -m foo x; r mkdir -m '' x; r mkdir -m 8 x; r mkdir -m 77777 x; r mkdir -m u+q x; r mkdir -m u x; ls; cd ../..; rm -rf t",
+      "stdout": "mkdir: invalid mode ‘foo’\n[1]\nmkdir: invalid mode ‘’\n[1]\nmkdir: invalid mode ‘8’\n[1]\nmkdir: invalid mode ‘77777’\n[1]\nmkdir: invalid mode ‘u+q’\n[1]\nmkdir: invalid mode ‘u’\n[1]\nu\n",
+      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
+      "status": 1
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; chmod 500 d; r mkdir d/x; r mkdir -p d/x/y; r mkdir -p d d/; chmod 700 d; ls d; cd ../..; rm -rf t",
+      "stdout": "mkdir: cannot create directory ‘d/x’: Permission denied\n[1]\nmkdir: cannot create directory ‘d/x’: Permission denied\n[1]\n[0]\n",
+      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
+      "status": 1
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r mkdir -x; r mkdir --foo; r mkdir -m; r mkdir --mode; r mkdir --pa a/b; r mkdir -Z c; r mkdir --context d; r mkdir --context=foo e; r mkdir --v f; r mkdir -- -x; ls; cd ../..; rm -rf t",
+      "stdout": "mkdir: invalid option -- 'x'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: unrecognized option '--foo'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: option requires an argument -- 'm'\nTry 'mkdir --help' for more information.\n[1]\nmkdir: option '--mode' requires an argument\nTry 'mkdir --help' for more information.\n[1]\n[0]\n[0]\n[0]\nmkdir: warning: ignoring --context; it requires an SELinux/SMACK-enabled kernel\n[0]\nmkdir: option '--v' is ambiguous; possibilities: '--verbose' '--version'\nTry 'mkdir --help' for more information.\n[1]\n[0]\n-x\na\nc\nd\ne\nu\n",
+      "stderr": "rm: cannot remove 't/u/u': Permission denied\n",
+      "status": 1
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "oracle": {
+    "version": "rmdir (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/rmdir",
+    "locale": "C.UTF-8",
+    "commit": "102021b40b250694e681e23eed1dd7ce6af47e38"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p a/b/c a/x; r rmdir; r rmdir no; r rmdir a; r rmdir -p a/b/c; ls -F a; r rmdir -pv a/x; r rmdir -v a/x; ls; cd ../..; rm -rf t",
+      "stdout": "rmdir: missing operand\nTry 'rmdir --help' for more information.\n[1]\nrmdir: failed to remove 'no': No such file or directory\n[1]\nrmdir: failed to remove 'a': Directory not empty\n[1]\nrmdir: failed to remove directory 'a': Directory not empty\n[1]\nx/\nrmdir: removing directory, 'a/x'\nrmdir: removing directory, 'a'\n[0]\nrmdir: removing directory, 'a/x'\nrmdir: failed to remove 'a/x': No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > f; r rmdir f; r rmdir f/; r rmdir f/x; r rmdir no/x; cd ../..; rm -rf t",
+      "stdout": "rmdir: failed to remove 'f': Not a directory\n[1]\nrmdir: failed to remove 'f/': Not a directory\n[1]\nrmdir: failed to remove 'f/x': Not a directory\n[1]\nrmdir: failed to remove 'no/x': No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; ln -s d k; ln -s no n; ln -s f l; : > f; r rmdir k; r rmdir k/; r rmdir n; r rmdir n/; r rmdir l/; r rmdir d/; ls; cd ../..; rm -rf t",
+      "stdout": "rmdir: failed to remove 'k': Not a directory\n[1]\nrmdir: failed to remove 'k/': Symbolic link not followed\n[1]\nrmdir: failed to remove 'n': Not a directory\n[1]\nrmdir: failed to remove 'n/': Symbolic link not followed\n[1]\nrmdir: failed to remove 'l/': Not a directory\n[1]\n[0]\nf\nk\nl\nn\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p r/s/t; r rmdir -pv r/s/t/; mkdir -p r/s/t; r rmdir -pv ./r/s/t; mkdir -p v/v; r rmdir -p v//v//; ls; cd ../..; rm -rf t",
+      "stdout": "rmdir: removing directory, 'r/s/t/'\nrmdir: removing directory, 'r/s'\nrmdir: removing directory, 'r'\n[0]\nrmdir: removing directory, './r/s/t'\nrmdir: removing directory, './r/s'\nrmdir: removing directory, './r'\nrmdir: removing directory, '.'\nrmdir: failed to remove directory '.': Invalid argument\n[1]\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p p/q/r p/s; r rmdir --ignore-fail-on-non-empty p; r rmdir --ignore -pv p/q/r; ls p; r rmdir -p --ignore-fail-on-non-empty p/s no; cd ../..; rm -rf t",
+      "stdout": "[0]\nrmdir: removing directory, 'p/q/r'\nrmdir: removing directory, 'p/q'\nrmdir: removing directory, 'p'\n[0]\ns\nrmdir: failed to remove 'no': No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/x; r rmdir ''; r rmdir .; r rmdir d/x/.; r rmdir d/x/..; r rmdir d/.; ls d; cd ../..; rm -rf t",
+      "stdout": "rmdir: failed to remove '': No such file or directory\n[1]\nrmdir: failed to remove '.': Invalid argument\n[1]\nrmdir: failed to remove 'd/x/.': Invalid argument\n[1]\nrmdir: failed to remove 'd/x/..': Directory not empty\n[1]\nrmdir: failed to remove 'd/.': Invalid argument\n[1]\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/x m; r rmdir -v d/x d; r rmdir --path m; mkdir a c; r rmdir -v a b c; ls; cd ../..; rm -rf t",
+      "stdout": "rmdir: removing directory, 'd/x'\nrmdir: removing directory, 'd'\n[0]\n[0]\nrmdir: removing directory, 'a'\nrmdir: removing directory, 'b'\nrmdir: failed to remove 'b': No such file or directory\nrmdir: removing directory, 'c'\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e; chmod 500 d; r rmdir d/e; r rmdir --ignore-fail-on-non-empty d/e; r rmdir --ignore-fail-on-non-empty -p d/e; chmod 700 d; cd ../..; rm -rf t",
+      "stdout": "rmdir: failed to remove 'd/e': Permission denied\n[1]\nrmdir: failed to remove 'd/e': Permission denied\n[1]\nrmdir: failed to remove 'd/e': Permission denied\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r rmdir -x; r rmdir --foo; r rmdir --p no; r rmdir --; r rmdir -pv; r rmdir --i no; mkdir ./-a; r rmdir -a; r rmdir -- -a; ls; cd ../..; rm -rf t",
+      "stdout": "rmdir: invalid option -- 'x'\nTry 'rmdir --help' for more information.\n[1]\nrmdir: unrecognized option '--foo'\nTry 'rmdir --help' for more information.\n[1]\nrmdir: failed to remove 'no': No such file or directory\n[1]\nrmdir: missing operand\nTry 'rmdir --help' for more information.\n[1]\nrmdir: missing operand\nTry 'rmdir --help' for more information.\n[1]\nrmdir: failed to remove 'no': No such file or directory\n[1]\nrmdir: invalid option -- 'a'\nTry 'rmdir --help' for more information.\n[1]\n[0]\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

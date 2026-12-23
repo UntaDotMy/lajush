@@ -425,7 +425,7 @@ static SET_O_OPTIONS: LazyLock<HashMap<&'static str, ShellOptionDef>> = LazyLock
             "posix",
             ShellOptionDef::new(
                 |options| options.posix_mode,
-                |options, value| options.posix_mode = value,
+                |options, value| options.follow_posix(value),
             ),
         ),
         (

@@ -376,6 +376,12 @@ fn clone_std(fd: impl std::os::fd::AsFd) -> Option<File> {
     fd.as_fd().try_clone_to_owned().ok().map(File::from)
 }
 
+/// Reads a command's options, which end at its first operand when `POSIXLY_CORRECT` is set.
+/// @param context: execution context; @param read: reads them.
+pub(crate) fn scanned<SE: ShellExtensions, T>(context: &ExecutionContext<'_, SE>, read: impl FnOnce() -> T) -> T {
+    crate::getopt::in_order(context.shell.exported_str("POSIXLY_CORRECT").is_some(), read)
+}
+
 /// A builtin's arguments as text. The shell carries bytes that are not UTF-8
 /// as stand-in characters; the builtins see U+FFFD in their place, as before
 /// the shell carried them.

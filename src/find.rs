@@ -139,7 +139,7 @@ fn quoted(name: &str) -> String {
     gnu_quote(&rawbytes::encode(name))
 }
 
-/// Nanoseconds since the epoch.
+/// Nanoseconds since the epoch. @param t: the time.
 fn nanos(t: SystemTime) -> i128 {
     match t.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(d) => i128::try_from(d.as_nanos()).unwrap_or(i128::MAX),
@@ -916,8 +916,8 @@ impl Parser<'_> {
         Ok(Parsed::Run(Box::new(Program { starts, expr, o, files, execdir_batches })))
     }
 
-    /// Reads one primary after its name; `Some(Stop::Invalid)` when its
-    /// argument is missing or bad (GNU then says which).
+    /// Reads one primary after its name; `Some(Stop::Invalid)` when its argument is missing or bad (GNU then says which).
+    /// @param key: the name without its dashes; @param name: the name as it is written.
     fn predicate(&mut self, key: &str, name: &str) -> Result<Option<Stop>, Fatal> {
         let ok = match key {
             "help" | "-help" => return Ok(Some(Stop::Help)),
@@ -1218,10 +1218,11 @@ impl Parser<'_> {
         Ok(None)
     }
 
-    /// A reference file's time, for `-newer` and kin.
+    /// A reference file's time, for `-newer` and kin. @param file: the file; @param which: which of its times.
     fn file_time(&self, file: &str, which: Which) -> Result<i128, Fatal> {
         let path = self.host.path(file);
         let follow = self.o.follow != Follow::Never;
+        // @param e: what the system said.
         let missing = |e: io::Error| fatal(format!("{}: {}", quoted(file), os_error_text(&e)));
         let meta = if follow { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.map_err(missing)?;
         let time = match which {
@@ -1280,8 +1281,7 @@ impl Parser<'_> {
         Ok(None)
     }
 
-    /// Where `-fprint` and kin write: one stream per file however often it
-    /// is named.
+    /// Where `-fprint` and kin write: one stream per file however often it is named. @param file: the file.
     fn output(&mut self, file: &str) -> Result<Out, Fatal> {
         match file {
             "/dev/stdout" => return Ok(Out::Stdout),
@@ -1414,7 +1414,7 @@ impl Parser<'_> {
         Ok(segments)
     }
 
-    /// `-perm MODE`, `-perm -MODE`, `-perm /MODE`.
+    /// `-perm MODE`, `-perm -MODE`, `-perm /MODE`. @param text: what follows `-perm`.
     fn perm(&mut self, text: &str) -> Result<Test, Fatal> {
         let (kind, body) = match text.as_bytes().first() {
             Some(b'-') => (PermKind::All, &text[1..]),
@@ -1524,7 +1524,7 @@ fn relative(text: &str, origin: i128, unit: i128) -> Result<Option<(Cmp, i128)>,
     Ok(Some((cmp, origin - (seconds as i128 * NANOS + fraction))))
 }
 
-/// The bits of a mode string such as `-rw-r--r--`.
+/// The bits of a mode string such as `-rw-r--r--`. @param mode: the string.
 #[cfg(any(windows, test))]
 fn mode_bits(mode: &str) -> u32 {
     mode.chars().skip(1).take(9).enumerate().fold(0, |m, (i, c)| if c == '-' { m } else { m | 1 << (8 - i) })
@@ -1868,11 +1868,13 @@ enum Step {
 }
 
 impl<SE: ShellExtensions> Finder<'_, SE> {
+    /// Reports what went wrong with a file. @param path: the file; @param e: what the system said.
     fn error(&mut self, path: &str, e: &io::Error) {
         let _ = writeln!(self.err, "find: {}: {}", quoted(path), os_error_text(e));
         self.status = 1;
     }
 
+    /// @param out: where to; @param bytes: what.
     fn write(&mut self, out: Out, bytes: &[u8]) {
         let result = match out {
             Out::Stdout => self.out.write_all(bytes),
@@ -2578,7 +2580,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
         let host = Host {
             base: context.shell.absolute_path("."),
-            tz: ls::time_zone(context.shell.env_str("TZ").as_deref()),
+            tz: ls::time_zone(context.shell.exported_str("TZ").as_deref()),
             now: SystemTime::now(),
         };
         let mut err: Box<dyn Write + Send> = Box::new(context.stderr());

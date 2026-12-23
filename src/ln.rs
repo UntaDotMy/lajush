@@ -300,10 +300,10 @@ impl Links<'_, '_> {
             _ => format!("failed to create hard link {to} => {from}"),
         };
         self.fail(&message, Some(&e));
-        if let Some(kept) = kept {
-            if let Err(e) = move_over(&self.io.path(&kept), &path) {
-                self.fail(&format!("cannot un-backup {to}"), Some(&e));
-            }
+        if let Some(kept) = kept
+            && let Err(e) = move_over(&self.io.path(&kept), &path)
+        {
+            self.fail(&format!("cannot un-backup {to}"), Some(&e));
         }
         false
     }
@@ -426,6 +426,7 @@ impl Links<'_, '_> {
         if file.is_empty() || path.is_symlink() != source.is_symlink() || !same_file(&source, path) {
             return false;
         }
+        // @param path: a file.
         let folder = |path: &Path| path.parent().map(Path::to_path_buf).unwrap_or_default();
         let is_one_name =
             if cfg!(windows) { last_name(file).eq_ignore_ascii_case(last_name(name)) } else { last_name(file) == last_name(name) };

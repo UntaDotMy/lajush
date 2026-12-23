@@ -57,3 +57,5 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e; chmod 500 d
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r rm; r rm -f; r rm -r; r rm --; r rm -x; r rm --foo; r rm -rfx; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r rm --no-pres no; r rm --no-preserve-root no; r rm --preserve-root no; r rm --preserve-root=x no; r rm --pres=all -r no; r rm --rec no; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r rm --f no; r rm --o no; r rm --ver no no2 | head -c 5; r rm --verbos=1 no; r rm --re=1 no; cd ../..; rm -rf t
+# POSIXLY_CORRECT, and variables that are not exported
+mkdir t; cd t; mkdir a; POSIXLY_CORRECT=1 rm a -r; echo "[$?]"; ls -1; cd ..; rm -r t

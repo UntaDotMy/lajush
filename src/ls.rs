@@ -737,6 +737,7 @@ enum Stop {
     Fatal(String),
 }
 
+/// Reads the options and the names. @param args: the arguments; @param env: gives an exported variable.
 fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(Options, Vec<String>), Stop> {
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut format_opt: Option<Format> = None;
@@ -929,7 +930,8 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(Optio
     if o.block_size == 0 {
         let ls_block_size = env("LS_BLOCK_SIZE");
         let from_env = ls_block_size.clone().or_else(|| env("BLOCK_SIZE")).or_else(|| env("BLOCKSIZE"));
-        let (opts, size) = from_env.as_deref().and_then(human_options).unwrap_or((0, 1024));
+        let (opts, size) =
+            from_env.as_deref().and_then(human_options).unwrap_or((0, if env("POSIXLY_CORRECT").is_some() { 512 } else { 1024 }));
         o.human_opts = opts;
         o.block_size = size;
         if ls_block_size.is_some() || env("BLOCK_SIZE").is_some() {
@@ -2164,7 +2166,7 @@ fn attach_concat(dirname: &str, name: &str) -> String {
     s
 }
 
-/// The error opening a directory gives; a file is "Not a directory".
+/// The error opening a directory gives; a file is "Not a directory". @param path: the folder; @param e: what the system said.
 fn dir_error(path: &Path, e: io::Error) -> io::Error {
     if e.raw_os_error() == Some(267) || path.is_file() {
         return io::Error::from_raw_os_error(267);
@@ -2678,11 +2680,13 @@ impl ParseArgs for Ls {
 impl<SE: ShellExtensions> Builtin<SE> for Ls {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         // The raw text: names carry the bytes the shell carries.
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
-        let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
-        let status = match parse(&args, &env) {
+        // @param name: the variable.
+        let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
+        let status = match crate::builtin_io::scanned(&context, || parse(&args, &env)) {
             Ok((o, files)) => {
                 let tz = time_zone(env("TZ").as_deref());
                 let base = context.shell.absolute_path(".");
