@@ -886,14 +886,15 @@ fn start(program: &Path, copy: Option<PathBuf>, place: usize, job: &Job, shared:
     let (Some(input), Some(out)) = (process.stdin.take(), process.stdout.take()) else {
         return Err(io::Error::other("the core has no pipes"));
     };
-    let shared = shared.clone();
-    let output = std::thread::spawn(move || pass_on(out, place, &shared));
+    let (shared, pid) = (shared.clone(), process.id());
+    let output = std::thread::spawn(move || pass_on(out, (place, pid), &shared));
     Ok(Core { id: place, process, input, copy, output, beside })
 }
 
 /// Passes a core's lines to the client: replies to the client's requests, and anything else while it is the current core.
-/// @param out: the core's output. @param place: its number. @param shared: what the relay's threads share.
-fn pass_on(out: ChildStdout, place: usize, shared: &Shared) {
+/// @param out: the core's output. @param core: its number and its process ID. @param shared: what the relay's threads share.
+fn pass_on(out: ChildStdout, core: (usize, u32), shared: &Shared) {
+    let (place, pid) = core;
     let mut reader = BufReader::new(out);
     let mut line = Vec::new();
     loop {
@@ -926,6 +927,7 @@ fn pass_on(out: ChildStdout, place: usize, shared: &Shared) {
     let state = lock(shared);
     if state.current == Some(place) && !state.ending {
         eprintln!("lajush: the core ended");
+        crate::orphans::gone(pid);
         crate::orphans::end();
         std::process::exit(1);
     }
