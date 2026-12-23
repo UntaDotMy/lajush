@@ -57,11 +57,11 @@ SPECIAL_SOURCE_NAMES = {
     "vagrantfile": ".rb", "workspace": ".sh", "workspace.bazel": ".sh",
 }
 NON_SOURCE_SUFFIXES = {
-    ".7z", ".a", ".aac", ".avi", ".bin", ".bz2", ".class", ".csv", ".dat",
+    ".7z", ".a", ".aac", ".avi", ".bin", ".bz2", ".cer", ".class", ".crt", ".csv", ".dat", ".der",
     ".diff", ".dll", ".dylib", ".err", ".example", ".expected", ".flac",
     ".gif", ".golden", ".gz", ".ico", ".jar", ".jpeg", ".jpg", ".json",
     ".jsonl", ".lock", ".log", ".m4a", ".m4v", ".map", ".mkv", ".mov",
-    ".mp3", ".mp4", ".o", ".obj", ".ogg", ".opus", ".out", ".patch", ".pdf",
+    ".mp3", ".mp4", ".o", ".obj", ".ogg", ".opus", ".out", ".patch", ".pdf", ".pem",
     ".png", ".probes", ".pyc", ".pyo", ".sample", ".snap", ".snapshot",
     ".so", ".svg", ".tar", ".tsv", ".wasm", ".wav", ".webm", ".webp", ".xz",
     ".zip",

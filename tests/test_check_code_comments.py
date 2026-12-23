@@ -1680,6 +1680,13 @@ class CodeCommentGateTests(unittest.TestCase):
         bare = earlier + "#[cfg(unix)]\nfn second(\n    value: u8,\n) {}\n"
         self.assertEqual(["C003"], self.codes(self.scan("lib.rs", bare)))
 
+    def test_a_certificate_holds_no_comments(self):
+        for name in ("root.crt", "root.pem"):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder, name)
+                path.write_text("-----BEGIN CERTIFICATE-----\nMIICGjCCAaGg\n-----END CERTIFICATE-----\n")
+                self.assertFalse(CHECKER.is_source(path), name)
+
     def test_data_files_declare_no_functions(self):
         """An expression in a workflow is a call, never a declaration."""
         for name, text in (
