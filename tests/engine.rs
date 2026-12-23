@@ -145,6 +145,13 @@ fn run(name: &str, cmd: &str) -> Out {
     lajush_in(&fresh_dir(name), &["run", cmd])
 }
 
+/// Runs a script that is longer than Windows lets a command line be. @param name: names its folder; @param script: the script.
+fn run_long(name: &str, script: &str) -> Out {
+    let dir = fresh_dir(name);
+    std::fs::write(dir.join("long.sh"), script).unwrap();
+    lajush_in(&dir, &["run", ". ./long.sh"])
+}
+
 /// `C:\dir\f` as Git Bash writes it: `/c/dir/f`.
 #[cfg(windows)]
 fn msys(p: &Path) -> String {
@@ -6440,4 +6447,114 @@ fn a_closed_reader_gives_the_sigpipe_status() {
         "set -o pipefail; seq 1 1000000 | head -1; echo $?; yes | head -c 2 >/dev/null; seq 1 1000000 | head -1 >/dev/null; echo ${PIPESTATUS[0]}",
     );
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "1\n141\n141\n", ""));
+}
+
+/// Text with the same opening and closing around it many times. @param n: how many times. @param open: what opens. @param middle: what stands inside. @param close: what closes.
+fn nest(n: usize, open: &str, middle: &str, close: &str) -> String {
+    format!("{}{middle}{}", open.repeat(n), close.repeat(n))
+}
+
+/// Functions, `eval`, brackets and long sums go as deep as bash lets them, and further.
+#[test]
+fn what_nests_goes_as_deep_as_in_bash() {
+    for (command, printed) in [
+        ("f() { ((n--)) && f; }; n=5000; f; echo $n".to_owned(), "-1"),
+        ("f() { if [ $1 -gt 0 ]; then f $(($1-1)); else echo ${#FUNCNAME[@]}; fi; }; f 4000".into(), "4002"),
+        ("x='((n--)) && eval \"$x\"'; n=3000; eval \"$x\"; echo $n".into(), "-1"),
+        (format!("echo $(({}0))", "1+".repeat(50_000)), "50000"),
+        (nest(1000, "{ ", "echo in", "; }"), "in"),
+        (nest(1000, "if true; then ", "echo in", "; fi"), "in"),
+        (nest(500, "case a in a) ", "echo in", ";; esac"), "in"),
+        (format!("echo $(({}))", nest(3000, "(", "7", ")")), "7"),
+        (format!("[[ {} ]]; echo $?", nest(3000, "( ", "a", " )")), "0"),
+        (format!("echo ${{{}y{}}}", "x:-${".repeat(200), "}".repeat(200)), ""),
+    ] {
+        let o = run_long("nests", &command);
+        let shown: String = command.chars().take(80).collect();
+        assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{shown}");
+    }
+}
+
+/// What never comes to its end is told so, and the shell goes on.
+#[test]
+fn endless_nesting_is_an_error() {
+    for (command, error, printed) in [
+        ("f() { f; }; f; echo no", "f: maximum function nesting level exceeded (7000)", ""),
+        ("FUNCNEST=20; f() { f; }; f; echo no", "f: maximum function nesting level exceeded (20)", ""),
+        ("x='eval \"$x\"'; eval \"$x\"; echo on", "eval: maximum eval nesting level exceeded (7000)", "on\n"),
+        ("echo '. ./self.sh' > self.sh; . ./self.sh; echo on", "./self.sh: maximum source nesting level exceeded (7000)", "on\n"),
+        ("f() { (f); }; f; echo on", "commands nested too deeply", "on\n"),
+    ] {
+        let o = run("endless", command);
+        assert!(o.stderr.contains(error), "{command}: {}", o.stderr);
+        assert_eq!(o.stdout, printed, "{command}");
+    }
+}
+
+/// A built-in's own language nests as deep, or says that it does not; it never ends the shell.
+#[test]
+fn nested_programs_of_the_tools() {
+    for (command, printed) in [
+        (format!("awk 'BEGIN {{ print {} }}'", nest(10_000, "(", "7", ")")), "7"),
+        (format!("awk 'BEGIN {{ {} }}'", nest(10_000, "{", "print 7", "}")), "7"),
+        (format!("awk 'BEGIN {{ {} print 7 }}'", "if (1) ".repeat(5000)), "7"),
+        (format!("awk 'BEGIN {{ print 7{} }}'", "+0".repeat(20_000)), "7"),
+        (format!("awk 'BEGIN {{ print length({}) }}'", "a ".repeat(20_000) + "7"), "1"),
+        (format!("echo 1 | awk '{{ print {} }}'", nest(10_000, "$(", "1", ")")), "1"),
+        ("awk 'function f(n) { return n ? 1 + f(n - 1) : 0 } BEGIN { print f(50000) }'".into(), "50000"),
+        (format!("jq -n '{}'", nest(5000, "(", "7", ")")), "7"),
+        (format!("jq -n '7{}'", "+0".repeat(20_000)), "7"),
+        (format!("echo 7 | sed -n '{}'", nest(10_000, "{", "p", "}")), "7"),
+        (format!("echo 7 | grep -E '{}'", nest(1000, "(", "7", ")")), "7"),
+        (format!("echo 6 | sed -E 's/{}/7/'", nest(1000, "(", "6", ")")), "7"),
+        (format!("echo 66 | sed -E 's/{}\\1/7/'", nest(1000, "(", "6", ")")), "7"),
+        (format!("echo 767 | grep -oE '{}'", nest(1000, "(", "6", ")?") + "6"), "6"),
+        (format!("echo 7 | awk '/{}/'", nest(1000, "(", "7", ")+")), "7"),
+        (format!("find . -maxdepth 0 -regextype posix-extended -regex '{}'", nest(1000, "(", "[.]", ")*")), "."),
+        (format!("find . -maxdepth 0 {}", nest(5000, "\\( ", "-true", " \\)")), "."),
+        (format!("find . -maxdepth 0 {}-true", "! ".repeat(10_000)), "."),
+        (format!("find . -maxdepth 0 -false{}", " -o -true".repeat(10_000)), "."),
+        (format!("expr {}", nest(5000, "\\( ", "7", " \\)")), "7"),
+    ] {
+        let o = run_long("programs_nest", &command);
+        let shown: String = command.chars().take(80).collect();
+        assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{shown}");
+    }
+    for (command, code, error) in [
+        (format!("echo a | grep -E '{}'", nest(20_000, "(", "a", ")")), 2, "grep: Regular expression too big\n"),
+        ("awk 'function f() { return f() } BEGIN { f() }'".into(), 2, "awk: cmd. line:1: fatal: function `f': calls nested too deeply\n"),
+    ] {
+        let o = run_long("programs_nest", &command);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(code), "", error));
+    }
+}
+
+/// A command that goes through folders goes as deep as a path can lead, also on the short stack of a thread.
+#[cfg(unix)]
+#[test]
+fn folders_as_deep_as_a_path_can_lead() {
+    const DEEP: usize = 1500;
+    let dir = fresh_dir("deep_folders");
+    let mut path = dir.join("t");
+    std::fs::create_dir(&path).unwrap();
+    for _ in 0..DEEP {
+        path.push("a");
+        std::fs::create_dir(&path).unwrap();
+    }
+    std::fs::write(path.join("f"), "x\n").unwrap();
+    for (command, printed) in [
+        ("grep -rc x t | grep -c /f:1", "1"),
+        ("find t | wc -l", "1502"),
+        ("ls -R t | grep -c ^t", "1501"),
+        ("tree t | tail -n 1", "1501 directories, 1 file"),
+        ("tar cf - t | tar tf - | wc -l", "1502"),
+        ("zip -qr t.zip t; unzip -l t.zip | tail -n 1 | tr -s ' '", " 2 1502 files"),
+        ("diff -r t t; echo $?", "0"),
+        ("chmod -R u+w t; echo $?", "0"),
+        ("rg --files t | grep -c /f", "1"),
+        ("rm -r t; echo $?; ls", "0\nt.zip"),
+    ] {
+        let o = lajush_in(&dir, &["run", &format!("echo \"$({command})\"")]);
+        assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{command}");
+    }
 }

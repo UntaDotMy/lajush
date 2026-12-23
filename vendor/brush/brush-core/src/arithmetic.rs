@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use crate::stack::{self, Branch};
 use crate::{ExecutionParameters, Shell, env, error, expansion, extensions, variables};
 use brush_parser::ast;
 
@@ -137,11 +138,36 @@ pub trait Evaluatable {
 
 impl Evaluatable for ast::ArithmeticExpr {
     fn eval(&self, shell: &mut Shell<impl extensions::ShellExtensions>) -> Result<i64, EvalError> {
-        eval_expr_impl(self, shell, 0)
+        evaluate(self, shell, 0)
     }
 }
 
-fn eval_expr_impl(
+/// Evaluates an expression, with room on the stack for all that nests in it.
+///
+/// # Arguments
+///
+/// * `expr` - The expression.
+/// * `shell` - The shell.
+/// * `depth` - How deep the evaluation is in variables that refer to others.
+fn evaluate(
+    expr: &ast::ArithmeticExpr,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    depth: u32,
+) -> Result<i64, EvalError> {
+    if let ast::ArithmeticExpr::Literal(value) = expr {
+        return Ok(*value);
+    }
+    stack::with_room(|| evaluate_here(expr, shell, depth))
+}
+
+/// Evaluates an expression.
+///
+/// # Arguments
+///
+/// * `expr` - The expression.
+/// * `shell` - The shell.
+/// * `depth` - How deep the evaluation is in variables that refer to others.
+fn evaluate_here(
     expr: &ast::ArithmeticExpr,
     shell: &mut Shell<impl extensions::ShellExtensions>,
     depth: u32,
@@ -154,18 +180,18 @@ fn eval_expr_impl(
             apply_binary_op(shell, *op, left, right, depth)?
         }
         ast::ArithmeticExpr::Conditional(condition, then_expr, else_expr) => {
-            let conditional_eval = eval_expr_impl(condition, shell, depth)?;
+            let conditional_eval = evaluate(condition, shell, depth)?;
 
             // Ensure we only evaluate the branch indicated by the condition.
             if conditional_eval != 0 {
-                eval_expr_impl(then_expr, shell, depth)?
+                evaluate(then_expr, shell, depth)?
             } else {
-                eval_expr_impl(else_expr, shell, depth)?
+                evaluate(else_expr, shell, depth)?
             }
         }
         ast::ArithmeticExpr::Assignment(lvalue, rhs) => {
             // As in bash, the value comes before the subscript of what it's assigned to.
-            let expr_eval = eval_expr_impl(rhs, shell, depth)?;
+            let expr_eval = evaluate(rhs, shell, depth)?;
             let place = locate(shell, lvalue, depth)?;
             assign(shell, place, expr_eval)?
         }
@@ -247,7 +273,9 @@ fn locate<'a>(
 
             let (array, given) = (array.to_owned(), expand_names(shell, given));
             let subscript = ast::ArithmeticSubscript {
-                index: brush_parser::arithmetic::parse(&given).ok().map(Box::new),
+                index: brush_parser::arithmetic::parse(&given)
+                    .ok()
+                    .map(Branch::new),
                 key: given,
             };
             Ok(Located {
@@ -322,7 +350,7 @@ fn evaluate_key(
         .index
         .as_ref()
         .ok_or_else(|| EvalError::ParseError(subscript.key.clone()))?;
-    Ok(eval_expr_impl(index, shell, depth)?.to_string())
+    Ok(evaluate(index, shell, depth)?.to_string())
 }
 
 /// Evaluates a variable or an array's element.
@@ -354,7 +382,7 @@ fn read(
     // Only increment depth when the parsed value requires further evaluation
     // (i.e., it references other variables), matching bash's behavior.
     if matches!(parsed_value, ast::ArithmeticExpr::Literal(_)) {
-        return eval_expr_impl(&parsed_value, shell, depth);
+        return evaluate(&parsed_value, shell, depth);
     }
 
     let new_depth = depth + 1;
@@ -362,7 +390,7 @@ fn read(
         return Err(EvalError::RecursionLimitExceeded);
     }
 
-    eval_expr_impl(&parsed_value, shell, new_depth)
+    evaluate(&parsed_value, shell, new_depth)
 }
 
 fn apply_unary_op(
@@ -371,7 +399,7 @@ fn apply_unary_op(
     operand: &ast::ArithmeticExpr,
     depth: u32,
 ) -> Result<i64, EvalError> {
-    let operand_eval = eval_expr_impl(operand, shell, depth)?;
+    let operand_eval = evaluate(operand, shell, depth)?;
 
     match op {
         ast::UnaryOperator::UnaryPlus => Ok(operand_eval),
@@ -394,29 +422,29 @@ fn apply_binary_op(
     // for the other operators.
     match op {
         ast::BinaryOperator::LogicalAnd => {
-            let left = eval_expr_impl(left, shell, depth)?;
+            let left = evaluate(left, shell, depth)?;
             if left == 0 {
                 return Ok(bool_to_i64(false));
             }
 
-            let right = eval_expr_impl(right, shell, depth)?;
+            let right = evaluate(right, shell, depth)?;
             return Ok(bool_to_i64(right != 0));
         }
         ast::BinaryOperator::LogicalOr => {
-            let left = eval_expr_impl(left, shell, depth)?;
+            let left = evaluate(left, shell, depth)?;
             if left != 0 {
                 return Ok(bool_to_i64(true));
             }
 
-            let right = eval_expr_impl(right, shell, depth)?;
+            let right = evaluate(right, shell, depth)?;
             return Ok(bool_to_i64(right != 0));
         }
         _ => (),
     }
 
     // The remaining operators unconditionally operate both operands.
-    let left = eval_expr_impl(left, shell, depth)?;
-    let right = eval_expr_impl(right, shell, depth)?;
+    let left = evaluate(left, shell, depth)?;
+    let right = evaluate(right, shell, depth)?;
 
     #[expect(clippy::cast_possible_truncation)]
     #[expect(clippy::cast_sign_loss)]

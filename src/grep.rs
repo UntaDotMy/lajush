@@ -5,7 +5,7 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 use regex_automata::nfa::thompson::{self, pikevm, pikevm::PikeVM};
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
 use regex_syntax::hir::{Hir, Look};
@@ -518,7 +518,8 @@ impl Matcher {
         let re = Engine::Automata(crate::posix_match::automata(&hir, chars)?);
         let longest = if o.only_matching {
             let config = thompson::Config::new().utf8(false);
-            let nfa = thompson::Compiler::new().configure(config).build_from_hir(&hir).map_err(|e| e.to_string())?;
+            let compiler = || thompson::Compiler::new().configure(config).build_from_hir(&hir).map_err(|e| e.to_string());
+            let nfa = gnu_regex::compiling(&hir, compiler)?;
             let config = hybrid::dfa::Config::new().match_kind(MatchKind::All).unicode_word_boundary(true);
             let dfa = hybrid::dfa::DFA::builder().configure(config).build_from_nfa(nfa.clone()).map_err(|e| e.to_string())?;
             let pike =
@@ -798,7 +799,7 @@ impl<'a, W: Write> Search<'a, W> {
                 continue;
             }
             if is_dir {
-                self.walk(&path, &child, inside)?;
+                stack::with_room(|| self.walk(&path, &child, inside))?;
             } else {
                 self.file(&path, &child)?;
             }

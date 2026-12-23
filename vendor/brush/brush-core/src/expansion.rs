@@ -22,6 +22,7 @@ use crate::places;
 use crate::prompt;
 use crate::rawbytes;
 use crate::shell::Shell;
+use crate::stack;
 use crate::sys;
 use crate::trace_categories;
 use crate::variables::ShellValueUnsetType;
@@ -944,7 +945,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 continue;
             }
 
-            let expansion = self.expand_word_piece(piece.piece, context).await?;
+            let expansion = stack::roomy(self.expand_word_piece(piece.piece, context)).await?;
             let text = self.fields_to_string(expansion);
             if depth > 0 {
                 expanded.push_str(&brush_parser::arithmetic::escape_in_subscript(&text));
@@ -1229,7 +1230,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
 
         let mut expansions = Vec::with_capacity(pieces.len());
         for piece in pieces {
-            expansions.push(self.expand_word_piece(piece.piece, context).await?);
+            expansions.push(stack::roomy(self.expand_word_piece(piece.piece, context)).await?);
         }
 
         Ok(coalesce_expansions(expansions))
@@ -1647,7 +1648,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 fields: this_fields,
                 concatenate,
                 ..
-            } = self.expand_word_piece(piece.piece, context).await?;
+            } = stack::roomy(self.expand_word_piece(piece.piece, context)).await?;
 
             let fields_to_append = if concatenate {
                 #[expect(unstable_name_collisions)]

@@ -16,6 +16,7 @@ use crate::ParserOptions;
 use crate::SourceSpan;
 use crate::ast;
 use crate::error;
+use crate::stack;
 
 /// Encapsulates a `WordPiece` together with its position in the string it came from.
 #[derive(Clone, Debug)]
@@ -571,12 +572,21 @@ fn cacheable_parse(
 ) -> Result<Vec<WordPieceWithSource>, error::WordParseError> {
     tracing::debug!(target: "expansion", "Parsing word '{}'", word);
 
-    let pieces = expansion_parser::unexpanded_word(word, options)
+    let pieces = read(|| expansion_parser::unexpanded_word(word, options))?
         .map_err(|err| error::WordParseError::Word(word.to_owned(), err.into()))?;
 
     tracing::debug!(target: "expansion", "Parsed word '{}' => {{{:?}}}", word, pieces);
 
     Ok(pieces)
+}
+
+/// Reads text with a grammar, which has room on the stack for all that nests in it.
+///
+/// # Arguments
+///
+/// * `grammar` - Reads it.
+fn read<T>(grammar: impl Fn() -> T) -> Result<T, error::WordParseError> {
+    stack::reading(grammar).ok_or(error::WordParseError::TooDeep)
 }
 
 /// Parse a heredoc body, treating `"` and `'` as literal characters. The same as
@@ -684,8 +694,8 @@ pub fn parse_double_quoted_text(
     kind: DoubleQuotedTextKind,
     options: &ParserOptions,
 ) -> Result<Vec<WordPieceWithSource>, error::WordParseError> {
-    expansion_parser::unexpanded_double_quoted_text(text, options, &kind.rules())
-        .map_err(|err| error::WordParseError::Word(text.to_owned(), err.into()))
+    let grammar = || expansion_parser::unexpanded_double_quoted_text(text, options, &kind.rules());
+    read(grammar)?.map_err(|err| error::WordParseError::Word(text.to_owned(), err.into()))
 }
 
 impl DoubleQuotedTextKind {
@@ -719,7 +729,7 @@ pub fn parse_parameter(
     word: &str,
     options: &ParserOptions,
 ) -> Result<Parameter, error::WordParseError> {
-    expansion_parser::parameter(word, options)
+    read(|| expansion_parser::parameter(word, options))?
         .map_err(|err| error::WordParseError::Parameter(word.to_owned(), err.into()))
 }
 
@@ -733,7 +743,7 @@ pub fn parse_brace_expansions(
     word: &str,
     options: &ParserOptions,
 ) -> Result<Option<Vec<BraceExpressionOrText>>, error::WordParseError> {
-    expansion_parser::brace_expansions(word, options)
+    read(|| expansion_parser::brace_expansions(word, options))?
         .map_err(|err| error::WordParseError::BraceExpansion(word.to_owned(), err.into()))
 }
 
@@ -749,8 +759,8 @@ pub fn parse_scalar_assignment(
     word: &str,
     options: &ParserOptions,
 ) -> Result<ast::Assignment, error::WordParseError> {
-    expansion_parser::name_equals_scalar_value(word, options)
-        .map_err(|err| error::WordParseError::Word(word.to_owned(), err.into()))
+    let grammar = || expansion_parser::name_equals_scalar_value(word, options);
+    read(grammar)?.map_err(|err| error::WordParseError::Word(word.to_owned(), err.into()))
 }
 
 /// Parses text as a compound assignment value, returning its optionally-keyed element words.
@@ -784,8 +794,9 @@ pub(crate) fn parse_array_assignment(
     elements: &[&String],
     options: &ParserOptions,
 ) -> Result<ast::Assignment, &'static str> {
-    let (assignment_name, append) =
-        expansion_parser::name_equals(word, options).map_err(|_| "not array assignment word")?;
+    let (assignment_name, append) = read(|| expansion_parser::name_equals(word, options))
+        .map_err(|_| "nested too deeply")?
+        .map_err(|_| "not array assignment word")?;
 
     Ok(ast::Assignment {
         name: assignment_name,
@@ -810,7 +821,9 @@ pub(crate) fn parse_redirection_variable(
     options: &ParserOptions,
 ) -> Option<ast::AssignmentName> {
     let name = word.strip_prefix('{')?.strip_suffix('}')?;
-    expansion_parser::assignment_name(name, options).ok()
+    read(|| expansion_parser::assignment_name(name, options))
+        .ok()?
+        .ok()
 }
 
 /// Parses one bound of a numeric brace sequence, e.g. `-007`, or its increment.
@@ -861,7 +874,9 @@ fn parse_array_elements<'a>(
     elements
         .into_iter()
         .map(|element| {
-            let element = expansion_parser::literal_array_element(element, options)
+            let grammar = || expansion_parser::literal_array_element(element, options);
+            let element = read(grammar)
+                .map_err(|_| "nested too deeply")?
                 .map_err(|_| "invalid array element in literal")?;
             Ok(element.map(ast::Word::from))
         })
@@ -870,6 +885,15 @@ fn parse_array_elements<'a>(
 
 peg::parser! {
     grammar expansion_parser(parser_options: &ParserOptions) for str {
+        // Goes down one more level; see `stack::reading`.
+        rule level() = #{|_input, pos| {
+            if stack::may_nest() {
+                peg::RuleResult::Matched(pos, ())
+            } else {
+                peg::RuleResult::Failed
+            }
+        }}
+
         // Helper rule that enables pegviz to be used to visualize debug peg traces.
         rule traced<T>(e: rule<T>) -> T =
             &(input:$([_]*) {
@@ -918,7 +942,7 @@ peg::parser! {
         // would otherwise take time exponential in its length.
         #[cache]
         pub(crate) rule brace_expr() -> BraceExpression =
-            "{" inner:brace_expr_inner() "}" { inner }
+            level() "{" inner:brace_expr_inner() "}" { inner }
 
         // Parses the text inside a complete brace expression; basically the complete brace
         // expression without the opening and closing brace characters.
@@ -1004,7 +1028,7 @@ peg::parser! {
             // delegate the rest to a helper rule. We don't worry about the stop condition passed
             // into us, because if we see an opening parenthesis then we *must* find its closing
             // partner.
-            "(" arithmetic_word_plus_right_paren() {} /
+            "(" level() arithmetic_word_plus_right_paren() {} /
             // An array subscript may contain the stop condition. Other brackets are left
             // as text, so malformed arithmetic doesn't fall back to command substitution.
             array_element_name() {} /
@@ -1043,10 +1067,12 @@ peg::parser! {
             unquoted_literal_text(<stop_condition()>)
 
         rule dollar_sign_word_piece() -> WordPiece =
-            arithmetic_expansion() /
-            legacy_arithmetic_expansion() /
-            command_substitution() /
-            parameter_expansion()
+            level() piece:(
+                arithmetic_expansion() /
+                legacy_arithmetic_expansion() /
+                command_substitution() /
+                parameter_expansion()
+            ) { piece }
 
         rule double_quoted_word_piece() -> WordPiece =
             arithmetic_expansion() /
@@ -1057,10 +1083,10 @@ peg::parser! {
             double_quoted_text()
 
         rule double_quoted_sequence() -> Vec<WordPieceWithSource> =
-            "\"" i:double_quoted_sequence_inner()* "\"" { i }
+            "\"" level() i:double_quoted_sequence_inner()* "\"" { i }
 
         rule gettext_double_quoted_sequence() -> Vec<WordPieceWithSource> =
-            "$\"" i:double_quoted_sequence_inner()* "\"" { i }
+            "$\"" level() i:double_quoted_sequence_inner()* "\"" { i }
 
         rule double_quoted_sequence_inner() -> WordPieceWithSource =
             start_index:position!() piece:double_quoted_word_piece() end_index:position!() {
@@ -1218,7 +1244,7 @@ peg::parser! {
         // at every enclosing level, taking time exponential in the nesting depth.
         #[cache]
         rule parameter_expansion() -> WordPiece =
-            "${" e:parameter_expression() "}" {
+            "${" level() e:parameter_expression() "}" {
                 WordPiece::ParameterExpansion(e)
             } /
             "$" parameter:unbraced_parameter() {
@@ -1243,7 +1269,7 @@ peg::parser! {
             "\"" ("\\" [_] / [^'"'])* "\"" {} /
             command_substitution() {} /
             arithmetic_expansion() {} /
-            "${" bad_substitution_piece()* "}" {} /
+            "${" level() bad_substitution_piece()* "}" {} /
             [^'}'] {}
 
         rule parameter_expression() -> ParameterExpr =
@@ -1515,7 +1541,7 @@ peg::parser! {
             }
 
         rule array_element_name() -> (&'input str, &'input str) =
-            name:assigned_scalar_name() "[" ai:array_index() "]" { (name, ai) }
+            name:assigned_scalar_name() "[" level() ai:array_index() "]" { (name, ai) }
 
         rule array_index() -> &'input str =
             $(arithmetic_word(<"]">))
@@ -2031,17 +2057,19 @@ mod tests {
     }
 
     #[test]
-    fn parse_heredoc_with_command_substitutions_nested_too_deeply() -> Result<()> {
-        // Here-doc bodies aren't tokenized along with the script, so the word parser is the
-        // first to find nesting past the tokenizer's limit; that's an error, not literal text.
-        let nested = |depth: u32| {
-            let depth = depth as usize;
-            std::format!("{}:{}\n", "$(".repeat(depth), ")".repeat(depth))
-        };
-        let limit = crate::tokenizer::MAX_EXPANSION_NESTING;
+    fn parse_deeply_nested_words() -> Result<()> {
         let options = ParserOptions::default();
-        super::parse_heredoc(&nested(limit), &options)?;
-        assert!(super::parse_heredoc(&nested(limit + 1), &options).is_err());
+        for (open, close) in [
+            ("$(", ")"),
+            ("${u:-", "}"),
+            ("$((", "))"),
+            ("\"${u:-", "}\""),
+        ] {
+            let text = std::format!("{}x{}", open.repeat(2_000), close.repeat(2_000));
+            assert_eq!(super::parse(&text, &options)?.len(), 1, "for {open:?}");
+        }
+        let text = std::format!("{}:{}\n", "$(".repeat(2_000), ")".repeat(2_000));
+        assert_eq!(super::parse_heredoc(&text, &options)?.len(), 2);
         Ok(())
     }
 

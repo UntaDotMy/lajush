@@ -1,6 +1,6 @@
 //! Implements parsing for shell glob and extglob patterns.
 
-use crate::error;
+use crate::{error, stack};
 
 /// Represents the kind of an extended glob.
 pub enum ExtendedGlobKind {
@@ -26,7 +26,9 @@ pub fn pattern_to_regex_str(
     pattern: &str,
     enable_extended_globbing: bool,
 ) -> Result<String, error::WordParseError> {
-    let regex_str = pattern_to_regex_translator::pattern(pattern, enable_extended_globbing)
+    let grammar = || pattern_to_regex_translator::pattern(pattern, enable_extended_globbing);
+    let regex_str = stack::reading(grammar)
+        .ok_or(error::WordParseError::TooDeep)?
         .map_err(|e| error::WordParseError::Pattern(e.into()))?;
     Ok(regex_str)
 }
@@ -46,6 +48,15 @@ fn bracket_range(from: (String, char), to: (String, char)) -> Option<String> {
 
 peg::parser! {
     grammar pattern_to_regex_translator(enable_extended_globbing: bool) for str {
+        // Goes down one more level; see `stack::reading`.
+        rule level() = #{|_input, pos| {
+            if stack::may_nest() {
+                peg::RuleResult::Matched(pos, ())
+            } else {
+                peg::RuleResult::Failed
+            }
+        }}
+
         pub(crate) rule pattern() -> String =
             pieces:(pattern_piece()*) {
                 pieces.join("")
@@ -146,7 +157,7 @@ peg::parser! {
             &[_] {? if enable_extended_globbing { Ok(()) } else { Err("extglob disabled") } }
 
         pub(crate) rule extended_glob_pattern() -> String =
-            kind:extended_glob_prefix() "(" branches:extended_glob_body() ")" {
+            kind:extended_glob_prefix() "(" level() branches:extended_glob_body() ")" {
                 let mut s = String::new();
 
                 // fancy_regex uses ?! to indicate a negative lookahead.
@@ -226,8 +237,9 @@ peg::parser! {
 /// * `pattern` - The shell pattern to check.
 /// * `enable_extended_globbing` - Whether to enable extended globbing (extglob).
 pub fn pattern_has_glob_metacharacters(pattern: &str, enable_extended_globbing: bool) -> bool {
-    pattern_to_regex_translator::has_glob_metacharacters(pattern, enable_extended_globbing)
-        .unwrap_or(false)
+    let grammar =
+        || pattern_to_regex_translator::has_glob_metacharacters(pattern, enable_extended_globbing);
+    stack::reading(grammar).is_some_and(|found| found.unwrap_or(false))
 }
 
 /// Returns whether or not a given character needs to be escaped in a regular expression.

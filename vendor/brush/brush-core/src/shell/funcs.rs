@@ -124,12 +124,15 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     /// * `name` - The name of the function to invoke.
     /// * `args` - The arguments to pass to the function.
     /// * `params` - Execution parameters to use for the invocation.
-    pub async fn invoke_function<N: AsRef<str>, I: IntoIterator<Item = A>, A: AsRef<str>>(
+    pub async fn invoke_function<N: AsRef<str>, I, A: AsRef<str>>(
         &mut self,
         name: N,
         args: I,
         params: ExecutionParameters,
-    ) -> Result<ExecutionResult, error::Error> {
+    ) -> Result<ExecutionResult, error::Error>
+    where
+        I: IntoIterator<Item = A, IntoIter: Send>,
+    {
         let name = name.as_ref();
         let command_name = String::from(name);
 
@@ -141,13 +144,8 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
 
         let context = commands::ExecutionContext::new(self, command_name, params);
 
-        let command_args = args
-            .into_iter()
-            .map(|s| commands::CommandArg::String(String::from(s.as_ref())))
-            .collect::<Vec<_>>();
-
-        let result =
-            commands::invoke_shell_function(func_registration, context, &command_args).await?;
+        let args = args.into_iter().map(|s| s.as_ref().to_owned());
+        let result = commands::invoke_shell_function(func_registration, context, args).await?;
 
         match result.wait().await? {
             ExecutionWaitResult::Completed(result) => Ok(result),

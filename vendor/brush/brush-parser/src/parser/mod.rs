@@ -190,9 +190,9 @@ impl<R: std::io::BufRead> Parser<R> {
         &mut self,
     ) -> Result<ast::FunctionBody, crate::error::ParseError> {
         let (tokens, _) = self.tokenize(CommandNames::default())?;
-        let parse_result =
-            peg::token_parser::function_parens_and_body(&Tokens { tokens: &tokens }, &self.options);
-        parse_result_to_error(parse_result, &tokens)
+        let input = Tokens { tokens: &tokens };
+        let grammar = || peg::token_parser::function_parens_and_body(&input, &self.options);
+        parse_result_to_error(Tokens::read(grammar)?, &tokens)
     }
 
     /// Tokenizes the input; also returns the here-documents that its end cut short.
@@ -232,7 +232,8 @@ pub fn parse_tokens(
     tokens: &[Token],
     options: &ParserOptions,
 ) -> Result<ast::Program, crate::error::ParseError> {
-    let parse_result = peg::token_parser::program(&Tokens { tokens }, options);
+    let input = Tokens { tokens };
+    let parse_result = Tokens::read(|| peg::token_parser::program(&input, options))?;
     parse_result_to_error(parse_result, tokens)
 }
 
@@ -250,7 +251,8 @@ pub(crate) fn parse_compound_assignment_value(
     let mut parser = Parser::new(input.as_bytes(), options);
     let (tokens, _) = parser.tokenize(CommandNames::in_array()).ok()?;
     let tokens = Tokens { tokens: &tokens };
-    let elements = peg::token_parser::compound_assignment_value(&tokens, options).ok()?;
+    let grammar = || peg::token_parser::compound_assignment_value(&tokens, options);
+    let elements = Tokens::read(grammar).ok()?.ok()?;
     Some(elements.into_iter().cloned().collect())
 }
 

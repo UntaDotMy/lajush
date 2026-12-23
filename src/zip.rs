@@ -15,7 +15,7 @@ use crate::fnmatch::fnmatch;
 use crate::tar::stored_name;
 use crate::tool::{Io, tool};
 use crate::unzip::{Archive, Entry};
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 tool!(Zip, "zip", "package files in a zip archive", run);
 
@@ -213,7 +213,7 @@ impl Gathered<'_> {
         names.sort();
         for entry in names {
             let inner = if name.is_empty() || name == "." { entry.clone() } else { format!("{name}/{entry}") };
-            self.add(&path.join(&entry), &inner);
+            stack::with_room(|| self.add(&path.join(&entry), &inner));
         }
     }
 }

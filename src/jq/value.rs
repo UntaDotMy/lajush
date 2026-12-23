@@ -28,11 +28,6 @@ thread_local! {
     static APART: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether [`telling_apart`] is on for this thread.
-pub(super) fn apart() -> bool {
-    APART.get()
-}
-
 /// @param on: whether each text that the body makes is to be told from any equal one. @param body: what to run. @returns its result.
 pub(super) fn telling_apart<T>(on: bool, body: impl FnOnce() -> T) -> T {
     /// Puts it back as it was, even if the body panics.

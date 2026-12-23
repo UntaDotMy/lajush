@@ -817,11 +817,7 @@ fn run_as(io: &mut Io, args: &[&str], yaml: bool) -> u8 {
         }
     };
     let styles = color.then_some(&styles);
-    let status = if code.len() > LONG { stack::grow(|| filter(io, &o, &code, styles)) } else { Some(filter(io, &o, &code, styles)) };
-    status.unwrap_or_else(|| {
-        let _ = writeln!(io.err, "{name}: cannot start a thread for the filter");
-        2
-    })
+    if code.len() > LONG { stack::long(|| filter(io, &o, &code, styles)) } else { filter(io, &o, &code, styles) }
 }
 
 /// The length of a filter that may nest too deep for the stack of this thread, as the parser goes as deep as it does.
@@ -867,7 +863,7 @@ fn filter(io: &mut Io, o: &Options, code: &str, styles: Option<&[String; 8]>) ->
         last: None,
         failure: None,
     };
-    let status = stack::enter(|| value::telling_apart(program.apart, || run_inputs(&machine, &mut output, &input, &err)));
+    let status = value::telling_apart(program.apart, || run_inputs(&machine, &mut output, &input, &err));
     let Output { out, failure, .. } = output;
     let flushed = out.flush();
     if flushed.is_err() {

@@ -11,7 +11,7 @@ use crate::fnmatch::fnmatch;
 use crate::gzip::{BZIP2, Codec, GZIP, XZ};
 use crate::stop::Watched;
 use crate::tool::{Io, tool};
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 tool!(Tar, "tar", "make, list and unpack archives", run);
 
@@ -1141,7 +1141,7 @@ impl Gathered {
             entries.sort();
             for entry in entries {
                 let shown = format!("{}/{entry}", shown.trim_end_matches('/'));
-                self.add(o, &path.join(&entry), &format!("{stored}{entry}"), &shown, skip);
+                stack::with_room(|| self.add(o, &path.join(&entry), &format!("{stored}{entry}"), &shown, skip));
             }
             return;
         }

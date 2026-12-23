@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use utf8_chars::BufReadCharsExt;
 
-use crate::{SourcePosition, SourceSpan};
+use crate::{SourcePosition, SourceSpan, stack};
 
 mod char_reader;
 use char_reader::CharReader;
@@ -157,8 +157,8 @@ pub enum TokenizerError {
     UnterminatedHereDocuments(String, String),
 
     /// Expansions delimited by brackets (`$(...)`, `$((...))`, `$[...]` and `${...}`) were
-    /// nested in one another more deeply than the tokenizer supports.
-    #[error("expansions nested too deeply (limit: {})", MAX_EXPANSION_NESTING)]
+    /// nested in one another more deeply than there can be room for.
+    #[error("expansions nested too deeply")]
     ExpansionNestingTooDeep,
 
     /// An I/O error occurred while reading from the input stream.
@@ -325,8 +325,6 @@ impl NestedExpansion {
 struct ExpansionFrame {
     /// The expansion whose contents this frame is, if any (none at the bottom).
     expansion: Option<NestedExpansion>,
-    /// How many frames enclose this one; see [`MAX_EXPANSION_NESTING`].
-    depth: u32,
     /// Current state of parsing here-documents.
     here_state: HereState,
     /// Ordered queue of here tags for which we're still looking for matching here-document bodies.
@@ -503,16 +501,6 @@ impl Default for TokenizerOptions {
         }
     }
 }
-
-/// Maximum depth of nested expansions (see [`NestedExpansion`]) the tokenizer will descend
-/// into, so deeply nested input can't overflow the stack while it's tokenized. Real scripts
-/// rarely nest more than a few levels: of ~2,900 surveyed (including bash-completion and
-/// ble.sh), none nested more than 4.
-///
-/// This bounds only the tokenizer's own recursion. Words keep their nesting, so later passes
-/// over them (e.g., expanding them) recurse as deeply, with stack frames of their own that may
-/// be far larger (in an unoptimized build, over 100 KiB per level of `${...}` expansion).
-pub(crate) const MAX_EXPANSION_NESTING: u32 = 32;
 
 /// A tokenizer for shell scripts.
 pub(crate) struct Tokenizer<'a, R: ?Sized + std::io::BufRead> {
@@ -1173,9 +1161,8 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         expansion: NestedExpansion,
     ) -> Result<(), TokenizerError> {
         // This function and `next_token` are mutually recursive, as deep as the *input* nests
-        // expansions; bound it so pathological input can't overflow the stack.
-        let depth = self.cross_state.frame.depth + 1;
-        if depth > MAX_EXPANSION_NESTING {
+        // expansions.
+        if stack::is_spent() {
             return Err(TokenizerError::ExpansionNestingTooDeep);
         }
 
@@ -1185,7 +1172,6 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         // (restoring the enclosing frame) once they end.
         let frame = ExpansionFrame {
             expansion: Some(expansion),
-            depth,
             closers_needed: expansion.closers_after_opening(),
             ..ExpansionFrame::default()
         };
@@ -1195,7 +1181,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         // empty, and consuming one leaves it empty.
         debug_assert!(self.cross_state.queued_tokens.is_empty());
         let enclosing = std::mem::replace(&mut self.cross_state.frame, frame);
-        let result = self.consume_expansion_contents(state, expansion);
+        let result = stack::with_room(|| self.consume_expansion_contents(state, expansion));
         debug_assert!(result.is_err() || self.cross_state.queued_tokens.is_empty());
         self.cross_state.frame = enclosing;
         result
@@ -2696,34 +2682,15 @@ SOMETHING
     }
 
     #[test]
-    fn tokenize_deeply_nested_expansions_is_bounded() {
-        // The input chooses how deeply expansions nest, and consuming them recurses, so the
-        // nesting must be bounded rather than overflow the stack.
+    fn tokenize_deeply_nested_expansions() -> Result<()> {
+        // The input chooses how deeply expansions nest, and consuming them recurses.
         for (open, close) in [("$(", ")"), ("\"$(", ")\""), ("${x:-", "}"), ("$[", "]")] {
-            let input = std::format!("echo {}x{}", open.repeat(10_000), close.repeat(10_000));
-            assert_matches!(
-                tokenize_str(input.as_str()),
-                Err(TokenizerError::ExpansionNestingTooDeep),
-                "for {open:?}"
-            );
+            let word = std::format!("{}x{}", open.repeat(10_000), close.repeat(10_000));
+            let tokens = tokenize_str(&std::format!("echo {word}"))?;
+            assert_eq!(tokens.len(), 2, "for {open:?}");
+            assert_eq!(tokens[1].to_str(), word, "for {open:?}");
         }
-    }
-
-    #[test]
-    fn tokenize_nesting_up_to_limit() {
-        let nested = |depth: u32| {
-            let depth = depth as usize;
-            tokenize_str(&std::format!(
-                "echo {}x{}",
-                "$(".repeat(depth),
-                ")".repeat(depth)
-            ))
-        };
-        assert!(nested(MAX_EXPANSION_NESTING).is_ok());
-        assert_matches!(
-            nested(MAX_EXPANSION_NESTING + 1),
-            Err(TokenizerError::ExpansionNestingTooDeep)
-        );
+        Ok(())
     }
 
     #[test]

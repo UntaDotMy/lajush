@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use brush_core::openfiles::OpenFile;
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 use super::Builtin;
 use super::array::{Array, Key, KeyRef};
@@ -22,6 +22,9 @@ use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
 use crate::gnu_regex::{self, Syntax};
 use crate::posix_match::Regex;
 use crate::utf8::Chars;
+
+/// How deep functions may call each other.
+const MOST_CALLS: usize = 100_000;
 
 // Slots of the special variables (see `parse::SPECIALS`).
 const NF: usize = 0;
@@ -182,6 +185,7 @@ fn is_still(e: &Expr) -> bool {
     match e {
         Expr::Num(_) | Expr::Str(_) | Expr::Var(_) | Expr::Regex(_) => true,
         Expr::Field(x) | Expr::Group(x) | Expr::Neg(x) | Expr::Plus(x) => is_still(x),
+        Expr::Deep(inner) => stack::with_room(|| is_still(inner)),
         Expr::Bin(_, x, y) | Expr::Concat(x, y) => is_still(x) && is_still(y),
         Expr::Index(_, keys) => keys.iter().all(is_still),
         Expr::Builtin(Builtin::Length | Builtin::Substr | Builtin::Index | Builtin::Tolower | Builtin::Toupper | Builtin::Int, args) => {
@@ -1325,6 +1329,7 @@ impl<'p> Interp<'p> {
                 Seen::Field(n)
             }
             Expr::Group(inner) => return self.see(inner),
+            Expr::Deep(inner) => return stack::with_room(|| self.see(inner)),
             _ => return Ok(None),
         }))
     }
@@ -1585,6 +1590,7 @@ impl<'p> Interp<'p> {
     fn work_num(&mut self, e: &Expr) -> R<f64> {
         Ok(match e {
             Expr::Group(inner) | Expr::Plus(inner) => self.num(inner)?,
+            Expr::Deep(inner) => stack::with_room(|| self.num(inner))?,
             Expr::Neg(inner) => -self.num(inner)?,
             Expr::Bin(op, x, y) => {
                 let a = self.num(x)?;
@@ -1640,6 +1646,7 @@ impl<'p> Interp<'p> {
     fn truth(&mut self, e: &Expr) -> R<bool> {
         Ok(match e {
             Expr::Group(inner) => self.truth(inner)?,
+            Expr::Deep(inner) => stack::with_room(|| self.truth(inner))?,
             Expr::Not(x) => !self.truth(x)?,
             Expr::And(x, y) => self.truth(x)? && self.truth(y)?,
             Expr::Or(x, y) => self.truth(x)? || self.truth(y)?,
@@ -1672,6 +1679,7 @@ impl<'p> Interp<'p> {
                 self.append(y, out)
             }
             Expr::Group(inner) => self.append(inner, out),
+            Expr::Deep(inner) => stack::with_room(|| self.append(inner, out)),
             _ => self.append_value(e, CONVFMT, out),
         }
     }
@@ -1709,6 +1717,7 @@ impl<'p> Interp<'p> {
     fn change(&mut self, target: &Expr, op: BinOp, by: &Expr) -> R<(f64, f64)> {
         match target {
             Expr::Group(inner) => self.change(inner, op, by),
+            Expr::Deep(inner) => stack::with_room(|| self.change(inner, op, by)),
             Expr::Var(v) => {
                 let old = self.num(target)?;
                 let new = arith(op, old, self.num(by)?, true)?;
@@ -2084,6 +2093,7 @@ impl<'p> Interp<'p> {
         match e {
             Expr::Regex(id) => self.constant(*id),
             Expr::Group(inner) => self.regex_arg(inner),
+            Expr::Deep(inner) => stack::with_room(|| self.regex_arg(inner)),
             _ => {
                 let v = self.eval(e)?;
                 let t = self.text(&v);
@@ -2141,6 +2151,7 @@ impl<'p> Interp<'p> {
         Ok(n as usize)
     }
 
+    /// Where an expression that can be assigned to keeps its value. @param e: it.
     fn place(&mut self, e: &Expr) -> R<Place> {
         match e {
             Expr::Var(v) => Ok(Place::Var(*v)),
@@ -2151,6 +2162,7 @@ impl<'p> Interp<'p> {
                 Ok(Place::Elem(a, key))
             }
             Expr::Group(inner) => self.place(inner),
+            Expr::Deep(inner) => stack::with_room(|| self.place(inner)),
             _ => fatal("attempt to assign to a value that is not a variable"),
         }
     }
@@ -2237,6 +2249,7 @@ impl<'p> Interp<'p> {
                 array.borrow().at(at).clone()
             }
             Expr::Group(inner) => self.eval(inner)?,
+            Expr::Deep(inner) => stack::with_room(|| self.eval(inner))?,
             Expr::List(_) => return fatal("syntax error: a list is only allowed before `in'"),
             Expr::Assign(None, target, value) => {
                 let place = self.place(target)?;
@@ -2283,15 +2296,15 @@ impl<'p> Interp<'p> {
         if args.len() > func.params.len() {
             return fatal(format!("function `{}' called with more arguments than declared", func.name));
         }
-        if self.calls.len() > 20_000 {
-            return fatal("function call nesting too deep");
+        if self.calls.len() >= MOST_CALLS {
+            return fatal(format!("function `{}': calls nested too deeply", func.name));
         }
         let base = self.locals.len();
         let result = self.bind(f, args).and_then(|()| {
             self.locals.resize_with(base + func.params.len(), || Cell::Uninit);
             let outer = std::mem::replace(&mut self.base, base);
             self.calls.push(f);
-            let result = self.block(&func.body);
+            let result = stack::with_room(|| self.block(&func.body));
             self.calls.pop();
             self.base = outer;
             result
@@ -2419,6 +2432,7 @@ impl<'p> Interp<'p> {
                 }
             }
             StmtKind::Block(stmts) => return self.block(stmts),
+            StmtKind::Deep(inner) => return stack::with_room(|| self.exec(inner)),
             StmtKind::Next => return Ok(Flow::Next),
             StmtKind::NextFile => return Ok(Flow::NextFile),
             StmtKind::Exit(code) => {
@@ -4550,6 +4564,7 @@ fn makes_number(e: &Expr) -> bool {
         | Expr::Assign(Some(_), ..)
         | Expr::Getline { .. } => true,
         Expr::Group(inner) => makes_number(inner),
+        Expr::Deep(inner) => stack::with_room(|| makes_number(inner)),
         Expr::Builtin(b, _) => b.counts(),
         _ => false,
     }
@@ -4995,6 +5010,7 @@ impl Scan<'_> {
         }
     }
 
+    /// Looks through a statement. @param s: it.
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Expr(e) => self.expr(e),
@@ -5032,6 +5048,7 @@ impl Scan<'_> {
                 self.stmt(b);
             }
             StmtKind::Block(b) => b.iter().for_each(|s| self.stmt(s)),
+            StmtKind::Deep(inner) => stack::with_room(|| self.stmt(inner)),
             StmtKind::Exit(Some(e)) | StmtKind::Return(Some(e)) => self.expr(e),
             StmtKind::Delete(v, keys) => {
                 self.mark(v);
@@ -5045,6 +5062,7 @@ impl Scan<'_> {
         }
     }
 
+    /// Looks through an expression. @param e: it.
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Index(v, keys) => {
@@ -5056,6 +5074,7 @@ impl Scan<'_> {
                 keys.iter().for_each(|k| self.expr(k));
             }
             Expr::Field(x) | Expr::Group(x) | Expr::Not(x) | Expr::Neg(x) | Expr::Plus(x) => self.expr(x),
+            Expr::Deep(inner) => stack::with_room(|| self.expr(inner)),
             Expr::Incr { target, .. } => self.expr(target),
             Expr::List(l) => l.iter().for_each(|x| self.expr(x)),
             Expr::Assign(_, a, b)

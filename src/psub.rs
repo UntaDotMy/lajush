@@ -285,7 +285,7 @@ impl ProcessLauncher for Launcher {
         let task = tokio::spawn(async move {
             let mut files = TempFiles(Vec::new());
             for (i, pipe) in pipes {
-                let path = tokio::task::spawn_blocking(move || drain(pipe)).await.map_err(std::io::Error::other)??;
+                let path = brush_core::tasks::wait_for_task(move || drain(pipe)).await??;
                 request.args[i] = path.clone().into_os_string();
                 files.0.push(path);
             }

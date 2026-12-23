@@ -379,7 +379,6 @@ fn old_number(digits: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::stack::enter;
     use super::{Val, read, write};
 
     /// @param text: YAML. @returns its documents as JSON, and the error if there is one.
@@ -446,7 +445,7 @@ mod tests {
         let deep = format!("{}x", "- ".repeat(9_999));
         let (docs, error) = read(&deep);
         assert_eq!((docs.len(), error), (1, None));
-        assert_eq!(enter(|| write(&docs[0], false)).unwrap(), format!("{deep}\n"));
+        assert_eq!(write(&docs[0], false).unwrap(), format!("{deep}\n"));
         let (docs, error) = read(&format!("{}x", "- ".repeat(200_000)));
         assert!(docs.is_empty() && error.unwrap().starts_with("exceeds the depth limit"));
         let mut laughs = "a0: &a0 [x, x, x, x, x, x, x, x, x]\n".to_owned();

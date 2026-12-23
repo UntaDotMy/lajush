@@ -15,7 +15,7 @@ use crate::utf8::Chars;
 /// @param hir: the pattern. @param chars: what a character is.
 pub(crate) fn automata(hir: &Hir, chars: Chars) -> Result<meta::Regex, String> {
     let config = meta::Regex::config().utf8_empty(chars.stand_in());
-    meta::Regex::builder().configure(config).build_from_hir(hir).map_err(|e| e.to_string())
+    gnu_regex::compiling(hir, || meta::Regex::builder().configure(config).build_from_hir(hir).map_err(|e| e.to_string()))
 }
 
 /// A compiled regular expression.
@@ -312,7 +312,7 @@ impl Longest {
 
     /// @param hir: the pattern.
     fn new(hir: &Hir) -> Result<Self, String> {
-        let nfa = Self::nfa(hir)?;
+        let nfa = gnu_regex::compiling(hir, || Self::nfa(hir))?;
         let config = hybrid::dfa::Config::new().match_kind(MatchKind::All).unicode_word_boundary(true);
         let dfa = hybrid::dfa::DFA::builder().configure(config).build_from_nfa(nfa.clone()).map_err(|e| e.to_string())?;
         let pike =
@@ -325,7 +325,13 @@ impl Longest {
 impl Regex {
     /// @param parsed: the pattern. @param source: it as GNU keeps it. @param icase: whether it takes no notice of case. @param multiline: as `sed`'s `M`.
     pub(crate) fn new(parsed: gnu_regex::Parsed, source: Vec<u8>, icase: bool, multiline: bool) -> Result<Regex, String> {
-        let engine = if parsed.backrefs {
+        let engine = gnu_regex::compiling(&parsed.hir, || Self::engine(&parsed, icase))?;
+        Ok(Regex { source, icase, multiline, hir: parsed.hir, groups: parsed.groups as usize, engine })
+    }
+
+    /// Chooses what runs a pattern, and makes it. @param parsed: the pattern. @param icase: whether it takes no notice of case.
+    fn engine(parsed: &gnu_regex::Parsed, icase: bool) -> Result<Engine, String> {
+        Ok(if parsed.backrefs {
             Engine::Backtrack(Backtrack::new(&parsed.hir, icase, parsed.chars))
         } else {
             match bound_text(&parsed.hir) {
@@ -341,8 +347,7 @@ impl Regex {
                     })),
                 },
             }
-        };
-        Ok(Regex { source, icase, multiline, hir: parsed.hir, groups: parsed.groups as usize, engine })
+        })
     }
 
     /// Whether there is a match. @param hay: the text.

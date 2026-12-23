@@ -61,6 +61,7 @@ pub mod parser {
     };
 }
 
+pub use brush_parser::stack;
 pub use commands::{CommandArg, ExecutionContext};
 pub use error::{BuiltinError, Error, ErrorKind};
 pub use extensions::ShellExtensions;

@@ -3,6 +3,7 @@
 
 use std::fmt::Display;
 
+use crate::stack::{self, Branch};
 use crate::{SourceSpan, tokenizer};
 
 /// Trait implemented by all AST nodes. Used to aggregate traits expected
@@ -622,13 +623,28 @@ impl SourceLocation for CaseClauseCommand {
 }
 
 /// A sequence of commands.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 #[cfg_attr(
     any(test, feature = "serde"),
     derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)
 )]
 pub struct CompoundList(pub Vec<CompoundListItem>);
+
+impl Clone for CompoundList {
+    fn clone(&self) -> Self {
+        stack::with_room(|| Self(self.0.clone()))
+    }
+}
+
+impl Drop for CompoundList {
+    fn drop(&mut self) {
+        let items = std::mem::take(&mut self.0);
+        if !items.is_empty() {
+            stack::with_room(move || drop(items));
+        }
+    }
+}
 
 impl Node for CompoundList {}
 
@@ -1390,24 +1406,25 @@ impl SourceLocation for IoHereDocument {
 }
 
 /// A (non-extended) test expression.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[cfg_attr(
     any(test, feature = "serde"),
     derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)
 )]
 pub enum TestExpr {
     /// Always evaluates to false.
+    #[default]
     False,
     /// A literal string.
     Literal(String),
     /// Logical AND operation on two nested expressions.
-    And(Box<Self>, Box<Self>),
+    And(Branch<Self>, Branch<Self>),
     /// Logical OR operation on two nested expressions.
-    Or(Box<Self>, Box<Self>),
+    Or(Branch<Self>, Branch<Self>),
     /// Logical NOT operation on a nested expression.
-    Not(Box<Self>),
+    Not(Branch<Self>),
     /// A parenthesized expression.
-    Parenthesized(Box<Self>),
+    Parenthesized(Branch<Self>),
     /// A unary test operation.
     UnaryTest(UnaryPredicate, String),
     /// A binary test operation.
@@ -1447,17 +1464,23 @@ impl Display for TestExpr {
 )]
 pub enum ExtendedTestExpr {
     /// Logical AND operation on two nested expressions.
-    And(Box<Self>, Box<Self>),
+    And(Branch<Self>, Branch<Self>),
     /// Logical OR operation on two nested expressions.
-    Or(Box<Self>, Box<Self>),
+    Or(Branch<Self>, Branch<Self>),
     /// Logical NOT operation on a nested expression.
-    Not(Box<Self>),
+    Not(Branch<Self>),
     /// A parenthesized expression.
-    Parenthesized(Box<Self>),
+    Parenthesized(Branch<Self>),
     /// A unary test operation.
     UnaryTest(UnaryPredicate, Word),
     /// A binary test operation.
     BinaryTest(BinaryPredicate, Word, Word),
+}
+
+impl Default for ExtendedTestExpr {
+    fn default() -> Self {
+        Self::UnaryTest(UnaryPredicate::StringHasNonZeroLength, Word::new(""))
+    }
 }
 
 impl Display for ExtendedTestExpr {
@@ -1784,20 +1807,26 @@ pub enum ArithmeticExpr {
     /// A dereference of a variable or array element.
     Reference(ArithmeticTarget),
     /// A unary operation on an the result of a given nested expression.
-    UnaryOp(UnaryOperator, Box<Self>),
+    UnaryOp(UnaryOperator, Branch<Self>),
     /// A binary operation on two nested expressions.
-    BinaryOp(BinaryOperator, Box<Self>, Box<Self>),
+    BinaryOp(BinaryOperator, Branch<Self>, Branch<Self>),
     /// A ternary conditional expression.
-    Conditional(Box<Self>, Box<Self>, Box<Self>),
+    Conditional(Branch<Self>, Branch<Self>, Branch<Self>),
     /// An assignment operation.
-    Assignment(ArithmeticTarget, Box<Self>),
+    Assignment(ArithmeticTarget, Branch<Self>),
     /// A binary assignment operation.
-    BinaryAssignment(BinaryOperator, ArithmeticTarget, Box<Self>),
+    BinaryAssignment(BinaryOperator, ArithmeticTarget, Branch<Self>),
     /// A unary assignment operation.
     UnaryAssignment(UnaryAssignmentOperator, ArithmeticTarget),
 }
 
 impl Node for ArithmeticExpr {}
+
+impl Default for ArithmeticExpr {
+    fn default() -> Self {
+        Self::Literal(0)
+    }
+}
 
 impl SourceLocation for ArithmeticExpr {
     fn location(&self) -> Option<SourceSpan> {
@@ -2046,7 +2075,7 @@ pub struct ArithmeticSubscript {
     /// Its text, the key of an associative array's element.
     pub key: String,
     /// The expression it is, for an indexed array, if it is one.
-    pub index: Option<Box<ArithmeticExpr>>,
+    pub index: Option<Branch<ArithmeticExpr>>,
 }
 
 impl Display for ArithmeticSubscript {

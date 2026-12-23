@@ -1,32 +1,48 @@
-use brush_parser::word;
+use brush_parser::{stack, word};
 use itertools::Itertools;
 
+/// Returns the words that the pieces of a word with braces stand for, those of the last piece
+/// changing the fastest.
+///
+/// # Arguments
+///
+/// * `pieces` - The pieces.
 pub(crate) fn generate_and_combine_brace_expansions(
-    pieces: Vec<brush_parser::word::BraceExpressionOrText>,
-) -> impl IntoIterator<Item = String> {
-    let expansions: Vec<Vec<String>> = pieces
-        .into_iter()
-        .map(|piece| expand_brace_expr_or_text(piece).collect())
-        .collect();
-
-    expansions
-        .into_iter()
-        .multi_cartesian_product()
-        .map(|v| v.join(""))
-}
-
-fn expand_brace_expr_or_text(
-    beot: word::BraceExpressionOrText,
-) -> Box<dyn Iterator<Item = String>> {
-    match beot {
-        word::BraceExpressionOrText::Expr(members) => {
-            // Chain all member iterators together
-            Box::new(members.into_iter().flat_map(expand_brace_expr_member))
+    pieces: Vec<word::BraceExpressionOrText>,
+) -> Vec<String> {
+    let mut words = vec![String::new()];
+    for piece in pieces {
+        match piece {
+            word::BraceExpressionOrText::Text(text) => {
+                for word in &mut words {
+                    word.push_str(&text);
+                }
+            }
+            word::BraceExpressionOrText::Expr(members) => {
+                let endings: Vec<_> = members
+                    .into_iter()
+                    .flat_map(expand_brace_expr_member)
+                    .collect();
+                words = if words.len() == 1 && words.iter().all(String::is_empty) {
+                    endings
+                } else {
+                    words
+                        .iter()
+                        .cartesian_product(&endings)
+                        .map(|(word, ending)| [word.as_str(), ending.as_str()].concat())
+                        .collect()
+                };
+            }
         }
-        word::BraceExpressionOrText::Text(text) => Box::new(std::iter::once(text)),
     }
+    words
 }
 
+/// Returns the words that one of the things between braces and commas stands for.
+///
+/// # Arguments
+///
+/// * `bem` - That thing.
 fn expand_brace_expr_member(bem: word::BraceExpressionMember) -> Box<dyn Iterator<Item = String>> {
     match bem {
         word::BraceExpressionMember::NumberSequence {
@@ -98,8 +114,8 @@ fn expand_brace_expr_member(bem: word::BraceExpressionMember) -> Box<dyn Iterato
         }
 
         word::BraceExpressionMember::Child(elements) => {
-            // Chain all element iterators together
-            Box::new(generate_and_combine_brace_expansions(elements).into_iter())
+            let words = stack::with_room(|| generate_and_combine_brace_expansions(elements));
+            Box::new(words.into_iter())
         }
     }
 }

@@ -21,7 +21,7 @@ What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, 
 
 ## How it is checked
 
-- **Bash's own answers.** `tests/shell/bash.json` holds 5,132 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,839 of them (94.3 %) are answered as by bash; the other 293 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
+- **Bash's own answers.** `tests/shell/bash.json` holds 5,242 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,949 of them (94.4 %) are answered as by bash; the other 293 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
 - **The recording is checked too.** `python3 tools/record_shell.py` asks the bash of the machine again and fails when an answer differs; `--write` records anew. Both give the scripts the same resource limits and no other descriptors than the three standard ones, whatever the machine has. A script whose answer depends on the machine (its name, its processor, its coreutils) does not belong in the file.
 - The engine's own unit tests run in CI: `cargo test --manifest-path vendor/brush/Cargo.toml`.
 - Clippy and the compiler refuse any warning in the engine, as in lajush.
@@ -37,6 +37,21 @@ One server process runs the commands of all sessions. Of what a command changes,
 - `$$` is the server's process ID. A program that signals it (`/bin/kill -9 $$`) does end the process: see [Architecture](architecture.md).
 
 What a command leaves running goes on in the MCP server until its session or the server ends; `lajush run` ends it with the command. On Linux the server takes in programs that lose their parent or detach themselves, collects them when they end, and ends them with itself. At most 1,024 shell tasks run at once.
+
+## How deep a script can go
+
+A function that calls itself, `eval` in `eval`, a file that sources itself, commands inside commands, brackets in brackets: what one level needs, lajush keeps on the stack, and the stack grows by pieces of 4 MiB as it is needed. A script gets as deep as in bash, or deeper, in a thread of the server as at the start of a program, and one that never ends is told so. It cannot end the server.
+
+| What nests | Most levels | Then |
+|---|---|---|
+| Functions | 7,000, or `FUNCNEST` if that is less | `f: maximum function nesting level exceeded (7000)`; the command ends with 1, as in bash with `FUNCNEST` |
+| `eval`, `source` and `.` | 7,000 each | `maximum eval nesting level exceeded (7000)`; status 1 |
+| Subshells in subshells: `( … )`, `$( … )`, pipelines | 1,000 | `commands nested too deeply`; status 1 |
+| Brackets, quotes, `if`, `case`, … in the text of a script | what 512 MiB of stack hold: tens of thousands | `syntax error: nested too deeply` |
+| `awk`: calls of a function | 100,000 | ``function `f': calls nested too deeply``; status 2 |
+| Regular expressions of `grep`, `sed`, `awk`, `find` | 1,000 groups in one another | `Regular expression too big` |
+
+Bash has no limit of its own for functions unless `FUNCNEST` sets one: it ends with a segmentation fault once the stack of 8 MiB is full, which was after 3,000 to 6,400 levels when measured.
 
 ## Ctrl-C and other interrupts
 

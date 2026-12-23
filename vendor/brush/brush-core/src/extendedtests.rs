@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::{
     ExecutionParameters, Shell, ShellFd, arithmetic, env, error, escape, expansion, extensions,
-    namedoptions, patterns, places, rawbytes,
+    namedoptions, patterns, places, rawbytes, stack,
     sys::{
         fs::{MetadataExt, PathExt},
         users,
@@ -27,21 +27,21 @@ pub(crate) async fn eval_extended_test_expr(
             apply_binary_predicate(op, left, right, shell, params).await
         }
         ast::ExtendedTestExpr::And(left, right) => {
-            let result = eval_extended_test_expr(left, shell, params).await?
-                && eval_extended_test_expr(right, shell, params).await?;
+            let result = stack::roomy(eval_extended_test_expr(left, shell, params)).await?
+                && stack::roomy(eval_extended_test_expr(right, shell, params)).await?;
             Ok(result)
         }
         ast::ExtendedTestExpr::Or(left, right) => {
-            let result = eval_extended_test_expr(left, shell, params).await?
-                || eval_extended_test_expr(right, shell, params).await?;
+            let result = stack::roomy(eval_extended_test_expr(left, shell, params)).await?
+                || stack::roomy(eval_extended_test_expr(right, shell, params)).await?;
             Ok(result)
         }
         ast::ExtendedTestExpr::Not(expr) => {
-            let result = !eval_extended_test_expr(expr, shell, params).await?;
+            let result = !stack::roomy(eval_extended_test_expr(expr, shell, params)).await?;
             Ok(result)
         }
         ast::ExtendedTestExpr::Parenthesized(expr) => {
-            eval_extended_test_expr(expr, shell, params).await
+            stack::roomy(eval_extended_test_expr(expr, shell, params)).await
         }
     }
 }

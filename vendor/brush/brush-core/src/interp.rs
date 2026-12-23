@@ -20,7 +20,7 @@ use crate::variables::{ShellValue, ShellValueLiteral, ShellVariable};
 use crate::{
     ShellFd, builtins, error, expansion, extendedtests, extensions, ioutils, jobs, openfiles,
     places::{self, Place, Target},
-    sys, tasks, timing,
+    stack, sys, tasks, timing,
 };
 
 /// Encapsulates the context of execution in a command pipeline.
@@ -245,13 +245,16 @@ impl Execute for ast::CompoundList {
         shell: &mut Shell<impl extensions::ShellExtensions>,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
+        shell.check_nesting()?;
         let mut result = ExecutionResult::success();
 
         for ast::CompoundListItem(ao_list, sep) in &self.0 {
             // Every turn of a loop comes through here. One that never waits for anything
             // would otherwise keep its runtime from doing anything else, dropping the loop
             // included.
-            tokio::task::consume_budget().await;
+            if stack::is_pause_due() {
+                tokio::task::consume_budget().await;
+            }
 
             let run_async = matches!(sep, ast::SeparatorOperator::Async);
 
@@ -265,7 +268,7 @@ impl Execute for ast::CompoundList {
 
                 result = ExecutionResult::success();
             } else {
-                result = ao_list.execute(shell, params).await?;
+                result = stack::roomy(ao_list.execute(shell, params)).await?;
 
                 // Update status
                 shell.set_last_exit_status(result.exit_code.into());
@@ -287,7 +290,7 @@ impl Execute for ast::CompoundList {
 /// `.await`, even after the task has taken it. Doing it here, in a function
 /// that isn't `async`, keeps `Command::execute_in_pipeline`'s future small.
 fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
-    mut shell: Shell<SE>,
+    mut shell: Box<Shell<SE>>,
     compound: ast::CompoundCommand,
     params: ExecutionParameters,
 ) -> impl Future<Output = tasks::TaskHandle<Result<ExecutionResult, error::Error>>> + use<SE> {
@@ -308,13 +311,22 @@ fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
     })
 }
 
+/// Starts running a command in the background. It's never made a part of what runs all the other
+/// commands, which would need the room that this one takes on the stack at each level.
+///
+/// # Arguments
+///
+/// * `ao_list` - The command.
+/// * `shell` - The shell it's a job of.
+/// * `params` - The command's parameters.
+#[inline(never)]
 fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     ao_list: &ast::AndOrList,
     shell: &'a mut Shell<SE>,
     params: &ExecutionParameters,
 ) -> &'a jobs::Job {
     // Clone the inputs.
-    let mut cloned_shell = shell.clone();
+    let mut cloned_shell = shell.to_subshell();
     cloned_shell.jobs_mut().forget_inherited();
     let mut cloned_params = shell.next_params(params);
     let mut cloned_ao_list = ao_list.clone();
@@ -772,7 +784,7 @@ async fn spawn_pipeline_processes(
                 cmd_params.stay_in_process_group();
             }
 
-            let mut target = Box::new(shell.clone());
+            let mut target = shell.to_subshell();
             if !lists_jobs(command) {
                 target.jobs_mut().forget_inherited();
             }
@@ -975,7 +987,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
                     // An owned shell is a discarded clone, so this stage can run asynchronously.
                     // That lets the pipeline start readers before writers fill the pipe.
                     commands::ShellForCommand::OwnedShell { target, .. } => {
-                        let task = spawn_compound_in_subshell(*target, compound.clone(), params);
+                        let task = spawn_compound_in_subshell(target, compound.clone(), params);
                         Ok(ExecutionSpawnResult::StartedTask(task.await))
                     }
                     commands::ShellForCommand::ParentShell(shell) => {
@@ -1013,7 +1025,7 @@ impl Execute for ast::CompoundCommand {
             Self::Subshell(ast::SubshellCommand { list, .. }) => {
                 // Clone off a new subshell, and run the body of the subshell there.
                 // TODO(source-info): Do we need to reset the line number?
-                let mut subshell = shell.clone();
+                let mut subshell = shell.to_subshell();
                 subshell.leave_loops();
                 subshell.jobs_mut().forget_inherited();
 
@@ -1092,7 +1104,7 @@ impl Execute for ast::CoprocessCommand {
         let stdin_fd = shell.open_files_mut().add(stdin_writer.into())?;
 
         // Crete a subshell that the coprocess will own and run in.
-        let mut child_shell = shell.clone();
+        let mut child_shell = shell.to_subshell();
         child_shell.options_mut().interactive = false;
         child_shell.leave_loops();
         child_shell.jobs_mut().forget_inherited();
@@ -1900,7 +1912,7 @@ async fn redirect_nothing(
     // As in bash, a variable that gets a descriptor's number is one of a subshell here.
     let assigns = |redirect: &&ast::IoRedirect| matches!(redirect, ast::IoRedirect::Assigned(..));
     if redirects.iter().any(assigns) {
-        return redirect_all(&mut shell.clone(), params, redirects).await;
+        return redirect_all(&mut shell.to_subshell(), params, redirects).await;
     }
     redirect_all(shell, params, redirects).await
 }
@@ -2678,7 +2690,7 @@ fn setup_process_substitution(
 ) -> Result<(ShellFd, OpenFile), error::Error> {
     // TODO(execute): Don't execute synchronously!
     // Execute in a subshell.
-    let mut subshell = shell.clone();
+    let mut subshell = shell.to_subshell();
 
     // Set up execution parameters for the child execution.
     let mut child_params = params.clone();

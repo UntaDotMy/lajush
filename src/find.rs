@@ -48,6 +48,7 @@ use std::time::SystemTime;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{self, CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::stack::{self, Branch};
 use brush_core::strftime::Moment;
 use brush_core::{ExecutionResult, rawbytes};
 use regex_automata::meta;
@@ -497,8 +498,14 @@ impl Tok {
 /// The expression tree.
 enum Expr {
     Test(Box<Test>),
-    Not(Box<Expr>),
-    Both(Joint, Box<Expr>, Box<Expr>),
+    Not(Branch<Expr>),
+    Both(Joint, Branch<Expr>, Branch<Expr>),
+}
+
+impl Default for Expr {
+    fn default() -> Self {
+        Expr::Test(Box::new(Test::False))
+    }
 }
 
 /// What an expression comes to before a file's status is read.
@@ -537,11 +544,11 @@ impl Expr {
                     all.push(x);
                 }
             }
-            Expr::Not(a) => a.execs(all),
-            Expr::Both(_, a, b) => {
+            Expr::Not(a) => stack::with_room(|| a.execs(all)),
+            Expr::Both(_, a, b) => stack::with_room(|| {
                 a.execs(all);
                 b.execs(all);
-            }
+            }),
         }
     }
 
@@ -558,12 +565,12 @@ impl Expr {
                 Test::LinkName(_) | Test::Regex(_) | Test::Type { .. } | Test::Delete | Test::Exec(_) => Early::AsksStatus,
                 _ => Early::Known(true),
             },
-            Expr::Not(a) => match a.early(path, kind) {
+            Expr::Not(a) => match stack::with_room(|| a.early(path, kind)) {
                 Early::Known(is_so) => Early::Known(!is_so),
                 Early::AsksStatus => Early::AsksStatus,
             },
-            Expr::Both(joint, a, b) => match a.early(path, kind) {
-                Early::Known(first) if joint.goes_on(first) => b.early(path, kind),
+            Expr::Both(joint, a, b) => match stack::with_room(|| a.early(path, kind)) {
+                Early::Known(first) if joint.goes_on(first) => stack::with_room(|| b.early(path, kind)),
                 known => known,
             },
         }
@@ -573,8 +580,8 @@ impl Expr {
     fn any(&self, is_such: fn(&Test) -> bool) -> bool {
         match self {
             Expr::Test(t) => is_such(t),
-            Expr::Not(a) => a.any(is_such),
-            Expr::Both(_, a, b) => a.any(is_such) || b.any(is_such),
+            Expr::Not(a) => stack::with_room(|| a.any(is_such)),
+            Expr::Both(_, a, b) => stack::with_room(|| a.any(is_such) || b.any(is_such)),
         }
     }
 }
@@ -587,7 +594,14 @@ struct TreeBuilder {
 }
 
 impl TreeBuilder {
+    /// Reads an expression, as far as its operators bind tighter than the one before it.
+    /// @param prev_prec: how tightly that one binds; @param prev: which token it is.
     fn get_expr(&mut self, prev_prec: u8, prev: Option<usize>) -> Result<Expr, Fatal> {
+        stack::try_with_room(|| self.read_expr(prev_prec, prev)).unwrap_or_else(|| Err(fatal("the expression is nested too deeply")))
+    }
+
+    /// Does the work of [`Self::get_expr`]. @param prev_prec: as there; @param prev: as there.
+    fn read_expr(&mut self, prev_prec: u8, prev: Option<usize>) -> Result<Expr, Fatal> {
         let Some(this) = self.toks.get(self.at) else { return Err(fatal("invalid expression")) };
         let expr = match this.kind {
             Kind::And | Kind::Or | Kind::Comma => {
@@ -615,7 +629,7 @@ impl TreeBuilder {
             Kind::Not => {
                 let me = self.at;
                 self.at += 1;
-                Expr::Not(Box::new(self.get_expr(4, Some(me))?))
+                Expr::Not(Branch::new(self.get_expr(4, Some(me))?))
             }
             Kind::Open => {
                 let me = self.at;
@@ -668,7 +682,7 @@ impl TreeBuilder {
             };
             self.at += 1;
             let right = self.get_expr(prec, Some(op))?;
-            tree = Expr::Both(joint, Box::new(tree), Box::new(right));
+            tree = Expr::Both(joint, Branch::new(tree), Branch::new(right));
         }
         Ok(tree)
     }
@@ -1980,7 +1994,7 @@ type Eval<'x> = Pin<Box<dyn Future<Output = bool> + Send + 'x>>;
 
 /// Evaluates an expression that starts commands, left to right with short circuits. @param f: the search. @param e: the expression. @param ent: the file.
 fn eval<'x, 'c: 'x, SE: ShellExtensions>(f: &'x mut Finder<'c, SE>, e: &'x mut Expr, ent: &'x mut Entry) -> Eval<'x> {
-    Box::pin(async move {
+    Box::pin(stack::roomy(Box::pin(async move {
         match e {
             Expr::Test(t) => match &mut **t {
                 Test::Exec(x) => f.exec(x, ent).await,
@@ -1992,7 +2006,7 @@ fn eval<'x, 'c: 'x, SE: ShellExtensions>(f: &'x mut Finder<'c, SE>, e: &'x mut E
                 if f.quit || !joint.goes_on(first) { first } else { eval(f, b, ent).await }
             }
         }
-    })
+    })))
 }
 
 /// A step of the walk.
@@ -2015,10 +2029,10 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
     fn eval_now(&mut self, e: &mut Expr, ent: &mut Entry) -> bool {
         match e {
             Expr::Test(t) => self.test(t, ent),
-            Expr::Not(a) => !self.eval_now(a, ent),
+            Expr::Not(a) => !stack::with_room(|| self.eval_now(a, ent)),
             Expr::Both(joint, a, b) => {
-                let first = self.eval_now(a, ent);
-                if self.quit || !joint.goes_on(first) { first } else { self.eval_now(b, ent) }
+                let first = stack::with_room(|| self.eval_now(a, ent));
+                if self.quit || !joint.goes_on(first) { first } else { stack::with_room(|| self.eval_now(b, ent)) }
             }
         }
     }
@@ -2329,13 +2343,13 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 cmd.execute().await
             }
             Some(dir) => {
-                let mut sub = (*self.ctx.shell).clone();
+                let mut sub = self.ctx.shell.to_subshell();
                 if let Err(e) = sub.set_working_dir(dir) {
                     let _ = writeln!(self.err, "find: {e}");
                     return 1;
                 }
                 let mut cmd = commands::SimpleCommand::new(
-                    commands::ShellForCommand::OwnedShell { target: Box::new(sub), parent: &mut *self.ctx.shell },
+                    commands::ShellForCommand::OwnedShell { target: sub, parent: &mut *self.ctx.shell },
                     params,
                     name,
                     args,

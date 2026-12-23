@@ -12,7 +12,7 @@
 //! Such a pattern comes back with [`Parsed::backrefs`] set and must go to
 //! [`crate::backtrack`], never to regex-automata.
 
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 use regex_syntax::hir::{
     Capture, Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, Dot, Hir, HirKind, Look, Repetition,
 };
@@ -31,6 +31,33 @@ pub(crate) enum Syntax {
 
 /// The largest repetition count GNU accepts (`RE_DUP_MAX`).
 const DUP_MAX: u32 = 32767;
+
+/// How deep groups may nest: the memory that finding them takes grows with its square.
+const DEEPEST: usize = 1000;
+
+/// How many levels of a pattern fit in what is always left of the stack.
+const SHALLOW: usize = 100;
+
+/// How much of the stack a pattern with more is given.
+const SPACE: usize = 32 * 1024 * 1024;
+
+/// Compiles a pattern. What does that asks for no room on the stack on its way down, so a pattern that is nested deep gets enough of it first.
+/// @param hir: the pattern. @param work: compiles it. @returns what that gives.
+pub(crate) fn compiling<T>(hir: &Hir, work: impl FnOnce() -> T) -> T {
+    let mut parts = vec![(hir, 0)];
+    while let Some((part, level)) = parts.pop() {
+        if level > SHALLOW {
+            return stack::with_space(SPACE, work);
+        }
+        match part.kind() {
+            HirKind::Capture(group) => parts.push((&group.sub, level + 1)),
+            HirKind::Repetition(repeated) => parts.push((&repeated.sub, level + 1)),
+            HirKind::Concat(all) | HirKind::Alternation(all) => parts.extend(all.iter().map(|one| (one, level + 1))),
+            _ => {}
+        }
+    }
+    work()
+}
 
 /// The name a back-reference's capture carries (no real group has a name).
 const BACKREF: &str = "\0backref";
@@ -348,11 +375,15 @@ impl Parser {
         self.at >= self.chars.len() || self.at_bar() || self.at_close()
     }
 
+    /// Reads a group, after its opening.
     fn group(&mut self) -> Result<Hir, String> {
         self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err("Regular expression too big".into());
+        }
         self.groups += 1;
         let index = self.groups;
-        let inner = self.alternation()?;
+        let inner = stack::with_room(|| self.alternation())?;
         if !self.at_close() {
             return Err("Unmatched ( or \\(".into());
         }
