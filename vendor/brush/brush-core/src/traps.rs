@@ -361,13 +361,13 @@ impl TrapHandlerConfig {
             .is_some_and(|handler| handler.is_fixed)
     }
 
-    /// Undoes [`Self::ignore_interrupts`].
+    /// Undoes [`Self::ignore_interrupts`] for `INT`, as bash does for a job that calls a function
+    /// or builtin.
     pub(crate) fn heed_interrupts(&mut self) {
-        for signal in INTERRUPTS {
-            if self.handlers.get(&signal).is_some_and(|h| h.for_job) {
-                self.handlers.remove(&signal);
-                self.signals.set_handler(signal, None);
-            }
+        const INT: TrapSignal = TrapSignal::Signal(sys::signal::Signal::SIGINT);
+        if self.handlers.get(&INT).is_some_and(|h| h.for_job) {
+            self.handlers.remove(&INT);
+            self.signals.set_handler(INT, None);
         }
     }
 

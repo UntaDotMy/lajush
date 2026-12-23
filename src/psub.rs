@@ -217,6 +217,8 @@ impl Launcher {
         if self.containment.as_ref().is_some_and(|c| c.stopped()) {
             return Err(std::io::Error::other("lajush: the shell has stopped"));
         }
+        #[cfg(windows)]
+        crate::job::share_hidden_console();
         #[cfg(target_os = "linux")]
         let (place, request) = {
             let mut request = request;
@@ -298,6 +300,8 @@ impl ProcessLauncher for Launcher {
 
     /// @param request: the program that takes the shell's place.
     fn exec(&self, request: LaunchRequest) -> std::io::Error {
+        #[cfg(windows)]
+        crate::job::share_hidden_console();
         DefaultProcessLauncher.exec(request)
     }
 

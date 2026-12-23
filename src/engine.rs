@@ -90,9 +90,9 @@ pub(crate) async fn new_process_shell(
     let shell = {
         let mut shell = shell;
         shell.traps_mut().ignore_for_good(crate::os_signals::ignored_at_start());
-        crate::os_signals::pass_on(shell.signals());
         shell
     };
+    crate::os_signals::pass_on(shell.signals());
     Ok(shell)
 }
 

@@ -1,10 +1,19 @@
 //! Process management
 
-use std::{path::PathBuf, sync::PoisonError};
+use std::{
+    path::PathBuf,
+    sync::{Arc, PoisonError},
+};
 
 use futures::FutureExt;
 
-use crate::{ExecutionResult, error, limits::Limits, openfiles::OpenFiles, sys};
+use crate::{
+    ExecutionResult, error,
+    limits::Limits,
+    openfiles::OpenFiles,
+    signals::{Signals, Waiting},
+    sys,
+};
 
 /// A waitable future that will yield the results of a child process's execution.
 pub(crate) type WaitableChildProcess = std::pin::Pin<
@@ -25,6 +34,8 @@ pub struct ChildProcess {
     is_controlled: bool,
     /// Told when the child stops, by which signal, and when it goes on.
     on_stop: Option<StopWatcher>,
+    /// The wait of the shell that started the child, until the child has ended or stopped.
+    waiting: Option<Waiting>,
 }
 
 /// Called with the signal that stopped a process, or `None` once it goes on.
@@ -46,6 +57,7 @@ impl ChildProcess {
             pgid: None,
             is_controlled: false,
             on_stop: None,
+            waiting: None,
         }
     }
 
@@ -66,6 +78,24 @@ impl ChildProcess {
         self.pid = pid;
         self.pgid = pgid;
         self
+    }
+
+    /// Notes which shell started the process, and waits for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `signals` - The signals of the shell.
+    #[must_use]
+    pub(crate) fn started_by(mut self, signals: &Arc<Signals>) -> Self {
+        self.waiting = Some(signals.wait_for_program());
+        self
+    }
+
+    /// Notes how the process ended.
+    fn has_ended(&mut self, result: &ExecutionResult) {
+        if let Some(mut waiting) = self.waiting.take() {
+            waiting.child_ended(result.ended_by);
+        }
     }
 
     /// Has waiting for the process return when it stops, as a shell with job control does.
@@ -114,6 +144,7 @@ impl ChildProcess {
             // (e.g., a background job's), for a child of its own, and the terminal's stop
             // may reach the shell without stopping this child.
             if let Some(signal) = self.look_for_stop()? {
+                self.waiting = None;
                 break Ok(ProcessWaitResult::Stopped(signal));
             }
             let stop_key = async {
@@ -124,15 +155,12 @@ impl ChildProcess {
             };
             tokio::select! {
                 output = self.exec_future.get_mut().unwrap_or_else(PoisonError::into_inner) => {
-                    break Ok(ProcessWaitResult::Completed(output?))
+                    let result = output?;
+                    self.has_ended(&result);
+                    break Ok(ProcessWaitResult::Completed(result))
                 },
                 () = stop_key => {},
                 _ = sigchld.recv() => {},
-                _ = sys::signal::await_ctrl_c() => {
-                    // SIGINT got thrown. Handle it and continue looping. The child should
-                    // have received it as well, and either handled it or ended up getting
-                    // terminated (in which case we'll see the child exit).
-                },
             }
         }
     }

@@ -14,8 +14,97 @@ use tokio::sync::Notify;
 
 use crate::{ExecutionControlFlow, ExecutionResult, error, sys::signal::Signal, traps::TrapSignal};
 
-/// Called when a shell starts or stops handling a signal, or gets its first `EXIT` trap.
-type Watcher = Box<dyn Fn(TrapSignal) + Send + Sync>;
+/// What brings a shell the signals that the system sends its process.
+pub trait Source: Send + Sync {
+    /// Is told that the shell handles or ignores a signal from now on, or no longer does.
+    /// `EXIT` stands for its exit trap.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    /// * `is_set` - Whether it handles or ignores it now.
+    fn trap_changed(&self, signal: TrapSignal, is_set: bool);
+
+    /// Is told that the shell waits for one more program in the foreground. From now on, an
+    /// interrupt is left to those programs, unless the shell has a trap for it.
+    fn wait_begins(&self);
+
+    /// Is told that a wait for a program is over. Returns whether an interrupt ends the shell:
+    /// one that arrived while it waited, and that ended the last program, too.
+    ///
+    /// # Arguments
+    ///
+    /// * `ended_by` - The signal that ended the program, if one did.
+    fn wait_ends(&self, ended_by: Option<i32>) -> bool;
+}
+
+const INT: TrapSignal = TrapSignal::Signal(Signal::SIGINT);
+const QUIT: TrapSignal = TrapSignal::Signal(Signal::SIGQUIT);
+
+/// What a shell waits for that bash runs as processes of its own. An interrupt is left to them:
+/// it ends the shell only if it ended one of them too, as the terminal's does.
+#[derive(Default)]
+struct Children {
+    /// How many waits for them are under way.
+    waits: u32,
+    /// Whether an interrupt arrived meanwhile.
+    is_interrupted: bool,
+}
+
+impl Children {
+    /// Leaves an interrupt to them. Returns whether there are any.
+    const fn interrupt(&mut self) -> bool {
+        self.is_interrupted = self.waits > 0;
+        self.is_interrupted
+    }
+
+    const fn begin(&mut self) {
+        self.waits += 1;
+    }
+
+    /// Ends a wait. Returns whether it was the last, with an interrupt meanwhile.
+    const fn end(&mut self) -> bool {
+        self.waits -= 1;
+        self.waits == 0 && std::mem::replace(&mut self.is_interrupted, false)
+    }
+}
+
+/// A wait of a shell for some of its [`Children`], until it's dropped.
+pub(crate) struct Waiting {
+    signals: Arc<Signals>,
+    /// The shell whose process the system signals along with the child, a program that runs in
+    /// the foreground.
+    root: Option<Arc<Signals>>,
+    /// The signal that ended the child.
+    ended_by: Option<i32>,
+}
+
+impl Waiting {
+    /// Notes how a child ended. Where it's the last, an interrupt that arrived meanwhile ends
+    /// the shell if it ended the child, too.
+    ///
+    /// # Arguments
+    ///
+    /// * `ended_by` - The signal that ended the child, if one did.
+    pub const fn child_ended(&mut self, ended_by: Option<i32>) {
+        self.ended_by = ended_by;
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let is_interrupted = locked(&self.signals.children).end();
+        if is_interrupted && self.ended_by == Some(Signal::SIGINT as i32) {
+            self.signals.end_by(INT);
+        }
+        if let Some(root) = &self.root
+            && let Some(source) = root.source.get()
+            && source.wait_ends(self.ended_by)
+        {
+            root.end_by(INT);
+        }
+    }
+}
 
 /// The signals sent to one shell.
 #[derive(Default)]
@@ -47,7 +136,11 @@ pub struct Signals {
     is_held: AtomicBool,
     /// What goes on once it isn't.
     held: Mutex<Option<std::task::Waker>>,
-    watcher: OnceLock<Watcher>,
+    /// What the shell is waiting for.
+    children: Mutex<Children>,
+    /// Whether no other shell waits for this one, or for the one it's part of.
+    is_apart: AtomicBool,
+    source: OnceLock<Box<dyn Source>>,
 }
 
 thread_local! {
@@ -156,6 +249,7 @@ impl Signals {
     pub(crate) fn for_subshell(self: &Arc<Self>) -> Arc<Self> {
         Arc::new(Self {
             root: Some(Arc::clone(self.root())),
+            is_apart: AtomicBool::new(self.is_apart.load(Ordering::Acquire)),
             ..Self::default()
         })
     }
@@ -183,6 +277,63 @@ impl Signals {
         }
     }
 
+    /// Notes that the shell waits for children.
+    pub(crate) fn wait_for_children(self: &Arc<Self>) -> Waiting {
+        locked(&self.children).begin();
+        Waiting {
+            signals: Arc::clone(self),
+            root: None,
+            ended_by: None,
+        }
+    }
+
+    /// Notes that the shell waits for a program, with a process that the system signals.
+    pub(crate) fn wait_for_program(self: &Arc<Self>) -> Waiting {
+        let mut waiting = self.wait_for_children();
+        if !self.is_apart.load(Ordering::Acquire)
+            && let Some(source) = self.root().source.get()
+        {
+            source.wait_begins();
+            waiting.root = Some(Arc::clone(self.root()));
+        }
+        waiting
+    }
+
+    /// Returns whether the shell leaves a signal to what it's waiting for: an interrupt that it
+    /// has no trap for.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    pub fn leaves_to_children(&self, signal: TrapSignal) -> bool {
+        signal == INT && !self.handles(INT) && locked(&self.children).waits > 0
+    }
+
+    /// Takes an interrupt that the system sent the process of the shell, and that isn't left to
+    /// a program. Returns whether the shell sees to it: if not, it ends the process.
+    pub fn interrupt(&self) -> bool {
+        if self.handles(INT) {
+            self.send(INT);
+            return true;
+        }
+        let has_exit_trap = self.handles(TrapSignal::Exit);
+        if has_exit_trap {
+            self.end_by(INT);
+        }
+        has_exit_trap
+    }
+
+    /// Has a signal end the shell.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    fn end_by(&self, signal: TrapSignal) {
+        locked(&self.ending).get_or_insert(signal);
+        self.any.store(true, Ordering::Release);
+        self.arrived.notify_waiters();
+    }
+
     /// Sends a signal to the shell. It runs the signal's trap once the command it's running
     /// is done, ends if it has none and the signal would end a process, or does nothing.
     ///
@@ -194,18 +345,21 @@ impl Signals {
             return;
         }
         if !self.handles(signal) {
-            if !ends_a_process(signal) {
-                return;
+            // Bash ignores `QUIT`, but its subshells don't.
+            let is_ignored = signal == QUIT && self.root.is_none();
+            let is_left = signal == INT && locked(&self.children).interrupt();
+            if ends_a_process(signal) && !is_ignored && !is_left {
+                self.end_by(signal);
             }
-            locked(&self.ending).get_or_insert(signal);
-        } else {
-            let mut pending = locked(&self.pending);
-            // Bash runs a trap once for however many of a signal arrived meanwhile, except
-            // the one for children, which it runs for each.
-            if !pending.contains(&signal) || signal == TrapSignal::Signal(Signal::SIGCHLD) {
-                pending.push(signal);
-            }
+            return;
         }
+        let mut pending = locked(&self.pending);
+        // Bash runs a trap once for however many of a signal arrived meanwhile, except
+        // the one for children, which it runs for each.
+        if !pending.contains(&signal) || signal == TrapSignal::Signal(Signal::SIGCHLD) {
+            pending.push(signal);
+        }
+        drop(pending);
         self.any.store(true, Ordering::Release);
         self.arrived.notify_waiters();
     }
@@ -250,14 +404,13 @@ impl Signals {
         self.handled.load(Ordering::Acquire) & bit(signal) != 0
     }
 
-    /// Has `watcher` called with each signal the shell starts to handle, and with `EXIT` for
-    /// an exit trap. A host uses it to pass on what its process is sent.
+    /// Has the shell get the signals that the system sends its process.
     ///
     /// # Arguments
     ///
-    /// * `watcher` - What to call.
-    pub fn watch(&self, watcher: impl Fn(TrapSignal) + Send + Sync + 'static) {
-        let _ = self.watcher.set(Box::new(watcher));
+    /// * `source` - What brings them.
+    pub fn listen_to(&self, source: impl Source + 'static) {
+        let _ = self.source.set(Box::new(source));
     }
 
     /// Stops the shell, a job, or has it go on: a stopped one runs nothing of its own, but a
@@ -292,11 +445,11 @@ impl Signals {
         }
         if handler.is_some() {
             self.handled.fetch_or(bit, Ordering::AcqRel);
-            if let Some(watcher) = self.watcher.get() {
-                watcher(signal);
-            }
         } else {
             self.handled.fetch_and(!bit, Ordering::AcqRel);
+        }
+        if let Some(source) = self.source.get() {
+            source.trap_changed(signal, handler.is_some());
         }
     }
 
@@ -308,6 +461,13 @@ impl Signals {
     /// * `command_line` - Its command line.
     pub(crate) fn is_job_of(&self, parent: Arc<Self>, command_line: String) {
         *locked(&self.job) = Some((parent, command_line));
+        self.stands_apart();
+    }
+
+    /// Notes that no other shell waits for this one: it runs in the background, or another
+    /// reads what it writes. An interrupt isn't left to its programs then.
+    pub(crate) fn stands_apart(&self) {
+        self.is_apart.store(true, Ordering::Release);
     }
 
     /// Has nothing said if a signal ends the shell, a job that its parent disowned.
@@ -326,7 +486,7 @@ impl Signals {
             return;
         };
         if signal != Signal::SIGTERM as i32
-            && let Some(description) = crate::sys::signal::describe(signal)
+            && let Some(description) = describe(signal)
         {
             let _pending = locked(&parent.pending);
             locked(&parent.reports).push(format!("{description}: {command_line}"));
@@ -435,6 +595,36 @@ pub(crate) fn ended(signal: TrapSignal) -> ExecutionResult {
     result
 }
 
+/// Returns what bash says of a program or subshell that the signal ended, if it says anything.
+///
+/// # Arguments
+///
+/// * `signal` - The signal's number.
+pub(crate) fn describe(signal: i32) -> Option<&'static str> {
+    Some(match Signal::try_from(signal).ok()? {
+        Signal::SIGINT | Signal::SIGPIPE => return None,
+        Signal::SIGHUP => "Hangup",
+        Signal::SIGQUIT => "Quit",
+        Signal::SIGILL => "Illegal instruction",
+        Signal::SIGTRAP => "Trace/breakpoint trap",
+        Signal::SIGABRT => "Aborted",
+        Signal::SIGBUS => "Bus error",
+        Signal::SIGFPE => "Floating point exception",
+        Signal::SIGKILL => "Killed",
+        Signal::SIGUSR1 => "User defined signal 1",
+        Signal::SIGSEGV => "Segmentation fault",
+        Signal::SIGUSR2 => "User defined signal 2",
+        Signal::SIGALRM => "Alarm clock",
+        Signal::SIGTERM => "Terminated",
+        Signal::SIGXCPU => "CPU time limit exceeded",
+        Signal::SIGXFSZ => "File size limit exceeded",
+        Signal::SIGVTALRM => "Virtual timer expired",
+        Signal::SIGPROF => "Profiling timer expired",
+        Signal::SIGSYS => "Bad system call",
+        signal => signal.as_str(),
+    })
+}
+
 /// Returns the status of a process that a signal ended.
 pub fn status_of(signal: TrapSignal) -> u8 {
     u8::try_from(signal.number().saturating_add(128)).unwrap_or(u8::MAX)
@@ -500,6 +690,74 @@ mod tests {
         signals.set_handler(TERM, Some(""));
         signals.send(TERM);
         assert!(!signals.has_pending());
+    }
+
+    #[test]
+    fn an_interrupt_is_left_to_what_the_shell_waits_for() {
+        let signals = Arc::new(Signals::default());
+        for (ended_by, ends) in [(None, false), (Some(15), false), (Some(2), true)] {
+            let mut waiting = signals.wait_for_children();
+            assert!(signals.leaves_to_children(INT));
+            signals.send(INT);
+            assert!(!signals.has_pending());
+            waiting.child_ended(ended_by);
+            drop(waiting);
+            assert_eq!(signals.ending() == Some(INT), ends, "{ended_by:?}");
+        }
+        let signals = Arc::new(Signals::default());
+        signals.send(INT);
+        assert_eq!(signals.ending(), Some(INT), "it waits for nothing");
+    }
+
+    #[test]
+    fn an_interrupt_of_an_earlier_wait_is_forgotten() {
+        let signals = Arc::new(Signals::default());
+        let waiting = signals.wait_for_children();
+        signals.send(INT);
+        drop(waiting);
+        signals.wait_for_children().child_ended(Some(2));
+        assert_eq!(signals.ending(), None);
+    }
+
+    #[test]
+    fn an_interrupt_of_the_process_is_left_to_programs_in_the_foreground() {
+        struct Told(Arc<Mutex<Vec<String>>>);
+        impl Source for Told {
+            fn trap_changed(&self, signal: TrapSignal, is_set: bool) {
+                locked(&self.0).push(format!("{signal} {is_set}"));
+            }
+            fn wait_begins(&self) {
+                locked(&self.0).push("begins".to_owned());
+            }
+            fn wait_ends(&self, ended_by: Option<i32>) -> bool {
+                locked(&self.0).push(format!("ends {ended_by:?}"));
+                ended_by == Some(2)
+            }
+        }
+        let main = Arc::new(Signals::default());
+        let told = Arc::default();
+        main.listen_to(Told(Arc::clone(&told)));
+        let job = main.for_subshell();
+        job.stands_apart();
+        drop(job.for_subshell().wait_for_program());
+        drop(main.for_subshell().wait_for_program());
+        assert_eq!(*locked(&told), ["begins", "ends None"]);
+        assert!(!main.interrupt(), "nothing sees to it");
+        main.for_subshell().wait_for_program().child_ended(Some(2));
+        assert_eq!(main.ending(), Some(INT));
+        main.set_handler(INT, Some("x"));
+        assert!(main.interrupt());
+        main.set_handler(INT, None);
+        assert_eq!(locked(&told)[4..], ["SIGINT true", "SIGINT false"]);
+    }
+
+    #[test]
+    fn only_subshells_heed_quit() {
+        let main = Arc::new(Signals::default());
+        let subshell = main.for_subshell();
+        main.send(QUIT);
+        subshell.send(QUIT);
+        assert_eq!((main.ending(), subshell.ending()), (None, Some(QUIT)));
     }
 
     #[tokio::test]

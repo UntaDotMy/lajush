@@ -89,11 +89,16 @@ fn a_job_left_by_awks_system_runs_to_its_end() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "now\nlate\n", "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// @param args: what lajush is given; @param stdin: its standard input, if any.
 fn run_with(args: &[&str], stdin: Option<&[u8]>) -> std::process::Output {
+    run_command(lajush().args(args), stdin)
+}
+
+/// @param command: the program and its arguments. @param stdin: its standard input, if any.
+fn run_command(command: &mut std::process::Command, stdin: Option<&[u8]>) -> std::process::Output {
     use std::io::Write;
     use std::process::Stdio;
-    let mut child = lajush()
-        .args(args)
+    let mut child = command
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -170,7 +175,7 @@ const END_SHELL: &str = if cfg!(windows) { "taskkill /F /PID $$ >/dev/null" } el
 fn run_survives_its_shell_and_leaves_nothing_running() {
     let out = run_with(&["run", "kill -9 $$; echo after"], None);
     assert_eq!((out.status.code(), text(&out.stdout), text(&out.stderr)), (Some(137), String::new(), String::new()));
-    let out = run_with(&["run", END_SHELL], None);
+    let out = run_command(lajush().args(["run", END_SHELL]).env("LAJUSH_FORCE_WORKER", "1"), None);
     assert_eq!(out.status.code(), Some(137), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("died"), "{}", text(&out.stderr));
     let dir = std::env::temp_dir().join(format!("lajush_cli_orphan_{}", std::process::id()));
@@ -210,7 +215,7 @@ fn sleep_grandchildren() -> Vec<u32> {
 /// and killing lajush leaves nothing running.
 #[test]
 fn run_cap_zero_survives_its_shell_and_leaves_nothing_running() {
-    let out = run_with(&["run", "--cap", "0", END_SHELL], None);
+    let out = run_command(lajush().args(["run", "--cap", "0", END_SHELL]).env("LAJUSH_FORCE_WORKER", "1"), None);
     assert_eq!(out.status.code(), Some(137), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("died"), "{}", text(&out.stderr));
     #[cfg(unix)]

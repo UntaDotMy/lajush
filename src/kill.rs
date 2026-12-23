@@ -239,7 +239,7 @@ fn send(shell: &mut Shell, target: &str, signal: i32) -> Result<(), String> {
     })
 }
 
-/// Whether a signal to a process or a group is for the shell itself, and not left to the system. This process does more than run the shell, unless `exec` may replace it: a signal ends the shell alone then, with the programs it started where its group is meant. Where the shell is the whole process, it is told of what it has a `trap` for, or had, and of `PIPE`, which this process ignores; the system does the rest.
+/// Whether a signal to a process or a group is for the shell itself, and not left to the system. This process does more than run the shell, unless `exec` may replace it: a signal ends the shell alone then, with the programs it started where its group is meant. Where the shell is the whole process, it is told of what it has a `trap` for, or had, of `INT` and `QUIT`, which do not always end it, and of `PIPE`, which this process ignores; the system does the rest.
 /// @param shell: any subshell of it. @param id: a process, 0 for this group, or a group as a negative number. @param signal: the signal.
 fn is_this_shell(shell: &Shell, id: i64, signal: i32) -> bool {
     let is_whole = shell.process_launcher().replaces_process();
@@ -248,7 +248,7 @@ fn is_this_shell(shell: &Shell, id: i64, signal: i32) -> bool {
         let root = shell.signals().root();
         let has_trap = TrapSignal::try_from(signal).is_ok_and(|signal| root.handles(signal));
         #[cfg(unix)]
-        let has_trap = has_trap || crate::os_signals::takes(signal) || signal == libc::SIGPIPE;
+        let has_trap = has_trap || crate::os_signals::takes(signal) || [libc::SIGPIPE, libc::SIGINT, libc::SIGQUIT].contains(&signal);
         return id == own && (has_trap || !NOT_ENDING.contains(&signal) && root.handles(TrapSignal::Exit));
     }
     #[cfg(unix)]

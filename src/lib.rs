@@ -30,6 +30,7 @@ pub mod file;
 pub mod find;
 pub(crate) mod fnmatch;
 pub(crate) mod fold;
+mod foreground;
 pub mod frame;
 pub(crate) mod getopt;
 pub(crate) mod gnu_regex;
@@ -58,6 +59,9 @@ pub mod mcp;
 pub mod mdblock;
 mod orphans;
 #[cfg(unix)]
+mod os_signals;
+#[cfg(windows)]
+#[path = "os_signals_windows.rs"]
 mod os_signals;
 pub mod outline;
 pub mod output;

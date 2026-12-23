@@ -123,6 +123,12 @@ impl From<ExecutionWaitResult> for ExecutionResult {
 impl From<std::process::Output> for ExecutionResult {
     fn from(output: std::process::Output) -> Self {
         if let Some(code) = output.status.code() {
+            // What Windows gives a program that Ctrl-C ended: `STATUS_CONTROL_C_EXIT`.
+            if cfg!(windows) && code.cast_unsigned() == 0xC000_013A {
+                let mut result = Self::from(ExecutionExitCode::Interrupted);
+                result.ended_by = Some(crate::sys::signal::Signal::SIGINT as i32);
+                return result;
+            }
             #[expect(clippy::cast_sign_loss)]
             return Self::new((code & 0xFF) as u8);
         }

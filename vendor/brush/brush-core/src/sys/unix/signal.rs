@@ -2,7 +2,7 @@
 
 use crate::{error, sys, traps};
 
-pub(crate) use nix::sys::signal::Signal;
+pub use nix::sys::signal::Signal;
 
 pub(crate) fn continue_process(pid: sys::process::ProcessId) -> Result<(), error::Error> {
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::SIGCONT)
@@ -18,35 +18,6 @@ pub(crate) fn continue_process_group(pgid: sys::process::ProcessId) -> Result<()
     nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pgid), nix::sys::signal::SIGCONT)
         .map_err(|_errno| error::ErrorKind::FailedToSendSignal)?;
     Ok(())
-}
-
-/// Returns what bash says of a program that the signal ended, if it says anything.
-///
-/// # Arguments
-/// * `signal` - The signal's number.
-pub(crate) fn describe(signal: i32) -> Option<&'static str> {
-    Some(match Signal::try_from(signal).ok()? {
-        Signal::SIGINT | Signal::SIGPIPE => return None,
-        Signal::SIGHUP => "Hangup",
-        Signal::SIGQUIT => "Quit",
-        Signal::SIGILL => "Illegal instruction",
-        Signal::SIGTRAP => "Trace/breakpoint trap",
-        Signal::SIGABRT => "Aborted",
-        Signal::SIGBUS => "Bus error",
-        Signal::SIGFPE => "Floating point exception",
-        Signal::SIGKILL => "Killed",
-        Signal::SIGUSR1 => "User defined signal 1",
-        Signal::SIGSEGV => "Segmentation fault",
-        Signal::SIGUSR2 => "User defined signal 2",
-        Signal::SIGALRM => "Alarm clock",
-        Signal::SIGTERM => "Terminated",
-        Signal::SIGXCPU => "CPU time limit exceeded",
-        Signal::SIGXFSZ => "File size limit exceeded",
-        Signal::SIGVTALRM => "Virtual timer expired",
-        Signal::SIGPROF => "Profiling timer expired",
-        Signal::SIGSYS => "Bad system call",
-        signal => signal.as_str(),
-    })
 }
 
 /// Sends a signal to a specific process.
@@ -145,8 +116,6 @@ pub(crate) fn chld_signal_listener() -> Result<tokio::signal::unix::Signal, erro
     let signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child())?;
     Ok(signal)
 }
-
-pub use tokio::signal::ctrl_c as await_ctrl_c;
 
 pub(crate) fn mask_sigttou() -> Result<(), error::Error> {
     let ignore = nix::sys::signal::SigAction::new(

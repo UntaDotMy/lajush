@@ -9,12 +9,7 @@ pub(crate) use crate::sys::stubs::limits;
 pub(crate) mod network;
 pub mod poll;
 pub use crate::sys::stubs::resource;
-
-/// Signal processing utilities
-pub mod signal {
-    pub(crate) use crate::sys::stubs::signal::*;
-    pub use tokio::signal::ctrl_c as await_ctrl_c;
-}
+pub use crate::sys::stubs::signal;
 
 pub use crate::sys::stubs::terminal;
 pub use crate::sys::tokio_process as process;

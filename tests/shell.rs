@@ -62,12 +62,15 @@ fn answer(shell: &Path, case: &Value, folder: &Path, limit: Duration) -> Answer 
     }
     command.env_clear().envs([("PATH", "/usr/bin:/bin"), ("LC_ALL", "C.UTF-8"), ("TZ", "UTC")]).env("HOME", folder).current_dir(folder);
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // SAFETY: between fork and exec only async-signal-safe calls are made.
+    // SAFETY: between fork and exec only async-signal-safe calls are made. Descriptors that this process was given are no part of the answers.
     unsafe {
         command.pre_exec(|| {
             libc::setsid();
             libc::signal(libc::SIGINT, libc::SIG_DFL);
             libc::signal(libc::SIGQUIT, libc::SIG_DFL);
+            if libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             set_limits()
         });
     }

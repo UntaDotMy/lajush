@@ -4588,7 +4588,8 @@ fn job_commands_answer_as_bash_does() {
             "kill: %1: no such job\n".into(),
         ),
         ("sleep 5 & kill -9 %1; wait %1; echo $?".into(), "137\n".into(), "Killed: sleep 5\n".into()),
-        ("f() { sleep 0.3; echo late; }; f & kill -INT %f; wait %1; echo $?".into(), "late\n0\n".into(), String::new()),
+        ("f() { sleep 1; echo late; }; f & sleep 0.5; kill -INT %f; wait %1; echo $?".into(), "late\n0\n".into(), String::new()),
+        ("f() { while :; do :; done; }; f & sleep 0.5; kill -INT %f; wait %1; echo $?".into(), "130\n".into(), String::new()),
         ("f() { sleep 5; echo late; }; f & kill %f; wait %1; echo $?".into(), "143\n".into(), String::new()),
         (
             "while :; do sleep 0.05; done & jobs -p > ids; read p < ids; kill -0 $p; echo $?; kill $p; wait $p; echo $?".into(),

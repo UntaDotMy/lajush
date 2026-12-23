@@ -266,7 +266,7 @@ impl Work {
         self.state().id
     }
 
-    /// Sends a signal to its programs, and ends the rest of it if the signal would end a shell; one with an `EXIT` trap, which may take a while, runs that first. A shell with a trap for the signal gets it alone, as in bash. Programs that have all started answer for themselves.
+    /// Sends a signal to its programs, and ends the rest of it if the signal would end a shell; one with an `EXIT` trap, which may take a while, runs that first. A shell with a trap for the signal, or that leaves it to what it waits for, gets it alone, as in bash. Programs that have all started answer for themselves.
     /// @param signal: the signal; 0 only asks whether it runs. @param send: sends a signal to a process, or to a group as a negative number.
     pub(crate) fn signal(&self, signal: i32, send: impl Fn(i64, i32) -> io::Result<()>) -> io::Result<()> {
         let mut state = self.state();
@@ -275,7 +275,9 @@ impl Work {
         }
         let is_programs = self.shape.programs > 0 && state.started >= self.shape.programs;
         let trap = TrapSignal::try_from(signal).ok().filter(|_| signal != 0);
-        if let Some(trap) = trap.filter(|&trap| !is_programs && self.signals.handles(trap)) {
+        // @param trap: the signal.
+        let is_shells = |trap: &TrapSignal| !is_programs && (self.signals.handles(*trap) || self.signals.leaves_to_children(*trap));
+        if let Some(trap) = trap.filter(is_shells) {
             drop(state);
             self.signals.send(trap);
             return Ok(());

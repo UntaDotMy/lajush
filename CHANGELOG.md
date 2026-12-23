@@ -609,9 +609,12 @@ published version.
 
 ### Fixed
 
-- **The shell engine stands in this repository** (`vendor/brush`), and 4,801
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,504
-  are answered as by bash, the other 297 are listed. `docs/engine.md` says
+- `lajush mcp` no longer refuses a call with "too many calls waiting for a
+  place" when a client sends as many as it takes right after a reply: the
+  call that had just ended still held its place for a moment.
+- **The shell engine stands in this repository** (`vendor/brush`), and 4,825
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,529
+  are answered as by bash, the other 296 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -652,6 +655,9 @@ published version.
     subshells and when set in a function, and no trap did during `wait` and
     `read`. On Windows `trap` refused the names of signals. Background jobs did
     not ignore INT. A program that a signal ended was not reported.
+    Once `lajush run` or `bash` had waited for a program, Ctrl-C no longer
+    ended it in a loop or in `read`. As in bash, the shell now leaves Ctrl-C to
+    a program in the foreground, and ends if that ended the program.
     `$BASH_COMMAND` was empty, and `wait -n` failed with 99.
   - **Loops.** `while :; do echo y; done | head -1` never ended. `for x in; do`
     went over the positional parameters. `select` was missing. A read-only loop variable
@@ -687,9 +693,10 @@ published version.
     error of a special built-in did not end the shell.
     `shift` and `set --` in a sourced file brought the caller's parameters
     back wrong.
-- `lajush mcp` no longer refuses a call with "too many calls waiting for a
-  place" when a client sends as many as it takes right after a reply: the
-  call that had just ended still held its place for a moment.
+- On Windows 11 24H2 and later, programs start as fast when lajush has no
+  console as when it has one: it asks for one hidden console, once, that they
+  share. Windows made a new console for each, and `git rev-parse HEAD` took
+  730 ms where it takes 84 (#165).
 - The built-in `diff` and `cmp` answer as GNU diffutils 3.12 does; every CI run
   replays its recorded answers. Two files of 20,000 different lines took
   `diff` 5.7 GB of memory, which could end the shell: it is 9 MB now, for its

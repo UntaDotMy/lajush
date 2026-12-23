@@ -21,8 +21,8 @@ What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, 
 
 ## How it is checked
 
-- **Bash's own answers.** `tests/shell/bash.json` holds 4,801 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,504 of them (93.8 %) are answered as by bash; the other 297 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
-- **The recording is checked too.** `python3 tools/record_shell.py` asks the bash of the machine again and fails when an answer differs; `--write` records anew. Both give the scripts the same resource limits, whatever the machine has.
+- **Bash's own answers.** `tests/shell/bash.json` holds 4,825 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,529 of them (93.9 %) are answered as by bash; the other 296 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
+- **The recording is checked too.** `python3 tools/record_shell.py` asks the bash of the machine again and fails when an answer differs; `--write` records anew. Both give the scripts the same resource limits and no other descriptors than the three standard ones, whatever the machine has. A script whose answer depends on the machine (its name, its processor, its coreutils) does not belong in the file.
 - The engine's own unit tests run in CI: `cargo test --manifest-path vendor/brush/Cargo.toml`.
 - Clippy and the compiler refuse any warning in the engine, as in lajush.
 
@@ -37,6 +37,10 @@ One server process runs the commands of all sessions. Of what a command changes,
 - `$$` is the server's process ID. A program that signals it (`/bin/kill -9 $$`) does end the process: see [Architecture](architecture.md).
 
 What a command leaves running goes on in the MCP server until its session or the server ends; `lajush run` ends it with the command. On Linux the server takes in programs that lose their parent or detach themselves, collects them when they end, and ends them with itself. At most 1,024 shell tasks run at once.
+
+## Ctrl-C and other interrupts
+
+While the shell waits for a program, a pipeline or a `( … )`, Ctrl-C (`SIGINT`) is for what runs there. The shell goes on if that chose to go on, and ends with it if the signal ended it; a `trap` for `INT` runs either way. When the shell itself is at work, in a loop, in `read`, in `wait`, it ends at once. Background jobs ignore `SIGINT` and `SIGQUIT`, as in bash, except a function or built-in command started on its own with `&`, which heeds `SIGINT`. The process decides in the signal's handler ([`src/os_signals.rs`](../src/os_signals.rs), on Windows the console's, [`src/os_signals_windows.rs`](../src/os_signals_windows.rs)), so the answer does not depend on which of the two, the program's end or the signal, the shell hears of first.
 
 ## What differs from bash
 

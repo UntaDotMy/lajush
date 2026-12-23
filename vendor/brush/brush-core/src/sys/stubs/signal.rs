@@ -41,9 +41,12 @@ impl Signal {
     pub fn iterator() -> impl Iterator<Item = Self> {
         Self::ALL.iter().copied()
     }
+}
 
-    /// Creates a `Signal` from a string representation.
-    pub fn from_str(s: &str) -> Result<Self, error::Error> {
+impl std::str::FromStr for Signal {
+    type Err = error::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::iterator()
             .find(|signal| signal.as_str() == s)
             .ok_or_else(|| error::ErrorKind::InvalidSignal(s.into()).into())
@@ -58,11 +61,6 @@ impl TryFrom<i32> for Signal {
             .find(|signal| *signal as i32 == value)
             .ok_or_else(|| error::ErrorKind::InvalidSignal(std::format!("{value}")).into())
     }
-}
-
-/// Returns what bash says of a program that a signal ended; no signal does on this platform.
-pub(crate) const fn describe(_signal: i32) -> Option<&'static str> {
-    None
 }
 
 pub(crate) fn continue_process(_pid: sys::process::ProcessId) -> Result<(), error::Error> {
@@ -129,12 +127,6 @@ pub(crate) fn tstp_signal_listener() -> Result<FakeSignal, error::Error> {
 
 pub(crate) fn chld_signal_listener() -> Result<FakeSignal, error::Error> {
     Ok(FakeSignal::new())
-}
-
-/// Waits for Ctrl-C; on this platform, it never arrives.
-pub async fn await_ctrl_c() -> std::io::Result<()> {
-    FakeSignal::new().recv().await;
-    Ok(())
 }
 
 pub(crate) fn mask_sigttou() -> Result<(), error::Error> {

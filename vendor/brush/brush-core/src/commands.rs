@@ -709,7 +709,10 @@ pub(crate) fn execute_external_command(
     );
 
     let refused = match context.shell.process_launcher().spawn(request) {
-        Ok(child) => return Ok(ExecutionSpawnResult::StartedProcess(child)),
+        Ok(child) => {
+            let child = child.started_by(context.shell.signals());
+            return Ok(ExecutionSpawnResult::StartedProcess(child));
+        }
         Err(refused) => refused,
     };
 
@@ -724,7 +727,10 @@ pub(crate) fn execute_external_command(
     request.process_group = process_group;
     let refusal = match scripts::run_as_script(context.shell, executable_path, refused, request) {
         Ok(request) => match context.shell.process_launcher().spawn(request) {
-            Ok(child) => return Ok(ExecutionSpawnResult::StartedProcess(child)),
+            Ok(child) => {
+                let child = child.started_by(context.shell.signals());
+                return Ok(ExecutionSpawnResult::StartedProcess(child));
+            }
             Err(error) => scripts::Refusal {
                 error,
                 is_missing: false,
@@ -768,9 +774,13 @@ const BROKEN_PIPE: traps::TrapSignal = traps::TrapSignal::Signal(sys::signal::Si
 
 async fn execute_builtin_command<SE: extensions::ShellExtensions>(
     builtin: &builtins::Registration<SE>,
-    context: ExecutionContext<'_, SE>,
+    mut context: ExecutionContext<'_, SE>,
     args: Vec<CommandArg>,
 ) -> Result<ExecutionResult, error::Error> {
+    if !builtin.is_program() && std::mem::take(&mut context.params.is_job_command) {
+        context.shell.traps_mut().heed_interrupts();
+    }
+
     // In POSIX mode, special builtins that return errors are to be treated as fatal.
     // A condition is what a failure is for.
     let mark_errors_fatal = builtin.is_special()
@@ -779,6 +789,7 @@ async fn execute_builtin_command<SE: extensions::ShellExtensions>(
 
     let signals = context.shell.signals().clone();
     context.shell.limits().enter();
+    let _waiting = builtin.is_program().then(|| signals.wait_for_children());
     match builtin.execute(context, args).await {
         Ok(result) => Ok(result),
         Err(e) => {
@@ -809,7 +820,7 @@ pub(crate) async fn invoke_shell_function(
 ) -> Result<ExecutionSpawnResult, error::Error> {
     let ast::FunctionBody(body, redirects) = &function.definition().body;
 
-    // As a background job, bash runs a function without ignoring the interrupts.
+    // As a background job, bash runs a function without ignoring `INT`.
     if std::mem::take(&mut context.params.is_job_command) {
         context.shell.traps_mut().heed_interrupts();
     }
@@ -877,6 +888,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
 ) -> Result<String, error::Error> {
     // Instantiate a subshell to run the command in.
     let mut subshell = shell.clone();
+    subshell.signals().stands_apart();
 
     // Command substitutions don't inherit errexit by default. Only inherit it when
     // command_subst_inherits_errexit is enabled, otherwise disable errexit in the subshell.

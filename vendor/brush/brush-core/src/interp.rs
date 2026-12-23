@@ -341,6 +341,10 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     cloned_params.is_whole_shell = cloned_ao_list.additional.is_empty();
     if !shell.options().enable_job_control {
         cloned_shell.traps_mut().ignore_interrupts();
+        // Known before the job begins, for one that's interrupted before it does.
+        if calls_own_command(&cloned_ao_list, &cloned_shell) {
+            cloned_shell.traps_mut().heed_interrupts();
+        }
         cloned_params.is_in_job = cloned_params.is_whole_shell;
     }
 
@@ -383,6 +387,24 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
         command_line,
         jobs::JobState::Running,
     ))
+}
+
+/// Whether a background job is one call of a function or builtin that it names outright.
+fn calls_own_command(
+    ao_list: &ast::AndOrList,
+    shell: &Shell<impl extensions::ShellExtensions>,
+) -> bool {
+    let [ast::Command::Simple(command)] = ao_list.first.seq.as_slice() else {
+        return false;
+    };
+    ao_list.additional.is_empty()
+        && command.word_or_name.as_ref().is_some_and(|word| {
+            shell.funcs().get(&word.value).is_some()
+                || shell
+                    .builtins()
+                    .get(&word.value)
+                    .is_some_and(|builtin| builtin.is_enabled() && !builtin.is_program())
+        })
 }
 
 /// Whether a background job is one command whose own redirections replace its standard
@@ -823,6 +845,7 @@ async fn wait_for_pipeline_processes_and_update_status(
     let is_single = pipeline.seq.len() == 1;
     let has_job_control = shell.options().enable_job_control && !shell.is_subshell();
     let mut stopped_by = None;
+    let mut waiting = (!is_single).then(|| shell.signals().wait_for_children());
     while let Some(mut child) = process_spawn_results.pop_front() {
         let is_child = !is_single || matches!(child, ExecutionSpawnResult::StartedProcess(_));
         if has_job_control {
@@ -837,6 +860,9 @@ async fn wait_for_pipeline_processes_and_update_status(
         match wait_result {
             ExecutionWaitResult::Completed(current_result) => {
                 result = current_result;
+                if let Some(waiting) = &mut waiting {
+                    waiting.child_ended(result.ended_by);
+                }
                 if is_child {
                     shell.note_child_ended();
                 }
@@ -905,7 +931,7 @@ fn report_ended_by(
     shell: &Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) {
-    if let Some(description) = sys::signal::describe(signal)
+    if let Some(description) = crate::signals::describe(signal)
         && let Some(mut stderr) = params.try_stderr(shell)
     {
         let _ = writeln!(stderr, "{description}: {command}");
@@ -996,8 +1022,10 @@ impl Execute for ast::CompoundCommand {
                 // Handle errors within the subshell context to prevent fatal errors
                 // from propagating to the parent shell.
                 let signals = Arc::clone(subshell.signals());
+                let mut waiting = shell.signals().wait_for_children();
                 let result = signals.run(list.execute(&mut subshell, params)).await;
                 let result = subshell.end_subshell(result, params).await;
+                waiting.child_ended(result.ended_by);
                 shell.note_child_ended();
                 Ok(result)
             }
@@ -1088,6 +1116,7 @@ impl Execute for ast::CoprocessCommand {
         let body = self.body.clone();
         let command_line = self.to_string();
         let signals = Arc::clone(child_shell.signals());
+        signals.stands_apart();
         let job_signals = Arc::clone(&signals);
         let parent_signals = Arc::clone(shell.signals());
         let job = async move {
@@ -2652,6 +2681,7 @@ fn setup_process_substitution(
     // completion.
     let subshell_cmd = subshell_cmd.to_owned();
     let signals = Arc::clone(subshell.signals());
+    signals.stands_apart();
     shell.task_spawner().spawn(async move {
         let result = signals
             .run(subshell_cmd.list.execute(&mut subshell, &child_params))

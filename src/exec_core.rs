@@ -178,7 +178,6 @@ pub async fn run_one(
     readers.read(Job { pipe: out_r, id, stdout: true, tell: tell.clone(), line: lines[0].clone() });
     readers.read(Job { pipe: err_r, id, stdout: false, tell, line: lines[1].clone() });
 
-    #[cfg(unix)]
     if matches!(others, Others::OwnJob(_)) {
         crate::os_signals::pass_on(shell.signals());
     }
