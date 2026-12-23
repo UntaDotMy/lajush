@@ -2463,7 +2463,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         s
     }
 
-    /// One `-printf` directive's text.
+    /// One `-printf` directive's text. @param spec: its flags, width and precision; @param conv: its letter; @param aux: the letter after `A`, `B`, `C` or `T`; @param e: the file found.
     fn directive(&mut self, spec: &Spec, conv: char, aux: char, e: &mut Entry) -> Vec<u8> {
         let text = |s: &str| spec.text(&rawbytes::encode(s));
         match conv {
