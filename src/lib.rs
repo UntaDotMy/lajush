@@ -8,6 +8,7 @@ mod backup;
 pub mod bash_cli;
 pub mod builtin_io;
 pub mod bundled;
+mod busy;
 pub mod cache;
 pub mod cat;
 pub(crate) mod cfmt;

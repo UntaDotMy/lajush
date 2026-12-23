@@ -18,6 +18,19 @@ function Get-PeMachine { param($path) try { $bytes = [IO.File]::ReadAllBytes($pa
 function Say($Message) { Write-Host $Message }
 function Die($Message) { throw "lajush installer: $Message" }
 
+# @param Act - moves or removes a file; done again while another program has that open (0x80070020), as a virus scanner has every new program for a moment.
+function Invoke-WhenFree { param([scriptblock]$Act)
+    $until = (Get-Date).AddSeconds(10)
+    while ($true) {
+        try { & $Act; return } catch {
+            $held = $false
+            for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e.HResult -eq -2147024864) { $held = $true } }
+            if (-not $held -or (Get-Date) -gt $until) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+
 function Add-ToUserPath {
     if ($env:LAJUSH_NO_PATH -eq "1") { return }
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -62,15 +75,15 @@ function Invoke-Uninstall {
     foreach ($copy in @("bash.exe", "sh.exe")) {
         $path = Join-Path $BinDir $copy
         if (Test-LajushCopy $path) {
-            Remove-Item -LiteralPath $path -Force
+            Invoke-WhenFree { Remove-Item -LiteralPath $path -Force }
         } elseif (Test-Path -LiteralPath $path) {
             Say "Left $path in place: it is not a lajush copy."
         }
     }
-    if (Test-Path -LiteralPath $Program) { Remove-Item -LiteralPath $Program -Force }
+    if (Test-Path -LiteralPath $Program) { Invoke-WhenFree { Remove-Item -LiteralPath $Program -Force } }
     Get-ChildItem -LiteralPath $BinDir -Filter ".lajush.tmp.*" -ErrorAction SilentlyContinue |
         Remove-Item -Force
-    if (Test-Path -LiteralPath $LibDir) { Remove-Item -LiteralPath $LibDir -Recurse -Force }
+    if (Test-Path -LiteralPath $LibDir) { Invoke-WhenFree { Remove-Item -LiteralPath $LibDir -Recurse -Force } }
     foreach ($dir in @((Join-Path $Prefix "lib"), $BinDir, $Prefix)) {
         if ((Test-Path -LiteralPath $dir) -and
             -not (Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
@@ -170,16 +183,16 @@ function Invoke-InstallFromRelease {
             # A running launcher cannot be overwritten on Windows; move it
             # aside first, and put it back if the swap fails.
             $aside = "$Program.old-$PID"
-            Move-Item -LiteralPath $Program -Destination $aside -Force
+            Invoke-WhenFree { Move-Item -LiteralPath $Program -Destination $aside -Force }
             try {
-                Move-Item -LiteralPath $staged -Destination $Program -Force
+                Invoke-WhenFree { Move-Item -LiteralPath $staged -Destination $Program -Force }
                 Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue
             } catch {
-                Move-Item -LiteralPath $aside -Destination $Program -Force
+                Invoke-WhenFree { Move-Item -LiteralPath $aside -Destination $Program -Force }
                 throw
             }
         } else {
-            Move-Item -LiteralPath $staged -Destination $Program -Force
+            Invoke-WhenFree { Move-Item -LiteralPath $staged -Destination $Program -Force }
         }
         Say "Installed $versionLine to $Program"
 

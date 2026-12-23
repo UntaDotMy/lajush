@@ -50,6 +50,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
+use crate::busy::rename_own;
 use crate::stamp::{Lane, Release};
 
 /// Where the releases are listed.
@@ -363,14 +364,8 @@ fn stage_version(root: &Path, release: &Release, url: &str, want: &str) -> Resul
     stage_version_wait(root, release, url, want, Duration::from_secs(35 * 60))
 }
 
-/// [`stage_version`] with the stage-lock wait given, for tests. The
-/// stage lock is held across the download (#25): two processes
-/// staging the same release no longer both download it — the second
-/// waits, then finds the version staged and downloads nothing. The
-/// lock order is stage, then swap (placement), never the reverse,
-/// and the swap lock is never held across a download. A holder that
-/// dies releases the OS lock at once; a live holder is waited for up
-/// to the bound, never stolen from.
+/// [`stage_version`] with the stage-lock wait given, for tests. The stage lock is held across the download (#25): two processes staging the same release no longer both download it — the second waits, then finds the version staged and downloads nothing. The lock order is stage, then swap (placement), never the reverse, and the swap lock is never held across a download. A holder that dies releases the OS lock at once; a live holder is waited for up to the bound, never stolen from.
+/// @param root: the versioned layout. @param release: what is staged. @param url: where it lies. @param want: its SHA-256. @param wait: how long another process may take.
 fn stage_version_wait(root: &Path, release: &Release, url: &str, want: &str, wait: Duration) -> Result<(), String> {
     let tag = release.tag();
     if crate::layout::read_pointer(root).as_deref() == Some(tag.as_str()) {
@@ -418,7 +413,7 @@ fn stage_version_wait(root: &Path, release: &Release, url: &str, want: &str, wai
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let target = crate::layout::version_exe(root, &tag);
-    std::fs::rename(&part, &target).map_err(|e| format!("cannot keep the update: {e}"))?;
+    rename_own(&part, &target).map_err(|e| format!("cannot keep the update: {e}"))?;
     for name in COPIES {
         crate::layout::link_or_copy(&target, &dir.join(name)).map_err(|e| {
             let _ = std::fs::remove_dir_all(&dir);
@@ -455,7 +450,7 @@ fn stage_single(exe: &Path, url: &str, want: &str, tag: &str) -> Result<(), Stri
     let _ = std::fs::remove_file(beside(exe, ".part"));
     let part = beside(exe, &format!(".part-{}", std::process::id()));
     download_checked(url, &part, want, tag)?;
-    std::fs::rename(&part, staged(exe)).map_err(|e| format!("cannot keep the update: {e}"))
+    rename_own(&part, &staged(exe)).map_err(|e| format!("cannot keep the update: {e}"))
 }
 
 /// Looks for a later release of `current`'s lane and, if there is one,
@@ -526,17 +521,8 @@ fn newest_staged_tag(root: &Path, exe: &Path) -> Option<String> {
     staged_tags_newest_first(root, exe).into_iter().next()
 }
 
-/// Puts a downloaded update in `exe`'s place, unless there is none or
-/// another process runs `exe`. Returns whether it did.
-///
-/// In the versioned layout the update is a version directory, and putting
-/// it in place is the atomic pointer swap to the newest staged version: no
-/// process is in the way of a swap, and a staged version that does not run
-/// is refused instead of being swapped to. Refused versions are skipped,
-/// newest first, so one bad staged version does not block an older good
-/// one — and a refused newest no longer wedges every later start on the
-/// same version. A failure that is not a refusal (a write that failed)
-/// is still an error. `Ok(false)` when no staged version applies.
+/// Puts a downloaded update in `exe`'s place, unless there is none or another process runs `exe`. Returns whether it did. In the versioned layout the update is a version directory, and putting it in place is the atomic pointer swap to the newest staged version: no process is in the way of a swap, and a staged version that does not run is refused instead of being swapped to. Refused versions are skipped, newest first, so one bad staged version does not block an older good one — and a refused newest no longer wedges every later start on the same version. A failure that is not a refusal (a write that failed) is still an error. `Ok(false)` when no staged version applies.
+/// @param exe: the program.
 fn apply_staged(exe: &Path) -> Result<bool, String> {
     if let Some(root) = crate::layout::root_for(exe) {
         for tag in staged_tags_newest_first(&root, exe) {
@@ -578,9 +564,9 @@ fn apply_staged(exe: &Path) -> Result<bool, String> {
     }
     let old = beside(exe, ".old");
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(exe, &old).map_err(|e| format!("cannot move the old program aside: {e}"))?;
-    if let Err(e) = std::fs::rename(&staged, exe) {
-        let _ = std::fs::rename(&old, exe);
+    rename_own(exe, &old).map_err(|e| format!("cannot move the old program aside: {e}"))?;
+    if let Err(e) = rename_own(&staged, exe) {
+        let _ = rename_own(&old, exe);
         return Err(format!("cannot put the update in place: {e}"));
     }
     for problem in update_copies(exe, &old) {
@@ -617,14 +603,8 @@ const COPIES: [&str; 2] = ["bash.exe", "sh.exe"];
 #[cfg(unix)]
 const COPIES: [&str; 2] = ["bash", "sh"];
 
-/// After `exe` was updated, with its previous program now at `old`: each copy
-/// of the previous program beside it, named as in [`COPIES`], becomes a copy
-/// of the new one. The copy is moved aside first (to `<copy>.old`), so one
-/// that runs goes on running. Returns what could not be done.
-///
-/// In the versioned layout the copies beside the launcher are copies of
-/// the launcher, which dispatches through the pointer, so they are made
-/// sure to exist rather than replaced (see [`update_copies_layout`]).
+/// After `exe` was updated, with its previous program now at `old`: each copy of the previous program beside it, named as in [`COPIES`], becomes a copy of the new one. The copy is moved aside first (to `<copy>.old`), so one that runs goes on running. Returns what could not be done. In the versioned layout the copies beside the launcher are copies of the launcher, which dispatches through the pointer, so they are made sure to exist rather than replaced (see [`update_copies_layout`]).
+/// @param exe: the new program. @param old: the previous one.
 fn update_copies(exe: &Path, old: &Path) -> Vec<String> {
     if crate::layout::root_for(exe).is_some() {
         return update_copies_layout(exe);
@@ -638,12 +618,12 @@ fn update_copies(exe: &Path, old: &Path) -> Vec<String> {
         }
         let aside = beside(&copy, ".old");
         let _ = std::fs::remove_file(&aside);
-        if let Err(e) = std::fs::rename(&copy, &aside) {
+        if let Err(e) = rename_own(&copy, &aside) {
             problems.push(format!("cannot move {} aside to update it: {e}", copy.display()));
             continue;
         }
         if let Err(e) = std::fs::copy(exe, &copy) {
-            let _ = std::fs::rename(&aside, &copy);
+            let _ = rename_own(&aside, &copy);
             problems.push(format!("cannot update {}: {e}", copy.display()));
         }
     }
@@ -670,15 +650,8 @@ fn update_copies_layout(exe: &Path) -> Vec<String> {
     problems
 }
 
-/// Moves a single-file release install into the versioned layout (see
-/// [`crate::layout`]), returning the versioned binary's path when it did.
-/// Nothing happens for a build already in the layout, a `dev` build (which
-/// has no release tag to name its directory), or a program not in a `bin`
-/// directory (no conventional prefix to lay out under): those keep the
-/// single-file behaviour. The running program keeps running from its old
-/// file, renamed aside and taken away at the next server start when the
-/// platform would not delete it while it runs; the next process starts
-/// through the launcher.
+/// Moves a single-file release install into the versioned layout (see [`crate::layout`]), returning the versioned binary's path when it did. Nothing happens for a build already in the layout, a `dev` build (which has no release tag to name its directory), or a program not in a `bin` directory (no conventional prefix to lay out under): those keep the single-file behaviour. The running program keeps running from its old file, renamed aside and taken away at the next server start when the platform would not delete it while it runs; the next process starts through the launcher.
+/// @param exe: the program.
 pub fn ensure_layout(exe: &Path) -> Result<Option<PathBuf>, String> {
     if crate::layout::root_for(exe).is_some() {
         return Ok(None);
@@ -713,14 +686,14 @@ pub fn ensure_layout(exe: &Path) -> Result<Option<PathBuf>, String> {
     // to the versioned binary (a copy when the volume refuses a link).
     let aside = beside(exe, ".old");
     let _ = std::fs::remove_file(&aside);
-    std::fs::rename(exe, &aside).map_err(|e| {
+    rename_own(exe, &aside).map_err(|e| {
         format!(
             "cannot move {} aside to put the launcher in its place: {e}; the versioned layout is already in place, run again",
             exe.display()
         )
     })?;
     if let Err(e) = crate::layout::link_or_copy(&versioned, exe) {
-        let _ = std::fs::rename(&aside, exe);
+        let _ = rename_own(&aside, exe);
         return Err(format!("cannot put the launcher at {}: {e}", exe.display()));
     }
     // On Windows this fails while the program runs; the next server start

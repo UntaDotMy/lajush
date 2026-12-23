@@ -30,18 +30,18 @@ pub(crate) fn describe(e: &io::Error) -> String {
 
 /// Moves a file over another; a read-only one and a link to a folder are replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
 pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
-    let done = writable_for(to, || std::fs::rename(from, to));
+    let done = writable_for(to, || crate::busy::rename(from, to));
     #[cfg(windows)]
     if done.is_err() && to.symlink_metadata().is_ok_and(|meta| std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type())) {
         std::fs::remove_dir(to)?;
-        return std::fs::rename(from, to);
+        return crate::busy::rename(from, to);
     }
     done
 }
 
 /// Removes a file or a link. Windows has links to folders apart, and refuses them where a file is to be removed; with a `/` at its end a name is a folder. @param path: the file.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
-    let done = std::fs::remove_file(path);
+    let done = crate::busy::remove_file(path);
     #[cfg(windows)]
     if done.is_err() {
         use std::os::windows::fs::FileTypeExt;

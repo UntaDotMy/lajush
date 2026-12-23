@@ -503,7 +503,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             std::fs::set_permissions(&*part, m.permissions())?;
         }
         drop(old);
-        Ok(std::fs::rename(&*part, &target)?)
+        Ok(crate::busy::rename(&part, &target)?)
     });
     match placed {
         Ok(()) => status,

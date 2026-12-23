@@ -493,7 +493,7 @@ mod windows {
         if !from.symlink_metadata()?.is_dir() {
             for_file(from).and_then(|()| for_file(to))?;
         }
-        std::fs::rename(from, to).map_err(|e| renamed(from, to, e))
+        crate::busy::rename(from, to).map_err(|e| renamed(from, to, e))
     }
 
     /// Gives a file the name of another, which is gone then; a folder takes the place of an empty one. @param from: the file; @param to: the other.
@@ -520,11 +520,11 @@ mod windows {
         rename_new(from, &aside)?;
         let done = rename_new(to, from).and_then(|()| {
             rename_new(&aside, to).inspect_err(|_| {
-                let _ = std::fs::rename(from, to);
+                let _ = crate::busy::rename(from, to);
             })
         });
         done.inspect_err(|_| {
-            let _ = std::fs::rename(&aside, from);
+            let _ = crate::busy::rename(&aside, from);
         })
     }
 

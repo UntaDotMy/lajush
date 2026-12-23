@@ -704,6 +704,11 @@ published version.
   program with the copy.
 - On Windows `ls`, `stat` and `find` could not look at a file whose path is
   longer than 260 characters.
+- On Windows the installer, `lajush install`, updates, `mv`, `rm`, `ln -b`,
+  `sed -i`, `patch` and `zip` wait for a file that another program reads for a
+  moment, as virus scanners read every new program. They gave up at once with
+  "being used by another process", and an installation could be left without its
+  `bash.exe`.
 - Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
   the times of a zone that no program would have been told of.
 - `timeout` ends a command also where what started lajush ignores the signal, as

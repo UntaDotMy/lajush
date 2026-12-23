@@ -345,7 +345,7 @@ impl Links<'_, '_> {
         let mut kept = None;
         if self.o.backup.is_on() {
             let backup = self.o.backup.name(self.io, name);
-            match std::fs::rename(path, self.io.path(&backup)) {
+            match crate::busy::rename(path, &self.io.path(&backup)) {
                 Ok(()) => kept = Some(backup),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(Some((format!("cannot backup {to}"), Some(e)))),
