@@ -141,6 +141,9 @@ codegen-units = 1
 strip = true
 # panic stays "unwind": a panicking job must not kill the server
 
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release.package]
 brush-coreutils-builtins.opt-level = "s"
 clap_builder.opt-level = "s"

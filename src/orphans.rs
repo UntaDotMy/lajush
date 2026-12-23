@@ -4,9 +4,9 @@
 use std::process::{Child, Command};
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Group, adopt, adopted, came_since, clock, end, end_since, start_of, started};
+pub(crate) use linux::{Group, adopt, adopted, came_since, clock, end, end_since, gone, start_of, started};
 #[cfg(not(target_os = "linux"))]
-pub(crate) use other::{adopted, came_since, clock, end, end_since, start_of, started};
+pub(crate) use other::{adopted, came_since, clock, end, end_since, gone, start_of, started};
 
 /// Starts a process that the caller waits for. @param command: the process.
 pub(crate) fn spawn(command: &mut Command) -> std::io::Result<Child> {
@@ -160,12 +160,34 @@ mod linux {
         }
     }
 
+    /// Waits until a child that is ending has ended, and leaves it as it is: its pipes close first, and what it started comes here last. @param pid: the child.
+    pub(crate) fn gone(pid: u32) {
+        let begun = Instant::now();
+        while begun.elapsed() < TO_END * 4 {
+            // SAFETY: an all-zero siginfo_t is valid, and waitid only writes to it.
+            let (done, ended) = unsafe {
+                let mut info: libc::siginfo_t = std::mem::zeroed();
+                let done = libc::waitid(libc::P_PID, pid, &raw mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG);
+                (done, info.si_pid() != 0)
+            };
+            let is_interrupted = done != 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted;
+            if ended || done != 0 && !is_interrupted {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Ends the programs that came here, and what they started: asked first, then killed.
+    /// The system's list can leave out one that follows a child collected while it is read, so it is read twice.
     pub(crate) fn end() {
         let begun = Instant::now();
         let mut asked = Vec::new();
         while begun.elapsed() < TO_END * 2 {
             let mut left = adopted();
+            left.extend(adopted());
+            left.sort_unstable();
+            left.dedup();
             left.retain(|&pid| crate::job::process_alive(pid));
             if left.is_empty() {
                 return;
@@ -183,10 +205,18 @@ mod linux {
         }
     }
 
-    /// Kills the programs that came here since some time: a core that died left them. @param before: what [`adopted`] gave then.
+    /// Kills the programs that came here since some time, and waits until they are gone: a core that died left them. @param before: what [`adopted`] gave then.
     pub(crate) fn end_since(before: &[u32]) {
-        let new = adopted().into_iter().filter(|pid| !before.contains(pid)).collect();
-        with_descendants(new).into_iter().for_each(kill_process);
+        let begun = Instant::now();
+        while begun.elapsed() < TO_END {
+            let mut new = adopted();
+            new.retain(|pid| !before.contains(pid) && crate::job::process_alive(*pid));
+            if new.is_empty() {
+                return;
+            }
+            with_descendants(new).into_iter().for_each(kill_process);
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// The process group that the programs of one command share, so that what one sends to its group (`kill 0`) reaches them and not the server. None of them
@@ -308,9 +338,30 @@ mod other {
         false
     }
 
+    /// What a child started does not come here. @param _pid: unused.
+    pub(crate) fn gone(_pid: u32) {}
+
     /// There is nothing to end.
     pub(crate) fn end() {}
 
     /// There is nothing to end. @param _before: unused.
     pub(crate) fn end_since(_before: &[u32]) {}
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    /// A child's pipes close before it has ended.
+    #[test]
+    fn a_child_that_is_ending_is_waited_for() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exec >&-; exec /bin/sleep 0.2"]).stdin(Stdio::null()).stdout(Stdio::piped());
+        let mut child = super::spawn(&mut command).unwrap();
+        let _none = child.stdout.take().unwrap().read_to_end(&mut Vec::new()).unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        super::gone(child.id());
+        assert!(child.try_wait().unwrap().is_some());
+    }
 }
