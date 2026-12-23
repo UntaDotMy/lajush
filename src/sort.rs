@@ -16,7 +16,7 @@ use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, maybe_quote, os_error_text, quote};
-use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
 use crate::stop::{Here, Watched, caught, check as check_stop, turn};
 
 const SPEC: Spec = Spec {
@@ -495,24 +495,34 @@ enum Stop {
 enum Piece {
     Args(Vec<String>),
     Traditional(Result<Key, String>),
+    /// A file, whatever it looks like.
+    File(String),
 }
 
-/// Splits `args` at obsolete keys, which GNU reads in place of option
-/// scanning, and drops `-y` with what it swallows.
+/// Splits `args` at obsolete keys, which GNU reads in place of option scanning, and drops `-y` with what it swallows. After a file, `POSIXLY_CORRECT` leaves `-o` alone as an option, and only where nothing is checked.
+/// @param args: the command line.
 fn pieces(args: &[String]) -> Vec<Piece> {
     let mut out = Vec::new();
     let mut run = Vec::new();
     let mut i = 0;
     let mut ended = false;
+    let (mut has_file, mut checks) = (false, false);
     while i < args.len() {
         let arg = &args[i];
         i += 1;
-        if ended || arg == "-" {
+        let is_output = !checks && arg.starts_with("-o") && (arg.len() > 2 || i < args.len());
+        let is_file = arg == "-" || !arg.starts_with('-') && !(arg.starts_with('+') && traditional_start(arg).is_some());
+        if !ended && is_in_order() && (is_file || has_file && !is_output) {
+            has_file = true;
+            out.push(Piece::Args(std::mem::take(&mut run)));
+            out.push(Piece::File(arg.clone()));
+        } else if ended || is_file {
             run.push(arg.clone());
         } else if arg == "--" {
             ended = true;
             run.push(arg.clone());
         } else if let Some(long) = arg.strip_prefix("--") {
+            checks |= "check".starts_with(long.split('=').next().unwrap_or(long));
             run.push(arg.clone());
             if !long.contains('=') {
                 let exact = SPEC.long.iter().find(|(l, _)| *l == long);
@@ -528,6 +538,7 @@ fn pieces(args: &[String]) -> Vec<Piece> {
             let mut takes_next = false;
             for (at, c) in cluster.char_indices() {
                 if !SPEC.valued.contains(c) {
+                    checks |= matches!(c, 'c' | 'C');
                     kept.push(c);
                     continue;
                 }
@@ -564,8 +575,6 @@ fn pieces(args: &[String]) -> Vec<Piece> {
                 None => Ok(key),
             };
             out.push(Piece::Traditional(key.map(|k| Key { traditional_used: true, ..k })));
-        } else {
-            run.push(arg.clone());
         }
     }
     out.push(Piece::Args(run));
@@ -596,6 +605,10 @@ fn parse(args: &[String]) -> Result<Options, Stop> {
         let run = match piece {
             Piece::Traditional(key) => {
                 o.keys.push(key.map_err(Stop::Fatal)?);
+                continue;
+            }
+            Piece::File(file) => {
+                o.files.push(file);
                 continue;
             }
             Piece::Args(run) => run,
@@ -2101,10 +2114,11 @@ native byte values.
 impl<SE: ShellExtensions> Builtin<SE> for Sort {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         // The raw text: `-t` and the keys take the bytes the shell carries.
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
-        let result = parse(&args).and_then(|o| run(&context, o));
+        let result = crate::builtin_io::scanned(&context, || parse(&args)).and_then(|o| run(&context, o));
         let status = match result {
             Ok(status) => status,
             Err(Stop::Help) => print(&context, USAGE),

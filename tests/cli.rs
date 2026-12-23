@@ -74,6 +74,21 @@ fn timeout_ends_the_whole_process_tree() {
     assert!(start.elapsed() < std::time::Duration::from_secs(30), "took {:?}", start.elapsed());
 }
 
+/// The command heeds the signal of `timeout` even where its starter ignores it, as a background job of a shell ignores `INT`; others stay ignored. The answers are GNU's.
+#[cfg(unix)]
+#[test]
+fn timeout_ends_a_command_whose_starter_ignores_the_signal() {
+    let script = "trap '' INT TERM HUP
+timeout 0.3 sleep 20; echo $?
+timeout -s INT 0.3 sleep 20; echo $?
+timeout -s INT --preserve-status 0.3 sleep 20; echo $?
+timeout -s INT 9 sh -c 'kill -HUP $$; kill -TERM $$; echo ignored; kill -INT $$; echo no'; echo $?";
+    let start = std::time::Instant::now();
+    let out = lajush().args(["run", script]).output().expect("run lajush");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "124\n124\n130\nignored\n130\n", "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(start.elapsed() < std::time::Duration::from_secs(15), "took {:?}", start.elapsed());
+}
+
 /// A job that waits in `sleep` when its shell ends must not take that for the
 /// end of its `sleep` and run its next command.
 #[test]

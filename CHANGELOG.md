@@ -9,7 +9,8 @@ published version.
 ### Added
 
 - `CONTRIBUTORS.md`, linked from the README, lists everyone whose pull
-  request was merged or whose issue proved right.
+  request was merged or whose issue proved right. The README shows their
+  pictures and their number in a badge.
 - `lajush install` sets up eleven more clients, 22 in all: Gemini CLI
   (`gemini`), Qwen Code (`qwen`), GitHub Copilot CLI (`copilot-cli`),
   Droid (`droid`), Kiro (`kiro`), Qoder (`qoder`), Kilo Code (`kilo`),
@@ -613,6 +614,49 @@ published version.
 
 ### Fixed
 
+- Commands that write now do on Windows what they do in Git Bash (#166):
+  - `pwd`, `$PWD`, `$OLDPWD`, `$HOME`, `$TMPDIR`, `~`, `command -v`, `type`
+    and `hash` give paths with `/`. With `\`, `x=$(pwd); echo ${x##*/}`
+    printed the whole path;
+  - `sed -i` edits a read-only file, which stays read-only. It gave status 4
+    and left a `sedXXXXXX` file behind. `gzip -f`, `gunzip -f`, `gzip` and
+    `tar -x` had the same trouble;
+  - `x/..` names nothing where there is no folder `x`: `rm -rf x/../dir`
+    removed `dir`. `link/..` is the folder of what the link leads to;
+  - `tar` reads member names such as `/c/dir/f` as the file they name.
+- `touch` is lajush's own, compared with GNU's: every CI run replays 88
+  answers recorded from coreutils 9.12. The bundled copy read `-d 'DATE TIME'`
+  as UTC, on Linux too, and left out the files after one that failed (#166).
+- `realpath`, `readlink` and `mktemp` are lajush's own too, compared with GNU's
+  the same way, and run in process. On Windows they give paths with `/`; the
+  bundled copies gave `\`, and `$(mktemp -d)` with it in every script that
+  asked for a folder of its own (#166). `realpath` gives each name as its folder
+  has it there, whatever letters or short name (`RUNNER~1`) it was asked with.
+- `rm`, `ln`, `mkdir`, `rmdir`, `unlink` and `link` are lajush's own as well and
+  run in process, where each call of the bundled copies started a program
+  (about 10 ms). On Windows `rm -rf` failed on a link to a folder, and
+  `ln -s d/e x` made a link that Windows cannot follow.
+- Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
+  the times of a zone that no program would have been told of.
+- `timeout` ends a command also where what started lajush ignores the signal, as
+  a script's background jobs ignore `INT`: the command went on to its end.
+- `POSIXLY_CORRECT` counts in the built-in commands (options end at the first
+  operand, `ls -s` counts in 512 bytes, a no-break space ends no word of `wc`)
+  and in the shell, which is in POSIX mode while it is set, as bash is.
+- In POSIX mode, and so in every `sh script`, aliases are expanded, errors count
+  in `$(…)` under `set -e`, and an assignment before a special built-in
+  (`X=1 export Y`, `X=1 :`) stays. A script that `sh` runs could not use its
+  own aliases.
+- "Operation not permitted" is no longer worded as "Permission denied" by the
+  small commands, and what a command says of an error comes after what it had
+  printed before.
+- "File exists" and "Invalid argument" are said in the system's words; some
+  built-ins said "Already exists" and "Invalid input".
+- A command whose standard output is closed (`cmd >&-`) or cannot take what
+  is written says why and gives GNU's status; one that has nothing to write
+  no longer fails.
+- A redirection that fails names the file as it was written, as bash does,
+  and not its whole path.
 - The built-in `find` reads `/c/dir` as `C:/dir` on Windows, as `ls`, `cat` and
   the shell do, for its starting folders and for the files its tests name
   (`-newer`, `-samefile`). It answered "No such file or directory", which

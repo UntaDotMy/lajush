@@ -78,3 +78,6 @@ ls -R --quoting-style=shell-escape 'q d'
 ls -m --quoting-style=shell-escape 'q d'
 ls -Q 'q d' sub
 ls -R h sub
+# POSIXLY_CORRECT, and variables that are not exported
+mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls p -l; echo "[$?]"; rm -r p
+mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls -1 p; echo "[$?]"; rm -r p

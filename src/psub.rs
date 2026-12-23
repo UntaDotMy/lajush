@@ -252,8 +252,8 @@ impl Launcher {
         }
         Ok(match work {
             Some(work) => {
-                let work = Arc::clone(work);
-                child.watch_stops(move |signal| work.program_stopped(signal))
+                let (work, pid) = (Arc::clone(work), child.pid().and_then(|pid| u32::try_from(pid).ok()));
+                child.watch_stops(move |signal| work.program_stopped(pid, signal))
             }
             None => child,
         })

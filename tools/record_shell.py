@@ -1,5 +1,5 @@
 """Bash's own answers to the scripts in tests/shell/bash.json, which tests/shell.rs replays through lajush: checks them against the bash of this machine, which has to be the version the file names; `--write` records them anew. A script that answers otherwise is asked again alone: one that waits a tenth of a second for another program can be late on a busy machine.
-To add a script, append an object with `run` (and `"stdin": true` for a script given on standard input, not after `-c`) to `cases`, then use `--write`. A script that lajush does not yet answer as bash does stands under `differing`."""
+To add a script, append an object with `run` (and `"stdin": true` for a script given on standard input, not after `-c`) to `cases`, then use `--write`. A script that lajush does not yet answer as bash does stands under `differing`. An answer that names today's date is refused, for it would be another tomorrow."""
 import argparse
 import concurrent.futures
 import functools
@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 CASES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "shell", "bash.json")
 BASH = "/bin/bash"
@@ -47,6 +48,11 @@ def set_limits():
         resource.setrlimit(kind, (soft, resource.getrlimit(kind)[1] if hard is None else hard))
 
 
+def names_today(text):
+    """Whether an answer has today's date in one of the usual forms. @param text: the answer."""
+    return any(time.strftime(form, time.gmtime()) in text for form in ("%b %d", "%b %e", "%m/%d", "%m-%d", "|%Y", "[%Y"))
+
+
 def dump(recorded):
     """The file's text, one case to a line. @param recorded: bash's version, and the two lists of cases with their answers."""
     lists = (f'"{name}": [\n' + ",\n".join(json.dumps(case, ensure_ascii=False) for case in recorded[name]) + "\n]" for name in LISTS)
@@ -74,6 +80,8 @@ def main():
             now = answer(BASH, case)
         if now is None:
             sys.exit(f"no answer to {asked}")
+        if now != {key: case.get(key) for key in now} and names_today(now["out"]):
+            sys.exit(f"the answer names today's date: {asked} {now}")
         if {**asked, **now} != case:
             wrong += 1
             print(f"{asked}\n  recorded {({key: case.get(key) for key in now})}\n  now      {now}")

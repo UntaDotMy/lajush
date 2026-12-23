@@ -45,6 +45,7 @@ mod state;
 mod traps;
 
 pub use builder::{CreateOptions, ShellBuilder, ShellBuilderState};
+pub use fs::path_in;
 pub use initscripts::{ProfileLoadBehavior, RcLoadBehavior};
 pub use state::ShellState;
 
@@ -302,7 +303,9 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             args: options.shell_args.unwrap_or_default(),
             version: options.shell_version,
             product_display_str: options.shell_product_display_str,
-            working_dir: options.working_dir.map_or_else(std::env::current_dir, Ok)?,
+            working_dir: crate::sys::fs::shell_path(
+                options.working_dir.map_or_else(std::env::current_dir, Ok)?,
+            ),
             builtins: options.builtins,
             parser_impl: options.parser,
             key_bindings: options.key_bindings,
@@ -330,6 +333,8 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         for (var_name, var_value) in options.vars {
             shell.env.set_global(var_name, var_value)?;
         }
+        let is_posix = shell.options.posix_mode || shell.env.asks_for_posix();
+        shell.set_posix_mode(is_posix)?;
 
         // Set up history, if relevant. The history file itself is loaded later, once startup
         // files have run, since they may change HISTFILE.

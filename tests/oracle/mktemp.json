@@ -1,0 +1,112 @@
+{
+  "oracle": {
+    "version": "mktemp (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/mktemp",
+    "locale": "C.UTF-8",
+    "commit": "3ca718cc26939747740cdc5cf5a9c467a2696894"
+  },
+  "cases": [
+    {
+      "cmd": "mktemp a.XX; echo $?; mktemp ''; echo $?; mktemp a; echo $?; mktemp aXXXb/c; echo $?; mktemp aXXXbXX; echo $?",
+      "stdout": "1\n1\n1\n1\n1\n",
+      "stderr": "mktemp: too few X's in template ‘a.XX’\nmktemp: too few X's in template ‘’\nmktemp: too few X's in template ‘a’\nmktemp: invalid suffix ‘b/c’, contains directory separator\nmktemp: too few X's in template ‘aXXXbXX’\n",
+      "status": 0
+    },
+    {
+      "cmd": "mktemp aXXX bXXX; echo $?",
+      "stdout": "1\n",
+      "stderr": "mktemp: too many templates\nTry 'mktemp --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mktemp --suffix=b aXXXc; echo $?; mktemp --suffix=a/b aXXX; echo $?; mktemp --suffix= aXXX | sed 's/a.../aXXX/'; mktemp --suffix=.txt aXXX | sed 's/a.*\\./a./'; ls | wc -l; cd ..; rm -rf t",
+      "stdout": "1\n1\naXXX\na.txt\n2\n",
+      "stderr": "mktemp: with --suffix, template ‘aXXXc’ must end in X\nmktemp: invalid suffix ‘a/b’, contains directory separator\n",
+      "status": 0
+    },
+    {
+      "cmd": "mktemp -t a/bXXX; echo $?; mktemp -p . /aXXX; echo $?; mktemp --tmpdir /aXXX; echo $?",
+      "stdout": "1\n1\n1\n",
+      "stderr": "mktemp: invalid template, ‘a/bXXX’, contains directory separator\nmktemp: invalid template, ‘/aXXX’; with --tmpdir, it may not be absolute\nmktemp: invalid template, ‘/aXXX’; with --tmpdir, it may not be absolute\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; TMPDIR=. mktemp | sed 's/tmp\\..*/tmp./'; TMPDIR=. mktemp -t abXXXX | sed 's/ab.*/ab/'; TMPDIR=. mktemp -d | wc -c; ls | wc -l; cd ..; rm -rf t",
+      "stdout": "./tmp.\n./ab\n17\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mkdir d; mktemp -p d | sed 's/tmp\\..*/tmp./'; mktemp -d --tmpdir=d fooXXXXX.dir | sed 's/foo.*\\./foo./'; mktemp -p d/ aXXX | sed 's/a.*/a/'; ls d | wc -l; cd ..; rm -rf t",
+      "stdout": "d/tmp.\nd/foo.dir\nd/a\n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mkdir d; TMPDIR=no mktemp -t -p d aXXX; echo $?; TMPDIR= mktemp -t -p d aXXX | sed 's/a.*/a/'; TMPDIR=no mktemp -p d aXXX | sed 's/a.*/a/'; TMPDIR=d mktemp -p '' aXXX | sed 's/a.*/a/'; ls d | wc -l; cd ..; rm -rf t",
+      "stdout": "1\nd/a\nd/a\nd/a\n3\n",
+      "stderr": "mktemp: failed to create file via template ‘no/aXXX’: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mktemp no/aXXX; echo $?; mktemp -d no/aXXX; echo $?; mktemp -q no/aXXX; echo $?; mktemp -dq no/aXXX; echo $?; mktemp -u no/aXXX | sed 's/a.*/a/'; cd ..; rm -rf t",
+      "stdout": "1\n1\n1\n1\nno/a\n",
+      "stderr": "mktemp: failed to create file via template ‘no/aXXX’: No such file or directory\nmktemp: failed to create directory via template ‘no/aXXX’: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; : > f; mktemp f/aXXX; echo $?; mktemp -d f/aXXX; echo $?; cd ..; rm -rf t",
+      "stdout": "1\n1\n",
+      "stderr": "mktemp: failed to create file via template ‘f/aXXX’: Not a directory\nmktemp: failed to create directory via template ‘f/aXXX’: Not a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; umask 022; f=$(mktemp ./XXX); d=$(mktemp -d ./XXX); stat -c \"%a %s\" \"$f\"; stat -c %a \"$d\"; umask 0277; f=$(mktemp ./fXXX); d=$(mktemp -d ./dXXX); stat -c %a \"$f\" \"$d\"; cd ..; rm -rf t",
+      "stdout": "600 0\n700\n400\n500\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mktemp -u ./xXXXX | wc -c; ls; mktemp -du xXXX | wc -c; ls; mktemp ./xXXXy | sed \"s/x.*y/x.y/\"; ls | wc -l; cd ..; rm -rf t",
+      "stdout": "8\n5\n./x.y\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mktemp -d \"a b/XXX\"; echo $?; mktemp \"it's/XXX\"; echo $?; mkdir \"a b\"; mktemp \"a b/XXX\" | sed \"s|/.*|/|\"; cd ..; rm -rf t",
+      "stdout": "1\n1\na b/\n",
+      "stderr": "mktemp: failed to create directory via template ‘a b/XXX’: No such file or directory\nmktemp: failed to create file via template ‘it's/XXX’: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "mktemp -p; echo $?",
+      "stdout": "1\n",
+      "stderr": "mktemp: option requires an argument -- 'p'\nTry 'mktemp --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "mktemp --suffix; echo $?",
+      "stdout": "1\n",
+      "stderr": "mktemp: option '--suffix' requires an argument\nTry 'mktemp --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "mktemp -k; echo $?",
+      "stdout": "1\n",
+      "stderr": "mktemp: invalid option -- 'k'\nTry 'mktemp --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "mktemp --foo; echo $?",
+      "stdout": "1\n",
+      "stderr": "mktemp: unrecognized option '--foo'\nTry 'mktemp --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; mktemp XXX | wc -c; for i in 1 2 3 4 5; do mktemp ./XXXXXX; done | sort -u | wc -l; mktemp aXXbXXX | wc -c; mktemp XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX | tr -d 'a-zA-Z0-9' | wc -c; cd ..; rm -rf t",
+      "stdout": "4\n5\n8\n1\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

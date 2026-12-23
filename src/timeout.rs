@@ -518,7 +518,8 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
     };
     crate::background::timed(&job);
     // args[0] is dropped by the external-command path.
-    let args = [String::new(), SUBCOMMAND.to_string(), name.clone(), command_line(&plan.command)].map(CommandArg::String);
+    let args =
+        [String::new(), SUBCOMMAND.to_string(), name.clone(), plan.signal.to_string(), command_line(&plan.command)].map(CommandArg::String);
     let mut cmd = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,
@@ -610,14 +611,28 @@ fn exit_status(result: Option<ExecutionResult>) -> u8 {
     result.map_or(FAILED, |r| r.exit_code.into())
 }
 
-/// `lajush timeout-run <job> <command line>`: joins the job, then runs the
-/// command line; returns its status.
-pub fn run_in_job(job: &str, command: &str) -> u8 {
+/// `lajush timeout-run <job> <signal> <command line>`: joins the job, then runs the command line; returns its status.
+/// @param job: the job's name; @param signal: the number of the signal that is to end the command; @param command: the command line.
+pub fn run_in_job(job: &str, signal: &str, command: &str) -> u8 {
+    #[cfg(unix)]
+    heed(signal.parse().unwrap_or(0));
+    #[cfg(windows)]
+    let _ = signal;
     if let Err(e) = crate::job::join_named(job) {
         eprintln!("timeout: cannot join the command's job: {e}");
         return FAILED;
     }
     crate::engine::run(command)
+}
+
+/// Has the command heed the signals that it would ignore because its starter does, as a shell's background command ignores `INT`: the one that is to end it, and as in GNU's `timeout` those of its timer and its terminal. The others stay ignored.
+/// @param signal: the number of the one that is to end it; 0 for none.
+#[cfg(unix)]
+fn heed(signal: i32) {
+    for signal in [signal, libc::SIGALRM, libc::SIGTTIN, libc::SIGTTOU] {
+        // SAFETY: only puts a signal's default back; a number that is none is refused.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
 }
 
 #[cfg(test)]

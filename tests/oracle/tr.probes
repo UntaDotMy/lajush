@@ -137,3 +137,6 @@ printf 'abc\n' | tr $'a\tb'
 printf 'a\n' | tr a '[x*18446744073709551614]'
 printf 'a\n' | tr a '[x*18446744073709551615]'
 printf 'a\n' | tr a '[x*18446744073709551614][y*2]'
+# POSIXLY_CORRECT, and variables that are not exported
+echo abc | POSIXLY_CORRECT=1 tr a -d; echo "[$?]"
+echo abc | POSIXLY_CORRECT=1 tr -d a; echo "[$?]"

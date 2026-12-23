@@ -1,0 +1,190 @@
+{
+  "oracle": {
+    "version": "ln (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/ln",
+    "locale": "C.UTF-8",
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; r ln -v f h; cat h; r ln -sv f s; readlink s; r ln f h; r ln -s f s; r ln f; r ln -s f; ls; cd ../..; rm -rf t",
+      "stdout": "'h' => 'f'\n[0]\n1\n's' -> 'f'\n[0]\nf\nln: failed to create hard link 'h': File exists\n[1]\nln: failed to create symbolic link 's': File exists\n[1]\nln: failed to create hard link './f': File exists\n[1]\nln: failed to create symbolic link './f': File exists\n[1]\nf\nh\ns\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; echo 1 > f; echo 2 > g; r ln -sv f g d; r ln -v f g d/; r ln -sv f g d; ls d; cd ../..; rm -rf t",
+      "stdout": "'d/f' -> 'f'\n'd/g' -> 'g'\n[0]\nln: failed to create hard link 'd/f': File exists\nln: failed to create hard link 'd/g': File exists\n[1]\nln: failed to create symbolic link 'd/f': File exists\nln: failed to create symbolic link 'd/g': File exists\n[1]\nf\ng\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > g; r ln f g no; r ln f g f; r ln -s f g no/x; ls; cd ../..; rm -rf t",
+      "stdout": "ln: target 'no': No such file or directory\n[1]\nln: target 'f': Not a directory\n[1]\nln: target 'no/x': No such file or directory\n[1]\nf\ng\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e; echo 1 > d/e/f; r ln -v d/e/f; r ln -sv d/e; readlink e; r ln -sv d/e/ x; readlink x; ls; cd ../..; rm -rf t",
+      "stdout": "'./f' => 'd/e/f'\n[0]\n'./e' -> 'd/e'\n[0]\nd/e\n'x' -> 'd/e/'\n[0]\nd/e/\nd\ne\nf\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; ln -s d k; echo 1 > f; r ln -sv f k; r ln -svn f k; r ln -svT f k; r ln -svT f d; r ln -v f k/; ls d; cd ../..; rm -rf t",
+      "stdout": "'k/f' -> 'f'\n[0]\nln: failed to create symbolic link 'k': File exists\n[1]\nln: failed to create symbolic link 'k': File exists\n[1]\nln: failed to create symbolic link 'd': File exists\n[1]\nln: failed to create hard link 'k/f': File exists\n[1]\nf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; r ln -s '' x; r ln '' x; : > f; r ln f ''; r ln -s f ''; r ln -s '' ''; r ln no x; r ln no/a x; ls; cd ../..; rm -rf t",
+      "stdout": "ln: failed to create symbolic link 'x' -> '': No such file or directory\n[1]\nln: failed to access '': No such file or directory\n[1]\nln: failed to create hard link '' => 'f': No such file or directory\n[1]\nln: failed to create symbolic link '': No such file or directory\n[1]\nln: failed to create symbolic link '' -> '': No such file or directory\n[1]\nln: failed to access 'no': No such file or directory\n[1]\nln: failed to access 'no/a': No such file or directory\n[1]\nd\nf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; : > f; r ln d x; r ln -L d x; r ln -s f/ x/; r ln -s f no/x; r ln f no/x; r ln f f/x; r ln -s f f/x; ls; cd ../..; rm -rf t",
+      "stdout": "ln: d: hard link not allowed for directory\n[1]\nln: d: hard link not allowed for directory\n[1]\nln: failed to create symbolic link 'x/': No such file or directory\n[1]\nln: failed to create symbolic link 'no/x': No such file or directory\n[1]\nln: failed to create hard link 'no/x' => 'f': No such file or directory\n[1]\nln: failed to create hard link 'f/x' => 'f': Not a directory\n[1]\nln: failed to create symbolic link 'f/x': Not a directory\n[1]\nd\nf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; r ln -s a/ b c/ d; ls d; r ln -sv a/b/ d/; r ln -s / ; r ln -s / d; r ln -s .. d; r ln -s . d; readlink d/a d/b d/c; cd ../..; rm -rf t",
+      "stdout": "[0]\na\nb\nc\nln: failed to create symbolic link 'd/b': File exists\n[1]\nln: failed to create symbolic link './': No such file or directory\n[1]\nln: failed to create symbolic link 'd/': No such file or directory\n[1]\nln: failed to create symbolic link 'd/..': File exists\n[1]\nln: failed to create symbolic link 'd/.': File exists\n[1]\na/\nb\nc/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e; r ln -s x f g d/e; r ln -t d -s x y; r ln -sv x y -t d/e; r ln -t no x; r ln -t d -t d x; : > f; r ln -t f x; ls d d/e; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\nln: failed to create symbolic link 'd/e/x': File exists\n'd/e/y' -> 'y'\n[1]\nln: failed to access 'no': No such file or directory\n[1]\nln: multiple target directories specified\n[1]\nln: target 'f' is not a directory\n[1]\nd:\ne\nx\ny\n\nd/e:\nf\ng\nx\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r ln -s 'a b' \"it's\"; readlink \"it's\"; r ln -sv 'a b' \"it's\"; r ln -sv no 'c d'; cd ../..; rm -rf t",
+      "stdout": "[0]\na b\nln: failed to create symbolic link \"it's\": File exists\n[1]\n'c d' -> 'no'\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > g; ln -s f s; r ln -sf g s; readlink s; r ln -sfv g s; r ln -f g f; cat f; r ln -fv g f; ls; cd ../..; rm -rf t",
+      "stdout": "[0]\ng\n's' -> 'g'\n[0]\n[0]\n2\n'f' => 'g'\n[0]\nf\ng\ns\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; r ln -f f f; r ln -sf f f; r ln -f f ./f; ln f h; r ln -f f h; r ln -sfv f h; readlink h; cat f; ls; cd ../..; rm -rf t",
+      "stdout": "ln: 'f' and 'f' are the same file\n[1]\nln: 'f' and 'f' are the same file\n[1]\nln: 'f' and './f' are the same file\n[1]\n[0]\n'h' -> 'f'\n[0]\nf\n1\nf\nh\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; echo 1 > f; r ln -sfT f d; r ln -sfv f d; r ln -sfv f d f d; ls d; mkdir d/g; r ln -sf g d; cd ../..; rm -rf t",
+      "stdout": "ln: d: cannot overwrite directory\n[1]\n'd/f' -> 'f'\n[0]\n'd/f' -> 'f'\n'd/d' -> 'd'\n'd/f' -> 'f'\n[0]\nd\nf\nln: d/g: cannot overwrite directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d e; ln -s d k; r ln -sfn e k; readlink k; ls d; r ln -sf e k; ls d; readlink k; : > f; r ln -sfnv f k; readlink k; r ln -sfnv d k; readlink k; ls; cd ../..; rm -rf t",
+      "stdout": "[0]\ne\n[0]\ne\n'k' -> 'f'\n[0]\nf\n'k' -> 'd'\n[0]\nd\nd\ne\nf\nk\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > h; echo n | r ln -i f h; cat h; echo y | r ln -iv f h; cat h; r ln -is f h < /dev/null; r ln -fi no h < /dev/null; echo y | r ln -if f h; ls; cd ../..; rm -rf t",
+      "stdout": "ln: replace 'h'? [1]\n2\nln: replace 'h'? 'h' => 'f'\n[0]\n1\nln: replace 'h'? [1]\nln: failed to access 'no': No such file or directory\n[1]\n[0]\nf\nh\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir a b d; echo a > a/f; echo b > b/f; r ln -f a/f b/f d; cat d/f; r ln -sf a/f b/f d; readlink d/f; r ln --backup=t -f a/f b/f d; ls d; cd ../..; rm -rf t",
+      "stdout": "ln: will not overwrite just-created 'd/f' with 'b/f'\n[1]\na\n[0]\nb/f\n[0]\nf\nf.~1~\nf.~2~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; r ln -f no f; cat f; r ln -sf no f; readlink f; ls; cd ../..; rm -rf t",
+      "stdout": "ln: failed to access 'no': No such file or directory\n[1]\n1\n[0]\nno\nf\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > h; r ln -bv f h; cat h h~; r ln -bsv f h; r ln -bv f x; ls; cd ../..; rm -rf t",
+      "stdout": "'h~' ~ 'h' => 'f'\n[0]\n1\n2\n'h~' ~ 'h' -> 'f'\n[0]\n'x' => 'f'\n[0]\nf\nh\nh~\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > h; r ln --backup=t -sv f h; r ln --backup=numbered -sv f h; r ln -bsv f h; r ln --backup=never -sv f h; r ln -S .bak --backup=simple -sv f h; ls; cd ../..; rm -rf t",
+      "stdout": "'h.~1~' ~ 'h' -> 'f'\n[0]\n'h.~2~' ~ 'h' -> 'f'\n[0]\n'h.~3~' ~ 'h' -> 'f'\n[0]\n'h~' ~ 'h' -> 'f'\n[0]\n'h.bak' ~ 'h' -> 'f'\n[0]\nf\nh\nh.bak\nh.~1~\nh.~2~\nh.~3~\nh~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > h; r ln -S .bak -sv f h; r ln -S /x -sv f h; r ln -S \"\" -sfv f h; ls; cd ../..; rm -rf t",
+      "stdout": "'h.bak' ~ 'h' -> 'f'\n[0]\n'h~' ~ 'h' -> 'f'\n[0]\n'h~' ~ 'h' -> 'f'\n[0]\nf\nh\nh.bak\nh~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > h; r ln --backup=none -s f h; r ln --backup=off -sf f h; r ln --backup=foo f h; r ln --backup= -s f h; r ln --backup=e -sv f h; r ln --backup=n -s f h; ls; cd ../..; rm -rf t",
+      "stdout": "ln: failed to create symbolic link 'h': File exists\n[1]\n[0]\nln: invalid argument ‘foo’ for ‘backup type’\nValid arguments are:\n  - ‘none’, ‘off’\n  - ‘simple’, ‘never’\n  - ‘existing’, ‘nil’\n  - ‘numbered’, ‘t’\nTry 'ln --help' for more information.\n[1]\n[0]\n'h~' ~ 'h' -> 'f'\n[0]\nln: ambiguous argument ‘n’ for ‘backup type’\nValid arguments are:\n  - ‘none’, ‘off’\n  - ‘simple’, ‘never’\n  - ‘existing’, ‘nil’\n  - ‘numbered’, ‘t’\nTry 'ln --help' for more information.\n[1]\nf\nh\nh~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; echo 2 > h; export VERSION_CONTROL=t SIMPLE_BACKUP_SUFFIX=.o; r ln -bsv f h; VERSION_CONTROL=simple; r ln -bsv f h; VERSION_CONTROL=bad; r ln -bsv f h; VERSION_CONTROL=; r ln -bsv f h; ls; cd ../..; rm -rf t",
+      "stdout": "'h.~1~' ~ 'h' -> 'f'\n[0]\n'h.o' ~ 'h' -> 'f'\n[0]\nln: invalid argument ‘bad’ for ‘$VERSION_CONTROL’\nValid arguments are:\n  - ‘none’, ‘off’\n  - ‘simple’, ‘never’\n  - ‘existing’, ‘nil’\n  - ‘numbered’, ‘t’\nTry 'ln --help' for more information.\n[1]\n'h.~2~' ~ 'h' -> 'f'\n[0]\nf\nh\nh.o\nh.~1~\nh.~2~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; echo 1 > f; echo 2 > d/f; r ln -bv f d; r ln -bv f d; r ln -b f f; ls . d; cd ../..; rm -rf t",
+      "stdout": "'d/f~' ~ 'd/f' => 'f'\n[0]\n'd/f~' ~ 'd/f' => 'f'\n[0]\nln: 'f' and 'f' are the same file\n[1]\n.:\nd\nf\n\nd:\nf\nf~\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e; echo 1 > f; r ln -rsv f d/r; readlink d/r; r ln -rsv d/e/../../f d/e/r; readlink d/e/r; r ln -rsv d d/e/w; r ln -srv . d/e/v; r ln -srv d x; readlink d/e/w d/e/v x; cd ../..; rm -rf t",
+      "stdout": "'d/r' -> '../f'\n[0]\n../f\n'd/e/r' -> '../../f'\n[0]\n../../f\n'd/e/w' -> '..'\n[0]\n'd/e/v' -> '../..'\n[0]\n'x' -> 'd'\n[0]\n..\n../..\nd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e; r ln -rsv no/x d/e/y; readlink d/e/y; r ln -rsv \"$PWD/no\" d/z | sed \"s|$PWD|.|\"; readlink d/z; r ln -r f x; r ln -rsv \"\" x; r ln -rs f g d/e; readlink d/e/g; cd ../..; rm -rf t",
+      "stdout": "'d/e/y' -> '../../no/x'\n[0]\n../../no/x\n'd/z' -> '../no'\n[0]\n../no\nln: cannot do --relative without --symbolic\n[1]\nln: failed to create symbolic link 'x' -> '': No such file or directory\n[1]\n[0]\n../../g\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e a; ln -s ../a d/k; : > a/f; r ln -rsv a/f d/k/g; r ln -rsv d/k/f x; r ln -rsf a/f x; readlink a/g x; cd ../..; rm -rf t",
+      "stdout": "'d/k/g' -> 'f'\n[0]\n'x' -> 'a/f'\n[0]\n[0]\nf\na/f\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; echo 1 > f; ln -s f s; r ln -v s h; readlink h; r ln -vP s i; readlink i; r ln -vL s j; [ -L j ] || cat j; ln -s no n; r ln n m; readlink m; r ln -L n o; ls; cd ../..; rm -rf t",
+      "stdout": "'h' => 's'\n[0]\nf\n'i' => 's'\n[0]\nf\n'j' => 's'\n[0]\n1\n[0]\nno\nln: failed to access 'n': No such file or directory\n[1]\nf\nh\ni\nj\nm\nn\ns\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r ln; r ln -s; r ln -T f; r ln -T f g h; r ln -t . ; r ln -t . -T f; r ln -x; r ln --foo; r ln --s; r ln -t; r ln --suffix; r ln --b=t; r ln -S; cd ../..; rm -rf t",
+      "stdout": "ln: missing file operand\nTry 'ln --help' for more information.\n[1]\nln: missing file operand\nTry 'ln --help' for more information.\n[1]\nln: missing destination file operand after 'f'\nTry 'ln --help' for more information.\n[1]\nln: extra operand 'h'\nTry 'ln --help' for more information.\n[1]\nln: missing file operand\nTry 'ln --help' for more information.\n[1]\nln: cannot combine --target-directory and --no-target-directory\n[1]\nln: invalid option -- 'x'\nTry 'ln --help' for more information.\n[1]\nln: unrecognized option '--foo'\nTry 'ln --help' for more information.\n[1]\nln: option '--s' is ambiguous; possibilities: '--suffix' '--symbolic'\nTry 'ln --help' for more information.\n[1]\nln: option requires an argument -- 't'\nTry 'ln --help' for more information.\n[1]\nln: option '--suffix' requires an argument\nTry 'ln --help' for more information.\n[1]\nln: missing file operand\nTry 'ln --help' for more information.\n[1]\nln: option requires an argument -- 'S'\nTry 'ln --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > f; r ln -d f g; r ln --directory f h; r ln -F f i; r ln --no f j; r ln --no-d -s f j; r ln --sy --v f k; r ln --sy --verb f k; ls; cd ../..; rm -rf t",
+      "stdout": "[0]\n[0]\n[0]\nln: option '--no' is ambiguous; possibilities: '--no-dereference' '--no-target-directory'\nTry 'ln --help' for more information.\n[1]\n[0]\nln: option '--v' is ambiguous; possibilities: '--verbose' '--version'\nTry 'ln --help' for more information.\n[1]\n'k' -> 'f'\n[0]\nf\ng\nh\ni\nj\nk\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir t; cd t; POSIXLY_CORRECT=1 ln x -s y; echo \"[$?]\"; ls -1; cd ..; rm -r t",
+      "stdout": "[1]\n",
+      "stderr": "ln: target 'y': No such file or directory\n",
+      "status": 0
+    }
+  ]
+}

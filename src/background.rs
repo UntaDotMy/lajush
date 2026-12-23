@@ -184,9 +184,12 @@ impl Work {
         self.state().stopped_by
     }
 
-    /// Notes that a program of it stopped or goes on. @param signal: what stopped it.
-    pub(crate) fn program_stopped(&self, signal: Option<i32>) {
-        self.state().stopped_by = signal;
+    /// Notes that a program of it stopped or goes on. News of a stop may come after a signal has let the program go on or ended it, so it counts only while the program is stopped.
+    /// @param pid: the program, if known; @param signal: what stopped it.
+    pub(crate) fn program_stopped(&self, pid: Option<u32>, signal: Option<i32>) {
+        let mut state = self.state();
+        state.stopped_by = signal.filter(|_| pid.is_none_or(crate::job::is_stopped));
+        drop(state);
         self.changed.notify_waiters();
     }
 

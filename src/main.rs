@@ -125,7 +125,7 @@ fn main() -> ExitCode {
         // Internal: the core `lajush mcp` relays to with LAJUSH_SHARED=on.
         ["core", name] => ExitCode::from(lajush::mcp::core_main(name)),
         // Internal: a command `timeout` runs (see lajush::timeout).
-        [lajush::timeout::SUBCOMMAND, job, command] => ExitCode::from(lajush::timeout::run_in_job(job, command)),
+        [lajush::timeout::SUBCOMMAND, job, signal, command] => ExitCode::from(lajush::timeout::run_in_job(job, signal, command)),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

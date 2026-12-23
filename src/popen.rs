@@ -142,9 +142,8 @@ impl Inherited {
         *shell.limits_mut() = self.limits;
         shell.traps_mut().ignore_for_good(self.ignored);
         shell.replace_open_files(self.files.into_iter());
-        let options = shell.options_mut();
-        options.reads_env_file = false;
-        options.posix_mode = true;
+        shell.options_mut().reads_env_file = false;
+        shell.set_posix_mode(true)?;
         Ok(shell)
     }
 }

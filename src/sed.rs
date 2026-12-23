@@ -14,7 +14,7 @@
 //! exported variables and the working directory, reads nothing, and its
 //! errors go to `sed`'s. `--debug` prints GNU's annotations (`debug.c`).
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, move_over, os_error_text, remove};
 use crate::gnu_regex::{self, Syntax};
 use crate::posix_match::Regex;
 use crate::stop::{Unfinished, Watched};
@@ -106,9 +106,11 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
         let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
+        // @param name: a file.
         let path = |name: &str| context.shell.absolute_path(name);
         let device = |name: &str| device(&context, name);
-        let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
+        // @param name: the variable.
+        let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
         // @param command: its text.
         let exec = |command: &[u8]| crate::popen::run_command(&context, command);
         let host = Host { stdin: &stdin, path: &path, device: &device, env: &env, exec: &exec };
@@ -1991,16 +1993,18 @@ impl<'h> Editor<'h> {
             let _ = std::fs::set_permissions(&*temp, m.permissions());
         }
         let extension = self.o.in_place.clone().unwrap_or_default();
-        // @param from: the file. @param to: its new name.
-        let rename = |from: &Path, to: &Path| {
-            std::fs::rename(from, to)
-                .map_err(|e| Exit::panic(format!("cannot rename {} to {}: {}", from.display(), to.display(), os_error_text(&e))))
+        // @param from: the file. @param to: its new name. @param names: what a message calls the two.
+        let rename = |from: &Path, to: &Path, names: [&str; 2]| {
+            move_over(from, to).map_err(|e| {
+                let _ = remove(&temp);
+                Exit::panic(format!("cannot rename {} to {}: {}", names[0], names[1], os_error_text(&e)))
+            })
         };
         if extension != "*" {
-            let backup = (self.host.path)(&extension.replace('*', &self.input.name));
-            rename(&target, &backup)?;
+            let backup = extension.replace('*', &self.input.name);
+            rename(&target, &(self.host.path)(&backup), [&self.input.name, &backup])?;
         }
-        rename(&temp, &target)
+        rename(&temp, &target, [&temp.display().to_string(), &self.input.name])
     }
 
     /// GNU's `test_eof`: whether the current line is the last.

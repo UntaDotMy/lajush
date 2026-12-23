@@ -31,6 +31,28 @@ pub(crate) enum Item {
     Operand(String),
 }
 
+/// Long options with one meaning, so that a start of both is not ambiguous: `grep --col`, `rmdir --pa`.
+const ALIASES: [(&str, &str); 3] = [("color", "colour"), ("fixed-regexp", "fixed-strings"), ("path", "parents")];
+
+thread_local! {
+    /// Whether the command running now takes no options after its first operand.
+    static IN_ORDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the options of the command running now end at its first operand.
+pub(crate) fn is_in_order() -> bool {
+    IN_ORDER.get()
+}
+
+/// Runs a command whose options end at its first operand when `POSIXLY_CORRECT` is set, as getopt has it.
+/// @param is_set: whether it is; @param work: the command.
+pub(crate) fn in_order<T>(is_set: bool, work: impl FnOnce() -> T) -> T {
+    let before = IN_ORDER.replace(is_set);
+    let out = work();
+    IN_ORDER.set(before);
+    out
+}
+
 /// Scans `args` by `spec`, in order. Scanning stops at the first error,
 /// which comes last, so a caller acting in order sees what came before it
 /// (GNU tools act on `--help` even when a bad option follows).
@@ -114,6 +136,7 @@ fn scan_into(
             return Ok(i - 1);
         } else if options_ended || arg == "-" || !arg.starts_with('-') {
             items.push(Item::Operand(arg.to_string()));
+            options_ended |= is_in_order();
         } else if arg == "--" {
             options_ended = true;
             *end = Some(items.len());
@@ -137,21 +160,7 @@ fn scan_into(
             }
             let mut groups: Vec<&str> = Vec::new();
             for (l, _) in &matches {
-                let mut alias = false;
-                for g in &groups {
-                    if *g == *l
-                        || matches!(
-                            (*g, *l),
-                            ("color", "colour")
-                                | ("colour", "color")
-                                | ("fixed-regexp", "fixed-strings")
-                                | ("fixed-strings", "fixed-regexp")
-                        )
-                    {
-                        alias = true;
-                    }
-                }
-                if !alias {
+                if !groups.iter().any(|g| ALIASES.contains(&(*g, *l)) || ALIASES.contains(&(*l, *g))) {
                     groups.push(l);
                 }
             }
@@ -233,6 +242,36 @@ mod tests {
 
     fn all(args: &[&str]) -> Result<Vec<Item>, String> {
         scan(args, &SPEC).into_iter().collect()
+    }
+
+    /// With `POSIXLY_CORRECT` the options end at the first operand, for the one command that runs so.
+    #[test]
+    fn options_end_at_the_first_operand_where_posix_asks_for_it() {
+        let args = ["-q", "a", "-v", "--", "b"];
+        // @param name: the operand.
+        let operand = |name: &str| Operand(name.to_string());
+        let rest = ["a", "-v", "--", "b"].map(operand);
+        assert_eq!(in_order(true, || all(&args)), Ok(std::iter::once(s('q', None)).chain(rest).collect()));
+        assert!(!in_order(true, || in_order(false, is_in_order)));
+        assert!(!is_in_order());
+        assert_eq!(all(&args), Ok(vec![s('q', None), operand("a"), s('v', None), operand("b")]));
+    }
+
+    /// The start of two names of one option is that option; the start of a third as well is ambiguous.
+    #[test]
+    fn names_of_one_option_are_not_ambiguous() {
+        const SAME: Spec = Spec {
+            flags: "",
+            valued: "",
+            optional: &["color", "colour"],
+            long: &[("color", false), ("colour", false), ("path", false), ("parents", false), ("count", false)],
+        };
+        // @param arg: the only argument.
+        let one = |arg: &str| scan(&[arg], &SAME).into_iter().collect::<Result<Vec<_>, _>>();
+        assert_eq!(one("--col"), Ok(vec![Long("color", None)]));
+        assert_eq!(one("--colo=x"), Ok(vec![Long("color", Some("x".to_string()))]));
+        assert_eq!(one("--pa"), Ok(vec![Long("path", None)]));
+        assert_eq!(one("--co"), Err("option '--co' is ambiguous; possibilities: '--color' '--colour' '--count'".to_string()));
     }
 
     /// Synonyms share a line in the error and do not make a prefix

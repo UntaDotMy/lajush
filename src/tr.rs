@@ -813,13 +813,14 @@ Arguments like '[...]' should be quoted, to avoid potential shell globbing.
 impl<SE: ShellExtensions> Builtin<SE> for Tr {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         // Bytes, not `arg_texts`: the sets take the bytes the shell carries.
         let args: Vec<Vec<u8>> = self.args.iter().map(|a| rawbytes::encode(&a.to_string()).into_owned()).collect();
         let mut warn = |message: String| {
             let _ = writeln!(context.stderr(), "tr: {message}");
         };
-        let status = match parse(&args, &mut warn) {
+        let status = match crate::builtin_io::scanned(&context, || parse(&args, &mut warn)) {
             Ok(plan) => run(&context, &plan),
             Err(Stop::Help) => print(&context, USAGE),
             Err(Stop::Version) => print(&context, &format!("tr (lajush) {}\n", env!("CARGO_PKG_VERSION"))),

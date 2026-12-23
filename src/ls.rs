@@ -737,6 +737,7 @@ enum Stop {
     Fatal(String),
 }
 
+/// Reads the options and the names. @param args: the arguments; @param env: gives an exported variable.
 fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(Options, Vec<String>), Stop> {
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut format_opt: Option<Format> = None;
@@ -929,7 +930,8 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(Optio
     if o.block_size == 0 {
         let ls_block_size = env("LS_BLOCK_SIZE");
         let from_env = ls_block_size.clone().or_else(|| env("BLOCK_SIZE")).or_else(|| env("BLOCKSIZE"));
-        let (opts, size) = from_env.as_deref().and_then(human_options).unwrap_or((0, 1024));
+        let (opts, size) =
+            from_env.as_deref().and_then(human_options).unwrap_or((0, if env("POSIXLY_CORRECT").is_some() { 512 } else { 1024 }));
         o.human_opts = opts;
         o.block_size = size;
         if ls_block_size.is_some() || env("BLOCK_SIZE").is_some() {
@@ -1204,14 +1206,9 @@ struct Widths {
 }
 
 impl<W: Write, E: Write> Lister<'_, W, E> {
+    /// @param name: a path as written.
     fn path(&self, name: &str) -> PathBuf {
-        let name = rawbytes::lossy(name);
-        let p = Path::new(name.as_ref());
-        // `/c/dir` is `C:/dir`, as the shell reads it (Git Bash's form).
-        if let Some(drive) = brush_core::sys::fs::msys_drive_path(p) {
-            return drive;
-        }
-        if p.is_absolute() || name.starts_with(['/', '\\']) { p.to_path_buf() } else { self.base.join(p) }
+        brush_core::path_in(&self.base, Path::new(name))
     }
 
     /// Reports `message` after the output so far.
@@ -1306,7 +1303,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                             return 0;
                         }
                     }
-                    self.fail(command_line_arg, format!("cannot access {}: {}", quoteaf(&rawbytes::encode(&full_name)), error_text(&e)));
+                    self.fail(command_line_arg, format!("cannot access {}: {}", quoteaf(&rawbytes::encode(&full_name)), os_error_text(&e)));
                     if command_line_arg {
                         return 0;
                     }
@@ -1347,7 +1344,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 Err(e) => {
                     self.fail(
                         command_line_arg,
-                        format!("cannot read symbolic link {}: {}", quoteaf(&rawbytes::encode(&full_name)), error_text(&e)),
+                        format!("cannot read symbolic link {}: {}", quoteaf(&rawbytes::encode(&full_name)), os_error_text(&e)),
                     );
                 }
             }
@@ -1399,7 +1396,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             Ok(rd) => rd,
             Err(e) => {
                 let e = dir_error(&path, e);
-                self.fail(command_line_arg, format!("cannot open directory {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)));
+                self.fail(command_line_arg, format!("cannot open directory {}: {}", quoteaf(&rawbytes::encode(name)), os_error_text(&e)));
                 return Ok(());
             }
         };
@@ -1417,7 +1414,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     if e.kind() != io::ErrorKind::NotFound {
                         self.fail(
                             command_line_arg,
-                            format!("cannot determine device and inode of {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)),
+                            format!("cannot determine device and inode of {}: {}", quoteaf(&rawbytes::encode(name)), os_error_text(&e)),
                         );
                     }
                     return Ok(());
@@ -1455,7 +1452,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     names.push((text, ftype));
                 }
                 Err(e) => {
-                    self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(&rawbytes::encode(name)), error_text(&e)));
+                    self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(&rawbytes::encode(name)), os_error_text(&e)));
                     break;
                 }
             }
@@ -2169,15 +2166,7 @@ fn attach_concat(dirname: &str, name: &str) -> String {
     s
 }
 
-/// An error's text as GNU prints it; Windows words `ENOTDIR` its own way.
-fn error_text(e: &io::Error) -> String {
-    if e.kind() == io::ErrorKind::NotADirectory {
-        return "Not a directory".into();
-    }
-    os_error_text(e)
-}
-
-/// The error opening a directory gives; a file is "Not a directory".
+/// The error opening a directory gives; a file is "Not a directory". @param path: the folder; @param e: what the system said.
 fn dir_error(path: &Path, e: io::Error) -> io::Error {
     if e.raw_os_error() == Some(267) || path.is_file() {
         return io::Error::from_raw_os_error(267);
@@ -2691,11 +2680,13 @@ impl ParseArgs for Ls {
 impl<SE: ShellExtensions> Builtin<SE> for Ls {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         // The raw text: names carry the bytes the shell carries.
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
-        let env = |name: &str| context.shell.env_str(name).map(std::borrow::Cow::into_owned);
-        let status = match parse(&args, &env) {
+        // @param name: the variable.
+        let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
+        let status = match crate::builtin_io::scanned(&context, || parse(&args, &env)) {
             Ok((o, files)) => {
                 let tz = time_zone(env("TZ").as_deref());
                 let base = context.shell.absolute_path(".");

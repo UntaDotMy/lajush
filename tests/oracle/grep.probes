@@ -101,3 +101,6 @@ printf '\0\0\0a\0\0\n\0' > b; grep -c '' b; grep -c '^$' b; grep -c . b; grep -v
 (yes abcdefgh | head -c 100000; printf 'foo\n'; printf 'x\0foo\n') > b; grep foo b; grep -c foo b; grep -c '^foo' b; grep -b foo b
 (yes abcdefgh | head -c 40000; printf '\nfoo\0'; yes abcdefgh | head -c 40000; printf '\nfoo\n') > b; grep foo b; grep -n foo b; grep -c foo b; grep -c 'foo$' b; grep -vc abc b; echo $?
 printf 'foo\0bar\n' | grep foo; printf 'foo\0bar\n' | grep -c 'foo$'; printf 'foo\0bar\n' | grep -H -c 'foo$'; echo $?
+# POSIXLY_CORRECT, and variables that are not exported
+printf 'a\nb\n' > p1; POSIXLY_CORRECT=1 grep a p1 -c; echo "[$?]"; rm p1
+printf 'a\nb\n' > p1; POSIXLY_CORRECT=1 grep -c a p1; echo "[$?]"; rm p1

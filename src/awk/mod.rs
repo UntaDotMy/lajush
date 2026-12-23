@@ -282,7 +282,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
                 wait: Box::new(move || child.join.join().unwrap_or_else(|_| Err("the command's thread stopped".into()))),
             })
         };
-        let tz = shell.env_str("TZ").map(std::borrow::Cow::into_owned);
+        let tz = shell.exported_str("TZ").map(std::borrow::Cow::into_owned);
         let shell_io = ShellIo { stdin: &stdin, path: &path, device: &device, env, exec: &exec, spawn: &spawn, tz };
         let out: Box<dyn Write> = Box::new(context.stdout());
         let err: Box<dyn Write> = Box::new(context.stderr());

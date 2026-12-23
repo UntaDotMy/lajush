@@ -3,7 +3,7 @@
     "version": "tr (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tr",
     "locale": "C.UTF-8",
-    "commit": "3ec781a65fde8bb0fe22300a848f75751c685172"
+    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
   },
   "cases": [
     {
@@ -839,6 +839,18 @@
       "stdout": "",
       "stderr": "tr: too many characters in set\n",
       "status": 1
+    },
+    {
+      "cmd": "echo abc | POSIXLY_CORRECT=1 tr a -d; echo \"[$?]\"",
+      "stdout": "-bc\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo abc | POSIXLY_CORRECT=1 tr -d a; echo \"[$?]\"",
+      "stdout": "bc\n[0]\n",
+      "stderr": "",
+      "status": 0
     }
   ]
 }

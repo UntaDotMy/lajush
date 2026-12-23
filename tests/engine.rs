@@ -133,6 +133,14 @@ fn fresh_dir(name: &str) -> TempDir {
     TempDir(d)
 }
 
+/// A folder by the names that the folders above it have. The temporary folder may be given by a short name (`RUNNER~1`) or through a link, and `realpath` answers with the real one.
+/// @param dir: the folder.
+fn real_dir(dir: &Path) -> PathBuf {
+    let real = dir.canonicalize().unwrap();
+    let text = real.to_str().unwrap();
+    text.strip_prefix(r"\\?\").map_or_else(|| real.clone(), PathBuf::from)
+}
+
 fn run(name: &str, cmd: &str) -> Out {
     lajush_in(&fresh_dir(name), &["run", cmd])
 }
@@ -4114,8 +4122,25 @@ fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
         "rg" => cmd.starts_with("cd t; rg foo src/*.ts "),
         "patch" => [". ./t.sh; m ", ". ./t.sh; l "].iter().any(|modes_or_links| cmd.starts_with(modes_or_links)),
         "diff" | "cmp" => ["; l ", "mkfifo ", "/proc/", "'q\"", "'tab\t", "'y/m:n'", " < h1;"].iter().any(|part| cmd.contains(part)),
+        "mktemp" | "mkdir" => cmd.contains("umask "),
+        "readlink" | "realpath" => cmd.contains(" / /no-such; "),
+        "rm" | "unlink" => cmd.contains("\\n"),
         _ => false,
     }
+}
+
+/// Whether a recorded question is about what a mode forbids: nothing is forbidden to root, and Windows has no modes. @param tool: the command; @param cmd: the question.
+fn is_about_modes(tool: &str, cmd: &str) -> bool {
+    ["rm", "rmdir", "mkdir"].contains(&tool) && cmd.contains("chmod ")
+}
+
+/// Whether a mode forbids this process anything.
+fn obeys_modes() -> bool {
+    // SAFETY: no preconditions.
+    #[cfg(unix)]
+    return unsafe { libc::geteuid() } != 0;
+    #[cfg(windows)]
+    false
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -4153,9 +4178,10 @@ fn oracle_goldens_match() {
         assert_eq!(recorded, probes, "{tool}.json is stale: rerun the oracle workflow for {tool}.probes");
         let dir = fresh_dir(&format!("oracle_{tool}"));
         copy_tree(&root.join("fixtures"), &dir);
+        let place = real_dir(&dir);
         for case in cases {
             let mut cmd = case["cmd"].as_str().unwrap().to_owned();
-            if cfg!(windows) && is_other_on_windows(&tool, &cmd) {
+            if cfg!(windows) && is_other_on_windows(&tool, &cmd) || is_about_modes(&tool, &cmd) && !obeys_modes() {
                 continue;
             }
             if ["patch", "rg", "fd"].contains(&&*tool) {
@@ -4167,7 +4193,7 @@ fn oracle_goldens_match() {
             }
             let want_err = ascii_quotes(case["stderr"].as_str().unwrap());
             let want_code = case["status"].as_i64().and_then(|s| i32::try_from(s).ok());
-            let got = lajush_raw(&dir, &["run", "--cap", "0", &cmd], &[("TZ", "UTC")], None);
+            let got = lajush_raw(&place, &["run", "--cap", "0", &cmd], &[("TZ", "UTC")], None);
             if (got.code, got.stdout.as_slice(), got.stderr.as_slice()) != (want_code, want_out.as_bytes(), want_err.as_bytes()) {
                 failures.push(format!(
                     "{tool}: {cmd}\n  gnu    {want_out:?} {want_err:?} [{want_code:?}]\n  lajush {:?} {:?} [{:?}]",
@@ -4180,6 +4206,75 @@ fn oracle_goldens_match() {
     }
     assert!(goldens > 0, "no goldens in {}", root.display());
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Windows finds a file by other letters too; `realpath` and `readlink -f` say how its folder writes it.
+#[cfg(windows)]
+#[test]
+fn the_real_path_has_the_names_of_the_folders() {
+    let dir = fresh_dir("real_names");
+    let out = lajush_in(
+        &dir,
+        &[
+            "run",
+            "mkdir Sub; : > Sub/File; realpath sub/FILE SUB/no | sed 's|.*/\\([^/]*/\\)|\\1|'; readlink -f SUB/file | sed 's|.*/\\([^/]*/\\)|\\1|'",
+        ],
+    );
+    assert_eq!((out.code, &*out.stdout, &*out.stderr), (Some(0), "Sub/File\nSub/no\nSub/File\n", ""));
+}
+
+/// A `/`, `/.` or `/..` at the end of a name says that it is a folder, which Windows overlooks: it would remove a link by such a name, or make what stands before it. The answers are GNU's.
+#[test]
+fn an_end_that_says_folder_is_heeded() {
+    let dir = fresh_dir("says_folder");
+    let script = r#"r() { "$@" 2>&1; echo "[$?]"; }
+mkdir d; ln -s d k; echo 1 > f; ln -s f l; ln -s no m
+r unlink k/; r unlink l/; r unlink m/; r unlink d/
+r touch no/..; r touch f/..; r touch k/..
+r mkdir no/..; r mkdir f/.; r mkdir d/..; r mkdir -p no/../x/.
+r link d e; r link none f/x; r link f f/x/y; r ln -s f f/x/y; r mkdir -p f/x/y
+ls"#;
+    let want = "unlink: cannot unlink 'k/': Not a directory
+[1]
+unlink: cannot unlink 'l/': Not a directory
+[1]
+unlink: cannot unlink 'm/': Not a directory
+[1]
+unlink: cannot unlink 'd/': Is a directory
+[1]
+touch: cannot touch 'no/..': No such file or directory
+[1]
+touch: cannot touch 'f/..': Not a directory
+[1]
+[0]
+mkdir: cannot create directory 'no/..': No such file or directory
+[1]
+mkdir: cannot create directory 'f/.': Not a directory
+[1]
+mkdir: cannot create directory 'd/..': File exists
+[1]
+[0]
+link: cannot create link 'e' to 'd': Operation not permitted
+[1]
+link: cannot create link 'f/x' to 'none': No such file or directory
+[1]
+link: cannot create link 'f/x/y' to 'f': Not a directory
+[1]
+ln: failed to create symbolic link 'f/x/y': Not a directory
+[1]
+mkdir: cannot create directory 'f': Not a directory
+[1]
+d
+f
+k
+l
+m
+no
+x
+";
+    let got = lajush_raw(&dir, &["run", "--cap", "0", script], &[], None);
+    assert_eq!(String::from_utf8_lossy(&got.stdout), want);
+    assert_eq!((String::from_utf8_lossy(&got.stderr).as_ref(), got.code), ("", Some(0)));
 }
 
 /// Starts `lajush sleep SECS`: a process whose id `tail --pid` can wait for.
@@ -5155,6 +5250,73 @@ fn msys_drive_paths_name_drives_in_file_commands() {
     assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
 }
 
+/// A name that is not there leads to nothing by `..` either: Windows takes `x/..` away unseen, so `rm -rf x/../dir` emptied `dir` (#166).
+#[test]
+fn a_missing_folder_has_no_parent() {
+    let d = command_fixtures("parents");
+    let rows = [
+        ("mkdir -p s/deep; rm -rf ./x/../s/deep; ls s", "deep\n"),
+        ("mkdir s; echo a > s/f; rm -f x/../s/f; cat s/f", "a\n"),
+        ("mkdir s; echo a > s/f; mv x/../s/f g 2>/dev/null; echo $?; ls s", "1\nf\n"),
+        ("mkdir s; echo a > s/f; cat x/../s/f 2>/dev/null; echo $?", "1\n"),
+        ("mkdir s; echo a > s/f; ls x/../s 2>/dev/null; echo $?", "2\n"),
+        ("mkdir s; echo a > s/f; find x/../s 2>/dev/null; echo $?", "1\n"),
+        ("mkdir s; { echo a > x/../s/f; } 2>/dev/null; echo $?; ls s", "1\n"),
+        ("cd x/.. 2>/dev/null; echo $?", "1\n"),
+        ("[ -e x/.. ]; echo $?", "1\n"),
+        ("mkdir s; echo a > f; cat s/../f; ls -d s/..", "a\ns/..\n"),
+        ("mkdir s; echo a > f; cd s; cp ../f ../g; cd ../s/..; cat g", "a\n"),
+        ("mkdir -p x/../y; ls -d x y", "x\ny\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|&(c, out)| (c, out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+/// Paths that the shell gives a script have `/` between names on Windows too, so that `${x##*/}` is the last one (#166).
+#[cfg(windows)]
+#[test]
+fn paths_for_scripts_have_slashes() {
+    let d = command_fixtures("slashes");
+    let rows = [
+        ("mkdir s; cd s; x=$(pwd); echo ${x##*/}", "s\n"),
+        ("mkdir s; cd s; x=$(pwd -P); echo ${x##*/}", "s\n"),
+        ("mkdir s; cd s; echo ${PWD##*/}; cd ..; echo ${OLDPWD##*/}", "s\ns\n"),
+        ("mkdir s; cd -P s; echo ${PWD##*/}; case $PWD in [A-Z]:/*) echo drive;; esac", "s\ndrive\n"),
+        ("mkdir s; (cd s; bash -c 'echo ${PWD##*/}')", "s\n"),
+        ("mkdir h; export HOME=$PWD/h; cd; echo ${PWD##*/}; x=~/f; echo ${x##*/}", "h\nf\n"),
+        ("for v in \"$HOME\" \"$TMPDIR\" \"$PWD\" ~; do case $v in *\\\\*) echo \"$v\";; esac; done", ""),
+        ("x=$(command -v cmd); echo ${x##*/} | tr A-Z a-z; x=$(type -p cmd); echo ${x##*/} | tr A-Z a-z", "cmd.exe\ncmd.exe\n"),
+    ];
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|&(c, out)| (c, out, "", 0)).collect();
+    let bad = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+/// A read-only file is replaced and removed as on Unix, where only the folder decides; Windows refuses both (#166).
+#[test]
+fn a_read_only_file_is_replaced() {
+    let d = command_fixtures("readonly");
+    let make = "echo a > f; chmod 444 f; ";
+    let rows = [
+        ("sed -i s/a/b/ f; echo $?; cat f; ls -l f | cut -c1-10; ls -A | grep '^sed' || :", "0\nb\n-r--r--r--\n"),
+        ("sed -i.old s/a/b/ f; echo $?; cat f f.old", "0\nb\na\n"),
+        ("echo b | gzip > g.gz; echo c > g; chmod 444 g; gunzip -f g.gz; echo $?; cat g", "0\nb\n"),
+        ("gzip f; echo $?; ls -A f*", "0\nf.gz\n"),
+        ("mkdir t; echo b > t/f; tar -cf t.tar -C t f; tar -xf t.tar; echo $?; cat f", "0\nb\n"),
+        ("printf -- '--- f\\n+++ f\\n@@ -1 +1 @@\\n-a\\n+b\\n' | patch -s f > said; echo $?; cat f", "0\nb\n"),
+        ("find . -name f -delete; echo $?; ls -A f || :", "0\n"),
+        ("rm -f f; echo $?; ls -A f || :", "0\n"),
+        ("echo b > g; mv -f g f; echo $?; cat f", "0\nb\n"),
+        ("echo b > g; cp -f g f; echo $?; cat f", "0\nb\n"),
+        ("mkdir s; mv f s; rm -rf s; echo $?; ls -A s || :", "0\n"),
+    ];
+    let rows: Vec<(String, &str)> = rows.iter().map(|(script, out)| (format!("exec 2>/dev/null; {make}{script}"), *out)).collect();
+    let cases: Vec<(&str, &str, &str, i32)> = rows.iter().map(|(c, out)| (c.as_str(), *out, "", 0)).collect();
+    let bad: Vec<String> = outcomes_differ(&d, &cases);
+    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
 /// `bash` and `sh` run lajush itself as a new shell, as Git Bash runs a new
 /// bash: exported variables pass, other variables and functions do not, and
 /// the caller's folder stays its own. (Before, `bash` reached WSL's bash.exe
@@ -5686,6 +5848,22 @@ fn patch_makes_a_file_again_that_it_removed() {
     std::fs::write(dir.join("p"), "--- a\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\n--- /dev/null\n+++ a\n@@ -0,0 +1 @@\n+two\n").unwrap();
     let o = lajush_in(&dir, &["run", &format!("{OWN_TOOLS}patch -p0 -b -i p; cat a a.orig")]);
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "patching file a\npatching file a\ntwo\none\n", ""));
+}
+
+/// Commands see the variables that the shell exports, and no others.
+#[test]
+fn commands_see_only_exported_variables() {
+    let dir = fresh_dir("exported");
+    let show = "ls -l --time-style=+%H f | cut -d' ' -f6; find f -printf '%TH\\n'; awk 'BEGIN { print strftime(\"%H\", 0) }'; date -d @0 +%H; ls -C f f f";
+    // @param set: what comes before the commands.
+    let shown = |set: &str| {
+        let out = lajush_env(&dir, &["run", &format!("unset TZ COLUMNS; touch -d @0 f; {set}; {show}")], &[]);
+        assert_eq!(out.stderr, "");
+        out.stdout
+    };
+    let own = "TZ=UTC-9; COLUMNS=4";
+    assert_eq!(shown(own), shown(":"));
+    assert_eq!(shown(&format!("{own}; export TZ COLUMNS")), "09\n09\n09\n09\nf  f\nf\n");
 }
 
 /// The times that the archive tools and `stat` show are in the zone `TZ` names in the shell.

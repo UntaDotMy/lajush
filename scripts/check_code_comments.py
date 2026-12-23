@@ -245,6 +245,13 @@ def collect_paths(paths, patterns):
     return found
 
 
+def raw_string(line, index):
+    """The start of a Rust raw string, in which a backslash is a character like any other: `r"\\"` is whole. @param line: source line. @param index: where it may start."""
+    if index and (line[index - 1].isalnum() or line[index - 1] == "_"):
+        return None
+    return re.compile(r'(?:br|cr|r)(#*)"').match(line, index)
+
+
 def mask_strings(line, suffix=""):
     """@param line: source line. @param suffix: lowercase file suffix."""
     chars = list(line)
@@ -279,6 +286,13 @@ def mask_strings(line, suffix=""):
                     chars[index:stop] = " " * (stop - index)
                     index = stop
                     continue
+        raw = raw_string(line, index) if suffix == ".rs" and not quote else None
+        if raw:
+            end = line.find('"' + raw.group(1), raw.end())
+            stop = len(line) if end < 0 else end + 1 + len(raw.group(1))
+            chars[index:stop] = " " * (stop - index)
+            index = stop
+            continue
         if quote:
             if escaped:
                 escaped = False
@@ -304,6 +318,7 @@ def mask_multiline(lines, suffix):
     masked = []
     heredocs = []
     terminator = None
+    is_raw = False
     in_block = False
     for line in lines:
         if heredocs:
@@ -316,7 +331,7 @@ def mask_multiline(lines, suffix):
         while index < len(line):
             if terminator:
                 end = line.find(terminator, index)
-                if suffix in {".rs", ".sh"} and terminator == '"':
+                if suffix in {".rs", ".sh"} and terminator == '"' and not is_raw:
                     end = -1
                     probe = index
                     while probe < len(line):
@@ -348,7 +363,7 @@ def mask_multiline(lines, suffix):
                 in_block = True
                 index += 2
                 continue
-            raw = re.match(r'(?:br|r)(#+)"', line[index:]) if suffix == ".rs" else None
+            raw = raw_string(line, index) if suffix == ".rs" else None
             triple = line[index:index + 3] if suffix in {".py", ".java", ".kt", ".swift", ".toml"} and line[index:index + 3] in {'"""', "'''"} else None
             if suffix == ".cs" and line.startswith('@"', index):
                 triple = '"'
@@ -359,6 +374,7 @@ def mask_multiline(lines, suffix):
                 stop = len(line) if end < 0 else end + len(terminator)
                 chars[index:stop] = " " * (stop - index)
                 index = stop
+                is_raw = raw is not None
                 if end >= 0:
                     terminator = None
                 continue
@@ -404,6 +420,7 @@ def mask_multiline(lines, suffix):
                 chars[index:stop] = " " * (stop - index)
                 if suffix in {".sh", ".rs"} and quote == '"' and not closed:
                     terminator = quote
+                    is_raw = False
                 elif suffix == ".sh" and quote == "'" and not closed:
                     terminator = quote
                 index = stop
@@ -1897,39 +1914,11 @@ def rust_type_alias_pointer_offsets(code):
     return offsets
 
 
-def rust_doc_applies(code, doc_end, pos):
-    """@param code: masked Rust source. @param doc_end: documentation end offset. @param pos: callable offset."""
-    prefix = code[doc_end:pos]
-    if re.search(r"#\s*!\s*\[", prefix):
-        return False
-    angle_depth = 0
-    brace_depth = 0
-    generic_let = False
-    generic_assignment = False
-    for match in re.finditer(r"->|=>|<<|<=|>=|<|>|{|}|(?<!r#)\blet\b|=(?![=>])", prefix):
-        token = match.group(0)
-        if token == "<":
-            angle_depth += 1
-        elif token == ">" and angle_depth > 0:
-            angle_depth -= 1
-        elif token == "{":
-            brace_depth += 1
-        elif token == "}" and brace_depth > 0:
-            brace_depth -= 1
-        elif token == "let" and angle_depth > 0 and brace_depth == 0:
-            generic_let = True
-        elif token == "=" and angle_depth > 0:
-            generic_assignment = True
-    generic_assignment_bracket = angle_depth > 0 and brace_depth == 0 and bool(re.search(r"=\s*\[$", prefix.rstrip()))
-    if generic_let or (bool(re.match(r"(?:\||move\b|async\b)", code[pos:])) and generic_assignment and not re.search(r">\s*=\s*(?:move|async)?\s*$", prefix.rstrip())):
-        return False
-    attributes_end = rust_attributes_end(prefix, 0)
-    if attributes_end is not None and re.match(r"(?:(?:pub(?:\s*\([^)]*\))?|async|unsafe|const|extern|default)\s+)*(?:type|struct|enum|union|trait|impl|fn|let|static|const)\b", prefix[attributes_end:]) and (generic_let or (bool(re.match(r"(?:\||move\b|async\b)", code[pos:])) and ((generic_assignment and not re.search(r">\s*=\s*(?:move|async)?\s*$", prefix.rstrip())) or generic_assignment_bracket or re.search(r"(?:,|>)\s*(?:[A-Za-z_]\w*\s*)?=\s*\[$", prefix.rstrip())))):
-        return False
+def rust_doc_reaches(code, doc_end, pos):
+    """Whether no item is finished between a documentation and a callable. @param code: masked Rust source. @param doc_end: documentation end offset. @param pos: callable offset."""
     stack = []
     pairs = {")": "(", "]": "[", "}": "{"}
     segment_start = doc_end
-    completed_top_brace = False
     for index in range(doc_end, pos):
         char = code[index]
         if char in "([{":
@@ -1994,12 +1983,46 @@ def rust_doc_applies(code, doc_end, pos):
             else:
                 continuation = False
             if not stack and not continuation:
-                completed_top_brace = True
+                return False
         elif char == ";":
             if not stack:
                 return False
             segment_start = index + 1
-    return not any(entry[1] in {"function", "container"} for entry in stack) and not completed_top_brace
+    return not any(entry[1] in {"function", "container"} for entry in stack)
+
+
+def rust_doc_applies(code, doc_end, pos):
+    """@param code: masked Rust source. @param doc_end: documentation end offset. @param pos: callable offset."""
+    if not rust_doc_reaches(code, doc_end, pos):
+        return False
+    prefix = code[doc_end:pos]
+    if re.search(r"#\s*!\s*\[", prefix):
+        return False
+    angle_depth = 0
+    brace_depth = 0
+    generic_let = False
+    generic_assignment = False
+    for match in re.finditer(r"->|=>|<<|<=|>=|<|>|{|}|(?<!r#)\blet\b|=(?![=>])", prefix):
+        token = match.group(0)
+        if token == "<":
+            angle_depth += 1
+        elif token == ">" and angle_depth > 0:
+            angle_depth -= 1
+        elif token == "{":
+            brace_depth += 1
+        elif token == "}" and brace_depth > 0:
+            brace_depth -= 1
+        elif token == "let" and angle_depth > 0 and brace_depth == 0:
+            generic_let = True
+        elif token == "=" and angle_depth > 0:
+            generic_assignment = True
+    generic_assignment_bracket = angle_depth > 0 and brace_depth == 0 and bool(re.search(r"=\s*\[$", prefix.rstrip()))
+    if generic_let or (bool(re.match(r"(?:\||move\b|async\b)", code[pos:])) and generic_assignment and not re.search(r">\s*=\s*(?:move|async)?\s*$", prefix.rstrip())):
+        return False
+    attributes_end = rust_attributes_end(prefix, 0)
+    if attributes_end is not None and re.match(r"(?:(?:pub(?:\s*\([^)]*\))?|async|unsafe|const|extern|default)\s+)*(?:type|struct|enum|union|trait|impl|fn|let|static|const)\b", prefix[attributes_end:]) and (generic_let or (bool(re.match(r"(?:\||move\b|async\b)", code[pos:])) and ((generic_assignment and not re.search(r">\s*=\s*(?:move|async)?\s*$", prefix.rstrip())) or generic_assignment_bracket or re.search(r"(?:,|>)\s*(?:[A-Za-z_]\w*\s*)?=\s*\[$", prefix.rstrip())))):
+        return False
+    return True
 
 
 def strip_balanced(text):
@@ -2121,6 +2144,8 @@ def declaration_patterns(suffix):
         ]
     if suffix in {".css", ".toml", ".xml", ".yaml", ".yml"}:
         return []
+    if suffix == ".sql":
+        return [re.compile(r"(?i)\b(?:function|procedure)\s+([A-Za-z_]\w*)\s*\(")]
     if suffix in {".sh", ".ps1"}:
         return [
             re.compile(r"(?:^\s*|[;{]\s*)(function)\s*(?:\{|\()"),
@@ -3754,7 +3779,7 @@ def rust_strip_comments(text):
                     chars[position] = " "
             index = stop
         else:
-            raw = re.match(r'(?:br|r)(#+)"', text[index:])
+            raw = raw_string(text, index)
             if raw:
                 terminator = '"' + raw.group(1)
                 stop = text.find(terminator, index + len(raw.group(0)))
@@ -3987,6 +4012,7 @@ def main(argv=None):
         reason = (args.doc_impact_reason or "").strip()
         if source_changed and not docs_changed and not (len(reason) >= 12 and re.search(r"(ticket|issue|pr|reviewer|approved)[:# ]", reason, re.I)):
             findings.append(Finding(args.diff, 1, "C006", "code changed without documentation or approved no-impact reason"))
+        whole = {(root / name).resolve() for name in full_scan if name.endswith(".rs") and name in source_changed}
         for name, lines in changed.items():
             path = root / name
             if path.is_symlink():
@@ -4011,13 +4037,13 @@ def main(argv=None):
                                 findings.extend(scan_included(resolved, {resolved}))
             elif path.is_file() and is_source(path) and (not excluded(Path(name), args.exclude) or name in moved_source):
                 findings.extend(scan_file(path, None if name in full_scan else lines))
-                findings.extend(scan_included(path, {path.resolve()}, None if name in full_scan else lines))
+                findings.extend(scan_included(path, whole | {path.resolve()}, None if name in full_scan else lines))
                 if re.search(r'include\s*!\s*[\(\{\[]\s*(?:concat!\s*\([^)]*env!|[A-Za-z_]\w*\s*[\)\}\]])', path.read_text(errors="ignore")):
                     findings.append(Finding(str(path), 1, "C005", "unresolved include target requires reviewer classification"))
         changed_targets = {(root / name).resolve() for name in changed if (root / name).is_file()}
         unread = {target for target in changed_targets if not is_source(target)}
         for candidate in collect_paths([str(root)], args.exclude) if unread else []:
-            if not names_a_file(candidate.read_text(errors="ignore")):
+            if path_suffix(candidate) in SOURCE_SUFFIXES - {".rs", ".inc"} or not names_a_file(candidate.read_text(errors="ignore")):
                 continue
             for include in include_targets(candidate):
                 target = (candidate.parent / include).resolve()

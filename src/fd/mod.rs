@@ -114,7 +114,7 @@ fn find<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, shell: &Shell<S
         return Err("No valid search paths given.".to_owned());
     }
     patterns_make_sense(shell, o)?;
-    let filter = Filter::new(o, shell.env_str("TZ").as_deref())?;
+    let filter = Filter::new(o, shell.exported_str("TZ").as_deref())?;
     let left_out = left_out(o, &roots[0].path).map_err(|e| format!("Malformed exclude pattern: {e}"))?;
     let plan = Plan {
         threads: o.threads.unwrap_or_else(crate::walk::threads),
@@ -204,7 +204,7 @@ fn roots<SE: ShellExtensions>(shell: &Shell<SE>, o: &Options, say: impl Fn(&str)
         let path: PathBuf = path.components().collect();
         let shown = match name.as_str() {
             _ if o.absolute && cfg!(unix) => path.canonicalize().unwrap_or_else(|_| path.clone()).to_string_lossy().into_owned(),
-            _ if o.absolute => path.to_string_lossy().into_owned(),
+            _ if o.absolute => path.to_string_lossy().replace('\\', "/"),
             "." => "./".to_owned(),
             "-" => "./-".to_owned(),
             name => name.to_owned(),
@@ -289,7 +289,7 @@ fn walk<SE: ShellExtensions>(shell: &Shell<SE>, o: &Options, root: &Path, left_o
 fn global_rules<SE: ShellExtensions>(shell: &Shell<SE>) -> Option<PathBuf> {
     // @param name: a variable that names a folder.
     let folder = |name: &str| {
-        let path = shell.env_str(name)?;
+        let path = shell.exported_str(name)?;
         let is_whole = path.starts_with('/') || Path::new(&*path).is_absolute();
         is_whole.then(|| shell.absolute_path(&*path))
     };
