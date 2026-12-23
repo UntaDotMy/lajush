@@ -624,6 +624,12 @@ published version.
 - `touch` is lajush's own, compared with GNU's: every CI run replays 88
   answers recorded from coreutils 9.12. The bundled copy read `-d 'DATE TIME'`
   as UTC, on Linux too, and left out the files after one that failed (#166).
+- `realpath`, `readlink` and `mktemp` are lajush's own too, compared with GNU's
+  the same way, and run in process. On Windows they give paths with `/`; the
+  bundled copies gave `\`, and `$(mktemp -d)` with it in every script that
+  asked for a folder of its own (#166).
+- "File exists" and "Invalid argument" are said in the system's words; some
+  built-ins said "Already exists" and "Invalid input".
 - A command whose standard output is closed (`cmd >&-`) or cannot take what
   is written says why and gives GNU's status; one that has nothing to write
   no longer fails.

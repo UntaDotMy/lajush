@@ -214,15 +214,12 @@ const FILE_NAMES: &[&str] = &[
     "ln",
     "md5sum",
     "mkdir",
-    "mktemp",
     "mv",
     "nl",
     "od",
     "paste",
     "pr",
     "ptx",
-    "readlink",
-    "realpath",
     "rm",
     "rmdir",
     "sha1sum",
@@ -243,8 +240,8 @@ const FILE_NAMES: &[&str] = &[
     "vdir",
 ];
 
-/// Those of [`FILE_NAMES`] that read a `..` themselves: `ln` keeps the text, `mkdir -p` makes what is missing before it, and the others look at each name.
-const OWN_PARENTS: &[&str] = &["ln", "mkdir", "readlink", "realpath"];
+/// Those of [`FILE_NAMES`] that read a `..` themselves: `ln` keeps the text, and `mkdir -p` makes what is missing before it.
+const OWN_PARENTS: &[&str] = &["ln", "mkdir"];
 
 /// An argument with the path in it made the one the shell reads: an MSYS drive path the Windows path it names, and `x/../f` nothing where there is no `x` ([`brush_core::sys::fs::with_real_parents`]). The path is the whole argument, or the value of `--name=value` (and of `dd`'s `if=` and `of=`).
 /// Anything else, and every argument off Windows, is kept. @param name: the command. @param dir: where it runs. @param arg: the argument.

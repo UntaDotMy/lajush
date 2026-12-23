@@ -10,7 +10,7 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
 use crate::stop::Watched;
 
 /// Opens an input operand when it is called.
@@ -89,7 +89,8 @@ impl Io<'_> {
             if path.is_dir() {
                 return Err(io::Error::new(io::ErrorKind::IsADirectory, "Is a directory"));
             }
-            Ok(Box::new(Watched(std::fs::File::open(path)?)))
+            let file = std::fs::File::open(&path).map_err(|e| unix_error(&path, e))?;
+            Ok(Box::new(Watched(file)))
         })
     }
 

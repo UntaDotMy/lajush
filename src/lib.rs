@@ -57,6 +57,7 @@ pub(crate) mod ldouble;
 pub mod ls;
 pub mod mcp;
 pub mod mdblock;
+pub mod mktemp;
 mod orphans;
 #[cfg(unix)]
 mod os_signals;
@@ -84,6 +85,7 @@ pub mod proto;
 #[cfg(windows)]
 pub mod ps;
 pub mod psub;
+pub mod realpath;
 pub mod relay;
 pub mod rev;
 pub mod rg;
