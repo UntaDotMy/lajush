@@ -354,9 +354,10 @@ fn xstrtoumax(s: &[u8], valid: &[u8]) -> (Conv, u64, usize) {
     (if overflow { Conv::Overflow } else { Conv::Ok }, n, end)
 }
 
-/// gnulib's `xstrtol_fatal` text for option `name` (`-S` or `--parallel`).
+/// gnulib's `xstrtol_fatal` text for an option (`-S` or `--parallel`).
+/// @param conv: what is wrong with it; @param name: the option; @param value: what it was given.
 fn conv_error(conv: Conv, name: &str, value: &str) -> String {
-    let v = gnu_quote(&rawbytes::encode(value));
+    let v = gnu_quote(value);
     match conv {
         Conv::BadSuffix | Conv::OverflowBadSuffix => format!("invalid suffix in {name} argument {v}"),
         Conv::Overflow => format!("{name} argument {v} too large"),
@@ -720,10 +721,10 @@ fn parallel(v: &str) -> Result<usize, String> {
     }
 }
 
-/// GNU's `specify_nmerge`: checked, then unused. With no temporary files
-/// there is no open-file limit to stay under, only `unsigned int`'s.
+/// GNU's `specify_nmerge`: checked, then unused. With no temporary files there is no open-file limit to stay under, only `unsigned int`'s.
+/// @param v: the option's value.
 fn batch_size(v: &str) -> Result<(), String> {
-    let quoted = gnu_quote(&rawbytes::encode(v));
+    let quoted = gnu_quote(v);
     match xstrtoumax(&rawbytes::encode(v), b"") {
         (Conv::Ok, n, _) if n < 2 => {
             Err(format!("invalid --batch-size argument {quoted}\nsort: minimum --batch-size argument is {}", gnu_quote(b"2")))
@@ -1505,6 +1506,7 @@ fn share_out<'a>(
 }
 
 /// GNU's `key_warnings`, for `--debug`.
+/// @param gkey: the ordering options given outside keys; @param gkey_only: whether no key was given; @param o: the keys.
 fn key_warnings(gkey: &Key, gkey_only: bool, o: &Order) -> Vec<String> {
     let mut out = Vec::new();
     let mut ugkey = *gkey;
@@ -1526,7 +1528,7 @@ fn key_warnings(gkey: &Key, gkey_only: bool, o: &Order) -> Vec<String> {
                 old.push_str(&format!(" -{}", key.eword + 1));
                 new.push_str(&format!(",{}", key.eword + 1 + usize::from(key.echar == NONE)));
             }
-            out.push(format!("obsolescent key {} used; consider {} instead", gnu_quote(old.as_bytes()), gnu_quote(new.as_bytes())));
+            out.push(format!("obsolescent key {} used; consider {} instead", gnu_quote(&old), gnu_quote(&new)));
         }
         let zero_width = key.sword != NONE && key.eword < key.sword;
         if zero_width {
@@ -1975,6 +1977,7 @@ fn check<SE: ShellExtensions>(io: &Io<'_, '_, SE>, name: &str, report: bool, eol
 }
 
 /// The seed for `-R`: from `--random-source`'s first 16 bytes, or fresh.
+/// @param io: the command's streams; @param source: the file named, if any.
 fn seed<SE: ShellExtensions>(io: &Io<'_, '_, SE>, source: Option<&str>) -> Result<[u8; 16], Fatal> {
     let mut seed = [0; 16];
     let Some(name) = source else {
@@ -1987,10 +1990,10 @@ fn seed<SE: ShellExtensions>(io: &Io<'_, '_, SE>, source: Option<&str>) -> Resul
     let mut got = 0;
     while got < seed.len() {
         match file.read(&mut seed[got..]) {
-            Ok(0) => return Err(Fatal(format!("{}: end of file", gnu_quote(&rawbytes::encode(name))))),
+            Ok(0) => return Err(Fatal(format!("{}: end of file", gnu_quote(name)))),
             Ok(n) => got += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(Fatal(format!("{}: read error: {}", gnu_quote(&rawbytes::encode(name)), os_error_text(&e)))),
+            Err(e) => return Err(Fatal(format!("{}: read error: {}", gnu_quote(name), os_error_text(&e)))),
         }
     }
     Ok(seed)

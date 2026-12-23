@@ -5,15 +5,18 @@
 //! (0x80 to 0xFF) travels as a stand-in character, U+10FE80 to U+10FEFF
 //! (plane 16 private use, no noncharacters), and turns back into the byte
 //! where text leaves the shell as bytes: what `echo` and `printf` print, here
-//! documents and here strings. Where text can only leave as text (a program's
-//! arguments and environment, a path), the bytes are restored and then made
-//! UTF-8 the way [`String::from_utf8_lossy`] does, as before stand-ins.
+//! documents and here strings, and what the system is given: a program's
+//! arguments and environment, a path ([`to_os`], and [`path_text`] the other
+//! way). On Windows, where names are text, the bytes are restored there and
+//! then made UTF-8 the way [`String::from_utf8_lossy`] does ([`lossy`]).
 //!
 //! Bytes read from outside the shell ([`decode`]) round-trip exactly: the
 //! UTF-8 encoding of a stand-in is itself read as four bytes, four stand-ins.
 //! A stand-in written as such in a script's text leaves the shell as a byte.
 
 use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
 
 /// The first stand-in less 0x80: the stand-in for byte `b` is `BASE + b`.
 const BASE: u32 = 0x10_FE00;
@@ -151,7 +154,7 @@ pub fn encode(text: &str) -> Cow<'_, [u8]> {
 /// output built from shell text and raw bytes together, as `printf` builds.
 #[must_use]
 pub fn restore(bytes: &[u8]) -> Cow<'_, [u8]> {
-    if !bytes.windows(2).any(|w| w == LEAD) {
+    if !bytes.contains(&LEAD[0]) || !bytes.windows(2).any(|w| w == LEAD) {
         return Cow::Borrowed(bytes);
     }
     let mut out = Vec::with_capacity(bytes.len());
@@ -168,11 +171,59 @@ pub fn restore(bytes: &[u8]) -> Cow<'_, [u8]> {
     Cow::Owned(out)
 }
 
-/// Shell text from bytes built out of shell text, as escape expansion builds
-/// them: stand-ins first become their bytes, then the bytes are decoded.
+/// Text with a character for each of its bytes, as a locale sees it where every byte is a
+/// character: what isn't ASCII becomes stand-ins. [`rejoin`] is the way back.
+///
+/// # Arguments
+///
+/// * `text` - The text.
 #[must_use]
-pub fn redecode(bytes: &[u8]) -> String {
-    decode(&restore(bytes))
+pub fn split(text: &str) -> String {
+    encode(text).iter().map(|&byte| char_for(byte)).collect()
+}
+
+/// Text in which stand-ins that together make a character are that character, as they become
+/// where texts are put together.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+#[must_use]
+pub fn rejoin(text: String) -> String {
+    if let Cow::Owned(bytes) = encode(&text) {
+        return decode(&bytes);
+    }
+    text
+}
+
+/// Adds to a text, as [`rejoin`] puts the two together.
+///
+/// # Arguments
+///
+/// * `text` - The text, in which no stand-ins make a character.
+/// * `more` - What to add.
+pub fn append(text: &mut String, more: &str) {
+    let is_stand_in = |c: char| byte_for(c).is_some();
+    if !more.starts_with(is_stand_in) {
+        text.push_str(more);
+        return;
+    }
+    // A character has four bytes at most.
+    let last = text.char_indices().rev().take(3);
+    let begun = last.take_while(|(_, c)| is_stand_in(*c)).last();
+    let mut end = text.split_off(begun.map_or(text.len(), |(at, _)| at));
+    end.push_str(more);
+    text.push_str(&rejoin(end));
+}
+
+/// Whether a byte that belongs to no character is in a text.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+#[must_use]
+pub fn holds_stand_in(text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(|c| byte_for(c).is_some())
 }
 
 /// `text` as UTF-8 for where text must leave the shell as text: the bytes it
@@ -195,9 +246,91 @@ pub fn into_lossy(text: String) -> String {
     text
 }
 
+/// Shell text as the system takes it: a path, or a program's argument.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+#[must_use]
+pub fn to_os(text: &str) -> Cow<'_, OsStr> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+        match encode(text) {
+            Cow::Borrowed(bytes) => Cow::Borrowed(OsStr::from_bytes(bytes)),
+            Cow::Owned(bytes) => Cow::Owned(OsString::from_vec(bytes)),
+        }
+    }
+    #[cfg(not(unix))]
+    match lossy(text) {
+        Cow::Borrowed(text) => Cow::Borrowed(OsStr::new(text)),
+        Cow::Owned(text) => Cow::Owned(text.into()),
+    }
+}
+
+/// [`to_os`] for a text that's no longer needed.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+#[must_use]
+pub fn into_os(text: String) -> OsString {
+    if let Cow::Owned(bytes) = to_os(&text) {
+        return bytes;
+    }
+    text.into()
+}
+
+/// What the system says, a name or a variable's value, as shell text.
+///
+/// # Arguments
+///
+/// * `text` - What it says.
+#[must_use]
+pub fn os_text(text: &OsStr) -> Cow<'_, str> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let bytes = text.as_bytes();
+        match std::str::from_utf8(bytes) {
+            Ok(text) if !bytes.contains(&LEAD[0]) => Cow::Borrowed(text),
+            _ => Cow::Owned(decode(bytes)),
+        }
+    }
+    #[cfg(not(unix))]
+    text.to_string_lossy()
+}
+
+/// [`os_text`] of a path.
+///
+/// # Arguments
+///
+/// * `path` - The path, as the system has it.
+#[must_use]
+pub fn path_text(path: &Path) -> Cow<'_, str> {
+    os_text(path.as_os_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn what_the_system_has_comes_back_whole() {
+        use std::os::unix::ffi::OsStrExt as _;
+        for bytes in [
+            &b"plain"[..],
+            "caf\u{e9} \u{10fe80} \u{1f600}".as_bytes(),
+            b"\xff\xfebad",
+            b"",
+        ] {
+            let name = OsStr::from_bytes(bytes);
+            let text = os_text(name);
+            assert_eq!(*to_os(&text), *name);
+            assert_eq!(into_os(text.into_owned()), *name);
+        }
+    }
 
     #[test]
     fn reading_in_pieces_decodes_the_same() {

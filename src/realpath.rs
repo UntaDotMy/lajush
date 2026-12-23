@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::builtin_io::{maybe_quote, os_error_text, unix_error};
+use crate::builtin_io::{is_separator_byte, maybe_quote, os_error_text, unix_error};
 use crate::getopt::{Item, Spec, scan};
 use crate::tool::{Io, tool};
 
@@ -342,8 +342,8 @@ fn resolve(io: &Io, here: &mut Option<Real>, name: &str, how: How) -> io::Result
     if name.is_empty() {
         return Err(missing());
     }
-    let name = brush_core::rawbytes::lossy(name);
-    let name = brush_core::sys::fs::msys_drive_path(Path::new(&*name)).map_or_else(|| OsString::from(&*name), PathBuf::into_os_string);
+    let name = brush_core::rawbytes::to_os(name);
+    let name = brush_core::sys::fs::msys_drive_path(Path::new(&name)).map_or_else(|| name.into_owned(), PathBuf::into_os_string);
     let from = match rooted(&name) {
         Some((Some(_), _)) => Real::default(),
         _ => match here {
@@ -469,15 +469,10 @@ fn enter(at: &mut Real, left: &mut VecDeque<OsString>, name: &OsStr) {
         }
         None => name.as_encoded_bytes(),
     };
-    for part in names.rsplit(|b| is_separator(*b)) {
+    for part in names.rsplit(|b| is_separator_byte(*b)) {
         // SAFETY: cut out of an `OsStr` at ASCII characters.
         left.push_front(unsafe { OsStr::from_encoded_bytes_unchecked(part) }.to_os_string());
     }
-}
-
-/// @param byte: a byte of a path.
-fn is_separator(byte: u8) -> bool {
-    byte == b'/' || (cfg!(windows) && byte == b'\\')
 }
 
 /// Where an absolute path begins, or nothing for the root of the drive it is read on, and its names. @param name: the path.
@@ -490,11 +485,11 @@ fn rooted(name: &OsStr) -> Option<(Option<PathBuf>, &[u8])> {
             std::path::Prefix::Disk(drive) | std::path::Prefix::VerbatimDisk(drive) => {
                 format!("{}:/", char::from(drive.to_ascii_uppercase()))
             }
-            _ => format!("{}/", prefix.as_os_str().to_string_lossy()),
+            _ => format!("{}/", brush_core::rawbytes::os_text(prefix.as_os_str())),
         };
         return Some((Some(PathBuf::from(root)), rest));
     }
-    if !bytes.first().is_some_and(|b| is_separator(*b)) {
+    if !bytes.first().is_some_and(|b| is_separator_byte(*b)) {
         return None;
     }
     Some((if cfg!(windows) { None } else { Some(PathBuf::from("/")) }, bytes))

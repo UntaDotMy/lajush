@@ -239,23 +239,22 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
     args: &[S],
     env: ProgramEnvironment,
 ) -> processes::LaunchRequest {
-    // A process gets text, not the shell's stand-ins: see `rawbytes::lossy`.
-    use crate::rawbytes::into_lossy;
+    use crate::rawbytes::{into_os, path_text, to_os};
     let env = match env {
         ProgramEnvironment::Empty => vec![],
         ProgramEnvironment::Exported => compose_env(context.shell, None),
-        ProgramEnvironment::Command => compose_env(context.shell, Some(&program.to_string_lossy())),
+        ProgramEnvironment::Command => compose_env(context.shell, Some(&path_text(program))),
     };
     processes::LaunchRequest {
         program: program.to_owned(),
-        argv0: into_lossy(argv0.to_owned()),
+        argv0: to_os(argv0).into_owned(),
         args: args
             .iter()
-            .map(|arg| into_lossy(arg.as_ref().to_owned()))
+            .map(|arg| to_os(arg.as_ref()).into_owned())
             .collect(),
         env: env
             .into_iter()
-            .map(|(name, value)| (into_lossy(name), into_lossy(value)))
+            .map(|(name, value)| (into_os(name), into_os(value)))
             .collect(),
         working_dir: context.shell.working_dir().to_owned(),
         open_files: context.iter_fds().into(),
@@ -376,11 +375,13 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     /// The command may be a builtin, a shell function, or an externally
     /// executed command. This function's implementation is responsible for
     /// dispatching it appropriately according to the context provided.
-    #[allow(
-        clippy::missing_panics_doc,
-        reason = "these unwrap calls should not panic"
-    )]
-    pub async fn execute(mut self) -> Result<ExecutionSpawnResult, error::Error> {
+    pub fn execute(self) -> impl Future<Output = Result<ExecutionSpawnResult, error::Error>> {
+        Box::new(self).run()
+    }
+
+    /// See [`Self::execute`]. The command is boxed, for each future it's handed on to would be
+    /// larger by it.
+    async fn run(mut self: Box<Self>) -> Result<ExecutionSpawnResult, error::Error> {
         // First see if it's the name of a builtin.
         let builtin = self.shell.builtins().get(&self.command_name).cloned();
 
@@ -418,18 +419,17 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         // We still haven't found a command to invoke. We'll need to look for an external command.
         // If we were given path directories to search, look through them for a match.
         // Otherwise, use our default search logic.
-        // A program's file name is text to the system, not the shell's
-        // stand-ins: see `rawbytes::lossy`.
-        let name = crate::rawbytes::lossy(&self.command_name);
+        let name = self.command_name.clone();
         let path = match &self.path_dirs {
             Some(path_dirs) if !sys::fs::contains_path_separator(&name) => {
-                pathsearch::resolve_command(self.shell.working_dir(), path_dirs, name.as_ref())
+                let name = crate::rawbytes::to_os(&name);
+                pathsearch::resolve_command(self.shell.working_dir(), path_dirs, name)
             }
             _ => self.shell.resolve_external_command(&name),
         };
 
         if let Some(path) = path {
-            self.execute_via_external(&path)
+            (*self).execute_via_external(&path)
         } else {
             // Bash updates $_ even when the command is not found, so mirror
             // that here before reporting the error.
@@ -447,7 +447,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     }
 
     async fn execute_via_builtin(
-        self,
+        self: Box<Self>,
         builtin: builtins::Registration<SE>,
     ) -> Result<ExecutionSpawnResult, error::Error> {
         match self.shell {
@@ -503,7 +503,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     }
 
     async fn execute_via_builtin_in_parent_shell(
-        self,
+        self: Box<Self>,
         builtin: builtins::Registration<SE>,
     ) -> Result<ExecutionSpawnResult, error::Error> {
         let mut shell = self.shell;
@@ -522,7 +522,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     }
 
     async fn execute_via_function(
-        self,
+        self: Box<Self>,
         func_registration: functions::Registration,
     ) -> Result<ExecutionSpawnResult, error::Error> {
         match self.shell {
@@ -600,7 +600,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     }
 
     async fn execute_via_function_in_parent_shell(
-        self,
+        self: Box<Self>,
         func_registration: functions::Registration,
     ) -> Result<ExecutionSpawnResult, error::Error> {
         let mut shell = self.shell;
@@ -705,7 +705,7 @@ pub(crate) fn execute_external_command(
         target: trace_categories::COMMANDS,
         "Spawning: cmd='{} {}'",
         executable_path.display(),
-        request.args.join(" ")
+        request.args.join(" ".as_ref()).display()
     );
 
     let refused = match context.shell.process_launcher().spawn(request) {
@@ -761,7 +761,7 @@ fn spawn_error(
         let is_gone =
             !sys::fs::contains_path_separator(&name) && !context.shell.absolute_path(path).exists();
         let name = if is_gone {
-            path.to_string_lossy().into_owned()
+            crate::rawbytes::path_text(path).into_owned()
         } else {
             name
         };

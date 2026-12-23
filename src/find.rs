@@ -34,12 +34,15 @@
 //! turns them on when standard input is a terminal); `-D` and `-O` are
 //! accepted and do nothing.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs::{self, File, Metadata};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, FileType, Metadata};
 use std::future::Future;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
@@ -51,13 +54,15 @@ use regex_automata::meta;
 use regex_syntax::hir::{Hir, Look};
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, link_text, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, is_link_loop, is_separator, link_text, os_error_text};
 use crate::clock;
-use crate::fnmatch::fnmatch;
+use crate::fnmatch::Wild;
 use crate::gnu_regex::{self, Syntax};
 use crate::ls::{self, Stat};
 use crate::program::findable;
 use crate::stop::Watched;
+use crate::text_out::TextOut;
+use crate::utf8::Chars;
 use crate::when;
 
 /// Seconds in a day, and nanoseconds in a second: times are nanoseconds
@@ -138,8 +143,9 @@ fn fatal(message: impl std::fmt::Display) -> Fatal {
 }
 
 /// A file name quoted for a message.
+/// @param name: it.
 fn quoted(name: &str) -> String {
-    gnu_quote(&rawbytes::encode(name))
+    gnu_quote(name)
 }
 
 /// @param t: nanoseconds since 1970; @returns the seconds and the rest, if the system can count so far.
@@ -217,15 +223,16 @@ enum PathRegex {
 }
 
 impl PathRegex {
-    fn new(pattern: &str, syntax: RegexType, fold: bool) -> Result<PathRegex, String> {
+    /// @param pattern: it as written. @param syntax: how it is written. @param fold: whether it takes no notice of case. @param chars: what a character is.
+    fn new(pattern: &str, syntax: RegexType, fold: bool, chars: Chars) -> Result<PathRegex, String> {
         let text = if syntax == RegexType::Emacs { emacs_to_basic(pattern) } else { pattern.to_string() };
         let kind = if syntax == RegexType::Extended { Syntax::Extended } else { Syntax::Basic };
-        let parsed = gnu_regex::parse_sed(&text, kind, fold, false)?;
+        let parsed = gnu_regex::parse_sed(&text, kind, fold, false, chars)?;
         let hir = Hir::concat(vec![Hir::look(Look::Start), parsed.hir, Hir::look(Look::End)]);
         if parsed.backrefs {
-            return Ok(PathRegex::Backtrack(Backtrack::new(&hir, fold)));
+            return Ok(PathRegex::Backtrack(Backtrack::new(&hir, fold, chars)));
         }
-        meta::Regex::builder().build_from_hir(&hir).map(PathRegex::Automata).map_err(|e| e.to_string())
+        crate::posix_match::automata(&hir, chars).map(PathRegex::Automata)
     }
 
     fn is_match(&self, hay: &[u8]) -> bool {
@@ -363,18 +370,9 @@ impl Exec {
 enum Test {
     True,
     False,
-    Name {
-        pattern: Vec<char>,
-        fold: bool,
-    },
-    Path {
-        pattern: Vec<char>,
-        fold: bool,
-    },
-    LinkName {
-        pattern: Vec<char>,
-        fold: bool,
-    },
+    Name(Wild),
+    Path(Wild),
+    LinkName(Wild),
     Regex(Box<PathRegex>),
     Type {
         letters: Vec<char>,
@@ -443,6 +441,18 @@ impl Test {
     fn prints(&self) -> bool {
         matches!(self, Test::Print { .. } | Test::Printf { .. } | Test::Ls(_) | Test::Exec(_) | Test::Delete)
     }
+
+    /// Whether a file's name and kind, which its folder tells, are not enough for it.
+    fn reads_status(&self) -> bool {
+        match self {
+            Test::True | Test::False | Test::Name(_) | Test::Path(_) | Test::LinkName(_) | Test::Regex(_) | Test::Type { .. } => false,
+            Test::Prune | Test::Quit | Test::Delete | Test::Print { .. } | Test::Exec(_) => false,
+            Test::Printf { format, .. } => {
+                format.iter().any(|segment| matches!(segment, Segment::Directive { conv, .. } if !"%dfhHlpPyY".contains(*conv)))
+            }
+            _ => true,
+        }
+    }
 }
 
 /// A token of the expression as typed.
@@ -488,13 +498,38 @@ impl Tok {
 enum Expr {
     Test(Box<Test>),
     Not(Box<Expr>),
-    And(Box<Expr>, Box<Expr>),
-    Or(Box<Expr>, Box<Expr>),
-    Comma(Box<Expr>, Box<Expr>),
+    Both(Joint, Box<Expr>, Box<Expr>),
+}
+
+/// What an expression comes to before a file's status is read.
+enum Early {
+    Known(bool),
+    /// A test that reads the status is met.
+    AsksStatus,
+}
+
+/// What joins two parts of an expression.
+#[derive(Clone, Copy)]
+enum Joint {
+    And,
+    Or,
+    Comma,
+}
+
+impl Joint {
+    /// Whether the second part is looked at. @param first: what the first came to.
+    fn goes_on(self, first: bool) -> bool {
+        match self {
+            Joint::And => first,
+            Joint::Or => !first,
+            Joint::Comma => true,
+        }
+    }
 }
 
 impl Expr {
     /// Every `-exec`-like action, left to right.
+    /// @param all: gets them.
     fn execs<'e>(&'e mut self, all: &mut Vec<&'e mut Exec>) {
         match self {
             Expr::Test(t) => {
@@ -503,10 +538,43 @@ impl Expr {
                 }
             }
             Expr::Not(a) => a.execs(all),
-            Expr::And(a, b) | Expr::Or(a, b) | Expr::Comma(a, b) => {
+            Expr::Both(_, a, b) => {
                 a.execs(all);
                 b.execs(all);
             }
+        }
+    }
+
+    /// What it comes to for a file of which only the name and the kind are known, as far as that goes: with `-type f -size +1M` no folder's
+    /// status is read. @param path: the file's path. @param kind: its kind.
+    fn early(&self, path: &str, kind: FileType) -> Early {
+        match self {
+            Expr::Test(t) => match &**t {
+                t if t.reads_status() => Early::AsksStatus,
+                Test::False => Early::Known(false),
+                Test::Name(wild) => Early::Known(wild.fits(match_name(path))),
+                Test::Path(wild) => Early::Known(wild.fits(path)),
+                Test::Type { letters, xtype: false } => Early::Known(letters.contains(&type_letter(kind))),
+                Test::LinkName(_) | Test::Regex(_) | Test::Type { .. } | Test::Delete | Test::Exec(_) => Early::AsksStatus,
+                _ => Early::Known(true),
+            },
+            Expr::Not(a) => match a.early(path, kind) {
+                Early::Known(is_so) => Early::Known(!is_so),
+                Early::AsksStatus => Early::AsksStatus,
+            },
+            Expr::Both(joint, a, b) => match a.early(path, kind) {
+                Early::Known(first) if joint.goes_on(first) => b.early(path, kind),
+                known => known,
+            },
+        }
+    }
+
+    /// Whether any of its tests is one that `is_such` holds for. @param is_such: what is asked of each.
+    fn any(&self, is_such: fn(&Test) -> bool) -> bool {
+        match self {
+            Expr::Test(t) => is_such(t),
+            Expr::Not(a) => a.any(is_such),
+            Expr::Both(_, a, b) => a.any(is_such) || b.any(is_such),
         }
     }
 }
@@ -581,6 +649,8 @@ impl TreeBuilder {
         }
     }
 
+    /// Reads what follows an expression, as far as its operators bind tighter than the one before it.
+    /// @param head: what stands before; @param prev_prec: how tightly the operator before it binds.
     fn scan_rest(&mut self, head: Expr, prev_prec: u8) -> Result<Expr, Fatal> {
         let mut tree = head;
         while let Some(t) = self.toks.get(self.at) {
@@ -589,16 +659,16 @@ impl TreeBuilder {
             }
             let op = self.at;
             let prec = t.prec();
-            let make: fn(Box<Expr>, Box<Expr>) -> Expr = match t.kind {
-                Kind::And => Expr::And,
-                Kind::Or => Expr::Or,
-                Kind::Comma => Expr::Comma,
+            let joint = match t.kind {
+                Kind::And => Joint::And,
+                Kind::Or => Joint::Or,
+                Kind::Comma => Joint::Comma,
                 Kind::Close => return Ok(tree),
                 _ => return Err(fatal("invalid expression")),
             };
             self.at += 1;
             let right = self.get_expr(prec, Some(op))?;
-            tree = make(Box::new(tree), Box::new(right));
+            tree = Expr::Both(joint, Box::new(tree), Box::new(right));
         }
         Ok(tree)
     }
@@ -660,6 +730,8 @@ struct Host {
     base: PathBuf,
     tz: jiff::tz::TimeZone,
     now: SystemTime,
+    /// What a character is.
+    chars: Chars,
 }
 
 impl Host {
@@ -1038,19 +1110,19 @@ impl Parser<'_> {
                         quoted(alt)
                     ));
                 }
-                self.primary(Test::Name { pattern: pattern.chars().collect(), fold: key == "iname" })?
+                self.primary(Test::Name(Wild::new(&pattern, key == "iname", self.host.chars)))?
             }
             "path" | "wholename" | "ipath" | "iwholename" => {
                 let Some(pattern) = self.arg() else { return Ok(Some(Stop::Invalid)) };
-                self.primary(Test::Path { pattern: pattern.chars().collect(), fold: key.starts_with('i') })?
+                self.primary(Test::Path(Wild::new(&pattern, key.starts_with('i'), self.host.chars)))?
             }
             "lname" | "ilname" => {
                 let Some(pattern) = self.arg() else { return Ok(Some(Stop::Invalid)) };
-                self.primary(Test::LinkName { pattern: pattern.chars().collect(), fold: key == "ilname" })?
+                self.primary(Test::LinkName(Wild::new(&pattern, key == "ilname", self.host.chars)))?
             }
             "regex" | "iregex" => {
                 let Some(pattern) = self.arg() else { return Ok(Some(Stop::Invalid)) };
-                let re = PathRegex::new(&pattern, self.o.regex, key == "iregex").map_err(fatal)?;
+                let re = PathRegex::new(&pattern, self.o.regex, key == "iregex", self.host.chars).map_err(fatal)?;
                 self.primary(Test::Regex(Box::new(re)))?
             }
             "type" | "xtype" => {
@@ -1567,75 +1639,146 @@ fn leading_dirs(path: &str) -> String {
     }
 }
 
-/// A child's path: GNU's fts adds no `/` after one already there.
-fn join_path(parent: &str, name: &str) -> String {
-    if parent.ends_with('/') || parent.ends_with('\\') { format!("{parent}{name}") } else { format!("{parent}/{name}") }
+/// A child's path: GNU's fts adds no `/` after one already there. @param parent: the folder's. @param name: the child's name.
+fn join_path(parent: &str, name: &OsStr) -> String {
+    let mut path = String::with_capacity(parent.len() + 1 + name.len());
+    path.push_str(parent);
+    if !parent.ends_with(is_separator) {
+        path.push('/');
+    }
+    match name.to_str() {
+        Some(name) if name.is_ascii() => path.push_str(name),
+        _ => path.push_str(&rawbytes::decode(name.as_encoded_bytes())),
+    }
+    path
 }
 
 /// A file being considered, its status read when first needed.
 struct Entry {
     path: String,
-    fs: PathBuf,
+    /// The folder it is in, or the starting point itself.
+    above: Arc<Path>,
+    /// Where its name starts in `path`; nothing for a starting point.
+    name_at: Option<usize>,
+    /// Its name, where that is no text.
+    odd_name: Option<Box<OsString>>,
     depth: usize,
     /// The length of its starting point in `path`.
     start_len: usize,
     /// Whether a symbolic link here is followed.
     follow: bool,
-    lmeta: Metadata,
-    fmeta: Option<Option<Metadata>>,
-    stat: Option<(bool, Option<Stat>)>,
+    /// What it is itself, which its folder tells.
+    kind: FileType,
+    /// Its own status, there from the start when the expression asks for it.
+    lmeta: Option<Box<Metadata>>,
+    fmeta: Option<Option<Box<Metadata>>>,
+    stat: Option<(bool, Option<Box<Stat>>)>,
 }
 
 impl Entry {
-    /// The status as `find` sees it: the link's target when followed.
-    fn meta(&mut self) -> &Metadata {
-        if self.follow && self.lmeta.file_type().is_symlink() {
-            if self.fmeta.is_none() {
-                self.fmeta = Some(fs::metadata(&self.fs).ok());
-            }
-            if let Some(Some(m)) = &self.fmeta {
-                return m;
-            }
-        }
-        &self.lmeta
+    /// Where it is.
+    fn fs(&self) -> Cow<'_, Path> {
+        let Some(at) = self.name_at else { return Cow::Borrowed(&self.above) };
+        let name = self.odd_name.as_ref().map_or_else(|| OsStr::new(&self.path[at..]), |name| name.as_os_str());
+        Cow::Owned(self.above.join(name))
     }
 
-    /// The status `-xtype` reads: the other choice for a symbolic link.
-    fn other_meta(&mut self) -> Metadata {
-        if !self.lmeta.file_type().is_symlink() || self.follow {
-            return self.lmeta.clone();
+    /// The folder it is in.
+    fn folder(&self) -> Option<PathBuf> {
+        if self.name_at.is_some() { Some(self.above.to_path_buf()) } else { self.above.parent().map(Path::to_path_buf) }
+    }
+
+    /// The status as `find` sees it: the link's target when followed; nothing once the file is gone.
+    fn meta(&mut self) -> Option<&Metadata> {
+        if self.follow && self.kind.is_symlink() {
+            if self.fmeta.is_none() {
+                self.fmeta = Some(fs::metadata(self.fs()).ok().map(Box::new));
+            }
+            if let Some(Some(target)) = &self.fmeta {
+                return Some(target);
+            }
         }
-        fs::metadata(&self.fs).unwrap_or_else(|_| self.lmeta.clone())
+        if self.lmeta.is_none() {
+            self.lmeta = fs::symlink_metadata(self.fs()).ok().map(Box::new);
+        }
+        self.lmeta.as_deref()
+    }
+
+    /// Why the target of a link that is followed cannot be looked at, unless there is just nothing there.
+    fn link_trouble(&mut self) -> Option<io::Error> {
+        if !self.follow || !self.kind.is_symlink() || self.fmeta.is_some() {
+            return None;
+        }
+        match fs::metadata(self.fs()) {
+            Ok(target) => {
+                self.fmeta = Some(Some(Box::new(target)));
+                None
+            }
+            Err(e) => {
+                self.fmeta = Some(None);
+                (e.kind() != io::ErrorKind::NotFound).then_some(e)
+            }
+        }
+    }
+
+    /// What it is as `find` sees it: the link's target when followed.
+    fn seen_kind(&mut self) -> FileType {
+        let own = self.kind;
+        if self.follow && own.is_symlink() { self.meta().map_or(own, Metadata::file_type) } else { own }
+    }
+
+    /// Its size in bytes.
+    fn size(&mut self) -> u64 {
+        self.meta().map_or(0, Metadata::len)
+    }
+
+    /// What `-xtype` reads: the other choice for a symbolic link. The link itself where its target is missing.
+    fn other_kind(&self) -> io::Result<FileType> {
+        if !self.kind.is_symlink() || self.follow {
+            return Ok(self.kind);
+        }
+        match fs::metadata(self.fs()) {
+            Ok(target) => Ok(target.file_type()),
+            Err(e) if is_link_loop(&e) => Err(e),
+            Err(_) => Ok(self.kind),
+        }
     }
 
     fn is_dir(&mut self) -> bool {
-        self.meta().is_dir()
+        self.seen_kind().is_dir()
     }
 
-    /// The Windows status `ls` reads; `owner` when names are needed.
+    /// The status that `ls` reads.
+    /// @param owner: whether the names of the owner and the group are needed.
     fn stat(&mut self, owner: bool) -> Option<&Stat> {
         let stale = match &self.stat {
             Some((had_owner, _)) => owner && !had_owner,
             None => true,
         };
         if stale {
-            self.stat = Some((owner, ls::win::stat(&self.fs, self.follow, owner).ok()));
+            #[cfg(unix)]
+            let stat = self.meta().map(|m| ls::win::from_metadata(m, owner));
+            #[cfg(windows)]
+            let stat = ls::win::stat(&self.fs(), self.follow, owner).ok();
+            self.stat = Some((owner, stat.map(Box::new)));
         }
-        self.stat.as_ref().and_then(|(_, s)| s.as_ref())
+        self.stat.as_ref().and_then(|(_, s)| s.as_deref())
     }
 
+    /// One of the file's times, in nanoseconds.
+    /// @param which: which of its times.
     fn time(&mut self, which: Which) -> i128 {
         let t = match which {
-            Which::Access => self.meta().accessed().ok(),
-            Which::Birth => self.meta().created().ok(),
-            Which::Modify => self.meta().modified().ok(),
+            Which::Access => self.meta().and_then(|m| m.accessed().ok()),
+            Which::Birth => self.meta().and_then(|m| m.created().ok()),
+            Which::Modify => self.meta().and_then(|m| m.modified().ok()),
             Which::Change => self.stat(false).and_then(|s| s.ctime),
         };
         t.map_or(0, nanos)
     }
 
     fn mode_string(&mut self) -> String {
-        let m = self.meta().clone();
+        let Some(m) = self.meta().cloned() else { return "?---------".into() };
         #[cfg(unix)]
         let stat = ls::win::from_metadata(&m, false);
         #[cfg(windows)]
@@ -1650,16 +1793,15 @@ impl Entry {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            self.meta().mode() & 0o7777
+            self.meta().map_or(0, |m| m.mode() & 0o7777)
         }
         #[cfg(windows)]
         mode_bits(&self.mode_string())
     }
 }
 
-/// The letter `-type` and `%y` give a status.
-fn type_letter(m: &Metadata) -> char {
-    let t = m.file_type();
+/// The letter of a file's kind for `-type` and `%y`. @param t: its kind.
+fn type_letter(t: FileType) -> char {
     if t.is_symlink() {
         'l'
     } else if t.is_dir() {
@@ -1815,7 +1957,7 @@ impl Spec {
 /// The running search.
 struct Finder<'c, SE: ShellExtensions> {
     ctx: ExecutionContext<'c, SE>,
-    out: BufWriter<Box<dyn Write + Send>>,
+    out: TextOut<Box<dyn Write + Send>>,
     err: Box<dyn Write + Send>,
     files: Vec<BufWriter<File>>,
     o: Options,
@@ -1826,13 +1968,17 @@ struct Finder<'c, SE: ShellExtensions> {
     /// The depth of the last entry seen, for `-execdir ... +`.
     level: Option<usize>,
     execdir_batches: bool,
+    /// Whether the expression starts commands.
+    runs: bool,
+    /// Whether it asks for more of a file than its folder tells.
+    reads_status: bool,
     fs_types: HashMap<PathBuf, String>,
     start_dev: Option<u64>,
 }
 
 type Eval<'x> = Pin<Box<dyn Future<Output = bool> + Send + 'x>>;
 
-/// Evaluates `e` for `ent`, left to right with short circuits.
+/// Evaluates an expression that starts commands, left to right with short circuits. @param f: the search. @param e: the expression. @param ent: the file.
 fn eval<'x, 'c: 'x, SE: ShellExtensions>(f: &'x mut Finder<'c, SE>, e: &'x mut Expr, ent: &'x mut Entry) -> Eval<'x> {
     Box::pin(async move {
         match e {
@@ -1840,27 +1986,10 @@ fn eval<'x, 'c: 'x, SE: ShellExtensions>(f: &'x mut Finder<'c, SE>, e: &'x mut E
                 Test::Exec(x) => f.exec(x, ent).await,
                 t => f.test(t, ent),
             },
-            Expr::Not(a) => !eval(&mut *f, a, &mut *ent).await,
-            Expr::And(a, b) => {
-                let left = eval(&mut *f, a, &mut *ent).await;
-                if !left || f.quit {
-                    return left;
-                }
-                eval(f, b, ent).await
-            }
-            Expr::Or(a, b) => {
-                let left = eval(&mut *f, a, &mut *ent).await;
-                if left || f.quit {
-                    return left;
-                }
-                eval(f, b, ent).await
-            }
-            Expr::Comma(a, b) => {
-                let left = eval(&mut *f, a, &mut *ent).await;
-                if f.quit {
-                    return left;
-                }
-                eval(f, b, ent).await
+            Expr::Not(a) => !eval(f, a, ent).await,
+            Expr::Both(joint, a, b) => {
+                let first = eval(&mut *f, a, &mut *ent).await;
+                if f.quit || !joint.goes_on(first) { first } else { eval(f, b, ent).await }
             }
         }
     })
@@ -1873,6 +2002,27 @@ enum Step {
 }
 
 impl<SE: ShellExtensions> Finder<'_, SE> {
+    /// Evaluates the expression for a file. @param expr: the expression. @param e: the file.
+    async fn visit(&mut self, expr: &mut Expr, e: &mut Entry) {
+        if self.runs {
+            eval(self, expr, e).await;
+        } else {
+            self.eval_now(expr, e);
+        }
+    }
+
+    /// [`eval`] for an expression that starts no command, as most do: nothing in it has to be waited for. @param e: the expression. @param ent: the file.
+    fn eval_now(&mut self, e: &mut Expr, ent: &mut Entry) -> bool {
+        match e {
+            Expr::Test(t) => self.test(t, ent),
+            Expr::Not(a) => !self.eval_now(a, ent),
+            Expr::Both(joint, a, b) => {
+                let first = self.eval_now(a, ent);
+                if self.quit || !joint.goes_on(first) { first } else { self.eval_now(b, ent) }
+            }
+        }
+    }
+
     /// Reports what went wrong with a file. @param path: the file; @param e: what the system said.
     fn error(&mut self, path: &str, e: &io::Error) {
         let _ = writeln!(self.err, "find: {}: {}", quoted(path), os_error_text(e));
@@ -1898,13 +2048,14 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
     }
 
     /// Walks one starting point.
+    /// @param expr: evaluated for what is found; @param text: the starting point, as written.
     async fn start(&mut self, expr: &mut Expr, text: &str) {
         if text.is_empty() {
             self.error(text, &io::Error::from_raw_os_error(2));
             return;
         }
         let fs_path = self.host.path(text);
-        let trimmed = text.trim_end_matches(['/', '\\']);
+        let trimmed = text.trim_end_matches(is_separator);
         // `file/` names a directory that is not there.
         if trimmed.len() < text.len()
             && !trimmed.is_empty()
@@ -1922,8 +2073,19 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 return;
             }
         };
-        let mut root =
-            Entry { path: text.to_string(), fs: fs_path, depth: 0, start_len: text.len(), follow, lmeta, fmeta: None, stat: None };
+        let mut root = Entry {
+            path: text.to_string(),
+            above: fs_path.into(),
+            name_at: None,
+            odd_name: None,
+            depth: 0,
+            start_len: text.len(),
+            follow,
+            kind: lmeta.file_type(),
+            lmeta: Some(Box::new(lmeta)),
+            fmeta: None,
+            stat: None,
+        };
         self.start_dev = if self.o.xdev { root.stat(false).map(|s| s.dev) } else { None };
         self.walk(expr, root).await;
     }
@@ -1941,6 +2103,12 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             match step {
                 Step::Enter(mut e) => {
                     self.level(expr, e.depth).await;
+                    if let Some(trouble) = e.link_trouble() {
+                        self.error(&e.path, &trouble);
+                        if e.depth == 0 || is_link_loop(&trouble) {
+                            continue;
+                        }
+                    }
                     let mut descend = e.is_dir() && e.depth < self.o.maxdepth;
                     if descend
                         && e.depth > 0
@@ -1952,7 +2120,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                     let mut canonical = None;
                     if descend
                         && tracking
-                        && let Ok(c) = fs::canonicalize(&e.fs)
+                        && let Ok(c) = fs::canonicalize(e.fs())
                     {
                         if let Some((_, first)) = ancestors.iter().find(|(a, _)| *a == c) {
                             let _ = writeln!(
@@ -1962,14 +2130,14 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                                 quoted(first)
                             );
                             self.status = 1;
-                            descend = false;
+                            continue;
                         }
                         canonical = Some(c);
                     }
                     if !self.o.depth_first {
                         if e.depth >= self.o.mindepth {
                             self.pruned = false;
-                            eval(self, expr, &mut e).await;
+                            self.visit(expr, &mut e).await;
                             if self.pruned {
                                 descend = false;
                             }
@@ -1979,7 +2147,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                         }
                     }
                     if descend {
-                        match self.children(&e) {
+                        match self.children(expr, &e) {
                             Ok(kids) => {
                                 if tracking {
                                     ancestors.push((canonical.unwrap_or_default(), e.path.clone()));
@@ -1990,12 +2158,12 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                             Err(err) => {
                                 self.error(&e.path, &err);
                                 if self.o.depth_first && e.depth >= self.o.mindepth {
-                                    eval(self, expr, &mut e).await;
+                                    self.visit(expr, &mut e).await;
                                 }
                             }
                         }
                     } else if self.o.depth_first && e.depth >= self.o.mindepth {
-                        eval(self, expr, &mut e).await;
+                        self.visit(expr, &mut e).await;
                     }
                 }
                 Step::Leave(mut e) => {
@@ -2004,17 +2172,20 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                     }
                     self.level(expr, e.depth).await;
                     if self.o.depth_first && e.depth >= self.o.mindepth {
-                        eval(self, expr, &mut e).await;
+                        self.visit(expr, &mut e).await;
                     }
                 }
             }
         }
     }
 
-    /// A directory's entries, in the order Windows lists them.
-    fn children(&mut self, dir: &Entry) -> io::Result<Vec<Entry>> {
+    /// A directory's entries, in the order the system lists them; each with its status where the expression will ask for it, which is read
+    /// quickest here. @param expr: the expression. @param dir: the folder.
+    fn children(&mut self, expr: &Expr, dir: &Entry) -> io::Result<Vec<Entry>> {
         let mut kids = Vec::new();
-        for item in fs::read_dir(&dir.fs)? {
+        let above: Arc<Path> = dir.fs().into();
+        let name_at = dir.path.len() + usize::from(!dir.path.ends_with(is_separator));
+        for item in fs::read_dir(&above)? {
             let item = match item {
                 Ok(item) => item,
                 Err(e) => {
@@ -2022,11 +2193,19 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                     continue;
                 }
             };
-            let name = item.file_name().to_string_lossy().into_owned();
+            let name = item.file_name();
             let path = join_path(&dir.path, &name);
-            let fs_path = dir.fs.join(item.file_name());
-            let lmeta = match item.metadata().or_else(|_| fs::symlink_metadata(&fs_path)) {
-                Ok(m) => m,
+            // @param kind: what the entry is.
+            let asks_status = |kind: FileType| {
+                self.reads_status && (kind.is_symlink() || self.o.depth_first || matches!(expr.early(&path, kind), Early::AsksStatus))
+            };
+            let known = if cfg!(windows) || item.file_type().is_ok_and(asks_status) {
+                item.metadata().or_else(|_| fs::symlink_metadata(above.join(&name))).map(|m| (m.file_type(), Some(Box::new(m))))
+            } else {
+                item.file_type().map(|kind| (kind, None))
+            };
+            let (kind, lmeta) = match known {
+                Ok(known) => known,
                 Err(e) => {
                     self.error(&path, &e);
                     continue;
@@ -2034,10 +2213,13 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             };
             kids.push(Entry {
                 path,
-                fs: fs_path,
+                above: above.clone(),
+                name_at: Some(name_at),
+                odd_name: name.to_str().is_none().then(|| Box::new(name)),
                 depth: dir.depth + 1,
                 start_len: dir.start_len,
                 follow: self.o.follow == Follow::Always,
+                kind,
                 lmeta,
                 fmeta: None,
                 stat: None,
@@ -2082,10 +2264,12 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         }
     }
 
+    /// Runs an `-exec`-like action on a file, or puts the file with those that one run takes together. True if the action is.
+    /// @param x: the action; @param e: the file.
     async fn exec(&mut self, x: &mut Exec, e: &mut Entry) -> bool {
         let (name, dir) = if x.in_dir() {
             let base = match_name(&e.path);
-            (format!("./{base}"), e.fs.parent().map(Path::to_path_buf))
+            (format!("./{base}"), e.folder())
         } else {
             (e.path.clone(), None)
         };
@@ -2181,33 +2365,22 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         match t {
             Test::True => true,
             Test::False => false,
-            Test::Name { pattern, fold } => {
-                let name: Vec<char> = match_name(&e.path).chars().collect();
-                fnmatch(pattern, &name, *fold)
-            }
-            Test::Path { pattern, fold } => {
-                let path: Vec<char> = e.path.chars().collect();
-                fnmatch(pattern, &path, *fold)
-            }
-            Test::LinkName { pattern, fold } => {
-                if !e.lmeta.file_type().is_symlink() {
-                    return false;
-                }
-                match link_text(&e.fs) {
-                    Ok(target) => {
-                        let target: Vec<char> = target.chars().collect();
-                        fnmatch(pattern, &target, *fold)
-                    }
-                    Err(_) => false,
-                }
-            }
+            Test::Name(wild) => wild.fits(match_name(&e.path)),
+            Test::Path(wild) => wild.fits(&e.path),
+            Test::LinkName(wild) => e.kind.is_symlink() && link_text(&e.fs()).is_ok_and(|target| wild.fits(&target)),
             Test::Regex(re) => re.is_match(&rawbytes::encode(&e.path)),
             Test::Type { letters, xtype } => {
-                let letter = if *xtype { type_letter(&e.other_meta()) } else { type_letter(e.meta()) };
-                letters.contains(&letter)
+                let kind = if *xtype { e.other_kind() } else { Ok(e.seen_kind()) };
+                match kind {
+                    Ok(kind) => letters.contains(&type_letter(kind)),
+                    Err(trouble) => {
+                        self.error(&e.path, &trouble);
+                        false
+                    }
+                }
             }
             Test::Size { cmp, n, unit } => {
-                let size = e.meta().len();
+                let size = e.size();
                 cmp.holds(*n, size / *unit + u64::from(!size.is_multiple_of(*unit)))
             }
             Test::Window { which, cmp, reference, window } => {
@@ -2221,7 +2394,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             }
             Test::Empty => {
                 if e.is_dir() {
-                    match fs::read_dir(&e.fs) {
+                    match fs::read_dir(e.fs()) {
                         Ok(mut items) => items.next().is_none(),
                         Err(err) => {
                             let path = e.path.clone();
@@ -2230,19 +2403,19 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                         }
                     }
                 } else {
-                    e.meta().is_file() && e.meta().len() == 0
+                    e.seen_kind().is_file() && e.size() == 0
                 }
             }
             #[cfg(unix)]
-            Test::Readable => crate::system::may(&e.fs, libc::R_OK),
+            Test::Readable => crate::system::may(&e.fs(), libc::R_OK),
             #[cfg(unix)]
-            Test::Writable => crate::system::may(&e.fs, libc::W_OK),
+            Test::Writable => crate::system::may(&e.fs(), libc::W_OK),
             #[cfg(unix)]
-            Test::Executable => crate::system::may(&e.fs, libc::X_OK),
+            Test::Executable => crate::system::may(&e.fs(), libc::X_OK),
             #[cfg(windows)]
             Test::Readable => true,
             #[cfg(windows)]
-            Test::Writable => e.is_dir() || !e.meta().permissions().readonly(),
+            Test::Writable => e.is_dir() || !e.meta().is_some_and(|m| m.permissions().readonly()),
             #[cfg(windows)]
             Test::Executable => e.is_dir() || ls::exec_extension(&rawbytes::encode(match_name(&e.path))),
             Test::Links(cmp, n) => e.stat(false).is_some_and(|s| cmp.holds(*n, s.nlink)),
@@ -2264,7 +2437,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 }
             }
             Test::FsType(name) => {
-                let path = e.fs.clone();
+                let path = e.fs();
                 self.fs_type(&path) == *name
             }
             Test::Prune => {
@@ -2318,8 +2491,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         if e.depth == 0 && match_name(&e.path) == "." {
             return true;
         }
-        let ft = e.lmeta.file_type();
-        match if ft.is_dir() { crate::builtin_io::remove_folder(&e.fs) } else { crate::builtin_io::remove(&e.fs) } {
+        match if e.kind.is_dir() { crate::builtin_io::remove_folder(&e.fs()) } else { crate::builtin_io::remove(&e.fs()) } {
             Ok(()) => true,
             Err(err) => {
                 let _ = writeln!(self.err, "find: cannot delete {}: {}", quoted(&e.path), os_error_text(&err));
@@ -2374,7 +2546,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             'D' => text(&e.stat(false).map_or(0, |s| s.dev).to_string()),
             'f' => text(base_name(&e.path)),
             'F' => {
-                let path = e.fs.clone();
+                let path = e.fs();
                 text(&self.fs_type(&path))
             }
             'g' => match e.stat(true) {
@@ -2391,7 +2563,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             'H' => text(&e.path[..e.start_len.min(e.path.len())]),
             'i' => text(&e.stat(false).map_or(0, |s| s.ino).to_string()),
             'l' => {
-                let target = if e.lmeta.file_type().is_symlink() { link_text(&e.fs).unwrap_or_default() } else { String::new() };
+                let target = if e.kind.is_symlink() { link_text(&e.fs()).unwrap_or_default() } else { String::new() };
                 text(&target)
             }
             'm' => spec.octal(e.perm_bits()),
@@ -2407,22 +2579,24 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 };
                 text(rest)
             }
-            's' => text(&e.meta().len().to_string()),
+            's' => text(&e.size().to_string()),
             'S' => {
-                let size = e.meta().len();
+                let size = e.size();
                 let blocks = e.stat(false).map_or(0, |s| s.blocks);
                 let v = if size == 0 { if blocks == 0 { 1.0 } else { f64::INFINITY } } else { (blocks as f64 * 512.0) / size as f64 };
                 spec.general(v)
             }
-            'y' => text(&type_letter(e.meta()).to_string()),
+            'y' => text(&type_letter(e.seen_kind()).to_string()),
             'Y' => {
-                let letter = if e.lmeta.file_type().is_symlink() {
-                    match fs::metadata(&e.fs) {
-                        Ok(m) => type_letter(&m),
-                        Err(_) => 'N',
+                let letter = if e.kind.is_symlink() {
+                    match fs::metadata(e.fs()) {
+                        Ok(m) => type_letter(m.file_type()),
+                        Err(trouble) if is_link_loop(&trouble) => 'L',
+                        Err(trouble) if matches!(trouble.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => 'N',
+                        Err(_) => '?',
                     }
                 } else {
-                    type_letter(e.meta())
+                    type_letter(e.seen_kind())
                 };
                 text(&letter.to_string())
             }
@@ -2434,15 +2608,15 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
     /// @param e: the entry.
     fn ls_line(&mut self, e: &mut Entry) -> Vec<u8> {
         let mode = e.mode_string();
-        let size = e.meta().len();
+        let size = e.size();
         let mtime = e.time(Which::Modify);
         let (ino, blocks, nlink, owner, group, device) = match e.stat(true) {
             Some(s) => (
                 s.ino,
                 s.blocks.div_ceil(2),
                 s.nlink,
-                s.owner.clone().unwrap_or_else(|| s.owner_id.to_string()),
-                s.group.clone().unwrap_or_else(|| s.group_id.to_string()),
+                s.owner.as_deref().map_or_else(|| s.owner_id.to_string(), str::to_owned),
+                s.group.as_deref().map_or_else(|| s.group_id.to_string(), str::to_owned),
                 s.device(),
             ),
             None => (0, 0, 1, "?".into(), "?".into(), None),
@@ -2454,8 +2628,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         let date = self.host.shown(mtime, if recent { "%b %e %H:%M" } else { "%b %e  %Y" }).unwrap_or_default();
         let mut line = format!("{ino:>9} {blocks:>6} {mode} {nlink:>3} {owner:<8} {group:<8} {size:>8} {date} ").into_bytes();
         line.extend(rawbytes::encode(&e.path).iter());
-        if e.lmeta.file_type().is_symlink()
-            && let Ok(target) = link_text(&e.fs)
+        if e.kind.is_symlink()
+            && let Ok(target) = link_text(&e.fs())
         {
             line.extend(b" -> ");
             line.extend(rawbytes::encode(&target).iter());
@@ -2578,6 +2752,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             base: context.shell.absolute_path("."),
             tz: ls::time_zone(context.shell.exported_str("TZ").as_deref()),
             now: SystemTime::now(),
+            chars: Chars::of_input(context.shell.programs_count_bytes()),
         };
         let mut err: Box<dyn Write + Send> = Box::new(context.stderr());
         let (messages, parsed) = parse(&args, &host);
@@ -2626,7 +2801,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
         let out: Box<dyn Write + Send> = Box::new(context.stdout());
         let mut finder = Finder {
             ctx: context,
-            out: BufWriter::with_capacity(64 * 1024, out),
+            out: TextOut::with_capacity(64 * 1024, out),
             err,
             files,
             o,
@@ -2636,6 +2811,8 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             pruned: false,
             level: None,
             execdir_batches,
+            runs: expr.any(|test| matches!(test, Test::Exec(_))),
+            reads_status: expr.any(Test::reads_status),
             fs_types: HashMap::new(),
             start_dev: None,
         };
@@ -2682,15 +2859,15 @@ mod tests {
 
     #[test]
     fn the_whole_path_must_match() {
-        let re = PathRegex::new(".*\\.txt", RegexType::Emacs, false).unwrap();
+        let re = PathRegex::new(".*\\.txt", RegexType::Emacs, false, Chars::Utf8).unwrap();
         assert!(re.is_match(b"t/a/one.txt"));
         assert!(!re.is_match(b"t/a/one.txt~"));
-        let re = PathRegex::new("a.*", RegexType::Emacs, false).unwrap();
+        let re = PathRegex::new("a.*", RegexType::Emacs, false, Chars::Utf8).unwrap();
         assert!(!re.is_match(b"t/a"));
     }
 
     fn host() -> Host {
-        Host { base: std::env::temp_dir(), tz: jiff::tz::TimeZone::UTC, now: SystemTime::now() }
+        Host { base: std::env::temp_dir(), tz: jiff::tz::TimeZone::UTC, now: SystemTime::now(), chars: Chars::Utf8 }
     }
 
     fn error_of(args: &[&str]) -> String {
@@ -2754,8 +2931,8 @@ mod tests {
         assert_eq!(match_name("t/"), "t");
         assert_eq!(leading_dirs("t/a/one.txt"), "t/a");
         assert_eq!(leading_dirs("t"), ".");
-        assert_eq!(join_path("t/", "a"), "t/a");
-        assert_eq!(join_path("t//a", "b"), "t//a/b");
+        assert_eq!(join_path("t/", OsStr::new("a")), "t/a");
+        assert_eq!(join_path("t//a", OsStr::new("b")), "t//a/b");
     }
 
     #[test]

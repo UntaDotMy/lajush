@@ -5,17 +5,19 @@
 //! Numbers are x87 `long double`s, as GNU's on x86 Linux ([`crate::ldouble`]).
 
 use std::cmp::Ordering;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 
 use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::rawbytes;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote};
 use crate::cfmt::Spec as Conversion;
 use crate::getopt::{Item, Spec, scan_to_operand};
 use crate::ldouble::{self, LongDouble, ONE as LD_ONE, ZERO};
+use crate::text_out::TextOut;
 
 const SPEC: Spec = Spec {
     flags: "w",
@@ -83,10 +85,12 @@ impl Format {
         ldouble::format(&self.spec, x, self.conv)
     }
 
+    /// Writes a number in this format.
+    /// @param x: the number; @param out: where to.
     fn write(&self, x: LongDouble, out: &mut Vec<u8>) {
-        out.extend_from_slice(self.prefix.as_bytes());
+        out.extend_from_slice(&rawbytes::encode(&self.prefix));
         out.extend_from_slice(self.number(x).as_bytes());
-        out.extend_from_slice(self.suffix.as_bytes());
+        out.extend_from_slice(&rawbytes::encode(&self.suffix));
     }
 }
 
@@ -163,13 +167,14 @@ struct Operand {
 
 const ONE: Operand = Operand { value: LD_ONE, width: 1, precision: 0 };
 
-/// seq's `scan_arg`.
+/// seq's `scan_arg`: reads an operand.
+/// @param arg: it.
 fn scan_arg(arg: &str) -> Result<Operand, Stop> {
     let Some(value) = ldouble::parse(arg) else {
-        return Err(Stop::Usage(format!("invalid floating point argument: {}", gnu_quote(arg.as_bytes()))));
+        return Err(Stop::Usage(format!("invalid floating point argument: {}", gnu_quote(arg))));
     };
     if value.is_nan() {
-        return Err(Stop::Usage(format!("invalid 'not-a-number' argument: {}", gnu_quote(arg.as_bytes()))));
+        return Err(Stop::Usage(format!("invalid 'not-a-number' argument: {}", gnu_quote(arg))));
     }
     let a = arg.trim_start_matches(|c| ldouble::c_space(c) || c == '+');
     let mut ret = Operand { value, width: 0, precision: AUTO };
@@ -316,6 +321,8 @@ fn negative_number_at(args: &[&str]) -> usize {
     args.len()
 }
 
+/// Reads `seq`'s arguments.
+/// @param args: what follows the name.
 fn parse(args: &[&str]) -> Result<Run, Stop> {
     let stop = negative_number_at(args);
     let (items, first_operand) = scan_to_operand(&args[..stop], &SPEC);
@@ -335,7 +342,7 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
         return Err(Stop::Usage("missing operand".into()));
     }
     if operands.len() > 3 {
-        return Err(Stop::Usage(format!("extra operand {}", gnu_quote(operands[3].as_bytes()))));
+        return Err(Stop::Usage(format!("extra operand {}", gnu_quote(operands[3]))));
     }
     let format = format.map(|f| parse_format(&f)).transpose()?;
     if format.is_some() && equal_width {
@@ -357,7 +364,7 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
         if n > 2 {
             step = last;
             if step.value.is_zero() {
-                return Err(Stop::Usage(format!("invalid Zero increment value: {}", gnu_quote(operands[1].as_bytes()))));
+                return Err(Stop::Usage(format!("invalid Zero increment value: {}", gnu_quote(operands[1]))));
             }
             last = scan_arg(operands[2])?;
         }
@@ -436,13 +443,14 @@ fn fast(out: &mut impl Write, first: &[u8], last: Option<&[u8]>, step: u64, sepa
 }
 
 /// seq's `print_numbers`.
+/// @param out: where to; @param format: how each is written; @param first: the first number; @param step: the distance to the next; @param last: the last; @param separator: what stands between two.
 fn numbers(
     out: &mut impl Write,
     format: &Format,
     first: LongDouble,
     step: LongDouble,
     last: LongDouble,
-    separator: &str,
+    separator: &[u8],
 ) -> io::Result<()> {
     let descending = step.compare(ZERO) == Some(Ordering::Less);
     let past = |x: LongDouble| if descending { x.compare(last) == Some(Ordering::Less) } else { last.compare(x) == Some(Ordering::Less) };
@@ -470,7 +478,7 @@ fn numbers(
                 break;
             }
         }
-        buf.extend_from_slice(separator.as_bytes());
+        buf.extend_from_slice(separator);
         if buf.len() >= CHUNK {
             out.write_all(&buf)?;
             buf.clear();
@@ -480,10 +488,12 @@ fn numbers(
     out.write_all(&buf)
 }
 
+/// Writes the numbers.
+/// @param out: where to; @param run: what is asked for.
 fn print(out: &mut impl Write, run: &Run) -> io::Result<()> {
     match &run.plan {
         Plan::Fast { first, last, step } => fast(out, first, last.as_deref(), *step, run.separator.as_bytes()[0]),
-        Plan::Numbers { format, first, step, last } => numbers(out, format, *first, *step, *last, &run.separator),
+        Plan::Numbers { format, first, step, last } => numbers(out, format, *first, *step, *last, &rawbytes::encode(&run.separator)),
     }?;
     out.flush()
 }
@@ -514,7 +524,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Seq {
         let args = crate::builtin_io::arg_texts(&self.args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let result = match parse(&args) {
-            Ok(run) => print(&mut BufWriter::with_capacity(CHUNK, crate::stop::Watched(context.stdout())), &run),
+            Ok(run) => print(&mut TextOut::with_capacity(CHUNK, crate::stop::Watched(context.stdout())), &run),
             Err(Stop::Text(text)) => context.stdout().write_all(text.as_bytes()),
             Err(Stop::Usage(message)) => {
                 let _ = writeln!(context.stderr(), "seq: {message}\nTry 'seq --help' for more information.");

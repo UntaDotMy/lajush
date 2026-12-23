@@ -827,7 +827,7 @@ impl Spec {
                     c,
                     sys::network::get_hostname()
                         .ok()
-                        .map(|name| name.to_string_lossy().into_owned()),
+                        .map(|name| crate::rawbytes::os_text(&name).into_owned()),
                     prefix,
                 ),
                 CompleteAction::Job => extend_matching(
@@ -1434,7 +1434,7 @@ fn command_completions(
                 prefix,
                 shell.options().case_insensitive_pathname_expansion,
             )
-            .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned())),
+            .filter_map(|path| Some(crate::rawbytes::os_text(path.file_name()?).into_owned())),
     );
 
     names

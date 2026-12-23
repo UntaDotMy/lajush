@@ -2,6 +2,39 @@
 //! flags (`*`, `?` and `[` also match `/` and a leading `.`), or with
 //! `FNM_CASEFOLD`: `find -name` and `grep --include` use them.
 
+use crate::gnu_regex::characters;
+use crate::utf8::Chars;
+
+/// A pattern that many names are compared with: one with a `*` at an end and none but plain characters otherwise, as most are, is only looked for.
+pub(crate) struct Wild {
+    pattern: Vec<char>,
+    fold: bool,
+    /// Whether a `*` stands before the text, the text, and whether one stands after it.
+    plain: Option<(bool, String, bool)>,
+    chars: Chars,
+}
+
+impl Wild {
+    /// @param pattern: it as written. @param fold: whether it takes no notice of case. @param chars: what a character is.
+    pub(crate) fn new(pattern: &str, fold: bool, chars: Chars) -> Self {
+        let (is_open, rest) = pattern.strip_prefix('*').map_or((false, pattern), |rest| (true, rest));
+        let (goes_on, text) = rest.strip_suffix('*').map_or((false, rest), |text| (true, text));
+        let is_plain = !fold && !text.contains(['*', '?', '[', '\\']);
+        Wild { pattern: characters(pattern, chars), fold, chars, plain: is_plain.then(|| (is_open, text.to_owned(), goes_on)) }
+    }
+
+    /// Whether it matches the whole of a name. @param name: the name.
+    pub(crate) fn fits(&self, name: &str) -> bool {
+        match &self.plain {
+            Some((false, text, false)) => name == text,
+            Some((true, text, false)) => name.ends_with(text),
+            Some((false, text, true)) => name.starts_with(text),
+            Some((true, text, true)) => name.contains(text),
+            None => fnmatch(&self.pattern, &characters(name, self.chars), self.fold),
+        }
+    }
+}
+
 /// `fnmatch` without flags (`*`, `?` and `[` match `/` and a leading `.`),
 /// or with `FNM_CASEFOLD` when `fold`.
 pub(crate) fn fnmatch(pattern: &[char], name: &[char], fold: bool) -> bool {

@@ -191,6 +191,8 @@ enum Parsed {
     Usage(Option<String>),
 }
 
+/// Reads `timeout`'s arguments.
+/// @param args: what follows the name.
 fn parse(args: &[String]) -> Parsed {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let (items, first) = scan_to_operand(&refs, &SPEC);
@@ -215,7 +217,7 @@ fn parse(args: &[String]) -> Parsed {
             },
             Ok(Item::Short('s', Some(v)) | Item::Long("signal", Some(v))) => match signal(&v) {
                 Some(n) => plan.signal = n,
-                None => return Parsed::Usage(Some(format!("{}: invalid signal", gnu_quote(v.as_bytes())))),
+                None => return Parsed::Usage(Some(format!("{}: invalid signal", gnu_quote(&v)))),
             },
             Ok(Item::Long("help", _)) => return Parsed::Help,
             Ok(Item::Long("version", _)) => return Parsed::Version,
@@ -235,8 +237,9 @@ fn parse(args: &[String]) -> Parsed {
 }
 
 /// GNU's `parse_duration`: `None` for no limit.
+/// @param text: the operand.
 fn duration(text: &str) -> Result<Option<Duration>, String> {
-    let invalid = || format!("invalid time interval {}", gnu_quote(text.as_bytes()));
+    let invalid = || format!("invalid time interval {}", gnu_quote(text));
     let (value, end) = strtod(text).ok_or_else(invalid)?;
     let scale = match &text[end..] {
         "" | "s" => 1.0,
@@ -459,6 +462,7 @@ impl ParseArgs for Timeout {
 impl<SE: ShellExtensions> Builtin<SE> for Timeout {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         // The command's own words keep the shell's stand-ins for bytes that
         // are not UTF-8; only `timeout`'s options are read as text.
@@ -476,18 +480,14 @@ impl<SE: ShellExtensions> Builtin<SE> for Timeout {
             Parsed::Usage(message) => {
                 let mut err = context.stderr();
                 if let Some(message) = message {
-                    let _ = writeln!(err, "timeout: {}", brush_core::rawbytes::into_lossy(message));
+                    let _ = writeln!(err, "timeout: {message}");
                 }
                 let _ = writeln!(err, "Try 'timeout --help' for more information.");
                 return Ok(ExecutionResult::new(FAILED));
             }
         };
         if let Err((status, why)) = findable(context.shell, &plan.command[0]) {
-            let _ = writeln!(
-                context.stderr(),
-                "timeout: failed to run command {}: {why}",
-                gnu_quote(brush_core::rawbytes::into_lossy(plan.command[0].clone()).as_bytes())
-            );
+            let _ = writeln!(context.stderr(), "timeout: failed to run command {}: {why}", gnu_quote(&plan.command[0]));
             return Ok(ExecutionResult::new(status));
         }
         Ok(ExecutionResult::new(run(context, &plan).await))
@@ -523,7 +523,7 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
     let mut cmd = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,
-        exe.to_string_lossy().into_owned(),
+        brush_core::rawbytes::path_text(&exe).into_owned(),
         args,
     );
     cmd.use_functions = false;
@@ -537,7 +537,7 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
     if let Some(pid) = pid {
         let _ = job.adopt(pid);
     }
-    let command = gnu_quote(brush_core::rawbytes::into_lossy(plan.command[0].clone()).as_bytes());
+    let command = gnu_quote(&plan.command[0]);
     let waiting = child.wait();
     tokio::pin!(waiting);
     let mut timed_out = false;
@@ -663,7 +663,7 @@ mod tests {
         assert_eq!(duration("INFINITY"), Ok(None));
         assert_eq!(duration("1e-12"), Ok(Some(Duration::from_nanos(1))));
         for bad in ["", "x", "1x", "1ss", "1 ", "-1", "nan", ".", "e5", "1m1"] {
-            assert_eq!(duration(bad), Err(format!("invalid time interval {}", gnu_quote(bad.as_bytes()))), "{bad:?}");
+            assert_eq!(duration(bad), Err(format!("invalid time interval {}", gnu_quote(bad))), "{bad:?}");
         }
     }
 

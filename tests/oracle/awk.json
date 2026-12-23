@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "71f57e1d28a7dbb7ee7541575834b521fe740e37"
+    "commit": "8896f019c38d179a9b6ed550ad5dd98f66dc06db"
   },
   "cases": [
     {
@@ -1275,6 +1275,66 @@
     {
       "cmd": "printf 'a b:c\\nd e:f\\n' | awk -v FS=: 'NR==1{FS=\" \"} {print $1}'",
       "stdout": "a b\nd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{print (\"a.b\" ~ /a\\x2eb/), (\"axb\" ~ /a\\x2eb/), (\"a*b\" ~ /a\\52b/), (\"aab\" ~ /a\\052b/)}'",
+      "stdout": "1 1 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"\\033[31mred\\033[0m\"; gsub(/\\x1b\\[[0-9;]*m/, \"\", s); print s}'",
+      "stdout": "red\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"tab\\there\"; gsub(/[\\x09]/, \"_\", s); print s}'",
+      "stdout": "tab_here\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"abcd\"; gsub(/[\\x61-\\143]/, \"X\", s); print s}'",
+      "stdout": "XXXd\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"a]b-c^d\\\\e\"; gsub(/[\\]\\-\\^\\\\]/, \".\", s); print s}'",
+      "stdout": "a.b.c.d.e\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{s = \"a/b\"; gsub(/[\\/]/, \".\", s); gsub(/\\./, \"\\x2f\", s); print s}'",
+      "stdout": "a/b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | awk 'BEGIN{system(\"cat\"); print \"end\"}'",
+      "stdout": "a\nb\nend\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n' | awk 'BEGIN{while ((\"cat\" | getline l) > 0) print \"<\" l \">\"}'",
+      "stdout": "<a>\n<b>\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN{while ((\"yes\" | getline x) > 0 && ++n < 3) print n, x; close(\"yes\"); print \"done\"}'",
+      "stdout": "1 y\n2 y\ndone\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{print length(NF), length($2), length(NR)}' kv.txt",
+      "stdout": "1 1 1\n1 1 1\n1 1 1\n1 1 1\n",
       "stderr": "",
       "status": 0
     }

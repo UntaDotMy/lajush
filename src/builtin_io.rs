@@ -4,6 +4,7 @@ use brush_core::ShellFd;
 use brush_core::commands::ExecutionContext;
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFile;
+use std::borrow::Cow;
 use std::fs::File;
 #[cfg(windows)]
 use std::io::Write;
@@ -87,7 +88,7 @@ pub(crate) fn hard_link(from: &Path, path: &Path) -> io::Result<()> {
 /// @param to: what it holds; @param path: where it goes.
 pub(crate) fn symbolic_link(to: &str, path: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    return std::os::unix::fs::symlink(to, path);
+    return std::os::unix::fs::symlink(brush_core::rawbytes::to_os(to), path);
     #[cfg(windows)]
     {
         let leads_to = path.parent().map_or_else(|| to.into(), |folder| folder.join(to));
@@ -202,6 +203,15 @@ impl<'r, R: io::Read> Lines<'r, R> {
     }
 }
 
+/// Whether an error says that symbolic links lead round in a circle. @param e: the error.
+pub(crate) fn is_link_loop(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let code = libc::ELOOP;
+    #[cfg(windows)]
+    let code = windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME.cast_signed();
+    e.raw_os_error() == Some(code)
+}
+
 /// An OS error's text as GNU tools print it: as Unix words it, and on Windows too for the common kinds; others as the system words them. Never with ` (os error N)`.
 /// @param e: the error.
 pub(crate) fn os_error_text(e: &io::Error) -> String {
@@ -241,10 +251,7 @@ pub(crate) fn os_error_text(e: &io::Error) -> String {
 /// What a link holds, as the shell shows a path: with `/` on Windows, and a byte that is not UTF-8 as its stand-in. @param path: the link.
 pub(crate) fn link_text(path: &Path) -> io::Result<String> {
     let target = std::fs::read_link(path)?;
-    Ok(match target.to_str() {
-        Some(text) if cfg!(windows) => text.replace('\\', "/"),
-        _ => brush_core::rawbytes::decode(target.as_os_str().as_encoded_bytes()),
-    })
+    Ok(slashed(&brush_core::rawbytes::path_text(&target)).into_owned())
 }
 
 /// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder. @param path: what was looked for; @param e: the error.
@@ -265,6 +272,16 @@ pub(crate) fn is_separator(c: char) -> bool {
     c == '/' || (cfg!(windows) && c == '\\')
 }
 
+/// [`is_separator`] of a byte. @param byte: a byte of a path.
+pub(crate) fn is_separator_byte(byte: u8) -> bool {
+    is_separator(char::from(byte))
+}
+
+/// A path with `/` between its names. A `\\` is part of a name except on Windows. @param path: the path.
+pub(crate) fn slashed(path: &str) -> Cow<'_, str> {
+    if cfg!(windows) && path.contains('\\') { Cow::Owned(path.replace('\\', "/")) } else { Cow::Borrowed(path) }
+}
+
 /// A word quoted for bash. @param word: the word.
 pub(crate) fn bash_quote(word: &str) -> String {
     if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+%@".contains(c)) {
@@ -273,10 +290,10 @@ pub(crate) fn bash_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
-/// Text quoted as GNU's `quote` does in a UTF-8 locale, with `'` for its
-/// curly quotes: a backslash doubled, control characters escaped, and a
-/// byte that is not UTF-8 in octal.
-pub(crate) fn gnu_quote(bytes: &[u8]) -> String {
+/// Text quoted as GNU's `quote` does in a UTF-8 locale, with `'` for its curly quotes: a backslash doubled, control characters escaped, and a byte that is not UTF-8 in octal.
+/// @param name: the text.
+pub(crate) fn gnu_quote(name: &(impl Named + ?Sized)) -> String {
+    let bytes = &*name.named();
     let mut out = String::from("'");
     let mut at = 0;
     while at < bytes.len() {
@@ -299,23 +316,17 @@ pub(crate) fn gnu_quote(bytes: &[u8]) -> String {
     out
 }
 
-/// `name` quoted for a message, as GNU tools quote file names.
+/// A name quoted for a message, as GNU's tools quote file names. @param name: the name.
 pub(crate) fn quote(name: &str) -> String {
-    if !name.contains('\'') {
-        format!("'{name}'")
-    } else if !name.contains(['"', '$', '`', '\\']) {
-        format!("\"{name}\"")
-    } else {
-        format!("'{}'", name.replace('\'', "'\\''"))
-    }
+    crate::ls::quoteaf(name)
 }
 
-/// `name` as GNU tools show it where quotes are optional: bare unless the
-/// shell would read it differently, else as [`quote`] gives it. A backslash
-/// alone does not call for quotes: it is the path separator here.
+/// A name as GNU's tools show it where quotes are optional: bare unless the shell would read it differently.
+/// On Windows a backslash alone, which stands between names there, does not call for quotes. @param name: the name.
 pub(crate) fn maybe_quote(name: &str) -> String {
-    let special = |c: char| c.is_whitespace() || "|&;<>()$`\"'*?[]=^{}".contains(c) || c.is_ascii_control();
-    if name.is_empty() || name.starts_with(['~', '#', '!']) || name.contains(special) { quote(name) } else { name.to_string() }
+    let shown = crate::ls::quotef(name);
+    let is_path = cfg!(windows) && shown.len() > name.len() && crate::ls::quotef(&name.replace('\\', "/")).len() == name.len();
+    if is_path { name.to_owned() } else { shown }
 }
 
 /// Fills a block; returns how much there was. @param from: what to read. @param block: where the bytes go.
@@ -425,17 +436,57 @@ pub(crate) fn scanned<SE: ShellExtensions, T>(context: &ExecutionContext<'_, SE>
     crate::getopt::in_order(context.shell.exported_str("POSIXLY_CORRECT").is_some(), read)
 }
 
-/// A builtin's arguments as text. The shell carries bytes that are not UTF-8
-/// as stand-in characters; the builtins see U+FFFD in their place, as before
-/// the shell carried them.
+/// A builtin's arguments as the shell's text, in which a stand-in holds each byte that is not UTF-8. @param args: the arguments.
 pub(crate) fn arg_texts(args: &[brush_core::commands::CommandArg]) -> Vec<String> {
-    args.iter().map(|a| brush_core::rawbytes::into_lossy(a.to_string())).collect()
+    args.iter().map(ToString::to_string).collect()
+}
+
+/// What a message may name: the shell's text, or bytes as the system has them.
+pub(crate) trait Named {
+    /// Its bytes.
+    fn named(&self) -> Cow<'_, [u8]>;
+}
+
+impl Named for str {
+    fn named(&self) -> Cow<'_, [u8]> {
+        brush_core::rawbytes::encode(self)
+    }
+}
+
+impl Named for String {
+    fn named(&self) -> Cow<'_, [u8]> {
+        self.as_str().named()
+    }
+}
+
+impl Named for [u8] {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl<const N: usize> Named for [u8; N] {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl Named for Cow<'_, [u8]> {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl Named for Vec<u8> {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brush_core::rawbytes::{decode, encode, into_lossy, lossy, redecode, restore};
+    use brush_core::rawbytes::{decode, encode, into_lossy, lossy, restore};
 
     #[test]
     fn last_names_come_without_the_slashes() {
@@ -482,7 +533,6 @@ mod tests {
             assert_eq!(&*restore(text.as_bytes()), [b].as_slice(), "{b:x}");
             let built = [b"<".as_slice(), text.as_bytes(), b"\xff>".as_slice()].concat();
             assert_eq!(&*restore(&built), [b'<', b, 0xFF, b'>'].as_slice(), "{b:x}");
-            assert_eq!(redecode(&built), decode(&[b'<', b, 0xFF, b'>']), "{b:x}");
         }
         // One stand-in per byte, not one U+FFFD per bad sequence.
         assert_eq!(decode(b"\xe3\x80a").chars().count(), 3);
@@ -511,8 +561,8 @@ mod tests {
         for (name, want) in [
             ("f", "f"),
             ("sub/f.txt", "sub/f.txt"),
-            (r"sub\f.txt", r"sub\f.txt"),
-            (r"C:\x\y.rs", r"C:\x\y.rs"),
+            (r"sub\f.txt", if cfg!(windows) { r"sub\f.txt" } else { r"'sub\f.txt'" }),
+            (r"C:\x\y.rs", if cfg!(windows) { r"C:\x\y.rs" } else { r"'C:\x\y.rs'" }),
             (r"a b\c", r"'a b\c'"),
             ("a b", "'a b'"),
             ("a$b", "'a$b'"),
@@ -546,6 +596,6 @@ mod tests {
         assert_eq!(gnu_quote(b"a\\b"), "'a\\\\b'");
         assert_eq!(gnu_quote(b"a\tb"), "'a\\tb'");
         assert_eq!(gnu_quote(b"a\x80"), "'a\\200'");
-        assert_eq!(gnu_quote("é".as_bytes()), "'é'");
+        assert_eq!(gnu_quote("é"), "'é'");
     }
 }

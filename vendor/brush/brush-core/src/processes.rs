@@ -1,6 +1,7 @@
 //! Process management
 
 use std::{
+    ffi::OsString,
     path::PathBuf,
     sync::{Arc, PoisonError},
 };
@@ -213,11 +214,11 @@ pub struct LaunchRequest {
     /// [`Self::working_dir`], if it's relative.
     pub program: PathBuf,
     /// The value the process should observe as `argv[0]`.
-    pub argv0: String,
+    pub argv0: OsString,
     /// Arguments to the process, not including `argv[0]`.
-    pub args: Vec<String>,
+    pub args: Vec<OsString>,
     /// The complete environment for the process.
-    pub env: Vec<(String, String)>,
+    pub env: Vec<(OsString, OsString)>,
     /// The working directory the process should start in.
     pub working_dir: PathBuf,
     /// The process's file descriptors. A standard stream (0, 1, or 2) that isn't

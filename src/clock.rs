@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use brush_core::rawbytes;
 use brush_core::strftime::Moment;
 use jiff::tz::TimeZone;
 
@@ -177,7 +178,7 @@ impl Conversion {
 /// Writes a moment by a format. @param out: gets it; @param format: the format; @param then: the moment; @param nanos: its nanoseconds.
 pub fn show(out: &mut dyn Write, format: &str, then: &Moment, nanos: u32) -> io::Result<()> {
     let clock = Clock { then, nanos };
-    clock.show(out, format.as_bytes(), Shape::PLAIN)
+    clock.show(out, &rawbytes::encode(format), Shape::PLAIN)
 }
 
 /// The moment to be shown.

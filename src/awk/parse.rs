@@ -1,10 +1,10 @@
 //! The awk program read into a tree, as gawk's grammar reads it.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use super::Builtin;
 use super::lex::{LexError, Lexer, Tok, Word};
+use super::text::Text;
 
 /// Where a variable lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub(super) enum Source {
 #[derive(Debug)]
 pub(super) enum Expr {
     Num(f64),
-    Str(Rc<str>),
+    Str(Text),
     /// A regular expression on its own: `$0 ~ /re/`, unless a function
     /// takes it as a pattern.
     Regex(usize),
@@ -103,7 +103,7 @@ pub(super) enum Redirect {
 #[derive(Debug)]
 pub(super) enum Label {
     Num(f64),
-    Str(Rc<str>),
+    Str(Text),
     Regex(usize),
 }
 

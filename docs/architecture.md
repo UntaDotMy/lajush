@@ -26,8 +26,10 @@ run never calls (`winhttp.dll` for `fetch`, `ws2_32.dll` for std net
 and MCP HTTP, `version.dll` for update/install version info,
 `mpr.dll` for UNC paths and `userenv.dll` for the profile directory),
 so the loader maps them only on first call; `delayimp.lib` provides
-the helper, and the link arguments are scoped to the `lajush` binary
-so test harnesses get no unused-delay-load warnings. `kernel32`,
+the helper, and the link arguments are scoped to the `lajush` binary,
+which is never linked as a test harness (`test = false` in `Cargo.toml`):
+one would use none of the libraries, and the linker warns of that. CI
+refuses every warning of a build (`CARGO_BUILD_WARNINGS`). `kernel32`,
 `ntdll`, `api-ms-win-core-synch` and the randomness/security DLLs are
 deliberately not delayed: the helper and early startup need them.
 The PE delay-import gate in CI checks the exact delay descriptor set.

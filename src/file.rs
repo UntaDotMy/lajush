@@ -93,7 +93,7 @@ fn classify(path: &Path, name: &str, follow: bool, mime: bool) -> String {
         Err(e) => return format!("cannot open `{name}' ({})", os_error_text(&e)),
     };
     if meta.file_type().is_symlink() {
-        let target = std::fs::read_link(path).map(|t| t.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let target = crate::builtin_io::link_text(path).unwrap_or_default();
         return match (path.exists(), mime) {
             (true, true) => "inode/symlink; charset=binary".into(),
             (true, false) => format!("symbolic link to {target}"),

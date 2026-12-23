@@ -9,7 +9,7 @@ use brush_parser::ast::ArrayElement;
 
 use crate::case::CaseChange;
 use crate::shell::{Shell, ShellState};
-use crate::{error, escape, extensions};
+use crate::{error, escape, extensions, rawbytes};
 
 /// A shell variable.
 #[derive(Clone, Debug)]
@@ -314,7 +314,7 @@ impl ShellVariable {
                             base.clear();
                             base.push_str(int_value.to_string().as_str());
                         } else {
-                            base.push_str(suffix.as_str());
+                            rawbytes::append(base, &suffix);
                             Self::apply_value_transforms(base, treat_as_int, update_transform);
                         }
                         Ok(())
@@ -793,7 +793,7 @@ fn append_to(existing: &mut String, value: &str, treat_as_int: bool) {
         let number = |text: &str| text.parse::<i64>().unwrap_or(0);
         *existing = number(existing).wrapping_add(number(value)).to_string();
     } else {
-        existing.push_str(value);
+        rawbytes::append(existing, value);
     }
 }
 
@@ -1248,7 +1248,7 @@ impl From<String> for ShellValue {
 
 impl From<OsString> for ShellValue {
     fn from(value: OsString) -> Self {
-        Self::String(value.to_string_lossy().into_owned())
+        Self::String(crate::rawbytes::os_text(&value).into_owned())
     }
 }
 

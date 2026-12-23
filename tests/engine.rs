@@ -3129,19 +3129,15 @@ fn started_programs_read_process_substitutions() {
     assert!(bad.is_empty() && left.is_empty(), "{} of 9 differ:\n{}\nleft in the temporary folder: {left:?}", bad.len(), bad.join("\n"));
 }
 
-/// Bytes that are not UTF-8 stay those bytes inside the shell, as in bash:
-/// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
-/// run as a process (`basename` here) gets U+FFFD in their place, as today,
-/// since a Windows command line is UTF-16 text; so do lajush's own builtins
-/// other than `cut` and `tr` (the six others, named on one line here; `cut`
-/// takes the bytes for `-d` and `-O`, and `tr` for its sets, checked by their
-/// oracle rows), paths, globs, a command run by path and
-/// the environment, as today.
+/// Bytes that are not UTF-8 stay those bytes, as in bash: in what `$'...'`, `echo -e` and `printf` make, in the arguments of the built-in tools and in names.
+/// Names, the environment and a program's arguments are UTF-16 on Windows, so there U+FFFD stands for such a byte; a pattern that holds one matches no name.
 #[test]
 fn non_utf8_argument_bytes() {
     let d = fresh_dir("non_utf8_args");
-    std::fs::write(d.join("no\u{FFFD}.txt"), b"hi\n").unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join("p\u{FFFD}.exe")).unwrap();
+    // @param bytes: the name.
+    let name = |bytes: &[u8]| brush_core::rawbytes::into_os(brush_core::rawbytes::decode(bytes));
+    std::fs::write(d.join(name(b"no\x80.txt")), b"hi\n").unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join(name(b"p\x80.exe"))).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join("p.exe")).unwrap();
     let f = r"$'no\x80.txt'";
     let builtins = format!("cat {f}; head -1 {f}; tail -1 {f}; grep h {f}; uniq {f}; wc -c {f}");
@@ -3156,14 +3152,14 @@ fn non_utf8_argument_bytes() {
             (r#"printf -v x '\x80'; printf '%s' "$x" | od -An -tx1"#, " 80\n"),
             (r#"y=$'\x80'; printf -v x '%s' "$y"; printf '%s' "$x" | od -An -tx1"#, " 80\n"),
             (r#"y=$'\x80'; printf '%s' "${y@E}" | od -An -tx1"#, " 80\n"),
-            (r"basename $'a\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
-            (r"basename $'a\xe3\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
+            (r"basename $'a\x80' | od -An -tx1", " 61 80 0a\n"),
+            (r"basename $'a\xe3\x80' | od -An -tx1", " 61 e3 80 0a\n"),
             (builtins.as_str(), "hi\nhi\nhi\nhi\nhi\n3 no\u{FFFD}.txt\n"),
             (r"echo hi > $'o\x80.txt'; cat $'o\x80.txt'", "hi\n"),
             (r"[ -f $'no\x80.txt' ] && echo yes", "yes\n"),
-            (r"echo $'no\x80'*.txt", "no\u{FFFD}.txt\n"),
+            (r"echo $'no\x80'*.txt", if cfg!(windows) { "no\u{FFFD}*.txt\n" } else { "no\u{FFFD}.txt\n" }),
             (r"printf '%s' $'zz\x80'* | od -An -tx1", " 7a 7a 80 2a\n"),
-            (r"X=$'a\x80' printenv X | od -An -tx1", " 61 ef bf bd 0a\n"),
+            (r"X=$'a\x80' printenv X | od -An -tx1", if cfg!(windows) { " 61 ef bf bd 0a\n" } else { " 61 80 0a\n" }),
             (r"./p.exe run 'echo hi'", "hi\n"),
             (r"./$'p\x80.exe' run 'echo hi'", "hi\n"),
         ],
@@ -4010,14 +4006,18 @@ fn sort_stops_when_its_reader_goes() {
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n141\n", ""), "{script}");
 }
 
-/// cut's messages show U+FFFD for a byte that is not UTF-8, in a file name
-/// and in a list (not compared with GNU).
+/// Messages show a byte that is not UTF-8 in octal, in a name and in a value, and quote a name that the shell would read otherwise, as GNU's do.
 #[test]
-fn cut_messages_show_bad_bytes_as_replacement_characters() {
+fn messages_quote_names_and_bad_bytes_as_gnu_does() {
     let d = fresh_dir("cut_bad_bytes");
     let cases = [
-        ("cut -f1 $'no\\x80' 2>&1; echo $?", "cut: no\u{FFFD}: No such file or directory\n1\n"),
-        ("cut -f $'1\\x80' 2>&1; echo $?", "cut: invalid field value '\u{FFFD}'\nTry 'cut --help' for more information.\n1\n"),
+        ("cut -f1 $'no\\x80' 2>&1; echo $?", "cut: 'no'$'\\200': No such file or directory\n1\n"),
+        ("cut -f $'1\\x80' 2>&1; echo $?", "cut: invalid field value '\\200'\nTry 'cut --help' for more information.\n1\n"),
+        (
+            "wc $'no\\x80' 'a b' \"it's\" 2>&1; echo $?",
+            "wc: 'no'$'\\200': No such file or directory\nwc: 'a b': No such file or directory\nwc: \"it's\": No such file or directory\n0 0 0 total\n1\n",
+        ),
+        ("mkdir -p d; wc --files0-from=d 2>&1; echo $?", "wc: d: read error: Is a directory\n1\n"),
     ];
     let bad = mismatches(&d, &cases);
     assert!(bad.is_empty(), "{}", bad.join("\n"));

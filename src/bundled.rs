@@ -301,7 +301,7 @@ async fn relaunch<SE: ShellExtensions>(
     let mut cmd = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,
-        exe.to_string_lossy().into_owned(),
+        brush_core::rawbytes::path_text(&exe).into_owned(),
         child_args,
     );
     cmd.use_functions = false;

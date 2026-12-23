@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::{
     ExecutionParameters, Shell, ShellFd, arithmetic, env, error, escape, expansion, extensions,
-    namedoptions, patterns, places,
+    namedoptions, patterns, places, rawbytes,
     sys::{
         fs::{MetadataExt, PathExt},
         users,
@@ -271,13 +271,13 @@ async fn apply_binary_predicate(
                     .await;
             }
 
-            let captures = regex.matches(s.as_str())?;
+            let captures = regex.matches(&shell.characters(&s))?;
             let matches = captures.is_some();
             let captures = captures.unwrap_or_default();
 
             let captures: Vec<String> = captures
                 .into_iter()
-                .map(Option::unwrap_or_default)
+                .map(|capture| rawbytes::rejoin(capture.unwrap_or_default()))
                 .collect();
             let captures_value = variables::ShellValueLiteral::from(captures);
 
@@ -495,7 +495,7 @@ async fn apply_binary_predicate(
                     .await;
             }
 
-            pattern.exactly_matches(s.as_str())
+            pattern.exactly_matches(&shell.characters(&s))
         }
         ast::BinaryPredicate::StringDoesNotExactlyMatchPattern => {
             let s = expansion::basic_expand_word(shell, params, left).await?;
@@ -520,7 +520,7 @@ async fn apply_binary_predicate(
                     .await;
             }
 
-            let eq = pattern.exactly_matches(s.as_str())?;
+            let eq = pattern.exactly_matches(&shell.characters(&s))?;
             Ok(!eq)
         }
     }
@@ -569,18 +569,18 @@ pub(crate) fn apply_binary_predicate_to_strs(
             apply_test_binary_arithmetic_predicate(left, right, |left, right| left >= right)
         }
         ast::BinaryPredicate::StringExactlyMatchesPattern => {
-            let pattern = patterns::Pattern::from(right)
+            let pattern = patterns::Pattern::from(&*shell.characters(right))
                 .set_extended_globbing(shell.options().extended_globbing)
                 .set_case_insensitive(shell.options().case_insensitive_conditionals);
 
-            pattern.exactly_matches(left)
+            pattern.exactly_matches(&shell.characters(left))
         }
         ast::BinaryPredicate::StringDoesNotExactlyMatchPattern => {
-            let pattern = patterns::Pattern::from(right)
+            let pattern = patterns::Pattern::from(&*shell.characters(right))
                 .set_extended_globbing(shell.options().extended_globbing)
                 .set_case_insensitive(shell.options().case_insensitive_conditionals);
 
-            let eq = pattern.exactly_matches(left)?;
+            let eq = pattern.exactly_matches(&shell.characters(left))?;
             Ok(!eq)
         }
         ast::BinaryPredicate::StringExactlyMatchesString => Ok(left == right),

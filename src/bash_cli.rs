@@ -179,10 +179,19 @@ fn parse(args: &[String]) -> Result<Invocation, Other> {
     Ok(Invocation { script, name, args: rest.to_vec(), set, shopt, lists, is_login })
 }
 
+/// Arguments as the shell's text; none where one is no text and may not be so.
+/// @param args: the arguments. @param may_hold_bytes: whether they may hold bytes that are not UTF-8, which only Linux gives a program.
+pub fn texts(args: &[OsString], may_hold_bytes: bool) -> Option<Vec<String>> {
+    let is_free = cfg!(unix) && may_hold_bytes;
+    // @param arg: one of them.
+    let text = |arg: &OsString| (is_free || arg.to_str().is_some()).then(|| brush_core::rawbytes::os_text(arg).into_owned());
+    args.iter().map(text).collect()
+}
+
 /// Runs bash's command line as a shell of the given name (`$0` when the line gives none); returns the exit status.
 /// @param shell_name: the shell's name; @param args: the command line without the program name.
 pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
-    let Some(args) = args.iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<Vec<String>>>() else {
+    let Some(args) = texts(args, true) else {
         eprintln!("bash: arguments must be valid Unicode");
         return 2;
     };

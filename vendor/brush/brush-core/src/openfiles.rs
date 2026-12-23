@@ -270,6 +270,13 @@ impl std::io::Write for OpenFile {
         }
     }
 
+    /// Writes the shell's text, in one go: each of its stand-ins as the byte it stands for
+    /// (see [`rawbytes`](crate::rawbytes)).
+    fn write_fmt(&mut self, text: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+        let text = text.to_string();
+        self.write_all(&crate::rawbytes::encode(&text))
+    }
+
     fn flush(&mut self) -> std::io::Result<()> {
         match self {
             Self::Stdin(_) => Ok(()),

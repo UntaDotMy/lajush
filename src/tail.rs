@@ -30,6 +30,7 @@ use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Par
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
+use brush_core::rawbytes::encode;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -129,6 +130,7 @@ pub(crate) enum ParseError {
 }
 
 /// Reads `tail`'s arguments.
+/// @param args: them.
 pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     let mut o = Options {
         part: Part::Last(10),
@@ -169,13 +171,13 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                 Item::Long("follow", how) => o.follow = Some(how.as_deref().map_or(Ok(Follow::Descriptor), follow_how)?),
                 Item::Short('s', Some(v)) | Item::Long("sleep-interval", Some(v)) => {
                     let Some(seconds) = v.trim().parse::<f64>().ok().filter(|s| *s >= 0.0) else {
-                        return Err(ParseError::Plain(format!("invalid number of seconds: {}", gnu_quote(v.as_bytes()))));
+                        return Err(ParseError::Plain(format!("invalid number of seconds: {}", gnu_quote(&v))));
                     };
                     o.sleep = Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX);
                 }
                 Item::Long("pid", Some(v)) => {
                     let Ok(pid) = v.trim().parse::<u64>() else {
-                        return Err(ParseError::Plain(format!("invalid PID: {}", gnu_quote(v.as_bytes()))));
+                        return Err(ParseError::Plain(format!("invalid PID: {}", gnu_quote(&v))));
                     };
                     // 0 names no process; one too large for a Windows id
                     // names none that runs.
@@ -188,7 +190,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                     let Ok(n) = v.trim_start().parse::<u64>() else {
                         return Err(ParseError::Plain(format!(
                             "invalid maximum number of unchanged stats between opens: {}",
-                            gnu_quote(v.as_bytes())
+                            gnu_quote(&v)
                         )));
                     };
                     o.max_unchanged = n;
@@ -210,7 +212,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         if let Some((lines, text)) = count {
             o.lines = lines;
             o.part = signed_count(&text).ok_or_else(|| {
-                ParseError::Plain(format!("invalid number of {}: {}", if lines { "lines" } else { "bytes" }, gnu_quote(text.as_bytes())))
+                ParseError::Plain(format!("invalid number of {}: {}", if lines { "lines" } else { "bytes" }, gnu_quote(&text)))
             })?;
         }
     }
@@ -900,7 +902,7 @@ async fn follow<SE: ShellExtensions>(
             if f.index != last {
                 if headers {
                     let shown = format!("{}==> {} <==\n", if first { "" } else { "\n" }, maybe_quote(&f.shown));
-                    if let Err(e) = out.write_all(shown.as_bytes()) {
+                    if let Err(e) = out.write_all(&encode(&shown)) {
                         return write_failed(context, &e);
                     }
                     first = false;

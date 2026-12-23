@@ -1,11 +1,12 @@
 //! `mktemp` after GNU coreutils 9.12: options, messages and statuses. See `docs/commands.md`.
 
 use std::fs::OpenOptions;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::Path;
 
 use crate::builtin_io::{gnu_quote, is_separator, os_error_text, unix_error};
 use crate::getopt::{Item, Spec, scan};
+use crate::text_out::TextOut;
 use crate::tool::{Io, tool};
 
 tool!(Mktemp, "mktemp", "make a temporary file or folder", run);
@@ -124,10 +125,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             if !options.is_quiet {
                 let kind = if options.makes_folder { "directory" } else { "file" };
                 let whole = format!("{}{}{}", template.before, "X".repeat(template.count), template.suffix);
-                io.complain(
-                    "mktemp",
-                    &format!("failed to create {kind} via template {}: {}", gnu_quote(whole.as_bytes()), os_error_text(&e)),
-                );
+                io.complain("mktemp", &format!("failed to create {kind} via template {}: {}", gnu_quote(&whole), os_error_text(&e)));
             }
             1
         }
@@ -139,17 +137,17 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
 fn template(io: &Io, name: String, options: &Options) -> Result<Template, String> {
     let (front, suffix) = match &options.suffix {
         Some(suffix) if name.ends_with('X') => (name.as_str(), suffix.as_str()),
-        Some(_) => return Err(format!("with --suffix, template {} must end in X", gnu_quote(name.as_bytes()))),
+        Some(_) => return Err(format!("with --suffix, template {} must end in X", gnu_quote(&name))),
         None => name.split_at(name.rfind('X').map_or(name.len(), |last| last + 1)),
     };
     let whole = format!("{front}{suffix}");
     if suffix.contains(is_separator) {
-        return Err(format!("invalid suffix {}, contains directory separator", gnu_quote(suffix.as_bytes())));
+        return Err(format!("invalid suffix {}, contains directory separator", gnu_quote(suffix)));
     }
     let before = front.trim_end_matches('X');
     let count = front.len() - before.len();
     if count < 3 {
-        return Err(format!("too few X's in template {}", gnu_quote(whole.as_bytes())));
+        return Err(format!("too few X's in template {}", gnu_quote(&whole)));
     }
     let mut before = before.to_owned();
     if options.is_in_folder {
@@ -157,10 +155,10 @@ fn template(io: &Io, name: String, options: &Options) -> Result<Template, String
         let option = options.folder.clone().filter(|folder| !folder.is_empty());
         let folder = if options.is_one_name { variable.or(option) } else { option.or(variable) };
         if options.is_one_name && before.contains(is_separator) {
-            return Err(format!("invalid template, {}, contains directory separator", gnu_quote(whole.as_bytes())));
+            return Err(format!("invalid template, {}, contains directory separator", gnu_quote(&whole)));
         }
         if before.starts_with(is_separator) || Path::new(&before).is_absolute() {
-            return Err(format!("invalid template, {}; with --tmpdir, it may not be absolute", gnu_quote(whole.as_bytes())));
+            return Err(format!("invalid template, {}; with --tmpdir, it may not be absolute", gnu_quote(&whole)));
         }
         let folder = folder.unwrap_or_else(|| "/tmp".to_owned());
         let slash = if folder.ends_with(is_separator) { "" } else { "/" };
@@ -229,7 +227,7 @@ fn make_folder(path: &Path) -> io::Result<()> {
 fn tell(io: &mut Io, name: &str, options: &Options) -> u8 {
     let shown = brush_core::sys::fs::normalize_path_separators(name);
     let Err(e) = writeln!(io.out, "{shown}").and_then(|()| io.out.flush()) else { return 0 };
-    drop(std::mem::replace(&mut io.out, BufWriter::new(Box::new(io::sink()))).into_parts());
+    std::mem::replace(&mut io.out, TextOut::with_capacity(0, Box::new(io::sink()))).discard();
     if !options.is_dry {
         let path = io.path(name);
         let _ = if options.makes_folder { std::fs::remove_dir(path) } else { std::fs::remove_file(path) };

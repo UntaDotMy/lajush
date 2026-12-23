@@ -21,6 +21,7 @@ use crate::getopt::{Item, Spec, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
 use crate::posix_match::Regex;
 use crate::tool::{Io, broken_pipe, tool};
+use crate::utf8::Chars;
 
 tool!(Diff, "diff", "compare files line by line", run);
 
@@ -197,6 +198,8 @@ impl Options {
 #[derive(Default)]
 struct Given {
     style: Option<char>,
+    /// What a character is.
+    chars: Chars,
     /// The context of `-C` and `-U`, and that of `-NUM`.
     context: usize,
     is_explicit: bool,
@@ -316,17 +319,17 @@ impl Given {
     }
 }
 
-/// Makes one regular expression of all given. @param patterns: the expressions.
-fn regex(patterns: &[String]) -> Result<Option<Regex>, Stop> {
+/// Makes one regular expression of all given. @param patterns: the expressions. @param chars: what a character is.
+fn regex(patterns: &[String], chars: Chars) -> Result<Option<Regex>, Stop> {
     let mut one = None;
     for pattern in patterns {
-        let parsed = gnu_regex::parse(pattern, Syntax::Basic, false, &mut Vec::new());
-        let parsed = parsed.map_err(|e| Stop::Fatal(format!("{}: {e}", crate::ls::quotef(&rawbytes::encode(pattern)))))?;
+        let parsed = gnu_regex::parse(pattern, Syntax::Basic, false, chars, &mut Vec::new());
+        let parsed = parsed.map_err(|e| Stop::Fatal(format!("{}: {e}", crate::ls::quotef(pattern))))?;
         one = Some((parsed, pattern.clone()));
     }
     if patterns.len() > 1 {
         let all = patterns.join("\\|");
-        one = gnu_regex::parse(&all, Syntax::Basic, false, &mut Vec::new()).ok().map(|parsed| (parsed, all));
+        one = gnu_regex::parse(&all, Syntax::Basic, false, chars, &mut Vec::new()).ok().map(|parsed| (parsed, all));
     }
     let Some((parsed, source)) = one else { return Ok(None) };
     Regex::new(parsed, source.into_bytes(), false, false).map(Some).map_err(Stop::Fatal)
@@ -375,7 +378,7 @@ fn parse(io: &mut Io, args: &[&str]) -> Result<(Options, Vec<(String, String)>),
         fold_names: false,
         switches: String::new(),
     };
-    let mut given = Given::default();
+    let mut given = Given { chars: Chars::of_input(io.counts_bytes), ..Given::default() };
     let mut is_operand = vec![false; args.len()];
     let mut operands = Vec::new();
     let mut after_digit = false;
@@ -420,13 +423,13 @@ fn parse(io: &mut Io, args: &[&str]) -> Result<(Options, Vec<(String, String)>),
     };
     let space = given.space();
     o.look.context = given.lines_around(style);
-    o.look.function = regex(&given.functions)?;
+    o.look.function = regex(&given.functions, given.chars)?;
     o.look.expand = given.expand;
     o.look.tab = tab;
     o.look.lead = given.lead;
     o.look.bare = given.bare;
     if given.blank || !given.like.is_empty() {
-        o.look.trifles = Some(Trifles { blank: given.blank, space, like: regex(&given.like)? });
+        o.look.trifles = Some(Trifles { blank: given.blank, space, like: regex(&given.like, given.chars)? });
     }
     if given.color.unwrap_or(false) {
         match Palette::read(&rawbytes::encode(given.palette.as_deref().unwrap_or_default())) {
@@ -506,7 +509,7 @@ fn option(io: &mut Io, o: &mut Options, given: &mut Given, item: Item) -> Result
         "ignore-file-name-case" => o.fold_names = true,
         "ignore-matching-lines" => {
             given.like.push(text);
-            regex(&given.like[given.like.len() - 1..])?;
+            regex(&given.like[given.like.len() - 1..], given.chars)?;
         }
         "ignore-space-change" => given.space = given.space.or(Some(Space::Amount)),
         "ignore-tab-expansion" => given.tabs = true,
@@ -541,7 +544,7 @@ fn option(io: &mut Io, o: &mut Options, given: &mut Given, item: Item) -> Result
         }
         "show-function-line" => {
             given.functions.push(text);
-            regex(&given.functions[given.functions.len() - 1..])?;
+            regex(&given.functions[given.functions.len() - 1..], given.chars)?;
         }
         "side-by-side" => given.style('y')?,
         "speed-large-files" => given.scattered = true,

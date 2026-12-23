@@ -2,7 +2,7 @@
 //! functions take arguments and an [`Io`] and return the exit status.
 
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use brush_core::ExecutionResult;
@@ -12,13 +12,14 @@ use brush_core::openfiles::OpenFiles;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
 use crate::stop::Watched;
+use crate::text_out::TextOut;
 
 /// Opens an input operand when it is called.
 pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 
 /// What a command reads and writes.
 pub(crate) struct Io<'a> {
-    pub out: BufWriter<Box<dyn Write>>,
+    pub out: TextOut<Box<dyn Write>>,
     /// Whether standard output is a terminal, for colour defaults.
     pub out_is_tty: bool,
     /// Whether standard input is a terminal.
@@ -34,6 +35,8 @@ pub(crate) struct Io<'a> {
     system: &'a dyn Fn() -> Option<PathBuf>,
     /// The system's program the command line was left to.
     left_to: Option<PathBuf>,
+    /// Whether every byte is a character, as in the `C` locale.
+    pub counts_bytes: bool,
     /// The variables a command started here would get.
     pub environment: &'a dyn Fn() -> Vec<(String, String)>,
 }
@@ -149,7 +152,7 @@ impl Io<'_> {
     /// @param tool: the name the command runs by; @param e: the error.
     pub fn complain_out(&mut self, tool: &str, e: &io::Error) {
         self.complain_io(tool, "standard output", e);
-        drop(std::mem::replace(&mut self.out, BufWriter::new(Box::new(io::sink()))).into_parts());
+        std::mem::replace(&mut self.out, TextOut::with_capacity(0, Box::new(io::sink()))).discard();
     }
 
     /// Refuses a command line as GNU's tools do; returns the status. @param tool: the command; @param message: what is wrong.
@@ -212,7 +215,7 @@ fn run_tool<SE: ShellExtensions>(
     }
     let [in_is_tty, out_is_tty] = terminals;
     let mut io = Io {
-        out: BufWriter::with_capacity(64 * 1024, Box::new(Watched(context.stdout()))),
+        out: TextOut::with_capacity(64 * 1024, Box::new(Watched(context.stdout()))),
         out_is_tty,
         in_is_tty,
         err: Box::new(context.stderr()),
@@ -224,6 +227,7 @@ fn run_tool<SE: ShellExtensions>(
         env: &env,
         system: &system,
         left_to: None,
+        counts_bytes: context.shell.programs_count_bytes(),
         environment: &environment,
     };
     let is_strict = io.env("POSIXLY_CORRECT").is_some();

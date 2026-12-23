@@ -124,7 +124,7 @@ async fn build<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Opti
         (Err(_), None) => Box::new(std::io::empty()),
         (Err(_), Some(name)) if context.shell.absolute_path(name).is_dir() => Box::new(std::io::empty()),
         (Err(e), Some(name)) => {
-            let _ = writeln!(err, "xargs: Cannot open input file '{name}': {}", os_error_text(&e));
+            let _ = writeln!(err, "xargs: Cannot open input file {}: {}", gnu_quote(name), os_error_text(&e));
             return FAILED;
         }
     };
@@ -502,7 +502,7 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
             }
             Ended::Killed(_) if self.shell.signals().root().ending().is_some() => return self.end_with(COMMAND_KILLED),
             Ended::Killed(signal) => (COMMAND_KILLED, format!("{name}: terminated by signal {signal}")),
-            Ended::NotRun(status, why) => (status, format!("failed to run command {}: {why}", gnu_quote(&rawbytes::encode(name)))),
+            Ended::NotRun(status, why) => (status, format!("failed to run command {}: {why}", gnu_quote(name))),
             Ended::TooLong => (FAILED, "can't call exec() due to argument size restrictions".to_owned()),
             Ended::Busy(why) => (FAILED, format!("cannot fork: {why}")),
         };

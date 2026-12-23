@@ -13,6 +13,7 @@ use std::path::Path;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
 use crate::fnmatch::fnmatch;
 use crate::tool::{Io, broken_pipe, tool};
+use brush_core::rawbytes;
 
 tool!(Tree, "tree", "list folders as a tree", run);
 
@@ -83,12 +84,13 @@ fn glob(pattern: &str, name: &str) -> bool {
     fnmatch(&pattern.chars().collect::<Vec<_>>(), &name.chars().collect::<Vec<_>>(), false)
 }
 
-/// The entries of `dir` to show, sorted.
+/// The entries of a folder to show, sorted.
+/// @param o: what is asked for; @param dir: the folder.
 fn entries(o: &Options, dir: &Path) -> std::io::Result<Vec<Entry>> {
     let mut list = Vec::new();
     for e in std::fs::read_dir(dir)? {
         let e = e?;
-        let name = e.file_name().to_string_lossy().into_owned();
+        let name = rawbytes::os_text(&e.file_name()).into_owned();
         if !o.all && name.starts_with('.') {
             continue;
         }

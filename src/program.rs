@@ -71,16 +71,15 @@ const SHELL_ONLY: &[&str] = &[
     "wait",
 ];
 
-/// Whether `name` is found as a program: `Err` with GNU's status and reason
-/// when not.
+/// Whether a program is found: `Err` with GNU's status and reason when not.
+/// @param shell: the shell; @param name: the program's.
 pub(crate) fn findable<SE: ShellExtensions>(shell: &mut Shell<SE>, name: &str) -> Result<(), (u8, &'static str)> {
     const MISSING: (u8, &str) = (NOT_FOUND, "No such file or directory");
     if name.is_empty() {
         return Err(MISSING);
     }
-    if name.contains(['/', '\\']) {
-        let text = brush_core::rawbytes::lossy(name).into_owned();
-        return match std::fs::metadata(shell.absolute_path(&text)) {
+    if name.contains(crate::builtin_io::is_separator) {
+        return match std::fs::metadata(shell.absolute_path(name)) {
             Ok(m) if m.is_dir() => Err((CANNOT_INVOKE, "Permission denied")),
             Ok(_) => Ok(()),
             Err(_) => Err(MISSING),
@@ -90,7 +89,7 @@ pub(crate) fn findable<SE: ShellExtensions>(shell: &mut Shell<SE>, name: &str) -
     if builtin && !SHELL_ONLY.contains(&name) {
         return Ok(());
     }
-    match shell.resolve_external_command(&brush_core::rawbytes::lossy(name)) {
+    match shell.resolve_external_command(name) {
         Some(_) => Ok(()),
         None => Err(MISSING),
     }

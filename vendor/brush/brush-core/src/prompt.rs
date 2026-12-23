@@ -177,7 +177,7 @@ fn format_current_working_directory(
     tilde_replaced: bool,
     basename: bool,
 ) -> String {
-    let mut working_dir_str = shell.working_dir().to_string_lossy().to_string();
+    let mut working_dir_str = crate::rawbytes::path_text(shell.working_dir()).into_owned();
 
     if tilde_replaced {
         working_dir_str = shell.tilde_shorten(working_dir_str);

@@ -5,8 +5,8 @@ use std::time::Duration;
 use brush_core::reading::{Input, Next};
 use brush_core::variables::ShellValueLiteral;
 use brush_core::{
-    ErrorKind, ExecutionContext, ExecutionResult, ShellExtensions, builtins, env, error, places,
-    rawbytes, signals,
+    ErrorKind, ExecutionContext, ExecutionResult, Shell, ShellExtensions, builtins, env, error,
+    places, rawbytes, signals,
 };
 
 use crate::{input, numeric};
@@ -146,8 +146,8 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for ReadCommand {
 
         let input = Input::new(file, context.shell.signals().clone(), timeout);
         let mut reader = LineReader {
-            characters: Characters::new(input),
-            delimiter: self.delimiter(),
+            characters: Characters::new(input, context.shell.counts_bytes()),
+            delimiter: self.delimiter(context.shell),
             limit,
             is_raw: self.raw_mode,
             is_terminal,
@@ -188,12 +188,16 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for ReadCommand {
 
 impl ReadCommand {
     /// Returns what ends the line, if anything does.
-    fn delimiter(&self) -> Option<char> {
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    fn delimiter(&self, shell: &Shell<impl ShellExtensions>) -> Option<char> {
         if !self.exact_characters.is_empty() {
             return None;
         }
         let delimiter = self.delimiter.as_deref().unwrap_or("\n");
-        Some(delimiter.chars().next().unwrap_or('\0'))
+        Some(shell.characters(delimiter).chars().next().unwrap_or('\0'))
     }
 
     /// Assigns the words of a line to the variables.
@@ -207,13 +211,15 @@ impl ReadCommand {
         context: &mut ExecutionContext<'_, impl ShellExtensions>,
         line: &Line,
     ) -> Result<(), brush_core::Error> {
-        let ifs = context.shell.ifs().into_owned();
+        let ifs = context.shell.ifs();
+        let ifs = context.shell.characters(&ifs).into_owned();
         // What `-N` reads is one word.
         let words = |most: Option<usize>| {
             if self.exact_characters.is_empty() {
-                line.words(&ifs, most)
+                let words = line.words(&ifs, most).into_iter();
+                words.map(rawbytes::rejoin).collect()
             } else {
-                VecDeque::from([line.text.clone()])
+                VecDeque::from([rawbytes::rejoin(line.text.clone())])
             }
         };
 
@@ -294,6 +300,8 @@ struct Characters {
     begun: Vec<u8>,
     /// What has been read, and not been asked for yet.
     ahead: VecDeque<char>,
+    /// Whether every byte is a character.
+    counts_bytes: bool,
 }
 
 impl Characters {
@@ -302,11 +310,13 @@ impl Characters {
     /// # Arguments
     ///
     /// * `input` - The input.
-    const fn new(input: Input) -> Self {
+    /// * `counts_bytes` - Whether every byte is a character.
+    const fn new(input: Input, counts_bytes: bool) -> Self {
         Self {
             input,
             begun: vec![],
             ahead: VecDeque::new(),
+            counts_bytes,
         }
     }
 
@@ -319,6 +329,9 @@ impl Characters {
             let last = match self.input.next().await? {
                 Next::Byte(byte) if byte.is_ascii() && self.begun.is_empty() => {
                     return Ok(Got::Character(byte.into()));
+                }
+                Next::Byte(byte) if self.counts_bytes => {
+                    return Ok(Got::Character(rawbytes::char_for(byte)));
                 }
                 Next::Byte(byte) => {
                     self.begun.push(byte);
@@ -531,7 +544,7 @@ mod tests {
     /// A reader of the lines of a file.
     fn reader(file: OpenFile, timeout: Option<Duration>) -> LineReader {
         LineReader {
-            characters: Characters::new(Input::new(file, Arc::default(), timeout)),
+            characters: Characters::new(Input::new(file, Arc::default(), timeout), false),
             delimiter: Some('\n'),
             limit: None,
             is_raw: false,

@@ -63,14 +63,14 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     if let Some(text) = mode {
         o.mode = mode::read(&text);
         if o.mode.is_none() {
-            io.complain("mkdir", &format!("invalid mode {}", gnu_quote(text.as_bytes())));
+            io.complain("mkdir", &format!("invalid mode {}", gnu_quote(&text)));
             return 1;
         }
     }
     let mut status = 0;
     for name in &names {
         if let Err((name, e)) = make(io, name, &o) {
-            io.complain_io("mkdir", &format!("cannot create directory {}", gnu_quote(name.as_bytes())), &e);
+            io.complain_io("mkdir", &format!("cannot create directory {}", gnu_quote(name)), &e);
             status = 1;
         }
     }
@@ -140,7 +140,7 @@ fn make_above<'n>(io: &mut Io, name: &'n str, o: &Options) -> Result<(), (&'n st
 /// Names a folder that was made, if that was asked for. @param io: the command's streams; @param name: the folder; @param o: what was asked for.
 fn tell(io: &mut Io, name: &str, o: &Options) {
     if o.is_verbose {
-        let _ = writeln!(io.out, "mkdir: created directory {}", quoteaf(name.as_bytes()));
+        let _ = writeln!(io.out, "mkdir: created directory {}", quoteaf(name));
     }
 }
 

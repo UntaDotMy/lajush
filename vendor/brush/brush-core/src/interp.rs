@@ -1337,6 +1337,7 @@ impl Execute for ast::CaseClauseCommand {
         }
 
         let expanded_value = expansion::basic_expand_word(shell, params, &self.value).await?;
+        let expanded_value = shell.characters(&expanded_value).into_owned();
         let mut result: ExecutionResult = ExecutionResult::success();
         let mut force_execute_next_case = false;
 
@@ -1351,7 +1352,7 @@ impl Execute for ast::CaseClauseCommand {
                         .set_extended_globbing(shell.options().extended_globbing)
                         .set_case_insensitive(shell.options().case_insensitive_conditionals);
 
-                    if expanded_pattern.exactly_matches(expanded_value.as_str())? {
+                    if expanded_pattern.exactly_matches(&expanded_value)? {
                         matches = true;
                         break;
                     }
@@ -1674,6 +1675,14 @@ impl Execute for ast::FunctionDefinition {
     }
 }
 
+/// A part of a simple command, in the order they are written.
+enum Part<'a> {
+    /// What stands before or behind the command's name.
+    Item(&'a CommandPrefixOrSuffixItem),
+    /// The command's name.
+    Name(&'a ast::Word),
+}
+
 #[async_trait::async_trait]
 #[allow(clippy::too_many_lines)]
 impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleCommand {
@@ -1684,10 +1693,6 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
     ) -> Result<ExecutionSpawnResult, error::Error> {
         let prefix_iter = self.prefix.as_ref().map(|s| s.0.iter()).unwrap_or_default();
         let suffix_iter = self.suffix.as_ref().map(|s| s.0.iter()).unwrap_or_default();
-        let cmd_name_items = self
-            .word_or_name
-            .as_ref()
-            .map(|won| CommandPrefixOrSuffixItem::Word(won.clone()));
 
         let mut assignments = vec![];
         let mut args: Vec<CommandArg> = vec![];
@@ -1698,11 +1703,18 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
         // if expansion (e.g., command substitution) set an exit status.
         let status_change_count_before_expansion = context.shell.last_exit_status_change_count();
 
-        for item in prefix_iter.chain(cmd_name_items.iter()).chain(suffix_iter) {
-            match item {
+        let name = self.word_or_name.iter().map(Part::Name);
+        let suffix = suffix_iter.map(Part::Item);
+        for part in prefix_iter.map(Part::Item).chain(name).chain(suffix) {
+            match part {
                 // They come after every expansion, wherever they're written.
-                CommandPrefixOrSuffixItem::IoRedirect(redirect) => redirects.push(redirect),
-                CommandPrefixOrSuffixItem::ProcessSubstitution(kind, subshell_command) => {
+                Part::Item(CommandPrefixOrSuffixItem::IoRedirect(redirect)) => {
+                    redirects.push(redirect);
+                }
+                Part::Item(CommandPrefixOrSuffixItem::ProcessSubstitution(
+                    kind,
+                    subshell_command,
+                )) => {
                     let (installed_fd_num, substitution_file) = setup_process_substitution(
                         &context.shell,
                         &params,
@@ -1718,7 +1730,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                         "/dev/fd/{installed_fd_num}"
                     )));
                 }
-                CommandPrefixOrSuffixItem::AssignmentWord(assignment, word) => {
+                Part::Item(CommandPrefixOrSuffixItem::AssignmentWord(assignment, word)) => {
                     if args.is_empty() {
                         // If we haven't yet seen any arguments, then this must be a proper
                         // scoped assignment. Add it to the list we're accumulating.
@@ -1748,7 +1760,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                         }
                     }
                 }
-                CommandPrefixOrSuffixItem::Word(arg) => {
+                Part::Item(CommandPrefixOrSuffixItem::Word(arg)) | Part::Name(arg) => {
                     let next_args =
                         expansion::full_expand_and_split_word(&mut context.shell, &params, arg)
                             .await?;
@@ -1805,7 +1817,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                 args,
                 &mut stderr,
             );
-            match command.await {
+            match Box::pin(command).await {
                 Ok(result) => Ok(result),
                 // In a shell of its own, as an expansion error in a prefix
                 // assignment is, an error ends the stage alone.
@@ -1829,14 +1841,14 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
             for assignment in assignments {
                 // Apply the assignment. Don't mark as fatal - let errors be handled
                 // at the program level so multiple complete_commands can execute independently.
-                apply_assignment(
+                Box::pin(apply_assignment(
                     assignment,
                     &mut context.shell,
                     &params,
                     false,
                     None,
                     EnvironmentScope::Global,
-                )
+                ))
                 .await?;
             }
 
@@ -1987,14 +1999,14 @@ async fn execute_command(
 
     for assignment in assignments {
         // Ensure it's tagged as exported and created in the command scope.
-        apply_assignment(
+        Box::pin(apply_assignment(
             assignment,
             &mut shell,
             &params,
             true,
             Some(EnvironmentScope::Command),
             EnvironmentScope::Command,
-        )
+        ))
         .await
         .map_err(error::Error::abandoning_command)?;
     }

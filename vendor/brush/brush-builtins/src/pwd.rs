@@ -45,7 +45,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PwdCommand {
             cwd = brush_core::sys::fs::real_path(&cwd)?.into();
         }
 
-        let text = cwd.to_string_lossy();
+        let text = brush_core::rawbytes::path_text(&cwd);
         let shown = brush_core::sys::fs::normalize_path_separators(&text);
 
         writeln!(context.stdout(), "{shown}")?;

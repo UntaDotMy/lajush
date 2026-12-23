@@ -1745,6 +1745,14 @@ class CodeCommentGateTests(unittest.TestCase):
         stored = "fn f() -> u8 {\n    let of = |element: u8| element;\n    of(1)\n}\n"
         self.assertEqual(["C003"], self.codes(self.scan("lib.rs", stored)))
 
+    def test_a_returned_tuple_is_no_parameter_list(self):
+        """`->` was taken for the end of the generics when a tuple follows it."""
+        for generics in ("<'n>", "<F: Fn(u8) -> (u8, u8)>", "<const N: usize>"):
+            known = f"/// Gives both. @param name: it. @param wide: whether it is wide.\nfn both{generics}(name: &'n [u8], wide: bool) -> (Cow<'n, [u8]>, bool) {{\n}}\n"
+            self.assertEqual([], self.scan("lib.rs", known), known)
+            unknown = known.replace(" @param wide: whether it is wide.", "")
+            self.assertEqual(["C003"], self.codes(self.scan("lib.rs", unknown)), unknown)
+
     def test_only_sources_that_can_name_a_file_are_searched(self):
         """`include!` and `#[path]` are the two ways a Rust source takes in another file."""
         for text in ('include!("x.inc");', '#[path = "x.inc"]\nmod x;', '#[path /* c */ = "x.inc"]\nmod x;', '#[path // c\n = "x.inc"]\nmod x;'):

@@ -9,9 +9,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use flate2::Compression;
 use flate2::GzBuilder;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, move_over, os_error_text, remove};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, is_separator, move_over, os_error_text, remove};
 use crate::clock;
 use crate::tool::{Io, broken_pipe, tool};
+use brush_core::rawbytes;
 
 tool!(Gzip, "gzip", "compress or expand files", run_gzip);
 tool!(Gunzip, "gunzip", "expand gzip files", run_gunzip);
@@ -163,7 +164,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
         }
     }
     match &o.suffix {
-        Some(s) if s.is_empty() || s.contains(['/', '\\']) => Err(format!("invalid suffix '{s}'")),
+        Some(s) if s.is_empty() || s.contains(is_separator) => Err(format!("invalid suffix '{s}'")),
         _ => Ok(o),
     }
 }
@@ -254,7 +255,7 @@ fn gunzip(input: &mut dyn BufRead, out: &mut dyn Write, header: &mut Header) -> 
         let mut decoder = flate2::bufread::GzDecoder::new(Cursor::new(head).chain(&mut *input));
         total += copy(&mut decoder, out, &gzip_fault)?;
         if first && let Some(h) = decoder.header() {
-            let name = h.filename().map(|n| String::from_utf8_lossy(n).into_owned());
+            let name = h.filename().map(rawbytes::decode);
             *header = Header { around: 18 + name.as_ref().map_or(0, |n| n.len() as u64 + 1), name, mtime: h.mtime(), crc: 0 };
         }
         first = false;
@@ -378,7 +379,7 @@ fn ratio(plain: u64, packed: u64) -> String {
 fn walk(io: &Io, name: &str, files: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(io.path(name)) else { return };
     let mut names: Vec<String> =
-        entries.flatten().map(|e| format!("{}/{}", name.trim_end_matches('/'), e.file_name().to_string_lossy())).collect();
+        entries.flatten().map(|e| format!("{}/{}", name.trim_end_matches('/'), rawbytes::os_text(&e.file_name()))).collect();
     names.sort();
     for name in names {
         match std::fs::symlink_metadata(io.path(&name)) {
@@ -621,7 +622,7 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
     };
     let since_1970 =
         meta.as_ref().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok()).and_then(|d| u32::try_from(d.as_secs()).ok());
-    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let base = name.rsplit(is_separator).next().unwrap_or(name);
     let stamp = if o.names == Some(false) { None } else { meta.as_ref().map(|_| (base, since_1970.unwrap_or(0))) };
     // @param io: the command's streams. @param done: the sizes. @param what: what became of the file.
     let say = |io: &mut Io, done: &Done, what: &str| {
@@ -674,7 +675,7 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
     };
     let mut time = None;
     if o.names == Some(true) && o.decompress {
-        if let Some(own) = done.header.name.as_deref().and_then(|n| n.rsplit(['/', '\\']).next()).filter(|n| !n.is_empty() && *n != "..") {
+        if let Some(own) = done.header.name.as_deref().and_then(|n| n.rsplit(is_separator).next()).filter(|n| !n.is_empty() && *n != "..") {
             target = format!("{}{own}", &name[..name.len() - base.len()]);
             path = io.path(&target);
         }

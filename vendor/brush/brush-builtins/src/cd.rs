@@ -125,7 +125,7 @@ pub(crate) fn change_dir<SE: brush_core::ShellExtensions>(
         variable == Some("OLDPWD")
     };
     if is_shown {
-        let dir = context.shell.working_dir().to_string_lossy();
+        let dir = brush_core::rawbytes::path_text(context.shell.working_dir());
         writeln!(context.stdout(), "{dir}")?;
     }
     Ok(ExecutionResult::success())

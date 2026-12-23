@@ -19,16 +19,62 @@ pub(crate) struct EchoCommand {
     #[arg(short = 'e', overrides = "-E")]
     interpret_backslash_escapes: bool,
 
-    /// Do not interpret backslash escapes in the provided text.
+    /// Do not interpret backslash escapes in the provided text (the default, unless the option
+    /// `xpg_echo` is on).
     #[arg(short = 'E', overrides = "-e")]
     no_interpret_backslash_escapes: bool,
+
+    /// How many of the words are options.
+    #[arg(skip)]
+    options: usize,
 
     /// Tokens to echo to standard output.
     #[arg(positional, double_dash = "preserve", stop_flags)]
     args: Vec<String>,
 }
 
-brush_winnow_args_adapter::impl_parse_args!(EchoCommand, keep_double_dash = args);
+brush_winnow_args_adapter::impl_parse_args!(
+    EchoCommand,
+    parse = |invocation| Ok(words(invocation))
+);
+
+/// Finds the options in front of the words. One that has any other letter is a word to print, as is
+/// all that follows it, so nothing here can be wrong.
+///
+/// # Arguments
+///
+/// * `invocation` - The command.
+fn words(invocation: builtins::Invocation<'_>) -> EchoCommand {
+    let mut command = EchoCommand {
+        no_trailing_newline: false,
+        interpret_backslash_escapes: false,
+        no_interpret_backslash_escapes: false,
+        options: 0,
+        args: invocation
+            .into_args()
+            .into_iter()
+            .map(String::from)
+            .collect(),
+    };
+
+    for word in &command.args {
+        let Some(letters) = word.strip_prefix('-').filter(|letters| {
+            !letters.is_empty() && letters.chars().all(|c| matches!(c, 'n' | 'e' | 'E'))
+        }) else {
+            break;
+        };
+        command.options += 1;
+        for letter in letters.chars() {
+            if letter == 'n' {
+                command.no_trailing_newline = true;
+            } else {
+                command.interpret_backslash_escapes = letter == 'e';
+                command.no_interpret_backslash_escapes = letter == 'E';
+            }
+        }
+    }
+    command
+}
 
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EchoCommand {
     type Error = brush_core::Error;
@@ -37,11 +83,26 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EchoCommand {
         self,
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<brush_core::ExecutionResult, Self::Error> {
-        let mut trailing_newline = !self.no_trailing_newline;
+        // With the option `xpg_echo` on, escapes are read unless `-E` is given; in POSIX mode, there
+        // are no options then.
+        let options = context.shell.options();
+        let is_xpg = options.echo_builtin_expands_escape_sequences;
+        let has_options = !(is_xpg && options.posix_mode);
+        let words = self
+            .args
+            .get(if has_options { self.options } else { 0 }..)
+            .unwrap_or_default();
+        let reads_escapes = if has_options {
+            self.interpret_backslash_escapes || (is_xpg && !self.no_interpret_backslash_escapes)
+        } else {
+            true
+        };
+
+        let mut trailing_newline = !(has_options && self.no_trailing_newline);
         let mut s: Vec<u8>;
-        if self.interpret_backslash_escapes {
+        if reads_escapes {
             s = vec![];
-            for (i, arg) in self.args.iter().enumerate() {
+            for (i, arg) in words.iter().enumerate() {
                 if i > 0 {
                     s.push(b' ');
                 }
@@ -58,17 +119,15 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EchoCommand {
                 }
             }
         } else {
-            s = self.args.join(" ").into_bytes();
+            // Stand-ins print as the bytes they stand in for.
+            s = brush_core::rawbytes::encode(&words.join(" ")).into_owned();
         }
 
         if trailing_newline {
             s.push(b'\n');
         }
 
-        // Stand-ins print as the bytes they stand in for.
-        context
-            .stdout()
-            .write_all(&brush_core::rawbytes::restore(&s))?;
+        context.stdout().write_all(&s)?;
         context.stdout().flush()?;
 
         Ok(ExecutionResult::success())

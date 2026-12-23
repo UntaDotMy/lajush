@@ -2,7 +2,27 @@
 
 use std::borrow::Cow;
 
-use crate::{ShellVariable, error};
+use crate::{ShellVariable, error, rawbytes};
+
+/// Whether the locale is one where every byte is a character: `C`, `POSIX`, or one whose
+/// character set is named and isn't UTF-8.
+///
+/// # Arguments
+///
+/// * `variable` - Gives a variable's text by its name.
+fn locale_counts_bytes<'a>(variable: impl Fn(&str) -> Option<Cow<'a, str>>) -> bool {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .filter_map(|name| variable(name))
+        .find(|locale| !locale.is_empty());
+    locale.is_some_and(|locale| match locale.split_once('.') {
+        Some((_, set)) => {
+            let set = set.split('@').next().unwrap_or_default();
+            !set.eq_ignore_ascii_case("utf-8") && !set.eq_ignore_ascii_case("utf8")
+        }
+        None => matches!(&*locale, "C" | "POSIX"),
+    })
+}
 
 impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// Tries to retrieve a variable from the shell's environment, converting it into its
@@ -47,14 +67,28 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.env.ask_for_posix(on)
     }
 
-    /// Whether the locale the shell's variables name is the `C` one, where every byte is a
-    /// character. Without any that names one, text is UTF-8.
-    pub(crate) fn counts_bytes(&self) -> bool {
-        ["LC_ALL", "LC_CTYPE", "LANG"]
-            .iter()
-            .filter_map(|name| self.env_str(name))
-            .find(|locale| !locale.is_empty())
-            .is_some_and(|locale| matches!(&*locale, "C" | "POSIX"))
+    /// Whether the locale the shell's variables name is one where every byte is a character, as
+    /// in `C`. Without any that names one, text is UTF-8.
+    pub fn counts_bytes(&self) -> bool {
+        locale_counts_bytes(|name| self.env_str(name))
+    }
+
+    /// A text with the characters its locale sees in it: a byte each where every byte is one.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    pub fn characters<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        if text.is_ascii() || !self.counts_bytes() {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(rawbytes::split(text))
+        }
+    }
+
+    /// Whether a program started here would be in such a locale, going by the variables it gets.
+    pub fn programs_count_bytes(&self) -> bool {
+        locale_counts_bytes(|name| self.exported_str(name))
     }
 
     /// Tries to retrieve a variable from the shell's environment.

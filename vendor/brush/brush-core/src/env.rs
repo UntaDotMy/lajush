@@ -743,11 +743,14 @@ impl ShellEnvironment {
     }
 }
 
+/// What is kept by name and looked up for every command run, so with a quick hash.
+pub(crate) type NameMap<V> = HashMap<String, V, foldhash::fast::RandomState>;
+
 /// Represents a map from names to shell variables.
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ShellVariableMap {
-    variables: HashMap<String, ShellVariable>,
+    variables: NameMap<ShellVariable>,
 }
 
 impl ShellVariableMap {

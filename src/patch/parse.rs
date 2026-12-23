@@ -209,7 +209,7 @@ fn git_names(text: &str) -> [Option<String>; 2] {
 /// @param name: a file name.
 pub(super) fn is_safe(name: &str) -> bool {
     let drive = cfg!(windows) && name.as_bytes().get(1) == Some(&b':');
-    !drive && !name.starts_with(['/', '\\']) && !name.split(['/', '\\']).any(|part| part == "..")
+    !drive && !name.starts_with(crate::builtin_io::is_separator) && !name.split(crate::builtin_io::is_separator).any(|part| part == "..")
 }
 
 /// The best of the names that are `ok`: fewest folders, then shortest last part, then shortest, then first in the patch.
@@ -679,16 +679,18 @@ impl<'a> Input<'a> {
 mod tests {
     use super::{Input, Move, NEW, OLD, best, git_names, is_safe, name_and_stamp, normal_header, unified_header};
 
+    /// A drive or a `\` is part of a name everywhere but on Windows.
     #[test]
     fn names_that_leave_the_folder_are_not_safe() {
         for name in ["a", "a/b", "a..b/..c", "...", "a b/c"] {
             assert!(is_safe(name), "{name}");
         }
-        for name in ["/a", "../a", "a/../b", "a/..", "..", "\\a", "a\\..\\b"] {
+        for name in ["/a", "../a", "a/../b", "a/..", ".."] {
             assert!(!is_safe(name), "{name}");
         }
-        assert_eq!(is_safe("C:/a"), !cfg!(windows));
-        assert_eq!(is_safe("C:a"), !cfg!(windows));
+        for name in ["C:/a", "C:a", "\\a", "a\\..\\b"] {
+            assert_eq!(is_safe(name), !cfg!(windows), "{name}");
+        }
     }
 
     #[test]

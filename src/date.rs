@@ -144,7 +144,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     let mut operands = operands.into_iter();
     let first = operands.next();
     if let Some(extra) = operands.next() {
-        return io.misused("date", &format!("extra operand {}", gnu_quote(extra.as_bytes())));
+        return io.misused("date", &format!("extra operand {}", gnu_quote(&extra)));
     }
     let mut stamp = None;
     match first {
@@ -156,7 +156,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             format = Some(text[1..].to_owned());
         }
         Some(text) if set.is_some() || source.is_some() => {
-            let text = gnu_quote(text.as_bytes());
+            let text = gnu_quote(&text);
             let rule = "when using an option to specify date(s), any non-option\nargument must be a format string beginning with '+'";
             return io.misused("date", &format!("the argument {text} lacks a leading '+';\n{rule}"));
         }
@@ -174,7 +174,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Source::ChangeOf(name) => match io.path(&name).metadata().and_then(|meta| meta.modified()) {
             Ok(time) => clock::since_1970(time),
             Err(e) => {
-                io.complain_io("date", &quotef(name.as_bytes()), &e);
+                io.complain_io("date", &quotef(&name), &e);
                 return 1;
             }
         },
@@ -217,13 +217,13 @@ fn all_digits(format: &str) -> String {
 
 /// Refuses a text that is no date; returns the status. @param io: the command's streams; @param text: the text.
 fn invalid(io: &mut Io, text: &str) -> u8 {
-    io.complain("date", &format!("invalid date {}", gnu_quote(text.as_bytes())));
+    io.complain("date", &format!("invalid date {}", gnu_quote(text)));
     1
 }
 
 /// Shows the time that each line of a file means; returns the status. @param io: the command's streams; @param name: the file; @param style: how to show them.
 fn lines(io: &mut Io, name: &str, style: &Style) -> u8 {
-    let shown = if name == "-" { "standard input".to_owned() } else { quotef(name.as_bytes()) };
+    let shown = if name == "-" { "standard input".to_owned() } else { quotef(name) };
     let input: Box<dyn io::Read> = if name == "-" {
         io.take_stdin()
     } else {
