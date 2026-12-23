@@ -2684,12 +2684,12 @@ fn account_is(name: &str, actual: Option<&str>, id: u64) -> bool {
     number(name).is_some_and(|n| n == id)
 }
 
-/// The root of the volume holding `path`.
+/// The root of a volume. @param path: what it holds.
 #[cfg(windows)]
 fn volume_root(path: &Path) -> Option<PathBuf> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide = crate::builtin_io::wide(path);
     let mut root = [0u16; 1024];
     // SAFETY: `wide` ends in a NUL; `root` is writable for its length.
     let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
@@ -2700,12 +2700,11 @@ fn volume_root(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_wide(&root[..len])))
 }
 
-/// The file system name of the volume at `root`, in lower case.
+/// The file system name of a volume, in lower case. @param root: the root of the volume.
 #[cfg(windows)]
 fn volume_fs_name(root: &Path) -> Option<String> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
-    let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide = crate::builtin_io::wide(root);
     let mut name = [0u16; 64];
     // SAFETY: `wide` ends in a NUL; the null pointers are optional outputs;
     // `name` is writable for its length.

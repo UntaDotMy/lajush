@@ -696,6 +696,14 @@ published version.
   run in process, where each call of the bundled copies started a program
   (about 10 ms). On Windows `rm -rf` failed on a link to a folder, and
   `ln -s d/e x` made a link that Windows cannot follow.
+- `cp` and `mv` too: every option of GNU coreutils 9.12, checked against its
+  recorded answers and with some 9,000 random command lines beside the native
+  programs. They start no process now. What was wrong before: `cp -f` onto a
+  file that is read-only gave it a new file's mode, and the answers to
+  `-i`, `-b` and `-u` and most messages were not GNU's. Six crates left the
+  program with the copy.
+- On Windows `ls`, `stat` and `find` could not look at a file whose path is
+  longer than 260 characters.
 - Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
   the times of a zone that no program would have been told of.
 - `timeout` ends a command also where what started lajush ignores the signal, as

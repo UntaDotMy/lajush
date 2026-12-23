@@ -1,0 +1,41 @@
+# Replayed through lajush by tests/engine.rs; recorded with GNU coreutils by
+# .github/workflows/oracle.yml. `r` runs a command, and shows what it says on
+# both streams in their order, and its status.
+# Names
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; r mv -v f g; r mv f g; r mv g no/x; r mv g g; r mv g ./g; r mv -v g ./h; cat h; r mv h x/; r mv h/ x; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; echo 2 > g; r mv f g no; r mv f g f; r mv -v f g d; ls . d; r mv -v d/f d/g .; r mv f no d; ls . d; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > f; r mv '' x; r mv f ''; r mv '' ''; mkdir d; r mv f '' d; ls . d; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d e; echo 1 > f; echo 2 > g; r mv -T f d; r mv -Tv f g; r mv -T f g h; r mv -T d e; r mv -T e g; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; echo 2 > g; r mv -vt d f; r mv -t no g; r mv -t g f; r mv -t d; r mv -t d -T g; r mv -t d -t d g; r mv g -t d; ls . d; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > 'a b'; r mv -v 'a b' "it's"; r mv -v "it's" 'c d/x'; r mv -v no "it's"; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir a b d; echo a > a/f; echo b > b/f; r mv a/f b/f d; cat d/f b/f; r mv b/f b/f d; r mv --backup=t b/f a/f d; ls . a b d; cd ../..; rm -rf t
+# Folders
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e x; echo 1 > d/e/f; r mv -v d x; find x | sort; r mv x/d/ y; r mv -v y/ z; r mv z z/e; r mv z z/no/x; r mv z z; find z | sort; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d x/d; echo 1 > d/f; r mv d x; ls -R x; mkdir d; r mv d x; echo 2 > d/g; r mv -v d x; r mv -f d x; r mv -T d x; r mv -T d x/d; ls -R; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d x/f; echo 1 > f; echo 2 > x/d; r mv f x; r mv d x; r mv f d x; r mv -f f x; r mv -T d f; r mv -T f d; ls -R; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; r mv -b d x; mkdir d y y/d; echo 1 > y/d/f; r mv -bv d y; ls y; r mv --backup=t -v y/d~ y/d; ls y; echo 2 > y/g; r mv -bvT y/g y/d; ls y; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; r mv f/ d; r mv f d/; r mv d/f/ .; r mv d/f new/; r mv d new/; ls . new; r mv --strip-trailing-slashes new/f/ .; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; : > f; r mv . d; r mv d/. x; r mv d/.. x; r mv .. d; ls; cd ../..; rm -rf t
+# Links
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; ln -s f s; ln -s no n; ln -s d k; r mv s t; readlink t; r mv n m; readlink m; r mv k l; readlink l; r mv l/ x; r mv -T --strip-trailing-slashes l/ x; readlink x; r mv f x; ls d; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; ln -s g s; r mv -v f s; cat s; [ -L s ] || echo file; ln -s g s2; r mv g s2; cat s2; ln -s s2 s3; r mv s3 s2; r mv s2 s3; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; ln f h; r mv -v f h; ls; ln h i; r mv -f h i; ls; ln i j; r mv -i i j < /dev/null; ln i k; r mv -b i k; ls; r mv k ./k; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > d/f; ln -s d k; r mv d/f k/f; r mv k/f d/f; r mv d/f k; r mv d k; r mv k d; ls . d; ln -s . e; r mv e/d d; ls; cd ../..; rm -rf t
+# In the place of others
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo o > o; echo n > n; touch -d 2001-01-01 o; touch -d 2002-02-02 n; r mv -uv o n; cat n; r mv -uv n o; cat o; r mv -u o x; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; r mv -n f g; cat g; r mv --update=none -v f g; r mv --update=none-fail f g; r mv --update=bad f g; r mv --update=none f x; r mv --update=all x g; cat g; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; echo n | r mv -i f g; cat g; r mv -i f g < /dev/null; r mv -in f g; r mv -ni f g < /dev/null; echo n | r mv -if f g; cat g; echo 3 > f; echo y | r mv -fiv f g; cat g; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > a; echo 2 > b; echo 3 > d/a; echo 4 > d/b; printf 'n\ny\n' | r mv -i a b d; cat d/a d/b; ls; echo n | r mv -vi a d; r mv -v a d; ls . d; cd ../..; rm -rf t
+# Copies of the others
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; r mv -bv f g; cat g g~; echo 3 > f; r mv --backup=t -v f g; echo 4 > f; r mv -b f g; echo 5 > f; r mv -S .bak -v f g; echo 6 > f; r mv --backup=never f g; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; r mv -bn f g; r mv -b --update=none-fail f g; r mv --backup=bad f g; r mv -b --exchange f g; r mv -b f f; r mv --backup=off f g; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > f~; r mv -b f f~; r mv -b f~ f; r mv -bv f~ ./f; ls; export VERSION_CONTROL=t; echo 3 > g; r mv -bv g f; ls; cd ../..; rm -rf t
+# Names that are exchanged, and moves that copy nothing
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; echo 2 > d/g; r mv --exchange -v f d/g; cat f d/g; r mv --exchange f d; ls . d; r mv --exchange -T f d; ls . f; r mv --exchange f no; r mv --exchange no f; r mv --no-copy -v d h; ls; cd ../..; rm -rf t
+# Modes
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; umask 022; echo 1 > f; echo 2 > g; chmod 444 g; echo n | r mv -i f g; cat g; r mv f g < /dev/null; stat -c %a g; echo 3 > f; chmod 751 f; r mv -v f g; stat -c %a g; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d e; echo 1 > f; echo 2 > d/g; chmod 555 d; r mv f d; r mv d/g x; r mv -f d/g x; r mv -b d/g x; r mv d e; ls . d; chmod 755 d; cd ../..; rm -rf t
+# The command line
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r mv; r mv f; r mv --foo; r mv -r f g; r mv --no; r mv --s f g; r mv -t; r mv --suffix; r mv -S; r mv -T f; r mv -p f g; r mv -bt no f; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; r mv f -v g; r mv -- g -v; ls; r mv ./-v x; r mv --verb x y; r mv --forc y z; r mv --inter z w; r mv --exch w w; ls; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; mkdir d; POSIXLY_CORRECT=1 mv f -v d; echo "[$?]"; POSIXLY_CORRECT=1 mv f g d; echo "[$?]"; ls . d; cd ../..; rm -rf t

@@ -372,7 +372,6 @@ dependencies = [
  "uu_cat",
  "uu_cksum",
  "uu_comm",
- "uu_cp",
  "uu_csplit",
  "uu_dd",
  "uu_df",
@@ -391,7 +390,6 @@ dependencies = [
  "uu_head",
  "uu_join",
  "uu_md5sum",
- "uu_mv",
  "uu_nl",
  "uu_nproc",
  "uu_numfmt",
@@ -642,18 +640,6 @@ checksum = "7f7cac61f94c3dde1a995a8819fa609572d309118648f02d166c21ed1bdfd977"
 dependencies = [
  "nix 0.32.0",
  "thiserror",
-]
-
-[[package]]
-name = "console"
-version = "0.16.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd750a4de70c5061be919fd94fc5a79d6edb134ca5c1b18e0826c8de9e4f72f3"
-dependencies = [
- "encode_unicode",
- "libc",
- "unicode-width",
- "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -934,12 +920,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "encode_unicode"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
-
-[[package]]
 name = "encoding_rs"
 version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1005,16 +985,6 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
-
-[[package]]
-name = "filetime"
-version = "0.2.30"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
-dependencies = [
- "cfg-if",
- "libc",
-]
 
 [[package]]
 name = "find-msvc-tools"
@@ -1675,19 +1645,6 @@ dependencies = [
  "same-file",
  "walkdir",
  "winapi-util",
-]
-
-[[package]]
-name = "indicatif"
-version = "0.18.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9433806cd6b4ec1aba79c021c7e4c58fb4c3b9977c085062e611ac929998fb0c"
-dependencies = [
- "console",
- "portable-atomic",
- "unicode-width",
- "unit-prefix",
- "web-time",
 ]
 
 [[package]]
@@ -3295,25 +3252,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "uu_cp"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb4c15f0ba298a490b66abac0fefc3a44ff1b8004c38cf140d27c027f1f80784"
-dependencies = [
- "clap",
- "filetime",
- "fluent",
- "indicatif",
- "libc",
- "nix 0.31.4",
- "rustix",
- "thiserror",
- "uucore",
- "walkdir",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "uu_csplit"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3560,24 +3498,6 @@ dependencies = [
  "fluent",
  "uu_checksum_common",
  "uucore",
-]
-
-[[package]]
-name = "uu_mv"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5108b8ea076d2d45f2aa4e546c0fa2cecd25fb2f5b44aa56a95c15d59c9da7c8"
-dependencies = [
- "clap",
- "fluent",
- "indicatif",
- "libc",
- "nix 0.31.4",
- "rustc-hash",
- "rustix",
- "thiserror",
- "uucore",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4038,7 +3958,6 @@ dependencies = [
  "unicode-width",
  "unit-prefix",
  "uucore_procs",
- "walkdir",
  "wild",
  "windows-sys 0.61.2",
  "xattr",

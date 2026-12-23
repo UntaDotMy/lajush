@@ -4132,13 +4132,14 @@ fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
         "mktemp" | "mkdir" => cmd.contains("umask "),
         "readlink" | "realpath" => cmd.contains(" / /no-such; "),
         "rm" | "unlink" => cmd.contains("\\n"),
+        "mv" => cmd.contains("r mv . d"),
         _ => false,
     }
 }
 
 /// Whether a recorded question is about what a mode forbids: nothing is forbidden to root, and Windows has no modes. @param tool: the command; @param cmd: the question.
 fn is_about_modes(tool: &str, cmd: &str) -> bool {
-    ["rm", "rmdir", "mkdir"].contains(&tool) && cmd.contains("chmod ")
+    ["rm", "rmdir", "mkdir", "cp", "mv"].contains(&tool) && cmd.contains("chmod ")
 }
 
 /// Whether a mode forbids this process anything.
@@ -4213,6 +4214,74 @@ fn oracle_goldens_match() {
     }
     assert!(goldens > 0, "no goldens in {}", root.display());
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// What `cp` and `mv` do that depends on the system, or takes time. @param name: names the folder; @param rows: scripts, and what they print.
+fn copies(name: &str, rows: &[(&str, &str)]) {
+    for (script, printed) in rows {
+        let o = lajush_in(&fresh_dir(name), &["run", &format!("{{ {script}; }} 2>&1")]);
+        assert_eq!((o.code, &*o.stdout, &*o.stderr), (Some(0), *printed, ""), "{script}");
+    }
+}
+
+/// A copy keeps holes and attributes, goes on to another file system by `mv`, and ends where it is told to.
+#[cfg(target_os = "linux")]
+#[test]
+fn copies_on_linux() {
+    copies(
+        "copies",
+        &[
+            (
+                "umask 022; mkfifo -m 640 p; echo 1 > f; chmod 644 f; cp -r p q; stat -c '%a %F' q; cp -a p f; stat -c '%a %F' f; mkdir d; cp -r p d; ls d; mv p g; mv q f; ls",
+                "640 fifo\n640 fifo\np\nd\nf\ng\n",
+            ),
+            ("truncate -s 20M h; cp h c; cmp h c; [ $(stat -c %b c) -lt 100 ] && echo holes", "holes\n"),
+            (
+                "{ echo a; head -c 5000000 /dev/zero; echo b; } > z; cp --sparse=always z c; cmp z c; [ $(stat -c %b c) -lt 100 ] && echo holes",
+                "holes\n",
+            ),
+            ("truncate -s 1M h; cp --sparse=never h c; cmp h c; [ $(stat -c %b c) -ge 2048 ] && echo whole", "whole\n"),
+            (
+                "d=$(mktemp -d -p /dev/shm); mkdir -p t/e; echo 1 > t/e/f; ln t/e/f t/g; ln -s e t/l; touch -d 2001-02-03 t/e/f t/e; mv t $d/n; echo $?; ls; ls $d/n; \
+              [ $d/n/g -ef $d/n/e/f ] && echo one; readlink $d/n/l; date -u -r $d/n/e/f +%F; date -u -r $d/n/e +%F; echo 2 > f; mv -v f $d/n/g | wc -l; mv $d/n/g .; cat g; \
+              rm -r $d",
+                "0\ne\ng\nl\none\ne\n2001-02-03\n2001-02-03\n2\n2\n",
+            ),
+            ("timeout 0.3 cp /dev/zero /dev/null; echo $?; mkfifo p; timeout 0.3 cp p x; echo $?; ls", "124\n124\np\n"),
+            ("cp /proc/self/status s; [ -s s ] && echo full; cp -r /proc/version v; [ -s v ] && echo full", "full\nfull\n"),
+        ],
+    );
+}
+
+/// Names of any length, by other letters too, and with what a file has beside its content.
+#[cfg(windows)]
+#[test]
+fn copies_on_windows() {
+    let deep = format!("d/{}", ["a".repeat(100), "b".repeat(100), "c".repeat(100)].join("/"));
+    copies(
+        "copies",
+        &[
+            (
+                &format!(
+                    "mkdir -p {deep}; echo 1 > f; cp f {deep}/g; cat {deep}/g; ls -l {deep} | wc -l; stat -c %s {deep}/g; cp -r d e; mv e/a* x; find x -type f | wc -l"
+                ),
+                "1\n2\n2\n1\n",
+            ),
+            (
+                "echo 1 > foo; mv foo FOO; ls; mkdir bar; mv bar Bar; ls; cp FOO foo",
+                "FOO\nBar\nFOO\ncp: 'FOO' and 'foo' are the same file\n",
+            ),
+            ("echo 1 > f; echo more > f:side; cp f g; cat g:side; mv g h; cat h:side", "more\nmore\n"),
+            (
+                "echo 1 > f; chmod 444 f; cp f g; [ -w g ] || echo kept; cp f g; cp -f f g; cat g; mv -f f g; ls",
+                "kept\ncp: cannot create regular file 'g': Permission denied\n1\ng\n",
+            ),
+            (
+                "echo 1 > f; cp f new/; mv f new/; cp f/ x; mkdir d; mv d new/; ls",
+                "cp: cannot create regular file 'new/': Not a directory\nmv: cannot move 'f' to 'new/': Not a directory\ncp: cannot stat 'f/': Not a directory\nf\nnew\n",
+            ),
+        ],
+    );
 }
 
 /// Windows finds a file by other letters too; `realpath` and `readlink -f` say how its folder writes it.
@@ -6552,6 +6621,7 @@ fn folders_as_deep_as_a_path_can_lead() {
         ("diff -r t t; echo $?", "0"),
         ("chmod -R u+w t; echo $?", "0"),
         ("rg --files t | grep -c /f", "1"),
+        ("cp -a t u; echo $?; find u | wc -l; mv u v; rm -r v; echo $?", "0\n1502\n0"),
         ("rm -r t; echo $?; ls", "0\nt.zip"),
     ] {
         let o = lajush_in(&dir, &["run", &format!("echo \"$({command})\"")]);

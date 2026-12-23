@@ -168,6 +168,8 @@ async fn build_shell(
     builtins.register_if_absent("rmdir", program::<crate::rm::Rmdir>());
     builtins.register_if_absent("unlink", program::<crate::rm::Unlink>());
     builtins.register_if_absent("ln", program::<crate::ln::Ln>());
+    builtins.register_if_absent("cp", program::<crate::cp::Cp>());
+    builtins.register_if_absent("mv", program::<crate::mv::Mv>());
     builtins.register_if_absent("link", program::<crate::ln::Link>());
     builtins.register_if_absent("mkdir", program::<crate::mkdir::Mkdir>());
     builtins.register_if_absent("awk", program::<crate::awk::Awk>());
