@@ -313,9 +313,21 @@ pub enum ErrorKind {
     #[error("interrupted")]
     Interrupted,
 
-    /// Maximum function call depth was exceeded.
-    #[error("maximum function call depth exceeded")]
-    MaxFunctionCallDepthExceeded,
+    /// A function was to run when as many as may be were running already.
+    #[error("{0}: maximum function nesting level exceeded ({1})")]
+    MaxFunctionNesting(String, usize),
+
+    /// `eval` was to run a text when as many as may be were running already.
+    #[error("maximum eval nesting level exceeded ({0})")]
+    MaxEvalNesting(usize),
+
+    /// A script was to be sourced when as many as may be were running already.
+    #[error("{0}: maximum source nesting level exceeded ({1})")]
+    MaxSourceNesting(String, usize),
+
+    /// Commands are nested so deeply that there's no room left for more.
+    #[error("commands nested too deeply")]
+    NestedTooDeeply,
 
     /// System time error.
     #[error("system time error: {0}")]

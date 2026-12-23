@@ -453,7 +453,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         match self.shell {
             ShellForCommand::OwnedShell { target, .. } => {
                 Ok(Self::execute_via_builtin_in_owned_shell(
-                    *target,
+                    target,
                     self.params,
                     builtin,
                     self.command_name,
@@ -470,7 +470,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     // Not an `async fn`: its future would hold `shell`, and that would grow the
     // future of every simple command, not just this rare case.
     fn execute_via_builtin_in_owned_shell(
-        mut shell: Shell<SE>,
+        mut shell: Box<Shell<SE>>,
         params: ExecutionParameters,
         builtin: builtins::Registration<SE>,
         command_name: String,
@@ -528,7 +528,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         match self.shell {
             ShellForCommand::OwnedShell { target, .. } => {
                 Ok(Self::execute_via_function_in_owned_shell(
-                    *target,
+                    target,
                     self.params,
                     func_registration,
                     self.command_name,
@@ -559,7 +559,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     // every pipeline stage as its own concurrently-running process, so this
     // case never arises there.
     fn execute_via_function_in_owned_shell(
-        mut shell: Shell<SE>,
+        mut shell: Box<Shell<SE>>,
         params: ExecutionParameters,
         func_registration: functions::Registration,
         command_name: String,
@@ -573,10 +573,11 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             let signals = std::sync::Arc::clone(shell.signals());
             let stage_params = params.clone();
             let cmd_context = ExecutionContext::new(&mut shell, command_name, params);
+            let args = args.into_iter().skip(1).map(String::from);
 
             let result = signals
                 .run(async {
-                    match invoke_shell_function(func_registration, cmd_context, &args[1..]).await? {
+                    match invoke_shell_function(func_registration, cmd_context, args).await? {
                         ExecutionSpawnResult::Completed(result)
                         | ExecutionSpawnResult::NotRun(result) => Ok(result),
                         // invoke_shell_function() only ever returns Completed
@@ -608,8 +609,10 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
 
         let cmd_context = ExecutionContext::new(&mut shell, self.command_name, self.params);
 
-        // Strip the function name off args.
-        let result = invoke_shell_function(func_registration, cmd_context, &self.args[1..]).await;
+        // The function's name isn't among its arguments, which are its own from here on: nothing
+        // else keeps them while it runs.
+        let args = self.args.into_iter().skip(1).map(String::from);
+        let result = invoke_shell_function(func_registration, cmd_context, args).await;
 
         // $_ is reset *after* the function body runs, to the last argument of
         // the invocation (or the function name itself if zero args). Any
@@ -816,7 +819,7 @@ async fn execute_builtin_command<SE: extensions::ShellExtensions>(
 pub(crate) async fn invoke_shell_function(
     function: functions::Registration,
     mut context: ExecutionContext<'_, impl extensions::ShellExtensions>,
-    args: &[CommandArg],
+    args: impl Iterator<Item = String> + Send,
 ) -> Result<ExecutionSpawnResult, error::Error> {
     let ast::FunctionBody(body, redirects) = &function.definition().body;
 
@@ -832,13 +835,10 @@ pub(crate) async fn invoke_shell_function(
         }
     }
 
-    let positional_args = args.iter().map(|a| a.to_string());
-
     // Enter the function; it's left however its body ends, even if it's cancelled.
-    let mut shell =
-        context
-            .shell
-            .enter_function(context.command_name.as_str(), &function, positional_args)?;
+    let mut shell = context
+        .shell
+        .enter_function(context.command_name.as_str(), &function, args)?;
 
     // Where it's traced, the function's call is one more command to its `DEBUG` trap.
     if let Some(mut result) = shell.run_debug_trap(&context.params).await? {
@@ -887,7 +887,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     s: String,
 ) -> Result<String, error::Error> {
     // Instantiate a subshell to run the command in.
-    let mut subshell = shell.clone();
+    let mut subshell = shell.to_subshell();
     subshell.signals().stands_apart();
 
     // Command substitutions don't inherit errexit by default. Only inherit it when
@@ -939,7 +939,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
 }
 
 async fn run_substitution_command(
-    mut shell: Shell<impl extensions::ShellExtensions>,
+    mut shell: Box<Shell<impl extensions::ShellExtensions>>,
     mut params: ExecutionParameters,
     command: String,
 ) -> Result<ExecutionResult, error::Error> {

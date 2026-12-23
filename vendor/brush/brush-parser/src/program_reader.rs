@@ -151,7 +151,12 @@ impl<R: BufRead> ProgramReader<R> {
                 tokens: &self.tokens[self.next..],
             };
             let count = tokens.tokens.len();
-            match peg::token_parser::first_complete_command(&tokens, &self.options) {
+            let grammar = || peg::token_parser::first_complete_command(&tokens, &self.options);
+            let command = match Tokens::read(grammar) {
+                Ok(command) => command,
+                Err(error) => return Some(self.fail(error, self.source.end_of_line())),
+            };
+            match command {
                 Ok((command, end)) if end < count || matches!(self.end, Some(Ok(()))) => {
                     self.next += end;
                     let is_last = self.tokens[self.next..].iter().all(is_newline);

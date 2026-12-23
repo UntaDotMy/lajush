@@ -12,7 +12,7 @@ use flate2::GzBuilder;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, is_separator, move_over, os_error_text, remove};
 use crate::clock;
 use crate::tool::{Io, broken_pipe, tool};
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 tool!(Gzip, "gzip", "compress or expand files", run_gzip);
 tool!(Gunzip, "gunzip", "expand gzip files", run_gunzip);
@@ -383,7 +383,7 @@ fn walk(io: &Io, name: &str, files: &mut Vec<String>) {
     names.sort();
     for name in names {
         match std::fs::symlink_metadata(io.path(&name)) {
-            Ok(m) if m.is_dir() => walk(io, &name, files),
+            Ok(m) if m.is_dir() => stack::with_room(|| walk(io, &name, files)),
             _ => files.push(name),
         }
     }

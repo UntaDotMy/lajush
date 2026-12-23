@@ -724,8 +724,8 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 5,132
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,839
+- **The shell engine stands in this repository** (`vendor/brush`), and 5,242
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,949
   are answered as by bash, the other 293 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
@@ -743,6 +743,18 @@ published version.
     whose parent is gone leaves no zombie. A program that detached itself but
     kept the output open (`setsid -f PROGRAM`) held the reply back until the
     time limit; the reply comes at once and says that it is still running.
+  - **How deep a script can go.** A function that called itself some 230 times, 145
+    `eval`s in one another, or 40 levels in a pipeline or in the server ended lajush with
+    "stack overflow", and the MCP server with every session in it. So did a sum of
+    50,000 numbers, deeply nested programs for `awk`, `jq` and `find`, and
+    deeply nested patterns. The stack grows as it is needed now: 7,000 levels,
+    where bash gets to between 3,000 and 6,400, and what never ends is
+    an error with bash's words. `FUNCNEST` is honoured. Nested `case`, subscripts
+    and brackets that are not closed took twice the time with every level.
+  - **Reading nested text.** `(case a in a) echo x;; esac)` was refused, so were
+    `$((++1))` and expansions more than 32 deep; `case esac in esac) …` was taken, which
+    bash refuses; `[ A -o B -a C ]` was worked out from left to right, where
+    `-a` binds closer.
   - **Jobs.** `kill %1` did not reach a job written as `( … )` or `{ …; }`, nor
     run its trap. A program that stopped (`kill -STOP`) counted as ended, also
     without job control; with it, `jobs` lists it as stopped, and `fg` and `bg`

@@ -1292,7 +1292,7 @@ async fn get_file_completions(
     must_be_dir: bool,
 ) -> Vec<String> {
     // Basic-expand the token-to-be-completed; it won't have been expanded to this point.
-    let mut throwaway_shell = shell.clone();
+    let mut throwaway_shell = shell.to_subshell();
     let params = throwaway_shell.default_exec_params();
     let options = expansion::ExpanderOptions {
         execute_command_substitutions: false,

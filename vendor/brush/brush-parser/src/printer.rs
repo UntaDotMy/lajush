@@ -3,7 +3,7 @@
 
 use std::fmt::{Display, Write as _};
 
-use crate::ast;
+use crate::{ast, stack};
 
 /// How far each level of a command is indented.
 const INDENT: usize = 4;
@@ -186,7 +186,21 @@ impl<'a> Printer<'a> {
         });
     }
 
+    /// Writes a command, with room on the stack for all that nests in it.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The command.
     fn command(&mut self, command: &'a ast::Command) {
+        stack::with_room(|| self.command_here(command));
+    }
+
+    /// Writes a command.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The command.
+    fn command_here(&mut self, command: &'a ast::Command) {
         match command {
             ast::Command::Simple(command) => self.simple(command),
             ast::Command::Compound(command, redirects) => {

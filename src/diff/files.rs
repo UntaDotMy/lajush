@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 use super::Options;
 use super::script::changes;
@@ -431,7 +431,7 @@ impl Run<'_, '_> {
             if is_there { self.place(name, path) } else { Place { name, path, state: State::Missing } }
         };
         let (first, second) = (place(a, &x, &y), place(b, &y, &x));
-        self.pair(first, second, Some(trail))
+        stack::with_room(|| self.pair(first, second, Some(trail)))
     }
 
     /// Opens a file. @param place: the file; one that is missing is empty.

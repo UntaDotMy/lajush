@@ -14,7 +14,7 @@
 use regex_automata::util::look::{Look, LookMatcher};
 use regex_syntax::hir::{Class, Hir, HirKind};
 
-use crate::gnu_regex::backref_of;
+use crate::gnu_regex::{backref_of, compiling};
 use crate::utf8::Chars;
 
 /// One instruction.
@@ -70,7 +70,7 @@ impl Backtrack {
     /// group's text in either case. @param hir: the pattern. @param ignore_case: that. @param chars: what a character is.
     pub(crate) fn new(hir: &Hir, ignore_case: bool, chars: Chars) -> Backtrack {
         let mut b = Backtrack { prog: Vec::new(), slots: 2, marks: 0, ignore_case, chars, looks: LookMatcher::new() };
-        b.compile(hir);
+        compiling(hir, || b.compile(hir));
         b.prog.push(Inst::Match);
         b
     }

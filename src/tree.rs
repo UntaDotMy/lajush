@@ -13,7 +13,7 @@ use std::path::Path;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
 use crate::fnmatch::fnmatch;
 use crate::tool::{Io, broken_pipe, tool};
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 tool!(Tree, "tree", "list folders as a tree", run);
 
@@ -140,7 +140,7 @@ fn walk(o: &Options, out: &mut dyn Write, dir: &Path, shown: &str, lead: &str, d
         if e.dir {
             counts.dirs += 1;
             let next = if o.no_indent { String::new() } else { format!("{lead}{}", if last { "    " } else { "│   " }) };
-            walk(o, out, &dir.join(&e.name), &path, &next, depth + 1, counts)?;
+            stack::with_room(|| walk(o, out, &dir.join(&e.name), &path, &next, depth + 1, counts))?;
         } else {
             counts.files += 1;
         }

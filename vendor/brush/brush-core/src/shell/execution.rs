@@ -13,7 +13,7 @@ enum Script<'a> {
     /// A program parsed already.
     Parsed(&'a brush_parser::ast::Program),
     /// The text of a file, whose commands are read as they're run.
-    Text(Box<brush_parser::ProgramReader<std::io::BufReader<crate::rawbytes::Decoder<OpenFile>>>>),
+    Text(Box<brush_parser::ProgramReader<Box<dyn std::io::BufRead + Send>>>),
 }
 
 impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
@@ -147,6 +147,11 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let path = path.as_ref();
         tracing::debug!("sourcing: {}", path.display());
 
+        let is_sourced = matches!(call_type, callstack::ScriptCallType::Source);
+        if is_sourced {
+            self.check_script_nesting(path)?;
+        }
+
         let mut options = std::fs::File::options();
         options.read(true);
 
@@ -166,7 +171,16 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
 
         let source_info = crate::SourceInfo::from(path.to_owned());
-        let text = std::io::BufReader::new(crate::rawbytes::Decoder::new(opened_file));
+        let mut decoder = crate::rawbytes::Decoder::new(opened_file);
+        let text: Box<dyn std::io::BufRead + Send> = if is_sourced {
+            // Read whole, as by bash: the file can change while it runs, and scripts that source
+            // each other deeply don't keep one open each.
+            let mut text = vec![];
+            std::io::Read::read_to_end(&mut decoder, &mut text)?;
+            Box::new(std::io::Cursor::new(text))
+        } else {
+            Box::new(std::io::BufReader::new(decoder))
+        };
         let script = Script::Text(Box::new(brush_parser::ProgramReader::new(text)));
 
         self.run_in_script_frame(call_type, &source_info, args, script, params)
@@ -293,6 +307,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         commands: S,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
+        self.check_text_nesting()?;
         let source_info = self.call_stack.current_pos_as_source_info();
         let mut shell = self.enter_text();
         shell.run_string(commands, &source_info, params).await

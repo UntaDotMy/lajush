@@ -247,6 +247,14 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
 }
 
 impl<SE: extensions::ShellExtensions> Shell<SE> {
+    /// Returns a copy of the shell for a subshell, as `clone` does. The copy takes room on the
+    /// stack only while it's made, for a shell takes kilobytes and its subshells nest.
+    #[inline(never)]
+    #[must_use]
+    pub fn to_subshell(&self) -> Box<Self> {
+        Box::new(self.clone())
+    }
+
     /// Returns a copy of the shell that's a main shell itself, not a subshell of this one. A
     /// host that runs many command lines can keep one shell ready to make theirs from.
     #[must_use]

@@ -76,7 +76,7 @@ fn each(path: &Path, recursive: bool, f: &mut dyn FnMut(&Path) -> Result<(), ()>
         let mut entries: Vec<_> = std::fs::read_dir(path).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
         entries.sort();
         for entry in entries {
-            if each(&entry, recursive, f).is_err() {
+            if brush_core::stack::with_room(|| each(&entry, recursive, f)).is_err() {
                 result = Err(());
             }
         }
