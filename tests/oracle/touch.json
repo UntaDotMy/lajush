@@ -3,7 +3,7 @@
     "version": "touch (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/touch",
     "locale": "C.UTF-8",
-    "commit": "2e38a58b3d80df1cc0a2d84f8f374b44f771a233"
+    "commit": "18c2a4e55b381967a6c8bfc9646f5a4682546517"
   },
   "cases": [
     {
@@ -145,8 +145,8 @@
       "status": 0
     },
     {
-      "cmd": ": > f; touch -d '1800-01-01 00:00:00Z' f; stat -c '%X %Y' f",
-      "stdout": "-2147483648 -2147483648\n",
+      "cmd": ": > f; touch -d '1902-01-01 00:00:00Z' f; stat -c '%X %Y' f",
+      "stdout": "-2145916800 -2145916800\n",
       "stderr": "",
       "status": 0
     },
