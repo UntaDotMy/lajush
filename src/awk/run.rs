@@ -4075,16 +4075,14 @@ impl<'p> Interp<'p> {
                 };
                 let utc = args.get(2).is_some() && self.arg(args, 2)?.truthy();
                 let tz = if utc { jiff::tz::TimeZone::UTC } else { crate::ls::time_zone(self.host.tz.as_deref()) };
-                let Ok(ts) = jiff::Timestamp::from_second(when) else { return Ok(Value::str("")) };
-                let text = crate::ls::strftime(&ts.to_zoned(tz), &fmt).unwrap_or_default();
-                Ok(Value::Str(Rc::from(text)))
+                Ok(Value::Str(Rc::from(brush_core::strftime::strftime(&fmt, when, &tz))))
             }
             Builtin::Systime => num(now_secs() as f64),
             Builtin::Mktime => {
                 let spec = self.arg_text(args, 0)?;
                 let utc = args.get(1).is_some() && self.arg(args, 1)?.truthy();
                 let tz = if utc { jiff::tz::TimeZone::UTC } else { crate::ls::time_zone(self.host.tz.as_deref()) };
-                num(mktime(&spec, tz).map_or(-1.0, |s| s as f64))
+                num(mktime(&spec, &tz).map_or(-1.0, |s| s as f64))
             }
             Builtin::Strtonum => {
                 let v = self.arg(args, 0)?;
@@ -4210,26 +4208,10 @@ fn now_secs() -> i64 {
 
 /// gawk's `mktime("YYYY MM DD HH MM SS [DST]")`, out-of-range parts carried.
 /// @param spec: date and time fields. @param tz: time zone.
-fn mktime(spec: &str, tz: jiff::tz::TimeZone) -> Option<i64> {
-    let parts: Vec<i64> = spec.split_whitespace().map(|p| p.parse::<i64>().ok()).collect::<Option<Vec<_>>>()?;
-    if parts.len() < 6 {
-        return None;
-    }
-    let year = i16::try_from(parts[0]).ok()?;
-    let base = jiff::civil::date(year, 1, 1).to_datetime(jiff::civil::Time::midnight());
-    let span = jiff::Span::new()
-        .try_months(parts[1] - 1)
-        .ok()?
-        .try_days(parts[2] - 1)
-        .ok()?
-        .try_hours(parts[3])
-        .ok()?
-        .try_minutes(parts[4])
-        .ok()?
-        .try_seconds(parts[5])
-        .ok()?;
-    let dt = base.checked_add(span).ok()?;
-    Some(dt.to_zoned(tz).ok()?.timestamp().as_second())
+fn mktime(spec: &str, tz: &jiff::tz::TimeZone) -> Option<i64> {
+    let parts: Vec<i64> = spec.split_whitespace().map_while(|p| p.parse().ok()).collect();
+    let is_summer = parts.get(6).filter(|dst| **dst >= 0).map(|dst| *dst > 0);
+    crate::when::of_clock(*parts.first_chunk()?, is_summer, tz)
 }
 
 /// gawk's `strtonum`: `0x` hexadecimal, a leading `0` octal, else decimal.

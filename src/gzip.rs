@@ -10,6 +10,7 @@ use flate2::Compression;
 use flate2::GzBuilder;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, move_over, os_error_text, remove};
+use crate::clock;
 use crate::tool::{Io, broken_pipe, tool};
 
 tool!(Gzip, "gzip", "compress or expand files", run_gzip);
@@ -511,8 +512,7 @@ fn list(io: &mut Io, c: &Codec, o: &Options, name: &str, sums: &mut Sums) -> Res
     }
     if o.verbose {
         let when = if done.header.mtime == 0 { time } else { Some(UNIX_EPOCH + Duration::from_secs(done.header.mtime.into())) };
-        let when = when.and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_zoned(io.time_zone()));
-        let when = when.map(|t| t.strftime("%b %e %H:%M").to_string()).unwrap_or_default();
+        let when = when.and_then(|time| clock::text(clock::since_1970(time), "%b %e %H:%M", &io.time_zone())).unwrap_or_default();
         let _ = write!(io.out, "defla {:08x} {when:>12} ", done.header.crc);
     }
     let suffix = o.suffix.as_deref().unwrap_or(c.suffix);

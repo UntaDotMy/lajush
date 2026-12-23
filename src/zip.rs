@@ -21,15 +21,14 @@ tool!(Zip, "zip", "package files in a zip archive", run);
 /// MS-DOS date and time of `moment`, in local time.
 /// @param moment: instant to convert. @param tz: the local time zone.
 pub(crate) fn dos_stamp(moment: SystemTime, tz: &TimeZone) -> (u16, u16) {
-    let Ok(ts) = jiff::Timestamp::try_from(moment) else { return (0x21, 0) };
-    let z = ts.to_zoned(tz.clone());
-    if z.year() < 1980 {
+    let then = brush_core::strftime::Moment::new(crate::clock::since_1970(moment).0, tz);
+    if then.year < 1980 {
         return (0x21, 0);
     }
-    let year = u16::try_from(z.year() - 1980).unwrap_or(0).min(127);
-    // @param v: a part of the date or time.
-    let part = |v: i8| u16::try_from(v).unwrap_or(0);
-    ((year << 9) | (part(z.month()) << 5) | part(z.day()), (part(z.hour()) << 11) | (part(z.minute()) << 5) | (part(z.second()) / 2))
+    // @param part: a part of the date or time.
+    let word = |part: i64| u16::try_from(part).unwrap_or(0);
+    let date = (word((then.year - 1980).min(127)) << 9) | (word(then.month) << 5) | word(then.day);
+    (date, (word(then.second / 3600) << 11) | (word(then.second / 60 % 60) << 5) | (word(then.second % 60) / 2))
 }
 
 /// Writes a message to stderr after what stdout holds so far, so the two stay in order when they go to one place.

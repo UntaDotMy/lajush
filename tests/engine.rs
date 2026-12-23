@@ -4223,6 +4223,38 @@ fn the_real_path_has_the_names_of_the_folders() {
     assert_eq!((out.code, &*out.stdout, &*out.stderr), (Some(0), "Sub/File\nSub/no\nSub/File\n", ""));
 }
 
+/// Where nothing more fits, a command of lajush's own says so once, in GNU's words and with GNU's status.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_told_as_gnu_tells_it() {
+    let dir = fresh_dir("full_disk");
+    std::fs::write(dir.join("w"), "b\na\n").unwrap();
+    for (command, status) in [
+        ("date -u -d @0", 1),
+        ("cat w", 1),
+        ("cut -c1 w", 1),
+        ("tr a b", 1),
+        ("stat w", 1),
+        ("readlink -f w", 1),
+        ("realpath w", 1),
+        ("basename w", 1),
+        ("dirname w", 1),
+        ("mktemp -u", 1),
+        ("seq 3", 1),
+        ("uniq w", 1),
+        ("grep a w", 2),
+        ("ls w", 2),
+    ] {
+        let got = lajush_raw(&dir, &["run", "--cap", "0", &format!("{command} < w > /dev/full")], &[], None);
+        let name = command.split(' ').next().unwrap();
+        assert_eq!(
+            (String::from_utf8_lossy(&got.stderr).as_ref(), got.code),
+            (format!("{name}: write error: No space left on device\n").as_str(), Some(status)),
+            "{command}"
+        );
+    }
+}
+
 /// A `/`, `/.` or `/..` at the end of a name says that it is a folder, which Windows overlooks: it would remove a link by such a name, or make what stands before it. The answers are GNU's.
 #[test]
 fn an_end_that_says_folder_is_heeded() {

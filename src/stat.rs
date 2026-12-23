@@ -9,6 +9,7 @@ use std::io::Write;
 use std::time::SystemTime;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, link_text, os_error_text};
+use crate::clock;
 use crate::ls::{Stat, device_numbers, exec_extension, stat_mode_string};
 use crate::tool::{Io, broken_pipe, tool, unknown_option};
 
@@ -124,27 +125,24 @@ fn kind(s: &Stat, size: u64) -> &'static str {
 /// @param t: instant to format.
 /// @param tz: time zone.
 fn human_time(t: Option<SystemTime>, tz: &jiff::tz::TimeZone) -> String {
-    let Some(ts) = t.and_then(|t| jiff::Timestamp::try_from(t).ok()) else { return "-".into() };
-    let z = ts.to_zoned(tz.clone());
-    z.strftime("%Y-%m-%d %H:%M:%S.%N %z").to_string()
+    t.and_then(|time| clock::text(clock::since_1970(time), "%Y-%m-%d %H:%M:%S.%N %z", tz)).unwrap_or_else(|| "-".into())
 }
 
 /// Seconds since 1970, with `digits` of the fraction when given.
 /// @param t: instant to format. @param digits: digits after the point.
 fn epoch(t: Option<SystemTime>, digits: Option<usize>) -> String {
-    let nanos = t.and_then(|t| jiff::Timestamp::try_from(t).ok()).map_or(0, jiff::Timestamp::as_nanosecond);
-    let (mut seconds, fraction) = (nanos.div_euclid(1_000_000_000), nanos.rem_euclid(1_000_000_000));
+    let (mut seconds, fraction) = t.map_or((0, 0), clock::since_1970);
     let digits = digits.unwrap_or(0);
     if digits == 0 {
         return seconds.to_string();
     }
     let shown = digits.min(9);
-    let unit = 10_i128.pow(9 - u32::try_from(shown).unwrap_or(9));
+    let unit = 10_u32.pow(9 - u32::try_from(shown).unwrap_or(9));
     let mut part = fraction / unit;
     let back = seconds < 0 && fraction != 0;
     if back {
-        part = 1_000_000_000 / unit - part - i128::from(fraction % unit != 0);
-        seconds += i128::from(part != 0);
+        part = 1_000_000_000 / unit - part - u32::from(fraction % unit != 0);
+        seconds += i64::from(part != 0);
     }
     let sign = if back && seconds == 0 { "-" } else { "" };
     format!("{sign}{seconds}.{part:0shown$}{}", "0".repeat(digits - shown))

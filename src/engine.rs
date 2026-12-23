@@ -160,6 +160,7 @@ async fn build_shell(
     builtins.register_if_absent("find", program::<crate::find::Find>());
     builtins.register_if_absent("timeout", program::<crate::timeout::Timeout>());
     builtins.register_if_absent("touch", program::<crate::touch::Touch>());
+    builtins.register_if_absent("date", program::<crate::date::Date>());
     builtins.register_if_absent("realpath", program::<crate::realpath::Realpath>());
     builtins.register_if_absent("readlink", program::<crate::realpath::Readlink>());
     builtins.register_if_absent("mktemp", program::<crate::mktemp::Mktemp>());

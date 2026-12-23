@@ -58,12 +58,11 @@ impl Entry {
             return Some(UNIX_EPOCH + Duration::from_secs(seconds.into()));
         }
         // @param bits: the field. @param mask: the part's bits.
-        let part = |bits: u16, mask: u16| i8::try_from(bits & mask).ok();
+        let part = |bits: u16, mask: u16| i64::from(bits & mask);
         let (d, t) = (self.date, self.time);
-        let year = i16::try_from(1980 + (d >> 9)).ok()?;
-        let date = jiff::civil::Date::new(year, part(d >> 5, 15)?, part(d, 31)?).ok()?;
-        let time = jiff::civil::Time::new(part(t >> 11, 31)?, part(t >> 5, 63)?, part(t, 31)? * 2, 0).ok()?;
-        date.to_datetime(time).to_zoned(tz.clone()).ok().map(|z| z.timestamp().into())
+        let parts = [1980 + part(d >> 9, 127), part(d >> 5, 15), part(d, 31), part(t >> 11, 31), part(t >> 5, 63), part(t, 31) * 2];
+        let seconds = crate::when::of_clock(parts, None, tz)?;
+        Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(seconds).ok()?))
     }
 }
 

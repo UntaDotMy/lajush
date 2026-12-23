@@ -2,7 +2,7 @@
 
 Status: unreleased, on `dev` after v0.0.10
 Owner role: Documentation
-Review date: 22 December 2026
+Review date: 23 December 2026
 
 What lajush's own `tar`, `zip`, `unzip`, `gzip`, `xz`, `bzip2`, `patch`, `chmod`, `chown` and small text tools take, and when they leave a command line to the system's program. The larger commands (`grep`, `sed`, `find`, `ls`, `awk`, `jq`, …) are in [Commands](commands.md).
 
@@ -93,6 +93,7 @@ Differences from GNU 3.12: names and values in messages stand between `'`, not c
 | `cmp` | Every option of GNU diffutils 3.12: see [`diff` and `cmp`](#diff-and-cmp). |
 | `column` | `-t` with `-s` and `-o`, `-c N`, `-x`, as util-linux. |
 | `cygpath` | Between `/c/dir/f`, `C:\dir\f` (`-w`) and `C:/dir/f` (`-m`), `-a`, `-p`, as MSYS2 for drive paths. |
+| `date` | Every option of GNU coreutils 9.12, texts for `-d`, `-f` and `-s` as GNU reads them (`next friday 10:00`, `3 days ago`, `@1700000000`, `TZ="Asia/Tokyo" 09:00`), and every conversion, flag and width of a format, in English whatever the locale. CI replays its recorded answers. `--debug` is left to the system's own `date`. Setting the clock (`-s`, `MMDDhhmm`) takes the same rights as it does there. |
 | `diff` | Every option of GNU diffutils 3.12 but `-l`: see [`diff` and `cmp`](#diff-and-cmp). |
 | `dos2unix`, `unix2dos` | Files in place, or a filter without files; `-q`. A file with a NUL byte is skipped. |
 | `fd` | Every option of fd 10.5.2, with its statuses and messages (not the usage line below them); CI replays its recorded answers. Results come in path order, and `-x` runs commands at the same time but writes what they say in that order. `--color=always` writes no colors, and `--hyperlink` goes to the system's `fd`. |
@@ -105,7 +106,7 @@ Differences from GNU 3.12: names and values in messages stand between `'`, not c
 | `rev`, `strings` | As util-linux and GNU binutils (`-n`, `-t`, `-f`). |
 | `rg` | ripgrep's search on ripgrep 16's own libraries, with its options, `RIPGREP_CONFIG_PATH`, messages and statuses; CI replays its recorded answers. Results come in path order, however many threads search. Without a path it reads standard input where that is a file or a pipe, as ripgrep does, and the folder otherwise; a socket, which some programs leave open when they start lajush, counts only if there is something in it. `-P` is PCRE2 10.46 itself, as in ripgrep's releases. `--pre` goes to the system's `rg`. `-z` reads gzip, bzip2 and xz. |
 | `stat` | The report, `-t`, `-L`, `-c`, `--printf` and the `%` directives of GNU coreutils; not `-f` (the file system); `%C` prints `?`. |
-| `touch` | Every option of GNU coreutils 9.12, and dates as `date -d` reads them: in the zone of `TZ` or the system, counted from `-r FILE` where one is given. It goes on after a file that cannot be touched. CI replays its recorded answers. |
+| `touch` | Every option of GNU coreutils 9.12, and dates as `date -d` reads them (it is the same code): in the zone of `TZ` or the system, counted from `-r FILE` where one is given. It goes on after a file that cannot be touched. CI replays its recorded answers. |
 | `tree` | `-a`, `-d`, `-L N`, `-I`, `-P`, `-f`, `-F`, `-i`, `--dirsfirst`, `--noreport`, as tree 2. |
 | `which` | `-a`; a command lajush runs itself, with no program on `PATH`, prints `NAME: shell built-in command`. |
 | `xargs` | Every option of GNU findutils 4.11.0, with its messages, statuses and size limits; CI replays its recorded answers. `-P N` runs N commands at a time, and input is read as commands need it. As with GNU's, a shell function is not found: `export -f f`, then `xargs bash -c 'f "$@"' _`. `-p` and `-o` need a terminal, which lajush never takes from its caller: they fail as GNU's do without one, and run nothing. On Windows a command line stops at 32,000 characters, as the system's limit is 32,767. |

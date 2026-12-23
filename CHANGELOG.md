@@ -563,10 +563,10 @@ published version.
   change only, unreleased and absent from v0.0.10.
 
 - The binary no longer carries two datetime stacks: the direct `jiff`
-  and `parse_datetime` dependencies now match the versions already in
-  the tree through brush-core, jaq-std and uucore (`jiff` 0.2.46,
-  `parse_datetime` 0.16.0), instead of shipping a second jiff major
-  with its own time-zone database copy beside them. The bundled
+  dependency matches the version already in the tree through
+  brush-core and uucore (0.2.46), instead of shipping a second major
+  with its own time-zone database copy beside it, and `parse_datetime`
+  is gone. The bundled
   `hostname`, `whoami` and `more` coreutils copies are also dropped:
   those names already stayed with the native program of the same
   name, so the bundled copies were unreachable from the shell. Date
@@ -630,6 +630,21 @@ published version.
   bundled copies gave `\`, and `$(mktemp -d)` with it in every script that
   asked for a folder of its own (#166). `realpath` gives each name as its folder
   has it there, whatever letters or short name (`RUNNER~1`) it was asked with.
+- `date` is lajush's own, compared with GNU's: every CI run replays answers
+  recorded from coreutils 9.12 for 556 commands. Of 1,011 readings of texts for
+  `date -d` the bundled copy gave 143 another answer than GNU's 9.4; now nine
+  are left, all of them answers that 9.12 changed. `2020-01-02 03:04:05 +1 day` was another time (GNU reads `+1` as the
+  time zone), `Fri 2020-01-02` another date, `BST`, `AST` and `GST` other zones,
+  `TZ="EST5EDT" …`, `Jan. 2, 2020` and years after 9999 no dates at all, and
+  `%-z`, `%10x` or `%Ez` in a format were shown otherwise. `touch -d`,
+  `find -newermt`, awk's `mktime` and the dates of `ls`, `stat`, `find -printf`,
+  `diff -u`, `tar -tv`, `gzip -lv`, `zip` and `unzip` go through the same code,
+  also for years after 9999, where they showed `-`, `?` or nothing. Twelve
+  crates left the program with the copy, and a call no longer starts a process.
+- An option cut short that could be several, as `ls --co`, is refused with the
+  names that glibc lists: those that mean the same as the first are left out.
+- `printf '%(…)T'`, `\D{…}` and `HISTTIMEFORMAT` know summer time after the year
+  9999 too.
 - `rm`, `ln`, `mkdir`, `rmdir`, `unlink` and `link` are lajush's own as well and
   run in process, where each call of the bundled copies started a program
   (about 10 ms). On Windows `rm -rf` failed on a link to a folder, and
@@ -987,12 +1002,6 @@ published version.
   denominator noise when native bash is about 1 ms, and the warm,
   batch and RSS bounds are tightened to measured headroom. Test and
   documentation change only; no program behaviour change.
-
-- The `parse_datetime` dependency is updated from 0.16.0 to 0.18.0
-  and the direct `jiff` dependency from 0.2.46 to 1.1.1, matching
-  the `ZonedDateTime` API used by `parse_datetime` 0.18. Date and
-  time formatting call sites use the renamed jiff 1.x API; no
-  program behaviour change is intended.
 
 - The Windows `windows-sys` dependency is updated from 0.61.2 to
   0.101.0 with the same feature set. Dependency update only; no
