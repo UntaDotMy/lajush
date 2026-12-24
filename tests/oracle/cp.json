@@ -3,7 +3,7 @@
     "version": "cp (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cp",
     "locale": "C.UTF-8",
-    "commit": "bb938707bae1cd328f0d1efa1c8698799fbbf908"
+    "commit": "12c5900157aa35c19155cc2e82765e199f9a4ac8"
   },
   "cases": [
     {
@@ -61,8 +61,8 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e; echo 1 > d/f; echo 2 > d/e/g; r cp -r d d; find d | sort; r cp -r d d/e/x; find d | wc -l; cd ../..; rm -rf t",
-      "stdout": "cp: cannot copy a directory, 'd', into itself, 'd/d'\n[1]\nd\nd/d\nd/d/e\nd/d/e/g\nd/d/f\nd/e\nd/e/g\nd/f\ncp: cannot copy a directory, 'd', into itself, 'd/e/x'\n[1]\n11\n",
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e; echo 1 > d/f; echo 2 > d/e/g; r cp -r d d; find d | sort; rm -r d; mkdir -p d/e; echo 1 > d/e/f; r cp -r d d/e/x; find d | sort; cd ../..; rm -rf t",
+      "stdout": "cp: cannot copy a directory, 'd', into itself, 'd/d'\n[1]\nd\nd/d\nd/d/e\nd/d/e/g\nd/d/f\nd/e\nd/e/g\nd/f\ncp: cannot copy a directory, 'd', into itself, 'd/e/x'\n[1]\nd\nd/e\nd/e/f\nd/e/x\nd/e/x/e\nd/e/x/e/f\n",
       "stderr": "",
       "status": 0
     },
@@ -218,7 +218,7 @@
     },
     {
       "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; echo 1 > d/f; touch -d 2001-02-03 d/f d; r cp -a d x; date -u -r x +%F; date -u -r x/f +%F; r cp -r d y; [ y -nt d ] && echo later; r cp -rp d y; date -u -r y/f +%F; ls y; date -u -r y/d +%F; cd ../..; rm -rf t",
-      "stdout": "[0]\n2001-02-03\n2001-02-03\n[0]\nlater\n[0]\n2026-12-23\nd\nf\n2001-02-03\n",
+      "stdout": "[0]\n2001-02-03\n2001-02-03\n[0]\nlater\n[0]\n2026-12-24\nd\nf\n2001-02-03\n",
       "stderr": "",
       "status": 0
     },
