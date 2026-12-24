@@ -27,4 +27,4 @@ jobs:
           fsutil usn createjournal m=33554432 a=4194304 R:
           fsutil usn queryjournal R:
           exit 0
-      - run: probe/usn/target/release/usn.exe two R:
+      - run: 'probe/usn/target/release/usn.exe two R:'
