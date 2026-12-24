@@ -130,10 +130,13 @@ pub(crate) fn start<SE: extensions::ShellExtensions>(
         }
     };
 
+    shell.signals().starts_substitution();
     let mut subshell = shell.to_subshell();
+    let keeps_last = !shell.options().tells_of_jobs() || shell.jobs().is_substitution();
+    subshell.jobs_mut().start_substitution(keeps_last);
     let signals = Arc::clone(subshell.signals());
-    signals.has_waited_for_children();
     signals.stands_apart();
+    signals.says_nothing();
     if !shell.options().enable_job_control {
         subshell.traps_mut().ignore_interrupts();
     }

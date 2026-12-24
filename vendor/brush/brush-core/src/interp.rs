@@ -15,6 +15,7 @@ use crate::results::{
     ExecutionExitCode, ExecutionResult, ExecutionSpawnResult, ExecutionWaitResult,
 };
 use crate::shell::Shell;
+use crate::sys::signal::Signal;
 use crate::traps::TrapSignal;
 use crate::variables::{ShellValue, ShellValueLiteral, ShellVariable};
 use crate::{
@@ -422,11 +423,13 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
         .task_spawner()
         .spawn_job(job, shell, &command_line, &job_signals);
 
-    shell.jobs_mut().add_as_current(jobs::Job::new(
+    let job = jobs::Job::new(
         [jobs::JobTask::Internal(join_handle)],
         command_line,
         jobs::JobState::Running,
-    ))
+    );
+    shell.task_spawner().clone().job_begins(shell, params, &job);
+    shell.jobs_mut().add_as_current(job)
 }
 
 /// Whether a background job is one call of a function or builtin that it names outright.
@@ -898,6 +901,7 @@ async fn wait_for_pipeline_processes_and_update_status(
     let is_single = pipeline.seq.len() == 1;
     let has_job_control = shell.options().enable_job_control && !shell.is_subshell();
     let mut stopped_by = None;
+    let mut is_interrupted = false;
     let mut waiting = (!is_single).then(|| shell.signals().wait_for_children());
     while let Some(mut child) = process_spawn_results.pop_front() {
         let is_child = !is_single || matches!(child, ExecutionSpawnResult::StartedProcess(_));
@@ -913,6 +917,7 @@ async fn wait_for_pipeline_processes_and_update_status(
         match wait_result {
             ExecutionWaitResult::Completed(current_result) => {
                 result = current_result;
+                is_interrupted |= result.ended_by == Some(Signal::SIGINT as i32);
                 if let Some(waiting) = &mut waiting {
                     waiting.child_ended(result.ended_by);
                 }
@@ -968,33 +973,53 @@ async fn wait_for_pipeline_processes_and_update_status(
 
         let formatted = job.to_string();
 
-        // The '\r' overwrites the ^Z that a terminal shows.
-        let start = if shell.options().interactive {
-            "\r"
-        } else {
-            ""
-        };
-        writeln!(params.stderr(shell), "{start}{formatted}")?;
+        // The '\r' overwrites the ^Z that a terminal shows. A script says nothing.
+        if shell.options().interactive {
+            writeln!(params.stderr(shell), "\r{formatted}")?;
+        } else if shell.options().tells_of_jobs() && !shell.jobs().is_substitution() {
+            writeln!(params.stderr(shell), "\n{formatted}")?;
+        }
+    }
+
+    // With job control, a terminal's Ctrl-C reaches only the job, so the shell ends as well. Bash
+    // goes on after a subshell.
+    let is_subshell = |command: &ast::Command| matches!(command, ast::Command::Compound(..));
+    if has_job_control
+        && is_interrupted
+        && !pipeline.seq.iter().any(is_subshell)
+        && !shell.options().interactive
+        && !shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
+    {
+        result = ExecutionResult::new(130);
+        result.next_control_flow = crate::ExecutionControlFlow::ExitShell;
     }
 
     Ok(result)
 }
 
 /// Says that a signal ended a program or subshell, as bash does for any but `INT` and `PIPE`: a
-/// crash would otherwise leave nothing but its status. A shell that a signal ends as well says
-/// nothing any more.
+/// crash would otherwise leave nothing but its status. The command is named unless the signal is
+/// `TERM` or the shell has a trap for it. A shell that a signal ends as well says nothing any more.
 fn report_ended_by(
     signal: i32,
     command: &ast::Command,
     shell: &Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) {
-    if shell.signals().ending().is_none()
+    let signals = shell.signals();
+    if signals.ending().is_none()
+        && !signals.is_silent()
         && !crate::signals::is_told_to_stop()
         && let Some(description) = crate::signals::describe(signal)
         && let Some(mut stderr) = params.try_stderr(shell)
     {
-        let _ = writeln!(stderr, "{description}: {command}");
+        let is_expected = signal == Signal::SIGTERM as i32
+            || TrapSignal::try_from(signal).is_ok_and(|signal| signals.handles(signal));
+        let _ = if is_expected {
+            writeln!(stderr, "{description}")
+        } else {
+            writeln!(stderr, "{description}: {command}")
+        };
     }
 }
 
@@ -1202,11 +1227,13 @@ impl Execute for ast::CoprocessCommand {
             .task_spawner()
             .spawn_job(job, shell, &command_line, &job_signals);
 
-        shell.jobs_mut().add_as_current(jobs::Job::new(
+        let job = jobs::Job::new(
             [jobs::JobTask::Internal(join_handle)],
             command_line,
             jobs::JobState::Running,
-        ));
+        );
+        shell.task_spawner().clone().job_begins(shell, params, &job);
+        shell.jobs_mut().add_as_current(job);
 
         // Fill out the fd variable.
         let arr_value = ShellValue::from(vec![stdout_fd.to_string(), stdin_fd.to_string()]);

@@ -315,7 +315,7 @@ fn run(io: &mut Io, mut o: Options, mut operands: Operands, has_parents: bool) -
         Err(status) => return status,
     };
     let copies = o.make == Make::Copy;
-    let follows = copies && o.follow != Follow::Never;
+    let follows = copies && (cfg!(windows) || o.follow != Follow::Never);
     let folder = match target {
         Target::Folder(folder) => folder,
         Target::Name(_) if has_parents => return io.misused("cp", "with --parents, the destination must be a directory"),

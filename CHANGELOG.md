@@ -740,9 +740,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,201
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 5,909
-  are answered as by bash, the other 292 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,315
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,029
+  are answered as by bash, the other 286 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -751,7 +751,8 @@ published version.
     143 and 137. A script's `kill 0`, as in `trap 'kill 0' EXIT`, ended the
     server and the agent's client with it; it reaches the programs of its own
     command. More than 48 background jobs were refused;
-    the limit is 1,024. With `BASH_ENV` set, as some CI services do, lajush
+    the limit is 1,024, and the shell says so at once where it is reached,
+    not only to a `wait`. With `BASH_ENV` set, as some CI services do, lajush
     could not run anything.
   - **Programs that stay behind.** On Linux a program went on for good when its
     parent had ended, when it had detached itself (`setsid`, a daemon), or when
@@ -840,6 +841,9 @@ published version.
     syntax errors. The shell waited for `>(…)` neither at its end, when what the
     command had still to write was lost, nor in `wait`, and `$!` did not name it.
     On Windows a program can be given `>(…)` and `--option=<(…)` too.
+  - **`cmd //c` on Windows.** Git Bash needs `cmd //c dir` and `taskkill //F`, for
+    it takes `/c` for a drive. Windows' own programs get such switches with one
+    slash now; `cmd //c` used to start an interactive `cmd`.
   - **Names of open files.** `/dev/stdin`, `/dev/stdout`, `/dev/stderr`,
     `/dev/fd/N` and `/proc/self/fd/N` in redirections, tests, `source` and
     the operands of built-in commands name what the command has open. Some meant
@@ -853,8 +857,14 @@ published version.
     `enable` lists the 61 built-ins of bash, not every command that runs in process.
   - **Job control in scripts.** With `set -m`, `kill -INT %1` was ignored,
     `kill -- -$!` did not find the group, and a script did not hear of a job that had
-    ended while it waited for a program. `jobs` and `wait %1` know a job that is over for
-    just as long as in bash: until the shell has waited for another process.
+    ended while it waited for a program. A program that Ctrl-C ends under `set -m` ends
+    the script as well.
+  - **What the shell knows of its jobs.** `jobs` and `wait %1` know a job that is over for
+    just as long as in bash, which differs between `-c` and a script, and in `$(…)`.
+    `wait` says that a stopped job is stopped, and jobs get their `+` and `-` anew when the
+    current one leaves the list.
+  - **What signals end.** A program that one ended is named as in bash: `Terminated`, or
+    `Killed: sleep 5`; the shell said nothing. `kill -SEGV $$` had no effect.
   - **Small things.** `command_not_found_handle` is called. `BASH_ARGV0` sets
     `$0`, `BASH_EXECUTION_STRING` holds the text of `-c`. `bash -c 'x & PROGRAM &'`
     could end before the last program had started.

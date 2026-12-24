@@ -938,9 +938,12 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     s: String,
 ) -> Result<String, error::Error> {
     // Instantiate a subshell to run the command in.
+    shell.signals().starts_substitution();
     let mut subshell = shell.to_subshell();
+    let keeps_last = !shell.options().tells_of_jobs() || shell.jobs().is_substitution();
+    subshell.jobs_mut().start_substitution(keeps_last);
     subshell.signals().stands_apart();
-    subshell.signals().has_waited_for_children();
+    subshell.signals().says_nothing();
 
     // Command substitutions don't inherit errexit by default. Only inherit it when
     // command_subst_inherits_errexit is enabled, otherwise disable errexit in the subshell.

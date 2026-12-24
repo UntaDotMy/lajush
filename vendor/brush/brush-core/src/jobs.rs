@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt::Display;
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures::FutureExt;
 
@@ -29,6 +30,9 @@ pub struct JobManager {
     /// The job or process substitution most recently started in the background, which `$!`
     /// names even once it has ended.
     last_background: Option<Arc<dyn tasks::JobInfo>>,
+
+    /// Whether the shell is a command or process substitution, or part of one.
+    is_substitution: bool,
 }
 
 /// A job of the shell that a subshell comes from. A forked bash still lists its
@@ -49,6 +53,13 @@ pub struct InheritedJob {
 
     /// What the host knows of the job.
     pub info: Arc<dyn tasks::JobInfo>,
+
+    /// See [`Job::told`].
+    pub told: Option<Instant>,
+
+    /// Whether the shell still knows of the job if `$!` names it, although it was over before
+    /// the shell began.
+    pub is_kept: bool,
 }
 
 /// Represents a task that is part of a job.
@@ -154,20 +165,52 @@ impl JobManager {
 
     /// Returns a job manager for a subshell, which has no jobs of its own yet.
     pub(crate) fn for_subshell(&self) -> Self {
-        let own = self.jobs.iter().filter_map(|job| {
+        let is_known = |job: &&Job| job.told.is_some() || !matches!(job.state, JobState::Done);
+        let own = self.jobs.iter().filter(is_known).filter_map(|job| {
             Some(InheritedJob {
                 id: job.id,
                 is_current: job.is_current(),
                 is_prev: job.is_prev(),
                 command_line: job.command_line.clone(),
                 info: job.info()?.clone(),
+                told: job.told,
+                is_kept: true,
             })
         });
         Self {
             jobs: Vec::new(),
             inherited: self.inherited.iter().cloned().chain(own).collect(),
             last_background: self.last_background.clone(),
+            is_substitution: self.is_substitution,
         }
+    }
+
+    /// Notes that the shell is a command or process substitution.
+    ///
+    /// # Arguments
+    ///
+    /// * `keeps_last` - Whether the shell it's a subshell of keeps the job on its list that
+    ///   `$!` names, once it's over.
+    pub(crate) fn start_substitution(&mut self, keeps_last: bool) {
+        self.is_substitution = true;
+        for job in &mut self.inherited {
+            job.is_kept &= keeps_last;
+        }
+    }
+
+    /// Returns whether the shell is a command or process substitution, or part of one.
+    pub const fn is_substitution(&self) -> bool {
+        self.is_substitution
+    }
+
+    /// Returns whether `$!` names a job.
+    ///
+    /// # Arguments
+    ///
+    /// * `info` - What the host knows of the job.
+    pub fn is_last_background(&self, info: &Arc<dyn tasks::JobInfo>) -> bool {
+        let last = self.last_background.as_ref();
+        last.is_some_and(|last| Arc::ptr_eq(last, info))
     }
 
     /// Forgets the jobs of the shell this one is a subshell of. As in bash, only a command or
@@ -180,6 +223,11 @@ impl JobManager {
     /// started; of those, only the ones its host knows something of.
     pub fn inherited(&self) -> &[InheritedJob] {
         &self.inherited
+    }
+
+    /// Returns the same jobs, to change what is known of them.
+    pub fn inherited_mut(&mut self) -> &mut [InheritedJob] {
+        &mut self.inherited
     }
 
     /// Notes what was started in the background last, for `$!`, where it's no job.
@@ -360,6 +408,20 @@ pub struct Job {
 
     /// The current operational state of the job.
     pub state: JobState,
+
+    /// When the host told how the job ended, if it did: the job stays on the list for a while
+    /// then. For the host to keep.
+    pub told: Option<Instant>,
+
+    /// Whether the job is neither the current nor the previous one any more, for it was over when
+    /// another took its mark along. For the host to keep.
+    pub is_unmarked: bool,
+
+    /// What the host knows of the job, if it said so.
+    info: Option<Arc<dyn tasks::JobInfo>>,
+
+    /// How the job ended, once the host has asked. For the host to keep.
+    pub result: Option<Arc<Result<ExecutionResult, error::Error>>>,
 }
 
 impl Display for Job {
@@ -385,12 +447,21 @@ impl Job {
     where
         I: IntoIterator<Item = JobTask>,
     {
+        let tasks: VecDeque<JobTask> = tasks.into_iter().collect();
+        let info = tasks.iter().find_map(|task| match task {
+            JobTask::External(_) => None,
+            JobTask::Internal(handle) => handle.info().cloned(),
+        });
         Self {
             id: 0,
-            tasks: tasks.into_iter().collect(),
+            tasks,
+            info,
             annotation: JobAnnotation::None,
             command_line,
             state,
+            told: None,
+            is_unmarked: false,
+            result: None,
         }
     }
 
@@ -557,11 +628,8 @@ impl Job {
     }
 
     /// Returns what the host knows of the job, if it said so.
-    pub fn info(&self) -> Option<&Arc<dyn tasks::JobInfo>> {
-        self.tasks.iter().find_map(|task| match task {
-            JobTask::External(_) => None,
-            JobTask::Internal(handle) => handle.info(),
-        })
+    pub const fn info(&self) -> Option<&Arc<dyn tasks::JobInfo>> {
+        self.info.as_ref()
     }
 
     /// Tries to retrieve a "representative" pid for the job.

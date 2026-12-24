@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 use crate::{ExecutionControlFlow, ExecutionResult, error, sys::signal::Signal, traps::TrapSignal};
@@ -107,6 +107,27 @@ impl Drop for Waiting {
     }
 }
 
+/// How long a shell in bash may take to learn of the end of a job that its `kill` ended, unless it
+/// waits for something: until then the job still runs to it.
+pub const LEARNS: Duration = Duration::from_millis(10);
+
+/// When a shell last cleared its list of jobs of those that it knew to be over.
+#[derive(Clone, Copy, Debug)]
+pub struct Wait {
+    /// When that was.
+    pub at: Instant,
+    /// When the shell had last waited for something by then, if it ever did.
+    pub paused: Option<Instant>,
+}
+
+/// When a shell waited.
+#[derive(Clone, Copy, Debug, Default)]
+struct Waits {
+    /// When it last ended to wait for something: a process or a substitution.
+    paused: Option<Instant>,
+    last: Option<Wait>,
+}
+
 /// The signals sent to one shell.
 #[derive(Default)]
 pub struct Signals {
@@ -129,7 +150,7 @@ pub struct Signals {
     /// How many signals have ended what the shell was running.
     endings: AtomicU32,
     /// What there is to say about jobs that signals ended.
-    reports: Mutex<Vec<String>>,
+    reports: Mutex<Vec<(Instant, String)>>,
     /// For a job: its parent's signals and its command line, to say which signal ended it.
     job: Mutex<Option<(Arc<Self>, String)>>,
     arrived: Notify,
@@ -141,10 +162,13 @@ pub struct Signals {
     children: Mutex<Children>,
     /// Whether no other shell waits for this one, or for the one it's part of.
     is_apart: AtomicBool,
+    /// Whether the shell says nothing of what signals end: a command or process substitution
+    /// doesn't, as in bash, but a subshell in it does.
+    is_silent: AtomicBool,
     /// Whether the shell learned of the end of a child: see [`Self::child_ended`].
     has_waited: AtomicBool,
-    /// When the shell last ended to wait for a child: see [`Self::last_wait`].
-    last_wait: Mutex<Option<Instant>>,
+    /// When the shell waited: see [`Self::last_wait`].
+    waits: Mutex<Waits>,
     source: OnceLock<Box<dyn Source>>,
 }
 
@@ -255,7 +279,7 @@ impl Signals {
         Arc::new(Self {
             root: Some(Arc::clone(self.root())),
             is_apart: AtomicBool::new(self.is_apart.load(Ordering::Acquire)),
-            last_wait: Mutex::new(self.last_wait()),
+            waits: Mutex::new(*locked(&self.waits)),
             ..Self::default()
         })
     }
@@ -278,29 +302,49 @@ impl Signals {
     /// a program, a subshell or a pipeline's stage. Its `CHLD` trap, if any, runs for each.
     pub fn child_ended(&self) {
         self.has_waited.store(true, Ordering::Release);
+        self.has_waited_for_children();
         self.substitution_ended();
     }
 
     /// Notes that the shell learns of the end of a command substitution. Unlike after
-    /// [`Self::child_ended`], bash doesn't tell of ended jobs then.
+    /// [`Self::child_ended`], bash doesn't tell of ended jobs then, and still knows of those that
+    /// ended since the substitution began.
     pub(crate) fn substitution_ended(&self) {
         const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
-        self.has_waited_for_children();
+        locked(&self.waits).paused = Some(Instant::now());
         if self.handles(CHLD) {
             self.send(CHLD);
         }
     }
 
-    /// Notes that the shell has waited for a child until now, or is a command or process
-    /// substitution that starts now: bash has those know nothing of earlier ends either.
+    /// Notes that the shell has waited for a child until now: bash's shell forgets the jobs then
+    /// that were over before.
     pub fn has_waited_for_children(&self) {
-        *locked(&self.last_wait) = Some(Instant::now());
+        let paused = Some(Instant::now());
+        let last = paused.map(|at| Wait { at, paused });
+        *locked(&self.waits) = Waits { paused, last };
     }
 
-    /// Returns when the shell last ended to wait for a child, if it ever did. Bash's shell has
-    /// learned then of all of its children that ended before.
-    pub fn last_wait(&self) -> Option<Instant> {
-        *locked(&self.last_wait)
+    /// Notes that the shell starts a command or process substitution now: bash's shell forgets
+    /// the jobs then that it knew to be over.
+    pub(crate) fn starts_substitution(&self) {
+        let mut waits = locked(&self.waits);
+        let at = Instant::now();
+        waits.last = Some(Wait {
+            at,
+            paused: waits.paused,
+        });
+    }
+
+    /// Returns when the shell last ended to wait for a child or started a substitution, if it
+    /// ever did.
+    pub fn last_wait(&self) -> Option<Wait> {
+        locked(&self.waits).last
+    }
+
+    /// Returns when the shell last ended to wait for anything, if it ever did.
+    pub fn last_pause(&self) -> Option<Instant> {
+        locked(&self.waits).paused
     }
 
     /// Returns whether [`Self::child_ended`] was called since this was last asked.
@@ -537,17 +581,35 @@ impl Signals {
             return;
         };
         if signal != Signal::SIGTERM as i32
+            && !parent.is_silent()
             && let Some(description) = describe(signal)
         {
             let _pending = locked(&parent.pending);
-            locked(&parent.reports).push(format!("{description}: {command_line}"));
+            let line = format!("{description}: {command_line}");
+            locked(&parent.reports).push((Instant::now(), line));
             parent.any.store(true, Ordering::Release);
         }
     }
 
-    /// Takes what there is to say.
+    /// Has the shell, a command or process substitution, say nothing of what signals end.
+    pub(crate) fn says_nothing(&self) {
+        self.is_silent.store(true, Ordering::Release);
+    }
+
+    /// Returns whether the shell says nothing of what signals end.
+    pub(crate) fn is_silent(&self) -> bool {
+        self.is_silent.load(Ordering::Acquire)
+    }
+
+    /// Takes what there is to say of jobs whose ends the shell has learned of by now.
     pub(crate) fn take_reports(&self) -> Vec<String> {
-        std::mem::take(&mut locked(&self.reports))
+        let paused = self.last_pause();
+        let mut reports = locked(&self.reports);
+        let is_known = |(at, _): &&(Instant, String)| {
+            paused.is_some_and(|paused| paused > *at) || at.elapsed() >= LEARNS
+        };
+        let known = reports.iter().take_while(is_known).count();
+        reports.drain(..known).map(|(_, line)| line).collect()
     }
 
     /// Takes the next signal to act on: one that ends the shell first, then by number.

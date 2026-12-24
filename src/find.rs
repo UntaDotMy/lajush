@@ -2068,7 +2068,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             self.error(text, &io::Error::from_raw_os_error(2));
             return;
         }
-        let fs_path = self.host.path(text, cfg!(unix) && self.o.follow != Follow::Never);
+        let fs_path = self.host.path(text, cfg!(windows) || self.o.follow != Follow::Never);
         let trimmed = text.trim_end_matches(is_separator);
         // `file/` names a directory that is not there.
         if trimmed.len() < text.len()

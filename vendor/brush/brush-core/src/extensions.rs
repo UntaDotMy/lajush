@@ -247,6 +247,23 @@ pub trait TaskSpawner: Clone + Default + Send + Sync + 'static {
         let _ = (shell, params);
     }
 
+    /// Called before a job goes on a shell's list, for the host to take off those that are over,
+    /// and to say why if it did not start the new one.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `params` - The execution parameters of what starts the job.
+    /// * `job` - The new job.
+    fn job_begins<SE: ShellExtensions>(
+        &self,
+        shell: &mut Shell<SE>,
+        params: &crate::ExecutionParameters,
+        job: &crate::jobs::Job,
+    ) {
+        let _ = (shell, params, job);
+    }
+
     /// Returns the number a subshell is known by: `$BASHPID` in it, and what the host's
     /// `kill` finds `signals` by. Without one, it's the process's ID, as in its parent.
     ///

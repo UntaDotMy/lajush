@@ -188,11 +188,10 @@ impl ShellTaskSpawner {
         }))
     }
 
-    /// The handle of a task that does not start: an error each time it is asked. @param cap: the limit it is past; none where the engine has stopped.
-    fn refused<T>(cap: Option<usize>) -> TaskHandle<T> {
+    /// The handle of a task that does not start: an error each time it is asked. @param why: what the shell says of it; none where the engine has stopped.
+    fn refused<T>(why: Option<String>) -> TaskHandle<T> {
         TaskHandle::from_future(std::future::poll_fn(move |_| {
-            let kind = cap.map_or(brush_core::ErrorKind::Interrupted, |cap| {
-                let why = format!("lajush: too many concurrent shell tasks (limit: {cap}); task not started");
+            let kind = why.clone().map_or(brush_core::ErrorKind::Interrupted, |why| {
                 brush_core::ErrorKind::TaskError(Box::new(std::io::Error::new(std::io::ErrorKind::ResourceBusy, why)))
             });
             Poll::Ready(Err(kind.into()))
@@ -232,7 +231,13 @@ impl ShellTaskSpawner {
                     None => Err(brush_core::ErrorKind::Interrupted.into()),
                 }
             }),
-            Err(cap) => Self::refused((!self.stopped()).then_some(cap)),
+            Err(cap) => {
+                let why = (!self.stopped()).then(|| format!("lajush: too many concurrent shell tasks (limit: {cap}); task not started"));
+                if let (Some(job), Some(why)) = (&job, &why) {
+                    job.refuse(why.clone());
+                }
+                Self::refused(why)
+            }
         };
         match job {
             Some(job) => handle.with_info(Arc::new(background::Known(job))),
@@ -377,6 +382,22 @@ impl TaskSpawner for ShellTaskSpawner {
         let lines = crate::jobs::clean(shell);
         if !lines.is_empty() {
             let _ = params.stderr(shell).write_all(lines.as_bytes());
+        }
+    }
+
+    /// Takes jobs that are over off the list, so that the next one can have their numbers, and says so if that one was refused. @param shell: the shell. @param params: where its errors go. @param job: the new job.
+    fn job_begins<SE: brush_core::extensions::ShellExtensions>(
+        &self,
+        shell: &mut brush_core::Shell<SE>,
+        params: &brush_core::ExecutionParameters,
+        job: &brush_core::jobs::Job,
+    ) {
+        if let Some(why) = job.info().and_then(background::work_of).and_then(|work| work.refusal()) {
+            let _ = writeln!(params.stderr(shell), "{}: {why}", job.command_line);
+        }
+        let shell: &mut dyn std::any::Any = shell;
+        if let Some(shell) = shell.downcast_mut::<crate::engine::Shell>() {
+            crate::jobs::tidy(shell);
         }
     }
 

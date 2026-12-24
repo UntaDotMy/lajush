@@ -4310,6 +4310,8 @@ fn process_substitutions_for_windows_programs() {
         &[
             ("findstr.exe b <(printf 'abc\\r\\nx\\r\\n') | tr -d '\\r'", "abc\n"),
             ("cmd.exe //c type <(echo typed) 2> /dev/null", "typed\n"),
+            ("cmd /c echo one | tr -d '\\r'; cmd //c echo two | tr -d '\\r'", "one\ntwo\n"),
+            ("echo 1 > f; find /dev/stdin -type f < f; cp -r /dev/stdin g < f; cat g", "/dev/stdin\n1\n"),
         ],
     );
 }
@@ -4772,18 +4774,13 @@ fn kill_sends_the_signal_asked_for() {
     let bad = outcomes_differ(
         &d,
         &[
-            ("sh -c 'kill $$'; echo $?", "143\n", "Terminated: sh -c 'kill $$'\n", 0),
+            ("sh -c 'kill $$'; echo $?", "143\n", "Terminated\n", 0),
             ("sh -c 'kill -HUP $$'; echo $?", "129\n", "Hangup: sh -c 'kill -HUP $$'\n", 0),
             ("sh -c 'kill -n 9 $$'; echo $?", "137\n", "Killed: sh -c 'kill -n 9 $$'\n", 0),
             ("trap 'echo got $?' TERM; false; kill $$; echo after $?", "got 0\nafter 0\n", "", 0),
             ("trap 'echo bye; exit 3' USR1; kill -USR1 $$; echo after", "bye\n", "", 3),
             ("trap '' TERM; kill $$; echo after", "after\n", "", 0),
-            (
-                "sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'; echo $?",
-                "out\n143\n",
-                "Terminated: sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'\n",
-                0,
-            ),
+            ("sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'; echo $?", "out\n143\n", "Terminated\n", 0),
             ("kill -CHLD $$; echo alive", "alive\n", "", 0),
             ("kill -l RTMIN 36 63 65; echo $?", "34\nRTMIN+2\nRTMAX-1\n1\n", "kill: 65: invalid signal specification\n", 0),
         ],
@@ -4868,7 +4865,7 @@ fn job_commands_answer_as_bash_does() {
         ),
         ("(exit 3) & wait %1; echo $?; wait %1; echo $?".into(), "3\n127\n".into(), "wait: %1: no such job\n".into()),
         ("(exit 3) & jobs -p > ids; read p < ids; wait $p; echo $?; wait $p; echo $?".into(), "3\n3\n".into(), String::new()),
-        ("(exit 3) & jobs -p > ids; read p < ids; wait; wait $p 2> /dev/null; echo $?".into(), "127\n".into(), String::new()),
+        ("(exit 3) & p=$!; wait; wait $p 2> /dev/null; echo $?".into(), "127\n".into(), String::new()),
         ("(exit 3) & wait %1 %2; echo $?; wait; echo $?".into(), "127\n0\n".into(), "wait: %2: no such job\n".into()),
         (
             "wait 999999999; echo $?; wait abc; echo $?; wait -x; echo $?".into(),

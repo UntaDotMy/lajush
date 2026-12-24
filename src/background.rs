@@ -11,7 +11,7 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::ExecutionContext;
 use brush_core::jobs::{Job, JobState};
-use brush_core::signals::Signals;
+use brush_core::signals::{LEARNS, Signals};
 use brush_core::tasks::JobInfo;
 use brush_core::traps::TrapSignal;
 use tokio::sync::Notify;
@@ -109,6 +109,8 @@ struct State {
     over: bool,
     /// When it was over, or a signal ended it.
     end: Option<Instant>,
+    /// When `kill` last sent it a signal.
+    signalled: Option<Instant>,
     /// The signal that ended it.
     ended_by: Option<i32>,
     /// It ends at once, for its shell does not know the signal: a real-time one.
@@ -124,8 +126,8 @@ struct State {
     is_stop_told: bool,
     /// How it went, once it is over: the status, and the signal that ended the last program of it, if one did.
     went: Option<(u8, Option<i32>)>,
-    /// `jobs` has told that it is over.
-    is_told: bool,
+    /// Why it did not start, if so.
+    refusal: Option<String>,
 }
 
 impl Work {
@@ -143,22 +145,22 @@ impl Work {
         self.state().went = Some(result.as_ref().map_or((1, None), |result| (result.exit_code.into(), result.ended_by)));
     }
 
+    /// Notes that it did not start. @param why: what the shell says of it.
+    pub(crate) fn refuse(&self, why: String) {
+        self.state().refusal = Some(why);
+    }
+
+    /// Why it did not start, if so.
+    pub(crate) fn refusal(&self) -> Option<String> {
+        self.state().refusal.clone()
+    }
+
     /// The status, now that it is over, and the signal that ended it, if one did. One whose shell was stopped with the engine has none of its own.
     pub(crate) fn outcome(&self) -> (u8, Option<i32>) {
         let state = self.state();
         let (status, signal) = state.went.unwrap_or((1, None));
         let signal = state.ended_by.or(signal);
         (signal.map_or(status, crate::jobs::status_of), signal)
-    }
-
-    /// Notes whether `jobs` has told that it is over. @param is_told: that; `false` once it is off the shell's list.
-    pub(crate) fn set_told(&self, is_told: bool) {
-        self.state().is_told = is_told;
-    }
-
-    /// Whether `jobs` has told that it is over. Job specs still find it until the shell waits for a process, has another job, or `jobs` runs again.
-    pub(crate) fn is_told(&self) -> bool {
-        self.state().is_told
     }
 
     /// Whether it can go on by itself. `>(…)` cannot while there is nothing for it to read and something still has the other end open, which may be the shell that is about to wait for it.
@@ -178,15 +180,28 @@ impl Work {
         is_there || state.over || state.ended_by.is_some()
     }
 
-    /// Whether it is over and its shell has not waited for a process since. Until then `jobs` lists it: when bash's shell waits for a process,
-    /// it hears of every other that ended, and its list loses them. @param signals: those of the shell that has it on its list.
-    pub(crate) fn is_news(&self, signals: &Signals) -> bool {
-        self.state().end.is_some_and(|end| signals.last_wait().is_none_or(|wait| end > wait))
+    /// Whether bash's shell knew at some time that it was over. One that its own `kill` has just ended still runs to that shell: `kill %1; x=$(…); wait %1` has the job's status. @param at: that time. @param paused: when the shell had last waited for something by then.
+    fn is_known_at(&self, at: Instant, paused: Option<Instant>) -> bool {
+        let state = self.state();
+        state.end.is_some_and(|end| {
+            let signalled = state.signalled.filter(|&signalled| end < signalled + LEARNS);
+            end <= at && signalled.is_none_or(|signalled| at >= signalled + LEARNS || paused.is_some_and(|paused| paused > signalled))
+        })
     }
 
-    /// Whether it was over before other work began. @param later: the other.
+    /// Whether a shell knows that it is over. @param signals: those of the shell.
+    pub(crate) fn is_known(&self, signals: &Signals) -> bool {
+        self.is_known_at(Instant::now(), signals.last_pause())
+    }
+
+    /// Whether a shell knew that it was over when it last waited for a process or started a substitution. Until then `jobs` lists it: bash's shell clears its list then. @param signals: those of the shell that has it on its list.
+    pub(crate) fn is_old(&self, signals: &Signals) -> bool {
+        signals.last_wait().is_some_and(|wait| self.is_known_at(wait.at, wait.paused))
+    }
+
+    /// Whether it was known to be over before other work began. @param later: the other.
     pub(crate) fn is_before(&self, later: &Self) -> bool {
-        self.state().end.is_some_and(|end| end <= later.began)
+        self.is_known_at(later.began, None)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -316,6 +331,9 @@ impl Work {
         let mut state = self.state();
         if state.over || state.ended_by.is_some() {
             return Err(io::ErrorKind::NotFound.into());
+        }
+        if signal != 0 {
+            state.signalled = Some(Instant::now());
         }
         let is_programs = self.shape.programs > 0 && state.started >= self.shape.programs;
         let trap = TrapSignal::try_from(signal).ok().filter(|_| signal != 0);
@@ -539,7 +557,7 @@ pub(crate) enum Look {
     /// Programs that job control stopped and may have continued.
     Programs,
     /// Such programs, or work that was refused, now over: how it went.
-    Over(Result<ExecutionResult, brush_core::Error>),
+    Over(Arc<Result<ExecutionResult, brush_core::Error>>),
     /// Waited for before.
     Gone,
 }
@@ -547,18 +565,18 @@ pub(crate) enum Look {
 /// Looks at a job without waiting for it. @param job: the job.
 pub(crate) fn look(job: &mut Job) -> Look {
     let is_done = matches!(job.state, JobState::Done);
-    if let Some(work) = job.info().and_then(work_of).filter(|work| !is_done || work.is_told()) {
+    if let Some(work) = job.info().and_then(work_of).filter(|_| !is_done || job.told.is_some()) {
         return Look::Work(work);
     }
-    if is_done {
-        return Look::Gone;
+    if job.result.is_none() && !is_done {
+        job.result = match job.poll_done() {
+            Ok(Some(result)) => Some(Arc::new(result)),
+            Ok(None) if matches!(job.state, JobState::Done) => None,
+            Ok(None) => return Look::Programs,
+            Err(e) => Some(Arc::new(Err(e))),
+        };
     }
-    match job.poll_done() {
-        Ok(Some(result)) => Look::Over(result),
-        Ok(None) if matches!(job.state, JobState::Done) => Look::Gone,
-        Ok(None) => Look::Programs,
-        Err(e) => Look::Over(Err(e)),
-    }
+    job.result.as_ref().map_or(Look::Gone, |result| Look::Over(Arc::clone(result)))
 }
 
 /// A command that is a program where bash is the shell, so that bash waits for a process when it runs; here it is a builtin.

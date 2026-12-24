@@ -1,4 +1,4 @@
-//! The names of devices and pipes in the arguments of Windows programs, which cannot open them: `/dev/null` becomes `NUL`, as Git Bash has it, and `/dev/fd/N`, the name `<(…)` and `>(…)` leave, the path of a temporary file. See `docs/bash-exe.md`.
+//! The names of devices and pipes in the arguments of Windows programs, which cannot open them, and switches written for Git Bash, such as `cmd //c`: `/dev/null` becomes `NUL`, as Git Bash has it, and `/dev/fd/N`, the name `<(…)` and `>(…)` leave, the path of a temporary file. See `docs/bash-exe.md`.
 //! A file, unlike a pipe, can be looked at, opened again and seeked, as Windows programs expect; Git Bash passes `/proc/<pid>/fd/N`, which none can open. Built-ins read these names themselves ([`crate::builtin_io`]).
 
 use std::io::Write;
@@ -24,12 +24,16 @@ pub(super) struct Named {
     pipe: OpenFile,
 }
 
-/// Writes the device's name in a program's arguments as Windows has it, and takes the pipes out of its files that they name. @param request: the program. @returns the pipes.
+/// Writes the device's name in a program's arguments as Windows has it, and the switches of Windows' own programs, and takes the pipes out of its files that they name. @param request: the program. @returns the pipes.
 pub(super) fn take(request: &mut LaunchRequest) -> Vec<Named> {
     let mut found: Vec<Named> = Vec::new();
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let is_windows_own = is_below(&request.program, Path::new(&root));
     for arg in &mut request.args {
         let Some(text) = arg.to_str() else { continue };
-        if let Some(option) = text.strip_suffix(NULL).filter(|before| before.is_empty() || before.ends_with('=')) {
+        if let Some(switch) = switch_in(text).filter(|_| is_windows_own) {
+            *arg = switch.into();
+        } else if let Some(option) = text.strip_suffix(NULL).filter(|before| before.is_empty() || before.ends_with('=')) {
             *arg = format!("{option}NUL").into();
         } else if let Some((_, fd)) = pipe_in(text)
             && found.iter().all(|known| known.fd != fd)
@@ -40,6 +44,20 @@ pub(super) fn take(request: &mut LaunchRequest) -> Vec<Named> {
         }
     }
     found
+}
+
+/// Whether a program lies in a folder or below it, whatever the case and the separators. @param program: its path. @param folder: the folder.
+fn is_below(program: &Path, folder: &Path) -> bool {
+    // @param path: a path.
+    let plain = |path: &Path| path.to_string_lossy().replace('/', r"\").to_lowercase();
+    plain(program).strip_prefix(plain(folder).trim_end_matches('\\')).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// The switch that an argument stands for in Git Bash: `//c` is `/c` there, which alone would be a drive. With another separator it names a share. @param arg: the argument.
+fn switch_in(arg: &str) -> Option<&str> {
+    let switch = arg.strip_prefix('/')?;
+    let name = switch.strip_prefix('/')?;
+    (!name.is_empty() && !name.contains(['/', '\\'])).then_some(switch)
 }
 
 /// The name of a pipe that an argument ends with: what comes before it, and its number. @param arg: the argument.
@@ -128,6 +146,19 @@ fn sweep(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switches_of_windows_own_programs_lose_the_slash_that_git_bash_needs() {
+        assert_eq!(["//c", "//FI", "//fo:csv"].map(switch_in), ["/c", "/FI", "/fo:csv"].map(Some));
+        for other in ["/c", "//", "/", "", "c//d", "//server/share", r"//server\share", "///x"] {
+            assert_eq!(switch_in(other), None, "{other}");
+        }
+        let root = Path::new(r"C:\WINDOWS");
+        assert!(
+            is_below(Path::new(r"C:\Windows\System32\cmd.exe"), root) && is_below(Path::new("c:/windows/system32/wbem/wmic.exe"), root)
+        );
+        assert!(!is_below(Path::new(r"C:\Windows2\cmd.exe"), root) && !is_below(Path::new(r"D:\tools\rg.exe"), root));
+    }
 
     #[test]
     fn a_pipe_s_name_is_found_behind_an_option_alone() {
