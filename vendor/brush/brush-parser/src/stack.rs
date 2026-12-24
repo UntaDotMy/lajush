@@ -175,6 +175,9 @@ fn looked_after<T>(here: usize, work: impl FnOnce() -> T) -> T {
 /// * `work` - The work.
 fn on_new_piece<T>(size: usize, work: impl FnOnce() -> T) -> T {
     let pieces = PIECES.get() + 1;
+    // The first question about a stack notes its limit. On Windows it would else be asked on the
+    // new piece, and the limit of that one be taken for the old one's afterwards.
+    let _ = stacker::remaining_stack();
     stacker::grow(size, || {
         let mark = 0_u8;
         let here = std::ptr::from_ref(&mark).addr();
@@ -332,6 +335,22 @@ mod tests {
         assert!(nest(100_000) > 0);
         assert_eq!(PIECES.get(), 0);
         assert_eq!(nest(10), 0);
+    }
+
+    #[test]
+    fn what_is_left_is_that_of_the_own_stack_after_a_new_piece() {
+        const SIZE: usize = 2 * SPARE;
+        for _ in 0..20 {
+            let thread = std::thread::Builder::new()
+                .stack_size(SIZE)
+                .spawn(|| {
+                    on_new_piece(PIECE, || ());
+                    stacker::remaining_stack()
+                })
+                .unwrap();
+            let left = thread.join().unwrap().unwrap();
+            assert!((SIZE / 2..2 * SIZE).contains(&left), "{left}");
+        }
     }
 
     #[test]
