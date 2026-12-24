@@ -29,22 +29,34 @@ fn main() {
         fresh(&root);
         println!("itself-below {slash:2} {}", code(fs::rename(root.join("d"), format!("{}{slash}", root.join("d").join("x").join("new").display()))));
     }
-    for slash in ["", "/"] {
-        let mut seen: BTreeMap<String, u32> = BTreeMap::new();
-        let from = std::time::Instant::now();
-        let mut n = 0;
-        while from.elapsed().as_secs() < 60 {
-            let here = root.join(format!("r{n}"));
-            fs::create_dir_all(here.join("d")).unwrap();
-            fs::write(here.join("f"), "1\n").unwrap();
-            fs::rename(here.join("f"), here.join("d").join("f")).unwrap();
-            let to = format!("{}{slash}", here.join("new").display());
-            let mut first = code(fs::rename(here.join("d"), &to));
-            if first != "ok" { let mut again = 0; while fs::rename(here.join("d"), &to).is_err() && again < 1000 { again += 1; std::thread::sleep(std::time::Duration::from_millis(1)); } first = format!("{first} then after {}", if again < 1000 { "a while ok" } else { "1000 tries not" }); }
-            *seen.entry(first).or_default() += 1;
-            n += 1;
-        }
-        println!("loop {slash:2} {seen:?}");
+    for (k, slash) in ["", "/", "\\"].into_iter().enumerate() {
+        let seen = std::sync::Mutex::new(BTreeMap::<String, u32>::new());
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let (seen, root) = (&seen, &root);
+                scope.spawn(move || {
+                    let from = std::time::Instant::now();
+                    let mut n = 0;
+                    while from.elapsed().as_secs() < 90 {
+                        let here = root.join(format!("r{k}-{thread}-{n}"));
+                        fs::create_dir_all(here.join("d")).unwrap();
+                        fs::write(here.join("f"), "1\n").unwrap();
+                        let _ = fs::rename(here.join("f"), here.join("d").join("f"));
+                        let _ = fs::rename(here.join("d").join("f"), format!("{}/", here.join("none").join("x").display()));
+                        let to = format!("{}{slash}", here.join("new").display());
+                        let mut first = code(fs::rename(here.join("d"), &to));
+                        if first != "ok" {
+                            let mut again = 0;
+                            while fs::rename(here.join("d"), &to).is_err() && again < 300 { again += 1; std::thread::sleep(std::time::Duration::from_millis(1)); }
+                            first = format!("{first} then {}", if again < 300 { "ok after a while" } else { "never" });
+                        }
+                        *seen.lock().unwrap().entry(first).or_default() += 1;
+                        n += 1;
+                    }
+                });
+            }
+        });
+        println!("loop {slash:2} {:?}", seen.lock().unwrap());
     }
     let _ = fs::remove_dir_all(&root);
 }
