@@ -897,7 +897,13 @@ impl<'a, W: Write> Search<'a, W> {
                 let size = source.metadata().len();
                 self.line_width = if source.is_regular() && size > 0 { size.to_string().len() } else { 19 };
                 self.waits = !source.is_regular();
-                self.whole_input(&mut source, name)
+                let a = std::time::Instant::now();
+                let done = self.whole_input(&mut source, name);
+                crate::input::clock::add(3, a);
+                let a = std::time::Instant::now();
+                drop(source);
+                crate::input::clock::add(4, a);
+                done
             }
             Err(e) => {
                 self.fail(name, &os_error_text(&e));

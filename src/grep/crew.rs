@@ -162,6 +162,13 @@ impl<'a> Crew<'a> {
     }
 }
 
+struct Told(Instant, Duration);
+impl Drop for Told {
+    fn drop(&mut self) {
+        eprintln!("PROBE helper awake {:.2} done {:.2}", self.1.as_secs_f64() * 1e3, self.0.elapsed().as_secs_f64() * 1e3);
+    }
+}
+
 /// Lets others help, once. @param scope: where threads live. @param crew: what they share. @param m: the patterns. @param is_helped: whether that was done.
 fn help<'scope, 'a: 'scope>(scope: &'scope Scope<'scope, '_>, crew: &'a Crew<'a>, m: &Matcher, is_helped: &Cell<bool>) {
     if is_helped.replace(true) {
@@ -171,8 +178,11 @@ fn help<'scope, 'a: 'scope>(scope: &'scope Scope<'scope, '_>, crew: &'a Crew<'a>
     for _ in 1..crate::walk::threads() {
         let Some(m) = m.another() else { return };
         let here = here.clone();
+        let born = Instant::now();
         scope.spawn(move || {
+            let awake = born.elapsed();
             let _before = here.enter();
+            let _told = Told(born, awake);
             if caught(|| crew.work(&mut crew.searcher(&m))).is_none() {
                 crew.desk.end();
             }
@@ -202,6 +212,7 @@ pub(super) fn search<SE: ShellExtensions>(
         error: AtomicBool::new(false),
         success: AtomicBool::new(false),
     };
+    let born = Instant::now();
     let (next, is_helped) = (Cell::new(0), Cell::new(false));
     let number = || next.replace(next.get() + 1);
     std::thread::scope(|scope| {
@@ -248,10 +259,12 @@ pub(super) fn search<SE: ShellExtensions>(
             crew.error.fetch_or(walker.error, Ordering::Relaxed);
             crew.add(&mut batch.borrow_mut());
             crew.finish();
+            eprintln!("PROBE walked {:.2}", born.elapsed().as_secs_f64() * 1e3);
             if is_found && !crew.is_small() {
                 help(scope, &crew, m, &is_helped);
             }
             crew.work(&mut own.borrow_mut());
+            eprintln!("PROBE caller done {:.2}", born.elapsed().as_secs_f64() * 1e3);
         });
         if whole.is_none() {
             crew.desk.end();
@@ -259,6 +272,7 @@ pub(super) fn search<SE: ShellExtensions>(
         crew.finish();
     });
     check();
+    eprintln!("PROBE whole {:.2}; sums open meta read search close{}", born.elapsed().as_secs_f64() * 1e3, crate::input::clock::told());
     if let Some(e) = crew.desk.close() {
         return write_failed(context, &e);
     }
