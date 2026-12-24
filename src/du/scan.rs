@@ -560,7 +560,7 @@ mod windows {
     /// @param path: an absolute path. @param ask: what is asked. @returns what is there, and where to look for more.
     pub(in crate::du) fn look(path: PathBuf, ask: Ask) -> io::Result<(Meta, Place)> {
         let is_followed = ask.follows || crate::builtin_io::names_folder(&path);
-        let stat = stat(&path, is_followed, false)?;
+        let stat = stat(&path, is_followed, false).map_err(|e| crate::builtin_io::unix_error(&path, e))?;
         let time = match ask.clock {
             Clock::Modified => stat.mtime,
             Clock::Accessed => stat.atime,

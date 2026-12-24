@@ -1743,6 +1743,10 @@ impl Entry {
 
     /// Its size in bytes.
     fn size(&mut self) -> u64 {
+        #[cfg(windows)]
+        if self.meta().is_some_and(Metadata::is_symlink) {
+            return crate::builtin_io::link_size(&self.fs());
+        }
         self.meta().map_or(0, Metadata::len)
     }
 

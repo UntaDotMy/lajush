@@ -275,6 +275,12 @@ pub(crate) fn link_text(path: &Path) -> io::Result<String> {
     Ok(slashed(&brush_core::rawbytes::path_text(&target)).into_owned())
 }
 
+/// The size of a link: that of what it holds. Windows gives none. @param path: the link.
+#[cfg(windows)]
+pub(crate) fn link_size(path: &Path) -> u64 {
+    link_text(path).map_or(0, |text| brush_core::rawbytes::encode(&text).len() as u64)
+}
+
 /// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder. @param path: what was looked for; @param e: the error.
 pub(crate) fn unix_error(path: &Path, e: io::Error) -> io::Error {
     let is_below_file =

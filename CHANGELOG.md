@@ -720,6 +720,9 @@ published version.
   every file: `find` knows what is mounted now.
 - On Windows `ls`, `stat` and `find` could not look at a file whose path is
   longer than 260 characters.
+- On Windows a link's size was 0 in `ls -l`, `stat`, `find -size` and
+  `find -printf %s`; it is that of the path the link holds, as elsewhere. `stat`
+  and `ls` say "Not a directory" of a path that goes through a file.
 - `[ -N file ]`, whether a file changed since it was read, was "not yet
   implemented". On Windows `[ a -ef b ]` was refused too, and `[ -O file ]` and
   `[ -G file ]` did not look whose the file is.

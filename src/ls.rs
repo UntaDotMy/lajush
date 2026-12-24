@@ -1269,6 +1269,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                         }
                     }
                     let shown = quoteaf(&full_name(&f));
+                    let e = crate::builtin_io::unix_error(&path, e);
                     self.fail(command_line_arg, format!("cannot access {shown}: {}", os_error_text(&e)));
                     if !command_line_arg {
                         self.files.push(f);
@@ -2276,8 +2277,7 @@ pub(crate) mod win {
         if rel >= 0 { UNIX_EPOCH.checked_add(nanos(rel)?) } else { UNIX_EPOCH.checked_sub(nanos(-rel)?) }
     }
 
-    /// The file's information; `follow` follows a link; `owner` reads its
-    /// owner and group too.
+    /// @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
         let (h, with_owner) = if owner {
             match open(path, follow, FILE_READ_ATTRIBUTES | READ_CONTROL) {
@@ -2326,6 +2326,7 @@ pub(crate) mod win {
         if s.is_symlink {
             s.is_dir = false;
             s.blocks = 0;
+            s.size = crate::builtin_io::link_size(path);
         }
         if with_owner {
             let (owner, group) = owners(&h);

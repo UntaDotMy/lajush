@@ -4362,8 +4362,8 @@ fn space_on_windows() {
                 "5\ta\n0\tb\n10\ta\n5\tb\n2\ta\n",
             ),
             (
-                "mkdir a; printf 123 > a/f; cmd //c 'mklink /J j a' > /dev/null; mkdir k; mv j k; du -abs k | grep -c '^3'; du -abL k | grep -c '^3'; rm k/j; cat a/f",
-                "0\n3\n123",
+                "mkdir a; printf 123 > a/f; cmd //c 'mklink /J j a' > /dev/null; mkdir k; mv j k; du -ab k | wc -l; du -abL k | grep -c '^3'; rm k/j; cat a/f",
+                "2\n3\n123",
             ),
             (
                 "head -c 1000000 /dev/urandom > f; [ $(du -k f | cut -f1) -ge 976 ] && echo blocks; for i in 1 2 3; do mkdir -p m/$i; (cd m/$i; seq 2000 | xargs touch); done; du --inodes -s m",
@@ -4374,8 +4374,12 @@ fn space_on_windows() {
                 "1\ndrive\n1\n",
             ),
             (
-                "[ $(find . -maxdepth 0 -printf %F) = $(df --output=fstype . | tail -n 1) ] && echo same; df --total . | wc -l; df -i . > /dev/null; echo $?; df no",
-                "same\n3\n0\ndf: no: No such file or directory\n",
+                "[ $(find . -maxdepth 0 -printf %F) = $(df --output=fstype . | tail -n 1) ] && echo same; df --total . | wc -l; df -i . > /dev/null; echo $?; df no; echo $?",
+                "same\n3\n0\ndf: no: No such file or directory\n1\n",
+            ),
+            (
+                "mkdir d; echo 1 > d/f; ln -s d/f l; stat -c %s l; du -b l; ls -l l | cut -d' ' -f5; find l -printf '%s\\n'; stat d/f/x; du d/f/x; ls d/f/x; echo $?",
+                "3\n3\tl\n3\n3\nstat: cannot stat 'd/f/x': Not a directory\ndu: cannot access 'd/f/x': Not a directory\nls: cannot access 'd/f/x': Not a directory\n2\n",
             ),
         ],
     );
