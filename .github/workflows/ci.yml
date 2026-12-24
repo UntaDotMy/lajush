@@ -60,7 +60,10 @@ jobs:
           echo "runner arch: $GOT_ARCH (want $WANT_ARCH)"
           test "$GOT_ARCH" = "$WANT_ARCH"
       - name: Bench harness tests
-        run: ${{ matrix.python }} tools/test_bench_fastsh.py
+        shell: bash
+        run: |
+          ${{ matrix.python }} tools/test_bench_fastsh.py
+          ${{ matrix.python }} tools/test_bench_rivals.py
       - name: Install Rust 1.99.0 with clippy and rustfmt
         shell: bash
         run: |
