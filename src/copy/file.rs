@@ -501,7 +501,7 @@ mod windows {
         if !is_same && to.symlink_metadata().is_ok() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        if !from.symlink_metadata()?.is_dir() {
+        if !from.symlink_metadata().inspect_err(|e| eprintln!("PROBE look {from:?} raw {:?}", e.raw_os_error()))?.is_dir() {
             for_file(from).and_then(|()| for_file(to))?;
         }
         crate::busy::rename(from, to).map_err(|e| renamed(from, to, e))
@@ -518,6 +518,7 @@ mod windows {
     /// Why a file could not get another name, as Unix has it: Windows says that a folder is in use where it was to go into itself. @param from: the file; @param to: the new name; @param e: the error.
     fn renamed(from: &Path, to: &Path, e: io::Error) -> io::Error {
         let above = to.parent().and_then(|above| above.canonicalize().ok());
+        eprintln!("PROBE renamed {from:?} {to:?} raw {:?} real {:?} above {above:?}", e.raw_os_error(), from.canonicalize());
         if from.canonicalize().is_ok_and(|from| above.is_some_and(|above| above.starts_with(from))) {
             return io::ErrorKind::InvalidInput.into();
         }

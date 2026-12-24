@@ -43,7 +43,7 @@ impl Here {
         Before(HERE.replace(self))
     }
 
-    /// Runs a future as what this thread does, until it is over or told to stop; that ends it wherever it waits, before the end of a killed program wakes it into its next command.
+    /// Runs a future as what this thread does, until it is over or told to stop; that ends it wherever it waits, before the end of a killed program wakes it into its next command. What a stopped shell gives does not count: a part of it that was stopped first ends the rest with an error.
     /// @param future: the work. @param drive: runs a future on a runtime. @returns nothing where it was told.
     pub(crate) fn run<T>(
         self,
@@ -51,6 +51,7 @@ impl Here {
         drive: impl FnOnce(Pin<Box<dyn Future<Output = Option<T>> + '_>>) -> Option<T>,
     ) -> Option<T> {
         let Here { work, gate, within } = self.clone();
+        let shell = gate.clone();
         let _before = self.enter();
         let stopped = async {
             match gate {
@@ -73,7 +74,7 @@ impl Here {
                 output = future => Some(output),
             }
         };
-        caught(|| drive(Box::pin(whole))).flatten()
+        caught(|| drive(Box::pin(whole))).flatten().filter(|_| !shell.is_some_and(|gate| gate.is_stopped()))
     }
 
     /// Whether the thread was told to stop; for a thread that cannot leave by [`check`].

@@ -1865,7 +1865,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
                 let opened = if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
                     Err(io::Error::other("Is a directory"))
                 } else {
-                    OpenOptions::new().write(true).create(true).truncate(false).open(&path).about(&path)
+                    OpenOptions::new().write(true).create(true).truncate(false).open(&path).about_file(&path)
                 };
                 let file = opened.map_err(|e| Stop::Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
                 Some((name.clone(), Output::File(file)))

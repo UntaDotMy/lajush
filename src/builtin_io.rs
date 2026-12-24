@@ -151,7 +151,7 @@ pub(crate) enum Failure {
 }
 
 /// One read, retried when interrupted. A command told to stop does it here, also where its input ends for that. @param from: the input. @param buf: gets the bytes.
-pub(crate) fn read_some(from: &mut impl io::Read, buf: &mut [u8]) -> Result<usize, Failure> {
+pub(crate) fn read_some(from: &mut (impl io::Read + ?Sized), buf: &mut [u8]) -> Result<usize, Failure> {
     crate::stop::check();
     loop {
         match from.read(buf) {
@@ -286,18 +286,26 @@ pub(crate) fn link_size(path: &Path) -> u64 {
 }
 
 /// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder.
-pub(crate) use brush_core::scripts::unix_error;
+pub(crate) use brush_core::scripts::{open_error, unix_error};
 
 /// The outcome of asking for a path, with the error that Unix has for it.
 pub(crate) trait About {
     /// See [`unix_error`]. @param path: what was asked for.
     fn about(self, path: &Path) -> Self;
+
+    /// The same of a file that was to be opened: see [`open_error`]. @param path: the file.
+    fn about_file(self, path: &Path) -> Self;
 }
 
 impl<T> About for io::Result<T> {
     /// @param path: what was asked for.
     fn about(self, path: &Path) -> Self {
         self.map_err(|e| unix_error(path, e))
+    }
+
+    /// @param path: the file.
+    fn about_file(self, path: &Path) -> Self {
+        self.map_err(|e| open_error(path, e))
     }
 }
 

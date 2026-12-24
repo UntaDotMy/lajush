@@ -275,6 +275,21 @@ pub fn unix_error(path: &Path, error: std::io::Error) -> std::io::Error {
     }
 }
 
+/// Returns the error that Unix has for a file that cannot be opened: as [`unix_error`], and
+/// Windows refuses to open a folder where Unix says that it is one.
+///
+/// # Arguments
+///
+/// * `path` - The file.
+/// * `error` - What the system said.
+pub fn open_error(path: &Path, error: std::io::Error) -> std::io::Error {
+    if cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied && path.is_dir() {
+        std::io::ErrorKind::IsADirectory.into()
+    } else {
+        unix_error(path, error)
+    }
+}
+
 /// Returns an error of the system's as programs say it, without its number; the usual ones in
 /// the same words everywhere.
 ///

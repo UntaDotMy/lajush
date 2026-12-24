@@ -291,7 +291,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
         let exec = |command: &str| crate::popen::run(&context, command);
         // @param command: its text.
         let write_to = |command: &str| {
-            let (writer, running) = crate::popen::write_to(&context, command)?;
+            let (writer, running) = crate::popen::write_to(&context, command, &[])?;
             Ok(run::PipeChild { writer: Box::new(writer), wait: Box::new(|| running.wait()) })
         };
         // @param command: its text.

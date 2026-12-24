@@ -683,7 +683,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Box::new(io::Cursor::new(bytes))
     } else {
         let path = io.followed(&file);
-        match File::open(&path).about(&path) {
+        match File::open(&path).about_file(&path) {
             Ok(f) => Box::new(Watched(f)),
             Err(e) => return fatal(io, &format!("{file}: Cannot open: {}", os_error_text(&e))),
         }

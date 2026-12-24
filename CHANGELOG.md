@@ -746,6 +746,15 @@ published version.
   `Not a directory`, not `No such file or directory`. So is a folder given for a file
   (`awk -f folder`, `patch -i folder`, `sort --random-source=folder`):
   `Is a directory`, not `Permission denied`.
+- 19 tools for text and bytes too: `base32`, `base64`, `basenc`, `comm`,
+  `expand`, `fmt`, `fold`, `join`, `nl`, `od`, `paste`, `shuf`, `split`, `sum`,
+  `tac`, `tee`, `truncate`, `unexpand` and `yes`. CI replays 1,513 answers that
+  GNU's 9.12 gave; the bundled copies gave another one to 344 of them, and to 149
+  of those another result or status. `fmt` and `paste` lost the files after one
+  that is missing, `fold`, `split`, `tac` and `join` refused an option given
+  twice, `fmt` often broke lines elsewhere, `base64 -d` of a text cut short
+  gave nothing of it, and `od -tfL` printed 0 for what is no number. Each call
+  started a process.
 - `du` and `df` as well. The bundled `du` ended in a crash in folders some
   thousand levels deep, took twice as long as the native one, and answered 109
   of 396 random command lines otherwise than it; now none, and `du -sh /usr`

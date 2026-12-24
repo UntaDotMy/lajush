@@ -1,0 +1,484 @@
+{
+  "oracle": {
+    "version": "fold (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/fold",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "fold words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold tabs.txt",
+      "stdout": "a\tb\n\t\tx\nabcdefghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o       w 303 266   r   l   d  \\n 346 227\n0000020 245 346 234 254 350 252 236     343 203 206 343 202 255 343 202\n0000040 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000053\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 words.txt",
+      "stdout": "one two  t\nhree\n\tfo\nur\nfive six s\neven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 tabs.txt",
+      "stdout": "a\tb\n\t\n\tx\nabcdefghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o       w 303 266   r   l  \\n   d  \\n 346\n0000020 227 245 346 234 254 350 252 236     343 203 206  \\n 343 202 255\n0000040 343 202 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000055\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 5 words.txt",
+      "stdout": "one t\nwo  t\nhree\n\t\nfour\nfive \nsix s\neven \neight\n\n  nin\ne\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 5 tabs.txt",
+      "stdout": "a\n\t\nb\n\t\n\t\nx\nabcde\nfghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 5 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o  \\n       w 303 266   r   l  \\n   d  \\n\n0000020 346 227 245 346 234 254  \\n 350 252 236     343 203 206  \\n 343\n0000040 202 255 343 202 271  \\n 343 203 210  \\n   c   a   f 303 251  \\n\n0000060\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 5 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\n  \\t  \\n   x  \\n\n0000052\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 1 words.txt",
+      "stdout": "o\nn\ne\n \nt\nw\no\n \n \nt\nh\nr\ne\ne\n\t\nf\no\nu\nr\nf\ni\nv\ne\n \ns\ni\nx\n \ns\ne\nv\ne\nn\n \ne\ni\ng\nh\nt\n\n \n \nn\ni\nn\ne\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 1 tabs.txt",
+      "stdout": "a\n\t\nb\n\t\n\t\nx\na\nb\nc\nd\ne\nf\ng\nh\ni\nj\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 1 utf8.txt | od -c",
+      "stdout": "0000000   h  \\n 303 251  \\n   l  \\n   l  \\n   o  \\n      \\n   w  \\n 303\n0000020 266  \\n   r  \\n   l  \\n   d  \\n 346 227 245  \\n 346 234 254  \\n\n0000040 350 252 236  \\n      \\n 343 203 206  \\n 343 202 255  \\n 343 202\n0000060 271  \\n 343 203 210  \\n   c  \\n   a  \\n   f  \\n 303 251  \\n\n0000077\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 1 widths.txt | od -c",
+      "stdout": "0000000   x 314 201  \\n   y  \\n   a  \\n 001  \\n   b  \\n   a  \\n   b  \\n\n0000020   c  \\r   d  \\n   a  \\n   b  \\n   c  \\n  \\f  \\n   d  \\n   a  \\n\n0000040   b  \\n   c  \\n  \\v  \\n   d  \\n 360 237 230 200  \\n      \\n   z\n0000060  \\n 344 270 200  \\n  \\t  \\n   x  \\n\n0000071\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 20 -s words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 20 -s tabs.txt",
+      "stdout": "a\tb\n\t\tx\nabcdefghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 20 -s utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o       w 303 266   r   l   d  \\n 346 227\n0000020 245 346 234 254 350 252 236     343 203 206 343 202 255 343 202\n0000040 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000053\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 20 -s widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 -s words.txt",
+      "stdout": "one two  \nthree\n\t\nfour\nfive six \nseven \neight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 -s tabs.txt",
+      "stdout": "a\tb\n\t\n\tx\nabcdefghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 -s utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o      \\n   w 303 266   r   l   d  \\n 346\n0000020 227 245 346 234 254 350 252 236      \\n 343 203 206 343 202 255\n0000040 343 202 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000055\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 10 -s widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -b -w 7 words.txt",
+      "stdout": "one two\n  three\n\tfour\nfive si\nx seven\n eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -b -w 7 tabs.txt",
+      "stdout": "a\tb\n\t\tx\nabcdefg\nhij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -b -w 7 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o      \\n   w 303 266   r   l   d  \\n 346\n0000020 227 245 346 234 254  \\n 350 252 236     343 203 206  \\n 343 202\n0000040 255 343 202 271  \\n 343 203 210  \\n   c   a   f 303 251  \\n\n0000057\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -b -w 7 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -s -b -w 9 words.txt",
+      "stdout": "one two  \nthree\n\tfour\nfive six \nseven \neight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -s -b -w 9 tabs.txt",
+      "stdout": "a\tb\n\t\tx\nabcdefghi\nj\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -s -b -w 9 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o      \\n   w 303 266   r   l   d  \\n 346\n0000020 227 245 346 234 254 350 252 236  \\n      \\n 343 203 206 343 202\n0000040 255 343 202 271  \\n 343 203 210  \\n   c   a   f 303 251  \\n\n0000057\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -s -b -w 9 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -5 words.txt",
+      "stdout": "one t\nwo  t\nhree\n\t\nfour\nfive \nsix s\neven \neight\n\n  nin\ne\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -5 tabs.txt",
+      "stdout": "a\n\t\nb\n\t\n\t\nx\nabcde\nfghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -5 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o  \\n       w 303 266   r   l  \\n   d  \\n\n0000020 346 227 245 346 234 254  \\n 350 252 236     343 203 206  \\n 343\n0000040 202 255 343 202 271  \\n 343 203 210  \\n   c   a   f 303 251  \\n\n0000060\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -5 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\n  \\t  \\n   x  \\n\n0000052\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -c -w 4 words.txt",
+      "stdout": "one \ntwo \n thr\nee\n\t\nfour\nfive\n six\n sev\nen e\night\n\n  ni\nne\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -c -w 4 tabs.txt",
+      "stdout": "a\n\t\nb\n\t\n\t\nx\nabcd\nefgh\nij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -c -w 4 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l  \\n   o       w 303 266  \\n   r   l   d  \\n\n0000020 346 227 245 346 234 254 350 252 236      \\n 343 203 206 343 202\n0000040 255 343 202 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000056\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -c -w 4 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f  \\n   d  \\n   a   b   c  \\v  \\n   d  \\n 360 237 230\n0000040 200       z  \\n 344 270 200  \\n  \\t  \\n   x  \\n\n0000054\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 3 -b words.txt",
+      "stdout": "one\n tw\no  \nthr\nee\n\tfo\nur\nfiv\ne s\nix \nsev\nen \neig\nht\n\n  n\nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 3 -b tabs.txt",
+      "stdout": "a\tb\n\t\tx\nabc\ndef\nghi\nj\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 3 -b utf8.txt | od -c",
+      "stdout": "0000000   h 303 251  \\n   l   l   o  \\n       w  \\n 303 266   r  \\n   l\n0000020   d  \\n 346 227 245  \\n 346 234 254  \\n 350 252 236  \\n      \\n\n0000040 343 203 206  \\n 343 202 255  \\n 343 202 271  \\n 343 203 210  \\n\n0000060   c   a   f  \\n 303 251  \\n\n0000067\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 3 -b widths.txt | od -c",
+      "stdout": "0000000   x 314 201  \\n   y  \\n   a 001   b  \\n   a   b   c  \\n  \\r   d\n0000020  \\n   a   b   c  \\n  \\f   d  \\n   a   b   c  \\n  \\v   d  \\n 360\n0000040 237 230 200  \\n       z  \\n 344 270 200  \\n  \\t   x  \\n\n0000056\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --width=8 --spaces words.txt",
+      "stdout": "one two \n three\n\t\nfour\nfive \nsix \nseven \neight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --width=8 --spaces tabs.txt",
+      "stdout": "a\t\nb\n\t\n\t\nx\nabcdefgh\nij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --width=8 --spaces utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o      \\n   w 303 266   r   l   d  \\n 346\n0000020 227 245 346 234 254 350 252 236      \\n 343 203 206 343 202 255\n0000040 343 202 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000055\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --width=8 --spaces widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t  \\n   x  \\n\n0000051\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --bytes --width=6 words.txt",
+      "stdout": "one tw\no  thr\nee\n\tfour\nfive s\nix sev\nen eig\nht\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --bytes --width=6 tabs.txt",
+      "stdout": "a\tb\n\t\tx\nabcdef\nghij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --bytes --width=6 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o  \\n       w 303 266   r   l  \\n   d  \\n\n0000020 346 227 245 346 234 254  \\n 350 252 236      \\n 343 203 206 343\n0000040 202 255  \\n 343 202 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000060\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold --bytes --width=6 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 0 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: invalid number of columns: ‘0’: Numerical result out of range\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: invalid number of columns: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w -3 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: invalid number of columns: ‘-3’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 3x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: invalid number of columns: ‘3x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 99999999999999999999999 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: invalid number of columns: ‘99999999999999999999999’: Numerical result out of range\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: option requires an argument -- 'w'\nTry 'fold --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold -q words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: invalid option -- 'q'\nTry 'fold --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold nosuch words.txt; echo $?",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n1\n",
+      "stderr": "fold: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "fold: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 4 -w 6 words.txt",
+      "stdout": "one tw\no  thr\nee\n\t\nfour\nfive s\nix sev\nen eig\nht\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 4 - < words.txt",
+      "stdout": "one \ntwo \n thr\nee\n\t\nfour\nfive\n six\n sev\nen e\night\n\n  ni\nne\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 4 nonl.txt | od -c",
+      "stdout": "0000000   a   l   p   h  \\n   a       b   e  \\n   t   a  \\n   g   a   m\n0000020   m  \\n   a\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fold -w 3 empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc\\rdefg\\n' | fold -w 3 | od -c",
+      "stdout": "0000000   a   b   c  \\r   d   e   f  \\n   g  \\n\n0000012\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\b\\bcdefg\\n' | fold -w 3 | od -c",
+      "stdout": "0000000   a   b  \\b  \\b   c   d   e  \\n   f   g  \\n\n0000013\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a b c d e f\\n' | fold -s -w 4 | od -c",
+      "stdout": "0000000   a       b      \\n   c       d      \\n   e       f  \\n\n0000016\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\tc\\n' | fold -w 9 | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t   c  \\n\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\tb\\tc\\n' | fold -s -w 9 | od -c",
+      "stdout": "0000000   a  \\t  \\n   b  \\t   c  \\n\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\0cd\\n' | fold -w 2 | od -c",
+      "stdout": "0000000   a   b  \\0  \\n   c   d  \\n\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcdefghij' | fold -w 4",
+      "stdout": "abcd\nefgh\nij",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcdefgh\\n' | fold -w 8",
+      "stdout": "abcdefgh\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcdefgh\\n\\nij\\n' | fold -w 8",
+      "stdout": "abcdefgh\n\nij\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\346\\227\\245\\346\\234\\254\\350\\252\\236\\n' | fold -w 3",
+      "stdout": "日\n本\n語\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\346\\227\\245\\346\\234\\254\\350\\252\\236\\n' | fold -c -w 2",
+      "stdout": "日本\n語\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\346\\227\\245\\346\\234\\254\\350\\252\\236\\n' | fold -b -w 3",
+      "stdout": "日\n本\n語\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'e\\314\\201e\\314\\201e\\314\\201\\n' | fold -w 2 | od -c",
+      "stdout": "0000000   e 314 201   e 314 201  \\n   e 314 201  \\n\n0000013\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a bcdef gh ijklmnopq\\n' | fold -sw 5",
+      "stdout": "a \nbcdef\n gh \nijklm\nnopq\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

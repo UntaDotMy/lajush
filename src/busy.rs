@@ -43,7 +43,11 @@ fn until_free(limit: Duration, from: &Path, to: &Path, act: impl Fn() -> io::Res
     let start = Instant::now();
     let mut pause = Duration::from_millis(1);
     loop {
-        match act() {
+        let done = act();
+        if let Err(e) = &done {
+            eprintln!("PROBE try {from:?} {to:?} raw {:?} held {} after {:?}", e.raw_os_error(), is_held(e, from, to), start.elapsed());
+        }
+        match done {
             Err(e) if is_held(&e, from, to) && start.elapsed() < limit => {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_millis(50));
@@ -53,7 +57,7 @@ fn until_free(limit: Duration, from: &Path, to: &Path, act: impl Fn() -> io::Res
     }
 }
 
-/// Whether something failed because another program has one of the files open. Windows says so, or that access is denied, which has other reasons as well: then the files are asked. @param e: the error; @param from: a file; @param to: the other.
+/// Whether something failed because another program has one of the files open. Windows says so, or that access is denied, which has other reasons as well: then the files are asked. A folder may be renamed as such, but not while a file in it is open. @param e: the error; @param from: a file; @param to: the other.
 #[cfg(windows)]
 fn is_held(e: &io::Error, from: &Path, to: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
@@ -62,12 +66,17 @@ fn is_held(e: &io::Error, from: &Path, to: &Path) -> bool {
     // @param e: an error; @param code: one of Windows' own.
     let says = |e: &io::Error, code: u32| e.raw_os_error() == Some(code.cast_signed());
     // @param path: a file.
-    let is_open = |path: &Path| {
+    let ask = |path: &Path| {
         let mut asked = std::fs::OpenOptions::new();
         asked.access_mode(DELETE).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
-        asked.open(path).is_err_and(|e| says(&e, ERROR_SHARING_VIOLATION))
+        asked.open(path)
     };
-    says(e, ERROR_SHARING_VIOLATION) || (says(e, ERROR_ACCESS_DENIED) && (is_open(from) || is_open(to)))
+    // @param path: a file.
+    let is_open = |path: &Path| ask(path).is_err_and(|e| says(&e, ERROR_SHARING_VIOLATION));
+    // @param folder: what was to be renamed.
+    let holds_open = |folder: &Path| ask(folder).and_then(|file| file.metadata()).is_ok_and(|meta| meta.is_dir());
+    says(e, ERROR_SHARING_VIOLATION)
+        || (says(e, ERROR_ACCESS_DENIED) && (is_open(from) || is_open(to) || (to.symlink_metadata().is_err() && holds_open(from))))
 }
 
 #[cfg(all(test, windows))]
@@ -101,6 +110,26 @@ mod tests {
             reading.join().unwrap();
             assert_eq!(std::fs::read_to_string(&to).unwrap(), "new", "{held}");
             assert!(!from.exists(), "{held}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// A folder is renamed as soon as nobody reads a file in it, also under a name with a `/` at its end.
+    #[test]
+    fn a_folder_with_a_file_that_is_read_is_waited_for() {
+        for end in ["", "/"] {
+            let (dir, from, _) = two_files("folder");
+            let folder = dir.join("d");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::rename(&from, folder.join("from")).unwrap();
+            let scanner = OpenOptions::new().read(true).open(folder.join("from")).unwrap();
+            let reading = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                drop(scanner);
+            });
+            super::rename(&folder, std::path::Path::new(&format!("{}{end}", dir.join("new").display()))).unwrap();
+            reading.join().unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("new").join("from")).unwrap(), "new", "{end}");
             std::fs::remove_dir_all(dir).unwrap();
         }
     }

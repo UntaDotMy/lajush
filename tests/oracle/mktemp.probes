@@ -1,0 +1,20 @@
+# Replayed through lajush by tests/engine.rs; recorded with GNU coreutils by
+# .github/workflows/oracle.yml. What it makes up differs every time, so a row counts and cuts.
+# A name is shown up to what is made up.
+mktemp a.XX; echo $?; mktemp ''; echo $?; mktemp a; echo $?; mktemp aXXXb/c; echo $?; mktemp aXXXbXX; echo $?
+mktemp aXXX bXXX; echo $?
+mkdir t; cd t; mktemp --suffix=b aXXXc; echo $?; mktemp --suffix=a/b aXXX; echo $?; mktemp --suffix= aXXX | sed 's/a.../aXXX/'; mktemp --suffix=.txt aXXX | sed 's/a.*\./a./'; ls | wc -l; cd ..; rm -rf t
+mktemp -t a/bXXX; echo $?; mktemp -p . /aXXX; echo $?; mktemp --tmpdir /aXXX; echo $?
+mkdir t; cd t; TMPDIR=. mktemp | sed 's/tmp\..*/tmp./'; TMPDIR=. mktemp -t abXXXX | sed 's/ab.*/ab/'; TMPDIR=. mktemp -d | wc -c; ls | wc -l; cd ..; rm -rf t
+mkdir t; cd t; mkdir d; mktemp -p d | sed 's/tmp\..*/tmp./'; mktemp -d --tmpdir=d fooXXXXX.dir | sed 's/foo.*\./foo./'; mktemp -p d/ aXXX | sed 's/a.*/a/'; ls d | wc -l; cd ..; rm -rf t
+mkdir t; cd t; mkdir d; TMPDIR=no mktemp -t -p d aXXX; echo $?; TMPDIR= mktemp -t -p d aXXX | sed 's/a.*/a/'; TMPDIR=no mktemp -p d aXXX | sed 's/a.*/a/'; TMPDIR=d mktemp -p '' aXXX | sed 's/a.*/a/'; ls d | wc -l; cd ..; rm -rf t
+mkdir t; cd t; mktemp no/aXXX; echo $?; mktemp -d no/aXXX; echo $?; mktemp -q no/aXXX; echo $?; mktemp -dq no/aXXX; echo $?; mktemp -u no/aXXX | sed 's/a.*/a/'; cd ..; rm -rf t
+mkdir t; cd t; : > f; mktemp f/aXXX; echo $?; mktemp -d f/aXXX; echo $?; cd ..; rm -rf t
+mkdir t; cd t; umask 022; f=$(mktemp ./XXX); d=$(mktemp -d ./XXX); stat -c "%a %s" "$f"; stat -c %a "$d"; umask 0277; f=$(mktemp ./fXXX); d=$(mktemp -d ./dXXX); stat -c %a "$f" "$d"; cd ..; rm -rf t
+mkdir t; cd t; mktemp -u ./xXXXX | wc -c; ls; mktemp -du xXXX | wc -c; ls; mktemp ./xXXXy | sed "s/x.*y/x.y/"; ls | wc -l; cd ..; rm -rf t
+mkdir t; cd t; mktemp -d "a b/XXX"; echo $?; mktemp "it's/XXX"; echo $?; mkdir "a b"; mktemp "a b/XXX" | sed "s|/.*|/|"; cd ..; rm -rf t
+mktemp -p; echo $?
+mktemp --suffix; echo $?
+mktemp -k; echo $?
+mktemp --foo; echo $?
+mkdir t; cd t; mktemp XXX | wc -c; for i in 1 2 3 4 5; do mktemp ./XXXXXX; done | sort -u | wc -l; mktemp aXXbXXX | wc -c; mktemp XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX | tr -d 'a-zA-Z0-9' | wc -c; cd ..; rm -rf t

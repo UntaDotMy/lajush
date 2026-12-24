@@ -1,0 +1,126 @@
+base64 < /dev/null
+base64 s1.txt
+base64 words.txt
+base64 - < s1.txt
+base64 all.bin
+base64 -w 0 < /dev/null
+base64 -w 0 s1.txt
+base64 -w 0 words.txt
+base64 -w 0 - < s1.txt
+base64 -w 0 all.bin
+base64 -w 1 < /dev/null
+base64 -w 1 s1.txt
+base64 -w 1 words.txt
+base64 -w 1 - < s1.txt
+base64 -w 1 all.bin
+base64 -w 7 < /dev/null
+base64 -w 7 s1.txt
+base64 -w 7 words.txt
+base64 -w 7 - < s1.txt
+base64 -w 7 all.bin
+base64 -w 76 < /dev/null
+base64 -w 76 s1.txt
+base64 -w 76 words.txt
+base64 -w 76 - < s1.txt
+base64 -w 76 all.bin
+base64 -w 100 < /dev/null
+base64 -w 100 s1.txt
+base64 -w 100 words.txt
+base64 -w 100 - < s1.txt
+base64 -w 100 all.bin
+base64 --wrap=20 < /dev/null
+base64 --wrap=20 s1.txt
+base64 --wrap=20 words.txt
+base64 --wrap=20 - < s1.txt
+base64 --wrap=20 all.bin
+base64 nosuch; echo $?
+base64 sub; echo $?
+base64 a b; echo $?
+base64 -q; echo $?
+base64 -w; echo $?
+base64 -w x s1.txt; echo $?
+base64 -w -1 s1.txt; echo $?
+base64 -w 1K s1.txt; echo $?
+base64 -w '' s1.txt; echo $?
+base64 -w 99999999999999999999999 s1.txt
+base64 -d < /dev/null
+base64 s1.txt | base64 -d
+base64 -w 5 all.bin | base64 -d | cksum
+base64 -w 0 all.bin | base64 --decode | cksum
+base64 all.bin | tr '\n' ' ' | base64 -di | cksum
+base64 all.bin | tr '\n' ' ' | base64 -d | cksum
+base64 -d s1.txt | od -c; echo ${PIPESTATUS[0]}
+base64 -di s1.txt | od -c; echo ${PIPESTATUS[0]}
+base64 -d -i words.txt | od -c; echo ${PIPESTATUS[0]}
+base64 --decode --ignore-garbage utf8.txt | od -c; echo ${PIPESTATUS[0]}
+base64 -d nosuch; echo $?
+base64 -d sub; echo $?
+seq 5000 | base64 | cksum
+seq 5000 | base64 -w 0 | base64 -d | cksum
+yes abc | head -c 100000 | base64 -w 10 | cksum
+printf '%b' 'YWJj' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJ' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJ' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YW' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YW' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'Y' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'Y' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWI=' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWI=' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWI' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWI' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ==' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ==' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ=' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ=' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YR==' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YR==' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJ=' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJ=' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJjZA==ZQ==' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJjZA==ZQ==' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj ZGVm' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj ZGVm' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj\nZGVm\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj\nZGVm\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YW\nJj\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YW\nJj\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj!' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj!' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '!YWJj' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '!YWJj' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJjZ' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJjZ' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJjZG' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJjZG' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YW=j' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YW=j' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '=' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '=' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '==' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '==' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '====' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '====' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'Y===' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'Y===' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj=' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj=' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj====' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj====' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ==YWJj' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ==YWJj' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ==\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ==\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ=\n=' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ=\n=' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ\n==' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YQ\n==' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '-_-_' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '-_-_' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'AAAA\0AAAA' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'AAAA\0AAAA' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj\r\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'YWJj\r\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}

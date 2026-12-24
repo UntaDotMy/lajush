@@ -1575,7 +1575,7 @@ fn check(path: &Path) -> io::Result<()> {
 
 /// The text of a file, of patterns or of names. @param path: the file.
 fn read_text(path: &Path) -> io::Result<String> {
-    all_of(File::open(path).about(path)?)
+    all_of(File::open(path).about_file(path)?)
 }
 
 /// Runs `grep`; returns the status. @param context: the running command. @param o: its options.

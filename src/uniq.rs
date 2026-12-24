@@ -481,7 +481,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
     } else {
         let path = context.absolute_path(&o.output);
-        match File::create(&path).about(&path) {
+        match File::create(&path).about_file(&path) {
             Ok(file) => {
                 let mut out = TextOut::with_capacity(CHUNK, file);
                 read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))

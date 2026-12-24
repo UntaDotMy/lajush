@@ -18,6 +18,9 @@ use crate::text_out::TextOut;
 /// Opens an input operand when it is called.
 pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 
+/// Starts a command for its input to be written; it is given the variables beside those of the shell.
+type StartWriter<'a> = dyn Fn(&str, &[(&str, &str)]) -> Result<(io::PipeWriter, crate::popen::Running), String> + 'a;
+
 /// What a command reads and writes.
 pub(crate) struct Io<'a> {
     pub out: TextOut<Box<dyn Write>>,
@@ -44,6 +47,8 @@ pub(crate) struct Io<'a> {
     pub counts_bytes: bool,
     /// The variables a command started here would get.
     pub environment: &'a dyn Fn() -> Vec<(String, String)>,
+    /// Starts a shell command to write to, with more variables: see [`crate::popen::write_to`].
+    pub write_to: &'a StartWriter<'a>,
 }
 
 impl Io<'_> {
@@ -63,7 +68,7 @@ impl Io<'_> {
             Some(file) => Ok(Box::new(file)),
             None => {
                 let path = self.followed(name);
-                Ok(Box::new(File::create(&path).about(&path)?))
+                Ok(Box::new(File::create(&path).about_file(&path)?))
             }
         }
     }
@@ -184,7 +189,12 @@ impl Io<'_> {
     /// Says that standard output cannot be written to, and lets go of what it did not take, so that it is said once.
     /// @param tool: the name the command runs by; @param e: the error.
     pub fn complain_out(&mut self, tool: &str, e: &io::Error) {
+        self.let_go();
         self.complain_io(tool, "standard output", e);
+    }
+
+    /// Writes no more to standard output, not even what it has not taken yet.
+    pub fn let_go(&mut self) {
         std::mem::replace(&mut self.out, TextOut::with_capacity(0, Box::new(io::sink()))).discard();
     }
 
@@ -244,6 +254,8 @@ fn run_tool<SE: ShellExtensions>(
         let itself = context.shell.find_first_executable_in_path(&context.command_name);
         brush_core::commands::environment(context.shell, itself.as_deref())
     };
+    // @param command: the command. @param more: the variables.
+    let write_to = |command: &str, more: &[(&str, &str)]| crate::popen::write_to(context, command, more);
     let mut terminals = [false; 2];
     for (terminal, fd) in terminals.iter_mut().zip([OpenFiles::STDIN_FD, OpenFiles::STDOUT_FD]) {
         *terminal = context.try_fd(fd).is_some_and(|file| file.is_terminal());
@@ -266,6 +278,7 @@ fn run_tool<SE: ShellExtensions>(
         write_failed: 1,
         counts_bytes: context.shell.programs_count_bytes(),
         environment: &environment,
+        write_to: &write_to,
     };
     let is_strict = io.env("POSIXLY_CORRECT").is_some();
     let status = crate::getopt::in_order(is_strict, || run(&mut io, args));

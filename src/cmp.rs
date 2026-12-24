@@ -197,7 +197,7 @@ impl Input {
         if path.is_dir() {
             return Ok(Self { reader: Box::new(io::empty()), file: None, is_folder: true });
         }
-        let file = File::open(&path).about(&path)?;
+        let file = File::open(&path).about_file(&path)?;
         Ok(Self { file: Some(file.try_clone()?), reader: Box::new(Watched(file)), is_folder: false })
     }
 

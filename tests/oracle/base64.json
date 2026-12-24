@@ -1,0 +1,766 @@
+{
+  "oracle": {
+    "version": "base64 (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/base64",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "base64 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 words.txt",
+      "stdout": "b25lIHR3byAgdGhyZWUKCWZvdXIKZml2ZSBzaXggc2V2ZW4gZWlnaHQKCiAgbmluZQo=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 - < s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 all.bin",
+      "stdout": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4\nOTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3Bx\ncnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmq\nq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj\n5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 0 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 0 s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 0 words.txt",
+      "stdout": "b25lIHR3byAgdGhyZWUKCWZvdXIKZml2ZSBzaXggc2V2ZW4gZWlnaHQKCiAgbmluZQo=",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 0 - < s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 0 all.bin",
+      "stdout": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 1 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 1 s1.txt",
+      "stdout": "Y\nX\nB\nw\nb\nG\nU\nK\nY\n2\nh\nl\nc\nn\nJ\n5\nC\nm\nN\no\nZ\nX\nJ\ny\ne\nQ\np\nm\na\nW\nc\nK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 1 words.txt",
+      "stdout": "b\n2\n5\nl\nI\nH\nR\n3\nb\ny\nA\ng\nd\nG\nh\ny\nZ\nW\nU\nK\nC\nW\nZ\nv\nd\nX\nI\nK\nZ\nm\nl\n2\nZ\nS\nB\nz\na\nX\ng\ng\nc\n2\nV\n2\nZ\nW\n4\ng\nZ\nW\nl\nn\na\nH\nQ\nK\nC\ni\nA\ng\nb\nm\nl\nu\nZ\nQ\no\n=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 1 - < s1.txt",
+      "stdout": "Y\nX\nB\nw\nb\nG\nU\nK\nY\n2\nh\nl\nc\nn\nJ\n5\nC\nm\nN\no\nZ\nX\nJ\ny\ne\nQ\np\nm\na\nW\nc\nK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 1 all.bin",
+      "stdout": "A\nA\nE\nC\nA\nw\nQ\nF\nB\ng\nc\nI\nC\nQ\no\nL\nD\nA\n0\nO\nD\nx\nA\nR\nE\nh\nM\nU\nF\nR\nY\nX\nG\nB\nk\na\nG\nx\nw\nd\nH\nh\n8\ng\nI\nS\nI\nj\nJ\nC\nU\nm\nJ\ny\ng\np\nK\ni\ns\ns\nL\nS\n4\nv\nM\nD\nE\ny\nM\nz\nQ\n1\nN\nj\nc\n4\nO\nT\no\n7\nP\nD\n0\n+\nP\n0\nB\nB\nQ\nk\nN\nE\nR\nU\nZ\nH\nS\nE\nl\nK\nS\n0\nx\nN\nT\nk\n9\nQ\nU\nV\nJ\nT\nV\nF\nV\nW\nV\n1\nh\nZ\nW\nl\nt\nc\nX\nV\n5\nf\nY\nG\nF\ni\nY\n2\nR\nl\nZ\nm\nd\no\na\nW\np\nr\nb\nG\n1\nu\nb\n3\nB\nx\nc\nn\nN\n0\nd\nX\nZ\n3\ne\nH\nl\n6\ne\n3\nx\n9\nf\nn\n+\nA\ng\nY\nK\nD\nh\nI\nW\nG\nh\n4\ni\nJ\ni\no\nu\nM\nj\nY\n6\nP\nk\nJ\nG\nS\nk\n5\nS\nV\nl\np\ne\nY\nm\nZ\nq\nb\nn\nJ\n2\ne\nn\n6\nC\nh\no\nq\nO\nk\np\na\na\nn\nq\nK\nm\nq\nq\n6\ny\nt\nr\nq\n+\nw\ns\nb\nK\nz\nt\nL\nW\n2\nt\n7\ni\n5\nu\nr\nu\n8\nv\nb\n6\n/\nw\nM\nH\nC\nw\n8\nT\nF\nx\ns\nf\nI\ny\nc\nr\nL\nz\nM\n3\nO\nz\n9\nD\nR\n0\nt\nP\nU\n1\nd\nb\nX\n2\nN\nn\na\n2\n9\nz\nd\n3\nt\n/\ng\n4\ne\nL\nj\n5\nO\nX\nm\n5\n+\nj\np\n6\nu\nv\ns\n7\ne\n7\nv\n8\nP\nH\ny\n8\n/\nT\n1\n9\nv\nf\n4\n+\nf\nr\n7\n/\nP\n3\n+\n/\nw\n=\n=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 7 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 7 s1.txt",
+      "stdout": "YXBwbGU\nKY2hlcn\nJ5CmNoZ\nXJyeQpm\naWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 7 words.txt",
+      "stdout": "b25lIHR\n3byAgdG\nhyZWUKC\nWZvdXIK\nZml2ZSB\nzaXggc2\nV2ZW4gZ\nWlnaHQK\nCiAgbml\nuZQo=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 7 - < s1.txt",
+      "stdout": "YXBwbGU\nKY2hlcn\nJ5CmNoZ\nXJyeQpm\naWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 7 all.bin",
+      "stdout": "AAECAwQ\nFBgcICQ\noLDA0OD\nxAREhMU\nFRYXGBk\naGxwdHh\n8gISIjJ\nCUmJygp\nKissLS4\nvMDEyMz\nQ1Njc4O\nTo7PD0+\nP0BBQkN\nERUZHSE\nlKS0xNT\nk9QUVJT\nVFVWV1h\nZWltcXV\n5fYGFiY\n2RlZmdo\naWprbG1\nub3Bxcn\nN0dXZ3e\nHl6e3x9\nfn+AgYK\nDhIWGh4\niJiouMj\nY6PkJGS\nk5SVlpe\nYmZqbnJ\n2en6Cho\nqOkpaan\nqKmqq6y\ntrq+wsb\nKztLW2t\n7i5uru8\nvb6/wMH\nCw8TFxs\nfIycrLz\nM3Oz9DR\n0tPU1db\nX2Nna29\nzd3t/g4\neLj5OXm\n5+jp6uv\ns7e7v8P\nHy8/T19\nvf4+fr7\n/P3+/w=\n=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 76 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 76 s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 76 words.txt",
+      "stdout": "b25lIHR3byAgdGhyZWUKCWZvdXIKZml2ZSBzaXggc2V2ZW4gZWlnaHQKCiAgbmluZQo=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 76 - < s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 76 all.bin",
+      "stdout": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4\nOTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3Bx\ncnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmq\nq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj\n5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 100 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 100 s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 100 words.txt",
+      "stdout": "b25lIHR3byAgdGhyZWUKCWZvdXIKZml2ZSBzaXggc2V2ZW4gZWlnaHQKCiAgbmluZQo=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 100 - < s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 100 all.bin",
+      "stdout": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElK\nS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SV\nlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g\n4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 --wrap=20 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 --wrap=20 s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNo\nZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 --wrap=20 words.txt",
+      "stdout": "b25lIHR3byAgdGhyZWUK\nCWZvdXIKZml2ZSBzaXgg\nc2V2ZW4gZWlnaHQKCiAg\nbmluZQo=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 --wrap=20 - < s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNo\nZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 --wrap=20 all.bin",
+      "stdout": "AAECAwQFBgcICQoLDA0O\nDxAREhMUFRYXGBkaGxwd\nHh8gISIjJCUmJygpKiss\nLS4vMDEyMzQ1Njc4OTo7\nPD0+P0BBQkNERUZHSElK\nS0xNTk9QUVJTVFVWV1hZ\nWltcXV5fYGFiY2RlZmdo\naWprbG1ub3BxcnN0dXZ3\neHl6e3x9fn+AgYKDhIWG\nh4iJiouMjY6PkJGSk5SV\nlpeYmZqbnJ2en6ChoqOk\npaanqKmqq6ytrq+wsbKz\ntLW2t7i5uru8vb6/wMHC\nw8TFxsfIycrLzM3Oz9DR\n0tPU1dbX2Nna29zd3t/g\n4eLj5OXm5+jp6uvs7e7v\n8PHy8/T19vf4+fr7/P3+\n/w==\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: read error: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 a b; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: extra operand ‘b’\nTry 'base64 --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -q; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: invalid option -- 'q'\nTry 'base64 --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: option requires an argument -- 'w'\nTry 'base64 --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w x s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: invalid wrap size: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w -1 s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: invalid wrap size: ‘-1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 1K s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: invalid wrap size: ‘1K’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w '' s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: invalid wrap size: ‘’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 99999999999999999999999 s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -d < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 s1.txt | base64 -d",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 5 all.bin | base64 -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -w 0 all.bin | base64 --decode | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 all.bin | tr '\\n' ' ' | base64 -di | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 all.bin | tr '\\n' ' ' | base64 -d | cksum",
+      "stdout": "1501877709 57\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -d s1.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000   j 232   e   y 310   ^ 256 274 234 205 352 353 311 370 240\n0000017\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -di s1.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000   j 232   e   y 310   ^ 256 274 234 205 352 353 311 370 240\n0000017\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -d -i words.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000 242   w 255 302 213   a 255 347 237 242 352 337 212 367 254 213\n0000020 033 036 275 351 336 212  \\b   m 236   ) 336\n0000033\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base64 --decode --ignore-garbage utf8.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000 206   Y   h 302 271   ]   q 247\n0000010\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -d nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "base64 -d sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "base64: read error: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 5000 | base64 | cksum",
+      "stdout": "4150810975 32280\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 5000 | base64 -w 0 | base64 -d | cksum",
+      "stdout": "1163661111 23893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes abc | head -c 100000 | base64 -w 10 | cksum",
+      "stdout": "2534771310 146670\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJ' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJ' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YW' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YW' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'Y' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'Y' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWI=' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWI=' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWI' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWI' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ==' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ==' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ=' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ=' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YR==' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YR==' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJ=' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJ=' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJjZA==ZQ==' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e\n0000005\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJjZA==ZQ==' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e\n0000005\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj ZGVm' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj ZGVm' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e   f\n0000006\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj\\nZGVm\\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e   f\n0000006\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj\\nZGVm\\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e   f\n0000006\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YW\\nJj\\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YW\\nJj\\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj!' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj!' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '!YWJj' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '!YWJj' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJjZ' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJjZ' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJjZG' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d\n0000004\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJjZG' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d\n0000004\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YW=j' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YW=j' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '=' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '=' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '==' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '==' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '====' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '====' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'Y===' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'Y===' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj=' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj=' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj====' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj====' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ==YWJj' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   a   b   c\n0000004\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ==YWJj' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   a   b   c\n0000004\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ==\\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ==\\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ=\\n=' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ=\\n=' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ\\n==' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YQ\\n==' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '-_-_' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '-_-_' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'AAAA\\0AAAA' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000  \\0  \\0  \\0\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'AAAA\\0AAAA' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000  \\0  \\0  \\0  \\0  \\0  \\0\n0000006\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj\\r\\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base64: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'YWJj\\r\\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

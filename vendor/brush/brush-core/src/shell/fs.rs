@@ -339,7 +339,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
 
         let file = self.limits.with_file_mask(|| options.open(&path_to_open));
-        let file = file.map_err(|e| crate::scripts::unix_error(&path_to_open, e))?;
+        let file = file.map_err(|e| crate::scripts::open_error(&path_to_open, e))?;
         Ok(file.into())
     }
 

@@ -1,0 +1,13 @@
+yes | head -n 3
+yes a | head -n 2
+yes a b c | head -n 2
+yes '' | head -n 2 | od -c
+yes -- -x | head -n 2
+yes -x; echo $?
+yes --zz; echo $?
+yes a -b | head -n 1
+yes a -- b | head -n 1
+yes 'é ü' | head -n 1
+yes "$(seq 100 | tr '\n' ' ')" | head -n 2 | cksum
+yes | head -c 100000 | cksum
+yes 12345678 | head -c 100000 | cksum

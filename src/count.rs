@@ -100,6 +100,16 @@ impl Wrong {
 /// A count with a sign and a unit, as `xstrtoimax` reads it: also in base 8 (`010`) and 16 (`0x10`), and a unit alone is one of it.
 /// @param text: the count. @param units: the letters that are units here; each may stand before `B` (then it counts in thousands) or `iB`.
 pub(crate) fn whole(text: &str, units: &str) -> Result<i128, Wrong> {
+    signed(text, units, false)
+}
+
+/// [`whole`], but always in base 10. @param text: the count. @param units: the letters that are units here.
+pub(crate) fn decimal(text: &str, units: &str) -> Result<i128, Wrong> {
+    signed(text, units, true)
+}
+
+/// @param text: the count. @param units: the letters that are units here. @param is_decimal: whether a leading zero says nothing of the base.
+fn signed(text: &str, units: &str, is_decimal: bool) -> Result<i128, Wrong> {
     let rest = text.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
     let (sign, digits) = match rest.strip_prefix('-') {
         Some(digits) => (-1, digits),
@@ -108,6 +118,7 @@ pub(crate) fn whole(text: &str, units: &str) -> Result<i128, Wrong> {
     let hex =
         digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")).filter(|hex| hex.starts_with(|c: char| c.is_ascii_hexdigit()));
     let (digits, base) = match hex {
+        _ if is_decimal => (digits, 10),
         Some(hex) => (hex, 16),
         None => (digits, if digits.starts_with('0') { 8 } else { 10 }),
     };
@@ -167,6 +178,13 @@ mod tests {
             ("99999999T", Err(Wrong::Size)),
         ] {
             assert_eq!(whole(text, units), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_decimal_count_knows_no_other_base() {
+        for (text, want) in [("010", Ok(10)), ("0x10", Err(Wrong::Unit)), ("-08K", Ok(-8192)), ("K", Ok(1024)), ("", Err(Wrong::Text))] {
+            assert_eq!(decimal(text, "K"), want, "{text:?}");
         }
     }
 

@@ -2758,7 +2758,7 @@ impl<'p> Interp<'p> {
                         } else {
                             let path = (self.host.path)(&name);
                             let file = if append { File::options().append(true).create(true).open(&path) } else { File::create(&path) };
-                            file.about(&path).map(OpenFile::from)
+                            file.about_file(&path).map(OpenFile::from)
                         };
                         let file = match opened {
                             Ok(file) => file,

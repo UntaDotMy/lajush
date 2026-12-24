@@ -141,6 +141,18 @@ Both do what GNU's do, but for this:
 - On Windows `env -i` leaves `SYSTEMROOT`, `SYSTEMDRIVE` and `WINDIR`, without which no program starts there; Cygwin does the same.
 - On Windows `uname`, `$OSTYPE` and `$MACHTYPE` give what Git's bash gives (`MINGW64_NT-10.0-26100`, with `-ARM64` on such a machine; `msys`; `x86_64-pc-msys`), which is what scripts ask for. The bash of Git 2.56 says `cygwin` where all before it said `msys`; lajush stays with `msys`, which scripts written for Git Bash look for.
 
+### Text and bytes
+
+`base32`, `base64`, `basenc`, `comm`, `expand`, `fmt`, `fold`, `join`, `nl`, `od`, `paste`, `shuf`, `split`, `sum`, `tac`, `tee`, `truncate`, `unexpand` and `yes` take every option of GNU coreutils 9.12 and give its output, messages and statuses. Differences:
+
+- `od -t fL` reads the 80-bit numbers of x86 on every machine.
+- `od` goes on with the next file after one that cannot be read, as its manual says. GNU's stops when the unreadable one is not the first.
+- `split -n l/N` makes N pieces of a file with fewer bytes than N. GNU's goes on until no name is left.
+- `unexpand` puts its tab before a blank of several bytes. GNU's 9.12 writes it over the first of them.
+- `shuf` draws its order from the system's random numbers. With `--random-source=FILE` the order is GNU's for the same file.
+- `split --filter=COMMAND` runs the command in a new lajush shell, which finds the name in `$FILE`.
+- On Windows `truncate -o` counts blocks of 4,096 bytes, as its file systems do.
+
 ### Searching with several threads
 
 `grep` and `rg` read many files with several threads and write what they find in the order of the files: the output is the same as with one. What is read from a pipe is searched as it comes.

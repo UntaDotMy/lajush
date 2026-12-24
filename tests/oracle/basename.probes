@@ -1,0 +1,27 @@
+# GNU basename (coreutils 9.12).
+basename /a/b/c.txt
+basename /a/b/c.txt .txt
+basename c.txt c.txt
+basename c.txt .txt.txt
+basename /a/b/
+basename a//
+basename /
+basename //
+basename ///
+basename ''
+basename -a /x/y /z/
+basename -s .c a.c b.c dir/d.c
+basename -as .c a.c b.c
+basename --suffix=.x a.x
+basename --multiple a/b c/d
+basename -z /a/b | tr '\0' @
+basename -az a b | tr '\0' @
+basename -- -a
+basename a b c; echo $?
+basename; echo $?
+basename -s; echo $?
+basename -q x; echo $?
+basename 'a b/c d'
+basename '/x/.hidden' .hidden
+basename C:/dir/f.txt
+basename --help | head -1

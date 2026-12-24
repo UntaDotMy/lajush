@@ -333,7 +333,7 @@ fn one(
             file.map_or(Ok((false, None)), |file| go(&mut Watched(file)))
         }
         Item::Named(_, file) | Item::Below(_, file) => {
-            let file = Watched(File::open(file).about(file)?);
+            let file = Watched(File::open(file).about_file(file)?);
             if o.zip { go(&mut unpacked(path, file)?) } else { go(&mut { file }) }
         }
     }

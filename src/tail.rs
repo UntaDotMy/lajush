@@ -743,7 +743,7 @@ impl Followed {
     /// Opens the name again and sees what it gives now (GNU `recheck`). @param o: the options. @param complain: tells of an error.
     fn recheck(&mut self, o: &Options, complain: &dyn Fn(&str)) {
         let (was_tailable, before) = (self.tailable, self.error);
-        let opened = File::open(&self.path).about(&self.path).and_then(|f| Ok((f.metadata()?, f)));
+        let opened = File::open(&self.path).about_file(&self.path).and_then(|f| Ok((f.metadata()?, f)));
         self.tailable = !(o.retry && opened.is_err());
         let (meta, file) = match opened {
             Ok(found) => found,

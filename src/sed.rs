@@ -1575,7 +1575,7 @@ impl<'h> Editor<'h> {
             None => {
                 let path = (self.host.path)(&name);
                 let file = File::create(&path)
-                    .about(&path)
+                    .about_file(&path)
                     .map_err(|e| Exit::panic(format!("couldn't open file {name}: {}", os_error_text(&e))))?;
                 Box::new(file)
             }

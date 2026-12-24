@@ -1,0 +1,76 @@
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt  n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 20 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 30 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 40 -g 30 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -g 20 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -20 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -s n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -s -w 20 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -u n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -u -w 30 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -c n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -c -w 25 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -t n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -t -w 25 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -p '#' n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -p '# ' -w 20 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -p '#' -u n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -p '  #' n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 1 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 5 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 10 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 2500 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 60 -g 60 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -w 50 -g 0 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -cs n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -ct -w 30 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt -tu -w 33 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt --prefix='*' -w 20 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt --split-only --width=22 n1; echo $?; rm n1
+printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); "quite" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n' > n1; fmt --crown-margin --goal=22 n1; echo $?; rm n1
+fmt words.txt
+fmt -w 12 words.txt nonl.txt | od -c
+fmt tabs.txt | od -c
+fmt blanks.txt | od -c
+fmt -w 5 utf8.txt | od -c
+fmt empty.txt; echo $?
+fmt - < words.txt
+fmt < words.txt
+fmt nosuch words.txt; echo $?
+fmt sub; echo $?
+fmt -w x words.txt; echo $?
+fmt -w -1 words.txt; echo $?
+fmt -w 2501 words.txt; echo $?
+fmt -w 0 words.txt; echo $?
+fmt -w 99999999999999999999999 words.txt; echo $?
+fmt -w '' words.txt; echo $?
+fmt -g 80 words.txt; echo $?
+fmt -g 80 -w 70 words.txt; echo $?
+fmt -g x words.txt; echo $?
+fmt -w 20 -10 words.txt; echo $?
+fmt -10 -w 20 words.txt
+fmt -1x words.txt; echo $?
+fmt -q words.txt; echo $?
+fmt -w; echo $?
+fmt -p; echo $?
+fmt -p '' words.txt
+printf 'a\n b\n  c\n' | fmt
+printf 'a\n b\n  c\n' | fmt -c
+printf 'a\n b\n  c\n' | fmt -t
+printf 'a.\nb.\nc?  d!\n' | fmt
+printf 'a.\nb.\nc?  d!\n' | fmt -u
+printf 'a. b. c.\n' | fmt -u
+printf 'x\n\n\n\ny' | fmt | od -c
+printf '\tx y\n\tz\n' | fmt | od -c
+printf '        x y\n        z\n' | fmt | od -c
+printf 'x   y \t z  \n' | fmt | od -c
+printf 'x   y \t z  \n' | fmt -u | od -c
+printf '> a b c\n> d e\nplain text\n> f\n' | fmt -p '>' -w 6
+printf '> a b c\n>\n> d e\n' | fmt -p '> ' -w 6
+seq 300 | fmt | cksum
+seq 300 | fmt -w 33 | cksum
+seq 3000 | fmt -w 60 | cksum
+seq 3000 | tr '\n' ' ' | fmt | cksum
+yes abcdefghij | head -n 700 | tr -d '\n' | fmt | wc -L
+yes 'ab cde fghi, jk. Lm' | head -n 500 | fmt -w 44 | cksum
+yes 'ab cde fghi, jk. Lm' | head -n 500 | fmt -u -w 77 -g 50 | cksum

@@ -30,23 +30,27 @@ pub(crate) fn run_command<SE: ShellExtensions>(context: &ExecutionContext<'_, SE
 
 /// Runs a command as `system` does and gives its status. @param context: the running built-in; @param command: the command.
 pub(crate) fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &str) -> Result<u8, String> {
-    let done = start(context, command, None)?.wait();
+    let done = start(context, command, &[], None)?.wait();
     crate::stop::check();
     done
 }
 
 /// Starts a command to write to: gives the write end of its input at once. Its own failures are its status.
-/// @param context: the running built-in; @param command: the command.
-pub(crate) fn write_to<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &str) -> Result<(PipeWriter, Running), String> {
+/// @param context: the running built-in; @param command: the command; @param more: variables that it gets beside those of the shell.
+pub(crate) fn write_to<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    command: &str,
+    more: &[(&str, &str)],
+) -> Result<(PipeWriter, Running), String> {
     let (reader, writer) = std::io::pipe().map_err(|e| crate::builtin_io::os_error_text(&e))?;
-    Ok((writer, start(context, command, Some((OpenFiles::STDIN_FD, reader.into())))?))
+    Ok((writer, start(context, command, more, Some((OpenFiles::STDIN_FD, reader.into())))?))
 }
 
 /// Starts a command to read from: gives the read end of its output at once, so that one that never ends can be read too. Its own failures are its status.
 /// @param context: the running built-in; @param command: the command.
 pub(crate) fn read_from<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, command: &str) -> Result<(PipeReader, Running), String> {
     let (reader, writer) = std::io::pipe().map_err(|e| crate::builtin_io::os_error_text(&e))?;
-    Ok((reader, start(context, command, Some((OpenFiles::STDOUT_FD, writer.into())))?))
+    Ok((reader, start(context, command, &[], Some((OpenFiles::STDOUT_FD, writer.into())))?))
 }
 
 /// A command that was started and still runs, on a thread of its own. Dropped without a [`Running::wait`], it finishes on its own.
@@ -60,13 +64,15 @@ impl Running {
 }
 
 /// Starts a command as GNU's `popen` starts it through `/bin/sh`: in a new shell that has of the caller what a program has ([`Inherited`]).
-/// @param context: the running built-in; @param command: the command, as written: `/bin/sh` would see no Windows path rewriting either; @param pipe: the end of a pipe it has, and in place of which descriptor.
+/// @param context: the running built-in; @param command: the command, as written: `/bin/sh` would see no Windows path rewriting either; @param more: variables that it gets beside those of the shell; @param pipe: the end of a pipe it has, and in place of which descriptor.
 fn start<SE: ShellExtensions>(
     context: &ExecutionContext<'_, SE>,
     command: &str,
+    more: &[(&str, &str)],
     pipe: Option<(ShellFd, OpenFile)>,
 ) -> Result<Running, String> {
     let mut inherited = Inherited::of(context);
+    inherited.vars.extend(more.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())));
     if let Some((fd, end)) = pipe {
         inherited.files.retain(|(held, _)| *held != fd);
         inherited.files.push((fd, end));
