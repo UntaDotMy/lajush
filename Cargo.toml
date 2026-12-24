@@ -37,11 +37,9 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.comm",
     "coreutils.csplit",
     "coreutils.dd",
-    "coreutils.df",
     "coreutils.dir",
     "coreutils.dircolors",
     "coreutils.dirname",
-    "coreutils.du",
     "coreutils.echo",
     "coreutils.env",
     "coreutils.expand",
@@ -159,9 +157,7 @@ ureq.opt-level = "s"
 ureq-proto.opt-level = "s"
 uu_csplit.opt-level = "s"
 uu_dd.opt-level = "s"
-uu_df.opt-level = "s"
 uu_dircolors.opt-level = "s"
-uu_du.opt-level = "s"
 uu_env.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"

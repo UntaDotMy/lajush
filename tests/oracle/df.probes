@@ -1,0 +1,22 @@
+# Replayed through lajush by tests/engine.rs; recorded with GNU coreutils by
+# .github/workflows/oracle.yml. `r` runs a command, and shows what it says on
+# both streams in their order, and its status.
+# Which columns
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df --output=fstype,target /proc; r df --output=target /; r df --output=file,target / /proc; r df --output=target,file,fstype /proc; r df --out=target /; r df --output=source /proc; r df --output=file .; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df -i --output .; r df --output -i .; r df -P --output .; r df --output -P .; r df -T --output .; r df --output -T .; r df -P -i --output .; r df -iP --output=x .; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df --output=no .; r df --output= .; r df --output=source,,target .; r df --output=target,source,target .; r df --output=target --output=target .; r df --output=TARGET .; r df --output=target --output=file /; cd ../..; rm -rf t
+# Heads
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; for o in '' -h -H -i -T -P -PT -Pi -iT -k -m -hT -Ph; do df $o / | head -n 1 | tr -s ' '; done; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; for b in 1 512 1K 1000 1024 1M 1000000 1024000 3000 10240 K KB KiB M MB si human 1G "'1" "'1K"; do df -B $b --output=size / | head -n 1 | tr -d ' '; df -P -B "$b" / | head -n 1 | tr -s ' '; done; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; DF_BLOCK_SIZE=1M df / | head -n 1 | tr -s ' '; BLOCK_SIZE=human df / | head -n 1 | tr -s ' '; BLOCKSIZE=512 df / | head -n 1 | tr -s ' '; DF_BLOCK_SIZE=x df / | head -n 1 | tr -s ' '; DF_BLOCK_SIZE=human df -P / | head -n 1 | tr -s ' '; POSIXLY_CORRECT=1 df / | head -n 1 | tr -s ' '; POSIXLY_CORRECT=1 df -P / | head -n 1 | tr -s ' '; DF_BLOCK_SIZE=human df --output=size / | tr -d ' ' | head -n 1; cd ../..; rm -rf t
+# Which file systems
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df -t no; r df -t no .; r df --total -t no .; r df -t proc -x proc; r df -t a -t b -x b -x a /; r df -x proc /proc; r df -t proc --output=target /proc / ; r df -F proc --output=target /proc; r df -T -t proc /proc; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df --total --output=source,target /proc; r df --total --output=target /proc; r df --total --output=target,fstype,file /proc /proc; r df -h --total /proc; r df -i --total /proc; r df --total -P /proc; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df /proc; r df -T /proc; r df -i /proc; r df -h /proc; r df -P /proc; r df -a /proc; r df --sync /proc; r df --no-sync /proc; r df -v /proc; r df -B1K /proc /proc/self/status; r df --output /proc; cd ../..; rm -rf t
+# Files that are not there
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df no; r df --total no; r df ''; : > f; r df f/x; r df 'a b' "it's"; ln -s no l; r df l; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df no /proc; ln -s /proc p; r df --output=file,target p; r df --output=file p/ p/self 2>&1; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > 'a b'; : > $'c\td'; : > $'e\nf'; r df --output=file 'a b' $'c\td' $'e\nf'; cd ../..; rm -rf t
+# Options that are not known
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df --no /proc; r df --a /proc; r df --s /proc; r df --p /proc; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df -Z .; r df --t .; r df -B; r df -B0 .; r df -Bx .; r df -B1x .; r df --block-size=1x; r df -B 99999999999999999999; r df --total=1; r df -t; r df --type; cd ../..; rm -rf t

@@ -4132,6 +4132,8 @@ fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
         "readlink" | "realpath" => cmd.contains(" / /no-such; "),
         "rm" | "unlink" => cmd.contains("\\n"),
         "mv" => cmd.contains("r mv . d"),
+        "du" => cmd.contains("\\t"),
+        "df" => cmd.contains("/proc") || cmd.contains("\\t") || cmd.contains(" / ") || cmd.contains(" /; "),
         _ => false,
     }
 }
@@ -4306,6 +4308,48 @@ fn many_files_of_which_some_cannot_be_read() {
     );
 }
 
+/// `du` counts blocks, holes, folders that can be read only one at a time and more files than one reader takes; `df` and `find` know what is mounted.
+#[cfg(target_os = "linux")]
+#[test]
+fn space_on_linux() {
+    scripts_print(
+        "space",
+        &[
+            (
+                "mkdir d; head -c 100000 /dev/urandom > d/a; truncate -s 20M d/h; [ $(du -B512 d/a | cut -f1) = $(stat -c %b d/a) ] && echo blocks; \
+              [ $(du d/h | cut -f1) -lt 100 ] && echo holes; du -b d/h | cut -f1",
+                "blocks\nholes\n20971520\n",
+            ),
+            (
+                "for i in 1 2 3; do mkdir -p m/$i/s; (cd m/$i/s; seq 5000 | xargs touch); done; du --inodes -S m | sort -k2; ln m/1/s/1 m/2/one; du --inodes -s m; [ $(du -s m | cut -f1) = $(du m | tail -n 1 | cut -f1) ] && echo same",
+                "1\tm\n1\tm/1\n5001\tm/1/s\n1\tm/2\n5001\tm/2/s\n1\tm/3\n5001\tm/3/s\n15007\tm\nsame\n",
+            ),
+            (
+                "a=$(printf 'x%.0s' {1..200}); (for i in {1..18}; do mkdir $a; cd $a; done; echo 12345 > f); du -b $a | tail -n 1 | cut -f1; du $a | wc -l; find $a | wc -l",
+                "6\n18\n19\n",
+            ),
+            ("mkdir -p w/{1..30}/{1..5}; (ulimit -n 14; du --inodes -s w; echo $?)", "181\tw\n0\n"),
+            (
+                "timeout 0.01 du / > /dev/null 2>&1; echo $?; du -a /usr 2> /dev/null | head -n 1 > /dev/null; echo ${PIPESTATUS[0]}",
+                "124\n141\n",
+            ),
+            ("df --output=fstype,target /proc | tail -n 1; df -t proc /proc | wc -l; df -a | grep -c ' /proc$'", "proc /proc\n2\n1\n"),
+            (
+                "[ $(df --output=size -B1 . | tail -n 1) -gt 0 ] && echo size; [ $(df --output=itotal . | tail -n 1) != x ] && echo files; df /dev/null | wc -l",
+                "size\nfiles\n2\n",
+            ),
+            (
+                "find /proc -maxdepth 0 -fstype proc; find /proc -maxdepth 0 -printf '%F\\n'; find . -maxdepth 0 -fstype proc; [ $(find . -maxdepth 0 -printf %F) = $(df --output=fstype . | tail -n 1) ] && echo same",
+                "/proc\nproc\nsame\n",
+            ),
+            (
+                "printf hi > f; du -bL /dev/stdin < f; du -bD /dev/fd/3 3< f; du /dev/stdin < f; [ \"$(df --output=target /dev/stdin < f)\" = \"$(df --output=target f)\" ] && echo same; echo a | du -bL /dev/stdin",
+                "2\t/dev/stdin\n2\t/dev/fd/3\n0\t/dev/stdin\nsame\n0\t/dev/stdin\n",
+            ),
+        ],
+    );
+}
+
 /// The names of open files reach what the shell has open, not what this process has, in tests, redirections and arguments.
 #[test]
 fn names_of_open_files() {
@@ -4345,6 +4389,46 @@ fn process_substitutions() {
             (
                 "f() { cat \"$1\" \"$2\"; }; f <(echo 1) <(cat <(echo 2)); { echo out; echo err >&2; } 2> >(sed 's/^/2: /') | cat",
                 "1\n2\nout\n2: err\n",
+            ),
+        ],
+    );
+}
+
+/// `du` counts a file of several names once and goes into no junction, `df` shows the drives, and paths may have any length.
+#[cfg(windows)]
+#[test]
+fn space_on_windows() {
+    let deep = format!("d/{}", ["a".repeat(100), "b".repeat(100), "c".repeat(100)].join("/"));
+    scripts_print(
+        "space",
+        &[
+            (
+                &format!("mkdir -p {deep}; printf 12345 > {deep}/f; du -b d | tail -n 1; du -ab d | wc -l; du -b {deep}/f | cut -f1"),
+                "5\td\n5\n5\n",
+            ),
+            (
+                "mkdir a b; printf 12345 > a/f; ln a/f a/g; ln a/f b/h; du -bs a b; du -bsl a b; du --inodes -s a",
+                "5\ta\n0\tb\n10\ta\n5\tb\n2\ta\n",
+            ),
+            (
+                "mkdir a; printf 123 > a/f; cmd //c 'mklink /J j a' > /dev/null; mkdir k; mv j k; du -ab k | wc -l; du -abL k | grep -c '^3'; rm k/j; cat a/f",
+                "2\n3\n123",
+            ),
+            (
+                "head -c 1000000 /dev/urandom > f; [ $(du -k f | cut -f1) -ge 976 ] && echo blocks; for i in 1 2 3; do mkdir -p m/$i; (cd m/$i; seq 2000 | xargs touch); done; du --inodes -s m",
+                "blocks\n6004\tm\n",
+            ),
+            (
+                "df . | tail -n 1 | grep -c ' [A-Za-z]:/$'; [ \"$(df --output=target . | tail -n 1)\" = \"$(df --output=source . | tail -n 1)/\" ] && echo drive; df | tail -n +2 | grep -c \"^$(df --output=source . | tail -n 1) \"",
+                "1\ndrive\n1\n",
+            ),
+            (
+                "[ $(find . -maxdepth 0 -printf %F) = $(df --output=fstype . | tail -n 1) ] && echo same; df --total . | wc -l; df -i . > /dev/null; echo $?; df no; echo $?",
+                "same\n3\n0\ndf: no: No such file or directory\n1\n",
+            ),
+            (
+                "mkdir d; echo 1 > d/f; ln -s d/f l; stat -c %s l; du -b l; ls -l l | cut -d' ' -f5; find l -printf '%s\\n'; stat d/f/x; du d/f/x; ls d/f/x; echo $?",
+                "3\n3\tl\n3\n3\nstat: cannot stat 'd/f/x': Not a directory\ndu: cannot access 'd/f/x': Not a directory\nls: cannot access 'd/f/x': Not a directory\n2\n",
             ),
         ],
     );

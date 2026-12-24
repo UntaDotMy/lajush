@@ -500,6 +500,11 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
                 self.status = COMMAND_FAILED;
                 return;
             }
+            Ended::Failed(why) => {
+                let _ = self.err.write_all(&rawbytes::encode(&format!("{why}\n")));
+                self.status = COMMAND_FAILED;
+                return;
+            }
             Ended::Killed(_) if self.shell.signals().root().ending().is_some() => return self.end_with(COMMAND_KILLED),
             Ended::Killed(signal) => (COMMAND_KILLED, format!("{name}: terminated by signal {signal}")),
             Ended::NotRun(status, why) => (status, format!("failed to run command {}: {why}", gnu_quote(name))),

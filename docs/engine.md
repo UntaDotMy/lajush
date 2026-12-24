@@ -15,7 +15,7 @@ lajush's shell is [brush](https://github.com/reubeno/brush), a bash-compatible s
 | `brush-parser` | Reading: words, quotes, here-documents, arithmetic, patterns, aliases. |
 | `brush-core` | Running: variables, expansion, functions, pipelines, jobs, traps, redirections, limits. |
 | `brush-builtins` | `cd`, `declare`, `read`, `printf`, `trap`, `wait`, `ulimit` and the other built-in commands of bash. |
-| `brush-coreutils-builtins` | The uutils coreutils (`md5sum`, `od`, `df`, …) as commands inside the process. |
+| `brush-coreutils-builtins` | The uutils coreutils (`md5sum`, `od`, `split`, …) as commands inside the process. |
 
 What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, `kill`, …) is lajush's own, in `src/`: see [Commands](commands.md) and [File tools](file-tools.md).
 

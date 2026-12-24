@@ -33,6 +33,9 @@ concurrency:
   group: seamless-repeat-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_BUILD_WARNINGS: deny
+
 jobs:
   linux-20x:
     runs-on: ubuntu-latest

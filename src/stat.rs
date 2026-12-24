@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::time::SystemTime;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, link_text, os_error_text, quote};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, link_text, os_error_text, quote, unix_error};
 use crate::clock;
 use crate::ls::{Stat, device_numbers, exec_extension, stat_mode_string};
 use crate::tool::{Io, broken_pipe, tool, unknown_option};
@@ -82,7 +82,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         let info = match crate::ls::win::stat(&path, follow, true) {
             Ok(s) => s,
             Err(e) => {
-                io.complain("stat", &format!("cannot stat {}: {}", quote(name), os_error_text(&e)));
+                io.complain("stat", &format!("cannot stat {}: {}", quote(name), os_error_text(&unix_error(&path, e))));
                 status = 1;
                 continue;
             }
