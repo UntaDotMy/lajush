@@ -687,6 +687,9 @@ the numbers.
 
 ### Fixed
 
+- On Windows, what nests deep (3,000 brackets in `[[ … ]]`) could now and then end
+  lajush with a stack overflow. The first new piece of stack could leave its own
+  limit behind as that of the thread, which then seemed to have room without end.
 - A script named `worker` or `core`, or like a bundled command (`seq`, `vdir`),
   is one: a lajush that stands in as `bash` took the name for work of its own.
   For the same reason `vdir` failed in a folder that has a file of that name.
