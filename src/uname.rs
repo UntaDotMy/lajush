@@ -1,5 +1,5 @@
 //! In-process `uname`, `arch` and `nproc`, after GNU coreutils 9.12.
-//! On Windows `uname` answers as Git Bash does (`MINGW64_NT-10.0-26100`, `Msys`), which scripts look for to tell Windows apart; the release is that of Windows.
+//! On Windows `uname` answers as Git Bash does (`MINGW64_NT-10.0-26100`, with `-ARM64` on such a machine, and `Msys`), which scripts look for to tell Windows apart; the release is that of Windows.
 
 use std::io::Write;
 
@@ -108,8 +108,19 @@ fn facts() -> std::io::Result<[String; 8]> {
     let (major, minor, build) = (of.dwMajorVersion, of.dwMinorVersion, of.dwBuildNumber);
     let node = std::env::var("COMPUTERNAME").unwrap_or_else(|_| UNKNOWN.to_owned());
     let unknown = || UNKNOWN.to_owned();
-    let kernel = format!("MINGW64_NT-{major}.{minor}-{build}");
+    let kernel = format!("MINGW64_NT-{major}.{minor}-{build}{}", if is_arm() { "-ARM64" } else { "" });
     Ok([kernel, node, format!("{major}.{minor}.{build}"), format!("Build {build}"), machine(), unknown(), unknown(), "Msys".to_owned()])
+}
+
+/// Whether the machine itself is an ARM one, whatever this program was built for.
+#[cfg(windows)]
+fn is_arm() -> bool {
+    use windows_sys::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_ARM64;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+    let (mut program, mut machine) = (0, 0);
+    // SAFETY: the handle always is this process, and both numbers live through the call.
+    let is_told = unsafe { IsWow64Process2(GetCurrentProcess(), &raw mut program, &raw mut machine) } != 0;
+    is_told && machine == IMAGE_FILE_MACHINE_ARM64
 }
 
 /// The kind of machine this program was built for.

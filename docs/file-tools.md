@@ -139,7 +139,7 @@ Both do what GNU's do, but for this:
 - `env --ignore-signal`, `--block-signal`, `--default-signal` and `--list-signal-handling` go to the system's `env`. Windows has no signals; there they change nothing.
 - `env -a NAME` gives a program that name. A command of lajush's cannot tell it, so the system's program runs where there is one.
 - On Windows `env -i` leaves `SYSTEMROOT`, `SYSTEMDRIVE` and `WINDIR`, without which no program starts there; Cygwin does the same.
-- On Windows `uname`, `$OSTYPE` and `$MACHTYPE` give what Git's bash gives (`MINGW64_NT-10.0-26100`, `msys`, `x86_64-pc-msys`), which is what scripts ask for.
+- On Windows `uname`, `$OSTYPE` and `$MACHTYPE` give what Git's bash gives (`MINGW64_NT-10.0-26100`, with `-ARM64` on such a machine; `msys`; `x86_64-pc-msys`), which is what scripts ask for. The bash of Git 2.56 says `cygwin` where all before it said `msys`; lajush stays with `msys`, which scripts written for Git Bash look for.
 
 ### Searching with several threads
 

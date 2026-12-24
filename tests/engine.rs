@@ -3166,7 +3166,7 @@ fn non_utf8_argument_bytes() {
             (r"[ -f $'no\x80.txt' ] && echo yes", "yes\n"),
             (r"echo $'no\x80'*.txt", if cfg!(windows) { "no\u{FFFD}*.txt\n" } else { "no\u{FFFD}.txt\n" }),
             (r"printf '%s' $'zz\x80'* | od -An -tx1", " 7a 7a 80 2a\n"),
-            (r"X=$'a\x80' printenv X | od -An -tx1", if cfg!(windows) { " 61 ef bf bd 0a\n" } else { " 61 80 0a\n" }),
+            (r"X=$'a\x80' printenv X | od -An -tx1", " 61 80 0a\n"),
             (r"./p.exe run 'echo hi'", "hi\n"),
             (r"./$'p\x80.exe' run 'echo hi'", "hi\n"),
         ],
@@ -4576,7 +4576,6 @@ fn a_path_through_a_file_is_no_folder() {
         "realpath f/x/y",
         "sort -o f/x f",
         "uniq f f/x",
-        "tee f/x < /dev/null",
         "sed 'w f/x' f",
         "awk '{ print > \"f/x\" }' f",
         "tr a b < f/x",
@@ -4633,21 +4632,26 @@ fn env_runs_the_tools_of_lajush() {
                 "PATH=/nowhere; echo 'b a' > f; env du -b f; env LC_ALL=C sort f; env -i cat f; env wc -w < f; env nohup env cat f",
                 "4\tf\nb a\nb a\n2\nb a\n",
             ),
-            ("PATH=/nowhere; env -C / pwd; env nosuch; echo $?", "/\nenv: 'nosuch': No such file or directory\n127\n"),
+            (
+                "PATH=/nowhere; mkdir d; [[ $(env -C d pwd) = */d ]] && echo d; env nosuch; echo $?",
+                "d\nenv: 'nosuch': No such file or directory\n127\n",
+            ),
             ("f() { echo no; }; export -f f; env f; echo $?", "env: 'f': No such file or directory\n127\n"),
             ("[ $(uname -m) = $(arch) ] && echo same; [ $(nproc) -gt 0 ] && echo some", "same\nsome\n"),
         ],
     );
 }
 
-/// Scripts tell Windows by the answers of `uname` and `$OSTYPE`: they are those of Git's bash, whose version alone may differ.
+/// Scripts tell Windows by the answers of `uname`, which are those of Git's bash, and by `$OSTYPE`, which is the `msys` that it has said up to Git 2.55; since then it says `cygwin`.
 #[cfg(windows)]
 #[test]
 fn the_system_is_named_as_in_git_bash() {
-    let script = "uname -s; uname -o; echo $OSTYPE; case $MACHTYPE in *-pc-msys) echo msys;; esac; uname | cut -d- -f1";
+    let script = "uname -s; uname -o; uname | cut -d- -f1";
     let git = Command::new(r"C:\Program Files\Git\bin\bash.exe").args(["-c", script]).output().expect("Git is there on the runners");
     let own = lajush_in(&fresh_dir("system_name"), &["run", script]);
     assert_eq!(own.stdout, String::from_utf8_lossy(&git.stdout), "{}", String::from_utf8_lossy(&git.stderr));
+    let own = lajush_in(&fresh_dir("system_type"), &["run", "echo $OSTYPE ${MACHTYPE#*-}"]);
+    assert_eq!(own.stdout, "msys pc-msys\n");
 }
 
 /// Windows tells files apart, whose they are and whether one changed since it was read, in ways of its own.

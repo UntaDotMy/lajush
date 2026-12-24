@@ -250,8 +250,8 @@ fn is_binary(sample: &[u8]) -> bool {
     sample[..end.unwrap_or(sample.len())].contains(&0)
 }
 
-/// Returns the error that Unix has for a path: Windows finds nothing below a file, where Unix says
-/// that this is no folder.
+/// Returns the error that Unix has for a path: below a file Windows finds nothing, or takes the
+/// name to be wrong, where Unix says that this is no folder.
 ///
 /// # Arguments
 ///
@@ -259,7 +259,10 @@ fn is_binary(sample: &[u8]) -> bool {
 /// * `error` - What the system said.
 pub fn unix_error(path: &Path, error: std::io::Error) -> std::io::Error {
     let is_below_file = cfg!(windows)
-        && error.kind() == std::io::ErrorKind::NotFound
+        && matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+        )
         && path
             .ancestors()
             .skip(1)

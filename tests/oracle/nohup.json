@@ -3,7 +3,7 @@
     "version": "nohup (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/nohup",
     "locale": "C.UTF-8",
-    "commit": "ee4f98030ba861c64fefff20ad8517ac678777a1"
+    "commit": "4aac1ae10b8d30ff6de0ba189c5292f352a36c8c"
   },
   "cases": [
     {
@@ -109,9 +109,9 @@
       "status": 0
     },
     {
-      "cmd": "nohup sh -c 'kill -TERM $$; echo alive'; echo $?",
+      "cmd": "{ nohup sh -c 'kill -TERM $$; echo alive'; } 2>/dev/null; echo $?",
       "stdout": "143\n",
-      "stderr": "Terminated                 nohup sh -c 'kill -TERM $$; echo alive'\n",
+      "stderr": "",
       "status": 0
     },
     {

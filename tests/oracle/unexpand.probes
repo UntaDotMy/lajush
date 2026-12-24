@@ -1,0 +1,59 @@
+unexpand words.txt | od -c
+unexpand blanks.txt | od -c
+unexpand ws.txt | od -c
+unexpand -a words.txt | od -c
+unexpand -a blanks.txt | od -c
+unexpand -a ws.txt | od -c
+unexpand --all words.txt | od -c
+unexpand --all blanks.txt | od -c
+unexpand --all ws.txt | od -c
+unexpand -t 4 words.txt | od -c
+unexpand -t 4 blanks.txt | od -c
+unexpand -t 4 ws.txt | od -c
+unexpand -t 3,7,11 words.txt | od -c
+unexpand -t 3,7,11 blanks.txt | od -c
+unexpand -t 3,7,11 ws.txt | od -c
+unexpand -t 4,/8 words.txt | od -c
+unexpand -t 4,/8 blanks.txt | od -c
+unexpand -t 4,/8 ws.txt | od -c
+unexpand -t 4,+8 words.txt | od -c
+unexpand -t 4,+8 blanks.txt | od -c
+unexpand -t 4,+8 ws.txt | od -c
+unexpand --first-only words.txt | od -c
+unexpand --first-only blanks.txt | od -c
+unexpand --first-only ws.txt | od -c
+unexpand -a --first-only words.txt | od -c
+unexpand -a --first-only blanks.txt | od -c
+unexpand -a --first-only ws.txt | od -c
+unexpand -t 4 --first-only words.txt | od -c
+unexpand -t 4 --first-only blanks.txt | od -c
+unexpand -t 4 --first-only ws.txt | od -c
+unexpand -3 words.txt | od -c
+unexpand -3 blanks.txt | od -c
+unexpand -3 ws.txt | od -c
+unexpand -t 1 words.txt | od -c
+unexpand -t 1 blanks.txt | od -c
+unexpand -t 1 ws.txt | od -c
+unexpand -t 2 words.txt | od -c
+unexpand -t 2 blanks.txt | od -c
+unexpand -t 2 ws.txt | od -c
+printf '        a       b   c        d\n' | unexpand | od -c
+printf '        a       b   c        d\n' | unexpand -a | od -c
+printf '        a       b   c        d\n' | unexpand -t 4 | od -c
+printf '  \t  a \t b\n' | unexpand | od -c
+printf '  \t  a \t b\n' | unexpand -a | od -c
+printf '1234567 9\n1234567  a\n' | unexpand -a | od -c
+printf '        \n       \n    ' | unexpand | od -c
+printf '        \n       \n    ' | unexpand -t 4 | od -c
+printf 'a\b\b        b\n' | unexpand -a | od -c
+printf '\303\251       x\n\346\227\245      y\n' | unexpand -a | od -c
+printf '    a\0    b\n' | unexpand -t 4 | od -c
+printf '        a' > n1; unexpand n1 words.txt | od -c; rm n1
+unexpand -t 0 words.txt; echo $?
+unexpand -t x words.txt; echo $?
+unexpand -t 4,2 words.txt; echo $?
+unexpand -t /4,8 words.txt; echo $?
+unexpand -q words.txt; echo $?
+unexpand nosuch words.txt; echo $?
+unexpand sub; echo $?
+unexpand - < blanks.txt | od -c

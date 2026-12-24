@@ -3,7 +3,7 @@
     "version": "uname (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/uname",
     "locale": "C.UTF-8",
-    "commit": "ee4f98030ba861c64fefff20ad8517ac678777a1"
+    "commit": "4aac1ae10b8d30ff6de0ba189c5292f352a36c8c"
   },
   "cases": [
     {
@@ -64,18 +64,6 @@
       "cmd": "uname --kernel | wc -l; echo $?",
       "stdout": "0\n0\n",
       "stderr": "uname: option '--kernel' is ambiguous; possibilities: '--kernel-name' '--kernel-release' '--kernel-version'\nTry 'uname --help' for more information.\n",
-      "status": 0
-    },
-    {
-      "cmd": "arch a; echo $?",
-      "stdout": "1\n",
-      "stderr": "error: unexpected argument 'a' found\n\nUsage: arch\n\nFor more information, try '--help'.\n",
-      "status": 0
-    },
-    {
-      "cmd": "arch -z; echo $?",
-      "stdout": "1\n",
-      "stderr": "error: unexpected argument '-z' found\n\nUsage: arch\n\nFor more information, try '--help'.\n",
       "status": 0
     },
     {

@@ -1,0 +1,31 @@
+echo hi | tee
+echo hi | tee n1; cat n1; rm n1
+echo hi | tee n1 n2; cat n1 n2; rm n1 n2
+echo hi | tee -; ls - 2>/dev/null; rm ./-
+echo hi | tee n1 n1; cat n1; rm n1
+printf 'long text\n' > n1; echo hi | tee n1; cat n1; rm n1
+echo a > n1; echo b | tee -a n1; cat n1; rm n1
+echo a > n1; echo b | tee --append n1 n2; cat n1 n2; rm n1 n2
+echo hi | tee sub; echo $?
+echo hi | tee sub n1; echo $?; cat n1; rm n1
+echo hi | tee nosuch/x; echo $?
+echo hi | tee nosuch/x n1; echo $?; cat n1; rm n1
+echo hi | tee s1.txt/x; echo $?
+echo hi | tee ''; echo $?
+echo hi | tee -q; echo $?
+echo hi | tee -i n1; rm n1
+echo hi | tee -p n1; rm n1
+echo hi | tee --output-error n1; rm n1
+echo hi | tee --output-error=warn n1; rm n1
+echo hi | tee --output-error=warn-nopipe n1; rm n1
+echo hi | tee --output-error=exit n1; rm n1
+echo hi | tee --output-error=exit-nopipe n1; rm n1
+echo hi | tee --output-error=x n1; echo $?
+echo hi | tee --output-error= n1; echo $?
+echo hi | tee --output-error=e n1; echo $?
+echo hi | tee --output-error=exit sub n1; echo $?; ls n1 2>/dev/null; echo done
+echo hi | tee --output-error=warn sub n1; echo $?; cat n1; rm n1
+yes | head -c 300000 | tee n1 | cksum; cksum < n1; rm n1
+printf 'a\0b' | tee n1 | od -c; od -c n1; rm n1
+tee n1 < /dev/null; wc -c n1; rm n1
+echo hi | tee > n1 n2; cat n1 n2; rm n1 n2
