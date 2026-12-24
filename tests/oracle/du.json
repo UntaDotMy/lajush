@@ -3,7 +3,7 @@
     "version": "du (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/du",
     "locale": "C.UTF-8",
-    "commit": "4f266c416d19d9574c951a9ffb53c79923b77021"
+    "commit": "ca3f09e27fe0cefad2c178e38bd74d3a3bd66445"
   },
   "cases": [
     {
@@ -37,8 +37,8 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -b0 d/e d/g | tr '\\0' '\\n' | sort -k2; r du -b d/a d/a; r du -bl d/a d/a; r du -bc d/a d; r du -b d d/e; r du -bs d/e d; r du -b d/ ; r du -b d//; r du -b ./d/e/; r du -b d/e/.; cd d; r du -b; r du -sb; r du -b ../d/e; cd ..; cd ../..; rm -rf t",
-      "stdout": "[0]\n2000\td/e\n31\td/g\n100\td/a\n[0]\n100\td/a\n100\td/a\n[0]\n100\td/a\n31\td/g\n2000\td/e\n2031\td\n2131\ttotal\n[0]\n31\td/g\n2000\td/e\n2131\td\n[0]\n2000\td/e\n131\td\n[0]\n31\td/g\n2000\td/e\n2131\td/\n[0]\n31\td/g\n2000\td/e\n2131\td/\n[0]\n2000\t./d/e/\n[0]\n2000\td/e/.\n[0]\n31\t./g\n2000\t./e\n2131\t.\n[0]\n2131\t.\n[0]\n2000\t../d/e\n[0]\n",
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -b0 d/e d/g | tr '\\0' '\\n' | sort -k2; r du -b d/a d/a; r du -bl d/a d/a; r du -bc d/a d | sort -k2; r du -b d d/e | sort -k2; r du -bs d/e d; r du -b d/ | sort -k2; r du -b d// | sort -k2; r du -b ./d/e/; r du -b d/e/.; cd d; r du -b | sort -k2; r du -sb; r du -b ../d/e; cd ..; cd ../..; rm -rf t",
+      "stdout": "[0]\n2000\td/e\n31\td/g\n100\td/a\n[0]\n100\td/a\n100\td/a\n[0]\n[0]\n2031\td\n100\td/a\n2000\td/e\n31\td/g\n2131\ttotal\n[0]\n2131\td\n2000\td/e\n31\td/g\n2000\td/e\n131\td\n[0]\n[0]\n2131\td/\n2000\td/e\n31\td/g\n[0]\n2131\td/\n2000\td/e\n31\td/g\n2000\t./d/e/\n[0]\n2000\td/e/.\n[0]\n[0]\n2131\t.\n2000\t./e\n31\t./g\n2131\t.\n[0]\n2000\t../d/e\n[0]\n",
       "stderr": "",
       "status": 0
     },
@@ -97,8 +97,8 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; touch -d '2001-02-03 04:05:06.789 UTC' d/a; find d ! -name a -exec touch -d '2000-01-01 UTC' {} +; r env TZ=UTC0 du -b --time d; r env TZ=UTC0 du -b --time --time-style=full-iso d/a; r env TZ=UTC0 du -b --time --time-style=iso d/a; r env TZ=UTC0 du -b --time --time-style=+%Y/%m/%d-%H d/a d/e; r env TZ=UTC0 du -bS --time d/g d; r env TZ=UTC0 du -bc --time d/e d/a; TIME_STYLE=iso r env TZ=UTC0 du -b --time d/a; r env TZ=EST5 du -b --time d/a; TIME_STYLE=posix-iso r env TZ=UTC0 du -b --time d/a; cd ../..; rm -rf t",
-      "stdout": "31\t2000-01-01 00:00\td/g\n2000\t2000-01-01 00:00\td/e\n2131\t2001-02-03 04:05\td\n[0]\n100\t2001-02-03 04:05:06.789000000 +0000\td/a\n[0]\n100\t2001-02-03\td/a\n[0]\n100\t2001/02/03-04\td/a\n2000\t2000/01/01-00\td/e\n[0]\n31\t2000-01-01 00:00\td/g\n2000\t2000-01-01 00:00\td/e\n100\t2001-02-03 04:05\td\n[0]\n2000\t2000-01-01 00:00\td/e\n100\t2001-02-03 04:05\td/a\n2100\t2001-02-03 04:05\ttotal\n[0]\n100\t2001-02-03\td/a\n[0]\n100\t2001-02-02 23:05\td/a\n[0]\n100\t2001-02-03\td/a\n[0]\n",
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; touch -d '2001-02-03 04:05:06.789 UTC' d/a; find d ! -name a -exec touch -d '2000-01-01 UTC' {} +; TZ=UTC0 r du -b --time d | sort -k2; TZ=UTC0 r du -b --time --time-style=full-iso d/a; TZ=UTC0 r du -b --time --time-style=iso d/a; TZ=UTC0 r du -b --time --time-style=+%Y/%m/%d-%H d/a d/e; TZ=UTC0 r du -bS --time d/g d | sort -k2; TZ=UTC0 r du -bc --time d/e d/a; TZ=UTC0 TIME_STYLE=iso r du -b --time d/a; TZ=EST5 r du -b --time d/a; TZ=UTC0 TIME_STYLE=posix-iso r du -b --time d/a; cd ../..; rm -rf t",
+      "stdout": "[0]\n2000\t2000-01-01 00:00\td/e\n31\t2000-01-01 00:00\td/g\n2131\t2001-02-03 04:05\td\n100\t2001-02-03 04:05:06.789000000 +0000\td/a\n[0]\n100\t2001-02-03\td/a\n[0]\n100\t2001/02/03-04\td/a\n2000\t2000/01/01-00\td/e\n[0]\n[0]\n2000\t2000-01-01 00:00\td/e\n31\t2000-01-01 00:00\td/g\n100\t2001-02-03 04:05\td\n2000\t2000-01-01 00:00\td/e\n100\t2001-02-03 04:05\td/a\n2100\t2001-02-03 04:05\ttotal\n[0]\n100\t2001-02-03\td/a\n[0]\n100\t2001-02-02 23:05\td/a\n[0]\n100\t2001-02-03\td/a\n[0]\n",
       "stderr": "",
       "status": 0
     },
