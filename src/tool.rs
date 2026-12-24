@@ -10,7 +10,7 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
-use crate::builtin_io::{About, BROKEN_PIPE_STATUS, device, os_error_text, system_file};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, named_stream, os_error_text, system_file};
 use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
@@ -62,7 +62,7 @@ impl Io<'_> {
         (self.followed)(name)
     }
 
-    /// Opens a file to be written from its start, or what the command has open under the name. @param name: the file.
+    /// Opens a file to be written from its start, or the pipe or device that the command has open under the name. @param name: the file.
     pub fn create(&self, name: &str) -> io::Result<Box<dyn Write>> {
         match self.shell_file(name) {
             Some(file) => Ok(Box::new(file)),
@@ -122,17 +122,12 @@ impl Io<'_> {
 
     /// What reads a name that stands for a device or a descriptor of the shell, if it is one. @param name: an input operand.
     pub fn device(&self, name: &str) -> Option<Box<dyn Read>> {
-        self.input_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
+        self.shell_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
     }
 
-    /// The open file that a name stands for, if it names a device or a descriptor of the shell. @param name: an operand.
+    /// The open file that a name stands for, if it names a device or a descriptor of the shell; no regular file, which is opened by its path. @param name: an operand.
     pub fn shell_file(&self, name: &str) -> Option<OpenFile> {
         (self.open_device)(name)
-    }
-
-    /// What [`Io::shell_file`] gives, for a command that reads it: no regular file, which is opened by its path, as Linux does it, and so read from its start again. @param name: an input operand.
-    pub fn input_file(&self, name: &str) -> Option<OpenFile> {
-        self.shell_file(name).filter(|file| !file.is_regular_file())
     }
 
     /// The file standard input is, for the questions only the system answers; none for the shell's own streams.
@@ -240,7 +235,7 @@ fn run_tool<SE: ShellExtensions>(
     run: fn(&mut Io, &[&str]) -> u8,
 ) -> Result<u8, PathBuf> {
     // @param name: the device.
-    let open_device = |name: &str| device(context, name);
+    let open_device = |name: &str| named_stream(context, name);
     // @param name: a file.
     let absolute = |name: &str| crate::builtin_io::own_path(context, name);
     // @param name: a file.

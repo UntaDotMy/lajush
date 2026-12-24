@@ -37,17 +37,21 @@ pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
+/// Removes an empty folder for a command. @param path: the folder.
+pub(crate) fn remove_folder(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return until_free(ANY, path, path, || std::fs::remove_dir(path));
+    #[cfg(not(windows))]
+    std::fs::remove_dir(path)
+}
+
 /// Tries again while another program has a file open. @param limit: for how long; @param from: the file; @param to: the one it takes the place of, or itself; @param act: does it.
 #[cfg(windows)]
 fn until_free(limit: Duration, from: &Path, to: &Path, act: impl Fn() -> io::Result<()>) -> io::Result<()> {
     let start = Instant::now();
     let mut pause = Duration::from_millis(1);
     loop {
-        let done = act();
-        if let Err(e) = &done {
-            crate::probe!("PROBE try {from:?} {to:?} raw {:?} held {} after {:?}", e.raw_os_error(), is_held(e, from, to), start.elapsed());
-        }
-        match done {
+        match act() {
             Err(e) if is_held(&e, from, to) && start.elapsed() < limit => {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_millis(50));
@@ -85,6 +89,7 @@ mod tests {
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::PathBuf;
     use std::time::Duration;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
     /// An empty folder for a test, and two files in it. @param name: the test's own part of its name.
     fn two_files(name: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -132,6 +137,24 @@ mod tests {
             assert_eq!(std::fs::read_to_string(dir.join("new").join("from")).unwrap(), "new", "{end}");
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    /// A folder is removed as soon as nobody lists it.
+    #[test]
+    fn a_folder_that_is_listed_for_a_moment_is_waited_for() {
+        let (dir, _, _) = two_files("listed");
+        let folder = dir.join("d");
+        std::fs::create_dir(&folder).unwrap();
+        let mut asked = OpenOptions::new();
+        let scanner = asked.read(true).share_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&folder).unwrap();
+        let reading = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            drop(scanner);
+        });
+        super::remove_folder(&folder).unwrap();
+        reading.join().unwrap();
+        assert!(!folder.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file that stays open is told of after the time a command waits, and nothing was changed.

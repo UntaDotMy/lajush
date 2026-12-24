@@ -38,7 +38,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::builtin_io::{
-    About, BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, input_device, maybe_quote, os_error_text, quote, read_some,
+    About, BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote, read_some,
     regular_file,
 };
 use crate::count;
@@ -597,7 +597,7 @@ fn run<SE: ShellExtensions>(
                 },
                 None => stream_part(&mut context.stdin(), o, sep, &mut AtOnce(&mut out)),
             }
-        } else if let Some(mut file) = input_device(context, name) {
+        } else if let Some(mut file) = named_stream(context, name) {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
             stream_part(&mut file, o, sep, &mut AtOnce(&mut out))
         } else {

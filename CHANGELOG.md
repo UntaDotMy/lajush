@@ -807,9 +807,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,836
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,579
-  are answered as by bash, the other 257 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,849
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,593
+  are answered as by bash, the other 256 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -940,6 +940,8 @@ published version.
     what lajush itself has open: `[ -p /dev/stdin ]` in a pipeline was false,
     `[ -e /dev/fd/9 ]` true, `read x < /dev/fd/5` took lajush's own output, and
     `fetch -o /dev/stdout` wrote past the command's. They work on Windows too.
+    A regular file behind such a name is opened anew, as on Linux: `> /dev/stdout`
+    or `tee /dev/stdout` cuts it off, where the output used to be added to it.
   - **`fc`, `history` and `enable`.** `fc` can edit and run commands again (`-e`,
     `-s`), and `history` reads files, takes ranges and expands `!!`, `!N` and
     `!text` (`-r`, `-n`, `-p`, `-d 2-5`). In a script both failed, also after

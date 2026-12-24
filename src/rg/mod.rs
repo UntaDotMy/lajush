@@ -19,7 +19,7 @@ use ignore::types::{Types, TypesBuilder};
 use ignore::{DirEntry, Error, WalkBuilder};
 
 use self::flags::{Asked, By, Input, Mode, Options, Source, Type};
-use crate::builtin_io::{About, input_device, regular_file};
+use crate::builtin_io::{About, named_stream, regular_file};
 use crate::stop::Watched;
 use crate::walk::{Plan, Root, Want, error_text};
 
@@ -360,7 +360,7 @@ fn find<SE: ShellExtensions>(
             found.items.push(Item::Open("<stdin>".to_owned(), Mutex::new(place.context.try_fd(OpenFiles::STDIN_FD))));
             continue;
         }
-        if let Some(file) = input_device(place.context, given) {
+        if let Some(file) = named_stream(place.context, given) {
             found.single = false;
             found.items.push(Item::Open(given.to_owned(), Mutex::new(Some(file))));
             continue;

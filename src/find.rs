@@ -2203,9 +2203,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         let mut kids = Vec::new();
         let above: Arc<Path> = dir.fs().into();
         let name_at = dir.path.len() + usize::from(!dir.path.ends_with(is_separator));
-        let mut last = std::time::Instant::now();
         for item in fs::read_dir(&above)? {
-            crate::input::clock::add(5, last);
             let item = match item {
                 Ok(item) => item,
                 Err(e) => {
@@ -2244,9 +2242,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 fmeta: None,
                 stat: None,
             });
-            last = std::time::Instant::now();
         }
-        crate::input::clock::add(5, last);
         Ok(kids)
     }
 

@@ -8,18 +8,6 @@ use std::path::Path;
 
 use crate::builtin_io::{About, CHUNK};
 
-pub(crate) mod clock {
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    use std::time::Instant;
-    pub(crate) static T: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
-    pub(crate) fn add(at: usize, from: Instant) {
-        T[at].fetch_add(from.elapsed().as_nanos() as u64, Relaxed);
-    }
-    pub(crate) fn told() -> String {
-        T.iter().map(|t| format!(" {:.2}", t.swap(0, Relaxed) as f64 / 1e6)).collect()
-    }
-}
-
 /// A file opened to be read. One question to the system after the opening tells what it is, and the size it gives spares the read that would find the end: over thousands of small files each call counts.
 pub(crate) struct Source {
     file: File,
@@ -31,12 +19,8 @@ pub(crate) struct Source {
 impl Source {
     /// Opens a file; a folder is an error of the kind `IsADirectory`. @param path: where it is.
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        let a = std::time::Instant::now();
         let file = open(path)?;
-        clock::add(0, a);
-        let a = std::time::Instant::now();
         let meta = file.metadata()?;
-        clock::add(1, a);
         if meta.is_dir() { Err(folder()) } else { Ok(Self { file, meta, passed: 0, ended: false }) }
     }
 
@@ -72,9 +56,7 @@ impl Read for Source {
         if self.ended {
             return Ok(0);
         }
-        let a = std::time::Instant::now();
         let got = self.file.read(room)?;
-        clock::add(2, a);
         self.passed += got as u64;
         self.ended = (1..room.len()).contains(&got) && self.is_regular() && (1..=self.passed).contains(&self.meta.len());
         Ok(got)

@@ -568,7 +568,7 @@ fn nameless(io: &Io) -> io::Result<File> {
     std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE);
     let file = options.open(&path)?;
     #[cfg(unix)]
-    std::fs::remove_file(&path)?;
+    crate::busy::remove_file(&path)?;
     Ok(file)
 }
 

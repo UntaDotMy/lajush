@@ -34,7 +34,7 @@ pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
     let done = writable_for(to, || crate::busy::rename(from, to));
     #[cfg(windows)]
     if done.is_err() && to.symlink_metadata().is_ok_and(|meta| std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type())) {
-        std::fs::remove_dir(to)?;
+        crate::busy::remove_folder(to)?;
         return crate::busy::rename(from, to);
     }
     done
@@ -48,7 +48,7 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
         use std::os::windows::fs::FileTypeExt;
         match path.symlink_metadata().map(|meta| meta.file_type()) {
             Ok(kind) if kind.is_symlink() && names_folder(path) => return Err(io::ErrorKind::NotADirectory.into()),
-            Ok(kind) if kind.is_symlink_dir() => return std::fs::remove_dir(path),
+            Ok(kind) if kind.is_symlink_dir() => return crate::busy::remove_folder(path),
             Ok(kind) if kind.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
             _ => {}
         }
@@ -62,7 +62,7 @@ pub(crate) fn remove_folder(path: &Path) -> io::Result<()> {
     if path.symlink_metadata()?.is_symlink() {
         return Err(io::ErrorKind::NotADirectory.into());
     }
-    writable_for(path, || std::fs::remove_dir(path))
+    writable_for(path, || crate::busy::remove_folder(path))
 }
 
 /// Whether a path says that it is a folder, by a `/` at its end. @param path: the path.
@@ -462,9 +462,9 @@ pub(crate) fn device<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, na
     }
 }
 
-/// What [`device`] gives, for a command that reads it. A regular file is none here: it is opened by its path, as Linux does it, and so read from its start again.
+/// What [`device`] gives, for a command that opens it. A regular file is none here: it is opened by its path, as Linux does it, and so read from its start again, or cut off to be written anew.
 /// @param context: the running command; @param name: a file operand.
-pub(crate) fn input_device<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<OpenFile> {
+pub(crate) fn named_stream<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<OpenFile> {
     device(context, name).filter(|file| !file.is_regular_file())
 }
 

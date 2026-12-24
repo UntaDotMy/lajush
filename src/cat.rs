@@ -15,7 +15,7 @@ use brush_core::openfiles::OpenFiles;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, input_device, maybe_quote, os_error_text, read_some, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, named_stream, os_error_text, read_some, regular_file};
 use crate::getopt::{Item, Spec, scan};
 use crate::input::{Room, Source};
 
@@ -331,7 +331,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
                 continue;
             }
             print(&mut context.stdin(), &mut out, lines.as_mut())
-        } else if let Some(mut file) = input_device(context, name) {
+        } else if let Some(mut file) = named_stream(context, name) {
             print(&mut file, &mut out, lines.as_mut())
         } else {
             let path = context.absolute_path(name);

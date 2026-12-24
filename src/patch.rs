@@ -857,7 +857,7 @@ impl Run<'_, '_> {
                     remove(&path).map_err(trouble)?;
                 }
                 for folder in Path::new(&w.name).ancestors().skip(1).filter(|a| *a != Path::new("")).map(path_text) {
-                    if std::fs::remove_dir(self.path(&folder)).is_err() {
+                    if crate::busy::remove_folder(&self.path(&folder)).is_err() {
                         break;
                     }
                     said.push_str(&format!("Removed empty directory {}\n", shown(&folder)));

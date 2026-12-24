@@ -276,7 +276,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
         // @param name: the file; `/dev/fd/3` goes on where the open file is, as in gawk, and is not opened anew.
         let device = |name: &str| {
             let is_opened_anew = name.starts_with("/proc/");
-            if is_opened_anew { crate::builtin_io::input_device(&context, name) } else { crate::builtin_io::device(&context, name) }
+            if is_opened_anew { crate::builtin_io::named_stream(&context, name) } else { crate::builtin_io::device(&context, name) }
         };
         let shell = &*context.shell;
         let env: Vec<(String, String)> = shell
