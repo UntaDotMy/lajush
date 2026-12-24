@@ -15,7 +15,7 @@ Review date: 22 December 2026
 
 ## Design trade-offs
 
-In-process shell execution reduces cold latency and process overhead. The trade-off is reduced crash isolation: a hard crash, an abort, or a program that kills the server process can terminate the containing session and concurrent calls (the shell's own `kill -9 $$` ends only its command). Worker execution improves isolation at additional process cost.
+In-process shell execution reduces cold latency and process overhead. The shell's own `kill -9 $$` ends only its command. A crash, an abort, or a program that kills the core ends the calls that run in it; the relay in front of the core answers them, ends what they started and starts a new core for the next call ([`src/relay.rs`](../src/relay.rs), [`src/relay/shared.rs`](../src/relay/shared.rs)). Worker execution (`lajush run` with `LAJUSH_FORCE_WORKER=1`) keeps even one command apart, at the cost of a process.
 
 On Linux the server gives memory back as soon as a command has freed it: blocks of 1 MiB and more at once, and smaller ones once 1 MiB of them is free at the end of an arena. The C library would raise its own limit to 64 MB for each arena after the first large block, and a server that had run a few heavy commands held 90 to 240 MB for nothing. That is not only memory: `fork` copies the page tables of all of it, so each program the shell started took 3 to 14 ms where it takes 2.5.
 

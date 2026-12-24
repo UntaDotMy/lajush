@@ -88,7 +88,7 @@ cd c; TERM=xterm ls --color=auto; TERM=xterm ls --color=tty --color=never; TERM=
 cd c; TERM=xterm ls --color=always -C -w 40; TERM=xterm ls --color -x -w 40; TERM=xterm ls --color -m -w 30; TERM=xterm ls --color -C -w 0
 cd c; TERM=xterm ls --color -C -w 40 -T 4; TERM=xterm ls --color -F; TERM=xterm ls --color -p; TERM=xterm ls --color -Q -d d e
 cd c; TERM=xterm ls --color -R; TERM=xterm ls --color .. | head -n 3; TERM=xterm ls --color d nosuch e
-cd c; TERM=xterm ls --color --zero; TERM=xterm ls --zero --color d; TERM=xterm ls -f --color d | sort; TERM=xterm ls --color -f d | sort
+cd c; TERM=xterm ls --color --zero; TERM=xterm ls --zero --color d; TERM=xterm ls -f --color d | sed 's/^.\[0m//' | sort; TERM=xterm ls --color -f d | sed 's/^.\[0m//' | sort
 cd c; TERM=xterm ls --color --group-directories-first; TERM=xterm ls --color -C -w 12; TERM=xterm ls --color -m -w 9
 cd c; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -C -w 40; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -m -w 30
 cd c; LS_COLORS='no=35:di=\e[1:ec=\033[m:*b=^A\x41;^?:lc=<:rc=>' ls --color; LS_COLORS='no=35:lc=<:rc=>:rs=9' ls --color -C -w 40

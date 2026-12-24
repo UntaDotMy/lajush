@@ -294,8 +294,7 @@ impl Execute for ast::CompoundList {
                 let job = spawn_async_ao_list_in_task(ao_list, shell, params);
                 let id = job.id;
                 if shell.options().interactive && !shell.is_subshell() {
-                    let pid = shell.jobs().last_background_id().await.unwrap_or_default();
-                    writeln!(params.stderr(shell), "[{id}] {pid}")?;
+                    Box::pin(tell_of_background_job(shell, params, id)).await?;
                 }
 
                 result = ExecutionResult::success();
@@ -341,6 +340,23 @@ fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
         };
         Ok(shell.end_subshell(result, &params).await)
     })
+}
+
+/// Tells an interactive shell's user of a job that has gone to the background.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - What the list that began it ran with.
+/// * `id` - The job's number.
+async fn tell_of_background_job(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    id: usize,
+) -> Result<(), error::Error> {
+    let pid = shell.jobs().last_background_id().await.unwrap_or_default();
+    writeln!(params.stderr(shell), "[{id}] {pid}")?;
+    Ok(())
 }
 
 /// Starts running a command in the background. It's never made a part of what runs all the other
@@ -751,6 +767,24 @@ const fn is_checked_by_its_own_commands(pipeline: &ast::Pipeline) -> bool {
     }
 }
 
+/// Returns the subshell for a command of a pipeline: it knows the jobs of its shell only if the
+/// command lists them.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+/// * `shell` - The shell the pipeline runs in.
+fn subshell_for<SE: extensions::ShellExtensions>(
+    command: &ast::Command,
+    shell: &Shell<SE>,
+) -> Box<Shell<SE>> {
+    if lists_jobs(command) {
+        shell.to_subshell()
+    } else {
+        shell.to_subshell_without_jobs()
+    }
+}
+
 async fn spawn_pipeline_processes(
     pipeline: &ast::Pipeline,
     shell: &mut Shell<impl extensions::ShellExtensions>,
@@ -838,11 +872,7 @@ async fn spawn_pipeline_processes(
                 cmd_params.stay_in_process_group();
             }
 
-            let mut target = if lists_jobs(command) {
-                shell.to_subshell()
-            } else {
-                shell.to_subshell_without_jobs()
-            };
+            let mut target = subshell_for(command, shell);
             if is_in_job {
                 target.traps_mut().ignore_interrupts();
             }

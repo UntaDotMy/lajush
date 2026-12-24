@@ -12,16 +12,16 @@ In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
 
 - **Right answers.** The shell is held against 6,849 recorded answers of bash, and
-  61 tools against 6,247 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
+  61 tools against 6,284 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
   `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
   bytes are lajush's own now, in place of bundled copies.
 - **Whole answers.** An output of up to 30,000 bytes comes back whole, not cut at
   4096, so an agent need not ask again. What repeats is counted or said once.
 - **Speed.** Searches use several threads. `sort`, `jq`, `awk`, `find`, `du` and
   commands over many files take a half or less of the time.
-- **A steady server.** Busy commands stop at their time limit, deep recursion no
-  longer ends the server, memory goes back once a command has freed it, and no
-  processes are left.
+- **A steady server.** One that dies is replaced at the next call. Busy commands
+  stop at their time limit, deep recursion no longer ends the server, memory goes
+  back once a command has freed it, and no processes are left, however it ends.
 - **Safer.** Secrets in output are redacted, `lajush update` checks where a release
   was built, and archives and patches cannot write outside their folder.
 - **More places.** 22 agent clients, 11 of them new, and programs for arm64.
@@ -29,6 +29,23 @@ the numbers.
 
 ### Added
 
+- A core that dies, be it killed or crashed, no longer takes the MCP session
+  along. The relay answers the calls that were running with an error that says
+  so, ends every program they had started, and starts a new core for the next
+  call. With `LAJUSH_SHARED=on` this holds for every client of the core.
+- `bash -i`, `bash -l` and `bash -r` (also `--rcfile`, `--norc`, `--noprofile`
+  and `--restricted`). An interactive shell has its startup file,
+  prompts, aliases, history, Ctrl-C that ends the command and not the shell, and
+  word of ended jobs; a login shell reads the profiles and `~/.bash_logout`; a
+  restricted one refuses what bash's refuses. Up to now `-i` and `-r` were
+  refused, and `-l` read nothing.
+- `ls --color` and `--hyperlink`, with `LS_COLORS` as GNU coreutils 9.12 reads
+  it, and `fd --color` and `--hyperlink` as in fd 10.5.2. On a terminal `ls`
+  writes columns and quotes names, as GNU's does.
+- Up to 8,192 background jobs run at once in one shell, and
+  `LAJUSH_MAX_SHELL_TASKS` allows 32,768. Starting one takes as long with
+  thousands beside it as with none, and thousands that wait for input leave
+  the processor alone.
 - `CONTRIBUTORS.md`, linked from the README, lists everyone whose pull
   request was merged or whose issue proved right. The README shows their
   pictures and their number in a badge.
@@ -670,6 +687,11 @@ the numbers.
 
 ### Fixed
 
+- A script named `worker` or `core`, or like a bundled command (`seq`, `vdir`),
+  is one: a lajush that stands in as `bash` took the name for work of its own.
+  For the same reason `vdir` failed in a folder that has a file of that name.
+- On Linux, programs that had detached themselves went on when the server was
+  killed with `KILL`. They end with it now.
 - Bytes that are not UTF-8, and the `C` locale (`docs/commands.md`):
   - names with such bytes, as an old archive leaves them, can be listed,
     globbed, copied, searched and removed. The shell gave programs another name
@@ -840,7 +862,7 @@ the numbers.
     143 and 137. A script's `kill 0`, as in `trap 'kill 0' EXIT`, ended the
     server and the agent's client with it; it reaches the programs of its own
     command. More than 48 background jobs were refused;
-    the limit is 1,024, and the shell says so at once where it is reached,
+    the limit is 8,192, and the shell says so at once where it is reached,
     not only to a `wait`. With `BASH_ENV` set, as some CI services do, lajush
     could not run anything.
   - **Programs that stay behind.** On Linux a program went on for good when its

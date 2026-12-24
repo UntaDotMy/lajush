@@ -209,8 +209,7 @@ fn main_as(relaying: bool) -> i32 {
     0
 }
 
-/// The shared core: serves every client that connects to `name` until none
-/// has been connected for `LAJUSH_CORE_IDLE_MS`.
+/// The shared core: serves every client that connects to `name` until none has been connected for `LAJUSH_CORE_IDLE_MS`. @param name: its pipe's.
 pub fn core_main(name: &str) -> u8 {
     let config = match Config::from_env() {
         Ok(c) => c,

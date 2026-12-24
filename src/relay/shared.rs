@@ -55,7 +55,6 @@ pub(crate) fn main(config: &Config) -> u8 {
         client.pass(&line);
         line.clear();
     }
-    // Ending the process closes the pipe: the core cancels this client's calls.
     lock(&client.shared).ending = true;
     0
 }
@@ -96,14 +95,13 @@ impl Client {
             return;
         }
         drop(state);
-        // A core that has gone is seen to by its output's thread.
         if let Some(input) = &mut self.input {
             let _ = input.write_all(line).and_then(|()| input.flush());
         }
     }
 }
 
-/// A connection to the core at `name`, started if none serves it.
+/// A connection to the core at `name`, started if none serves it. What the core wrote is kept to explain a failure alone. @param name: the core's name. @param ready: how long it may take.
 fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Connection> {
     match crate::pipe::connect(name, ready) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -119,8 +117,6 @@ fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Conn
             other => break other,
         }
     };
-    // What the core wrote before it served, or before it ended: only kept
-    // to explain a failure. Removed while the core still writes to it.
     let said = std::fs::read_to_string(&log).unwrap_or_default();
     let _ = std::fs::remove_file(&log);
     result.map_err(|e| match core.try_wait() {
@@ -152,7 +148,6 @@ fn start_core(name: &str) -> io::Result<(std::process::Child, std::path::PathBuf
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
         let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-        // A job that does not allow breaking away refuses the flag.
         match crate::orphans::spawn(command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)) {
             Ok(child) => child,
             Err(_) => crate::orphans::spawn(command.creation_flags(flags))?,

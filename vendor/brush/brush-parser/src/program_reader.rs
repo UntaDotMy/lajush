@@ -230,7 +230,7 @@ impl<R: BufRead> ProgramReader<R> {
         let text = &self.source.text;
         let before = self.at.byte_offset.saturating_sub(self.source.start);
         let rest = text.get(before..).unwrap_or_default();
-        let lines = rest.iter().filter(|&&byte| byte == b'\n').count();
+        let lines = rest.split(|&byte| byte == b'\n').count() - 1;
         self.at = SourcePosition {
             byte_offset: self.source.start + text.len(),
             line: self.at.line + lines,

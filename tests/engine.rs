@@ -4196,7 +4196,7 @@ fn oracle_goldens_match() {
             if cfg!(windows) && is_other_on_windows(&tool, &cmd) || is_about_modes(&tool, &cmd) && !obeys_modes() {
                 continue;
             }
-            if ["patch", "rg", "fd"].contains(&&*tool) {
+            if ["patch", "rg", "fd"].contains(&&*tool) && !cmd.ends_with(" # chmod") {
                 cmd.insert_str(0, OWN_TOOLS);
             }
             let mut want_out = ascii_quotes(case["stdout"].as_str().unwrap());

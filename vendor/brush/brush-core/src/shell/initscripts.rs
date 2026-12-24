@@ -62,13 +62,13 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     ) -> Result<Option<ExecutionResult>, error::Error> {
         let signals = std::sync::Arc::clone(self.signals());
         self.is_starting = true;
-        let files = async {
+        let files = Box::pin(async {
             let files = self.load_config_files(profile_behavior, rc_behavior);
             Ok(match files.await? {
                 ControlFlow::Break(result) => result,
                 ControlFlow::Continue(()) => ExecutionResult::success(),
             })
-        };
+        });
         let result = signals.run(files).await;
         self.is_starting = false;
         let result = result?;

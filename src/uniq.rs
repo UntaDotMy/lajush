@@ -499,6 +499,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     }
 }
 
+/// Reads the lines and writes what is asked for of them. @param context: the running command. @param input: where they come from. @param out: gets them. @param o: what is asked for.
 fn read_into<SE: ShellExtensions>(
     context: &ExecutionContext<'_, SE>,
     input: Input,

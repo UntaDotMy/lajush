@@ -198,6 +198,7 @@ impl Colors {
         self.endings.retain(|_| is_kept.next().unwrap_or(true));
     }
 
+    /// @param part: a kind of file. @returns its sequence.
     fn part(&self, part: Part) -> Option<&[u8]> {
         self.parts[part as usize].as_deref()
     }
@@ -380,7 +381,6 @@ fn sequence(text: &[u8], ends_at_equals: bool) -> Option<(Vec<u8>, &[u8])> {
                 rest = more;
             }
             [b'^', b'?', ..] => {
-                // As GNU's reads it, the `?` stays to be read.
                 read.push(127);
                 rest = &rest[1..];
             }
@@ -399,7 +399,6 @@ pub(super) fn target<'a>(link: &'a Link, names: u64, is_program: impl Fn(&Stat) 
     Shown {
         name: &link.text,
         kind: there.map_or(FileType::Unknown, Stat::file_type),
-        // One that is not there has no mode, which GNU's reads as 0.
         mode: Some((there.map_or(0, |stat| stat.mode_bits(is_program(stat))), names)),
         has_capability: false,
         leads: there.map(|_| true),

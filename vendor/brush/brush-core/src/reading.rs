@@ -32,7 +32,7 @@ fn wait_a_while(file: &OpenFile, left: Option<Duration>) -> std::io::Result<bool
     let patience = PATIENCE.max(PATIENCE_EACH.saturating_mul(others));
     let came = sys::poll::poll_for_input(file, left.map_or(patience, |left| left.min(patience)));
     WAITING.fetch_sub(1, Ordering::Relaxed);
-    Ok(came?)
+    came
 }
 
 /// What comes next in some input.

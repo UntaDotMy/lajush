@@ -9,10 +9,7 @@ use std::path::Path;
 /// again with the name first (`lajush sh -c ...`).
 pub const SHELL_NAMES: &[&str] = &["bash", "sh"];
 
-/// The shell name `argv0` was invoked under, lowercased (`bash` or
-/// `sh`), whatever its case: `BASH.EXE` and `Sh` count, as on
-/// Windows. The shim passes this name on, so the current
-/// version still runs as that shell.
+/// The shell name `argv0` was invoked under, lowercased (`bash` or `sh`), whatever its case: `BASH.EXE` and `Sh` count, as on Windows. The shim passes this name on, so the current version still runs as that shell. @param argv0: how lajush was called.
 pub fn shell_name(argv0: &Path) -> Option<&'static str> {
     let stem = argv0.file_stem().and_then(|s| s.to_str())?;
     if stem.eq_ignore_ascii_case("bash") {
@@ -301,7 +298,10 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
         let result = match &invocation.script {
             _ if ended.is_some() => Ok(ended.unwrap_or_default()),
             Script::Command(text) => shell.run_dash_c_command(text.as_str()).await,
-            Script::File(path) => shell.run_script(Path::new(path), invocation.args.iter().cloned()).await,
+            Script::File(path) => {
+                let args = shell.current_shell_args().to_vec();
+                shell.run_script(Path::new(path), args.into_iter()).await
+            }
             Script::Stdin => shell.run_standard_input().await,
         };
         crate::engine::end(shell).await;

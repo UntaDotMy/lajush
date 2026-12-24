@@ -199,7 +199,6 @@ fn find<SE: ShellExtensions>(
         all.extend(paths.into_iter().map(|(path, is_dir)| {
             let shown = root.shown(&path);
             let short = clean(&shown);
-            // Of a link that is followed, what it leads to counts, if there is anything.
             let data = || path.metadata().ok().filter(|_| o.follow).or_else(|| path.symlink_metadata().ok());
             let codes = colors.and_then(|colors| colors.of(&path, data().as_ref())).map(str::to_owned);
             let address = o.is_linked.then(|| colors::address(&rawbytes::encode(&path_text(Path::new(&whole(&path))))));

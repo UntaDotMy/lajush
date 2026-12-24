@@ -189,8 +189,8 @@ Nothing has to be started for a call, so small ones cost next to nothing, and th
 
 An agent acts on what it reads, so every change is held against the originals:
 
-- **bash.** 6,849 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways.
-- **The GNU tools and their friends.** 6,247 questions to 61 tools, with the answers of coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2.
+- **bash.** 6,849 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways: 96.2 % come back to the letter, and none that does may be lost again.
+- **The GNU tools and their friends.** 6,284 questions to 61 tools, with the answers of coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2.
 - **Four systems.** Windows and Linux, x64 and arm64, with warnings refused, a soak of 20,000 commands, and gates for speed, program size and memory.
 
 [The shell engine](docs/engine.md) and [the file tools](docs/file-tools.md) describe the behaviour in full.

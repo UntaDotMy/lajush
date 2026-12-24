@@ -34,9 +34,9 @@ One server process runs the commands of all sessions. Of what a command changes,
 - `kill -9 $$`, `kill $$`, `exit` and `exec PROGRAM` end the command's shell with the status bash gives (137, 143, …), not the server.
 - The programs of a command share a process group of their own, so a script's `kill 0` ends them, and neither the server nor the agent's client.
 - `trap`, `set`, `shopt`, variables, functions and the folder belong to the session, or to the subshell they are set in.
-- `$$` is the server's process ID. A program that signals it (`/bin/kill -9 $$`) does end the process: see [Architecture](architecture.md).
+- `$$` is the server's process ID. A program that signals it (`/bin/kill -9 $$`) does end the process, and the next call starts another: see [When the core dies](mcp.md#when-the-core-dies).
 
-What a command leaves running goes on in the MCP server until its session or the server ends; `lajush run` ends it with the command. On Linux the server takes in programs that lose their parent or detach themselves, collects them when they end, and ends them with itself. At most 1,024 shell tasks run at once; one past that does not start, which the shell says at once, and `wait` gives 1 for it.
+What a command leaves running goes on in the MCP server until its session or the server ends; `lajush run` ends it with the command. On Linux the server takes in programs that lose their parent or detach themselves, collects them when they end, and ends them with itself. At most 8,192 shell tasks run at once (`LAJUSH_MAX_SHELL_TASKS` sets another number, up to 32,768); one past that does not start, which the shell says at once, and `wait` gives 1 for it.
 
 On Linux the engine starts programs itself ([`sys/unix/child.rs`](../vendor/brush/brush-core/src/sys/unix/child.rs)): the new process borrows the shell's memory until it has become the program, so that a start costs the same however much memory the server holds and however many jobs it has. `exec PROGRAM` replaces the process of `bash -c` or `lajush run`.
 
@@ -96,7 +96,8 @@ A program, subshell or job that a signal ended is told of on standard error, but
 By choice:
 
 - `extglob` is on from the start.
-- `bash -i`, `-r`, `--debugger`, `--dump-strings`, `-D` and `--pretty-print` are refused with a message.
+- `bash --dump-strings`, `-D` and `--pretty-print` are refused with a message, and `--debugger` has nothing to load, as in a bash without bashdb.
+- An interactive shell (`bash -i`) reads lines as the terminal gives them, without readline's keys, and Ctrl-Z stops programs, not what runs in the shell itself.
 - Messages of the shell itself start with `error:` or the command's name, not with `bash: line 1:`. In a script file they name the file and the line, as bash's do (`build.sh: line 12: …`).
 - Associative arrays print in the order of their keys.
 - `enable -n NAME` works for each command that runs in process, such as `enable -n sort`: the system's program is run instead.

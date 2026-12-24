@@ -1,56 +1,5 @@
-//! `lajush mcp` with `LAJUSH_RELAY=on`: a relay between the client and a
-//! core of its own that does the work. The first core runs in this
-//! process when the program it would run is this process's own file
-//! (a single-file install, a build from source, the pointer's binary
-//! invoked directly): starting a second copy of the same program only
-//! to answer `initialize` sat on every cold start. The shell a call
-//! runs in is an engine in the core process itself, with no worker
-//! process (see [`crate::core_shell`], including the accepted
-//! hard-crash divergence). When
-//! the first core would run a different file than this process (the
-//! launcher relaying to the pointer's binary, a rollback), it stays
-//! a child `lajush core`, so the version served is always the
-//! pointer's, never the launcher's. A core moved to for an update is
-//! always a child process of the new program, as before.
-//!
-//! The relay passes every line through unchanged. Once a later program waits
-//! beside this one (where [`crate::update::staged`] leaves a checked
-//! download), the next request that comes while no request waits for its
-//! reply goes to a new core, run from a copy of that program: the copy is
-//! never renamed, so it stays the new core's own program file and the
-//! shell it runs is of its own release. In the versioned layout
-//! the wait is for the pointer to move instead (see [`new_update`]), and the
-//! new core runs from the versioned binary directly: it is never replaced
-//! in place, so no copy is needed. The new core is first
-//! told what the client said when it started (`initialize`, whose reply the
-//! relay keeps, and `notifications/initialized`). Earlier cores stay, idle,
-//! so the files their replies named stay readable and work they left
-//! running goes on — at most two of them beside the current core: moving
-//! to a further update ends and waits for the oldest (FIFO), and that
-//! oldest core's background work ends with it, instead of every update
-//! leaving one more core process alive until the relay ends. An old core
-//! that dies on its own is reaped on the next request or move, not left a
-//! zombie until the relay ends. A core that does not answer
-//! `initialize` within `LAJUSH_READY_MS` is passed over and the running one
-//! stays. A core that ends by itself (killed from outside, or crashed) ends
-//! alone: what it had not answered is answered with that, what it started
-//! ends, and the client's next message goes to a new core, which is greeted
-//! as one for an update is. An update that waits already when the relay starts (another
-//! session's program kept it from its place) is moved to on `initialize`,
-//! the new core's answer going to the client.
-//!
-//! Every core is in a job that ends it with the relay. When the client's
-//! input ends, the relay ends the cores' input, waits for them, removes the
-//! copies and ends with the status of the core it last used.
-//!
-//! Nothing that only housekeeping needs sits on the cold path: removing
-//! stale copies, sweeping kept output files and hashing the current
-//! program (the baseline an update candidate is compared against) run
-//! on a delayed background thread, so `initialize` and the first call
-//! never wait on a directory walk or on reading and hashing a ~26 MB
-//! binary. A candidate update that appears before the baseline hash
-//! lands is still decided correctly: its own bytes are hashed then,
-//! and a move to identical bytes is at worst not skipped.
+//! `lajush mcp` with `LAJUSH_RELAY=on`: a relay between the client and a core of its own that does the work. The first core runs in this process when the program it would run is this process's own file (a single-file install, a build from source, the pointer's binary invoked directly): starting a second copy of the same program only to answer `initialize` sat on every cold start. The shell a call runs in is an engine in the core process itself, with no worker process (see [`crate::core_shell`], including the accepted hard-crash divergence). When the first core would run a different file than this process (the launcher relaying to the pointer's binary, a rollback), it stays a child `lajush core`, so the version served is always the pointer's, never the launcher's. A core moved to for an update is always a child process of the new program, as before.
+//! The relay passes every line through unchanged. Once a later program waits beside this one (where [`crate::update::staged`] leaves a checked download), the next request that comes while no request waits for its reply goes to a new core, run from a copy of that program: the copy is never renamed, so it stays the new core's own program file and the shell it runs is of its own release. In the versioned layout the wait is for the pointer to move instead (see [`new_update`]), and the new core runs from the versioned binary directly: it is never replaced in place, so no copy is needed. The new core is first told what the client said when it started (`initialize`, whose reply the relay keeps, and `notifications/initialized`). Earlier cores stay, idle, so the files their replies named stay readable and work they left running goes on — at most two of them beside the current core: moving to a further update ends and waits for the oldest (FIFO), and that oldest core's background work ends with it, instead of every update leaving one more core process alive until the relay ends. An old core that dies on its own is reaped on the next request or move, not left a zombie until the relay ends. A core that does not answer `initialize` within `LAJUSH_READY_MS` is passed over and the running one stays. A core that ends by itself (killed from outside, or crashed) ends alone: what it had not answered is answered with that, what it started ends, and the client's next message goes to a new core, which is greeted as one for an update is. An update that waits already when the relay starts (another session's program kept it from its place) is moved to on `initialize`, the new core's answer going to the client. Every core is in a job that ends it with the relay. When the client's input ends, the relay ends the cores' input, waits for them, removes the copies and ends with the status of the core it last used. Nothing that only housekeeping needs sits on the cold path: removing stale copies, sweeping kept output files and hashing the current program (the baseline an update candidate is compared against) run on a delayed background thread, so `initialize` and the first call never wait on a directory walk or on reading and hashing a ~26 MB binary. A candidate update that appears before the baseline hash lands is still decided correctly: its own bytes are hashed then, and a move to identical bytes is at worst not skipped.
 
 pub(crate) mod shared;
 
@@ -132,10 +81,6 @@ impl LocalCore {
         let (monitor_ending, monitor_shared) = (ending.clone(), shared.clone());
         std::thread::spawn(move || {
             let _ = serving.join();
-            // A serving thread that ends while this core is current
-            // and the relay is not ending is the in-process form of a
-            // core process dying. An old local core ending on its own
-            // is left, as an old child core is.
             if !monitor_ending.load(Ordering::Acquire) {
                 lost(0, &monitor_shared);
             }
@@ -291,8 +236,7 @@ struct Relay {
     baseline: Option<Receiver<Option<String>>>,
 }
 
-/// Relays this process's stdin and stdout to a core of its own until stdin
-/// ends; returns the status to end with.
+/// Relays this process's stdin and stdout to a core of its own until stdin ends; returns the status to end with. @param config: the settings.
 pub fn main(config: &Config) -> i32 {
     let program = match crate::self_exe::current_program() {
         Ok(p) => p,
@@ -393,8 +337,7 @@ impl Relay {
         Ok(())
     }
 
-    /// Passes one line of the client's to the current core, after moving to
-    /// a new update if the line is a request and no request waits.
+    /// Passes one line of the client's to the current core, after moving to a new update if the line is a request and no request waits. @param line: the line.
     fn pass(&mut self, line: &[u8]) {
         self.reap_dead_old_cores();
         let (method, id) = self.said.hear(line, &self.shared);
@@ -513,11 +456,7 @@ impl Relay {
         }
     }
 
-    /// A new core run from a copy of `update`, told what the client said
-    /// when it started, and its answer to `initialize`. In the versioned
-    /// layout the new core runs from the versioned binary directly: the
-    /// pointer only ever moves to a version that runs, and the binary is
-    /// never replaced in place, so no copy is needed.
+    /// A new core run from a copy of `update`, told what the client said when it started, and its answer to `initialize`. In the versioned layout the new core runs from the versioned binary directly: the pointer only ever moves to a version that runs, and the binary is never replaced in place, so no copy is needed. @param update: the program.
     fn start_copy(&mut self, update: &Path) -> io::Result<(Core, Value)> {
         self.ensure_job()?;
         self.made += 1;
@@ -921,8 +860,7 @@ fn join_output(output: JoinHandle<()>, grace: Duration) {
     }
 }
 
-/// Says to a new core what the client said when it started, keeping the
-/// reply to `initialize` from the client: it is returned.
+/// Says to a new core what the client said when it started, keeping the reply to `initialize` from the client: it is returned.
 /// @param input: where the core reads. @param said: what the client said. @param place: the core's number. @param shared: what the relay's threads share. @param ready: how long the core may take.
 fn greet(input: &mut impl Write, said: &Start, place: usize, shared: &Shared, ready: Duration) -> io::Result<Value> {
     let Some((line, id)) = &said.initialize else { return Err(io::Error::other("the client has not said initialize")) };

@@ -130,7 +130,7 @@ A single-file install keeps updating in place: the checked download waits beside
 
 `lajush install` writes the launcher's path into each client's settings, so clients keep launching the current version across updates; `lajush uninstall` takes those entries out again and leaves the install itself on disk. For a clean removal use the installer's uninstall mode (see the README): it runs `lajush uninstall`, then removes the launcher, `<prefix>/lib/lajush`, lajush's own `bash`/`sh` copies, the PATH entry and temporary output. By hand: delete `<prefix>/lib/lajush`, the launcher, and the `bash`/`sh` copies beside it. A single-file install still updates the old way: the download waits beside the program as `lajush.exe.update`, and the next server start puts it in the program's place once no other process runs the same program file.
 
-By default (`LAJUSH_RELAY=off` turns it off), `lajush mcp` is a relay to a core of its own and moves to an update without a restart. The first core runs in the relay process when it would run the relay's own program file, shell included — there is no worker process, so a hard crash, abort or self-kill in a command ends the whole MCP session (see Known limitations in the README); from the launcher, whose core is the pointer's binary, and for every core moved to, the core is a child `lajush core` process: once the pointer names a new version, the next request made while no reply is awaited goes to a new core run from that version's binary; a version that waits already when the relay starts is moved to on the client's first request, and a core that does not answer within `LAJUSH_READY_MS` is passed over. Earlier cores stay, so files their replies named stay readable and their background work goes on, at most two of them beside the current core: moving to a further update ends and waits for the oldest, whose background work ends with it, and an old core that dies on its own is reaped on the next request; answers kept in memory start again, and the client keeps the tool list it read first. `LAJUSH_SHARED=on` comes first.
+By default (`LAJUSH_RELAY=off` turns it off), `lajush mcp` is a relay to a core of its own and moves to an update without a restart. Started from the launcher, as every release install is, the core is a child `lajush core` process that runs the pointer's binary. Should it die, the calls that ran are answered with an error that says so, everything they started is ended, and the next call starts a new core. A single program file that runs outside that layout has its first core in the relay process, which saves a process start; every core it moves to is a child. In both cases, once the pointer names a new version, the next request made while no reply is awaited goes to a new core run from that version's binary; a version that waits already when the relay starts is moved to on the client's first request, and a core that does not answer within `LAJUSH_READY_MS` is passed over. Earlier cores stay, so files their replies named stay readable and their background work goes on, at most two of them beside the current core: moving to a further update ends and waits for the oldest, whose background work ends with it, and an old core that dies on its own is reaped on the next request; answers kept in memory start again, and the client keeps the tool list it read first. `LAJUSH_SHARED=on` comes first.
 
 ## v0.0.11 status
 
@@ -138,12 +138,13 @@ By default (`LAJUSH_RELAY=off` turns it off), `lajush mcp` is a relay to a core 
   by its time limit, by a cancelled call or by `kill %1`; a command that ends
   itself no longer ends the server; `patch`, `tar` and `unzip` write nothing
   outside their folder; `lajush update` checks where a release was built.
-- What stays: the limits that the README names. A program that has detached
-  itself can outlive a server that is killed with `KILL`, and commands share
-  the server's process.
+- A core that dies is replaced at the next call, for one client and for all
+  that share a core, and takes every program it started along, also those that
+  detached themselves and also when it is killed with `KILL`.
+- Interactive, login and restricted shells (`bash -i`, `-l`, `-r`), colors and
+  links in `ls` and `fd`, and up to 8,192 background jobs in one shell.
 - Speed, answers and the comparison with fastsh v2.0.3 are measured in every
-  CI run; [Benchmark](benchmark.md) has the numbers of the release, those
-  that were lost included.
+  CI run; [Benchmark](benchmark.md) has all numbers of the release.
 - Endurance: every CI run ends with 20,000 commands on each arm64 system,
   after which no process may be left and memory may not have grown. A soak
   of 24 hours has not been run.

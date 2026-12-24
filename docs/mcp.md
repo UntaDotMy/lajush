@@ -142,9 +142,9 @@ A pipeline of plain words joined by `|`, made of built-ins that only read and re
 
 When the server ends it writes one line to standard error that counts its calls, cached answers, notes and changed-line replies, and the bytes that commands wrote against the bytes it sent. It also counts its guesses at each next `run` call (the call that followed the same one last time): how many were right, and how many of those the cache could have answered ahead. None of the guessed calls is run.
 
-## Isolation limitation
+## When the core dies
 
-The MCP shell runs in the core process on the cold path. A hard crash, an abort, or a program that kills the process (`/bin/kill -9 $$`) can terminate the MCP session and concurrent calls. MCP execution is therefore not equivalent to process-isolated execution.
+Commands run inside the core process, which is what makes a small one take less than a millisecond. The client talks to a relay in front of it. A program that kills the core (`/bin/kill -9 $$`) ends the calls that are running: each is answered with an error that says what became of it, and every program that they had started ends. The next call starts a new core, in the folder the client began in and without the variables and background work of the old one. With `LAJUSH_SHARED=on` this holds for every client of the core. A lajush that runs from a single program file outside the installed layout has its first core in the relay, and ends with it.
 
 ## Relay and shared core
 

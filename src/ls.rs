@@ -881,7 +881,6 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars, sc
         o.colors = Colors::read(env, &mut o.complaints);
     }
     if o.colors.is_some() {
-        // Some terminals do not take tabs and colours in one line.
         o.tabsize = 0;
     }
     o.checks_links = o.dirs_first || o.colors.as_ref().is_some_and(|colors| colors.needs_link_target(o.format == Format::Long));
@@ -1465,7 +1464,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             let mut line = Vec::new();
             let place = o.host.as_ref().map(|_| crate::realpath::unlinked(&path));
             let name = rawbytes::encode(shown);
-            self.add_name(&mut line, &name, &o.dirname_too, -1, place.as_deref(), true, |_| {});
+            self.add_name(&mut line, &name, (&o.dirname_too, -1), place.as_deref(), true, |_| {});
             line.extend_from_slice(b":\n");
             self.out.write_all(&line)?;
         }
@@ -1620,18 +1619,17 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     }
 
     /// `quote_name`: adds a name to a line.
-    /// @param line: the line. @param name: the name. @param too: the bytes to escape too. @param needs_general_quoting: whether it may need quotes. @param place: the file, where the name is a link to it. @param may_pad: whether a blank may stand before it. @param begin: adds what stands before it, behind the blank that may stand there. @returns how many columns it takes.
+    /// @param line: the line. @param name: the name. @param quoting: the bytes to escape too, and whether it may need quotes. @param place: the file, where the name is a link to it. @param may_pad: whether a blank may stand before it. @param begin: adds what stands before it, behind the blank that may stand there. @returns how many columns it takes.
     fn add_name(
         &self,
         line: &mut Vec<u8>,
         name: &[u8],
-        too: &ByteSet,
-        needs_general_quoting: i8,
+        quoting: (&ByteSet, i8),
         place: Option<&Path>,
         may_pad: bool,
         begin: impl FnOnce(&mut Vec<u8>),
     ) -> usize {
-        let (shown, is_padded) = self.shown_name(name, too, needs_general_quoting);
+        let (shown, is_padded) = self.shown_name(name, quoting.0, quoting.1);
         let is_bare = self.o.align_quotes && self.some_quoted && !is_padded && shown.len() > 1;
         let is_padded = is_padded && may_pad;
         if is_padded {
@@ -1641,7 +1639,6 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         match place.zip(self.o.host.as_deref()) {
             None => line.extend_from_slice(&shown),
             Some((place, host)) => {
-                // Quotes stay out of the link, so that links stand below each other.
                 let ends = usize::from(is_bare);
                 let place = brush_core::rawbytes::os_text(place.as_os_str());
                 let place = if cfg!(windows) { place.replace('\\', "/").into() } else { place };
@@ -1666,7 +1663,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         let o = self.o;
         let name = link.map_or_else(|| f.bytes(), |link| &link.text);
         let Some(colors) = &o.colors else {
-            return self.add_name(line, name, &o.filename_too, f.quoted, f.place.as_deref(), link.is_none(), |_| {});
+            return self.add_name(line, name, (&o.filename_too, f.quoted), f.place.as_deref(), link.is_none(), |_| {});
         };
         let names = f.stat.as_ref().map_or(0, |stat| stat.nlink);
         let shown = match link {
@@ -1679,7 +1676,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             }
         };
         let mut is_colored = false;
-        let width = self.add_name(line, name, &o.filename_too, f.quoted, f.place.as_deref(), link.is_none(), |line| {
+        let width = self.add_name(line, name, (&o.filename_too, f.quoted), f.place.as_deref(), link.is_none(), |line| {
             is_colored = colors.begin(line, &shown)
         });
         if is_colored {
