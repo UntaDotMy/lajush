@@ -1,0 +1,21 @@
+name: io-probe
+on:
+  push:
+    branches: ["claude/dazzling-carson-6y3tlq"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup toolchain install 1.99.0 --profile minimal
+      - run: rustup default 1.99.0
+      - run: rustc --edition 2024 -O probe/io_probe.rs -o io_probe.exe
+      - run: ./io_probe.exe
+      - run: runas /trustlevel:0x20000 "cmd /c .\io_probe.exe > plain.txt 2>&1"; Start-Sleep 60; Get-Content plain.txt
