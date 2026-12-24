@@ -1,5 +1,6 @@
 //! The program's own memory: small blocks from lists each thread keeps and hands to others by the chain, large ones straight from the system, and the rest from one heap (`dlmalloc`, which Rust itself uses where there is no C library). musl's allocator, which the published Linux programs would have otherwise, takes one lock for every block; and the shell makes and drops many small ones for each command it runs.
 
+#[cfg(any(test, target_env = "musl"))]
 mod bytes;
 
 use std::alloc::{GlobalAlloc, Layout};

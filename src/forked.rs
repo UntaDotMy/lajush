@@ -192,7 +192,7 @@ impl Forked {
     /// The pipes that something may still come from.
     fn pipes(&self) -> [Option<&PipeReader>; PIPES] {
         let [out, err] = &self.streams;
-        [out.as_ref(), err.as_ref(), Some(&self.word).filter(|_| self.exit.is_none())]
+        [out.as_ref(), err.as_ref(), self.exit.is_none().then_some(&self.word)]
     }
 
     /// What to ask the system for this command.

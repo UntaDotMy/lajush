@@ -284,7 +284,7 @@ fn run_forked(args: &Args, command: &str) -> u8 {
         None => crate::forked::Run::start(&task, &config, timeout).map_err(|error| format!("cannot start the shell: {error}")),
     };
     match started {
-        Ok(forked) => show(RunBackend::Forked(forked), args, command, Shown::new(args, &config)),
+        Ok(forked) => show(RunBackend::Forked(Box::new(forked)), args, command, Shown::new(args, &config)),
         Err(message) => exit_status(&Status::Error(message), 0, &mut std::io::stderr().lock()),
     }
 }
@@ -374,7 +374,7 @@ enum RunBackend {
     Worker(Box<Session>),
     Single(Box<crate::single_process::SingleProcess>),
     #[cfg(target_os = "linux")]
-    Forked(crate::forked::Run),
+    Forked(Box<crate::forked::Run>),
 }
 
 impl RunBackend {

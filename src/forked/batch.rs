@@ -105,19 +105,19 @@ impl Batch<'_> {
 
     /// Waits until something is heard of a command, or it is time to look at one or to start more, and takes the output. @param most: how many may run at once. @param chunk: holds what is read.
     fn hear(&mut self, most: usize, chunk: &mut [u8]) {
-        let more = Some(self.ended + PATIENCE).filter(|_| self.allowed < most && self.slots.contains(&Slot::Waiting));
+        let more = (self.allowed < most && self.slots.contains(&Slot::Waiting)).then(|| self.ended + PATIENCE);
         let until = self.running.iter().map(|one| one.forked.until).chain(more).min();
         let mut asked: Vec<_> = self.running.iter().map(|one| &one.forked).chain(&self.lingering).flat_map(Forked::asked).collect();
         let now = Instant::now();
         match self.parent.wait(&mut asked, until.map_or(PATIENCE, |until| until.saturating_duration_since(now))) {
             Ok(true) => {
                 let (running, lingering) = asked.split_at(self.running.len() * super::PIPES);
-                for (one, answers) in self.running.iter_mut().zip(running.chunks_exact(super::PIPES)) {
+                for (one, answers) in self.running.iter_mut().zip(running.as_chunks::<{ super::PIPES }>().0) {
                     let taken = &mut one.taken;
                     let news = one.forked.hear(answers, chunk, &mut |stream, bytes| taken.push(stream, bytes));
                     one.is_gone = !matches!(news, Ok(News::Some));
                 }
-                for (forked, answers) in self.lingering.iter_mut().zip(lingering.chunks_exact(super::PIPES)) {
+                for (forked, answers) in self.lingering.iter_mut().zip(lingering.as_chunks::<{ super::PIPES }>().0) {
                     let _ = forked.hear(answers, chunk, &mut |_, _| {});
                 }
             }
