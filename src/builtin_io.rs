@@ -9,7 +9,7 @@ use std::fs::File;
 #[cfg(windows)]
 use std::io::Write;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Bytes read and written at a time.
 pub(crate) const CHUNK: usize = 64 * 1024;
@@ -30,18 +30,18 @@ pub(crate) fn describe(e: &io::Error) -> String {
 
 /// Moves a file over another; a read-only one and a link to a folder are replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
 pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
-    let done = writable_for(to, || std::fs::rename(from, to));
+    let done = writable_for(to, || crate::busy::rename(from, to));
     #[cfg(windows)]
     if done.is_err() && to.symlink_metadata().is_ok_and(|meta| std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type())) {
         std::fs::remove_dir(to)?;
-        return std::fs::rename(from, to);
+        return crate::busy::rename(from, to);
     }
     done
 }
 
 /// Removes a file or a link. Windows has links to folders apart, and refuses them where a file is to be removed; with a `/` at its end a name is a folder. @param path: the file.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
-    let done = std::fs::remove_file(path);
+    let done = crate::busy::remove_file(path);
     #[cfg(windows)]
     if done.is_err() {
         use std::os::windows::fs::FileTypeExt;
@@ -68,6 +68,28 @@ pub(crate) fn remove_folder(path: &Path) -> io::Result<()> {
 #[cfg(windows)]
 pub(crate) fn names_folder(path: &Path) -> bool {
     matches!(path.as_os_str().as_encoded_bytes().last(), Some(b'/' | b'\\'))
+}
+
+/// A path as Windows' own functions take it, with a NUL at its end. They take only some 260 characters of one, unless it says that it may be longer. @param path: the path.
+#[cfg(windows)]
+pub(crate) fn wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    /// What is left of 260 for a folder that a file of eight letters and an ending is to fit into.
+    const MOST: usize = 247;
+    let mut text = path.as_os_str().encode_wide().collect::<Vec<u16>>();
+    if text.len() > MOST
+        && let Ok(whole) = std::path::absolute(path)
+    {
+        let shown = whole.to_string_lossy();
+        let (start, rest) = match () {
+            () if shown.starts_with(r"\\?\") || shown.starts_with(r"\\.\") => ("", 0),
+            () if shown.starts_with(r"\\") => (r"\\?\UNC", 1),
+            () => (r"\\?\", 0),
+        };
+        text = start.encode_utf16().chain(whole.as_os_str().encode_wide().skip(rest)).collect();
+    }
+    text.push(0);
+    text
 }
 
 /// Makes a hard link. Windows does not say that something is a folder, or which of the two names is at fault. @param from: the file; @param path: its new name.
@@ -265,6 +287,48 @@ pub(crate) fn unix_error(path: &Path, e: io::Error) -> io::Error {
 pub(crate) fn last_name(path: &str) -> &str {
     let path = path.trim_end_matches(is_separator);
     path.rsplit(is_separator).next().unwrap_or(path)
+}
+
+/// Whether two paths are one name in one folder, however they are written; Windows does not tell `a` from `A`. @param a: one; @param b: the other.
+pub(crate) fn same_name(a: &Path, b: &Path) -> bool {
+    let (one, other) = (brush_core::rawbytes::path_text(a), brush_core::rawbytes::path_text(b));
+    let (first, second) = (last_name(&one), last_name(&other));
+    // @param path: a path; @param name: its last name.
+    let folder = |path: &str, name: &str| {
+        let above = &path[..path.trim_end_matches(is_separator).len() - name.len()];
+        PathBuf::from(brush_core::rawbytes::to_os(if above.is_empty() { path } else { above }).into_owned())
+    };
+    (first == second || (cfg!(windows) && first.to_lowercase() == second.to_lowercase()))
+        && crate::layout::same_file(&folder(&one, first), &folder(&other, second))
+}
+
+/// A name in a folder, with one `/` between them. @param folder: the folder; @param name: the name, which may be a path.
+pub(crate) fn join(folder: &str, name: &str) -> String {
+    let bare = folder.trim_end_matches(is_separator);
+    let is_root = bare.is_empty() || (cfg!(windows) && bare.ends_with(':'));
+    let folder = if is_root && !folder.is_empty() { folder } else { bare };
+    match (folder.ends_with(is_separator), name.starts_with(is_separator)) {
+        (true, true) => format!("{folder}.{name}"),
+        (false, false) => format!("{folder}/{name}"),
+        _ => format!("{folder}{name}"),
+    }
+}
+
+/// Makes something in the place of a file: beside it first, so that there is always one of the two. @param path: the file; @param make: makes it where it is told to, and fails where something is.
+pub(crate) fn make_over(path: &Path, make: impl Fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    let mut turn = 0;
+    loop {
+        let beside = path.with_file_name(format!(".new{}.{turn}", std::process::id()));
+        match make(&beside) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => turn += 1,
+            Err(e) => return Err(e),
+            Ok(()) => {
+                let moved = move_over(&beside, path);
+                let _ = remove(&beside);
+                return moved;
+            }
+        }
+    }
 }
 
 /// @param c: a character of a path.
@@ -487,6 +551,21 @@ impl Named for Vec<u8> {
 mod tests {
     use super::*;
     use brush_core::rawbytes::{decode, encode, into_lossy, lossy, restore};
+
+    /// Paths longer than Windows takes as they are.
+    #[cfg(windows)]
+    #[test]
+    fn long_paths_say_that_they_are() {
+        let long = "x".repeat(300);
+        for (path, whole) in [
+            ("C:/a".to_owned(), "C:/a".to_owned()),
+            (format!("C:/a/../{long}"), format!(r"\\?\C:\{long}")),
+            (format!("//s/t/{long}"), format!(r"\\?\UNC\s\t\{long}")),
+            (format!(r"\\?\C:\{long}"), format!(r"\\?\C:\{long}")),
+        ] {
+            assert_eq!(String::from_utf16(&wide(Path::new(&path))).unwrap(), whole + "\0", "{path}");
+        }
+    }
 
     #[test]
     fn last_names_come_without_the_slashes() {

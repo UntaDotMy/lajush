@@ -190,14 +190,8 @@ pub(crate) fn sweep_stale_pointer_tmps(root: &Path) {
     sweep_stale_tag_tmps(&previous_path(root));
 }
 
-/// Writes `tag` to `path` atomically: a new file in the same directory
-/// takes the path's place by rename, so a reader never sees a half-written
-/// or missing file. The write is flushed to disk before the rename, so
-/// the new pointer survives a power cut, not just a process crash.
-/// Stale tmp files from crashed writers are swept first (see
-/// [`sweep_stale_tag_tmps`]). The tmp name is unique per call (pid
-/// plus a process-wide counter), so two threads of one process never
-/// share one and interleave their writes.
+/// Writes `tag` to `path` atomically: a new file in the same directory takes the path's place by rename, so a reader never sees a half-written or missing file. The write is flushed to disk before the rename, so the new pointer survives a power cut, not just a process crash. Stale tmp files from crashed writers are swept first (see [`sweep_stale_tag_tmps`]). The tmp name is unique per call (pid plus a process-wide counter), so two threads of one process never share one and interleave their writes.
+/// @param path: the pointer. @param tag: the version it is to name.
 fn write_tag_file(path: &Path, tag: &str) -> std::io::Result<()> {
     sweep_stale_tag_tmps(path);
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -209,7 +203,7 @@ fn write_tag_file(path: &Path, tag: &str) -> std::io::Result<()> {
         use std::io::Write as _;
         file.write_all(tag.as_bytes())?;
         file.sync_all()?;
-        std::fs::rename(&tmp, path)
+        crate::busy::rename_own(&tmp, path)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);

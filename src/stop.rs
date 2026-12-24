@@ -104,9 +104,14 @@ impl Drop for Before {
 /// What a thread unwinds with that was told to stop: no error, and nothing to report.
 struct Told;
 
+/// Whether this thread was told to stop; for where it cannot leave by [`check`].
+pub(crate) fn is_told() -> bool {
+    HERE.with_borrow(Here::is_told) || brush_core::signals::is_told_to_stop()
+}
+
 /// Leaves the command if it was told to stop. Does nothing while it is already leaving, for that would end the process.
 pub(crate) fn check() {
-    if (HERE.with_borrow(Here::is_told) || brush_core::signals::is_told_to_stop()) && !std::thread::panicking() {
+    if is_told() && !std::thread::panicking() {
         resume_unwind(Box::new(Told));
     }
 }

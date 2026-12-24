@@ -93,6 +93,7 @@ Differences from GNU 3.12: names and values in messages stand between `'`, not c
 | `cmp` | Every option of GNU diffutils 3.12: see [`diff` and `cmp`](#diff-and-cmp). |
 | `column` | `-t` with `-s` and `-o`, `-c N`, `-x`, as util-linux. |
 | `cygpath` | Between `/c/dir/f`, `C:\dir\f` (`-w`) and `C:/dir/f` (`-m`), `-a`, `-p`, as MSYS2 for drive paths. |
+| `cp`, `mv` | Every option of GNU coreutils 9.12, its questions, messages and statuses; CI replays its recorded answers. A copy shares the file's blocks where the file system can (`--reflink=auto`), is made by the system otherwise, and keeps holes; `mv` to another file system copies and then removes. See [`cp` and `mv`](#cp-and-mv). |
 | `date` | Every option of GNU coreutils 9.12, texts for `-d`, `-f` and `-s` as GNU reads them (`next friday 10:00`, `3 days ago`, `@1700000000`, `TZ="Asia/Tokyo" 09:00`), and every conversion, flag and width of a format, in English whatever the locale. CI replays its recorded answers. `--debug` is left to the system's own `date`. Setting the clock (`-s`, `MMDDhhmm`) takes the same rights as it does there. |
 | `diff` | Every option of GNU diffutils 3.12 but `-l`: see [`diff` and `cmp`](#diff-and-cmp). |
 | `dos2unix`, `unix2dos` | Files in place, or a filter without files; `-q`. A file with a NUL byte is skipped. |
@@ -117,11 +118,21 @@ Differences from GNU 3.12: names and values in messages stand between `'`, not c
 | `logout`, `suspend` | As bash's in a shell that is not a login shell or has no job control: they say so, status 1. `suspend -f` too, for it would stop lajush, and with it every other command of an MCP session. |
 | `ps`, `pgrep`, `pkill`, `killall` | Windows only: processes by id or name. Signals as for `kill` there. |
 
+## `cp` and `mv`
+
+Both do what GNU's do, but for this:
+
+- `cp -r` stops where a folder would be copied into itself through a link (`cp -rl t/ld ld`, where both lead to one folder). GNU's goes on until no name is long enough.
+- `cp --parents` looks at the place of every file; GNU's takes each for new once it has made a folder, and then fails with `File exists`.
+- `mv --strip-trailing-slashes link/ new` moves the link, as the option says. GNU's tries it with the `/` first and keeps that error.
+- `mv --exchange` says why it could not (`No such file or directory`), and so does `mv f ''`. GNU's say `Unknown error -1`, and that `''` is a folder.
+- On Linux `-Z` and `--context` go to the system's program where SELinux is on (those of `mkdir` too). Without it they warn or do nothing, as GNU's do.
+- Windows copies files itself, with the streams beside their content and in blocks shared where the drive can do it (ReFS). A folder of any depth and a path of any length will do. Of a mode only whether a file is read-only is kept (`-p`, and for new files), owners stay those of who copies, and `--sparse` has no effect. `mv foo Foo` changes the letters.
+
 ## Known gaps
 
 - The ID of a job (`$!`, `jobs -p`) is its program's where the job is one program or a pipeline of them. Anything else has a number of its own, above every process ID, that only lajush's `kill` and `wait` know, also in a later command of the same MCP session.
 - A command that runs inside lajush (`awk`, `jq`, `grep`; a loop of built-ins) has no process to end. It looks for itself whether `kill %1`, a time limit or a cancelled call has ended it, each time it reads or writes and every so often in between, and stops there; a file it had not finished (`sed -i`, `gzip`, `zip`) goes with it.
 - On Linux a program that detaches itself (`setsid -f`, a daemon) goes on after its command, as under bash, and ends with the MCP server, but for a server that is killed with `KILL`. What has to outlive the server belongs to a service manager, such as `systemd-run --user`.
 - On Windows `/dev/zero`, `/dev/random` and `/dev/urandom` are known as operands of the commands that run inside lajush, but not after `<`: write `cat /dev/zero | …`.
-- `cp -f` onto a file its owner may not write, run by the administrator, gives the copy the mode a new file gets: uutils 0.12.0, the coreutils copy lajush carries, does so.
 - `grep` prints a line that is not UTF-8 as it is, as GNU does in the C locale; in a UTF-8 locale GNU says `binary file matches` for it. A NUL byte makes a file binary in both.

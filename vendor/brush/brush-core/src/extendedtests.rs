@@ -4,12 +4,7 @@ use std::path::Path;
 
 use crate::{
     ExecutionParameters, Shell, ShellFd, arithmetic, env, error, escape, expansion, extensions,
-    namedoptions, patterns, places, rawbytes, stack,
-    sys::{
-        fs::{MetadataExt, PathExt},
-        users,
-    },
-    variables,
+    namedoptions, patterns, places, rawbytes, stack, sys::fs::PathExt, variables,
 };
 
 #[allow(clippy::double_must_use)]
@@ -208,24 +203,18 @@ pub(crate) async fn apply_unary_predicate_to_str(
         }
         ast::UnaryPredicate::FileExistsAndOwnedByEffectiveGroupId => {
             let path = shell.absolute_path(Path::new(operand));
-            if !path.exists() {
-                return Ok(false);
-            }
-
-            let md = path.metadata()?;
-            Ok(md.gid() == users::get_effective_gid()?)
+            Ok(path.exists_and_is_groups())
         }
         ast::UnaryPredicate::FileExistsAndModifiedSinceLastRead => {
-            error::unimp("unary extended test predicate: FileExistsAndModifiedSinceLastRead")
+            let path = shell.absolute_path(Path::new(operand));
+            Ok(path.metadata().is_ok_and(|metadata| {
+                let read = metadata.accessed().ok();
+                read.is_some_and(|read| metadata.modified().is_ok_and(|written| written > read))
+            }))
         }
         ast::UnaryPredicate::FileExistsAndOwnedByEffectiveUserId => {
             let path = shell.absolute_path(Path::new(operand));
-            if !path.exists() {
-                return Ok(false);
-            }
-
-            let md = path.metadata()?;
-            Ok(md.uid() == users::get_effective_uid()?)
+            Ok(path.exists_and_is_users())
         }
         ast::UnaryPredicate::FileExistsAndIsSocket => {
             let path = shell.absolute_path(Path::new(operand));
@@ -331,7 +320,9 @@ async fn apply_binary_predicate(
                     .await;
             }
 
-            files_refer_to_same_device_and_inode_numbers(shell, left, right)
+            Ok(files_refer_to_same_device_and_inode_numbers(
+                shell, left, right,
+            ))
         }
         ast::BinaryPredicate::LeftFileIsNewerOrExistsWhenRightDoesNot => {
             let left = expansion::basic_expand_word(shell, params, left).await?;
@@ -533,9 +524,9 @@ pub(crate) fn apply_binary_predicate_to_strs(
     shell: &Shell<impl extensions::ShellExtensions>,
 ) -> Result<bool, error::Error> {
     match op {
-        ast::BinaryPredicate::FilesReferToSameDeviceAndInodeNumbers => {
-            files_refer_to_same_device_and_inode_numbers(shell, left, right)
-        }
+        ast::BinaryPredicate::FilesReferToSameDeviceAndInodeNumbers => Ok(
+            files_refer_to_same_device_and_inode_numbers(shell, left, right),
+        ),
         ast::BinaryPredicate::LeftFileIsNewerOrExistsWhenRightDoesNot => {
             left_file_is_newer_or_exists_when_right_does_not(shell, left, right)
         }
@@ -640,19 +631,27 @@ fn left_file_is_newer_or_exists_when_right_does_not(
     }
 }
 
+/// Whether two names are those of one file; no file is that of a name that leads to none.
+///
+/// # Arguments
+///
+/// * `shell` - The shell, whose working directory the names start from.
+/// * `left` - One name.
+/// * `right` - The other.
 fn files_refer_to_same_device_and_inode_numbers(
     shell: &Shell<impl extensions::ShellExtensions>,
     left: impl AsRef<str>,
     right: impl AsRef<str>,
-) -> Result<bool, error::Error> {
+) -> bool {
     let (l_path, r_path) = (
         shell.absolute_path(Path::new(left.as_ref())),
         shell.absolute_path(Path::new(right.as_ref())),
     );
 
-    if !l_path.readable() || !r_path.readable() {
-        return Ok(false);
-    }
-
-    Ok(l_path.get_device_and_inode()? == r_path.get_device_and_inode()?)
+    let of_left = l_path.get_device_and_inode();
+    of_left.is_ok_and(|left| {
+        r_path
+            .get_device_and_inode()
+            .is_ok_and(|right| left == right)
+    })
 }

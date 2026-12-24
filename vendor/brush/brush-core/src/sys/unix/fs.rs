@@ -1,12 +1,10 @@
 //! Filesystem utilities.
 
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use crate::error;
-
-pub use std::os::unix::fs::MetadataExt;
 
 #[cfg(target_os = "android")]
 // _PATH_DEFPATH in https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/include/paths.h
@@ -61,6 +59,16 @@ impl crate::sys::fs::PathExt for Path {
         const S_ISVTX: u32 = 0o1000;
         let file_mode = try_get_file_mode(self);
         file_mode.is_some_and(|mode| mode & S_ISVTX != 0)
+    }
+
+    fn exists_and_is_users(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|metadata| metadata.uid() == uzers::get_effective_uid())
+    }
+
+    fn exists_and_is_groups(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|metadata| metadata.gid() == uzers::get_effective_gid())
     }
 
     fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {

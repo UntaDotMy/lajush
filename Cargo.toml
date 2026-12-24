@@ -35,7 +35,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.sha384sum",
     "coreutils.sha512sum",
     "coreutils.comm",
-    "coreutils.cp",
     "coreutils.csplit",
     "coreutils.dd",
     "coreutils.df",
@@ -53,7 +52,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.fold",
     "coreutils.head",
     "coreutils.join",
-    "coreutils.mv",
     "coreutils.nl",
     "coreutils.nproc",
     "coreutils.numfmt",
@@ -150,7 +148,6 @@ icu_collator.opt-level = "s"
 icu_decimal.opt-level = "s"
 icu_locale_core.opt-level = "s"
 icu_normalizer.opt-level = "s"
-indicatif.opt-level = "s"
 jiff.opt-level = "s"
 jiff-core.opt-level = "s"
 num-prime.opt-level = "s"
@@ -160,14 +157,12 @@ terminfo.opt-level = "s"
 unic-langid-impl.opt-level = "s"
 ureq.opt-level = "s"
 ureq-proto.opt-level = "s"
-uu_cp.opt-level = "s"
 uu_csplit.opt-level = "s"
 uu_dd.opt-level = "s"
 uu_df.opt-level = "s"
 uu_dircolors.opt-level = "s"
 uu_du.opt-level = "s"
 uu_env.opt-level = "s"
-uu_mv.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"
 uu_shred.opt-level = "s"

@@ -223,7 +223,7 @@ fn rm(io: &mut Io, args: &[&str]) -> u8 {
             return 0;
         }
     }
-    let mut removal = Removal { has_asker, io, o, status: 0, system: 0 };
+    let mut removal = Removal { tool: "rm", has_asker, io, o, status: 0, system: 0 };
     files.iter().for_each(|file| removal.operand(file));
     removal.status
 }
@@ -262,8 +262,28 @@ pub(crate) fn asks(io: &mut Io, question: &str) -> bool {
     matches!(line.first(), Some(b'y' | b'Y'))
 }
 
-/// One run of `rm`.
+/// Removes what was moved elsewhere by copying it, a folder with all it holds; returns whether it is gone. @param io: the command's streams; @param tool: the command; @param name: the file; @param is_verbose: whether each removal is told.
+pub(crate) fn remove_moved(io: &mut Io, tool: &'static str, name: &str, is_verbose: bool) -> bool {
+    let o = Options {
+        asks: Asks::Nothing,
+        asks_once: false,
+        passes_missing: false,
+        is_recursive: true,
+        takes_empty: false,
+        is_verbose,
+        is_one_system: false,
+        keeps_root: true,
+        keeps_mounts: false,
+    };
+    let mut removal = Removal { tool, has_asker: false, io, o, status: 0, system: 0 };
+    removal.operand(name);
+    removal.status == 0
+}
+
+/// One run of `rm`, or the removal at the end of `mv`.
 struct Removal<'a, 'b> {
+    /// The command's name.
+    tool: &'static str,
     io: &'a mut Io<'b>,
     o: Options,
     /// Whether somebody is there to answer.
@@ -277,7 +297,7 @@ impl Removal<'_, '_> {
     /// Says why a file stays. @param shown: its name; @param e: the error.
     fn fail(&mut self, shown: &[u8], e: &io::Error) {
         self.status = 1;
-        self.io.complain_io("rm", &format!("cannot remove {}", quoteaf(shown)), e);
+        self.io.complain_io(self.tool, &format!("cannot remove {}", quoteaf(shown)), e);
     }
 
     /// Whether an error means that there is nothing, and that is no error. @param e: the error.
@@ -314,20 +334,20 @@ impl Removal<'_, '_> {
         }
         if matches!(last_name(shown), "." | "..") {
             let skipped = quoteaf(shown);
-            self.io.complain("rm", &format!("refusing to remove '.' or '..' directory: skipping {skipped}"));
+            self.io.complain(self.tool, &format!("refusing to remove '.' or '..' directory: skipping {skipped}"));
             return false;
         }
         if self.o.keeps_root && tree::is_root(path, meta) {
             let same = if shown == "/" { "" } else { " (same as '/')" };
-            self.io.complain("rm", &format!("it is dangerous to operate recursively on {}{same}", quoteaf(shown)));
-            self.io.complain("rm", "use --no-preserve-root to override this failsafe");
+            self.io.complain(self.tool, &format!("it is dangerous to operate recursively on {}{same}", quoteaf(shown)));
+            self.io.complain(self.tool, "use --no-preserve-root to override this failsafe");
             return false;
         }
         if self.o.keeps_mounts {
             let above = Path::new(path).join("..");
             if tree::look(None, above.as_os_str()).is_ok_and(|above| above.system != meta.system) {
                 self.elsewhere(&rawbytes::encode(shown));
-                self.io.complain("rm", "and --preserve-root=all is in effect");
+                self.io.complain(self.tool, "and --preserve-root=all is in effect");
                 return false;
             }
         }
@@ -337,7 +357,7 @@ impl Removal<'_, '_> {
     /// Says that a folder of another file system stays. @param shown: its name.
     fn elsewhere(&mut self, shown: &[u8]) {
         self.status = 1;
-        self.io.complain("rm", &format!("skipping {}, since it's on a different device", quoteaf(shown)));
+        self.io.complain(self.tool, &format!("skipping {}, since it's on a different device", quoteaf(shown)));
     }
 
     /// Removes an entry, a folder after all it holds: without calling itself, for folders may nest as deep as they like.

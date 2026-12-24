@@ -521,7 +521,8 @@ date -u -r .. +%Y | wc -c
 date -r
 date --resolution
 date --resolution -R
-printf '@0\n@1\nbad\n\n  \n@2' | date -u -f - +%s | head -3
+printf '@0\n@1\nbad\n@2' | date -u -f - +%s
+printf '\n  \n' | date -u -f - +%s | while read -r t; do echo $((t % 86400)); done
 printf '@0\nbad\n@2' | date -u -f - ; echo $?
 date -u -f nofile
 date -u -f .

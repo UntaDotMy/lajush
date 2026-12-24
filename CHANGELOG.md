@@ -696,6 +696,22 @@ published version.
   run in process, where each call of the bundled copies started a program
   (about 10 ms). On Windows `rm -rf` failed on a link to a folder, and
   `ln -s d/e x` made a link that Windows cannot follow.
+- `cp` and `mv` too: every option of GNU coreutils 9.12, checked against its
+  recorded answers and with some 9,000 random command lines beside the native
+  programs. They start no process now. What was wrong before: `cp -f` onto a
+  file that is read-only gave it a new file's mode, and the answers to
+  `-i`, `-b` and `-u` and most messages were not GNU's. Six crates left the
+  program with the copy.
+- On Windows `ls`, `stat` and `find` could not look at a file whose path is
+  longer than 260 characters.
+- `[ -N file ]`, whether a file changed since it was read, was "not yet
+  implemented". On Windows `[ a -ef b ]` was refused too, and `[ -O file ]` and
+  `[ -G file ]` did not look whose the file is.
+- On Windows the installer, `lajush install`, updates, `mv`, `rm`, `ln -b`,
+  `sed -i`, `patch` and `zip` wait for a file that another program reads for a
+  moment, as virus scanners read every new program. They gave up at once with
+  "being used by another process", and an installation could be left without its
+  `bash.exe`.
 - Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
   the times of a zone that no program would have been told of.
 - `timeout` ends a command also where what started lajush ignores the signal, as
@@ -724,9 +740,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 5,242
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,949
-  are answered as by bash, the other 293 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 5,248
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,956
+  are answered as by bash, the other 292 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

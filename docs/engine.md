@@ -15,13 +15,13 @@ lajush's shell is [brush](https://github.com/reubeno/brush), a bash-compatible s
 | `brush-parser` | Reading: words, quotes, here-documents, arithmetic, patterns, aliases. |
 | `brush-core` | Running: variables, expansion, functions, pipelines, jobs, traps, redirections, limits. |
 | `brush-builtins` | `cd`, `declare`, `read`, `printf`, `trap`, `wait`, `ulimit` and the other built-in commands of bash. |
-| `brush-coreutils-builtins` | The uutils coreutils (`cp`, `mv`, `ls`, …) as commands inside the process. |
+| `brush-coreutils-builtins` | The uutils coreutils (`md5sum`, `od`, `df`, …) as commands inside the process. |
 
 What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, `kill`, …) is lajush's own, in `src/`: see [Commands](commands.md) and [File tools](file-tools.md).
 
 ## How it is checked
 
-- **Bash's own answers.** `tests/shell/bash.json` holds 5,242 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,949 of them (94.4 %) are answered as by bash; the other 293 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
+- **Bash's own answers.** `tests/shell/bash.json` holds 5,248 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,956 of them (94.4 %) are answered as by bash; the other 292 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
 - **The recording is checked too.** `python3 tools/record_shell.py` asks the bash of the machine again and fails when an answer differs; `--write` records anew. Both give the scripts the same resource limits and no other descriptors than the three standard ones, whatever the machine has. A script whose answer depends on the machine (its name, its processor, its coreutils) does not belong in the file.
 - The engine's own unit tests run in CI: `cargo test --manifest-path vendor/brush/Cargo.toml`.
 - Clippy and the compiler refuse any warning in the engine, as in lajush.

@@ -5,9 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use crate::error;
-
-// Selectively re-export items from stubs that we don't override.
-pub(crate) use crate::sys::stubs::fs::MetadataExt;
+use crate::sys::platform::owners;
 
 /// Cached list of executable extensions from the `PATHEXT` environment
 /// variable. Each entry retains its leading dot (e.g. `".exe"`) and is stored
@@ -148,10 +146,45 @@ impl crate::sys::fs::PathExt for Path {
         false
     }
 
-    fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {
-        // TODO(windows): implement using file index / volume serial number.
-        Err(error::ErrorKind::NotSupportedOnThisPlatform("get_device_and_inode").into())
+    fn exists_and_is_users(&self) -> bool {
+        owners::is_users(self).unwrap_or(false)
     }
+
+    fn exists_and_is_groups(&self) -> bool {
+        owners::is_groups(self).unwrap_or(false)
+    }
+
+    fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {
+        Ok(volume_and_index(self)?)
+    }
+}
+
+/// Returns the serial number of the volume a file is on, and its index there, which together tell
+/// it from all others.
+///
+/// # Arguments
+///
+/// * `path` - The file, or a link to it.
+#[expect(unsafe_code)]
+fn volume_and_index(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+        GetFileInformationByHandle,
+    };
+
+    let file = std::fs::File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let mut known = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open for as long as the call takes, which writes to `known` alone.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut known) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let index = u64::from(known.nFileIndexHigh) << 32 | u64::from(known.nFileIndexLow);
+    Ok((u64::from(known.dwVolumeSerialNumber), index))
 }
 
 /// Splits a platform-specific PATH-like value into individual paths.

@@ -507,6 +507,17 @@ pub(crate) fn quoteaf(name: &(impl Named + ?Sized)) -> String {
     String::from_utf8_lossy(&quotearg(&name.named(), Style::ShellEscapeAlways, None)).into_owned()
 }
 
+/// A name in the quotes of a message, which are put on as it is written.
+#[derive(Clone, Copy)]
+pub(crate) struct Quoted<'a>(pub(crate) &'a str);
+
+impl std::fmt::Display for Quoted<'_> {
+    /// @param f: where it is written.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&quoteaf(self.0))
+    }
+}
+
 /// `quotef`.
 /// @param name: the name.
 pub(crate) fn quotef(name: &(impl Named + ?Sized)) -> String {
@@ -2422,7 +2433,6 @@ pub(crate) mod win {
     use super::Stat;
     use std::collections::HashMap;
     use std::io;
-    use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -2445,8 +2455,9 @@ pub(crate) mod win {
         }
     }
 
+    /// Opens a file or a folder. @param path: where it is; @param follow: whether a link is taken for what it leads to; @param access: what for.
     fn open(path: &Path, follow: bool, access: u32) -> io::Result<Handle> {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let wide = crate::builtin_io::wide(path);
         let flags = FILE_FLAG_BACKUP_SEMANTICS | if follow { 0 } else { FILE_FLAG_OPEN_REPARSE_POINT };
         // SAFETY: `wide` is a NUL-terminated path that outlives the call.
         let h = unsafe {

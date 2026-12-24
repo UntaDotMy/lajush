@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use brush_core::ExecutionResult;
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::openfiles::OpenFiles;
+use brush_core::openfiles::{OpenFile, OpenFiles};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
 use crate::stop::Watched;
@@ -28,7 +28,7 @@ pub(crate) struct Io<'a> {
     stdin: Box<dyn Read>,
     stdin_file: &'a dyn Fn() -> Option<File>,
     stdout_file: &'a dyn Fn() -> io::Result<Option<File>>,
-    open_device: &'a dyn Fn(&str) -> Option<Box<dyn Read>>,
+    open_device: &'a dyn Fn(&str) -> Option<OpenFile>,
     /// Makes a name absolute against the shell's folder.
     pub absolute: &'a dyn Fn(&str) -> PathBuf,
     env: &'a dyn Fn(&str) -> Option<String>,
@@ -84,7 +84,7 @@ impl Io<'_> {
 
     /// @param name: an input operand other than `-`. @returns what opens it, once it is called.
     pub fn opener(&self, name: &str) -> Opener {
-        if let Some(dev) = (self.open_device)(name) {
+        if let Some(dev) = self.device(name) {
             return Box::new(move || Ok(dev));
         }
         let path = self.path(name);
@@ -99,6 +99,11 @@ impl Io<'_> {
 
     /// What reads a name that stands for a device or a descriptor of the shell, if it is one. @param name: an input operand.
     pub fn device(&self, name: &str) -> Option<Box<dyn Read>> {
+        self.shell_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
+    }
+
+    /// The open file that a name stands for, if it names a device or a descriptor of the shell, to be read or written. @param name: an operand.
+    pub fn shell_file(&self, name: &str) -> Option<OpenFile> {
         (self.open_device)(name)
     }
 
@@ -122,7 +127,7 @@ impl Io<'_> {
     pub fn open_beside_out(&mut self, name: &str) -> io::Result<(Box<dyn Read + '_>, &mut dyn Write)> {
         let from: Box<dyn Read + '_> = if name == "-" {
             Box::new(&mut self.stdin)
-        } else if let Some(device) = (self.open_device)(name) {
+        } else if let Some(device) = self.device(name) {
             device
         } else {
             Box::new(Watched(std::fs::File::open((self.absolute)(name))?))
@@ -197,7 +202,7 @@ fn run_tool<SE: ShellExtensions>(
     run: fn(&mut Io, &[&str]) -> u8,
 ) -> Result<u8, PathBuf> {
     // @param name: the device.
-    let open_device = |name: &str| -> Option<Box<dyn Read>> { device(context, name).map(|f| Box::new(Watched(f)) as Box<dyn Read>) };
+    let open_device = |name: &str| device(context, name);
     // @param name: a file.
     let absolute = |name: &str| context.shell.absolute_path(name);
     // @param name: the variable.

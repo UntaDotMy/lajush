@@ -142,7 +142,7 @@ lajush v0.0.8 vs native bash (measured 12 Dec 2026; this is a v0.0.8 measurement
 
 Honest gaps from that same v0.0.8 Linux measurement (12 Dec 2026), filed for Engineering: awk on a 200,000-line file is slower than native (`awk '{s += length($0)} END {print s}'` 1278 ms vs 396 ms); a small 5-command `run_batch` loses to sequential native (3.9 s vs 1.0 s, single saved trial) while 10x and 20x win; and the CLI is much slower than the MCP server, so the MCP server is the fast path. See [docs/fastsh-comparison.md](docs/fastsh-comparison.md) for the full numbers.
 
-What it costs you: each call gets a fresh shell, so `cd` and variables do not carry to the next call (pass `cwd`); permission rules written for the client's own shell tool do not apply to lajush's `run`; it is a 0.0.x release, first made for Windows; and some coreutils (`cp`, `mkdir`, …) still start a bundled process instead of running as built-ins.
+What it costs you: each call gets a fresh shell, so `cd` and variables do not carry to the next call (pass `cwd`); permission rules written for the client's own shell tool do not apply to lajush's `run`; it is a 0.0.x release, first made for Windows; and some coreutils (`md5sum`, `df`, `du`, …) still start a bundled process instead of running as built-ins.
 
 ## Known limitations
 
