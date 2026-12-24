@@ -60,7 +60,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             let _ = std::io::Read::read_to_end(&mut std::io::Read::take(io.stdin(), SAMPLE as u64), &mut bytes);
             describe(&bytes, mime)
         } else {
-            classify(&io.path(name), name, follow, mime)
+            classify(&if follow { io.followed(name) } else { io.path(name) }, name, follow, mime)
         };
         if type_only && let Some(at) = kind.find("; charset=") {
             kind.truncate(at);

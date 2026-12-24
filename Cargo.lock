@@ -313,6 +313,7 @@ dependencies = [
  "nix 0.31.4",
  "num-bigint",
  "strum",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",

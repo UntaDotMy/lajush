@@ -308,15 +308,15 @@ fn keep(key: &str, url: &str, response: &Response) {
     let _ = std::fs::write(kept_path(key, "body"), &response.body).and_then(|()| std::fs::write(kept_path(key, "meta"), meta));
 }
 
-/// Shows `response` (the answer to `url`) as `o` asks: saved with `-o`,
-/// HTML as markdown, other text as it is.
+/// Shows an answer as the options ask: saved with `-o`, HTML as markdown, other text as it is.
+/// @param io: the command's files. @param o: the options. @param url: what was asked. @param response: the answer.
 fn show(io: &mut Io, o: &Options, url: &str, response: Response) -> u8 {
     let failed = response.status >= 400;
     if failed {
         io.complain("fetch", &format!("{url}: HTTP {} {}", response.status, response.reason));
     }
     if let Some(file) = &o.output {
-        if let Err(e) = std::fs::write(io.path(file), &response.body) {
+        if let Err(e) = io.create(file).and_then(|mut to| to.write_all(&response.body)) {
             io.complain_io("fetch", file, &e);
             return 1;
         }

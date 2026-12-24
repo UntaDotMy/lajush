@@ -21,7 +21,7 @@ What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, 
 
 ## How it is checked
 
-- **Bash's own answers.** `tests/shell/bash.json` holds 5,248 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,956 of them (94.4 %) are answered as by bash; the other 292 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
+- **Bash's own answers.** `tests/shell/bash.json` holds 6,626 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 6,349 of them (95.8 %) are answered as by bash; the other 277 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
 - **The recording is checked too.** `python3 tools/record_shell.py` asks the bash of the machine again and fails when an answer differs; `--write` records anew. Both give the scripts the same resource limits and no other descriptors than the three standard ones, whatever the machine has. A script whose answer depends on the machine (its name, its processor, its coreutils) does not belong in the file.
 - The engine's own unit tests run in CI: `cargo test --manifest-path vendor/brush/Cargo.toml`.
 - Clippy and the compiler refuse any warning in the engine, as in lajush.
@@ -36,7 +36,9 @@ One server process runs the commands of all sessions. Of what a command changes,
 - `trap`, `set`, `shopt`, variables, functions and the folder belong to the session, or to the subshell they are set in.
 - `$$` is the server's process ID. A program that signals it (`/bin/kill -9 $$`) does end the process: see [Architecture](architecture.md).
 
-What a command leaves running goes on in the MCP server until its session or the server ends; `lajush run` ends it with the command. On Linux the server takes in programs that lose their parent or detach themselves, collects them when they end, and ends them with itself. At most 1,024 shell tasks run at once.
+What a command leaves running goes on in the MCP server until its session or the server ends; `lajush run` ends it with the command. On Linux the server takes in programs that lose their parent or detach themselves, collects them when they end, and ends them with itself. At most 1,024 shell tasks run at once; one past that does not start, which the shell says at once, and `wait` gives 1 for it.
+
+On Linux the engine starts programs itself ([`sys/unix/child.rs`](../vendor/brush/brush-core/src/sys/unix/child.rs)): the new process borrows the shell's memory until it has become the program, so that a start costs the same however much memory the server holds and however many jobs it has. `exec PROGRAM` replaces the process of `bash -c` or `lajush run`.
 
 ## How deep a script can go
 
@@ -55,7 +57,35 @@ Bash has no limit of its own for functions unless `FUNCNEST` sets one: it ends w
 
 ## Ctrl-C and other interrupts
 
-While the shell waits for a program, a pipeline or a `( … )`, Ctrl-C (`SIGINT`) is for what runs there. The shell goes on if that chose to go on, and ends with it if the signal ended it; a `trap` for `INT` runs either way. When the shell itself is at work, in a loop, in `read`, in `wait`, it ends at once. Background jobs ignore `SIGINT` and `SIGQUIT`, as in bash, except a function or built-in command started on its own with `&`, which heeds `SIGINT`. The process decides in the signal's handler ([`src/os_signals.rs`](../src/os_signals.rs), on Windows the console's, [`src/os_signals_windows.rs`](../src/os_signals_windows.rs)), so the answer does not depend on which of the two, the program's end or the signal, the shell hears of first.
+While the shell waits for a program, a pipeline or a `( … )`, Ctrl-C (`SIGINT`) is for what runs there. The shell goes on if that chose to go on, and ends with it if the signal ended it; a `trap` for `INT` runs either way. When the shell itself is at work, in a loop, in `read`, in `wait`, it ends at once. Background jobs ignore `SIGINT` and `SIGQUIT`, as in bash, except a function or built-in command started on its own with `&`, which heeds `SIGINT`. The process decides in the signal's handler ([`src/os_signals.rs`](../src/os_signals.rs), on Windows the console's, [`src/os_signals_windows.rs`](../src/os_signals_windows.rs)), so the answer does not depend on which of the two, the program's end or the signal, the shell hears of first. With job control (`set -m`) the signal reaches the program alone, and a script ends with 130 when it ended the program, after its `EXIT` trap.
+
+## The end of a script
+
+An `EXIT` trap runs where the shell is when it ends, as in bash: after `exit` in a function it sees the function's `local` variables and arguments, and writes where the function's output goes. Some of it depends on how the end came:
+
+| The end | What the `EXIT` trap sees |
+| --- | --- |
+| `exit` in a function | the function's variables, arguments, `FUNCNAME`, options of `local -`, and redirections |
+| `exit` elsewhere, in a script file or a subshell | the redirections of the commands around it, as in `{ exit 3; } > log` |
+| `exit` elsewhere in `bash -c` | neither, for bash leaves the commands around it first |
+| a command that fails under `set -e`, in a function | `FUNCNAME` and the arguments of the function; in a subshell its variables too |
+| an unset variable under `set -u`, a signal | the script's own variables and arguments; after a signal `$?` is the status before then |
+
+`$LINENO` in a trap for `ERR`, `DEBUG` or `RETURN` is the line of the command the trap runs for, and `caller`, `BASH_LINENO` and `FUNCNAME` count as in bash. Where bash gives the line of an earlier command (an `ERR` trap for a compound command whose redirection fails, a `RETURN` trap of a function whose body is not a `{ }` group), lajush gives the command's own.
+
+## Jobs
+
+`jobs`, `wait %N` and `fg` answer from a list that bash keeps in ways of its own, and scripts depend on some of them:
+
+| What | How long the shell knows a job that is over |
+| --- | --- |
+| `bash -c`, `lajush run`, the MCP server | until it has waited for another program or job, or told of it |
+| A script from a file or standard input | until `jobs` or `wait` has told of it |
+| Inside `$(…)` and `<(…)` | the same, but the job that `$!` names stays until something tells of it |
+
+A substitution takes jobs off the list that were known to be over when it began. A job that the shell's own `kill` ended still counts as running until the shell has waited for something, or for 10 ms: `kill %1; x=$(date); wait %1` gives 143. In bash that depends on how fast the system is; lajush gives the answer that bash gives most often. The rules are in [`src/jobs.rs`](../src/jobs.rs) and [`src/background.rs`](../src/background.rs).
+
+A program, subshell or job that a signal ended is told of on standard error, but for `INT` and `PIPE`: `Terminated` for `TERM` and for signals the shell has a trap for, `Killed: sleep 5` otherwise. What runs directly in a substitution is not told of.
 
 ## What differs from bash
 
@@ -65,8 +95,10 @@ By choice:
 - `bash -i`, `-r`, `--debugger`, `--dump-strings`, `-D` and `--pretty-print` are refused with a message.
 - Messages of the shell itself start with `error:` or the command's name, not with `bash: line 1:`.
 - Associative arrays print in the order of their keys.
+- `enable -n NAME` works for each command that runs in process, such as `enable -n sort`: the system's program is run instead.
+- A loop or list in the background, such as `(sleep 5; rm x) &`, ends with `bash -c` or `lajush run`, for the shell that would go on is this process. Programs go on. In the MCP server both do.
 
-Known, and listed under `differing` in `tests/shell/bash.json`: completion (`compgen`, `complete`) knows fewer kinds of words; prompts (`PS1`, `${x@P}`) lack some escapes; `trap '' PIPE` does not reach built-in tools; a here-document cut short by the end of input runs without bash's warning; `$BASH_VERSINFO` and `$MACHTYPE` are lajush's own.
+Known, and listed under `differing` in `tests/shell/bash.json`: completion (`compgen`, `complete`) knows fewer kinds of words; prompts (`PS1`, `${x@P}`) lack some escapes; `trap '' PIPE` does not reach built-in tools; `history -p` knows no word designators and modifiers (`!!:1`, `!!:s/a/b/`); `> /dev/stdout` does not cut off a file that standard output goes to; a listing of `/dev/fd` shows what lajush has open; a here-document cut short by the end of input runs without bash's warning; `$BASH_VERSINFO` and `$MACHTYPE` are lajush's own.
 
 ## Changing it
 

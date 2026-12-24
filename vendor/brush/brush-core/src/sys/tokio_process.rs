@@ -1,8 +1,6 @@
 //! Process management utilities
 
-use std::process::Stdio;
-
-use futures::FutureExt as _;
+use std::process::{ExitStatus, Stdio};
 
 use crate::{
     ExecutionResult, ShellFd,
@@ -23,30 +21,50 @@ pub(crate) type ProcessId = i32;
 /// * `command` - The process to start.
 pub(crate) fn spawn(command: LaunchRequest) -> std::io::Result<ChildProcess> {
     let process_group = command.process_group;
+    let (pid, exited) = start(command)?;
+    let pgid = match process_group {
+        ProcessGroup::Inherit | ProcessGroup::Placed(_) => None,
+        ProcessGroup::Join(pgid) => Some(pgid),
+        ProcessGroup::New { .. } | ProcessGroup::NewSession => pid,
+    };
+    let exited = async move { exited.await.map(ExecutionResult::from) };
+    Ok(ChildProcess::from_future(exited).native_child(pid, pgid))
+}
+
+/// Starts a process, and returns its ID and what waits for its end.
+#[cfg(target_os = "linux")]
+fn start(
+    command: LaunchRequest,
+) -> std::io::Result<(
+    Option<ProcessId>,
+    impl Future<Output = std::io::Result<ExitStatus>>,
+)> {
+    let child = crate::sys::platform::child::Child::start(command)?;
+    Ok((Some(child.pid()), child.wait()))
+}
+
+/// Starts a process, and returns its ID and what waits for its end.
+#[cfg(not(target_os = "linux"))]
+fn start(
+    command: LaunchRequest,
+) -> std::io::Result<(
+    Option<ProcessId>,
+    impl Future<Output = std::io::Result<ExitStatus>>,
+)> {
     // See `CreateOptions::kill_external_commands_on_drop` (false for ordinary shells).
     let kill_on_drop = command.kill_on_drop;
 
     let limits = command.limits.clone();
     let mut command = tokio::process::Command::from(compose_std_command(command)?);
     command.kill_on_drop(kill_on_drop);
-    let child = limits.with_file_mask(|| command.spawn())?;
+    let mut child = limits.with_file_mask(|| command.spawn())?;
 
     #[expect(clippy::cast_possible_wrap)]
     let pid = child.id().map(|id| id as ProcessId);
     if pid.is_none() {
         tracing::warn!("could not retrieve pid for child process");
     }
-
-    let pgid = match process_group {
-        ProcessGroup::Inherit | ProcessGroup::Placed(_) => None,
-        ProcessGroup::Join(pgid) => Some(pgid),
-        ProcessGroup::New { .. } | ProcessGroup::NewSession => pid,
-    };
-
-    let exited = child
-        .wait_with_output()
-        .map(|output| output.map(ExecutionResult::from));
-    Ok(ChildProcess::from_future(exited).native_child(pid, pgid))
+    Ok((pid, async move { child.wait().await }))
 }
 
 /// Replaces the current process with a new one. Returns only if that fails, with

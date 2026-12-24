@@ -38,7 +38,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file,
+    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, input_device, maybe_quote, os_error_text, quote, read_some, regular_file,
 };
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan};
@@ -545,9 +545,8 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
     }
 }
 
-/// Prints every operand; returns the status, or as an error the status of
-/// a failed write that ends `tail`. When following, each operand to follow
-/// is added to `followed`; `first` says whether no header was printed yet.
+/// Prints every operand; returns the status, or as an error the status of a failed write that ends `tail`.
+/// @param context: the running command. @param o: the options. @param first: whether no header was printed yet. @param followed: gets each operand to follow.
 fn run<SE: ShellExtensions>(
     context: &ExecutionContext<'_, SE>,
     o: &Options,
@@ -577,7 +576,7 @@ fn run<SE: ShellExtensions>(
             Ok(())
         };
         // What to follow: an open regular file, or a name to try again.
-        let mut follow = Followed::new(index, shown, context.shell.absolute_path(name));
+        let mut follow = Followed::new(index, shown, context.absolute_path(name));
         let result = if name == "-" {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
             match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
@@ -593,7 +592,7 @@ fn run<SE: ShellExtensions>(
                 },
                 None => stream_part(&mut context.stdin(), o, sep, &mut out),
             }
-        } else if let Some(mut file) = device(context, name) {
+        } else if let Some(mut file) = input_device(context, name) {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
             stream_part(&mut file, o, sep, &mut out)
         } else {

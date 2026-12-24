@@ -1,6 +1,8 @@
 //! The bash engine: an embedded brush shell with bash built-ins and the
 //! bundled GNU coreutils.
 
+use std::sync::Arc;
+
 use brush_builtins::ShellBuilderExt;
 use brush_core::builtins::{Builtin, Registration};
 use brush_core::extensions::ShellExtensionsImpl;
@@ -96,15 +98,20 @@ pub(crate) async fn new_process_shell(
     Ok(shell)
 }
 
-/// Ends the process its shell was there for as the shell ended: by a signal where one ended it. @param shell: the shell, whose last trap has run.
-pub(crate) fn end_as(shell: &Shell) {
+/// How long the process of a shell that is gone waits for `>(…)` that something in the background still writes to, and for such work to start a program.
+const LEFT: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Ends a shell that a process was there for. What its `>(…)` still write comes first, for they end with the process, and the programs it left in the background start; and the process ends as the shell did: by a signal where one ended it. @param shell: the shell, whose last trap has run.
+pub(crate) async fn end(shell: Shell) {
+    let signals = Arc::clone(shell.signals());
+    drop(shell);
+    crate::background::settle(signals.root(), LEFT).await;
+    crate::background::launch(signals.root(), LEFT).await;
     #[cfg(unix)]
-    if let Some(signal) = shell.signals().ended_by().and_then(|signal| i32::try_from(signal).ok()) {
+    if let Some(signal) = signals.ended_by().and_then(|signal| i32::try_from(signal).ok()) {
         let _ = std::io::Write::flush(&mut std::io::stdout());
         crate::os_signals::die_of(signal);
     }
-    #[cfg(not(unix))]
-    let _ = shell;
 }
 
 /// Like [`new_named_shell`], with tasks admitted by `spawner`.
@@ -268,7 +275,7 @@ pub fn run(command: &str) -> u8 {
         };
         let command = crate::winpath::normalize(command);
         let result = shell.run_dash_c_command(command.as_ref()).await;
-        end_as(&shell);
+        end(shell).await;
         match result {
             Ok(result) => result.exit_code.into(),
             Err(e) => {

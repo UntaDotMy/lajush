@@ -2,7 +2,6 @@ use brush_core::ExecutionResult;
 use std::io::Write;
 
 use brush_core::builtins;
-use brush_core::error;
 
 /// Enable, disable, or display built-in commands.
 #[derive(winnow_args::Args)]
@@ -48,14 +47,34 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EnableCommand {
     ) -> Result<ExecutionResult, Self::Error> {
         let mut result = ExecutionResult::success();
 
-        if self.shared_object_path.is_some() {
-            return error::unimp("enable -f");
-        }
-        if self.remove_loaded_builtin {
-            return error::unimp("enable -d");
-        }
-
         if !self.names.is_empty() {
+            if let Some(path) = &self.shared_object_path {
+                let reason = match std::fs::metadata(context.absolute_path(path)) {
+                    Ok(_) => "loadable builtins are not supported".to_owned(),
+                    Err(error) => brush_core::scripts::system_text(&error),
+                };
+                writeln!(
+                    context.stderr(),
+                    "{}: cannot open shared object {path}: {reason}",
+                    context.command_name
+                )?;
+                return Ok(ExecutionResult::general_error());
+            }
+            if self.remove_loaded_builtin {
+                for name in &self.names {
+                    let reason = if context.shell.builtins().get(name).is_some() {
+                        "not dynamically loaded"
+                    } else {
+                        "not a shell builtin"
+                    };
+                    writeln!(
+                        context.stderr(),
+                        "{}: {name}: {reason}",
+                        context.command_name
+                    )?;
+                }
+                return Ok(ExecutionResult::general_error());
+            }
             for name in &self.names {
                 if let Some(builtin) = context.shell.builtins_mut().get_mut(name) {
                     builtin.set_enabled(!self.disable);
@@ -66,6 +85,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EnableCommand {
             }
         } else {
             for (builtin_name, builtin) in context.shell.builtins().iter() {
+                // What's a program where bash is the shell is only listed once it's disabled.
+                if builtin.is_program() && builtin.is_enabled() {
+                    continue;
+                }
+
                 // With -a, every builtin is listed. Otherwise -n lists just the disabled
                 // ones and the default (with or without -p) lists just the enabled ones.
                 if !self.print_list && builtin.is_enabled() == self.disable {

@@ -1,5 +1,5 @@
 //! bash's command line, for `lajush.exe` copied or linked as `bash.exe` or `sh.exe`: tools that run Git Bash (`bash -c '<command>' [name [args]]`, `bash -lc …`, `bash script args`, a script on standard input) run lajush instead. The command runs as written: Windows paths are not rewritten as in `lajush run` (see [`crate::winpath`]), and MSYS paths (`/c/dir`) name drives.
-//! Differences from bash: no profile and no `~/.bashrc` is read; `-i` and `-r` are refused, since an agent has no terminal and a shell with `sh` built in keeps nobody in; a program's arguments are passed as written, with no MSYS path conversion. `bash.exe seq 2` runs the bundled `seq` (lajush starts itself that way) unless a script named `seq` exists.
+//! Differences from bash: no profile and no `~/.bashrc` is read; `-i` and `-r` are refused, since an agent has no terminal and a shell with `sh` built in keeps nobody in; a program's arguments are passed as written, with no MSYS path conversion but that of `//c` for Windows' own programs. `bash.exe seq 2` runs the bundled `seq` (lajush starts itself that way) unless a script named `seq` exists.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -266,7 +266,7 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             Script::File(path) => shell.run_script(Path::new(path), invocation.args.iter().cloned()).await,
             Script::Stdin => shell.run_standard_input().await,
         };
-        crate::engine::end_as(&shell);
+        crate::engine::end(shell).await;
         match result {
             Ok(result) => result.exit_code.into(),
             Err(e) => {

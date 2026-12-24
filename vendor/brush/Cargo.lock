@@ -340,6 +340,7 @@ dependencies = [
  "num-bigint",
  "pretty_assertions",
  "strum",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

@@ -171,7 +171,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Source::Lines(name) => return lines(io, &name, &style),
         Source::Now => now(),
         Source::Resolution => (0, 1),
-        Source::ChangeOf(name) => match io.path(&name).metadata().and_then(|meta| meta.modified()) {
+        Source::ChangeOf(name) => match io.followed(&name).metadata().and_then(|meta| meta.modified()) {
             Ok(time) => clock::since_1970(time),
             Err(e) => {
                 io.complain_io("date", &quotef(&name), &e);

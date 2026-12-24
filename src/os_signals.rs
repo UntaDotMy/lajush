@@ -220,6 +220,14 @@ fn listen() -> bool {
     is_started
 }
 
+/// Has `SEGV` or `BUS` end this process when it sends one to itself: Rust's runtime catches the first of each to tell of a stack overflow, and goes on if there was no fault. @param signal: the signal it is about to send.
+pub(crate) fn stop_catching(signal: i32) {
+    if [libc::SIGSEGV, libc::SIGBUS].contains(&signal) {
+        // SAFETY: the default action runs no code of this process.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
+}
+
 /// Ends this process as a signal does that nothing takes. @param signal: its number.
 pub(crate) fn die_of(signal: i32) {
     // SAFETY: plain numbers.

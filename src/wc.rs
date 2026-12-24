@@ -24,7 +24,9 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use unicode_width::UnicodeWidthChar;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, maybe_quote, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{
+    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, input_device, maybe_quote, os_error_text, quote, read_some, regular_file,
+};
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::stop::Watched;
 use crate::utf8::{Decoded, decode};
@@ -608,10 +610,10 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
             }
         }
     } else {
-        let (read, streamed) = if let Some(file) = device(context, from) {
+        let (read, streamed) = if let Some(file) = input_device(context, from) {
             (Watched(file).read_to_end(&mut bytes).map_err(|e| os_error_text(&e)), true)
         } else {
-            let path = context.shell.absolute_path(from);
+            let path = context.absolute_path(from);
             let status_of_it = std::fs::metadata(&path);
             if status_of_it.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
                 (Err("Is a directory".to_owned()), true)
@@ -641,7 +643,7 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
     Some((names, streamed))
 }
 
-/// What an input is, before counting; `None` if it cannot be examined.
+/// What an input is, before counting; `None` if it cannot be examined. @param context: the running command. @param name: the operand.
 fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<Kind> {
     if name == "-" {
         return Some(match regular_file(context.try_fd(OpenFiles::STDIN_FD)).and_then(|f| f.metadata().ok()) {
@@ -649,10 +651,10 @@ fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> 
             None => Kind::Other,
         });
     }
-    if device(context, name).is_some() {
+    if input_device(context, name).is_some() {
         return Some(Kind::Other);
     }
-    let m = std::fs::metadata(context.shell.absolute_path(name)).ok()?;
+    let m = std::fs::metadata(context.absolute_path(name)).ok()?;
     Some(if m.is_file() { Kind::Regular(m.len()) } else { Kind::Other })
 }
 
@@ -666,11 +668,11 @@ fn count_input<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &s
         };
         return Some((counts, error.map(|e| os_error_text(&e))));
     }
-    if let Some(mut file) = device(context, name) {
+    if let Some(mut file) = input_device(context, name) {
         let (counts, error) = count_stream(&mut file, want);
         return Some((counts, error.map(|e| os_error_text(&e))));
     }
-    let path = context.shell.absolute_path(name);
+    let path = context.absolute_path(name);
     match std::fs::metadata(&path) {
         // Windows will not open a directory; GNU reads it and fails.
         Ok(m) if m.is_dir() => Some((Counts::default(), Some("Is a directory".into()))),

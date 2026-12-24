@@ -1,9 +1,11 @@
 //! Writes commands as text, as bash does: a function's over several lines, any other command's
 //! on one where it can be.
 
+use std::borrow::Cow;
 use std::fmt::{Display, Write as _};
 
-use crate::{ast, stack};
+use crate::tokenizer::{TokenizerOptions, command_substitution_body};
+use crate::{Parser, ParserOptions, ast, stack};
 
 /// How far each level of a command is indented.
 const INDENT: usize = 4;
@@ -26,6 +28,8 @@ struct Printer<'a> {
     here_docs: Vec<&'a ast::IoHereDocument>,
     /// Whether the last command had here-documents.
     had_here_docs: bool,
+    /// Whether the commands of substitutions stay as they were written.
+    is_as_written: bool,
 }
 
 impl<'a> Printer<'a> {
@@ -38,6 +42,20 @@ impl<'a> Printer<'a> {
             in_list: false,
             here_docs: Vec::new(),
             had_here_docs: false,
+            is_as_written: false,
+        }
+    }
+
+    /// Writes the source text of words.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    fn source(&mut self, text: &str) {
+        if self.is_as_written {
+            self.text.push_str(text);
+        } else {
+            self.text.push_str(&normalized(text));
         }
     }
 
@@ -224,7 +242,7 @@ impl<'a> Printer<'a> {
     fn compound(&mut self, command: &'a ast::CompoundCommand) {
         use ast::CompoundCommand as Command;
         match command {
-            Command::Arithmetic(command) => self.push(command),
+            Command::Arithmetic(command) => self.source(&command.to_string()),
             Command::ArithmeticForClause(clause) => self.arithmetic_for(clause),
             Command::BraceGroup(group) => self.brace_group(group),
             Command::Subshell(subshell) => self.subshell(subshell),
@@ -242,7 +260,7 @@ impl<'a> Printer<'a> {
             }
             Command::Coprocess(command) => self.coprocess(command),
             Command::ExtendedTest(command) => {
-                self.push(std::format_args!("[[ {command} ]]"));
+                self.source(&std::format!("[[ {command} ]]"));
             }
         }
     }
@@ -252,7 +270,7 @@ impl<'a> Printer<'a> {
             let text = part.as_ref().map_or("", |part| part.value.trim_start());
             if text.is_empty() { "1" } else { text }
         };
-        self.push(std::format_args!(
+        self.source(&std::format!(
             "for (({}; {}; {}))",
             part(&clause.initializer),
             part(&clause.condition),
@@ -299,7 +317,7 @@ impl<'a> Printer<'a> {
     }
 
     fn loop_over(&mut self, header: impl Display, body: &'a ast::DoGroupCommand) {
-        self.push(std::format_args!("{header};"));
+        self.source(&std::format!("{header};"));
         self.new_line();
         self.do_group(body);
     }
@@ -374,7 +392,7 @@ impl<'a> Printer<'a> {
     }
 
     fn case(&mut self, clause: &'a ast::CaseClauseCommand) {
-        self.push(std::format_args!("case {} in ", clause.value));
+        self.source(&std::format!("case {} in ", clause.value));
         self.indent += self.step;
         for item in &clause.cases {
             self.new_line();
@@ -388,7 +406,7 @@ impl<'a> Printer<'a> {
     fn case_item(&mut self, item: &'a ast::CaseItem) {
         for (i, pattern) in item.patterns.iter().enumerate() {
             self.text.push_str(if i > 0 { " | " } else { "" });
-            self.push(pattern);
+            self.source(&pattern.value);
         }
         self.text.push(')');
         if let Some(commands) = &item.cmd {
@@ -445,7 +463,7 @@ impl<'a> Printer<'a> {
         }
         if let Some(word) = &command.word_or_name {
             self.text.push_str(separator);
-            self.text.push_str(&word.value);
+            self.source(&word.value);
             separator = " ";
         }
         for item in suffix.clone().filter(|item| !is_redirect(item)) {
@@ -483,8 +501,7 @@ impl<'a> Printer<'a> {
         use ast::CommandPrefixOrSuffixItem as Item;
         match item {
             Item::IoRedirect(redirect) => self.redirect(redirect, None),
-            Item::Word(word) | Item::AssignmentWord(_, word) => self.text.push_str(&word.value),
-            Item::ProcessSubstitution(kind, subshell) => self.process_substitution(kind, subshell),
+            Item::Word(word) | Item::AssignmentWord(_, word) => self.source(&word.value),
         }
     }
 
@@ -499,19 +516,6 @@ impl<'a> Printer<'a> {
     fn here_document(&mut self, doc: &'a ast::IoHereDocument) {
         self.push(std::format_args!("{}\n", doc.here_end));
         self.push(std::format_args!("{}{}\n", doc.doc, delimiter(doc)));
-    }
-
-    fn process_substitution(
-        &mut self,
-        kind: &ast::ProcessSubstitutionKind,
-        subshell: &'a ast::SubshellCommand,
-    ) {
-        let was_in_function = std::mem::replace(&mut self.in_function, false);
-        self.push(kind);
-        self.text.push('(');
-        self.whole(|to| to.list(&subshell.list));
-        self.text.push(')');
-        self.in_function = was_in_function;
     }
 
     fn redirects(&mut self, redirects: impl Iterator<Item = &'a ast::IoRedirect>) {
@@ -571,13 +575,8 @@ impl<'a> Printer<'a> {
                     Target::Filename(name) => {
                         let unwritten = i32::from(!matches!(kind, Kind::Read));
                         self.descriptor(variable, number, Some(unwritten));
-                        self.push(std::format_args!("{kind} {name}"));
-                    }
-                    Target::ProcessSubstitution(direction, subshell) => {
-                        let unwritten = i32::from(!matches!(kind, Kind::Read));
-                        self.descriptor(variable, number, Some(unwritten));
                         self.push(std::format_args!("{kind} "));
-                        self.process_substitution(direction, subshell);
+                        self.source(&name.value);
                     }
                     Target::Fd(source) => {
                         self.descriptor(variable, number, None);
@@ -595,18 +594,20 @@ impl<'a> Printer<'a> {
                         if source == "-" {
                             self.push(">&-");
                         } else {
-                            self.push(std::format_args!("{kind}{source}"));
+                            self.push(kind);
+                            self.source(source);
                         }
                     }
                 }
             }
             IoRedirect::OutputAndError(target, append) => {
                 self.push(if *append { "&>> " } else { "&> " });
-                self.push(target);
+                self.source(&target.value);
             }
             IoRedirect::HereString(number, word) => {
                 self.descriptor(variable, number.unwrap_or(0), Some(0));
-                self.push(std::format_args!("<<< {word}"));
+                self.text.push_str("<<< ");
+                self.source(&word.value);
             }
             IoRedirect::HereDocument(number, doc) => {
                 self.descriptor(variable, number.unwrap_or(0), Some(0));
@@ -627,13 +628,107 @@ fn delimiter(doc: &ast::IoHereDocument) -> String {
     crate::unquote_str(&doc.here_end.value)
 }
 
-/// Implements `Display` for what a [`Printer`] writes.
+/// Returns the source text of words with the commands of its substitutions written as any others
+/// are, as bash has them. A command that can't be read stays as it is.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+pub fn normalized(text: &str) -> Cow<'_, str> {
+    if !["$(", "<(", ">("].iter().any(|start| text.contains(start)) {
+        return Cow::Borrowed(text);
+    }
+
+    let mut printed = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut is_quoted = false;
+    while let Some(c) = rest.chars().next() {
+        let command = match c {
+            '$' => rest.strip_prefix("$("),
+            '<' | '>' if !is_quoted => rest
+                .strip_prefix(['<', '>'])
+                .and_then(|rest| rest.strip_prefix('(')),
+            _ => None,
+        };
+        let length = match (c, command) {
+            (_, Some(command)) => match substituted(command) {
+                Some((length, commands)) => {
+                    printed.push(c);
+                    printed.push('(');
+                    // Two parens in a row would start an arithmetic expansion.
+                    printed.push_str(if commands.starts_with('(') { " " } else { "" });
+                    printed.push_str(&commands);
+                    printed.push(')');
+                    rest = rest.get(length + 3..).unwrap_or_default();
+                    continue;
+                }
+                // The parens of an arithmetic expansion.
+                None => rest.len() - rest.trim_start_matches(['$', '<', '>', '(']).len(),
+            },
+            ('\\', None) => 1 + rest.chars().nth(1).map_or(0, char::len_utf8),
+            ('\'', None) if !is_quoted => quoted(rest, printed.ends_with('$')),
+            ('`', None) => quoted(rest, true),
+            _ => {
+                is_quoted ^= c == '"';
+                c.len_utf8()
+            }
+        };
+        let (taken, left) = rest.split_at_checked(length).unwrap_or((rest, ""));
+        printed.push_str(taken);
+        rest = left;
+    }
+    Cow::Owned(printed)
+}
+
+/// Returns how long the quoted text is that something starts with, both quotes included.
+///
+/// # Arguments
+///
+/// * `text` - The text from the first quote on.
+/// * `has_escapes` - Whether a backslash takes the meaning from a quote.
+fn quoted(text: &str, has_escapes: bool) -> usize {
+    let mut chars = text.char_indices();
+    let quote = chars.next().map(|(_, c)| c);
+    while let Some((at, c)) = chars.next() {
+        if has_escapes && c == '\\' {
+            chars.next();
+        } else if Some(c) == quote {
+            return at + c.len_utf8();
+        }
+    }
+    text.len()
+}
+
+/// Reads the commands of a substitution. Returns how long they are and what they are written
+/// like, or nothing if they can't be read or it's an arithmetic expansion.
+///
+/// # Arguments
+///
+/// * `text` - The text after the substitution's paren.
+fn substituted(text: &str) -> Option<(usize, String)> {
+    let options = TokenizerOptions::default();
+    let body = command_substitution_body(text, &options).ok()?;
+    if let Some(inner) = body.strip_prefix('(')
+        && command_substitution_body(inner, &options)
+            .map_or(true, |inner| inner.len() + 2 == body.len())
+    {
+        return None;
+    }
+    let program = Parser::new(body.as_bytes(), &ParserOptions::default())
+        .parse_program()
+        .ok()?;
+    Some((body.len(), stack::with_room(|| program.to_string())))
+}
+
+/// Implements `Display` for what a [`Printer`] writes. In the alternate form, `{:#}`, the commands
+/// of substitutions stay as they were written, which takes less time.
 macro_rules! displays {
     ($($node:ty: $method:ident,)*) => {
         $(
             impl Display for $node {
                 fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                     let mut printer = Printer::new();
+                    printer.is_as_written = f.alternate();
                     printer.whole(|to| to.$method(self));
                     f.write_str(&printer.text)
                 }
@@ -706,6 +801,33 @@ impl ast::FunctionBody {
         match text.rsplit_once("\n }") {
             Some((commands, redirects)) => std::format!("{commands}\n}}{redirects}"),
             None => text,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    /// The commands of substitutions are written as bash writes them; what's quoted, escaped,
+    /// arithmetic or unreadable stays.
+    #[test]
+    fn normalized_texts() {
+        for (text, expected) in [
+            ("a", "a"),
+            ("$(a|b;c)", "$(a | b; c)"),
+            ("x<(a|b)y>(c&&d)", "x<(a | b)y>(c && d)"),
+            ("\"$(a|b)<(a|b)\"", "\"$(a | b)<(a|b)\""),
+            ("'$(a|b)'\\$(a|b)", "'$(a|b)'\\$(a|b)"),
+            ("`a|b`$(a|b)", "`a|b`$(a | b)"),
+            ("$'\\'$(a|b)'$(a|b)", "$'\\'$(a|b)'$(a | b)"),
+            ("$((1|2))$(a|b)", "$((1|2))$(a | b)"),
+            ("$((a|b); c)", "$( ( a | b ); c)"),
+            ("$(a|)", "$(a|)"),
+            ("$(b <(c|d))", "$(b <(c | d))"),
+        ] {
+            assert_eq!(normalized(text), expected, "{text}");
         }
     }
 }

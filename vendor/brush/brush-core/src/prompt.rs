@@ -2,13 +2,10 @@ use crate::{
     ExecutionParameters, error, expansion, extensions,
     shell::Shell,
     sys::{self, users},
+    wellknownvars::{BASH_MAJOR, BASH_MINOR, BASH_PATCH},
 };
 use brush_parser::prompt::PromptPiece;
 use std::path::Path;
-
-const VERSION_MAJOR: &str = env!("CARGO_PKG_VERSION_MAJOR");
-const VERSION_MINOR: &str = env!("CARGO_PKG_VERSION_MINOR");
-const VERSION_PATCH: &str = env!("CARGO_PKG_VERSION_PATCH");
 
 pub(crate) async fn expand_prompt(
     shell: &mut Shell<impl extensions::ShellExtensions>,
@@ -85,7 +82,8 @@ fn format_prompt_piece(
             shell.command_number().to_string()
         }
         brush_parser::prompt::PromptPiece::CurrentHistoryNumber => {
-            return error::unimp("prompt: current history number");
+            // It's of the command that is yet to come.
+            (shell.history().count() + 1).to_string()
         }
         brush_parser::prompt::PromptPiece::CurrentUser => users::get_current_username()?,
         brush_parser::prompt::PromptPiece::CurrentWorkingDirectory {
@@ -144,10 +142,10 @@ fn format_prompt_piece(
             }
         }
         brush_parser::prompt::PromptPiece::ShellRelease => {
-            std::format!("{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_PATCH}")
+            std::format!("{BASH_MAJOR}.{BASH_MINOR}.{BASH_PATCH}")
         }
         brush_parser::prompt::PromptPiece::ShellVersion => {
-            std::format!("{VERSION_MAJOR}.{VERSION_MINOR}")
+            std::format!("{BASH_MAJOR}.{BASH_MINOR}")
         }
         // NOTE: See above note for EndNonPrintingSequence
         brush_parser::prompt::PromptPiece::StartNonPrintingSequence => {

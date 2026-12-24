@@ -193,7 +193,7 @@ impl Input {
         if let Some(reader) = io.device(name) {
             return Ok(Self { reader, file: None, is_folder: false });
         }
-        let path = io.path(name);
+        let path = io.followed(name);
         if path.is_dir() {
             return Ok(Self { reader: Box::new(io::empty()), file: None, is_folder: true });
         }

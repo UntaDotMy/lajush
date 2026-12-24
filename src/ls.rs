@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, Named, describe, is_link_loop, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, Named, Places, describe, is_link_loop, os_error_text};
 use crate::clock;
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::human::Unit;
@@ -1059,7 +1059,7 @@ struct Lister<'a, W: Write, E: Write> {
     first_dir: bool,
     active: HashSet<(u64, u64)>,
     active_stack: Vec<(u64, u64)>,
-    base: PathBuf,
+    places: Places,
     now: std::cell::Cell<SystemTime>,
     tz: jiff::tz::TimeZone,
     #[cfg(target_os = "linux")]
@@ -1174,7 +1174,7 @@ fn leads_nowhere(err: &io::Error) -> bool {
 impl<W: Write, E: Write> Lister<'_, W, E> {
     /// @param name: a path as written.
     fn path(&self, name: &str) -> PathBuf {
-        brush_core::path_in(&self.base, Path::new(name))
+        self.places.path(name, cfg!(windows) || matches!(self.o.deref, Deref::Always | Deref::CommandLineArguments))
     }
 
     /// Reports `message` after the output so far.
@@ -2552,8 +2552,8 @@ pub(crate) fn time_zone(tz: Option<&str>) -> jiff::tz::TimeZone {
 }
 
 /// Runs `ls` as GNU's `main` does; returns its status.
-/// @param o: what is asked for; @param files: the operands; @param out: standard output; @param err: standard error; @param base: the folder relative names start in; @param tz: the time zone.
-fn run<W: Write, E: Write>(o: &Options, files: Vec<String>, out: W, err: E, base: PathBuf, tz: jiff::tz::TimeZone) -> u8 {
+/// @param o: what is asked for; @param files: the operands; @param out: standard output; @param err: standard error; @param places: where they are; @param tz: the time zone.
+fn run<W: Write, E: Write>(o: &Options, files: Vec<String>, out: W, err: E, places: Places, tz: jiff::tz::TimeZone) -> u8 {
     let mut ls = Lister {
         o,
         out,
@@ -2567,7 +2567,7 @@ fn run<W: Write, E: Write>(o: &Options, files: Vec<String>, out: W, err: E, base
         first_dir: true,
         active: HashSet::new(),
         active_stack: Vec::new(),
-        base,
+        places,
         now: std::cell::Cell::new(SystemTime::now()),
         tz,
         #[cfg(target_os = "linux")]
@@ -2664,9 +2664,9 @@ impl<SE: ShellExtensions> Builtin<SE> for Ls {
         let status = match crate::builtin_io::scanned(&context, || parse(&args, &env, chars)) {
             Ok((o, files)) => {
                 let tz = time_zone(env("TZ").as_deref());
-                let base = context.shell.absolute_path(".");
+                let places = Places::of(&context, &files);
                 let out = BufWriter::with_capacity(64 * 1024, context.stdout());
-                run(&o, files, out, context.stderr(), base, tz)
+                run(&o, files, out, context.stderr(), places, tz)
             }
             Err(Stop::Help) => print(&context, USAGE),
             Err(Stop::Version) => print(&context, &format!("ls (lajush) {}\n", env!("CARGO_PKG_VERSION"))),

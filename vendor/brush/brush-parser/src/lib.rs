@@ -33,6 +33,7 @@ pub use error::miette::PrettyError;
 pub use parser::winnow_str;
 pub use parser::{Parser, ParserBuilder, ParserImpl, ParserOptions, SourceInfo, parse_tokens};
 
+pub use printer::normalized;
 pub use program_reader::ProgramReader;
 pub use source::{SourcePosition, SourcePositionOffset, SourceSpan};
 pub use tokenizer::{

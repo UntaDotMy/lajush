@@ -279,7 +279,8 @@ impl NestedExpansion {
         }
     }
 
-    /// Returns whether the expansion's contents are arithmetic, where `<<` is a shift.
+    /// Returns whether the expansion's contents are arithmetic, where `<<` is a shift, and `<(`
+    /// compares.
     const fn is_arithmetic(self) -> bool {
         matches!(
             self,
@@ -398,6 +399,12 @@ const COMMAND_STARTING_WORDS: &[&str] = &[
 ];
 
 impl ExpansionFrame {
+    /// Whether the contents are arithmetic: an expansion's, or a `((...))` command's.
+    fn is_arithmetic(&self) -> bool {
+        self.arithmetic_command_parens > 0
+            || self.expansion.is_some_and(NestedExpansion::is_arithmetic)
+    }
+
     /// Whether the contents are in a `case` pattern list, where `(` and `)` belong to patterns.
     fn in_case_patterns(&self) -> bool {
         self.cases.last() == Some(&CaseState::Patterns)
@@ -1112,6 +1119,83 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         }
     }
 
+    /// Returns whether a `((...))` command starts here, behind its first `(`. As in bash, one ends
+    /// where the paren that closes the second `(` has another right behind it; otherwise they are
+    /// two subshells, as in `((a); b)`.
+    fn is_at_arithmetic_command(&mut self) -> Result<bool, TokenizerError> {
+        let start = self.cross_state.cursor.clone();
+        let unread_before = self.unread.as_ref().map_or(0, |unread| unread.chars.len());
+        let mut chars = vec![];
+        let mut depth = 0_usize;
+        let mut quote = None;
+        let mut is_escaped = false;
+        let mut is_arithmetic = false;
+        while let Some(c) = self.next_char()? {
+            chars.push(c);
+            if std::mem::take(&mut is_escaped) {
+                continue;
+            }
+            match (quote, c) {
+                (Some('\''), '\'') | (Some('"'), '"') | (Some('`'), '`') => quote = None,
+                (Some('"' | '`') | None, '\\') => is_escaped = true,
+                (Some(_), _) => (),
+                (None, '\'' | '"' | '`') => quote = Some(c),
+                (None, '(') => depth += 1,
+                (None, ')') => depth -= 1,
+                (None, _) => (),
+            }
+            if depth == 0 {
+                is_arithmetic = self.peek_char()? == Some(')');
+                break;
+            }
+        }
+
+        self.put_back(chars, start, unread_before);
+        Ok(is_arithmetic)
+    }
+
+    /// Puts back chars that were read ahead, to be read again before all others.
+    ///
+    /// # Arguments
+    ///
+    /// * `chars` - The chars, in the order they were read.
+    /// * `start` - Where the first of them is.
+    /// * `unread_before` - How many chars had been put back when they were read.
+    fn put_back(&mut self, chars: Vec<char>, start: SourcePosition, unread_before: usize) {
+        if chars.is_empty() {
+            return;
+        }
+        // Those that didn't come from an alias's text aren't part of it now either.
+        let behind_aliases = chars.len().saturating_sub(unread_before);
+        for alias in self.aliases.iter_mut().filter(|alias| !alias.is_queued) {
+            alias.left += behind_aliases;
+        }
+        let resume_at = std::mem::replace(&mut self.cross_state.cursor, start);
+        let unread = self.unread.get_or_insert_with(|| UnreadChars {
+            chars: vec![],
+            resume_at,
+        });
+        unread.chars.extend(chars.into_iter().rev());
+    }
+
+    /// Returns whether a process substitution (`<(...)` or `>(...)`) starts with the next char.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The token in progress.
+    /// * `c` - The next char.
+    fn is_at_process_substitution(
+        &mut self,
+        state: &TokenParseState,
+        c: char,
+    ) -> Result<bool, TokenizerError> {
+        Ok(matches!(c, '<' | '>')
+            && state.unquoted()
+            && !self.options.sh_mode
+            && !self.cross_state.frame.is_arithmetic()
+            && self.peek_second_char()? == Some('('))
+    }
+
     /// Consumes any line continuations (backslash-newline pairs) next in the input. Bash removes
     /// them as it reads input, before anything else sees it, except where a backslash is taken
     /// literally: right after an escaping backslash, within single quotes (including `$'...'`),
@@ -1244,6 +1328,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         state: &mut TokenParseState,
     ) -> Result<(), TokenizerError> {
         let rest_of_line_start = self.cross_state.cursor.clone();
+        let unread_before = self.unread.as_ref().map_or(0, |unread| unread.chars.len());
         let mut rest_of_line = vec![];
         while let Some(c) = self.next_char()? {
             rest_of_line.push(c);
@@ -1265,15 +1350,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         state.append_str(&bodies);
         state.append_char('\n');
 
-        if !rest_of_line.is_empty() {
-            rest_of_line.reverse();
-            let resume_at = std::mem::replace(&mut self.cross_state.cursor, rest_of_line_start);
-            self.unread = Some(UnreadChars {
-                chars: rest_of_line,
-                resume_at,
-            });
-        }
-
+        self.put_back(rest_of_line, rest_of_line_start, unread_before);
         Ok(())
     }
 
@@ -1633,7 +1710,10 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                     } else if state.is_specific_operator("<<-") {
                         self.cross_state.frame.here_state =
                             HereState::NextTokenIsHereTag { remove_tabs: true };
-                    } else if state.is_specific_operator("(") && c == '(' {
+                    } else if state.is_specific_operator("(")
+                        && c == '('
+                        && self.is_at_arithmetic_command()?
+                    {
                         // A `((...))` command starts with this `(`.
                         self.cross_state.frame.arithmetic_command_parens = 1;
                     }
@@ -1733,6 +1813,16 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                 if !self.consume_balanced(&mut state, '[', ']')? {
                     return Err(TokenizerError::UnterminatedSubscript);
                 }
+            //
+            // [Extension]
+            // A process substitution is part of a word, as a command substitution is.
+            //
+            } else if self.is_at_process_substitution(&state, c)? {
+                self.consume_char()?;
+                state.append_char(c);
+                self.consume_char()?;
+                state.append_char('(');
+                self.consume_nested_expansion(&mut state, NestedExpansion::CommandSubstitution)?;
             //
             // If the character *can* start an operator, then it will.
             //
@@ -2184,6 +2274,35 @@ mod tests {
             r"a\
 bc"
         )?);
+        Ok(())
+    }
+
+    /// A process substitution is part of a word, wherever in it, but not where `<(` compares.
+    #[test]
+    fn tokenize_process_substitutions() -> Result<()> {
+        for (input, expected) in [
+            ("a <(b c) d", &["a", "<(b c)", "d"][..]),
+            ("a --file=<(b)c", &["a", "--file=<(b)c"]),
+            ("a >(b)", &["a", ">(b)"]),
+            ("a > >(b)", &["a", ">", ">(b)"]),
+            ("a 2>(b)", &["a", "2>(b)"]),
+            ("a <(b <(c))", &["a", "<(b <(c))"]),
+            ("a \"<(b)\" '<(b)'", &["a", "\"<(b)\"", "'<(b)'"]),
+            ("a \\<(b)", &["a", "\\<", "(", "b", ")"]),
+            ("((a<(b)))", &["(", "(", "a", "<", "(", "b", ")", ")", ")"]),
+            ("$((a<(b)))", &["$((a<(b)))"]),
+        ] {
+            let tokens = tokenize_str(input)?;
+            let token_strs: Vec<_> = tokens.iter().map(Token::to_str).collect();
+            assert_eq!(token_strs, expected, "tokenizing {input:?}");
+        }
+        let options = TokenizerOptions {
+            sh_mode: true,
+            ..TokenizerOptions::default()
+        };
+        let tokens = tokenize_str_with_options("a <(b)", &options)?;
+        let token_strs: Vec<_> = tokens.iter().map(Token::to_str).collect();
+        assert_eq!(token_strs, ["a", "<", "(", "b", ")"]);
         Ok(())
     }
 

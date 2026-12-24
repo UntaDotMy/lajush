@@ -168,6 +168,12 @@ impl Name {
         Self { shown, path }
     }
 
+    /// One that is followed where it is a link, such as `/dev/stdin`. @param io: the command's streams, for the shell's folder; @param shown: the name as it was given.
+    pub(crate) fn followed(io: &Io, shown: String) -> Self {
+        let path = io.followed(&shown);
+        Self { shown, path }
+    }
+
     /// The folder a file goes to, wherever a link leads that is itself moved into it. @param io: the command's streams, for the shell's folder; @param shown: the name as it was given.
     pub(crate) fn of_folder(io: &Io, shown: &str) -> PathBuf {
         let path = io.path(shown);
@@ -384,10 +390,19 @@ impl<'a, 'b> Copier<'a, 'b> {
         self.o.follow == Follow::Always || (turn.is_operand() && self.o.follow == Follow::Operands)
     }
 
-    /// The stream of the shell's that an operand stands for (`/dev/stdin`). @param name: the operand; @param turn: where in the work it comes up.
-    fn stream(&self, name: &Name, turn: Turn<'_>) -> Option<OpenFile> {
-        let is_meant = turn.is_operand() && self.o.make == Make::Copy && !self.o.moves && (cfg!(windows) || self.follows(turn));
-        if is_meant { self.io.shell_file(&name.shown) } else { None }
+    /// Whether an operand may stand for a stream of the shell's (`/dev/stdin`). @param turn: where in the work it comes up.
+    fn has_streams(&self, turn: Turn<'_>) -> bool {
+        turn.is_operand() && self.o.make == Make::Copy && !self.o.moves && (cfg!(windows) || self.follows(turn))
+    }
+
+    /// The stream that is copied, if the operand stands for one that is no file. @param name: the operand; @param turn: where in the work it comes up.
+    fn source(&self, name: &Name, turn: Turn<'_>) -> Option<OpenFile> {
+        if self.has_streams(turn) { self.io.input_file(&name.shown) } else { None }
+    }
+
+    /// The stream that is copied to, if the operand stands for one. @param name: the operand; @param turn: where in the work it comes up.
+    fn sink(&self, name: &Name, turn: Turn<'_>) -> Option<OpenFile> {
+        if self.has_streams(turn) { self.io.shell_file(&name.shown) } else { None }
     }
 
     /// What a file is. @param name: the file; @param stream: the stream it stands for, if it does; @param follows: whether a link stands for what it leads to.
@@ -455,7 +470,7 @@ impl<'a, 'b> Copier<'a, 'b> {
     /// Looks at a file and at its new place; or gives what came of it already. @param from: the file; @param to: its new place; @param turn: where in the work it comes up.
     fn case<'c>(&mut self, from: &'c Name, to: &'c Name, turn: Turn<'c>) -> Result<Case<'c>, Came> {
         let shown = from.quoted();
-        let meta = match Self::look(from, self.stream(from, turn), self.follows(turn)) {
+        let meta = match Self::look(from, self.source(from, turn), self.follows(turn)) {
             Ok(meta) => meta,
             Err(e) => return Err(self.fail(&format!("cannot stat {shown}"), Some(&e)).into()),
         };
@@ -474,7 +489,7 @@ impl<'a, 'b> Copier<'a, 'b> {
             return Ok(case);
         }
         let is_itself = self.is_replaced_itself(&case.meta);
-        match Self::look(to, if is_itself { None } else { self.stream(to, turn) }, !is_itself) {
+        match Self::look(to, if is_itself { None } else { self.sink(to, turn) }, !is_itself) {
             Ok(there) => case.old = Some(there),
             Err(e) if e.kind() == io::ErrorKind::NotFound => case.is_new = true,
             Err(e) if is_link_loop(&e) && !is_itself && self.o.is_forced => {}
@@ -952,7 +967,7 @@ impl<'a, 'b> Copier<'a, 'b> {
     /// Copies what is in a file, but not to where only a link leads: Windows would follow it. @param case: the file.
     fn content(&mut self, case: &mut Case<'_>) -> Result<Came, Undone> {
         let (from, to) = (case.from.quoted(), case.to.quoted());
-        let input = match self.stream(case.from, case.turn) {
+        let input = match self.source(case.from, case.turn) {
             Some(stream) => End::Stream(stream),
             None => match file::open_input(&case.from.path, self.o.follow != Follow::Never) {
                 Ok(input) => End::File(input),
@@ -995,7 +1010,7 @@ impl<'a, 'b> Copier<'a, 'b> {
     fn output(&mut self, case: &mut Case<'_>) -> Result<(End, u32), Undone> {
         let (to, path) = (case.to.quoted(), &case.to.path);
         if !case.is_new {
-            if let Some(stream) = self.stream(case.to, case.turn) {
+            if let Some(stream) = self.sink(case.to, case.turn) {
                 let _ = self.io.out.flush();
                 return Ok((End::Stream(stream), 0));
             }

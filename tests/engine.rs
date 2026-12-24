@@ -4218,8 +4218,8 @@ fn oracle_goldens_match() {
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// What `cp` and `mv` do that depends on the system, or takes time; every script that fails is told of. @param name: names the folder; @param rows: scripts, and what they print.
-fn copies(name: &str, rows: &[(&str, &str)]) {
+/// Runs each script in a new folder; every one that fails is told of. @param name: names the folder. @param rows: scripts, and what they print.
+fn scripts_print(name: &str, rows: &[(&str, &str)]) {
     let mut failures = Vec::new();
     for (script, printed) in rows {
         let o = lajush_in(&fresh_dir(name), &["run", &format!("{{ {script}; }} 2>&1")]);
@@ -4234,7 +4234,7 @@ fn copies(name: &str, rows: &[(&str, &str)]) {
 #[cfg(target_os = "linux")]
 #[test]
 fn copies_on_linux() {
-    copies(
+    scripts_print(
         "copies",
         &[
             (
@@ -4263,7 +4263,7 @@ fn copies_on_linux() {
 #[cfg(target_os = "linux")]
 #[test]
 fn space_on_linux() {
-    copies(
+    scripts_print(
         "space",
         &[
             (
@@ -4293,6 +4293,54 @@ fn space_on_linux() {
                 "find /proc -maxdepth 0 -fstype proc; find /proc -maxdepth 0 -printf '%F\\n'; find . -maxdepth 0 -fstype proc; [ $(find . -maxdepth 0 -printf %F) = $(df --output=fstype . | tail -n 1) ] && echo same",
                 "/proc\nproc\nsame\n",
             ),
+            (
+                "printf hi > f; du -bL /dev/stdin < f; du -bD /dev/fd/3 3< f; du /dev/stdin < f; [ \"$(df --output=target /dev/stdin < f)\" = \"$(df --output=target f)\" ] && echo same; echo a | du -bL /dev/stdin",
+                "2\t/dev/stdin\n2\t/dev/fd/3\n0\t/dev/stdin\nsame\n0\t/dev/stdin\n",
+            ),
+        ],
+    );
+}
+
+/// The names of open files reach what the shell has open, not what this process has, in tests, redirections and arguments.
+#[test]
+fn names_of_open_files() {
+    scripts_print(
+        "open_files",
+        &[
+            (
+                "echo err > /dev/stderr; echo out > /dev/stdout; echo two | cat /dev/stdin; echo a > f; cat /dev/fd/3 3< f",
+                "err\nout\ntwo\na\n",
+            ),
+            (
+                "echo x | [ -p /dev/stdin ]; echo $?; [ -p /dev/stdin ] < /dev/null; echo $?; echo a > f; [ -f /dev/stdin ] < f; echo $?; [ -e /dev/fd/7 ]; echo $?; [[ -e /dev/null ]]; echo $?",
+                "0\n1\n0\n1\n0\n",
+            ),
+            ("printf 'a\\nb\\nc\\n' > f; { read x; cat /dev/stdin; } < f; cat f | { read x; cat /dev/stdin; }", "a\nb\nc\nb\nc\n"),
+            ("echo 'echo $1' | bash /dev/stdin one; echo b | grep -f /dev/stdin /dev/fd/4 4<<< abc", "one\nabc\n"),
+        ],
+    );
+}
+
+/// The commands of `<(…)` and `>(…)` run beside the one whose words they are in, which gets names it can open.
+#[test]
+fn process_substitutions() {
+    scripts_print(
+        "beside",
+        &[
+            ("diff <(printf 'a\\nb\\n') <(printf 'a\\nc\\n'); cat <(echo a) <(echo b)", "2c2\n< b\n---\n> c\na\nb\n"),
+            (
+                "while read -r x; do n=$((n + x)); done < <(seq 4); echo $n; echo abc > f; grep -f <(echo b) f; grep --file=<(echo c) f",
+                "10\nabc\nabc\n",
+            ),
+            (
+                "echo a > >(cat > f); wait; cat f; seq 3 | tee >(wc -l > n) > /dev/null; until [ -s n ]; do sleep 0.01; done; cat n",
+                "a\n3\n",
+            ),
+            ("head -n 1 <(yes); echo $((1<(2))); echo \"<(a)\" '<(b)'", "y\n1\n<(a) <(b)\n"),
+            (
+                "f() { cat \"$1\" \"$2\"; }; f <(echo 1) <(cat <(echo 2)); { echo out; echo err >&2; } 2> >(sed 's/^/2: /') | cat",
+                "1\n2\nout\n2: err\n",
+            ),
         ],
     );
 }
@@ -4302,7 +4350,7 @@ fn space_on_linux() {
 #[test]
 fn space_on_windows() {
     let deep = format!("d/{}", ["a".repeat(100), "b".repeat(100), "c".repeat(100)].join("/"));
-    copies(
+    scripts_print(
         "space",
         &[
             (
@@ -4333,12 +4381,47 @@ fn space_on_windows() {
     );
 }
 
+/// A program of Windows, which cannot open the name of a pipe, gets that of a file.
+#[cfg(windows)]
+#[test]
+fn process_substitutions_for_windows_programs() {
+    scripts_print(
+        "beside_programs",
+        &[
+            ("findstr.exe b <(printf 'abc\\r\\nx\\r\\n') | tr -d '\\r'", "abc\n"),
+            ("cmd.exe //c type <(echo typed) 2> /dev/null", "typed\n"),
+            ("cmd /c echo one | tr -d '\\r'; cmd //c echo two | tr -d '\\r'", "one\ntwo\n"),
+            ("echo 1 > f; find /dev/stdin -type f < f; cp -r /dev/stdin g < f; cat g", "/dev/stdin\n1\n"),
+        ],
+    );
+}
+
+/// Under job control a script hears of a job's end once it waited for a program, and a signal to a job is for its whole group.
+#[cfg(target_os = "linux")]
+#[test]
+fn job_control_in_scripts() {
+    scripts_print(
+        "job_control",
+        &[
+            ("set -m; (exit 3) & /bin/sleep 0.2; echo a; jobs; wait $!; echo $?", "[1]+  Exit 3                  ( exit 3 )\na\n3\n"),
+            (
+                "set -m; { /bin/sleep 9; echo no; } & /bin/sleep 0.2; kill -INT %1; wait $!; echo $?",
+                "[1]+  Interrupt               { /bin/sleep 9; echo no; }\n130\n",
+            ),
+            (
+                "set -m; { sleep 9; echo no; } & /bin/sleep 0.2; kill -TERM -$!; wait $!; echo $?",
+                "[1]+  Terminated              { sleep 9; echo no; }\n143\n",
+            ),
+        ],
+    );
+}
+
 /// Names of any length, by other letters too, and with what a file has beside its content.
 #[cfg(windows)]
 #[test]
 fn copies_on_windows() {
     let deep = format!("d/{}", ["a".repeat(100), "b".repeat(100), "c".repeat(100)].join("/"));
-    copies(
+    scripts_print(
         "copies",
         &[
             (
@@ -4372,7 +4455,7 @@ fn copies_on_windows() {
 #[cfg(windows)]
 #[test]
 fn file_tests_on_windows() {
-    copies(
+    scripts_print(
         "file_tests",
         &[
             (
@@ -4771,18 +4854,13 @@ fn kill_sends_the_signal_asked_for() {
     let bad = outcomes_differ(
         &d,
         &[
-            ("sh -c 'kill $$'; echo $?", "143\n", "Terminated: sh -c 'kill $$'\n", 0),
+            ("sh -c 'kill $$'; echo $?", "143\n", "Terminated\n", 0),
             ("sh -c 'kill -HUP $$'; echo $?", "129\n", "Hangup: sh -c 'kill -HUP $$'\n", 0),
             ("sh -c 'kill -n 9 $$'; echo $?", "137\n", "Killed: sh -c 'kill -n 9 $$'\n", 0),
             ("trap 'echo got $?' TERM; false; kill $$; echo after $?", "got 0\nafter 0\n", "", 0),
             ("trap 'echo bye; exit 3' USR1; kill -USR1 $$; echo after", "bye\n", "", 3),
             ("trap '' TERM; kill $$; echo after", "after\n", "", 0),
-            (
-                "sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'; echo $?",
-                "out\n143\n",
-                "Terminated: sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'\n",
-                0,
-            ),
+            ("sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'; echo $?", "out\n143\n", "Terminated\n", 0),
             ("kill -CHLD $$; echo alive", "alive\n", "", 0),
             ("kill -l RTMIN 36 63 65; echo $?", "34\nRTMIN+2\nRTMAX-1\n1\n", "kill: 65: invalid signal specification\n", 0),
         ],
@@ -4841,15 +4919,15 @@ fn job_commands_answer_as_bash_does() {
         ),
         (format!("{two}jobs -n; jobs -n; echo $?"), format!("{first}{second}0\n"), String::new()),
         ("sleep 0.1 & sleep 5 & wait %1; jobs".into(), "[2]+  Running                 sleep 5 &\n".into(), String::new()),
-        ("sleep 0.1 & sleep 0.6; jobs; sleep 5 & jobs".into(), "[2]+  Running                 sleep 5 &\n".into(), String::new()),
+        ("sleep 0.1 & sleep 0.6; jobs; sleep 5 & jobs".into(), "[1]+  Running                 sleep 5 &\n".into(), String::new()),
         ("sleep 0.1 & wait; sleep 5 & jobs".into(), "[1]+  Running                 sleep 5 &\n".into(), String::new()),
         ("jobs %4; echo $?; jobs -q; echo $?".into(), "1\n2\n".into(), format!("jobs: %4: no such job\njobs: -q: invalid option\n{usage}")),
         (format!("{two}jobs %sl; echo $?"), "1\n".into(), "jobs: sl: ambiguous job spec\njobs: %sl: no such job\n".into()),
-        ("set -m; (exit 3) & sleep 0.4; jobs; jobs".into(), "[1]+  Exit 3                  ( exit 3 )\n".into(), String::new()),
+        ("set -m; (exit 3) & sleep 0.4; jobs; jobs".into(), String::new(), "[1]+  Exit 3                  ( exit 3 )\n".into()),
         ("set -m; sleep 0.1 & wait; echo $?".into(), "0\n".into(), "[1]+  Done                    sleep 0.1\n".into()),
         (format!("{spin}(exit 3) & spin; jobs -r; jobs; echo -; jobs %1; echo $?"), format!("{three}-\n1\n"), "jobs: %1: no such job\n".into()),
         (format!("{spin}(exit 3) & spin; jobs -p > ids; read p < ids; jobs; wait $p; echo $?"), format!("{three}3\n"), String::new()),
-        (format!("{spin}(exit 3) & spin; (:); jobs; jobs -p; (exit 3) & spin; cat < /dev/null; jobs; wait %1; echo $?"), "3\n".into(), String::new()),
+        (format!("{spin}(exit 3) & spin; (:); jobs; jobs -p; (exit 3) & spin; cat < /dev/null; jobs; wait %1; echo $?"), "127\n".into(), "wait: %1: no such job\n".into()),
         (
             format!("{spin}(exit 3) & spin; sleep 5 & jobs; echo -; jobs"),
             "[1]   Exit 3                  ( exit 3 )\n[2]+  Running                 sleep 5 &\n-\n[2]+  Running                 sleep 5 &\n".into(),
@@ -4867,7 +4945,7 @@ fn job_commands_answer_as_bash_does() {
         ),
         ("(exit 3) & wait %1; echo $?; wait %1; echo $?".into(), "3\n127\n".into(), "wait: %1: no such job\n".into()),
         ("(exit 3) & jobs -p > ids; read p < ids; wait $p; echo $?; wait $p; echo $?".into(), "3\n3\n".into(), String::new()),
-        ("(exit 3) & jobs -p > ids; read p < ids; wait; wait $p 2> /dev/null; echo $?".into(), "127\n".into(), String::new()),
+        ("(exit 3) & p=$!; wait; wait $p 2> /dev/null; echo $?".into(), "127\n".into(), String::new()),
         ("(exit 3) & wait %1 %2; echo $?; wait; echo $?".into(), "127\n0\n".into(), "wait: %2: no such job\n".into()),
         (
             "wait 999999999; echo $?; wait abc; echo $?; wait -x; echo $?".into(),

@@ -418,7 +418,7 @@ impl Report {
             both.iter().for_each(|message| io.complain("df", message));
             return 1;
         }
-        let files: Vec<_> = self.line.files.iter().map(|file| (file.clone(), io.path(file))).collect();
+        let files: Vec<_> = self.line.files.iter().map(|file| (file.clone(), io.followed(file))).collect();
         let mut found = Vec::new();
         for (name, path) in &files {
             match system::Operand::look_at(path) {

@@ -60,6 +60,8 @@ pub enum WordPiece {
     CommandSubstitution(String),
     /// A backquoted command substitution.
     BackquotedCommandSubstitution(String),
+    /// A process substitution: which way it goes, and the command.
+    ProcessSubstitution(ast::ProcessSubstitutionKind, String),
     /// An escape sequence.
     EscapeSequence(String),
     /// An arithmetic expression.
@@ -1059,6 +1061,7 @@ peg::parser! {
             s:gettext_double_quoted_sequence() { WordPiece::GettextDoubleQuotedSequence(s) } /
             // Rules that match pieces starting with a dollar sign ('$').
             dollar_sign_word_piece() /
+            process_substitution() /
             // Rules that match unquoted text that doesn't start with an unescaped dollar sign.
             normal_escape_sequence() /
             // Allow tilde expression to be matched as a word piece (for tilde-after-colon expansion)
@@ -1107,7 +1110,7 @@ peg::parser! {
             s:$(unquoted_literal_text_piece(<stop_condition()>)+) { WordPiece::Text(s.to_owned()) }
 
         rule unquoted_literal_text_piece<T>(stop_condition: rule<T>) =
-            !stop_condition() !normal_escape_sequence() !enabled_tilde_expr_after_colon() [^'\'' | '\"' | '$' | '`'] {}
+            !stop_condition() !normal_escape_sequence() !enabled_tilde_expr_after_colon() !process_substitution() [^'\'' | '\"' | '$' | '`'] {}
 
         rule enabled_tilde_expr_after_colon() -> WordPiece =
             tilde_exprs_after_colon_enabled() last_char_is_colon() piece:tilde_expression_piece() { piece }
@@ -1429,6 +1432,15 @@ peg::parser! {
             "$(" c:command_substitution_body() ")" { WordPiece::CommandSubstitution(c.to_owned()) } /
             "`" c:backquoted_command(quoted) "`" { WordPiece::BackquotedCommandSubstitution(c) }
 
+        rule process_substitution() -> WordPiece =
+            &['<' | '>'] process_substitutions_enabled() kind:process_substitution_kind() "(" level() c:command_substitution_body() ")" {
+                WordPiece::ProcessSubstitution(kind, c.to_owned())
+            }
+
+        rule process_substitution_kind() -> ast::ProcessSubstitutionKind =
+            "<" { ast::ProcessSubstitutionKind::Read } /
+            ">" { ast::ProcessSubstitutionKind::Write }
+
         // The tokenizer already has the logic to find where the command ends (e.g., skipping
         // over here-doc bodies), so we leverage it here. `pos` and `body.len()` are both
         // byte offsets.
@@ -1494,6 +1506,9 @@ peg::parser! {
 
         rule non_posix_extensions_enabled() -> () =
             &[_] {? if !parser_options.sh_mode { Ok(()) } else { Err("posix") } }
+
+        rule process_substitutions_enabled() -> () =
+            &[_] {? if parser_options.process_substitutions && !parser_options.sh_mode { Ok(()) } else { Err("no process substitutions") } }
 
         rule tilde_exprs_at_word_start_enabled() -> () =
             &[_] {? if parser_options.tilde_expansion_at_word_start { Ok(()) } else { Err("no tilde expansion at word start") } }
@@ -1580,6 +1595,40 @@ mod tests {
             input: word,
             result: parsed,
         })
+    }
+
+    /// Process substitutions stand unquoted in a word, and nowhere in arithmetic.
+    #[test]
+    fn parse_process_substitutions() -> Result<()> {
+        use ast::ProcessSubstitutionKind::{Read, Write};
+
+        let pieces = |word: &str, options: &ParserOptions| -> Result<Vec<WordPiece>> {
+            let parsed = super::parse(word, options)?;
+            Ok(parsed.into_iter().map(|piece| piece.piece).collect())
+        };
+        let options = ParserOptions::default();
+        assert_matches!(
+            pieces("a=<(b | c)d>(e)", &options)?.as_slice(),
+            [
+                WordPiece::Text(before),
+                WordPiece::ProcessSubstitution(Read, read),
+                WordPiece::Text(between),
+                WordPiece::ProcessSubstitution(Write, written),
+            ] if before == "a=" && read == "b | c" && between == "d" && written == "e"
+        );
+        for options in [
+            ParserOptions {
+                process_substitutions: false,
+                ..ParserOptions::default()
+            },
+            ParserOptions {
+                sh_mode: true,
+                ..ParserOptions::default()
+            },
+        ] {
+            assert_matches!(pieces("a<(b)", &options)?.as_slice(), [WordPiece::Text(all)] if all == "a<(b)");
+        }
+        Ok(())
     }
 
     #[test]

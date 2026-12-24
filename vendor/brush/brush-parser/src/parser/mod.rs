@@ -34,6 +34,8 @@ pub struct ParserOptions {
     pub tilde_expansion_at_word_start: bool,
     /// Whether or not to perform tilde expansion for tildes after colons.
     pub tilde_expansion_after_colon: bool,
+    /// Whether `<(` and `>(` start process substitutions in words. In arithmetic they don't.
+    pub process_substitutions: bool,
     /// Whether no more input can come, so that the end of this one ends its here-documents, and
     /// a backslash there is a literal one.
     pub is_all_input: bool,
@@ -49,6 +51,7 @@ impl Default for ParserOptions {
             sh_mode: false,
             tilde_expansion_at_word_start: true,
             tilde_expansion_after_colon: false,
+            process_substitutions: true,
             is_all_input: false,
             parser_impl: ParserImpl::default(),
         }
@@ -141,6 +144,7 @@ impl<R: std::io::BufRead> Parser<R> {
             sh_mode,
             tilde_expansion_at_word_start,
             tilde_expansion_after_colon,
+            process_substitutions: true,
             is_all_input: false,
             parser_impl,
         };

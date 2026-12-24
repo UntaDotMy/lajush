@@ -328,7 +328,11 @@ impl Line {
         let has_many = self.from.is_some() || files.len() > 1;
         let mut operands = HashSet::new();
         if has_many && !self.counts_names {
-            let known = files.iter().flatten().filter_map(|file| look(io.path(file), of_operands).ok()).filter(|(meta, _)| !meta.is_folder);
+            let known = files
+                .iter()
+                .flatten()
+                .filter_map(|file| look(of_operands.place(io, file), of_operands).ok())
+                .filter(|(meta, _)| !meta.is_folder);
             operands.extend(known.map(|(meta, _)| meta.id));
         }
         let plan = Plan {
@@ -455,7 +459,7 @@ impl Counter<'_> {
         if self.plan.excludes.holds(shown) {
             return;
         }
-        let (meta, place) = match look(io.path(file), self.of_operands) {
+        let (meta, place) = match look(self.of_operands.place(io, file), self.of_operands) {
             Ok(found) => found,
             Err(e) => return self.unseen(io, shown, &e),
         };

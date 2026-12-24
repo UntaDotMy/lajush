@@ -2,6 +2,7 @@
 
 use std::io;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -9,6 +10,7 @@ use foldhash::HashSet;
 
 use super::exclude::Excludes;
 use crate::stop::Here;
+use crate::tool::Io;
 
 #[cfg(unix)]
 pub(super) use linux::{Place, look};
@@ -74,6 +76,13 @@ pub(super) struct Ask {
     pub(super) clock: Clock,
     /// Whether links are taken for what they lead to.
     pub(super) follows: bool,
+}
+
+impl Ask {
+    /// Where an operand is: `/dev/stdin` is the link of that name, or what it leads to. @param io: the command's streams; @param name: the operand.
+    pub(super) fn place(self, io: &Io, name: &str) -> PathBuf {
+        if self.follows { io.followed(name) } else { io.path(name) }
+    }
 }
 
 /// How to look at folders.

@@ -15,7 +15,7 @@ use brush_core::openfiles::OpenFiles;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, maybe_quote, os_error_text, read_some, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, input_device, maybe_quote, os_error_text, read_some, regular_file};
 use crate::getopt::{Item, Spec, scan};
 
 /// Which lines get numbers.
@@ -310,7 +310,7 @@ fn is_own_output(input: &File, output: &Output) -> bool {
     same && out_file.metadata().is_ok_and(|m| m.len() > 0)
 }
 
-/// Prints every operand; returns the status.
+/// Prints every operand; returns the status. @param context: the running command. @param show: how to print. @param files: the operands.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, files: &[String]) -> u8 {
     let output: Output =
         regular_file(context.try_fd(OpenFiles::STDOUT_FD)).and_then(|f| Some((same_file::Handle::from_file(f.try_clone().ok()?).ok()?, f)));
@@ -330,10 +330,10 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
                 continue;
             }
             print(&mut context.stdin(), &mut out, lines.as_mut())
-        } else if let Some(mut file) = device(context, name) {
+        } else if let Some(mut file) = input_device(context, name) {
             print(&mut file, &mut out, lines.as_mut())
         } else {
-            let path = context.shell.absolute_path(name);
+            let path = context.absolute_path(name);
             let opened = match std::fs::metadata(&path) {
                 Ok(m) if m.is_dir() => Err("Is a directory".to_string()),
                 Ok(_) => File::open(&path).map_err(|e| os_error_text(&e)),
