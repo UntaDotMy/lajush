@@ -4268,8 +4268,8 @@ fn copies_on_windows() {
                 "1\n2\n2\n1\n",
             ),
             (
-                "echo 1 > foo; mv foo FOO; ls; mkdir bar; mv bar Bar; ls; cp FOO foo",
-                "FOO\nBar\nFOO\ncp: 'FOO' and 'foo' are the same file\n",
+                "echo 1 > foo; mv foo FOO; ls; mkdir bar; mv bar Bar; ls; cp FOO foo; echo $?",
+                "FOO\nBar\nFOO\ncp: 'FOO' and 'foo' are the same file\n1\n",
             ),
             ("echo 1 > f; echo more > f:side; cp f g; cat g:side; mv g h; cat h:side", "more\nmore\n"),
             (
