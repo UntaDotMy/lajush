@@ -1,4 +1,4 @@
-name: slash-probe
+name: window-probe
 on:
   push:
     branches: ["claude/dazzling-carson-6y3tlq"]
@@ -11,10 +11,12 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: rustup toolchain install 1.99.0 --profile minimal
       - run: rustup default 1.99.0
-      - run: rustc +1.99.0 --edition 2024 -O -o slash.exe probe/slash.rs
-      - run: ./slash.exe 120
+      - run: rustc +1.99.0 --edition 2024 -O -o window.exe probe/window.rs
+      - run: fltmc
+      - run: ./window.exe 840
+      - run: fltmc
