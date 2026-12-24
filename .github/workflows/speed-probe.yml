@@ -1,4 +1,4 @@
-name: speed-probe
+name: slash-probe
 on:
   push:
     branches: ["claude/dazzling-carson-6y3tlq"]
@@ -11,22 +11,10 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: rustup toolchain install 1.99.0 --profile minimal
       - run: rustup default 1.99.0
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-
-      - run: cargo build --release --locked
-        env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
-      - run: python -B probe/speed.py target/release/lajush.exe
-      - run: python probe/loop.py target/release/lajush.exe 600
+      - run: rustc +1.99.0 --edition 2024 -O -o slash.exe probe/slash.rs
+      - run: ./slash.exe 120
