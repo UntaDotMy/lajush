@@ -3,7 +3,7 @@
     "version": "fd 10.5.2",
     "path": "/home/runner/work/_temp/gnu/bin/fd",
     "locale": "C.UTF-8",
-    "commit": "027681b6f3c22b5be14e3600eb9274bb187ab4cb"
+    "commit": "95c8d4e9d9f6675d0d763e787dd3f9f57830039e"
   },
   "cases": [
     {
@@ -1275,6 +1275,78 @@
     {
       "cmd": "cd t; fd --and -x ts; echo $?",
       "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; fd --color=always | sort",
+      "stdout": "\u001b[38;5;185mA.MD\u001b[0m\n\u001b[38;5;185mb.md\u001b[0m\n\u001b[38;5;185msp ace.txt\u001b[0m\n\u001b[38;5;243mkeep.log\u001b[0m\n\u001b[38;5;48ma.ts\u001b[0m\n\u001b[38;5;81md1\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81md1/\u001b[0m\u001b[38;5;48ma.ts\u001b[0m\n\u001b[38;5;81md1/\u001b[0m\u001b[38;5;81msub\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81md1/\u001b[0mnone\n\u001b[38;5;81md1/sub/\u001b[0m\u001b[38;5;185my.txt\u001b[0m\n\u001b[38;5;81md2\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81md2/\u001b[0m\u001b[38;5;185mx.txt\u001b[0m\n\u001b[38;5;81md2/\u001b[0m\u001b[38;5;81mempty\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81msrc\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81msrc/\u001b[0m\u001b[38;5;48mi.tsx\u001b[0m\n\u001b[38;5;81msrc/\u001b[0m\u001b[38;5;81mdeep\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81msrc/deep/\u001b[0m\u001b[38;5;48mc.ts\u001b[0m\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; fd -c always -g '*.ts' | sort; fd -c auto md | sort; fd -c never md | sort; fd --color md; echo $?",
+      "stdout": "\u001b[38;5;48ma.ts\u001b[0m\n\u001b[38;5;81md1/\u001b[0m\u001b[38;5;48ma.ts\u001b[0m\n\u001b[38;5;81msrc/deep/\u001b[0m\u001b[38;5;48mc.ts\u001b[0m\nA.MD\nb.md\nA.MD\nb.md\n2\n",
+      "stderr": "error: invalid value 'md' for '--color <when>'\n  [possible values: auto, always, never]\n\nFor more information, try '--help'.\n",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; fd --color=always . d1 ./src | sort; fd --color=always -0 md | tr '\\0' '\\n' | sort; fd --color=always --strip-cwd-prefix=never md | sort",
+      "stdout": "\u001b[38;5;81m./src/\u001b[0m\u001b[38;5;48mi.tsx\u001b[0m\n\u001b[38;5;81m./src/\u001b[0m\u001b[38;5;81mdeep\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81m./src/deep/\u001b[0m\u001b[38;5;48mc.ts\u001b[0m\n\u001b[38;5;81md1/\u001b[0m\u001b[38;5;48ma.ts\u001b[0m\n\u001b[38;5;81md1/\u001b[0m\u001b[38;5;81msub\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81md1/\u001b[0mnone\n\u001b[38;5;81md1/sub/\u001b[0m\u001b[38;5;185my.txt\u001b[0m\n\u001b[38;5;81m./\u001b[0m\u001b[38;5;185mA.MD\u001b[0m\n\u001b[38;5;81m./\u001b[0m\u001b[38;5;185mb.md\u001b[0m\n\u001b[38;5;81m./\u001b[0m\u001b[38;5;185mA.MD\u001b[0m\n\u001b[38;5;81m./\u001b[0m\u001b[38;5;185mb.md\u001b[0m\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; fd --color=always --path-separator=: . d1 | sort; fd --color=always --format 'x{/}' md | sort; NO_COLOR=1 fd --color=always md | sort",
+      "stdout": "\u001b[38;5;81md1:\u001b[0m\u001b[38;5;48ma.ts\u001b[0m\n\u001b[38;5;81md1:\u001b[0m\u001b[38;5;81msub\u001b[0m\u001b[38;5;81m:\u001b[0m\n\u001b[38;5;81md1:\u001b[0mnone\n\u001b[38;5;81md1:sub:\u001b[0m\u001b[38;5;185my.txt\u001b[0m\nxA.MD\nxb.md\n\u001b[38;5;185mA.MD\u001b[0m\n\u001b[38;5;185mb.md\u001b[0m\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; LS_COLORS='no=0;35:di=1;4;33:ex=:ln=36:or=31;1:*.ts=38;2;1;2;3:*.md=48;5;9;96:*.MD=0;32:*none=0:fi=2' fd --color=always | sort",
+      "stdout": "\u001b[1;4;33md1\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md1/\u001b[0m\u001b[1;4;33msub\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md1/\u001b[0m\u001b[2mnone\u001b[0m\n\u001b[1;4;33md1/\u001b[0m\u001b[38;2;1;2;3ma.ts\u001b[0m\n\u001b[1;4;33md1/sub/\u001b[0m\u001b[2my.txt\u001b[0m\n\u001b[1;4;33md2\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md2/\u001b[0m\u001b[1;4;33mempty\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md2/\u001b[0m\u001b[2mx.txt\u001b[0m\n\u001b[1;4;33msrc\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33msrc/\u001b[0m\u001b[1;4;33mdeep\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33msrc/\u001b[0m\u001b[2mi.tsx\u001b[0m\n\u001b[1;4;33msrc/deep/\u001b[0m\u001b[38;2;1;2;3mc.ts\u001b[0m\n\u001b[2mkeep.log\u001b[0m\n\u001b[2msp ace.txt\u001b[0m\n\u001b[32mA.MD\u001b[0m\n\u001b[38;2;1;2;3ma.ts\u001b[0m\n\u001b[48;5;9;38;5;14mb.md\u001b[0m\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; LS_COLORS='no=0;35:di=1;4;33:ex=:ln=36:or=31;1:*.ts=38;2;1;2;3:*.md=48;5;9;96:*.MD=0;32:*none=0:fi=2:fi=0' fd --color=always -HI | sort; LS_COLORS= fd --color=always | sort; LS_COLORS='x:di:*=36:di=x' fd --color=always | sort",
+      "stdout": "\u001b[1;4;33m.git\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33m.git/\u001b[0m\u001b[1;4;33mx\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33m.hid\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33m.hid/\u001b[0m\u001b[38;2;1;2;3mh.ts\u001b[0m\n\u001b[1;4;33mbuild\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33mbuild/\u001b[0mz\n\u001b[1;4;33md1\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md1/\u001b[0m\u001b[1;4;33msub\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md1/\u001b[0m\u001b[38;2;1;2;3ma.ts\u001b[0m\n\u001b[1;4;33md1/\u001b[0mnone\n\u001b[1;4;33md1/sub/\u001b[0my.txt\n\u001b[1;4;33md2\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md2/\u001b[0m\u001b[1;4;33mempty\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33md2/\u001b[0m\u001b[48;5;9;38;5;14mskip.md\u001b[0m\n\u001b[1;4;33md2/\u001b[0mx.txt\n\u001b[1;4;33mnode_modules\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33mnode_modules/\u001b[0m\u001b[1;4;33mx\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33mnode_modules/x/\u001b[0me.js\n\u001b[1;4;33msrc\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33msrc/\u001b[0m\u001b[1;4;33mdeep\u001b[0m\u001b[1;4;33m/\u001b[0m\n\u001b[1;4;33msrc/\u001b[0mi.tsx\n\u001b[1;4;33msrc/deep/\u001b[0m\u001b[38;2;1;2;3mc.ts\u001b[0m\n\u001b[32mA.MD\u001b[0m\n\u001b[38;2;1;2;3ma.ts\u001b[0m\n\u001b[48;5;9;38;5;14mb.md\u001b[0m\n.fdignore\n.gitignore\n.ignore\nkeep.log\nsp ace.txt\nx.log\nx.tmp\n\u001b[1;34md1\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34md1/\u001b[0m\u001b[1;34msub\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34md1/\u001b[0ma.ts\n\u001b[1;34md1/\u001b[0mnone\n\u001b[1;34md1/sub/\u001b[0my.txt\n\u001b[1;34md2\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34md2/\u001b[0m\u001b[1;34mempty\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34md2/\u001b[0mx.txt\n\u001b[1;34msrc\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34msrc/\u001b[0m\u001b[1;34mdeep\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34msrc/\u001b[0mi.tsx\n\u001b[1;34msrc/deep/\u001b[0mc.ts\nA.MD\na.ts\nb.md\nkeep.log\nsp ace.txt\n\u001b[36mA.MD\u001b[0m\n\u001b[36ma.ts\u001b[0m\n\u001b[36mb.md\u001b[0m\n\u001b[36mkeep.log\u001b[0m\n\u001b[36msp ace.txt\u001b[0m\nd1/\nd1/\u001b[36ma.ts\u001b[0m\nd1/\u001b[36mnone\u001b[0m\nd1/sub/\nd1/sub/\u001b[36my.txt\u001b[0m\nd2/\nd2/\u001b[36mx.txt\u001b[0m\nd2/empty/\nsrc/\nsrc/\u001b[36mi.tsx\u001b[0m\nsrc/deep/\nsrc/deep/\u001b[36mc.ts\u001b[0m\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; fd --hyperlink md | sort; fd --hyperlink=never md | sort; fd --hyperlink=bogus 2>&1 | sed '/^$/,$d'; fd --hyperlink=always --format '{/}' none | sed 's,file://.*/t/,F/,'",
+      "stdout": "A.MD\nb.md\nA.MD\nb.md\nerror: invalid value 'bogus' for '--hyperlink[=<when>]'\n  [possible values: auto, always, never]\n\u001b]8;;F/d1/none\u001b\\none\u001b]8;;\u001b\\\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t; fd --hyperlink=always | sed 's,file://.*/t/,F/,' | sort; fd --hyper --color always -a -g '*.ts' d1 | sed 's,file://.*/t/,F/,;s,/.*/t/,/T/,' | sort; fd --hyperlink=always 'ace' | sed 's,.*/t/,F/,'",
+      "stdout": "\u001b]8;;F/A.MD\u001b\\A.MD\u001b]8;;\u001b\\\n\u001b]8;;F/a.ts\u001b\\a.ts\u001b]8;;\u001b\\\n\u001b]8;;F/b.md\u001b\\b.md\u001b]8;;\u001b\\\n\u001b]8;;F/d1\u001b\\d1/\u001b]8;;\u001b\\\n\u001b]8;;F/d1/a.ts\u001b\\d1/a.ts\u001b]8;;\u001b\\\n\u001b]8;;F/d1/none\u001b\\d1/none\u001b]8;;\u001b\\\n\u001b]8;;F/d1/sub\u001b\\d1/sub/\u001b]8;;\u001b\\\n\u001b]8;;F/d1/sub/y.txt\u001b\\d1/sub/y.txt\u001b]8;;\u001b\\\n\u001b]8;;F/d2\u001b\\d2/\u001b]8;;\u001b\\\n\u001b]8;;F/d2/empty\u001b\\d2/empty/\u001b]8;;\u001b\\\n\u001b]8;;F/d2/x.txt\u001b\\d2/x.txt\u001b]8;;\u001b\\\n\u001b]8;;F/keep.log\u001b\\keep.log\u001b]8;;\u001b\\\n\u001b]8;;F/sp%20ace.txt\u001b\\sp ace.txt\u001b]8;;\u001b\\\n\u001b]8;;F/src\u001b\\src/\u001b]8;;\u001b\\\n\u001b]8;;F/src/deep\u001b\\src/deep/\u001b]8;;\u001b\\\n\u001b]8;;F/src/deep/c.ts\u001b\\src/deep/c.ts\u001b]8;;\u001b\\\n\u001b]8;;F/src/i.tsx\u001b\\src/i.tsx\u001b]8;;\u001b\\\n\u001b]8;;F/d1/\u001b[0m\u001b[38;5;48ma.ts\u001b[0m\u001b]8;;\u001b\\\nF/sp%20ace.txt\u001b\\sp ace.txt\u001b]8;;\u001b\\\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t2/ow t2/tw t2/st t2/d; cd t2; touch f.txt exe su sg n; chmod 777 ow tw; chmod +t tw st; chmod 755 exe; chmod 4755 su; chmod 2755 sg; ln -s f.txt lf; ln -s nowhere bad; ln -s d ld; ln -s exe lx; mkfifo ff; ln n hard; fd --color=always | sort # chmod",
+      "stdout": "\u001b[1;38;5;203mexe\u001b[0m\n\u001b[38;5;185mf.txt\u001b[0m\n\u001b[38;5;203mld\u001b[0m\n\u001b[38;5;203mlf\u001b[0m\n\u001b[38;5;203mlx\u001b[0m\n\u001b[38;5;81md\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[38;5;81mst\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[41;37msu\u001b[0m\n\u001b[42;34mow\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[42;34mtw\u001b[0m\u001b[38;5;81m/\u001b[0m\n\u001b[43;30msg\u001b[0m\n\u001b[48;5;203;38;5;16mbad\u001b[0m\n\u001b[48;5;81;38;5;16mff\u001b[0m\nhard\nn\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t2; LS_COLORS= fd --color=always | sort; LS_COLORS= fd -L --color=always | sort # chmod",
+      "stdout": "\u001b[1;32mexe\u001b[0m\n\u001b[1;34md\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;36mbad\u001b[0m\n\u001b[1;36mld\u001b[0m\n\u001b[1;36mlf\u001b[0m\n\u001b[1;36mlx\u001b[0m\n\u001b[33mff\u001b[0m\n\u001b[41;37msu\u001b[0m\n\u001b[42;30mtw\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[42;34mow\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[43;30msg\u001b[0m\n\u001b[44;37mst\u001b[0m\u001b[1;34m/\u001b[0m\nf.txt\nhard\nn\n\u001b[1;32mexe\u001b[0m\n\u001b[1;32mlx\u001b[0m\n\u001b[1;34md\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34mld\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;36mbad\u001b[0m\n\u001b[33mff\u001b[0m\n\u001b[41;37msu\u001b[0m\n\u001b[42;30mtw\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[42;34mow\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[43;30msg\u001b[0m\n\u001b[44;37mst\u001b[0m\u001b[1;34m/\u001b[0m\nf.txt\nhard\nlf\nn\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t2; LS_COLORS='ex=0:mh=35:or=0:st=0:tw=0' fd --color=always | sort; LS_COLORS='di=0:fi=33:su=0:ow=0' fd --color=always | sort # chmod",
+      "stdout": "\u001b[1;34md\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;34mst\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[1;36mbad\u001b[0m\n\u001b[1;36mld\u001b[0m\n\u001b[1;36mlf\u001b[0m\n\u001b[1;36mlx\u001b[0m\n\u001b[33mff\u001b[0m\n\u001b[35mhard\u001b[0m\n\u001b[35mn\u001b[0m\n\u001b[41;37msu\u001b[0m\n\u001b[42;34mow\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[42;34mtw\u001b[0m\u001b[1;34m/\u001b[0m\n\u001b[43;30msg\u001b[0m\nexe\nf.txt\n\u001b[1;32mexe\u001b[0m\n\u001b[1;32msu\u001b[0m\n\u001b[1;36mbad\u001b[0m\n\u001b[1;36mld\u001b[0m\n\u001b[1;36mlf\u001b[0m\n\u001b[1;36mlx\u001b[0m\n\u001b[33mf.txt\u001b[0m\n\u001b[33mff\u001b[0m\n\u001b[33mhard\u001b[0m\n\u001b[33mn\u001b[0m\n\u001b[42;30mtw\u001b[0m/\n\u001b[43;30msg\u001b[0m\n\u001b[44;37mst\u001b[0m/\nd/\now/\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd t2; LS_COLORS= fd --hyperlink=always --color=always . d ld | sed 's,file://.*/t2/,F/,' | sort # chmod",
+      "stdout": "",
       "stderr": "",
       "status": 0
     }

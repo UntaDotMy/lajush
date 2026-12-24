@@ -384,7 +384,7 @@ pub(crate) fn init_well_known_vars(
         && !shell.env().is_set("HISTFILE")
         && let Some(home_dir) = shell.home_dir()
     {
-        let histfile = home_dir.join(".brush_history");
+        let histfile = home_dir.join(".bash_history");
         shell.env_mut().set_global(
             "HISTFILE",
             ShellVariable::new(ShellValue::String(histfile.to_string_lossy().to_string())),
@@ -612,19 +612,14 @@ pub(crate) fn init_well_known_vars(
     Ok(())
 }
 
-/// Returns a list of the current user's group IDs, with the effective GID at the front.
+/// Returns a list of the current user's group IDs, with the user's own at the front.
 fn get_current_user_gids() -> Vec<u32> {
     let mut groups = sys::users::get_user_group_ids().unwrap_or_default();
 
-    // If the effective GID is present but not in the first position in the list, then move
-    // it there.
-    if let Ok(gid) = sys::users::get_effective_gid() {
-        if let Some(index) = groups.iter().position(|&g| g == gid) {
-            if index > 0 {
-                // Move it to the front.
-                groups.remove(index);
-                groups.insert(0, gid);
-            }
+    if let Ok(gid) = sys::users::get_current_gid() {
+        match groups.iter().position(|&group| group == gid) {
+            Some(index) => groups.swap(0, index),
+            None => groups.insert(0, gid),
         }
     }
 

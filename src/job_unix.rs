@@ -273,6 +273,13 @@ pub fn watch_parent(every: Duration) {
     });
 }
 
+/// Ends the session this process is in, and this process: what [`crate::forked`] starts it for once the owner of the session is gone.
+pub fn end_own_session() -> ! {
+    // SAFETY: no preconditions.
+    end_session(unsafe { libc::getsid(0) });
+    std::process::exit(1)
+}
+
 /// Kills every process of `session` but this one, again until none is left
 /// or [`TERMINATE_FOR`] has passed.
 fn end_session(session: i32) {

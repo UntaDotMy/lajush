@@ -1,58 +1,30 @@
-//! In-process `timeout`, after GNU coreutils 9.12: runs a command and ends
-//! it if it is still running after a time.
-//!
-//! Options follow GNU `timeout`: `-f`/`--foreground`, `-k`/`--kill-after`,
-//! `-p`/`--preserve-status`, `-s`/`--signal`, `-v`/`--verbose`, long forms by
-//! any unambiguous prefix. Options end at the first operand (the duration),
-//! so the command's own options are its own. A duration is a floating-point
-//! number as C's `strtod` reads it (hex and `inf` too) with an optional `s`,
-//! `m`, `h` or `d`; `0` means no limit.
-//!
-//! The command runs in a new lajush process (`lajush timeout-run`), as GNU
-//! runs it in a process of its own: it gets the exported variables, the
-//! working directory and the standard streams, not the shell's functions or
-//! other variables. That process first joins a Windows job made for it, so
-//! everything it starts is in the job too. When the time is up, `timeout`
-//! ends that process and then every process in the job: nothing the command
-//! started outlives it. With `--foreground` only the command's own process is
-//! ended, as GNU leaves its children alone then.
-//!
-//! On Unix that process starts a session of its own instead (its job, see
-//! [`crate::job`]), and the signal itself is sent, to the process and then
-//! (without `--foreground`) to every process of its session and process
-//! group, as GNU sends it to its group: the command may catch or ignore it,
-//! and `-k` sends `KILL` later.
-//!
-//! Windows has no signals. Ending a process stands for every signal whose
-//! default action on Linux ends one, and the command cannot catch or ignore
-//! it; the signals that by default do not end a process (`0`, `CHLD`, `CONT`,
-//! `STOP`, `TSTP`, `TTIN`, `TTOU`, `URG`, `WINCH`) leave it running (`STOP`
-//! would stop it on Linux). An ended command's status is 128 plus the
-//! signal's Linux number, as for a Linux process a signal ended.
-//!
-//! The exit status is GNU's: the command's own, or 124 when it timed out
-//! (without `--preserve-status`), 125 when `timeout` itself fails, 126 when
-//! the command cannot be run (a directory), 127 when it is not found, and
-//! 137 when it was ended for `KILL`. A command is found as a program: a name
-//! with a slash or backslash is a path, any other a lajush built-in that
-//! stands for a program (`cat`, `echo`, `sleep`, ...) or a program on `PATH`.
-//! Shell built-ins that are not programs (`cd`, `read`, ...) are not found,
-//! as GNU's `execvp` does not find them.
+//! In-process `timeout`, after GNU coreutils 9.12: runs a command and ends it if it is still running after a time.
+//! Options follow GNU `timeout`: `-f`/`--foreground`, `-k`/`--kill-after`, `-p`/`--preserve-status`, `-s`/`--signal`, `-v`/`--verbose`, long forms by any unambiguous prefix. Options end at the first operand (the duration), so the command's own options are its own. A duration is a floating-point number as C's `strtod` reads it (hex and `inf` too) with an optional `s`, `m`, `h` or `d`; `0` means no limit. The command runs in a new lajush process (`lajush timeout-run`), as GNU runs it in a process of its own: it gets the exported variables, the working directory and the standard streams, not the shell's functions or other variables. That process first joins a Windows job made for it, so everything it starts is in the job too. When the time is up, `timeout` ends that process and then every process in the job: nothing the command started outlives it. With `--foreground` only the command's own process is ended, as GNU leaves its children alone then. On Linux a command that is a program is started by itself, as the first of a session of its own, with no lajush between. Any other on Unix is lajush, which starts such a session itself (its job, see [`crate::job`]), and the signal itself is sent, to the process and then (without `--foreground`) to every process of its session and process group, as GNU sends it to its group: the command may catch or ignore it, and `-k` sends `KILL` later. Windows has no signals. Ending a process stands for every signal whose default action on Linux ends one, and the command cannot catch or ignore it; the signals that by default do not end a process (`0`, `CHLD`, `CONT`, `STOP`, `TSTP`, `TTIN`, `TTOU`, `URG`, `WINCH`) leave it running (`STOP` would stop it on Linux). An ended command's status is 128 plus the signal's Linux number, as for a Linux process a signal ended. The exit status is GNU's: the command's own, or 124 when it timed out (without `--preserve-status`), 125 when `timeout` itself fails, 126 when the command cannot be run (a directory), 127 when it is not found, and 137 when it was ended for `KILL`. A command is found as a program: a name with a slash or backslash is a path, any other a lajush built-in that stands for a program (`cat`, `echo`, `sleep`, ...) or a program on `PATH`. Shell built-ins that are not programs (`cd`, `read`, ...) are not found, as GNU's `execvp` does not find them.
 
+#[cfg(target_os = "linux")]
+use brush_core::Shell;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{self, CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::processes::ProcessWaitResult;
+#[cfg(target_os = "linux")]
+use brush_core::processes::{LaunchRequest, ProcessGroup};
 use brush_core::{ExecutionResult, ExecutionSpawnResult};
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use crate::bash_cli::SHELL_NAMES;
 use crate::builtin_io::gnu_quote;
 use crate::getopt::{Item, Spec, scan_to_operand};
 use crate::job::Job;
 #[cfg(windows)]
 use crate::job::terminate_process;
+#[cfg(target_os = "linux")]
+use crate::launch::Ended;
+#[cfg(target_os = "linux")]
+use crate::program::CANNOT_INVOKE;
 
 /// The internal subcommand a timed command runs in: `lajush timeout-run
 /// <job name> <command line>`.
@@ -235,9 +207,9 @@ fn parse(args: &[String]) -> Parsed {
     Parsed::Run(plan)
 }
 
-/// GNU's `parse_duration`: `None` for no limit.
+/// The seconds of a time as GNU's tools read it, with the unit after the number.
 /// @param text: the operand.
-fn duration(text: &str) -> Result<Option<Duration>, String> {
+pub(crate) fn seconds(text: &str) -> Result<f64, String> {
     let invalid = || format!("invalid time interval {}", gnu_quote(text));
     let (value, end) = strtod(text).ok_or_else(invalid)?;
     let scale = match &text[end..] {
@@ -250,7 +222,13 @@ fn duration(text: &str) -> Result<Option<Duration>, String> {
     if value.is_nan() || value < 0.0 {
         return Err(invalid());
     }
-    let seconds = value * scale;
+    Ok(value * scale)
+}
+
+/// GNU's `parse_duration`: `None` for no limit.
+/// @param text: the operand.
+fn duration(text: &str) -> Result<Option<Duration>, String> {
+    let seconds = seconds(text)?;
     if seconds == 0.0 {
         return Ok(None);
     }
@@ -434,6 +412,42 @@ fn signal_name(n: u32) -> String {
     n.to_string()
 }
 
+#[cfg(target_os = "linux")]
+tokio::task_local! {
+    /// The signal that is to end the program that starts now, inside [`start`].
+    static ENDS_BY: u32;
+}
+
+/// Gives a program that [`run`] starts a session of its own, unless job control has it lead a group, and has it heed what is to end it. @param request: the program.
+#[cfg(target_os = "linux")]
+pub(crate) fn set_apart(request: &mut LaunchRequest) {
+    let Ok(signal) = ENDS_BY.try_with(|signal| *signal) else { return };
+    if !matches!(request.process_group, ProcessGroup::New { .. }) {
+        request.process_group = ProcessGroup::Apart;
+    }
+    request.heeded_signals = heeded(signal).collect();
+    request.ignored_signals.retain(|ignored| !request.heeded_signals.contains(ignored));
+}
+
+/// The signals that a command heeds even if its starter ignores them: the one that is to end it, and as in GNU's `timeout` those of its timer and its terminal. @param signal: the number of the one that is to end it; 0 for none.
+#[cfg(unix)]
+fn heeded(signal: u32) -> impl Iterator<Item = i32> {
+    [i32::try_from(signal).unwrap_or(0), libc::SIGALRM, libc::SIGTTIN, libc::SIGTTOU].into_iter()
+}
+
+/// The program that a command is, if lajush need not run it: one that the system has, and lajush no own version of. @param shell: the shell it runs in. @param name: the command.
+#[cfg(target_os = "linux")]
+fn program<SE: ShellExtensions>(shell: &mut Shell<SE>, name: &str) -> Option<String> {
+    if name.contains('/') {
+        return Some(name.to_owned());
+    }
+    if !crate::launch::is_process(shell, name) || name == "timeout" || SHELL_NAMES.contains(&name) {
+        return None;
+    }
+    let found = shell.find_first_executable_in_path(name)?;
+    Some(brush_core::rawbytes::path_text(&found).into_owned())
+}
+
 /// `args` as one bash command line that runs them as they are.
 fn command_line(args: &[String]) -> String {
     let words: Vec<String> = args.iter().map(|a| format!("'{}'", a.replace('\'', "'\\''"))).collect();
@@ -507,35 +521,29 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
         let _ = writeln!(stderr, "timeout: {what}");
         FAILED
     };
-    let Ok(exe) = crate::self_exe::path() else {
-        return fail(&mut stderr, "cannot find lajush's own executable".to_string());
-    };
     let name = job_name();
     let job = match Job::named(&name) {
         Ok(job) => std::sync::Arc::new(job),
         Err(e) => return fail(&mut stderr, format!("cannot make a job: {e}")),
     };
     crate::background::timed(&job);
-    // args[0] is dropped by the external-command path.
-    let args =
-        [String::new(), SUBCOMMAND.to_string(), name.clone(), plan.signal.to_string(), command_line(&plan.command)].map(CommandArg::String);
-    let mut cmd = commands::SimpleCommand::new(
-        commands::ShellForCommand::ParentShell(context.shell),
-        context.params,
-        brush_core::rawbytes::path_text(&exe).into_owned(),
-        args,
-    );
-    cmd.use_functions = false;
-    let mut child = match cmd.execute().await {
-        Ok(ExecutionSpawnResult::StartedProcess(child)) => child,
-        Ok(other) => return exit_status(other.wait().await.ok().map(ExecutionResult::from)),
-        Err(e) => return fail(&mut stderr, format!("cannot start lajush: {e}")),
+    let started = match start(context, plan, &name).await {
+        Ok(started) => started,
+        Err((status, why)) => {
+            let _ = writeln!(stderr, "timeout: {why}");
+            return status;
+        }
+    };
+    let mut child = match started {
+        ExecutionSpawnResult::StartedProcess(child) => child,
+        other => return exit_status(other.wait().await.ok().map(ExecutionResult::from)),
     };
     let pid = child.pid().and_then(|p| u32::try_from(p).ok());
     #[cfg(unix)]
     if let Some(pid) = pid {
         let _ = job.adopt(pid);
     }
+    child.wait_briefly();
     let command = gnu_quote(&plan.command[0]);
     let waiting = child.wait();
     tokio::pin!(waiting);
@@ -606,6 +614,44 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
     if timed_out && !preserve { TIMED_OUT } else { status }
 }
 
+/// Starts the command: by itself where it is a program, else lajush to run it. @param context: the running command. @param plan: the command and its limits. @param job: the job's name.
+/// @returns what was started, or the status and what is wrong.
+async fn start<SE: ShellExtensions>(
+    context: ExecutionContext<'_, SE>,
+    plan: &Plan,
+    job: &str,
+) -> Result<ExecutionSpawnResult, (u8, String)> {
+    #[cfg(target_os = "linux")]
+    if let Some(program) = program(context.shell, &plan.command[0]) {
+        let args = std::iter::once("").chain(plan.command[1..].iter().map(String::as_str)).map(|arg| CommandArg::String(arg.to_owned()));
+        let mut cmd = commands::SimpleCommand::new(commands::ShellForCommand::ParentShell(context.shell), context.params, program, args);
+        cmd.use_functions = false;
+        cmd.argv0 = Some(plan.command[0].clone());
+        let started = ENDS_BY.scope(plan.signal, cmd.execute()).await;
+        // @param why: what the system said.
+        let refused = |why: &str| format!("failed to run command {}: {why}", gnu_quote(&plan.command[0]));
+        return started.map_err(|e| match crate::launch::not_run(&e) {
+            Ended::NotRun(status, why) => (status, refused(&why)),
+            Ended::TooLong => (CANNOT_INVOKE, refused("Argument list too long")),
+            _ => (FAILED, e.to_string()),
+        });
+    }
+    let Ok(exe) = crate::self_exe::path() else {
+        return Err((FAILED, "cannot find lajush's own executable".to_owned()));
+    };
+    let own = [SUBCOMMAND.to_string(), job.to_owned(), plan.signal.to_string(), command_line(&plan.command)];
+    let before = std::iter::once("").chain(crate::self_exe::before_arguments(&exe).iter().copied()).map(str::to_owned);
+    let args = before.chain(own).map(CommandArg::String);
+    let mut cmd = commands::SimpleCommand::new(
+        commands::ShellForCommand::ParentShell(context.shell),
+        context.params,
+        brush_core::rawbytes::path_text(&exe).into_owned(),
+        args,
+    );
+    cmd.use_functions = false;
+    cmd.execute().await.map_err(|e| (FAILED, format!("cannot start lajush: {e}")))
+}
+
 fn exit_status(result: Option<ExecutionResult>) -> u8 {
     result.map_or(FAILED, |r| r.exit_code.into())
 }
@@ -614,7 +660,9 @@ fn exit_status(result: Option<ExecutionResult>) -> u8 {
 /// @param job: the job's name; @param signal: the number of the signal that is to end the command; @param command: the command line.
 pub fn run_in_job(job: &str, signal: &str, command: &str) -> u8 {
     #[cfg(unix)]
-    heed(signal.parse().unwrap_or(0));
+    for signal in heeded(signal.parse().unwrap_or(0)) {
+        brush_core::sys::actions::set(signal, brush_core::sys::actions::Action::Default);
+    }
     #[cfg(windows)]
     let _ = signal;
     if let Err(e) = crate::job::join_named(job) {
@@ -622,16 +670,6 @@ pub fn run_in_job(job: &str, signal: &str, command: &str) -> u8 {
         return FAILED;
     }
     crate::engine::run(command)
-}
-
-/// Has the command heed the signals that it would ignore because its starter does, as a shell's background command ignores `INT`: the one that is to end it, and as in GNU's `timeout` those of its timer and its terminal. The others stay ignored.
-/// @param signal: the number of the one that is to end it; 0 for none.
-#[cfg(unix)]
-fn heed(signal: i32) {
-    for signal in [signal, libc::SIGALRM, libc::SIGTTIN, libc::SIGTTOU] {
-        // SAFETY: only puts a signal's default back; a number that is none is refused.
-        unsafe { libc::signal(signal, libc::SIG_DFL) };
-    }
 }
 
 #[cfg(test)]

@@ -148,8 +148,9 @@ def run_cmd(argv, env, timeout=120):
     return proc
 
 
-def worker_exes():
-    """Exe paths of running `lajush worker` processes (Linux only)."""
+def batch_exes():
+    """Exe paths of running `lajush run_batch` processes (Linux only):
+    the first one and the copies of it that run the commands."""
     exes = []
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
@@ -157,7 +158,7 @@ def worker_exes():
         try:
             with open("/proc/%s/cmdline" % pid, "rb") as f:
                 parts = f.read().split(b"\0")
-            if len(parts) >= 2 and parts[1] == b"worker" and b"lajush" in parts[0]:
+            if len(parts) >= 2 and parts[1] == b"run_batch" and b"lajush" in parts[0]:
                 exes.append(os.readlink("/proc/%s/exe" % pid))
         except Exception:
             continue
@@ -254,10 +255,10 @@ def core_exes(pid):
     return exes
 
 
-def wait_for_worker(tag, timeout=15):
+def wait_for_batch(tag, timeout=15):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        for exe in worker_exes():
+        for exe in batch_exes():
             if ("/%s/" % tag) in exe or exe.endswith("/%s" % tag):
                 return exe
         time.sleep(0.2)
@@ -458,10 +459,10 @@ def main():
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     env=env)
                 try:
-                    exe = wait_for_worker(args.new_tag)
+                    exe = wait_for_batch(args.new_tag)
                     check(exe is not None,
-                          "a worker spawned after the swap runs from the NEW version")
-                    check(("/%s/" % args.new_tag) in exe, "worker exe is the NEW version: %s" % exe)
+                          "a batch started after the swap runs from the NEW version")
+                    check(("/%s/" % args.new_tag) in exe, "batch exe is the NEW version: %s" % exe)
                 finally:
                     sleeper.terminate()
                     try:

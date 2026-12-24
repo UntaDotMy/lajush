@@ -84,6 +84,7 @@ mod printf;
 mod pushd;
 #[cfg(feature = "builtin.pwd")]
 mod pwd;
+mod quick;
 #[cfg(feature = "builtin.read")]
 mod read;
 #[cfg(feature = "builtin.history")]
@@ -127,7 +128,7 @@ mod true_;
 mod type_;
 #[cfg(all(feature = "builtin.ulimit", unix))]
 mod ulimit;
-#[cfg(all(feature = "builtin.umask", unix))]
+#[cfg(feature = "builtin.umask")]
 mod umask;
 #[cfg(feature = "builtin.unalias")]
 mod unalias;

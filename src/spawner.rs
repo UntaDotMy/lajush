@@ -161,9 +161,8 @@ impl ShellTaskSpawner {
         Some(Permit { admission: Arc::clone(&self.inner) })
     }
 
-    /// Runs `work` on the blocking pool if admitted. On rejection the
-    /// work is dropped here, at once, and the cap is returned for the
-    /// error message.
+    /// Runs `work` on the blocking pool if admitted. On rejection the work is dropped here, at once, and the cap is returned for the error message.
+    /// @param work: it.
     fn dispatch<T>(&self, work: impl FnOnce() -> T + Send + 'static) -> Result<tokio::task::JoinHandle<T>, usize>
     where
         T: Send + 'static,
@@ -176,6 +175,7 @@ impl ShellTaskSpawner {
             drop(work);
             return Err(self.inner.cap);
         };
+        crate::driver::start();
         let threads = self.inner.threads.clone();
         Ok(tokio::task::spawn_blocking(move || {
             let _permit = permit;

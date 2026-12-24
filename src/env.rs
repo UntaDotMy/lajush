@@ -483,7 +483,7 @@ fn prepare<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[Comm
     let variables = plan.variables(given, |file| {
         let mut all = Vec::new();
         if file == "-" {
-            context.stdin().read_to_end(&mut all)?;
+            crate::stop::Watched(context.stdin()).read_to_end(&mut all)?;
         } else if let Some(mut open) = named_stream(context, file) {
             open.read_to_end(&mut all)?;
         } else {

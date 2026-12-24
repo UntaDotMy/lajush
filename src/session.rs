@@ -1,27 +1,5 @@
 //! Running commands in a warm worker process: one worker at a time.
-//!
-//! A [`Session`] keeps one `lajush worker` process ([`crate::worker`]) ready,
-//! each in its own kill-on-close [`Job`]. A session runs one call at a time.
-//! This is the CLI `run_batch` and fallback `run` path; the MCP core runs
-//! its shell in its own process instead ([`crate::core_shell`]). A call's
-//! deadline starts when the call starts running.
-//!
-//! After each call the worker is checked for work left behind: background
-//! tasks it reports, output pipes still held, or processes in its job that
-//! were not there when it started. A worker with any of these is retired:
-//! its request stream is closed, so it exits once that work ends, and its
-//! frames are still read (and dropped) so it never blocks on them. Its job
-//! is closed once no process is left in it. At most 16 retired workers are
-//! kept per session: retiring one more stops and waits for the oldest
-//! (FIFO), so that oldest background work ends instead of retired workers
-//! piling up for the session's life. A worker that times out, is
-//! cancelled or dies is stopped with its whole process tree. In every case a
-//! replacement starts at once, so it is usually ready for the next call.
-//!
-//! Dropping the session closes every job: all workers and everything they
-//! started end with it. Dropping alone does not wait for (reap) the
-//! workers — a caller that lives on must stop and wait first (see
-//! [`Session::shutdown`]).
+//! A [`Session`] keeps one `lajush worker` process ([`crate::worker`]) ready, each in its own kill-on-close [`Job`]. A session runs one call at a time. This is the CLI `run_batch` and fallback `run` path; the MCP core runs its shell in its own process instead ([`crate::core_shell`]). A call's deadline starts when the call starts running. After each call the worker is checked for work left behind: background tasks it reports, output pipes still held, or processes in its job that were not there when it started. A worker with any of these is retired: its request stream is closed, so it exits once that work ends, and its frames are still read (and dropped) so it never blocks on them. Its job is closed once no process is left in it. A worker that times out, is cancelled or dies is stopped with its whole process tree. In every case a replacement starts at once, so it is usually ready for the next call. Dropping the session closes every job: all workers and everything they started end with it. Dropping alone does not wait for (reap) the workers — a caller that lives on must stop and wait first (see [`Session::shutdown`]).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -53,9 +31,6 @@ const EVENT_QUEUE: usize = 64;
 /// How often a waiting call looks at its cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 
-/// Retired workers kept per session; past this the oldest is stopped.
-const RETIRED_CAP: usize = 16;
-
 /// How to start a worker process.
 #[derive(Clone)]
 pub struct WorkerProgram {
@@ -68,7 +43,9 @@ pub struct WorkerProgram {
 impl WorkerProgram {
     /// This executable's `worker` mode.
     pub fn this_exe() -> std::io::Result<Self> {
-        Ok(Self { program: crate::self_exe::path()?, args: vec!["worker".into()], envs: Vec::new() })
+        let program = crate::self_exe::path()?;
+        let args = crate::self_exe::before_arguments(&program).iter().chain(&["worker"]).map(Into::into).collect();
+        Ok(Self { program, args, envs: Vec::new() })
     }
 }
 
@@ -112,6 +89,35 @@ pub(crate) fn death_status_at(now: Instant, deadline: Instant, cancelled: bool) 
         Status::Cancelled
     } else {
         Status::WorkerDied
+    }
+}
+
+/// What a command has written so far, as much of it as a reply shows; the rest goes to files.
+pub(crate) struct Taken {
+    stdout: Capped,
+    stderr: Capped,
+}
+
+impl Taken {
+    /// @param config: where files go, and whether secrets are left out. @param room: how much of each stream is shown.
+    pub(crate) fn new(config: &Config, room: Room) -> Self {
+        let stream = || Capped::with_files(room, &config.output_files).redacting(config.redact_secrets);
+        Self { stdout: stream(), stderr: stream() }
+    }
+
+    /// @param stream: where to. @param bytes: what the command wrote.
+    pub(crate) fn push(&mut self, stream: Stream, bytes: &[u8]) {
+        match stream {
+            Stream::Stdout => self.stdout.push(bytes),
+            Stream::Stderr => self.stderr.push(bytes),
+        }
+    }
+
+    /// @param status: how the command ended. @param elapsed: how long it took. @returns what its call returns.
+    pub(crate) fn outcome(self, status: Status, elapsed: Duration) -> Outcome {
+        let made = self.stdout.total() + self.stderr.total();
+        let ((stdout, stdout_file), (stderr, stderr_file)) = (self.stdout.finish_kept(), self.stderr.finish_kept());
+        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed, cached: false, made }
     }
 }
 
@@ -306,17 +312,9 @@ impl Session {
         cancel: Option<&AtomicBool>,
         room: Room,
     ) -> Outcome {
-        let files = self.config.output_files.clone();
-        let redact = self.config.redact_secrets;
-        let (mut stdout, mut stderr) =
-            (Capped::with_files(room, &files).redacting(redact), Capped::with_files(room, &files).redacting(redact));
-        let (status, start) = self.run_raw(command, cwd, timeout, cancel, &mut |stream, bytes| match stream {
-            Stream::Stdout => stdout.push(bytes),
-            Stream::Stderr => stderr.push(bytes),
-        });
-        let made = stdout.total() + stderr.total();
-        let ((stdout, stdout_file), (stderr, stderr_file)) = (stdout.finish_kept(), stderr.finish_kept());
-        Outcome { stdout, stderr, stdout_file, stderr_file, status, elapsed: start.elapsed(), cached: false, made }
+        let mut taken = Taken::new(&self.config, room);
+        let (status, start) = self.run_raw(command, cwd, timeout, cancel, &mut |stream, bytes| taken.push(stream, bytes));
+        taken.outcome(status, start.elapsed())
     }
 
     /// Runs `command`, handing output to `sink` unchanged as it comes.
@@ -440,16 +438,10 @@ impl Session {
         }
     }
 
-    /// Closes the request stream of a worker with work left, and keeps its
-    /// job open until that work ends. Finished retired workers are reaped
-    /// first; past [`RETIRED_CAP`] the oldest is stopped and waited for
-    /// (FIFO), ending its background work, so retired workers cannot pile
-    /// up without bound over a long session.
+    /// Closes the request stream of a worker with work left, and keeps its job open until that work ends. Finished retired workers are reaped first.
+    /// @param worker: it.
     fn retire(&mut self, mut worker: Worker) {
         self.reap();
-        while self.retired.len() >= RETIRED_CAP {
-            self.retired.remove(0).stop();
-        }
         worker.requests = None;
         // Dropping the receiver makes the frame reader drop what it reads.
         worker.events = None;

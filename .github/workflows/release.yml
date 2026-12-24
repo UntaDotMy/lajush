@@ -61,11 +61,11 @@ jobs:
             arch: ARM64
             built: lajush.exe
             asset: lajush-windows-arm64.exe
-          - os: ubuntu-22.04
+          - os: ubuntu-latest
             arch: X64
             built: lajush
             asset: lajush-linux-x86_64
-          - os: ubuntu-22.04-arm
+          - os: ubuntu-24.04-arm
             arch: ARM64
             built: lajush
             asset: lajush-linux-aarch64
@@ -90,12 +90,16 @@ jobs:
         run: |
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
+      - uses: ./.github/actions/linux-target
       - name: Build
         env:
           LAJUSH_LANE: ${{ inputs.lane }}
           LAJUSH_BUILD: ${{ github.run_number }}
           LAJUSH_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked
+      - name: Put the static program where a build for the machine itself goes
+        if: runner.os == 'Linux'
+        run: install -D "target/$CARGO_BUILD_TARGET/release/lajush" target/release/lajush
       - name: Check the stamp
         shell: bash
         run: |
@@ -134,15 +138,14 @@ jobs:
             mktemp_out=$("$exe" run "mktemp")
             test -n "$mktemp_out"
           done
-      - name: Check the glibc floor
-        if: ${{ endsWith(matrix.asset, '.exe') == false }}
-        shell: bash
+      - name: Check that the Linux program needs nothing of the system it runs on
+        if: runner.os == 'Linux'
         run: |
-          set -euo pipefail
           file target/release/lajush
-          newest=$(objdump -T target/release/lajush | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)
-          echo "newest glibc symbol: $newest (floor GLIBC_2.35)"
-          test "$(printf '%s\n%s\n' "$newest" GLIBC_2.35 | sort -V | tail -n 1)" = GLIBC_2.35
+          test -z "$(readelf --program-headers target/release/lajush | grep INTERP)"
+          mkdir empty-root
+          cp target/release/lajush empty-root/bash
+          test "$(sudo chroot empty-root /bash -c 'seq 5 | tail -n 1')" = 5
       - name: Name it for the release
         shell: bash
         run: |
@@ -217,6 +220,7 @@ jobs:
         if: steps.attest2.outcome == 'failure'
         run: sleep 300
       - name: Attest build provenance (last try)
+        id: attest3
         if: steps.attest2.outcome == 'failure'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
@@ -228,6 +232,14 @@ jobs:
             dist/install.sh
             dist/install.ps1
             dist/SHA256SUMS
+      - name: The updater accepts what is published
+        working-directory: dist
+        env:
+          ATTESTATION: ${{ steps.attest1.outputs.bundle-path || steps.attest2.outputs.bundle-path || steps.attest3.outputs.bundle-path }}
+        run: |
+          cp "$ATTESTATION" lajush.sigstore.json
+          chmod +x lajush-linux-x86_64
+          ./lajush-linux-x86_64 verify lajush.sigstore.json lajush.exe lajush-windows-arm64.exe lajush-linux-x86_64 lajush-linux-aarch64 install.sh install.ps1 SHA256SUMS
       - name: Publish
         run: |
           set -euo pipefail
@@ -243,6 +255,6 @@ jobs:
           fi
           prerelease=--prerelease
           if [ "$LANE" = release ]; then prerelease=; fi
-          gh release create "$TAG" dist/lajush.exe dist/lajush-windows-arm64.exe dist/lajush-linux-x86_64 dist/lajush-linux-aarch64 dist/install.sh dist/install.ps1 dist/SHA256SUMS $prerelease \
+          gh release create "$TAG" dist/lajush.exe dist/lajush-windows-arm64.exe dist/lajush-linux-x86_64 dist/lajush-linux-aarch64 dist/install.sh dist/install.ps1 dist/SHA256SUMS dist/lajush.sigstore.json $prerelease \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "lajush $TAG" \
             --notes-file "$notes_file"

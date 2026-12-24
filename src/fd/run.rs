@@ -163,7 +163,7 @@ type Ear = tokio::sync::oneshot::Receiver<Vec<u8>>;
 
 /// Gives a command a pipe to write to, and reads it to its end meanwhile. @param params: its open files. @param fd: which of them.
 fn listen(params: &mut ExecutionParameters, fd: ShellFd) -> std::io::Result<Ear> {
-    let (reader, writer) = std::io::pipe()?;
+    let (reader, writer) = brush_core::openfiles::pipe()?;
     #[cfg(unix)]
     let ear = {
         use tokio::io::AsyncReadExt;

@@ -1,6 +1,6 @@
 # Documentation
 
-Status: current for v0.0.10
+Status: current for v0.0.11
 Owner role: Documentation
 Review date: 22 December 2026
 
@@ -18,10 +18,10 @@ Review date: 22 December 2026
 - Architecture: [Architecture](architecture.md).
 - Security model: [Security](security.md).
 - Binary size and memory budget: [Binary budget](binary-budget.md).
-- Benchmark method and results: current v0.0.10 figures are in the project README and release notes; [Benchmark](benchmark.md) is the historical v0.0.1 record and [fastsh comparison](fastsh-comparison.md) is the historical v0.0.8 record.
-- Known limitations: project README, [Releases and updates](releases.md) and release notes.
+- Benchmark method and results: current figures are in the project README and the release notes; [Benchmark](benchmark.md) is the historical v0.0.1 record and [fastsh comparison](fastsh-comparison.md) is the historical v0.0.8 record.
+- What differs from bash and the GNU tools, by choice or by system: [the shell](engine.md#what-differs-from-bash) and [the commands](commands.md).
 - Troubleshooting: [Troubleshooting](troubleshooting.md).
-- Release history: [Changelog](../CHANGELOG.md), [v0.0.10 release notes](../release-notes/v0.0.10.md) and [v0.0.9 release notes](../release-notes/v0.0.9.md).
+- Release history: [Changelog](../CHANGELOG.md), [v0.0.11 release notes](../release-notes/v0.0.11.md), [v0.0.10 release notes](../release-notes/v0.0.10.md) and [v0.0.9 release notes](../release-notes/v0.0.9.md).
 - Build from source: Rust 1.99.0, a C compiler and `cargo build --release`, as recorded in the project README.
 - Licence: [MIT](../LICENSE). The shell engine is brush, under [its MIT licence](../vendor/brush/LICENSE). The built-in `jq` holds jq's own definitions of some functions, under [jq's licence](licenses/jq.txt); `rg` and `fd` follow ripgrep and fd, and hold their words and rules, under [ripgrep's](licenses/ripgrep.txt) and [fd's](licenses/fd.txt); [PCRE2](licenses/pcre2.txt) runs `rg -P` and `grep -P`.
 - Contribution process: [Contributing](../CONTRIBUTING.md); [contributors](../CONTRIBUTORS.md).

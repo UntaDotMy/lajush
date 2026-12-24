@@ -1,9 +1,0 @@
-[package]
-name = "stack"
-version = "0.0.0"
-edition = "2024"
-
-[workspace]
-
-[dependencies]
-stacker = "=0.1.25"

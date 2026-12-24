@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::{Core, ReadLine, Server};
+use super::{Client, Core, ReadLine, Said, Server};
 
 /// The most a request's headers and body may hold together.
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
@@ -303,18 +303,18 @@ impl Session {
         let core = Arc::new(Core::cold(config));
         let (tx, rx): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = channel();
         let rx = Mutex::new(rx);
-        // @param line: buffer the next message is appended to.
-        let read = move |line: &mut Vec<u8>| match rx.lock().unwrap_or_else(PoisonError::into_inner).recv() {
+        // @param said: gets the next message.
+        let read = move |said: &mut Said| match rx.lock().unwrap_or_else(PoisonError::into_inner).recv() {
             Ok(message) => {
-                line.extend_from_slice(&message);
-                line.push(b'\n');
+                said.line.extend_from_slice(&message);
+                said.line.push(b'\n');
                 Ok(message.len() + 1)
             }
             Err(_) => Ok(0),
         };
         let input: ReadLine = Box::new(read);
         let waiting: Arc<Mutex<HashMap<String, Sender<Vec<u8>>>>> = Arc::default();
-        let output = Box::new(Answers { waiting: waiting.clone(), line: Vec::new() });
+        let output = Box::new(Answers(waiting.clone()));
         let server = Arc::new(Server::new(core, input, output));
         std::thread::spawn(move || {
             server.spawn_follower(&mut server.state());
@@ -356,42 +356,17 @@ impl Session {
     }
 }
 
-/// The server's output: each whole line it writes is an answer, given to
-/// whoever waits for its id. Lines no one waits for (notifications) go.
-struct Answers {
-    waiting: Arc<Mutex<HashMap<String, Sender<Vec<u8>>>>>,
-    line: Vec<u8>,
-}
+/// The server's output: each answer goes to whoever waits for its id. What no one waits for (notifications) goes.
+struct Answers(Arc<Mutex<HashMap<String, Sender<Vec<u8>>>>>);
 
-impl Write for Answers {
-    /// @param bytes: server output bytes.
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.line.extend_from_slice(bytes);
-        loop {
-            let mut end = None;
-            for (i, b) in self.line.iter().enumerate() {
-                if *b == b'\n' {
-                    end = Some(i);
-                    break;
-                }
-            }
-            let Some(end) = end else { break };
-            let line: Vec<u8> = self.line.drain(..=end).collect();
-            let text = &line[..line.len() - 1];
-            let id = match serde_json::from_slice::<Value>(text) {
-                Ok(v) => v.get("id").map(Value::to_string),
-                Err(_) => None,
-            };
-            if let Some(id) = id
-                && let Some(waiter) = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&id)
-            {
-                let _ = waiter.send(text.to_vec());
-            }
+impl Client for Answers {
+    /// Gives a message to whoever waits for it. @param line: the message. @param id: what it answers.
+    fn take(&mut self, line: &[u8], id: Option<&Value>) -> io::Result<()> {
+        if let Some(id) = id
+            && let Some(waiter) = self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id.to_string())
+        {
+            let _ = waiter.send(line.trim_ascii_end().to_vec());
         }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }

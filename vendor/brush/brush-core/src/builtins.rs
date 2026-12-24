@@ -194,7 +194,20 @@ pub struct Registration<SE: extensions::ShellExtensions> {
 
     /// Finds what runs in the command's place; see [`Registration::making_way`].
     successor: Option<SuccessorFunc<SE>>,
+
+    /// Runs the plain uses of the command; see [`Registration::quickly`].
+    quick: Option<QuickFunc<SE>>,
 }
+
+/// Runs a builtin for uses of it that are plain enough to be done at once.
+///
+/// It's given the shell, the command's parameters and its words, its name first. It returns
+/// nothing, with nothing done, for any other use: the builtin itself runs then.
+pub type QuickFunc<SE> = fn(
+    &mut crate::Shell<SE>,
+    &crate::ExecutionParameters,
+    &[String],
+) -> Option<Result<results::ExecutionResult, error::Error>>;
 
 /// A command line that takes the place of a builtin's own, as `env` becomes the program that it
 /// runs: what is waited for, stopped and told of as a job is that program.
@@ -224,7 +237,26 @@ impl<SE: extensions::ShellExtensions> Registration<SE> {
             declaration_role: B::DECLARATION_ROLE,
             is_program: false,
             successor: None,
+            quick: None,
         }
+    }
+
+    /// Updates the given registration to have plain uses of the command done at once.
+    ///
+    /// # Arguments
+    ///
+    /// * `quick` - Does them.
+    #[must_use]
+    pub const fn quickly(self, quick: QuickFunc<SE>) -> Self {
+        Self {
+            quick: Some(quick),
+            ..self
+        }
+    }
+
+    /// Returns the function that does the plain uses of the command at once, if there is one.
+    pub(crate) const fn quick(&self) -> Option<QuickFunc<SE>> {
+        self.quick
     }
 
     /// Updates the given registration to mark it for a command that becomes the one it runs.

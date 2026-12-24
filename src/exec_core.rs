@@ -1,31 +1,17 @@
-//! The shared execution core: one command in a fresh shell, its output
-//! streamed through pipes to a sink, and how it ended.
-//!
-//! Three adapters run commands through here. The MCP core's shell
-//! ([`crate::core_shell`]) runs in the core process: its sink sends
-//! chunks to the session over a channel, request after request in
-//! clones of one prepared shell. The worker ([`crate::worker`]) serves
-//! `run_batch` and the fallback `run`: its sink sends [`crate::proto`]
-//! frames to the CLI, likewise request after request. The single-process adapter
-//! ([`crate::single_process`], #26 C2) runs one `lajush run` command in
-//! the CLI process itself on Windows: its sink hands chunks to the CLI's
-//! output cap. Everything observable about the command — streams, stdin,
-//! cwd, exit status, the drain wait for background work holding the
-//! pipes, the error note — is decided here, once, so the adapters cannot
-//! drift apart. What differs is only the transport and who owns the
-//! process the shell lives in.
+//! The shared execution core: one command in a fresh shell, its output streamed through pipes to a sink, and how it ended.
+//! Three adapters run commands through here. The MCP core's shell ([`crate::core_shell`]) runs in the core process: its sink sends chunks to the session over a channel, request after request in clones of one prepared shell. The worker ([`crate::worker`]) serves `run_batch` and the fallback `run`: its sink sends [`crate::proto`] frames to the CLI, likewise request after request. The single-process adapter ([`crate::single_process`], #26 C2) runs one `lajush run` command in the CLI process itself on Windows: its sink hands chunks to the CLI's output cap. (`lajush run` on Linux has a loop of its own for the output, as its shell is another process: `src/forked.rs`.) Everything observable about the command — streams, stdin, cwd, exit status, the drain wait for background work holding the pipes, the error note — is decided here, once, so the adapters cannot drift apart. What differs is only the transport and who owns the process the shell lives in.
 
 use std::fs::File;
 use std::io::{PipeReader, PipeWriter, Read};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
 use crate::engine::Shell;
-use crate::pipe_reader::{Waker, available, is_closed};
+use crate::pipe_reader::{Waker, available, is_closed, look};
 use crate::session::Stream;
 
 /// Where a command's output bytes go, as they come: the request id (the
@@ -103,8 +89,9 @@ impl Prepared {
         Self::with_input(shell, input)
     }
 
+    /// Gives a shell its pipes. @param shell: the shell. @param input: its input.
     fn with_input(shell: Shell, input: OpenFile) -> Result<Self, String> {
-        let pipe = || std::io::pipe().map_err(|e| format!("lajush: cannot create output pipes: {e}\n"));
+        let pipe = || brush_core::openfiles::pipe().map_err(|e| format!("lajush: cannot create output pipes: {e}\n"));
         Ok(Self { out: pipe()?, err: pipe()?, input, shell })
     }
 }
@@ -161,8 +148,10 @@ pub async fn run_one(
     );
     let (tell, told) = channel();
     let lines = [Arc::new(Line::default()), Arc::new(Line::default())];
-    readers.read(Job { pipe: out_r, id, stdout: true, tell: tell.clone(), line: lines[0].clone() });
-    readers.read(Job { pipe: err_r, id, stdout: false, tell, line: lines[1].clone() });
+    readers.take([
+        Job { pipe: out_r, id, stdout: true, tell: tell.clone(), line: lines[0].clone() },
+        Job { pipe: err_r, id, stdout: false, tell, line: lines[1].clone() },
+    ]);
 
     if matches!(others, Others::OwnJob(_)) {
         crate::os_signals::pass_on(shell.signals());
@@ -177,7 +166,7 @@ pub async fn run_one(
     drop(shell);
     crate::background::settle(signals.root(), Duration::ZERO).await;
 
-    let mut pipes = Pipes { told, closed: [false; 2], caught_up: [false; 2] };
+    let mut pipes = Pipes { told, closed: readers.finish(), caught_up: [false; 2] };
     pipes.wait(Instant::now() + drain);
     if !pipes.all_closed() {
         if others_running(&others, spawner) {
@@ -270,12 +259,24 @@ impl Pipes {
     }
 }
 
+/// When the threads that read a command's pipes get them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reads {
+    /// Before the command runs.
+    AtOnce,
+    /// Once somebody calls [`Readers::start`], who has to do so when the command takes longer than a moment, for it may wait for room in a pipe. One that is over before has what it wrote read by the thread it ran on, which spares each such command the hand-over to two threads and back.
+    WhenTold,
+}
+
 /// Long-lived threads that read output pipes.
 ///
 /// Every queued job has a thread reserved for it: an idle one, or a new one
 /// when none is idle. A pipe that a background process keeps open holds its
 /// thread, never the next command's output.
 pub struct Readers {
+    reads: Reads,
+    /// The pipes of the command that runs, until a thread gets them.
+    held: Mutex<Option<[Job; 2]>>,
     jobs: Sender<Option<Job>>,
     queue: Arc<Mutex<Receiver<Option<Job>>>>,
     idle: Arc<AtomicUsize>,
@@ -291,20 +292,75 @@ pub struct Readers {
 }
 
 impl Readers {
-    /// Readers sending to `sink` in chunks of at most `chunk` bytes. The
-    /// first command always needs both pipes read, so two reader threads
-    /// start here, ahead of it: in the worker that overlaps their spawn
-    /// with the server's own preparation instead of paying it inside the
-    /// first command (#26 P1-C), and in the single-process adapter it
-    /// overlaps the shell build. Later pipes still start a thread only
-    /// when none is idle.
-    pub fn new(sink: Sink, chunk: usize, ready_mark: &'static str) -> Self {
+    /// Readers sending to `sink` in chunks of at most `chunk` bytes. The first command always needs both pipes read, so two reader threads start here, ahead of it: in the worker that overlaps their spawn with the server's own preparation instead of paying it inside the first command (#26 P1-C), and in the single-process adapter it overlaps the shell build. Later pipes still start a thread only when none is idle, and so do the first ones of readers that wait to be told ([`Reads::WhenTold`]).
+    /// @param sink: takes what they read. @param chunk: how much at once. @param ready_mark: the trace stage of the second reader. @param reads: when they get a command's pipes.
+    pub fn new(sink: Sink, chunk: usize, ready_mark: &'static str, reads: Reads) -> Self {
         let (jobs, queue) = channel();
         let (idle, busy) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let readers = Self { jobs, queue: Arc::new(Mutex::new(queue)), idle, busy, spawned: AtomicUsize::new(0), sink, chunk, ready_mark };
-        readers.spawn_thread(true);
-        readers.spawn_thread(true);
+        let held = Mutex::new(None);
+        let spawned = AtomicUsize::new(0);
+        let readers = Self { reads, held, jobs, queue: Arc::new(Mutex::new(queue)), idle, busy, spawned, sink, chunk, ready_mark };
+        if reads == Reads::AtOnce {
+            readers.spawn_thread(true);
+            readers.spawn_thread(true);
+        }
         readers
+    }
+
+    /// Takes over a command's pipes. @param jobs: they.
+    fn take(&self, jobs: [Job; 2]) {
+        *self.held() = Some(jobs);
+        if self.reads == Reads::AtOnce {
+            self.start();
+        }
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<[Job; 2]>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives threads the pipes of the command that runs, unless they have them already.
+    pub fn start(&self) {
+        let jobs = self.held().take();
+        jobs.into_iter().flatten().for_each(|job| self.read(job));
+    }
+
+    /// Reads what a command that is over has written, if no thread has its pipes; one that something still has open goes to a thread then. @returns which of the two are read to their end.
+    fn finish(&self) -> [bool; 2] {
+        let Some(jobs) = self.held().take() else { return [false; 2] };
+        jobs.map(|mut job| {
+            let closed = self.read_what_is_there(&mut job);
+            if !closed {
+                self.read(job);
+            }
+            closed
+        })
+    }
+
+    /// Reads what a pipe holds now, and does not wait for more. @param job: the pipe. @returns whether that was all that will ever come.
+    fn read_what_is_there(&self, job: &mut Job) -> bool {
+        let stream = if job.stdout { Stream::Stdout } else { Stream::Stderr };
+        let mut chunk = Vec::new();
+        let mut left = None;
+        loop {
+            let (holds, closed) = look(&job.pipe);
+            if !holds {
+                return closed;
+            }
+            let there = available(&job.pipe);
+            let most = if closed { there } else { *left.get_or_insert(there) };
+            if most == 0 {
+                return false;
+            }
+            chunk.resize(most.min(self.chunk), 0);
+            match job.pipe.read(&mut chunk) {
+                Ok(0) | Err(_) => return true,
+                Ok(n) => {
+                    (self.sink)(job.id, stream, &chunk[..n]);
+                    left = left.map(|left| left.saturating_sub(n));
+                }
+            }
+        }
     }
 
     /// Starts one reader thread.
@@ -409,14 +465,19 @@ fn read_to_end(mut job: Job, waker: &Arc<Waker>, sink: &Sink, buf: &mut [u8]) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, Others, Prepared, Readers, run_one};
+    use super::{Call, CoreOutcome, Others, Prepared, Readers, Reads, run_one};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    /// The readers here are far slower than the drain wait and its grace, as
-    /// one that is not scheduled in time is.
-    #[test]
-    fn output_written_before_the_command_ended_is_ahead_of_its_outcome() {
+    /// Runs a command, and returns what it wrote and how it ended. @param reads: when the readers get its pipes. @param told: when they are told, if they have to be. @param lag: how long a reader takes for each chunk, of `chunk` bytes. @param chunk: that. @param command: the command. @param after: called once the command is over.
+    fn run(
+        reads: Reads,
+        told: Option<Duration>,
+        lag: Duration,
+        chunk: usize,
+        command: &str,
+        after: impl FnOnce(),
+    ) -> (Vec<u8>, CoreOutcome) {
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
         let spawner = crate::spawner::ShellTaskSpawner::default();
         let shell = runtime.block_on(crate::engine::new_shell_with_spawner(spawner.clone())).unwrap();
@@ -424,21 +485,55 @@ mod tests {
         let sink_got = got.clone();
         // @param bytes: a chunk.
         let sink: super::Sink = Arc::new(move |_, _, bytes| {
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(lag);
             sink_got.lock().unwrap().extend_from_slice(bytes);
         });
-        let readers = Readers::new(sink, 4, "test");
-        let done = std::env::temp_dir().join(format!("lajush_exec_core_{}", std::process::id()));
-        let _ = std::fs::remove_file(&done);
-        let command = format!("until [ -e '{}' ]; do :; done & echo 0123456789; echo oops >&2", done.display());
-        let call = Call { id: 1, cwd: None, command: &command, others: Others::Check(&|| true) };
-        let outcome = runtime.block_on(run_one(Prepared::with_shell(shell, None), Duration::ZERO, &readers, &spawner, call));
-        let mut text = got.lock().unwrap().clone();
-        text.sort_unstable();
-        assert_eq!(String::from_utf8(text).unwrap(), "\n\n0123456789oops");
-        assert!((outcome.exit, outcome.pipes_closed) == (0, false) && outcome.background > 0);
-        std::fs::write(&done, "").unwrap();
-        drop(runtime);
-        let _ = std::fs::remove_file(&done);
+        let readers = Readers::new(sink, chunk, "test", reads);
+        let call = Call { id: 1, cwd: None, command, others: Others::Check(&|| true) };
+        let outcome = std::thread::scope(|scope| {
+            if let Some(told) = told {
+                let readers = &readers;
+                scope.spawn(move || {
+                    std::thread::sleep(told);
+                    readers.start();
+                });
+            }
+            runtime.block_on(run_one(Prepared::with_shell(shell, None), Duration::ZERO, &readers, &spawner, call))
+        });
+        let text = got.lock().unwrap().clone();
+        after();
+        (text, outcome)
+    }
+
+    /// The readers here are far slower than the drain wait and its grace, as
+    /// one that is not scheduled in time is.
+    #[test]
+    fn output_written_before_the_command_ended_is_ahead_of_its_outcome() {
+        for reads in [Reads::AtOnce, Reads::WhenTold] {
+            let done = std::env::temp_dir().join(format!("lajush_exec_core_{}", std::process::id()));
+            let _ = std::fs::remove_file(&done);
+            let command = format!("until [ -e '{}' ]; do :; done & echo 0123456789; echo oops >&2", done.display());
+            let end = || std::fs::write(&done, "").unwrap();
+            let (mut text, outcome) = run(reads, None, Duration::from_millis(200), 4, &command, end);
+            text.sort_unstable();
+            assert_eq!(String::from_utf8(text).unwrap(), "\n\n0123456789oops");
+            assert!((outcome.exit, outcome.pipes_closed) == (0, false) && outcome.background > 0);
+            let _ = std::fs::remove_file(&done);
+        }
+    }
+
+    #[test]
+    fn a_command_over_soon_is_read_without_readers() {
+        let (text, outcome) = run(Reads::WhenTold, None, Duration::ZERO, 7, "printf '%s' {1..500}; exit 3", || ());
+        assert_eq!(String::from_utf8(text).unwrap(), (1..=500).map(|n| n.to_string()).collect::<String>());
+        assert_eq!((outcome.exit, outcome.pipes_closed, outcome.background), (3, true, 0));
+    }
+
+    #[test]
+    fn a_command_that_fills_a_pipe_goes_on_once_the_readers_are_told() {
+        let told = Some(Duration::from_millis(50));
+        let (text, outcome) = run(Reads::WhenTold, told, Duration::ZERO, 4096, "printf '%0300000d' 5; echo end", || ());
+        assert_eq!((text.len(), &text[text.len() - 6..]), (300_004, &b"05end\n"[..]));
+        assert_eq!((outcome.exit, outcome.pipes_closed), (0, true));
     }
 }

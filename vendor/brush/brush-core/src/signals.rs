@@ -41,6 +41,7 @@ pub trait Source: Send + Sync {
 
 const INT: TrapSignal = TrapSignal::Signal(Signal::SIGINT);
 const QUIT: TrapSignal = TrapSignal::Signal(Signal::SIGQUIT);
+const TERM: TrapSignal = TrapSignal::Signal(Signal::SIGTERM);
 
 /// What a shell waits for that bash runs as processes of its own. An interrupt is left to them:
 /// it ends the shell only if it ended one of them too, as the terminal's does.
@@ -152,7 +153,7 @@ pub struct Signals {
     /// What there is to say about jobs that signals ended.
     reports: Mutex<Vec<(Instant, String)>>,
     /// For a job: its parent's signals and its command line, to say which signal ended it.
-    job: Mutex<Option<(Arc<Self>, String)>>,
+    job: Mutex<Option<(Arc<Self>, Arc<str>)>>,
     arrived: Notify,
     /// Whether the shell, a job, is stopped.
     is_held: AtomicBool,
@@ -170,6 +171,17 @@ pub struct Signals {
     /// When the shell waited: see [`Self::last_wait`].
     waits: Mutex<Waits>,
     source: OnceLock<Box<dyn Source>>,
+    /// Whether an interrupt ends only the command that the shell is running, not the shell.
+    is_session: AtomicBool,
+}
+
+/// Whether a shell of this process has [`Signals::is_session`].
+static HAS_SESSION: AtomicBool = AtomicBool::new(false);
+
+/// Returns whether this process has a shell that outlives an interrupt, so that what waits for
+/// input has to look for one itself.
+pub(crate) fn has_session() -> bool {
+    HAS_SESSION.load(Ordering::Acquire)
 }
 
 thread_local! {
@@ -183,7 +195,7 @@ thread_local! {
 /// A host that runs part of a command elsewhere, as [`crate::extensions::TaskSpawner`] does,
 /// takes it along to learn of that.
 #[derive(Clone, Debug, Default)]
-pub struct Within(Vec<(Arc<Signals>, u32)>);
+pub struct Within(Vec<(Arc<Signals>, Option<u32>)>);
 
 impl Within {
     /// Returns the shells that what runs on this thread is part of.
@@ -200,10 +212,16 @@ impl Within {
         self.0.extend(other.0);
     }
 
+    /// Makes these the shells that this thread's work is part of, until the answer is dropped.
+    #[must_use]
+    pub fn enter(self) -> Before {
+        Before(WITHIN.replace(self))
+    }
+
     /// Returns whether a signal has ended one of the shells since the work began.
     pub fn is_told(&self) -> bool {
         self.0.iter().any(|(signals, endings)| {
-            signals.endings.load(Ordering::Acquire) != *endings
+            endings.is_some_and(|endings| signals.endings.load(Ordering::Acquire) != endings)
                 || (signals.has_pending() && signals.ending().is_some())
         })
     }
@@ -212,7 +230,8 @@ impl Within {
     pub async fn told(&self) {
         let each = self.0.iter().map(|(signals, endings)| {
             Box::pin(signals.until(move || {
-                let is_over = signals.endings.load(Ordering::Acquire) != *endings;
+                let is_over = endings
+                    .is_some_and(|endings| signals.endings.load(Ordering::Acquire) != endings);
                 (is_over || signals.ending().is_some()).then_some(())
             }))
         });
@@ -230,11 +249,20 @@ pub fn is_told_to_stop() -> bool {
     WITHIN.with_borrow(Within::is_told)
 }
 
+/// The shells that a thread's work was part of before [`Within::enter`].
+pub struct Before(Within);
+
+impl Drop for Before {
+    fn drop(&mut self) {
+        WITHIN.set(std::mem::take(&mut self.0));
+    }
+}
+
 /// Marks this thread as running a shell's work, until it's dropped.
 struct Entered;
 
 impl Entered {
-    fn new(signals: &Arc<Signals>, endings: u32) -> Self {
+    fn new(signals: &Arc<Signals>, endings: Option<u32>) -> Self {
         WITHIN.with_borrow_mut(|within| within.0.push((Arc::clone(signals), endings)));
         Self
     }
@@ -399,11 +427,40 @@ impl Signals {
             self.send(INT);
             return true;
         }
-        let has_exit_trap = self.handles(TrapSignal::Exit);
-        if has_exit_trap {
+        let is_seen_to = self.handles(TrapSignal::Exit) || self.is_session.load(Ordering::Acquire);
+        if is_seen_to {
             self.end_by(INT);
         }
-        has_exit_trap
+        is_seen_to
+    }
+
+    /// Has an interrupt end only the command that the shell is running from now on, and `TERM`
+    /// nothing: someone gives it its commands.
+    pub(crate) fn begin_session(&self) {
+        self.is_session.store(true, Ordering::Release);
+        HAS_SESSION.store(true, Ordering::Release);
+    }
+
+    /// Has an interrupt end the command that such a shell is running: one ended a program that's
+    /// part of it.
+    pub fn interrupt_command(&self) {
+        if self.is_session.load(Ordering::Acquire) {
+            self.end_by(INT);
+        }
+    }
+
+    /// Returns whether an interrupt ended what such a shell was running or reading, and has the
+    /// shell go on.
+    pub(crate) fn take_interrupt(&self) -> bool {
+        if !self.is_session.load(Ordering::Acquire) {
+            return false;
+        }
+        let is_ending = locked(&self.ending).take_if(|signal| *signal == INT);
+        if is_ending.is_some() {
+            self.endings.fetch_add(1, Ordering::AcqRel);
+        }
+        let has_ended = locked(&self.ended_by).take_if(|signal| *signal == INT);
+        is_ending.or(has_ended).is_some()
     }
 
     /// Has a signal end the shell.
@@ -448,8 +505,9 @@ impl Signals {
             return;
         }
         if !self.handles(signal) {
-            // Bash ignores `QUIT`, but its subshells don't.
-            let is_ignored = signal == QUIT && self.root.is_none();
+            // Bash ignores `QUIT`, but its subshells don't. The same goes for `TERM` in a session.
+            let is_ignored = self.root.is_none()
+                && (signal == QUIT || signal == TERM && self.is_session.load(Ordering::Acquire));
             let is_left = signal == INT && !is_for_group && locked(&self.children).interrupt();
             if ends_a_process(signal) && !is_ignored && !is_left {
                 self.end_by(signal);
@@ -476,6 +534,11 @@ impl Signals {
     /// but `CHLD`.
     pub async fn arrived(&self) -> TrapSignal {
         self.until(|| self.first_arrived()).await
+    }
+
+    /// Waits until there's something that the shell hasn't acted on: see [`Self::has_pending`].
+    pub(crate) async fn tells_something(&self) {
+        self.until(|| self.has_pending().then_some(())).await;
     }
 
     /// Returns the signal that [`Self::arrived`] would, if it has arrived.
@@ -571,7 +634,7 @@ impl Signals {
     ///
     /// * `parent` - The signals of the shell that started it.
     /// * `command_line` - Its command line.
-    pub(crate) fn is_job_of(&self, parent: Arc<Self>, command_line: String) {
+    pub(crate) fn is_job_of(&self, parent: Arc<Self>, command_line: Arc<str>) {
         *locked(&self.job) = Some((parent, command_line));
         self.stands_apart();
     }
@@ -667,11 +730,45 @@ impl Signals {
     where
         F: Future<Output = Result<ExecutionResult, error::Error>>,
     {
+        let endings = self.endings.load(Ordering::Acquire);
+        self.run_within(body, Some(endings)).await
+    }
+
+    /// Runs what goes on after an interrupt that [`Self::take_interrupt`] saw to, until it's done
+    /// or a signal ends it.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - Runs it.
+    pub(crate) async fn run_session<F>(
+        self: &Arc<Self>,
+        body: F,
+    ) -> Result<ExecutionResult, error::Error>
+    where
+        F: Future<Output = Result<ExecutionResult, error::Error>>,
+    {
+        self.run_within(body, None).await
+    }
+
+    /// Runs a body until it's done, or a signal ends it.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - Runs the body.
+    /// * `endings` - How often signals had ended what the shell was running, unless what they end
+    ///   later is no more than a part of the body.
+    async fn run_within<F>(
+        self: &Arc<Self>,
+        body: F,
+        endings: Option<u32>,
+    ) -> Result<ExecutionResult, error::Error>
+    where
+        F: Future<Output = Result<ExecutionResult, error::Error>>,
+    {
         use futures::FutureExt as _;
 
         // A host may end a command that's busy in this process by unwinding out of it.
         let mut body = std::pin::pin!(std::panic::AssertUnwindSafe(body).catch_unwind());
-        let endings = self.endings.load(Ordering::Acquire);
         let mut body = std::future::poll_fn(|cx| {
             if self.is_held.load(Ordering::Acquire) {
                 *locked(&self.held) = Some(cx.waker().clone());
@@ -795,7 +892,6 @@ const fn ends_a_process(signal: TrapSignal) -> bool {
 mod tests {
     use super::*;
 
-    const TERM: TrapSignal = TrapSignal::Signal(Signal::SIGTERM);
     const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
 
     #[test]

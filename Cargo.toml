@@ -1,6 +1,6 @@
 [package]
 name = "lajush"
-version = "0.0.10"
+version = "0.0.11"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -16,6 +16,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 brush-builtins = { path = "vendor/brush/brush-builtins", version = "0.3" }
 brush-core = { path = "vendor/brush/brush-core", version = "0.6" }
 brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", version = "0.2", features = [
@@ -60,7 +61,7 @@ bytes = "1"
 bzip2 = "0.6.1"
 encoding_rs = "0.8.44"
 fancy-regex = { version = "0.20.2", features = ["leftmost_longest"] }
-flate2 = "1.1.11"
+flate2 = { version = "1.1.11", features = ["zlib-rs"] }
 foldhash = "0.2"
 getrandom = "0.4"
 globset = "0.4.22"
@@ -74,8 +75,9 @@ ignore = "0.4.35"
 jiff = "0.2.46"
 lexopt = "0.3"
 libm = "0.2"
-lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 memchr = "2"
+num-bigint = "0.4"
 pcre2-sys = "0.2.10"
 regex-automata = "0.4"
 regex-syntax = "0.8"
@@ -142,6 +144,7 @@ winnow.opt-level = "s"
 yaml-rust2.opt-level = "s"
 
 [target.'cfg(unix)'.dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 # Owner and group names (crate::ls), process groups and signals; already in the
 # tree through tokio and uucore.
 libc = "0.2"
@@ -150,5 +153,11 @@ tokio = { version = "1", default-features = false, features = ["io-util", "net",
 # features, so rustls with aws-lc-rs, Mozilla's roots (webpki-roots) and gzip.
 ureq = "3.6"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+dlmalloc = { version = "0.2.14", default-features = false }
+
+[target.'cfg(windows)'.dev-dependencies]
+memmap2 = "0.9"
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }

@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::cache::Cache;
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
-use crate::core_shell::CoreSession;
+use crate::core_shell::{CoreSession, Left};
 use crate::output;
 use crate::pool::{Lent, PATIENCE, Pool, steady};
 use crate::same::{Note, Same};
@@ -186,13 +186,14 @@ fn main_as(relaying: bool) -> i32 {
     #[cfg(target_os = "linux")]
     crate::orphans::adopt(Duration::ZERO);
     if relaying && config.shared {
-        return i32::from(proxy(&config));
+        return i32::from(crate::relay::shared::main(&config));
     }
     if relaying && config.relay {
         return crate::relay::main(&config);
     }
     sweep_later(&config.output_files);
-    let input: ReadLine = Box::new(|line: &mut Vec<u8>| io::stdin().lock().read_until(b'\n', line));
+    // @param said: gets a line.
+    let input: ReadLine = Box::new(|said: &mut Said| io::stdin().lock().read_until(b'\n', &mut said.line));
     let core = Arc::new(Core::new(config));
     let server = Arc::new(Server::new(core.clone(), input, Box::new(io::stdout())));
     server.spawn_follower(&mut server.state());
@@ -209,107 +210,7 @@ fn main_as(relaying: bool) -> i32 {
     0
 }
 
-/// Relays this client to the shared core, starting the core when none
-/// serves the pipe: stdin to the core, the core's replies to stdout. When
-/// stdin ends, so does the connection, as stdin's end ends a server.
-fn proxy(config: &Config) -> u8 {
-    let name = match config.pipe.clone().map_or_else(crate::pipe::default_name, Ok) {
-        Ok(n) => n,
-        Err(e) => {
-            eprintln!("lajush: cannot name the shared core's pipe: {e}");
-            return 1;
-        }
-    };
-    let connection = match connect_or_start(&name, config.ready) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("lajush: cannot reach the shared core at {name}: {e}");
-            return 1;
-        }
-    };
-    let (mut from_core, mut to_core) = match connection.split() {
-        Ok(halves) => halves,
-        Err(e) => {
-            eprintln!("lajush: {e}");
-            return 1;
-        }
-    };
-    let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
-    if writeln!(to_core, "{}", json!({"lajush": "hello", "cwd": cwd, "max_calls": config.max_calls})).is_err() {
-        eprintln!("lajush: the shared core at {name} closed the connection");
-        return 1;
-    }
-    std::thread::spawn(move || {
-        let _ = io::copy(&mut io::stdin().lock(), &mut to_core);
-        // Ending the process closes the pipe: the core cancels this client's calls.
-        std::process::exit(0);
-    });
-    match io::copy(&mut from_core, &mut io::stdout()) {
-        Ok(_) => eprintln!("lajush: the shared core at {name} ended"),
-        Err(e) => eprintln!("lajush: the shared core at {name}: {e}"),
-    }
-    1
-}
-
-/// A connection to the core at `name`, started if none serves it.
-fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Connection> {
-    match crate::pipe::connect(name, ready) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        other => return other,
-    }
-    let (mut core, log) = start_core(name)?;
-    let until = Instant::now() + ready;
-    let result = loop {
-        match crate::pipe::connect(name, until.saturating_duration_since(Instant::now())) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < until && matches!(core.try_wait(), Ok(None)) => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            other => break other,
-        }
-    };
-    // What the core wrote before it served, or before it ended: only kept
-    // to explain a failure. Removed while the core still writes to it.
-    let said = std::fs::read_to_string(&log).unwrap_or_default();
-    let _ = std::fs::remove_file(&log);
-    result.map_err(|e| match core.try_wait() {
-        Ok(Some(status)) => io::Error::new(e.kind(), format!("{e}; the core ended ({status}): {}", said.trim())),
-        _ => e,
-    })
-}
-
-/// Starts `lajush core <name>`, detached: no stdin or stdout, its program's folder (so no client's folder is held open), and out of this client's process tree (Windows: a hidden console and out of the client's job where the job allows it; Unix: a session of its own), so it outlives the client.
-/// Its stderr goes to the file returned. @param name: the core's name.
-fn start_core(name: &str) -> io::Result<(std::process::Child, std::path::PathBuf)> {
-    use std::process::{Command, Stdio};
-    let exe = crate::self_exe::path()?;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let log = std::env::temp_dir().join(format!("lajush-core-{}-{nanos}.txt", std::process::id()));
-    let mut command = Command::new(&exe);
-    if let Some(folder) = exe.parent() {
-        command.current_dir(folder);
-    }
-    command.arg("core").arg(name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
-    #[cfg(windows)]
-    let child = {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-        let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-        // A job that does not allow breaking away refuses the flag.
-        match crate::orphans::spawn(command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)) {
-            Ok(child) => child,
-            Err(_) => crate::orphans::spawn(command.creation_flags(flags))?,
-        }
-    };
-    #[cfg(unix)]
-    let child = {
-        crate::job::prepare(&mut command);
-        crate::orphans::spawn(&mut command)?
-    };
-    Ok((child, log))
-}
-
-/// The shared core: serves every client that connects to `name` until none
-/// has been connected for `LAJUSH_CORE_IDLE_MS`.
+/// The shared core: serves every client that connects to `name` until none has been connected for `LAJUSH_CORE_IDLE_MS`. @param name: its pipe's.
 pub fn core_main(name: &str) -> u8 {
     let config = match Config::from_env() {
         Ok(c) => c,
@@ -370,8 +271,7 @@ pub fn core_main(name: &str) -> u8 {
     0
 }
 
-/// Serves one client of the shared core until it goes: its hello line
-/// first, naming the folder it was started in.
+/// Serves one client of the shared core until it goes: its hello line first, naming the folder it was started in. @param core: the core. @param connection: the client's.
 fn serve_client(core: Arc<Core>, connection: crate::pipe::Connection) {
     let Ok((reader, writer)) = connection.split() else { return };
     let mut reader = io::BufReader::new(reader);
@@ -380,7 +280,8 @@ fn serve_client(core: Arc<Core>, connection: crate::pipe::Connection) {
         return;
     }
     let hello: Value = serde_json::from_slice(&hello).unwrap_or(Value::Null);
-    let input: ReadLine = Box::new(move |line: &mut Vec<u8>| reader.read_until(b'\n', line));
+    // @param said: gets a line.
+    let input: ReadLine = Box::new(move |said: &mut Said| reader.read_until(b'\n', &mut said.line));
     let mut server = Server::new(core, input, Box::new(writer));
     server.cwd = hello.get("cwd").and_then(Value::as_str).map(str::to_owned);
     // A client of an earlier release says nothing: the core's own then.
@@ -461,32 +362,34 @@ pub(crate) struct Core {
     stats: Stats,
     /// The sessions that run commands.
     sessions: Pool<CoreSession>,
+    /// The shells whose command left work running.
+    left: Arc<Left>,
 }
 
 impl Core {
     /// A core whose first session builds its shell engine now, on its own thread, so that it is warm by the first call. @param config: the settings.
     pub(crate) fn new(config: Config) -> Self {
-        let first = CoreSession::new(config.clone());
-        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, sessions: Pool::new(vec![first]) }
+        crate::index::keep();
+        let left = Arc::default();
+        let first = CoreSession::new(config.clone(), Arc::clone(&left));
+        Self { sessions: Pool::new(vec![first]), left, ..Self::cold(config) }
     }
 
     /// A core whose first session builds its shell only when a call needs it ([`CoreSession::cold`]): for an HTTP session, whose `initialize` must not wait on a shell build. A call that builds the shell instead waits at most `LAJUSH_READY_MS` and gets a proper error when the shell will not start.
     /// @param config: the settings.
     fn cold(config: Config) -> Self {
-        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, sessions: Pool::new(Vec::new()) }
+        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, sessions: Pool::new(Vec::new()), left: Arc::default() }
     }
 
-    /// A session for one command: a warm one if there is one. Every idle one is swept on the way, or a retired engine whose background work ended in a session that nobody uses again would stay as long as the core. @param patience: how long it waits for one in use before it starts one more.
+    /// A session for one command: a warm one if there is one. Shells whose background work has ended meanwhile go on the way. @param patience: how long it waits for one in use before it starts one more.
     fn session(&self, patience: Duration) -> Lent<'_, CoreSession> {
+        self.left.reap();
         // @param idle: the sessions not in use.
-        let choose = |idle: &mut Vec<CoreSession>| {
-            idle.iter_mut().for_each(CoreSession::reap_retired);
-            match idle.iter().rposition(CoreSession::is_warm) {
-                Some(i) => Some(idle.swap_remove(i)),
-                None => idle.pop(),
-            }
+        let choose = |idle: &mut Vec<CoreSession>| match idle.iter().rposition(CoreSession::is_warm) {
+            Some(i) => Some(idle.swap_remove(i)),
+            None => idle.pop(),
         };
-        self.sessions.lend(patience, choose, || CoreSession::cold(self.config.clone()))
+        self.sessions.lend(patience, choose, || CoreSession::cold(self.config.clone(), Arc::clone(&self.left)))
     }
 
     /// Stops every idle session, background work included: how a
@@ -497,6 +400,7 @@ impl Core {
         while let Some(mut session) = self.sessions.take_idle() {
             session.shutdown();
         }
+        self.left.end();
     }
 
     /// The counts line a core process writes to stderr when it ends.
@@ -541,7 +445,7 @@ pub(crate) struct Server {
     /// Reads the client's next line; only the thread whose turn it is reads.
     input: Mutex<ReadLine>,
     /// Where replies go, one whole line at a time.
-    output: Mutex<Box<dyn Write + Send>>,
+    output: Mutex<Box<dyn Client>>,
     /// Guesses at this client's next command, counted and never run.
     guesser: Mutex<Guesser>,
     /// The folder a command without `cwd` runs in: where this client was
@@ -588,7 +492,30 @@ impl Guesser {
 }
 
 /// Reads one line, with its `\n`, onto the end of the buffer; `Ok(0)` at the end.
-pub(crate) type ReadLine = Box<dyn FnMut(&mut Vec<u8>) -> io::Result<usize> + Send>;
+pub(crate) type ReadLine = Box<dyn FnMut(&mut Said) -> io::Result<usize> + Send>;
+
+/// What a client said last.
+#[derive(Default)]
+pub(crate) struct Said {
+    /// The line, its newline included.
+    pub(crate) line: Vec<u8>,
+    /// The message in it, where whoever passed it on has read it already.
+    pub(crate) message: Option<Value>,
+}
+
+/// Where a server's messages go.
+pub(crate) trait Client: Send {
+    /// Takes one message. @param line: it, its newline included. @param id: the request that it answers, if it answers one.
+    fn take(&mut self, line: &[u8], id: Option<&Value>) -> io::Result<()>;
+}
+
+impl<W: Write + Send> Client for W {
+    /// Writes it. @param line: the message. @param _id: what it answers.
+    fn take(&mut self, line: &[u8], _id: Option<&Value>) -> io::Result<()> {
+        self.write_all(line)?;
+        self.flush()
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -632,8 +559,9 @@ enum Message {
 }
 
 impl Server {
-    pub(crate) fn new(core: Arc<Core>, input: ReadLine, output: Box<dyn Write + Send>) -> Self {
-        let max_calls = core.config.max_calls;
+    /// A server for one client. @param core: runs its commands. @param input: gives its lines. @param output: takes the answers.
+    pub(crate) fn new(core: Arc<Core>, input: ReadLine, output: Box<dyn Client>) -> Self {
+        let max_calls = core.config.max_calls();
         Self {
             same: Same::new(core.config.same_min, core.config.delta, core.config.output_files.clone()),
             core,
@@ -667,8 +595,7 @@ impl Server {
         line.push('\n');
         let mut out = self.output.lock().unwrap_or_else(PoisonError::into_inner);
         // A client that stopped reading also closes its input, which ends the server.
-        let _ = out.write_all(line.as_bytes());
-        let _ = out.flush();
+        let _ = out.take(line.as_bytes(), message.get("id").filter(|id| !id.is_null()));
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -741,7 +668,7 @@ impl Server {
     /// one, else waits for the reader's turn, reads one message, gives
     /// the turn away, and acts on the message itself.
     fn serve(self: &Arc<Self>) {
-        let mut line = Vec::new();
+        let mut said = Said::default();
         'serve: loop {
             let mut state = self.state();
             loop {
@@ -766,10 +693,11 @@ impl Server {
             state.reading = true;
             drop(state);
 
-            line.clear();
+            said.line.clear();
+            said.message = None;
             let read = {
                 let mut input = self.input.lock().unwrap_or_else(PoisonError::into_inner);
-                (*input)(&mut line)
+                (*input)(&mut said)
             };
 
             let mut state = self.state();
@@ -784,8 +712,7 @@ impl Server {
                 self.turn.notify_all();
                 return;
             }
-            self.turn.notify_one();
-            let message = classify_guarded(&line);
+            let message = classify_guarded(&mut said);
             match message {
                 Message::Call(id, params) => {
                     if state.places >= self.max_calls {
@@ -808,6 +735,7 @@ impl Server {
                         self.spawn_follower(&mut state);
                     }
                     drop(state);
+                    self.turn.notify_one();
                     self.run_calls(id, params, flag);
                 }
                 Message::Cancel(id) => {
@@ -1147,16 +1075,19 @@ impl Drop for PlacesGuard {
     }
 }
 
-/// Reads one line as a JSON-RPC message, a panic becoming an error message instead of a dead reader. @param line: the raw line read from the client.
-fn classify_guarded(line: &[u8]) -> Message {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| classify(line))) {
+/// Reads one line as a JSON-RPC message, a panic becoming an error message instead of a dead reader. @param said: the line, and the message in it if somebody has read it already.
+fn classify_guarded(said: &mut Said) -> Message {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match said.message.take() {
+        Some(message) => classify(message),
+        None => read(&said.line),
+    })) {
         Ok(message) => message,
         Err(_) => Message::Invalid(SERVER_ERROR, "internal error: reading the message panicked".into()),
     }
 }
 
 /// Reads one line as a JSON-RPC message. @param line: the raw line read from the client.
-fn classify(line: &[u8]) -> Message {
+fn read(line: &[u8]) -> Message {
     #[cfg(test)]
     if line.trim_ascii() == b"__panic" {
         panic!("test panic in classify");
@@ -1165,26 +1096,30 @@ fn classify(line: &[u8]) -> Message {
     if text.is_empty() {
         return Message::Ignored;
     }
-    let message: Value = match serde_json::from_slice(text) {
-        Ok(m) => m,
-        Err(e) => return Message::Invalid(PARSE_ERROR, format!("not JSON: {e}")),
-    };
-    let Value::Object(fields) = message else {
+    match serde_json::from_slice(text) {
+        Ok(message) => classify(message),
+        Err(e) => Message::Invalid(PARSE_ERROR, format!("not JSON: {e}")),
+    }
+}
+
+/// What a JSON-RPC message asks for. @param message: it.
+fn classify(message: Value) -> Message {
+    let Value::Object(mut fields) = message else {
         return Message::Invalid(INVALID_REQUEST, "a message must be a JSON object".into());
     };
-    let Some(method) = fields.get("method").and_then(Value::as_str) else {
+    let Some(Value::String(method)) = fields.remove("method") else {
         // A response to a request of ours; this server sends none.
         return Message::Ignored;
     };
-    let params = fields.get("params").cloned().unwrap_or(Value::Null);
-    match (fields.get("id"), method) {
+    let params = fields.remove("params").unwrap_or(Value::Null);
+    match (fields.remove("id"), method.as_str()) {
         (None, "notifications/cancelled") => match params.get("requestId") {
             Some(id) => Message::Cancel(id.clone()),
             None => Message::Ignored,
         },
         (None, _) => Message::Ignored,
-        (Some(id), "tools/call") => Message::Call(id.clone(), params),
-        (Some(id), _) => Message::Request(id.clone(), method.to_owned(), params),
+        (Some(id), "tools/call") => Message::Call(id, params),
+        (Some(id), _) => Message::Request(id, method, params),
     }
 }
 
@@ -1463,53 +1398,61 @@ pub(crate) enum Slot {
     NotRun(Option<usize>),
 }
 
-/// The next command of `batch` to run: the first waiting one whose `after`
-/// commands all exited 0. Commands that can no longer run are marked so on
-/// the way. Waits while those ready are still running; `None` once none is
-/// left or the batch is cancelled. Shared with the `run_batch` command
-/// line ([`crate::cli`]), so both schedule the same way.
+/// The next command of `batch` to run: the first waiting one whose `after` commands all exited 0. Commands that can no longer run are marked so on the way. Waits while those ready are still running; `None` once none is left or the batch is cancelled. Shared with the `run_batch` command line ([`crate::cli`]), so both schedule the same way.
+/// @param slots: where each command stands. @param changed: told when one ends. @param batch: the commands. @param cancel: ends the batch.
 pub(crate) fn next_slot(slots: &Mutex<Vec<Slot>>, changed: &Condvar, batch: &BatchArgs, cancel: &AtomicBool) -> Option<usize> {
     let mut slots = slots.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
         if cancel.load(Ordering::Acquire) {
             return None;
         }
-        let failed = slots.contains(&Slot::Failed);
-        let mut chosen = None;
-        let mut marked = false;
-        for i in 0..slots.len() {
-            if slots[i] != Slot::Waiting {
-                continue;
-            }
-            if batch.fail_fast && failed {
-                slots[i] = Slot::NotRun(None);
-                marked = true;
-                continue;
-            }
-            let after = batch.after.get(i).map_or(&[][..], Vec::as_slice);
-            // `after` names only earlier commands, so a chain resolves in one pass.
-            if let Some(&d) = after.iter().find(|&&d| matches!(slots[d], Slot::Failed | Slot::NotRun(_))) {
-                slots[i] = Slot::NotRun(Some(d));
-                marked = true;
-                continue;
-            }
-            if chosen.is_none() && after.iter().all(|&d| slots[d] == Slot::Ok) {
-                chosen = Some(i);
-            }
-        }
-        if marked {
+        let before = waiting(&slots);
+        let next = next_ready(&mut slots, batch);
+        if waiting(&slots) + usize::from(next.flatten().is_some()) < before {
             changed.notify_all();
         }
-        if let Some(i) = chosen {
-            slots[i] = Slot::Running;
-            return Some(i);
-        }
-        if !slots.contains(&Slot::Waiting) {
-            return None;
+        match next {
+            None => return None,
+            Some(Some(place)) => return Some(place),
+            Some(None) => {}
         }
         // Woken when a command ends; the timeout lets a cancel be seen.
         slots = changed.wait_timeout(slots, Duration::from_millis(50)).unwrap_or_else(PoisonError::into_inner).0;
     }
+}
+
+/// @param slots: where each command of a batch is. @returns how many wait.
+fn waiting(slots: &[Slot]) -> usize {
+    slots.iter().filter(|&&slot| slot == Slot::Waiting).count()
+}
+
+/// Marks the first command of a batch that can run now as running and returns it: nothing in place of it if others have to end first, and nothing at all if none is left to run. Commands that can no longer run are marked so, in one pass as they name only earlier ones.
+/// @param slots: where each command is. @param batch: the commands.
+pub(crate) fn next_ready(slots: &mut [Slot], batch: &BatchArgs) -> Option<Option<usize>> {
+    let failed = slots.contains(&Slot::Failed);
+    let mut chosen = None;
+    for i in 0..slots.len() {
+        if slots[i] != Slot::Waiting {
+            continue;
+        }
+        if batch.fail_fast && failed {
+            slots[i] = Slot::NotRun(None);
+            continue;
+        }
+        let after = batch.after.get(i).map_or(&[][..], Vec::as_slice);
+        if let Some(&d) = after.iter().find(|&&d| matches!(slots[d], Slot::Failed | Slot::NotRun(_))) {
+            slots[i] = Slot::NotRun(Some(d));
+            continue;
+        }
+        if chosen.is_none() && after.iter().all(|&d| slots[d] == Slot::Ok) {
+            chosen = Some(i);
+        }
+    }
+    if let Some(i) = chosen {
+        slots[i] = Slot::Running;
+        return Some(Some(i));
+    }
+    slots.contains(&Slot::Waiting).then_some(None)
 }
 
 /// Runs the commands of a batch beside each other, first as many as [`steady`] says. All that may run at once do once none of those has ended for a while: short commands are done sooner by the shells there are than by new ones, and long ones mostly wait for something. Shared with the `run_batch` command line, as [`next_slot`] is.
@@ -1736,16 +1679,16 @@ mod tests {
 
     #[test]
     fn messages_are_classified() {
-        assert!(matches!(classify(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#), Message::Call(..)));
+        assert!(matches!(read(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#), Message::Call(..)));
         assert!(matches!(
-            classify(br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a"}}"#),
+            read(br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a"}}"#),
             Message::Cancel(Value::String(_))
         ));
-        assert!(matches!(classify(br#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#), Message::Request(..)));
-        assert!(matches!(classify(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), Message::Ignored));
-        assert!(matches!(classify(b"  \r\n"), Message::Ignored));
-        assert!(matches!(classify(b"{nope"), Message::Invalid(PARSE_ERROR, _)));
-        assert!(matches!(classify(b"[1]"), Message::Invalid(INVALID_REQUEST, _)));
+        assert!(matches!(read(br#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#), Message::Request(..)));
+        assert!(matches!(read(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), Message::Ignored));
+        assert!(matches!(read(b"  \r\n"), Message::Ignored));
+        assert!(matches!(read(b"{nope"), Message::Invalid(PARSE_ERROR, _)));
+        assert!(matches!(read(b"[1]"), Message::Invalid(INVALID_REQUEST, _)));
     }
 
     /// A writer the test can read back.
@@ -1763,7 +1706,7 @@ mod tests {
     }
 
     /// Input already at its end. @param _line: buffer left untouched.
-    fn empty_input(_line: &mut Vec<u8>) -> io::Result<usize> {
+    fn empty_input(_line: &mut Said) -> io::Result<usize> {
         Ok(0)
     }
 
@@ -1816,7 +1759,8 @@ mod tests {
 
     #[test]
     fn a_panicking_classify_becomes_an_error_message() {
-        assert!(matches!(classify_guarded(b"__panic"), Message::Invalid(SERVER_ERROR, _)));
+        let mut said = Said { line: b"__panic".to_vec(), message: None };
+        assert!(matches!(classify_guarded(&mut said), Message::Invalid(SERVER_ERROR, _)));
     }
 
     #[test]
@@ -1838,14 +1782,15 @@ mod tests {
         let out = SharedOut::default();
         let core = Arc::new(Core::cold(Config::default()));
         let mut left = 1 + QUEUE_PER_PLACE;
-        // @param line: the buffer that one call after another is appended to, then nothing.
-        let input: ReadLine = Box::new(move |line: &mut Vec<u8>| {
+        // @param said: gets one call after another, then nothing.
+        let input: ReadLine = Box::new(move |said: &mut Said| {
             if left == 0 {
                 return Ok(0);
             }
-            line.extend_from_slice(format!("{{\"jsonrpc\":\"2.0\",\"id\":{left},\"method\":\"tools/call\",\"params\":{{}}}}\n").as_bytes());
+            said.line
+                .extend_from_slice(format!("{{\"jsonrpc\":\"2.0\",\"id\":{left},\"method\":\"tools/call\",\"params\":{{}}}}\n").as_bytes());
             left -= 1;
-            Ok(line.len())
+            Ok(said.line.len())
         });
         let mut server = Server::new(core, input, Box::new(out.clone()));
         server.max_calls = 1;
@@ -1871,10 +1816,10 @@ mod tests {
             b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"__panic\"}\n".to_vec(),
             b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n".to_vec(),
         ]);
-        // @param line: the buffer each queued line is appended to, then nothing.
-        let input: ReadLine = Box::new(move |line: &mut Vec<u8>| match lines.pop_front() {
+        // @param said: gets each queued line, then nothing.
+        let input: ReadLine = Box::new(move |said: &mut Said| match lines.pop_front() {
             Some(next) => {
-                line.extend_from_slice(&next);
+                said.line.extend_from_slice(&next);
                 Ok(next.len())
             }
             None => Ok(0),

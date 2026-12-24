@@ -66,12 +66,12 @@ impl crate::sys::fs::PathExt for Path {
 
     fn exists_and_is_users(&self) -> bool {
         self.metadata()
-            .is_ok_and(|metadata| metadata.uid() == uzers::get_effective_uid())
+            .is_ok_and(|metadata| metadata.uid() == nix::unistd::geteuid().as_raw())
     }
 
     fn exists_and_is_groups(&self) -> bool {
         self.metadata()
-            .is_ok_and(|metadata| metadata.gid() == uzers::get_effective_gid())
+            .is_ok_and(|metadata| metadata.gid() == nix::unistd::getegid().as_raw())
     }
 
     fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {

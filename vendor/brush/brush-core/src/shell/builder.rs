@@ -23,8 +23,8 @@ impl<SE: extensions::ShellExtensions, S: shell_builder::IsComplete> ShellBuilder
         // Construct the shell.
         let mut shell = Shell::new(options)?;
 
-        // Load profiles/configuration (and then history), unless skipped. Callers that skip
-        // both are expected to call `load_config` themselves before needing history.
+        // Load profiles/configuration, unless skipped. A caller that is to know whether they end
+        // the shell skips both, and calls `load_config` itself.
         if !profile.skip() || !rc.skip() {
             shell.load_config(&profile, &rc).await?;
         }
@@ -257,10 +257,13 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             traps: traps::TrapHandlerConfig::default(),
             loop_depth: 0,
             command_text: String::new(),
+            scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
             status_before_return: 0,
             status_when_ended: None,
+            has_logged_out: false,
+            is_starting: false,
             status_before_trap: None,
             open_files: openfiles::OpenFiles::default(),
             working_dir: PathBuf::default(),
@@ -269,19 +272,19 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             funcs: functions::FunctionEnv::default(),
             options: options::RuntimeOptions::default(),
             jobs: jobs::JobManager::default(),
-            aliases: HashMap::default(),
+            aliases: HashMap::default().into(),
             last_exit_status: 0,
             last_exit_status_change_count: 0,
             last_pipeline_statuses: vec![],
             depth: 0,
             command_number: 0,
             name: None,
-            args: vec![],
+            args: vec![].into(),
             version: None,
             product_display_str: None,
             call_stack: callstack::CallStack::new(),
-            directory_stack: vec![],
-            completion: completion::State::default(),
+            directory_stack: vec![].into(),
+            completion: completion::State::default().into(),
             builtins: builtins::Registry::default(),
             program_location_cache: pathcache::PathCache::default(),
             ignored_files: IgnoredFiles::default(),
@@ -290,7 +293,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             random: crate::random::Random::default(),
             parser_impl: crate::parser::ParserImpl::default(),
             key_bindings: None,
-            history: crate::history::History::default(),
+            history: crate::history::History::default().into(),
         }
     }
 }

@@ -33,14 +33,13 @@ pub(crate) struct Here {
 impl Here {
     /// What this thread does.
     pub(crate) fn now() -> Self {
-        let mut here = HERE.with_borrow(Clone::clone);
-        here.within.extend(Within::now());
-        here
+        Self { within: Within::now(), ..HERE.with_borrow(Clone::clone) }
     }
 
     /// Makes this what the thread does, until the answer is dropped.
     pub(crate) fn enter(self) -> Before {
-        Before(HERE.replace(self))
+        let within = self.within.clone().enter();
+        Before(HERE.replace(self), within)
     }
 
     /// Runs a future as what this thread does, until it is over or told to stop; that ends it wherever it waits, before the end of a killed program wakes it into its next command. What a stopped shell gives does not count: a part of it that was stopped first ends the rest with an error.
@@ -89,7 +88,7 @@ impl Here {
 }
 
 /// What a thread did before [`Here::enter`].
-pub(crate) struct Before(Here);
+pub(crate) struct Before(Here, #[expect(dead_code, reason = "dropping it does it")] brush_core::signals::Before);
 
 impl Drop for Before {
     fn drop(&mut self) {
@@ -122,6 +121,21 @@ pub(crate) fn turn() {
     }
 }
 
+/// The turns of one loop, for one so short that even [`turn`] is much of it.
+#[derive(Default)]
+pub(crate) struct Turns(u32);
+
+impl Turns {
+    /// Does as [`turn`] does.
+    #[inline]
+    pub(crate) fn next(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+        if self.0.is_multiple_of(TURNS) {
+            check();
+        }
+    }
+}
+
 /// Runs work that [`check`] may leave. @param work: the work. @returns nothing where it did.
 pub(crate) fn caught<T>(work: impl FnOnce() -> T) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
@@ -129,6 +143,23 @@ pub(crate) fn caught<T>(work: impl FnOnce() -> T) -> Option<T> {
         Err(told) if told.is::<Told>() => None,
         Err(panic) => resume_unwind(panic),
     }
+}
+
+/// Does two things at the same time, both of them part of this command. @param first: done by a thread of its own. @param second: done by this one. @returns what each gives.
+pub(crate) fn both<T: Send, U>(first: impl FnOnce() -> T + Send, second: impl FnOnce() -> U) -> (T, U) {
+    let here = Here::now();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(move || {
+            let _before = here.enter();
+            caught(first)
+        });
+        let second = second();
+        match first.join() {
+            Ok(Some(first)) => (first, second),
+            Ok(None) => resume_unwind(Box::new(Told)),
+            Err(panic) => resume_unwind(panic),
+        }
+    })
 }
 
 /// A file that [`check`]s whenever it is read or written, and at its end: a pipe also ends because its writer was told to stop, and what was read is not whole then.
@@ -139,7 +170,7 @@ impl<T: Read> Read for Watched<T> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         check();
         let read = self.0.read(buf);
-        if matches!(read, Ok(0)) {
+        if matches!(read, Ok(0) | Err(_)) {
             check();
         }
         read

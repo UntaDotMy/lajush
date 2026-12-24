@@ -432,13 +432,11 @@ impl Found {
         // @param item: something to search. @returns when it was used so, or nothing where that is not known.
         let time = |item: &Item| -> Option<SystemTime> {
             let (Item::Named(_, path) | Item::Below(_, path)) = item else { return None };
-            let data = path.metadata().ok()?;
             match by {
-                By::Modified => data.modified(),
-                By::Accessed => data.accessed(),
-                _ => data.created(),
+                By::Modified => path.metadata().ok()?.modified().ok(),
+                By::Accessed => path.metadata().ok()?.accessed().ok(),
+                _ => crate::ls::win::born(path, true),
             }
-            .ok()
         };
         let mut items: Vec<_> = std::mem::take(&mut self.items).into_iter().map(|item| (time(&item), item)).collect();
         items.sort_by(|(a, _), (b, _)| {

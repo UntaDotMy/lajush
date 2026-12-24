@@ -15,6 +15,24 @@ use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 
+/// What opens but cannot be read: the reason, told once.
+struct Refuses(Option<io::Error>);
+
+impl Read for Refuses {
+    /// @param _room: stays as it is.
+    fn read(&mut self, _room: &mut [u8]) -> io::Result<usize> {
+        self.0.take().map_or(Ok(0), Err)
+    }
+}
+
+/// Lets a folder open as on Unix, where only reading it fails; Windows opens none. @param opened: what came of the opening.
+pub(crate) fn folder_opens(opened: io::Result<Box<dyn Read>>) -> io::Result<Box<dyn Read>> {
+    match opened {
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory => Ok(Box::new(Refuses(Some(e)))),
+        other => other,
+    }
+}
+
 /// Opens an input operand when it is called.
 pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 
@@ -145,7 +163,7 @@ impl Io<'_> {
         std::mem::replace(&mut self.stdin, Box::new(io::empty()))
     }
 
-    /// An input operand opened as [`Io::open`] does, and standard output to copy it to.
+    /// An input operand opened as [`Io::open`] does, and standard output to copy it to. A folder opens on every system, as on Unix, and refuses to be read.
     /// @param name: the file, or `-`.
     pub fn open_beside_out(&mut self, name: &str) -> io::Result<(Box<dyn Read + '_>, &mut dyn Write)> {
         let from: Box<dyn Read + '_> = if name == "-" {
@@ -153,7 +171,7 @@ impl Io<'_> {
         } else if let Some(device) = self.device(name) {
             device
         } else {
-            Box::new(Watched(crate::input::open(&self.followed(name))?))
+            folder_opens(crate::input::open(&self.followed(name)).map(|file| Box::new(Watched(file)) as Box<dyn Read>))?
         };
         Ok((from, &mut self.out))
     }
@@ -308,6 +326,9 @@ pub(crate) fn broken_pipe(e: &io::Error) -> bool {
 /// around `$run: fn(&mut Io, &[&str]) -> u8`.
 macro_rules! tool {
     ($name:ident, $cmd:literal, $what:literal, $run:path) => {
+        crate::tool::tool!($name, $cmd, $what, $run, |_| false);
+    };
+    ($name:ident, $cmd:literal, $what:literal, $run:path, $leaves:expr) => {
         #[doc = concat!("The `", $cmd, "` builtin: ", $what, ".")]
         pub struct $name {
             args: Vec<brush_core::commands::CommandArg>,
@@ -333,12 +354,18 @@ macro_rules! tool {
         impl<SE: brush_core::extensions::ShellExtensions> brush_core::builtins::Builtin<SE> for $name {
             type Error = brush_core::Error;
 
-            /// Runs the tool.
+            /// Runs the tool, or the system's program of this name where that one answers the arguments.
             /// @param context: the running command.
             async fn execute(
                 self,
                 context: brush_core::commands::ExecutionContext<'_, SE>,
             ) -> Result<brush_core::ExecutionResult, Self::Error> {
+                let leaves: fn(&[brush_core::commands::CommandArg]) -> bool = $leaves;
+                if leaves(&self.args)
+                    && let Some(program) = crate::system::program(&context)
+                {
+                    return crate::system::run(context, program, self.args).await;
+                }
                 crate::tool::run_builtin(context, self.args, $run).await
             }
         }

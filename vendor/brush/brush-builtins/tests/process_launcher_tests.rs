@@ -46,8 +46,8 @@ impl Launch {
             args: request.args.into_iter().map(text).collect(),
             env: request
                 .env
-                .into_iter()
-                .map(|(name, value)| (text(name), text(value)))
+                .iter()
+                .map(|(name, value)| (text(name.into_owned()), text(value.into_owned())))
                 .collect(),
             working_dir: request.working_dir,
             fds: sorted_fds(&request.open_files),

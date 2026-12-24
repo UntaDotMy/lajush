@@ -542,10 +542,10 @@ fn no_zombie_stays() {
     }
 }
 
-/// A core that dies cannot end what it started; the relay above it does.
+/// A core that dies cannot end what it started; the relay above it does, answers what the core left unanswered, and starts another.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_core_that_dies_leaves_no_program() {
+fn a_core_that_dies_leaves_no_program_and_is_replaced() {
     let dir = scratch("relay_dies");
     let program = dir.join("lajush.exe");
     std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &program).unwrap();
@@ -562,9 +562,20 @@ fn a_core_that_dies_leaves_no_program() {
     let cores = relay_core_pids(relay);
     let [core] = cores[..] else { panic!("no core of its own: {cores:?} {:?}", c.stderr.lock().unwrap()) };
     assert_eq!(processes_with(&time).len(), 2);
+    let open = c.start_call(json!({"command": format!("/bin/sleep {time}")}));
+    while processes_with(&time).len() < 3 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     kill_pid(core);
-    assert!(c.exited_within(Duration::from_secs(5)), "the relay is still up");
+    let (text, error) = result_of(&c.reply(open));
+    assert!(error && text.contains("killed or crashed while this ran"), "{text}");
+    let (text, error) = c.call(json!({"command": "echo again $((6 * 7))"}));
+    assert_eq!((mask(&text).as_str(), error), ("again 42\n[exit 0 · N ms]", false));
     assert_eq!(processes_with(&time), Vec::<String>::new(), "left behind");
+    let cores = relay_core_pids(relay);
+    assert!(!cores.contains(&core) && cores.len() == 1, "{core}: {cores:?}");
+    c.close_stdin();
+    assert!(c.exited_within(Duration::from_secs(5)), "the relay is still up");
 }
 
 /// The C library keeps freed memory, which makes every program the server then starts slower. The commands held 55 to 124 MiB before.
@@ -769,6 +780,41 @@ fn closing_stdin_after_a_background_call_ends_that_work() {
     assert!(c.exited_within(Duration::from_secs(3)));
     std::thread::sleep(Duration::from_secs(3).saturating_sub(start.elapsed()));
     assert!(!dir.join("late").exists(), "background work outlived the server");
+}
+
+/// A server that a client starts with `&` stays up whatever is started after it, by other calls and by a batch, until lajush's own server ends.
+#[test]
+fn background_work_of_every_call_goes_on_until_the_server_ends() {
+    const JOBS: usize = 24;
+    let dir = scratch("bg_many");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    // @param i: which job. @returns a command that leaves it: a loop of the shell's own, which counts up a file while its server lives.
+    let job = |i: usize| format!("(while :; do echo >> job{i}; sleep 0.05; done) & echo {i}");
+    for i in 0..JOBS / 2 {
+        let (text, _) = c.call(json!({"command": job(i), "cwd": cwd}));
+        assert!(text.contains("background work still running"), "{text}");
+    }
+    let rest: Vec<String> = (JOBS / 2..JOBS).map(job).collect();
+    let (text, _) = c.batch(json!({"commands": rest, "cwd": cwd}));
+    assert!(text.contains(&format!("{} exited 0", JOBS / 2)), "{text}");
+    for _ in 0..40 {
+        c.call(json!({"command": "echo between"}));
+    }
+    // @returns how far each job has come.
+    let lengths = || -> Vec<u64> { (0..JOBS).map(|i| std::fs::metadata(dir.join(format!("job{i}"))).map_or(0, |m| m.len())).collect() };
+    let before = lengths();
+    let start = Instant::now();
+    while lengths().iter().zip(&before).any(|(now, before)| now <= before) {
+        assert!(start.elapsed() < Duration::from_secs(20), "a job was ended: {before:?} {:?}", lengths());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    c.close_stdin();
+    assert!(c.exited_within(Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(500));
+    let at_end = lengths();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(lengths(), at_end, "background work outlived the server");
 }
 
 #[test]
@@ -1538,6 +1584,39 @@ fn shared_clients_reach_one_core() {
         std::thread::sleep(Duration::from_millis(200));
     };
     assert!(free, "the core still serves {pipe}");
+}
+
+/// A shared core that dies takes no client along: each is told what became of its calls, and its next one starts a new core for all.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shared_core_that_dies_is_replaced() {
+    let dir = scratch("shared_dies");
+    let pipe = dir.join("core.sock").to_string_lossy().into_owned();
+    let vars = [("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe.as_str()), ("LAJUSH_CORE_IDLE_MS", "1000")];
+    let cwd = dir.to_str().unwrap();
+    let mut a = Client::start_env_in(0, &vars, Some(&dir));
+    let mut b = Client::start_env(0, &vars);
+    for c in [&mut a, &mut b] {
+        let (text, _) = c.call(json!({"command": "echo first"}));
+        assert_eq!(mask(&text), "first\n[exit 0 · N ms]");
+    }
+    let open = a.start_call(json!({"command": "echo > started; sleep 60", "cwd": cwd}));
+    while !dir.join("started").exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let folders = std::fs::read_dir("/proc").unwrap().flatten();
+    let cores: Vec<u32> = folders
+        .filter(|f| std::fs::read_to_string(f.path().join("cmdline")).is_ok_and(|line| line.split('\0').skip(1).eq(["core", &pipe, ""])))
+        .map(|f| f.file_name().to_string_lossy().parse().unwrap())
+        .collect();
+    let [core] = cores[..] else { panic!("not one core: {cores:?}") };
+    kill_pid(core);
+    let (text, error) = result_of(&a.reply(open));
+    assert!(error && text.contains("killed or crashed while this ran"), "{text}");
+    for (c, folder) in [(&mut a, cwd), (&mut b, "")] {
+        let (text, error) = c.call(json!({"command": "echo again; pwd"}));
+        assert!(!error && text.starts_with(&format!("again\n{folder}")), "{text}");
+    }
 }
 
 /// Each client of a shared core runs as many commands at once as its own
@@ -2328,4 +2407,84 @@ fn idle_pooled_sessions_do_not_hold_zombie_children() {
         }
     }
     assert!(zombies.is_empty(), "zombie children of the server: {zombies:?}");
+}
+
+/// Commands that look through all there is below the folder they run in.
+const SEARCHES: &str =
+    "grep -rn needle .; echo; grep -rl needle . | sort; echo; grep -rc needle .; echo; find . -name '*.rs'; echo; find . -type d";
+
+/// The server keeps what it reads for the next search, so each search is held against that of a process that has just started.
+#[test]
+fn a_search_finds_what_is_there_now_whatever_changed_and_how() {
+    use std::fs;
+    use std::io::Seek;
+
+    let dir = scratch("search_now");
+    let tree = dir.join("tree");
+    fs::create_dir_all(tree.join("one/deep")).unwrap();
+    fs::create_dir_all(tree.join("two")).unwrap();
+    for (name, text) in [
+        ("top.rs", "a needle\n"),
+        ("one/first.rs", "nothing\nneedle here\n"),
+        ("one/deep/second.txt", "needle\n"),
+        ("two/third.rs", "hay\n"),
+        ("two/log", "begins\n"),
+    ] {
+        fs::write(tree.join(name), text).unwrap();
+    }
+    let program = env!("CARGO_BIN_EXE_lajush");
+    let mut c = Client::start_env_in(0, &[], Some(&tree));
+    // @param after: what has happened.
+    let mut look = |after: &str| {
+        let new = Command::new(program).args(["run", SEARCHES]).current_dir(&tree).stdin(Stdio::null()).output().unwrap();
+        for turn in 0..2 {
+            let (text, is_error) = c.call(json!({"command": format!("{{ {SEARCHES}; }} > ../seen"), "cwd": tree.to_str().unwrap()}));
+            assert!(!is_error, "{text}");
+            let seen = fs::read(dir.join("seen")).unwrap();
+            assert_eq!(String::from_utf8_lossy(&seen), String::from_utf8_lossy(&new.stdout), "after {after}, search {turn}");
+        }
+    };
+    look("nothing");
+
+    let mut log = fs::File::options().append(true).open(tree.join("two/log")).unwrap();
+    let mut state = fs::File::options().read(true).write(true).create(true).truncate(true).open(tree.join("state")).unwrap();
+    look("a new file");
+    for turn in 0..3 {
+        writeln!(log, "needle {turn}").unwrap();
+        look("a line more in an open log");
+        state.rewind().unwrap();
+        write!(state, "{}", if turn % 2 == 0 { "needle" } else { "vanish" }).unwrap();
+        look("the same length written over in an open file");
+    }
+    drop(log);
+    drop(state);
+    look("both are closed");
+
+    fs::write(tree.join("top.rs"), "a noodle\n").unwrap();
+    look("a file written anew");
+    fs::write(tree.join("one/new.rs"), "needle\n").unwrap();
+    look("a file made in a folder");
+    fs::rename(tree.join("one/new.rs"), tree.join("two/moved.rs")).unwrap();
+    look("a file moved");
+    fs::rename(tree.join("two/moved.rs"), tree.join("one/first.rs")).unwrap();
+    look("a file put in another's place");
+    fs::rename(tree.join("one"), tree.join("two/one")).unwrap();
+    look("a folder moved into another");
+    fs::hard_link(tree.join("two/one/first.rs"), tree.join("linked.rs")).unwrap();
+    fs::write(tree.join("linked.rs"), "needle by its other name\n").unwrap();
+    look("a file changed by its other name");
+    fs::File::options().write(true).open(tree.join("linked.rs")).unwrap().set_len(4).unwrap();
+    look("a file cut short");
+    fs::remove_file(tree.join("linked.rs")).unwrap();
+    fs::remove_dir_all(tree.join("two/one/deep")).unwrap();
+    look("a file and a folder gone");
+    let status = Command::new(program)
+        .args(["run", "echo needle >> two/third.rs; mkdir -p new/er; echo needle > new/er/x.rs"])
+        .current_dir(&tree)
+        .status();
+    assert!(status.unwrap().success());
+    look("another program's work");
+    let (text, is_error) = c.call(json!({"command": "echo hay > new/er/x.rs; grep -rl needle new; echo needle >> new/er/x.rs; grep -rl needle new", "cwd": tree.to_str().unwrap()}));
+    assert!(!is_error, "{text}");
+    assert_eq!(text.matches("x.rs").count(), 1, "{text}");
 }

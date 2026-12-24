@@ -496,7 +496,21 @@ fn apply_binary_op(
     // The remaining operators unconditionally operate both operands.
     let left = evaluate(left, shell, depth)?;
     let right = evaluate(right, shell, depth)?;
+    calculate(op, left, right)
+}
 
+/// Works out an operator whose operands are known, both of them.
+///
+/// # Arguments
+///
+/// * `op` - The operator.
+/// * `left` - What is on its left.
+/// * `right` - What is on its right.
+pub(crate) const fn calculate(
+    op: ast::BinaryOperator,
+    left: i64,
+    right: i64,
+) -> Result<i64, EvalError> {
     #[expect(clippy::cast_possible_truncation)]
     #[expect(clippy::cast_sign_loss)]
     match op {
@@ -536,8 +550,8 @@ fn apply_binary_op(
         ast::BinaryOperator::BitwiseAnd => Ok(left & right),
         ast::BinaryOperator::BitwiseXor => Ok(left ^ right),
         ast::BinaryOperator::BitwiseOr => Ok(left | right),
-        ast::BinaryOperator::LogicalAnd => unreachable!("LogicalAnd covered above"),
-        ast::BinaryOperator::LogicalOr => unreachable!("LogicalOr covered above"),
+        ast::BinaryOperator::LogicalAnd => Ok(bool_to_i64(left != 0 && right != 0)),
+        ast::BinaryOperator::LogicalOr => Ok(bool_to_i64(left != 0 || right != 0)),
     }
 }
 

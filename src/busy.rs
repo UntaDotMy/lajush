@@ -24,9 +24,27 @@ pub(crate) fn rename_own(from: &Path, to: &Path) -> io::Result<()> {
 /// Gives a file another name for a command. @param from: the file. @param to: its new name.
 pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(windows)]
-    return until_free(ANY, from, to, || std::fs::rename(from, to));
+    {
+        let to = &*folder_name(from, to);
+        until_free(ANY, from, to, || std::fs::rename(from, to))
+    }
     #[cfg(not(windows))]
     std::fs::rename(from, to)
+}
+
+/// The new name of a folder without a `/` at its end. For some ten seconds, while Windows Defender puts a new version of itself in place, Windows refuses such a name as a wrong parameter, whichever way it is asked, and takes the name without it. @param from: what gets the name; @param to: the name.
+#[cfg(windows)]
+fn folder_name<'a>(from: &Path, to: &'a Path) -> std::borrow::Cow<'a, Path> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let is_named = matches!(to.components().next_back(), Some(std::path::Component::Normal(_)));
+    if !is_named || !crate::builtin_io::names_folder(to) || !from.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return to.into();
+    }
+    let mut name = to.as_os_str().encode_wide().collect::<Vec<_>>();
+    while name.last().is_some_and(|&end| end == u16::from(b'/') || end == u16::from(b'\\')) {
+        name.pop();
+    }
+    std::path::PathBuf::from(std::ffi::OsString::from_wide(&name)).into()
 }
 
 /// Removes a file for a command. @param path: the file.
@@ -137,6 +155,23 @@ mod tests {
             assert_eq!(std::fs::read_to_string(dir.join("new").join("from")).unwrap(), "new", "{end}");
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    /// A folder's new name loses what is at its end, but neither a drive nor what a file is to be called does.
+    #[test]
+    fn a_folder_gets_its_name_without_a_slash_at_the_end() {
+        let (dir, file, _) = two_files("named");
+        for (from, to, name) in [
+            (&dir, "new/", "new"),
+            (&dir, r"a/new\/\", "a/new"),
+            (&dir, "new", "new"),
+            (&dir, "C:/", "C:/"),
+            (&dir, r"\\?\C:\new\", r"\\?\C:\new"),
+            (&file, "new/", "new/"),
+        ] {
+            assert_eq!(super::folder_name(from, to.as_ref()).as_os_str(), name, "{to}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder is removed as soon as nobody lists it.

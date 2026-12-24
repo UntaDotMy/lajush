@@ -76,6 +76,10 @@ pub(super) struct Options {
     pub(super) commands: Vec<Vec<Template>>,
     pub(super) batch: bool,
     pub(super) batch_size: usize,
+    /// Whether names get colours.
+    pub(super) is_colored: bool,
+    /// Whether names are links to the files.
+    pub(super) is_linked: bool,
 }
 
 /// What a command line asks for.
@@ -107,14 +111,17 @@ struct Reading {
     all: Vec<Vec<String>>,
     batch_size: Option<usize>,
     strip: Option<Strip>,
+    /// Whether names are to have colours, and to be links; not set where the terminal decides.
+    color: Option<bool>,
+    link: Option<bool>,
     /// What was given, as messages name it: where two do not go together, the first is named first.
     given: Vec<String>,
 }
 
-/// @param args: the command line. @returns what it asks for, or what is wrong with it.
-pub(super) fn parse(args: Vec<String>) -> Result<Asked, String> {
+/// @param args: the command line. @param has_colors: whether names have colours where nothing is said of that. @returns what it asks for, or what is wrong with it.
+pub(super) fn parse(args: Vec<String>, has_colors: bool) -> Result<Asked, String> {
     let mut parser = Parser::from_args(args.into_iter().map(OsString::from));
-    let mut r = Reading::default();
+    let mut r = Reading { link: Some(false), ..Reading::default() };
     while let Some(arg) = parser.next().map_err(fault)? {
         let name = match arg {
             Arg::Value(word) if r.pattern.is_none() => {
@@ -134,7 +141,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Asked, String> {
         }
         r.given.push(full(&name).to_owned());
     }
-    r.done().map(|o| Asked::Search(Box::new(o)))
+    r.done(has_colors).map(|o| Asked::Search(Box::new(o)))
 }
 
 /// @param e: what is wrong with a word of the command line. @returns how fd says it.
@@ -230,6 +237,16 @@ fn command(parser: &mut Parser, name: &str) -> Result<Vec<String>, String> {
     if words.is_empty() { Err(missing(name)) } else { Ok(words) }
 }
 
+/// Whether something is to be done always, never, or as the terminal decides. @param value: which. @param name: the option.
+fn when(value: &str, name: &str) -> Result<Option<bool>, String> {
+    match value {
+        "auto" => Ok(None),
+        "always" => Ok(Some(true)),
+        "never" => Ok(Some(false)),
+        other => Err(format!("invalid value '{other}' for '{name}'\n  [possible values: auto, always, never]")),
+    }
+}
+
 impl Reading {
     /// Reads one option. @param name: the option. @param parser: what follows it. @returns the text it asks for instead of a search.
     fn option(&mut self, name: &str, parser: &mut Parser) -> Result<Option<String>, String> {
@@ -281,10 +298,11 @@ impl Reading {
             "--batch-size" => self.batch_size = Some(number(parser, name)?),
             "--ignore-file" => o.ignore_files.push(value(parser, name)?),
             "--ignore-contain" => o.ignore_contain.push(value(parser, name)?),
-            "-c" | "--color" => match value(parser, name)?.as_str() {
-                "auto" | "always" | "never" => {}
-                other => return Err(format!("invalid value '{other}' for '--color <when>'\n  [possible values: auto, always, never]")),
-            },
+            "-c" | "--color" => self.color = when(&value(parser, name)?, "--color <when>")?,
+            "--hyperlink" | "--hyper" => {
+                let given = parser.optional_value().map(text).transpose()?;
+                self.link = when(given.as_deref().unwrap_or("auto"), "--hyperlink[=<when>]")?;
+            }
             "-j" | "--threads" => {
                 let threads = number(parser, name)?;
                 if threads == 0 {
@@ -319,8 +337,8 @@ impl Reading {
         Ok(None)
     }
 
-    /// What the whole command line says, once each option has been read.
-    fn done(self) -> Result<Options, String> {
+    /// What the whole command line says, once each option has been read. @param has_colors: whether names have colours where nothing is said of that.
+    fn done(self, has_colors: bool) -> Result<Options, String> {
         let mut o = self.o;
         let runners = ["--exec <cmd>...", "--exec-batch <cmd>...", "--list-details"];
         let runner = match (self.each.is_empty(), self.all.is_empty()) {
@@ -379,7 +397,10 @@ impl Reading {
         o.strip = self.strip.unwrap_or_default();
         o.batch = self.each.is_empty() && runs;
         o.batch_size = self.batch_size.unwrap_or(0);
-        let list = self.list.then(|| ["ls", "-l", "-h", "-d", "--color=never"].map(str::to_owned).to_vec());
+        o.is_colored = self.color.unwrap_or(has_colors);
+        o.is_linked = self.link.unwrap_or(o.is_colored);
+        let color = if o.is_colored { "--color=always" } else { "--color=never" };
+        let list = self.list.then(|| ["ls", "-l", "-h", "-d", color].map(str::to_owned).to_vec());
         o.commands = templates(&[self.each, self.all, Vec::from_iter(list)].concat(), o.batch)?;
         Ok(o)
     }
@@ -391,7 +412,7 @@ mod tests {
 
     /// @param words: a command line. @returns what it asks for.
     fn asked(words: &[&str]) -> Result<Options, String> {
-        match parse(words.iter().map(|&word| word.to_owned()).collect())? {
+        match parse(words.iter().map(|&word| word.to_owned()).collect(), false)? {
             Asked::Search(o) => Ok(*o),
             Asked::Text(text) => Err(text),
         }
@@ -412,6 +433,17 @@ mod tests {
         let words = |words: &[&str]| words.iter().map(|word| Template::new(word)).collect::<Vec<_>>();
         assert_eq!(o.commands, [words(&["ls", "-la", "--", "{}"]), words(&["b", "{}"])]);
         assert_eq!((o.hidden, o.unheeded.all, o.patterns), (true, true, vec!["pat".to_owned()]));
+    }
+
+    #[test]
+    fn colors_and_links() {
+        // @param words: a command line. @returns whether names have colours, and whether they are links.
+        let both = |words: &[&str]| asked(words).map(|o| (o.is_colored, o.is_linked));
+        assert_eq!(both(&["-c", "always", "--hyperlink"]), Ok((true, true)));
+        assert_eq!(both(&["--hyperlink", "x"]), Ok((false, false)));
+        assert_eq!(both(&["--color=always", "--hyper=never"]), Ok((true, false)));
+        assert_eq!(both(&["--hyperlink=always"]), Ok((false, true)));
+        assert!(both(&["--hyperlink=x"]).is_err_and(|e| e.starts_with("invalid value 'x' for '--hyperlink[=<when>]'")));
     }
 
     #[test]

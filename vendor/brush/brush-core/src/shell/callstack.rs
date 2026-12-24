@@ -241,7 +241,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         };
         let suspended = self.traps.suspend(inherited, &self.options);
         self.call_stack.push_function(name, function, args);
-        self.env.push_scope(env::EnvironmentScope::Local);
+        self.env.push_function_scope();
         let leave = Leave::Function {
             frames: self.call_stack.depth(),
             scopes: self.env.scope_depth(),

@@ -4,9 +4,10 @@ use std::io;
 
 use crate::limits::Limit;
 
-/// Returns the mode bits that this process's new files lack.
+/// Returns the mode bits that this process's new files lack: those of most systems that have such
+/// bits, for scripts that ask.
 pub(crate) const fn process_file_mask() -> u32 {
-    0
+    0o022
 }
 
 /// Runs `work` with a file mask.

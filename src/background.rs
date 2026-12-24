@@ -2,7 +2,7 @@
 
 use std::any::Any;
 use std::io;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -57,11 +57,18 @@ impl Named {
     }
 }
 
+/// Adds to a list. What is gone goes off it whenever it is full, so that thousands can be added in no time. @param list: the list. @param item: what to add. @param is_there: whether something on it is not gone.
+fn add<T>(list: &mut Vec<T>, item: T, is_there: impl Fn(&T) -> bool) {
+    if list.len() == list.capacity() {
+        list.retain(is_there);
+    }
+    list.push(item);
+}
+
 /// Gives something an ID, and forgets what is gone. @param id: the ID. @param what: what it stands for.
 fn name(id: i64, what: Named) {
     let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
-    named.retain(|(_, known)| !known.is_gone());
-    named.push((id, what));
+    add(&mut named, (id, what), |(_, known)| !known.is_gone());
 }
 
 /// An ID that nothing has yet.
@@ -95,6 +102,8 @@ pub(crate) struct Work {
     began: Instant,
     /// The signals of the shell that runs it.
     signals: Arc<Signals>,
+    /// Whether a signal ended it, for whoever asks often.
+    has_signal: AtomicBool,
 }
 
 #[derive(Default)]
@@ -131,19 +140,64 @@ struct State {
     refusal: Option<String>,
 }
 
+/// How many jobs a signal has ended.
+static ENDED: AtomicU64 = AtomicU64::new(0);
+/// Tells whoever waits for the first of several jobs that one is over.
+static OVER: Notify = Notify::const_new();
+
+/// How many jobs a signal has ended in this process.
+pub(crate) fn ended() -> u64 {
+    ENDED.load(Ordering::Acquire)
+}
+
+/// Waits until one of these is over. @param all: the works, each with what stands for it. @returns what stands for the first that is.
+pub(crate) async fn first_over<'a, T>(all: impl Iterator<Item = (T, &'a Arc<Work>)> + Clone) -> T {
+    loop {
+        let mut over = std::pin::pin!(OVER.notified());
+        over.as_mut().enable();
+        if let Some((what, _)) = all.clone().find(|(_, work)| work.is_over()) {
+            return what;
+        }
+        over.await;
+    }
+}
+
 impl Work {
     /// Work that the shell on this thread starts now. @param shape: from [`crate::jobs::shape`]. @param signals: those of the shell that runs it. @param beside: for a process substitution.
     pub(crate) fn start(shape: Shape, signals: Arc<Signals>, beside: Option<Beside>) -> Arc<Self> {
-        let work = Arc::new(Self { shape, beside, state: Mutex::default(), changed: Notify::new(), began: Instant::now(), signals });
+        let work = Arc::new(Self {
+            shape,
+            beside,
+            state: Mutex::default(),
+            changed: Notify::new(),
+            began: Instant::now(),
+            signals,
+            has_signal: AtomicBool::new(false),
+        });
         let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|work| work.strong_count() > 0);
-        all.push(Arc::downgrade(&work));
+        add(&mut all, Arc::downgrade(&work), |work| work.strong_count() > 0);
         work
     }
 
     /// Notes how it went. @param result: what its shell ended with.
     pub(crate) fn went(&self, result: &Result<brush_core::ExecutionResult, brush_core::Error>) {
-        self.state().went = Some(result.as_ref().map_or((1, None), |result| (result.exit_code.into(), result.ended_by)));
+        let went = result.as_ref().map_or((1, None), |result| (result.exit_code.into(), result.ended_by));
+        self.state().went = Some(went);
+        if went.1.is_some() {
+            self.note_signal();
+        }
+    }
+
+    /// Notes that a signal ended it.
+    fn note_signal(&self) {
+        if !self.has_signal.swap(true, Ordering::AcqRel) {
+            ENDED.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Whether a signal ended it; asks for no lock.
+    pub(crate) fn has_signal(&self) -> bool {
+        self.has_signal.load(Ordering::Acquire)
     }
 
     /// Notes that it did not start. @param why: what the shell says of it.
@@ -182,7 +236,7 @@ impl Work {
     }
 
     /// Whether bash's shell knew at some time that it was over. One that has just begun, or that its own `kill` has just ended, still runs to that shell, for a process takes a moment to start and to end: `kill %1; x=$(…); wait %1` has the job's status, and `(exit 3) & wait` waits. @param at: that time. @param paused: when the shell had last waited for something by then.
-    fn is_known_at(&self, at: Instant, paused: Option<Instant>) -> bool {
+    pub(crate) fn is_known_at(&self, at: Instant, paused: Option<Instant>) -> bool {
         let state = self.state();
         state.end.is_some_and(|end| {
             let since = state.signalled.filter(|&signalled| end < signalled + LEARNS).unwrap_or(self.began);
@@ -362,6 +416,7 @@ impl Work {
         let is_ending = signal != 0 && !HARMLESS.contains(&signal) && !is_programs && !is_trapped;
         if is_ending && (signal == KILL || !self.signals.handles(TrapSignal::Exit)) {
             state.ended_by = Some(signal);
+            self.note_signal();
             state.end = Some(Instant::now());
             state.cut = trap.is_none();
         }
@@ -392,6 +447,9 @@ impl Work {
             self.signals.report_ended_by(signal);
         }
         self.changed.notify_waiters();
+        if has_ended {
+            OVER.notify_waiters();
+        }
         sent
     }
 }
@@ -418,9 +476,13 @@ impl Drop for Ends {
         let mut state = self.0.state();
         state.over = true;
         state.ended_by = state.ended_by.or_else(|| self.0.signals.ended_by().and_then(|signal| i32::try_from(signal).ok()));
+        if state.ended_by.is_some() {
+            self.0.note_signal();
+        }
         state.end.get_or_insert_with(Instant::now);
         drop(state);
         self.0.changed.notify_waiters();
+        OVER.notify_waiters();
     }
 }
 
@@ -485,6 +547,11 @@ pub(crate) async fn wait_beside(works: &[Arc<Work>]) {
     all_beside(works, Duration::ZERO).await;
 }
 
+/// Whether no shell of this process has had any work beside it.
+pub(crate) fn is_unused() -> bool {
+    ALL.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
+}
+
 /// Waits for what still reads from a shell that is gone, and from its subshells: their `>(…)`. What reads bash's output waits until all of them are over; here they end with the shell's process, or are left behind in it.
 /// @param root: the shell's signals. @param grace: how long to wait for those that something left in the background still writes to.
 pub(crate) async fn settle(root: &Arc<Signals>, grace: Duration) {
@@ -546,8 +613,13 @@ impl JobInfo for Known {
 
 /// @param info: what the shell engine keeps with a job. @returns the job's work.
 pub(crate) fn work_of(info: &Arc<dyn JobInfo>) -> Option<Arc<Work>> {
+    known(info).map(Arc::clone)
+}
+
+/// The same without a copy. @param info: what the shell engine keeps with a job. @returns the job's work.
+pub(crate) fn known(info: &Arc<dyn JobInfo>) -> Option<&Arc<Work>> {
     let known: &dyn Any = &**info;
-    known.downcast_ref::<Known>().map(|known| Arc::clone(&known.0))
+    known.downcast_ref::<Known>().map(|known| &known.0)
 }
 
 /// What a job of the shell's list is.

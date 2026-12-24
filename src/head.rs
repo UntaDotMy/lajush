@@ -395,7 +395,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
                         .and_then(|used| file.seek(SeekFrom::Start(start + used)).map(drop).map_err(Failure::Read)),
                     Err(_) => copy_part(&mut file, &mut out, options.mode, sep).map(drop),
                 },
-                None => copy_part(&mut context.stdin(), &mut AtOnce(&mut out), options.mode, sep).map(drop),
+                None => copy_part(&mut crate::stop::Watched(context.stdin()), &mut AtOnce(&mut out), options.mode, sep).map(drop),
             }
         } else if let Some(mut file) = named_stream(context, name) {
             if let Err(e) = header(&mut out, &mut first) {

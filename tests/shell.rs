@@ -21,8 +21,14 @@ struct Answer {
     err: bool,
 }
 
+/// The type of a limit's number, which is another one in each C library.
+#[cfg(target_env = "gnu")]
+type Resource = libc::__rlimit_resource_t;
+#[cfg(not(target_env = "gnu"))]
+type Resource = libc::c_int;
+
 /// The limits that `ulimit` prints in the answers, as `tools/record_shell.py` sets them: a machine's own depend on its memory and settings.
-const LIMITS: [(libc::__rlimit_resource_t, libc::rlim_t, Option<libc::rlim_t>); 6] = [
+const LIMITS: [(Resource, libc::rlim_t, Option<libc::rlim_t>); 6] = [
     (libc::RLIMIT_CORE, 0, None),
     (libc::RLIMIT_STACK, 8 << 20, None),
     (libc::RLIMIT_NOFILE, 4096, Some(4096)),
@@ -68,7 +74,7 @@ fn answer(shell: &Path, case: &Value, folder: &Path, limit: Duration) -> Answer 
             libc::setsid();
             libc::signal(libc::SIGINT, libc::SIG_DFL);
             libc::signal(libc::SIGQUIT, libc::SIG_DFL);
-            if libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int) != 0 {
+            if libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             set_limits()

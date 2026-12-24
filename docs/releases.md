@@ -1,14 +1,14 @@
 # Releases and updates
 
-Status: current for v0.0.10, except the unreleased download bound noted below
+Status: current for v0.0.11
 Owner role: Documentation
-Review date: 18 December 2026
+Review date: 24 December 2026
 
-Releases come in three lanes, `alpha`, `beta` and `release`, built by [`release.yml`](../.github/workflows/release.yml) from a commit CI passed, each with `lajush.exe` (Windows x64), `lajush-windows-arm64.exe` (Windows arm64), `lajush-linux-x86_64` and `lajush-linux-aarch64` (Linux), the one-line installers `install.sh` and `install.ps1`, and `SHA256SUMS` covering all six files. The arm64/aarch64 assets arrive with the first release after this change; v0.0.10 carries the x64/x86_64 programs only. Every program is built and tested on a native runner of its own architecture (`windows-11-arm`, `ubuntu-24.04-arm` in CI; the release build asserts the runner architecture matches the asset), and the installer and updater each select only the native architecture's asset and refuse any other architecture. There is no macOS asset; macOS is not supported and `install.sh` refuses there. macOS support is outside the product scope, not a known limitation or release gate. `lajush --version` names the build: `lajush 0.0.1 (alpha 7, abc1234)`, `(release, …)`, or `(dev)` for a source build.
+Releases come in three lanes, `alpha`, `beta` and `release`, built by [`release.yml`](../.github/workflows/release.yml) from a commit CI passed, each with `lajush.exe` (Windows x64), `lajush-windows-arm64.exe` (Windows arm64), `lajush-linux-x86_64` and `lajush-linux-aarch64` (Linux), the one-line installers `install.sh` and `install.ps1`, and `SHA256SUMS` covering all six files, and `lajush.sigstore.json`, their build provenance. The arm64/aarch64 programs and the provenance are there from v0.0.11 on; v0.0.10 has the x64/x86_64 programs only. Every program is built and tested on a native runner of its own architecture (`windows-11-arm`, `ubuntu-24.04-arm` in CI; the release build asserts the runner architecture matches the asset), and the installer and updater each select only the native architecture's asset and refuse any other architecture. There is no macOS asset; macOS is not supported and `install.sh` refuses there. macOS support is outside the product scope, not a known limitation or release gate. `lajush --version` names the build: `lajush 0.0.1 (alpha 7, abc1234)`, `(release, …)`, or `(dev)` for a source build.
 
 ## Build provenance attestation
 
-Releases published after this change are attested before they are
+Releases from v0.0.11 on are attested before they are
 published: the `publish` job of `release.yml` — the only job holding
 `contents: write`, `id-token: write` and `attestations: write`; the
 workflow's other jobs are read-only — creates a GitHub artifact
@@ -19,10 +19,37 @@ attestation (SLSA build provenance, via
 Attestation is retried three times with pauses, because Sigstore's
 transparency log can fail an upload transiently; if the last try
 fails, the job fails and no release is published, so a published
-release from this workflow always carries its attestation.
+release from this workflow always carries its attestation. It is
+published with the release as `lajush.sigstore.json`.
 
-Verify a downloaded asset manually with the GitHub CLI, pinning both
-the repository and the signer workflow:
+`lajush update` and the automatic updates read that file themselves, with
+no GitHub CLI and no sign-in, and take the program's SHA-256 from it, not
+from `SHA256SUMS`. An update goes on only when all of this holds:
+
+1. Sigstore's certificate authority signed the certificate in it. Its
+   certificate is part of lajush (`src/sigstore-intermediate.crt`).
+2. The certificate belongs to this repository's `release.yml` on `dev`, the
+   protected branch, and GitHub Actions vouched for that. A copy of the
+   workflow on another branch does not count, though `gh` accepts one.
+3. The key of that certificate signed the list of files.
+4. The list names this system's program.
+
+Otherwise the update is refused, its program is not even downloaded, and
+the installed version stays. `lajush verify lajush.sigstore.json <file>...`
+does the same for files already downloaded, and the release workflow runs
+it with the program it just built, so a release that installed copies
+would refuse is not published.
+
+Two things are left out on purpose. The transparency log is not asked: it
+makes a wrong certificate visible afterwards, it does not stop one, and
+the log's keys change. The certificate's ten minutes of validity are not
+compared with a clock, since every update is read later than that. The
+authority's certificate runs until October 2031; if Sigstore changes it
+before, a lajush released before the change refuses later updates and names
+the installer as the way on, since the installer does not depend on it.
+
+A downloaded asset can also be checked with the GitHub CLI, signed in,
+pinning both the repository and the signer workflow:
 
 ```sh
 gh attestation verify <file> -R UntaDotMy/lajush --signer-workflow UntaDotMy/lajush/.github/workflows/release.yml
@@ -33,21 +60,20 @@ comes from the same release as the assets. The attestation is the
 origin proof — it binds the asset digest to this repository's release
 workflow identity. The pinned v0.0.10 release predates attestation
 and has none; verification of its assets fails by design of history,
-not because they were tampered with. Neither the installer scripts
-nor the built-in updater verify attestations yet; enforcement there
-is a separate, later step, and until it lands the manual command
-above is the provenance check. Do not describe checksum verification
-as provenance verification.
+not because they were tampered with. The installer scripts check
+`SHA256SUMS` only: they run where nothing is installed yet that could
+read an attestation, and an installation must not need the GitHub CLI or
+an account. Do not describe checksum verification as provenance
+verification.
 
-## Linux glibc floor
+## The Linux programs
 
-Both Linux programs are built on the oldest supported Ubuntu runners
-(`ubuntu-22.04` and `ubuntu-22.04-arm`), so they need glibc 2.35 or
-newer and no newer: the release workflow fails if either binary
-references a `GLIBC_` symbol newer than 2.35. That floor is the same on
-x86_64 and aarch64. When those runner images retire, moving to a newer
-Ubuntu raises the floor, and this section and the README must move with
-it in the same change.
+Both are static: they hold the C library and everything else they need, and
+run on any distribution. The release workflow builds them for
+`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, as CI does,
+which also runs its tests on these builds. It fails if a program asks for the
+system's loader, or does not run in a folder that has nothing else in it.
+v0.0.10 and older need glibc 2.35 or newer.
 
 ## Pinned installer bootstrap
 
@@ -93,13 +119,34 @@ published assets. Until that bump lands, the pin keeps installing the
 previous published release, which is the intended fail-safe state. The
 pin must never point at an unpublished tag or a mutable branch.
 
+## Updating
+
 A release install is versioned. The program on PATH is a launcher (`<prefix>/bin/lajush`, on Windows `lajush.exe`), and each version lives in its own directory under `<prefix>/lib/lajush/<tag>`, with a plain-text file `<prefix>/lib/lajush/current` naming the current tag and `previous` naming the one before it. The launcher reads the pointer and starts the version it names, so every new process is current; a `bash`/`sh` copy beside the launcher, and beside each versioned binary, dispatches through the pointer the same way. A single-file install moves into this layout the first time `lajush install` or `lajush update` runs from it (a `dev` build, and a program not in a `bin` directory, stay single-file).
 
-The MCP server looks for a later release of its own lane at most once an hour (and again each hour it keeps running; `LAJUSH_UPDATE_CHECK_SECS` sets the interval in seconds), checks the download against `SHA256SUMS`, stages it into its version directory, and swaps the pointer to it at once: the swap is atomic, running processes keep their old version, and every new process is the new one. A running relay server picks the new version up at its next request, including after a rollback to a version it served before; `lajush update` does that at once. `lajush update --rollback` puts the previous version back with the same swap (a second rollback goes forward again). A version whose binary does not answer `--version` is never swapped to (it is probed once per apply), and a swap to the version already current returns without taking the swap lock. A swap-lock holder that is dead, a zombie included, loses the lock at once; a live holder is never displaced. Stale pointer temporary files (`current.tmp-<pid>-<n>`, `previous.tmp-<pid>-<n>`) from a crashed write are swept once their writer is dead. On Windows a child exit code is reported whole, over 255 included. Two processes staging the same release do not both download it: a stage lock is held across the download and the second finds the version staged. A download is bounded overall in the unreleased code (30 minutes and 100 attempts for the program, resuming from the bytes already received while progress continues and giving up after six stagnant attempts; 60 seconds for the release list and sums). The published v0.0.10 program and installer assets predate that bound and lack it until a later release. With no pointer file, a staged version is picked by the running version's lane and floor, never across lanes. A relay also picks up bytes changed under an unchanged tag, and `lajush mcp --http` runs the same server-start update step as `lajush mcp`, re-executing on the same address when a staged update applies. `LAJUSH_UPDATE=off` turns updates off. A `dev` build (one not made by `release.yml`) never updates, and `lajush update` says so.
+The MCP server looks for a later release of its own lane at most once an hour (and again each hour it keeps running; `LAJUSH_UPDATE_CHECK_SECS` sets the interval in seconds), checks the download against the release's attestation, stages it into its version directory, and swaps the pointer to it at once: the swap is atomic, running processes keep their old version, and every new process is the new one. A running relay server picks the new version up at its next request, including after a rollback to a version it served before; `lajush update` does that at once. `lajush update --rollback` puts the previous version back with the same swap (a second rollback goes forward again). A version whose binary does not answer `--version` is never swapped to (it is probed once per apply), and a swap to the version already current returns without taking the swap lock. A swap-lock holder that is dead, a zombie included, loses the lock at once; a live holder is never displaced. Stale pointer temporary files (`current.tmp-<pid>-<n>`, `previous.tmp-<pid>-<n>`) from a crashed write are swept once their writer is dead. On Windows a child exit code is reported whole, over 255 included. Two processes staging the same release do not both download it: a stage lock is held across the download and the second finds the version staged. A download is bounded overall in the unreleased code (30 minutes and 100 attempts for the program, resuming from the bytes already received while progress continues and giving up after six stagnant attempts; 60 seconds for the release list and the attestation). The published v0.0.10 program and installer assets predate that bound and lack it until a later release. With no pointer file, a staged version is picked by the running version's lane and floor, never across lanes. A relay also picks up bytes changed under an unchanged tag, and `lajush mcp --http` runs the same server-start update step as `lajush mcp`, re-executing on the same address when a staged update applies. `LAJUSH_UPDATE=off` turns updates off. A `dev` build (one not made by `release.yml`) never updates, and `lajush update` says so.
+
+A single-file install keeps updating in place: the checked download waits beside the program as `lajush.exe.update` (`lajush.update` on Linux), and the next server start puts it in the program's place once no other process runs that file, keeps the old program as `<program>.old` until a later start removes it, and goes on as the new one. The `bash`/`sh` copies beside the program are updated with it; a copy elsewhere is not, and a symbolic link follows by itself.
 
 `lajush install` writes the launcher's path into each client's settings, so clients keep launching the current version across updates; `lajush uninstall` takes those entries out again and leaves the install itself on disk. For a clean removal use the installer's uninstall mode (see the README): it runs `lajush uninstall`, then removes the launcher, `<prefix>/lib/lajush`, lajush's own `bash`/`sh` copies, the PATH entry and temporary output. By hand: delete `<prefix>/lib/lajush`, the launcher, and the `bash`/`sh` copies beside it. A single-file install still updates the old way: the download waits beside the program as `lajush.exe.update`, and the next server start puts it in the program's place once no other process runs the same program file.
 
-By default (`LAJUSH_RELAY=off` turns it off), `lajush mcp` is a relay to a core of its own and moves to an update without a restart. The first core runs in the relay process when it would run the relay's own program file, shell included — there is no worker process, so a hard crash, abort or self-kill in a command ends the whole MCP session (see Known limitations in the README); from the launcher, whose core is the pointer's binary, and for every core moved to, the core is a child `lajush core` process: once the pointer names a new version, the next request made while no reply is awaited goes to a new core run from that version's binary; a version that waits already when the relay starts is moved to on the client's first request, and a core that does not answer within `LAJUSH_READY_MS` is passed over. Earlier cores stay, so files their replies named stay readable and their background work goes on, at most two of them beside the current core: moving to a further update ends and waits for the oldest, whose background work ends with it, and an old core that dies on its own is reaped on the next request; answers kept in memory start again, and the client keeps the tool list it read first. `LAJUSH_SHARED=on` comes first.
+By default (`LAJUSH_RELAY=off` turns it off), `lajush mcp` is a relay to a core of its own and moves to an update without a restart. Started from the launcher, as every release install is, the core is a child `lajush core` process that runs the pointer's binary. Should it die, the calls that ran are answered with an error that says so, everything they started is ended, and the next call starts a new core. A single program file that runs outside that layout has its first core in the relay process, which saves a process start; every core it moves to is a child. In both cases, once the pointer names a new version, the next request made while no reply is awaited goes to a new core run from that version's binary; a version that waits already when the relay starts is moved to on the client's first request, and a core that does not answer within `LAJUSH_READY_MS` is passed over. Earlier cores stay, so files their replies named stay readable and their background work goes on, at most two of them beside the current core: moving to a further update ends and waits for the oldest, whose background work ends with it, and an old core that dies on its own is reaped on the next request; answers kept in memory start again, and the client keeps the tool list it read first. `LAJUSH_SHARED=on` comes first.
+
+## v0.0.11 status
+
+- What v0.0.10 left open and v0.0.11 closes: a busy command can be stopped,
+  by its time limit, by a cancelled call or by `kill %1`; a command that ends
+  itself no longer ends the server; `patch`, `tar` and `unzip` write nothing
+  outside their folder; `lajush update` checks where a release was built.
+- A core that dies is replaced at the next call, for one client and for all
+  that share a core, and takes every program it started along, also those that
+  detached themselves and also when it is killed with `KILL`.
+- Interactive, login and restricted shells (`bash -i`, `-l`, `-r`), colors and
+  links in `ls` and `fd`, and up to 8,192 background jobs in one shell.
+- Speed, answers and the comparison with fastsh v2.0.3 are measured in every
+  CI run; [Benchmark](benchmark.md) has all numbers of the release.
+- Endurance: every CI run ends with 20,000 commands on each arm64 system,
+  after which no process may be left and memory may not have grown. A soak
+  of 24 hours has not been run.
 
 ## v0.0.10 status: fixed, not fixed, and qualified
 

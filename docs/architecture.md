@@ -1,25 +1,58 @@
 # Architecture
 
-Status: current for v0.0.10
+Status: current for v0.0.11
 Owner role: Documentation
-Review date: 16 December 2026
+Review date: 22 December 2026
 
 ## Components
 
 - CLI: command parsing, client configuration, update, usage reporting and hook responses.
 - Relay: accepts MCP sessions and routes requests to a suitable core, including movement to an updated core.
 - Core: owns session state and the shell engine. On selected cold paths, the shell runs in the core process to reduce process-start latency.
-- [Shell engine](engine.md): brush, kept in `vendor/brush`; executes bash-compatible command lines, built-ins, pipelines, background work, timeouts, cancellation, output limits and process-tree cleanup.
+- [Shell engine](engine.md): brush, kept in `vendor/brush`; executes bash-compatible command lines, built-ins, pipelines, background work, timeouts, cancellation, output limits and process-tree cleanup. Most text and file commands ([Commands](commands.md) lists them) run on a thread of it; each looks for itself whether its time is up or its job was killed, since a thread cannot be ended from outside.
 - Worker and fallback paths: provide process separation for selected CLI and fallback execution paths.
 - Installer and updater: verify release checksums, maintain versioned installations, update current and previous pointers and support rollback.
 
 ## Design trade-offs
 
-In-process shell execution reduces cold latency and process overhead. The trade-off is reduced crash isolation: a hard crash, an abort, or a program that kills the server process can terminate the containing session and concurrent calls (the shell's own `kill -9 $$` ends only its command). Worker execution improves isolation at additional process cost.
-
-On Linux the server gives memory back as soon as a command has freed it (unreleased): blocks of 1 MiB and more at once, and smaller ones once 1 MiB of them is free at the end of an arena. The C library would raise its own limit to 64 MB for each arena after the first large block, and a server that had run a few heavy commands held 90 to 240 MB for nothing. That is not only memory: `fork` copies the page tables of all of it, so each program the shell started took 3 to 14 ms where it takes 2.5.
+In-process shell execution reduces cold latency and process overhead. The shell's own `kill -9 $$` ends only its command. A crash, an abort, or a program that kills the core ends the calls that run in it; the relay in front of the core answers them, ends what they started and starts a new core for the next call ([`src/relay.rs`](../src/relay.rs), [`src/relay/shared.rs`](../src/relay/shared.rs)). `lajush run` runs the shell in its own process on Windows, and on Linux in a copy of it ([`src/forked.rs`](../src/forked.rs)); a worker (`LAJUSH_FORCE_WORKER=1`) keeps the command apart on Windows too, at the cost of a process.
 
 Output handling is part of the architecture. Long output is bounded for agent context while complete output remains available through a named file when truncation occurs. Status, errors and required facts must remain visible.
+
+### Start on Linux
+
+A program that agents start for each command is to be there at once. A shell (lajush under the name `bash`) starts and ends in half the time that bash itself takes, for these reasons:
+
+- **Nothing to load.** The Linux programs hold all they need, the C library (musl) included, and are linked for a fixed address (`.cargo/config.toml`). So the system's loader is not started, no library is looked for, and none of the thirty-two thousand references inside the program has to be settled at each start. It also means that they run on every distribution, however old its C library is, and in a container that has nothing else in it; CI starts one in an empty folder. The addresses of the program's own code are the same in each run; those of its stack and its memory still change.
+- **What a start needs stands together.** The linker of these builds, [`tools/link_in_order.py`](../tools/link_in_order.py), links the program, runs its first commands under `ptrace` to see which functions they get to, and links it again with these in front. A start then touches 80 pages of memory in place of 200, and each one it does not touch saves a microsecond or two.
+- **Memory of its own.** [`src/memory.rs`](../src/memory.rs) gives each thread lists of free blocks, so that the many small ones a shell makes for each command take a few instructions and no lock. Threads hand each other free blocks by the chain, up to 64 at once, so that one that ends, or that frees what another made, takes the lock once and not for each block. Large blocks are mappings of their own that go back to the system once they are freed, so that a server does not go on holding what a heavy command took. Blocks are copied, filled and compared by [`src/memory/bytes.rs`](../src/memory/bytes.rs), 16 bytes at a time: musl has slow ones.
+- **A copy in place of a second start.** `lajush run` keeps the command apart from itself, to see to its time and to whatever it leaves behind. It did that with a worker, a second start of the program; now it copies its own process, which holds little yet, and the shell starts in the copy at once ([`src/forked.rs`](../src/forked.rs)). `lajush run 'echo hello'` takes less time than `bash -c 'echo hello'`. `lajush run_batch` makes one copy for each command in the same way ([`src/forked/batch.rs`](../src/forked/batch.rs)).
+- **No second thread until something is waited for.** The shell runs on the thread it starts with. What sees to its input, output and times gets a thread ([`src/driver.rs`](../src/driver.rs)) only when a command waits or a part of it runs beside the rest, and most short commands are over before.
+
+### A warm call
+
+Most calls to a server are over in a fraction of a millisecond, so what they cost is the threads they pass through: each hand-over from one to the next takes 10 to 20 microseconds on Linux, more on Windows. A call has two, there and back:
+
+- **The thread that runs a call reads the client's line itself.** Whether an update waits is looked at on the way ([`src/relay.rs`](../src/relay.rs)), at most every 20 milliseconds, and another thread takes over the reading before the call starts, so that a cancel or the next call is heard.
+- **The shell has a thread of its own**, for a command that cannot be stopped must not keep its call from ending in time ([`src/core_shell.rs`](../src/core_shell.rs)). It gets the command, and its answer goes back to the thread that waits.
+- **It also reads what the command wrote**, once that is over: a pipe holds 64 KiB, and most commands write less. One that takes longer than 300 microseconds gets threads that read while it writes ([`src/exec_core.rs`](../src/exec_core.rs)). Windows gives a pipe 4 KiB unless asked for more, and ends a wait up to 15.6 milliseconds late unless a timer of its own is used ([`src/moment.rs`](../src/moment.rs)); lajush does both there.
+- **The next command's shell is copied ahead**, after the answer has gone.
+
+### Another C library
+
+What another C library would do otherwise is kept as on other programs of the system:
+
+- Errors have GNU's names ([`src/error_texts.rs`](../src/error_texts.rs)), as scripts read them.
+- `~name`, `id` and the like find users and groups in `/etc/passwd` and `/etc/group`; the system's `getent` is asked where `/etc/nsswitch.conf` names more sources, such as a directory server.
+- Hosts are looked up in `/etc/hosts` and with the name servers of `/etc/resolv.conf`, and then with `getent` in the same way ([`src/hosts.rs`](../src/hosts.rs)).
+
+### What a search keeps on Windows
+
+On Windows a server that searches the same folders again and again spends nearly all the time opening files: each open passes the filter drivers of the system. So the server keeps what `grep -r` and `find` read, for the next search ([`src/index.rs`](../src/index.rs)). Nothing is read ahead, and nothing touches a file after the command that searched it has ended.
+
+What is kept is never older than the search that uses it. Each search first reads what the volume's change journal has recorded since the last one, which takes microseconds, and drops every file and folder that it names. A file is kept only if nobody else has it open or mapped to memory at that moment, since the journal hears of a write as it is made but a program may hold what it writes to a mapped file until the system stores it: Windows itself says so when it grants an oplock on the file, and refuses one otherwise. A volume without a journal (FAT, most network shares) is searched as before, file by file.
+
+It holds the texts of files up to 1 MiB, 64 MiB of them at most for each volume, and forgets a volume that no command has searched for five minutes. Of each text it also keeps which three-byte strings occur in it, so that a search for a word passes over most files without looking into them. On Linux an open file takes a few microseconds, and nothing is kept.
 
 ### Late libraries
 
@@ -55,8 +88,9 @@ and nothing else is loaded late.
 - **Calls run side by side**, each in a session of its own, up to `LAJUSH_MAX_CALLS` commands at once. A call read past that waits in a queue of at most four times as many calls, and one past that is refused with an error at once. As many sessions as there are processors (4 to 16) are used at once and kept warm. A command that finds them all in use waits up to 10 ms for one to come back and then gets one more: short commands share those there are, for to start a session takes longer than they do, and commands that wait for something run beside each other (`src/pool.rs`). A batch holds one place for itself and takes more while they are free, so it never waits on itself.
 - **Threads take turns at reading stdin.** The thread that reads a call gives the reader's turn to a waiting thread and then runs the call itself, so no hand-off between threads stands between a request and its command. When no thread is left waiting, a new one starts, so stdin is always read and a cancellation takes effect at once.
 - **An end is complete.** A cancelled call gets no reply. Its shell looks before each command, ahead of the redirections, whether it is to end ([`src/stop.rs`](../src/stop.rs)), so that the end of a program it waited for never lets it go on. When stdin ends, every running call is stopped, queued calls are dropped, and the server exits once those calls have ended, ending the programs they started. A hard crash or abort in a command, or a program that kills the server, ends the whole session with it: the price of running the shell in this process.
-- **Sessions stay warm.** Those not in use are kept for the next calls, at most four of them; a further one is shut down, which ends any background work it still held. An engine built anew for each call sent runtimes and shell templates through the allocator, which the soak test measured as steady growth of the memory on Windows.
+- **Sessions stay warm.** Those not in use are kept for the next calls, as many as are used at once; a further one is shut down. An engine built anew for each call sent runtimes and shell templates through the allocator, which the soak test measured as steady growth of the memory on Windows.
+- **Background work belongs to the core.** The shell of a call that leaves work running (`npm run dev &`) goes to the core, frees what only a next command would need, and stays until that work ends or the server does, whatever other calls and batches start after it.
 
 ## Platform boundary
 
-Supported release platforms are Windows x64/arm64 and Linux x86_64/aarch64 (arm64/aarch64 assets from the first release after this change; v0.0.10 is x64/x86_64 only), each built and tested on a native runner, with a glibc 2.35 floor on both Linux architectures. The installer and updater select only the native architecture's asset and refuse any other. macOS is not supported and no macOS release asset is published; macOS support is outside the product scope, not a known limitation or release gate.
+Supported release platforms are Windows x64/arm64 and Linux x86_64/aarch64 (arm64/aarch64 since v0.0.11), each built and tested on a native runner. The Linux programs are static and need nothing of the system but its kernel. The installer and updater select only the native architecture's asset and refuse any other. macOS is not supported and no macOS release asset is published; macOS support is outside the product scope, not a known limitation or release gate.

@@ -36,6 +36,19 @@ pub(super) enum CmpOp {
     Ne,
 }
 
+impl CmpOp {
+    /// The same comparison with the values the other way round.
+    pub(super) fn turned(self) -> Self {
+        match self {
+            CmpOp::Lt => CmpOp::Gt,
+            CmpOp::Le => CmpOp::Ge,
+            CmpOp::Gt => CmpOp::Lt,
+            CmpOp::Ge => CmpOp::Le,
+            CmpOp::Eq | CmpOp::Ne => self,
+        }
+    }
+}
+
 /// Where `getline` reads.
 #[derive(Debug)]
 pub(super) enum Source {
@@ -102,6 +115,17 @@ const HIGHEST: usize = 100;
 impl Expr {
     fn is_lvalue(&self) -> bool {
         matches!(self, Expr::Var(_) | Expr::Field(_) | Expr::Index(..))
+    }
+
+    /// Whether it asks no more of the record than which regular expressions match it.
+    fn is_told_by_lines(&self) -> bool {
+        match self {
+            Expr::Regex(_) => true,
+            Expr::Group(inner) | Expr::Not(inner) => inner.is_told_by_lines(),
+            Expr::And(first, second) | Expr::Or(first, second) => first.is_told_by_lines() && second.is_told_by_lines(),
+            Expr::Cmp(_, first, second) => [first, second].iter().all(|e| matches!(&***e, Expr::Num(_) | Expr::Str(_) | Expr::Var(_))),
+            _ => false,
+        }
     }
 }
 
@@ -190,6 +214,8 @@ pub(super) struct Program {
     /// Regular expression constants, as written.
     pub(super) regexes: Vec<String>,
     pub(super) warnings: Vec<(usize, String)>,
+    /// Whether anything but a rule's pattern looks at the record, and a pattern at more than whether a regular expression matches it.
+    pub(super) takes_record: bool,
 }
 
 /// Why a program could not be read.
@@ -267,6 +293,8 @@ struct Parser {
     height: usize,
     /// How many statements the one being read stands in.
     level: usize,
+    /// For [`Program::takes_record`], up to here.
+    takes_record: bool,
 }
 
 /// Reads a program. @param src: its text.
@@ -288,6 +316,7 @@ pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
         context: Context::Rule,
         height: 0,
         level: 0,
+        takes_record: false,
     };
     for name in SPECIALS {
         p.global(name);
@@ -303,6 +332,7 @@ pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
     program.funcs = p.funcs.into_iter().flatten().collect();
     program.globals = p.global_names;
     program.regexes = p.regexes;
+    program.takes_record = p.takes_record;
     program.warnings = std::mem::take(&mut p.lex.warnings);
     Ok(program)
 }
@@ -411,6 +441,7 @@ impl Parser {
                 }
                 _ => {
                     self.context = Context::Rule;
+                    let takes_record = self.takes_record;
                     let pattern = if self.tok.tok == Tok::LBrace {
                         Pattern::All
                     } else {
@@ -423,9 +454,16 @@ impl Parser {
                             Pattern::Expr(first)
                         }
                     };
+                    let is_told = |e: &Expr| e.is_told_by_lines();
+                    if matches!(&pattern, Pattern::Expr(e) if is_told(e))
+                        || matches!(&pattern, Pattern::Range(from, to) if is_told(from) && is_told(to))
+                    {
+                        self.takes_record = takes_record;
+                    }
                     let action = if self.tok.tok == Tok::LBrace {
                         Some(self.block()?)
                     } else if matches!(self.tok.tok, Tok::Newline | Tok::Semi | Tok::Eof) {
+                        self.takes_record = true;
                         None
                     } else {
                         return self.error();
@@ -856,6 +894,7 @@ impl Parser {
             }
             _ => None,
         };
+        self.takes_record |= args.is_empty();
         Ok(StmtKind::Print { args, printf, redirect })
     }
 
@@ -1026,6 +1065,7 @@ impl Parser {
                 self.advance()?;
                 if self.tok.tok == Tok::Getline {
                     self.advance()?;
+                    self.takes_record = true;
                     let target = self.getline_target()?;
                     left = self.over(beside, Expr::Getline { source: Source::Command(Box::new(left)), target });
                     continue;
@@ -1168,6 +1208,7 @@ impl Parser {
                 let w = self.lex.regex(at)?;
                 let Tok::Regex(text) = w.tok else { unreachable!() };
                 self.regexes.push(text);
+                self.takes_record = true;
                 self.tok = self.lex.next()?;
                 Ok(Expr::Regex(self.regexes.len() - 1))
             }
@@ -1207,6 +1248,7 @@ impl Parser {
                 };
                 let index = self.deep(index);
                 self.height += 1;
+                self.takes_record = true;
                 Ok(Expr::Field(Box::new(index)))
             }
             Tok::Not => Ok(Expr::Not(self.signed(Self::unary)?)),
@@ -1220,6 +1262,7 @@ impl Parser {
             Tok::Name { name, call: false } => {
                 self.advance()?;
                 let var = self.var(&name);
+                self.takes_record |= name == "NF";
                 if self.tok.tok == Tok::LBracket {
                     self.advance()?;
                     let list = self.expr_list(false)?;
@@ -1231,6 +1274,7 @@ impl Parser {
             }
             Tok::Builtin(b) => {
                 self.advance()?;
+                self.takes_record |= matches!(b, Builtin::Length | Builtin::Sub | Builtin::Gsub | Builtin::Gensub);
                 if self.tok.tok == Tok::LParen {
                     let args = self.args()?;
                     return Ok(self.over(0, Expr::Builtin(b, args)));
@@ -1250,6 +1294,7 @@ impl Parser {
             }
             Tok::Getline => {
                 self.advance()?;
+                self.takes_record = true;
                 let target = self.getline_target()?;
                 if self.tok.tok == Tok::Lt {
                     let beside = self.height;

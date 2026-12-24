@@ -3,8 +3,11 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 
-use crate::error;
 use cached::Cached;
+
+use crate::elements::Elements;
+use crate::variables::{ShellValue, ShellVariable};
+use crate::{Shell, error, extensions};
 
 /// Cache mapping a (pattern, case-insensitive, multiline) key to a compiled regex.
 type RegexCache = cached::LruCache<(String, bool, bool), fancy_regex::Regex>;
@@ -115,6 +118,79 @@ impl Regex {
                 .collect()
         }))
     }
+}
+
+/// Keeps what a regular expression and its groups matched last. As in bash that's a new global
+/// variable each time, whatever stood in its place.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `found` - What they matched, if the expression did.
+pub(crate) fn keep(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    found: Option<Vec<String>>,
+) -> Result<(), error::Error> {
+    /// The variable.
+    const NAME: &str = "BASH_REMATCH";
+
+    let found = (0..).zip(found.unwrap_or_default());
+    if let Some(elements) = shell.env_mut().bare_global_elements(NAME) {
+        elements.clear();
+        elements.extend(found);
+        return Ok(());
+    }
+    let mut elements = Elements::new();
+    elements.extend(found);
+    let variable = ShellVariable::new(ShellValue::IndexedArray(elements));
+    shell.env_mut().set_global(NAME, variable)
+}
+
+/// Puts a regular expression together. Returns nothing if it isn't all ASCII.
+///
+/// # Arguments
+///
+/// * `parts` - Its parts, and whether each stands for itself.
+pub(crate) fn pattern_of<'a>(
+    parts: impl Iterator<Item = Option<(Cow<'a, str>, bool)>>,
+) -> Option<String> {
+    let mut pattern = String::new();
+    for part in parts {
+        let (part, is_literal) = part?;
+        if is_literal {
+            pattern.push_str(&escape_literal_regex_piece(&part));
+        } else {
+            pattern.push_str(&part);
+        }
+    }
+    pattern.is_ascii().then_some(pattern)
+}
+
+/// Returns what a regular expression and each of its groups match in a text, or nothing if it
+/// doesn't match.
+///
+/// # Arguments
+///
+/// * `pattern` - The regular expression, by [`pattern_of`].
+/// * `case_insensitive` - Whether both cases of a letter are the same.
+/// * `text` - The text, which is all ASCII.
+pub(crate) fn found_in(
+    pattern: String,
+    case_insensitive: bool,
+    text: &str,
+) -> Result<Option<Vec<String>>, error::Error> {
+    let regex = compile_regex(pattern, case_insensitive, true)?;
+    if regex.captures_len() == 1 {
+        let found = regex.find(text)?;
+        return Ok(found.map(|found| vec![found.as_str().to_owned()]));
+    }
+    let captures = regex.captures(text)?;
+    Ok(captures.map(|captures| {
+        let groups = captures.iter();
+        let texts =
+            groups.map(|group| group.map_or_else(String::new, |group| group.as_str().to_owned()));
+        texts.collect()
+    }))
 }
 
 pub(crate) fn compile_regex(

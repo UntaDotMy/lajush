@@ -29,6 +29,7 @@ use crate::builtin_io::{
 };
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::input::{Room, Source};
+use crate::line_search::Finder;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 use crate::utf8::{Decoded, decode};
@@ -278,11 +279,14 @@ pub(crate) struct Counter {
     line_pos: u64,
     /// The start of a character the last read ended in.
     pending: Vec<u8>,
+    /// Finds what does not take one column, for `-L`.
+    others: Option<Finder>,
 }
 
 impl Counter {
     pub(crate) fn new(want: Want) -> Self {
-        Self { want, counts: Counts::default(), in_word: false, line_pos: 0, pending: Vec::with_capacity(4) }
+        let others = want.max_line.then(|| Finder::new(&[(0, 31), (127, 127)])).flatten();
+        Self { want, counts: Counts::default(), in_word: false, line_pos: 0, pending: Vec::with_capacity(4), others }
     }
 
     /// Counts what comes next.
@@ -309,7 +313,8 @@ impl Counter {
                 Decoded::Invalid => self.flush_pending_invalid(),
             }
         }
-        if !self.want.max_line && self.ascii_block(data) {
+        if self.ascii_block(data) {
+            self.ascii_columns(data);
             return;
         }
         let mut at = 0;
@@ -358,7 +363,7 @@ impl Counter {
         self.counts.bytes = bytes;
     }
 
-    /// Counts text that is all ASCII, without `-L`: lines and characters by
+    /// Counts text that is all ASCII, but for `-L`: lines and characters by
     /// count, words by where white space ends. Returns false, counting
     /// nothing, when the text is not all ASCII.
     fn ascii_block(&mut self, data: &[u8]) -> bool {
@@ -372,6 +377,24 @@ impl Counter {
         self.counts.words += starts;
         self.in_word = !ascii_space(last);
         true
+    }
+
+    /// Finds how long the lines of a text are that is all ASCII, for `-L`. @param data: the next of the input.
+    fn ascii_columns(&mut self, data: &[u8]) {
+        let Some(others) = self.others.take() else { return };
+        // All but these take one column each.
+        let mut from = 0;
+        others.each(data, &mut |at| {
+            self.line_pos += (at - from) as u64;
+            from = at + 1;
+            match data[at] {
+                b'\n' | b'\r' | b'\x0c' => self.end_line(),
+                b'\t' => self.line_pos += 8 - self.line_pos % 8,
+                _ => {}
+            }
+        });
+        self.line_pos += (data.len() - from) as u64;
+        self.others = Some(others);
     }
 
     /// A byte that is not UTF-8: part of a word, no column, no character.
@@ -607,7 +630,7 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
                 false
             }
             None => {
-                if let Err(e) = Watched(context.stdin()).read_to_end(&mut bytes) {
+                if let Err(e) = Watched(crate::stop::Watched(context.stdin())).read_to_end(&mut bytes) {
                     let _ = writeln!(context.stderr(), "wc: -: read error: {}", os_error_text(&e));
                     *status = 1;
                     return None;
@@ -672,7 +695,7 @@ fn count_input<SE: ShellExtensions>(
     if name == "-" {
         let (counts, error) = match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
             Some(mut file) => count_file(&mut file, want),
-            None => count_stream(&mut context.stdin(), want),
+            None => count_stream(&mut crate::stop::Watched(context.stdin()), want),
         };
         return Ok((counts, error.map(|e| os_error_text(&e))));
     }

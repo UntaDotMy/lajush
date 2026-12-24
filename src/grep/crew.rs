@@ -14,7 +14,7 @@ use brush_core::extensions::ShellExtensions;
 
 use super::{Failure, Globs, Matcher, Mode, Options, Said, Search, open_input, write_failed};
 use crate::desk::{Desk, Page, Sheet};
-use crate::input::Source;
+use crate::index::{Kept, View};
 use crate::stop::{Here, Watched, caught, check};
 use crate::text_out::TextOut;
 
@@ -32,6 +32,8 @@ struct Found {
     number: usize,
     path: PathBuf,
     name: String,
+    /// What is known of it.
+    kept: Option<Kept>,
 }
 
 /// The files that wait, and whether there will be no more.
@@ -134,7 +136,7 @@ impl<'a> Crew<'a> {
         batch.iter().all(|file| {
             self.one(search, file.number, |search| {
                 if self.o.recursive.is_some() {
-                    search.opened(Source::open(&file.path), &file.name)
+                    search.file(&file.path, &file.name, file.kept.as_ref())
                 } else {
                     search.operand(&file.path, &file.name)
                 }
@@ -155,7 +157,8 @@ impl<'a> Crew<'a> {
         let waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         // @param sum: so many bytes were counted. @param file: the next.
         let add = |sum: u64, file: &Found| {
-            let sum = sum.saturating_add(file.path.metadata().map_or(0, |data| data.len()));
+            let known = file.kept.as_ref().and_then(Kept::len);
+            let sum = sum.saturating_add(known.unwrap_or_else(|| file.path.metadata().map_or(0, |data| data.len())));
             (sum <= SMALL).then_some(sum)
         };
         waiting.batches.iter().map(Vec::len).sum::<usize>() < 2 || waiting.batches.iter().flatten().try_fold(0, add).is_some()
@@ -208,10 +211,10 @@ pub(super) fn search<SE: ShellExtensions>(
         let whole = caught(|| {
             let own = RefCell::new(crew.searcher(m));
             let (batch, given) = (RefCell::new(Vec::new()), Cell::new(Instant::now()));
-            // @param path: a file to search. @param name: how it is shown. @returns whether more are wanted.
-            let hand_on = |path: &Path, name: &str| {
+            // @param path: a file to search. @param name: how it is shown. @param kept: what is known of it. @returns whether more are wanted.
+            let hand_on = |path: &Path, name: &str, kept: Option<Kept>| {
                 let mut batch = batch.borrow_mut();
-                batch.push(Found { number: number(), path: path.to_owned(), name: name.to_owned() });
+                batch.push(Found { number: number(), path: path.to_owned(), name: name.to_owned(), kept });
                 if batch.len() < BATCH && given.get().elapsed() < SOON {
                     return true;
                 }
@@ -233,7 +236,11 @@ pub(super) fn search<SE: ShellExtensions>(
             let mut walker = Search::new(o, m, io::sink(), with_filename, globs, Said::Written(&complain));
             walker.hand_on = Some(&hand_on);
             let is_found = match files {
-                None => walker.walk(&context.absolute_path("."), "", &mut Vec::new()).is_ok(),
+                None => {
+                    let here = context.absolute_path(".");
+                    let view = View::of(&here);
+                    walker.walk(&here, "", view.as_ref().map(|(view, id)| (view, *id)), &mut Vec::new()).is_ok()
+                }
                 Some(files) => files.iter().all(|file| match open_input(context, file) {
                     Some(mut input) => {
                         let own = &mut own.borrow_mut();
@@ -241,7 +248,7 @@ pub(super) fn search<SE: ShellExtensions>(
                         crew.clear(own);
                         crew.one(own, number(), |search| search.waiting_input(&mut input, file))
                     }
-                    None if o.recursive.is_none() => hand_on(&context.absolute_path(file), file),
+                    None if o.recursive.is_none() => hand_on(&context.absolute_path(file), file, None),
                     None => walker.operand(&context.absolute_path(file), file).is_ok() && !walker.quit,
                 }),
             };

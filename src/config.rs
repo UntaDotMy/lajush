@@ -61,9 +61,8 @@ pub struct Config {
     /// core to answer `initialize`,
     /// (`LAJUSH_READY_MS`) before it is given up on.
     pub ready: Duration,
-    /// Most commands the MCP server runs at once (`LAJUSH_MAX_CALLS`);
-    /// by default [`calls_at_once`].
-    pub max_calls: usize,
+    /// Most commands the MCP server runs at once (`LAJUSH_MAX_CALLS`), if set; see [`Config::max_calls`].
+    pub max_calls: Option<usize>,
     /// Most shell tasks (background jobs, pipeline stages, substitutions)
     /// admitted at once in one shell (`LAJUSH_MAX_SHELL_TASKS`); a task
     /// past this is rejected, not queued. See [`crate::spawner`].
@@ -163,11 +162,11 @@ pub const MAX_BLOCKING_THREADS: usize = MAX_SHELL_TASKS + BLOCKING_HEADROOM;
 /// The pool itself is not partitioned, so this is headroom, not a reservation.
 pub const BLOCKING_HEADROOM: usize = 16;
 
-/// Most shell tasks admitted at once, and the largest accepted `LAJUSH_MAX_SHELL_TASKS`: far more than scripts start, and few enough that one that starts them without end is stopped, as a system's limit of processes stops it.
-pub const MAX_SHELL_TASKS: usize = 1024;
+/// Most shell tasks admitted at once, and the largest accepted `LAJUSH_MAX_SHELL_TASKS`: as many as a Linux system has processes unless told otherwise.
+pub const MAX_SHELL_TASKS: usize = 32_768;
 
-/// Shell tasks admitted at once when `LAJUSH_MAX_SHELL_TASKS` is unset.
-pub const DEFAULT_SHELL_TASKS: usize = MAX_SHELL_TASKS;
+/// Shell tasks admitted at once when `LAJUSH_MAX_SHELL_TASKS` is unset: far more than scripts start, and few enough that one that starts them without end is stopped, as a system's limit of processes stops it.
+pub const DEFAULT_SHELL_TASKS: usize = 8192;
 
 /// The frame limit when `LAJUSH_FRAME_LIMIT` is unset.
 pub const DEFAULT_FRAME_LIMIT: u32 = 16 * 1024 * 1024;
@@ -194,7 +193,7 @@ impl Default for Config {
             core_idle: Duration::from_secs(10 * 60),
             drain: DEFAULT_DRAIN,
             ready: Duration::from_secs(10),
-            max_calls: calls_at_once(),
+            max_calls: None,
             max_shell_tasks: DEFAULT_SHELL_TASKS,
         }
     }
@@ -204,6 +203,11 @@ impl Config {
     /// How much of one output stream a reply shows.
     pub fn room(&self) -> Room {
         Room { fold: self.fold, ..Room::new(self.output_cap) }
+    }
+
+    /// Most commands that run at once: as many as set, or as fit this machine. That is looked up here and not with the settings, for the system has it in files and a single command has no use for it.
+    pub fn max_calls(&self) -> usize {
+        self.max_calls.unwrap_or_else(calls_at_once)
     }
 
     /// Reads the settings from the process environment.
@@ -298,7 +302,10 @@ impl Config {
             core_idle: Duration::from_millis(number(&lookup, "LAJUSH_CORE_IDLE_MS", ms(d.core_idle), 1, ms(MAX_TIMEOUT))?),
             drain: Self::drain_from_lookup(&lookup)?,
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
-            max_calls: number(&lookup, "LAJUSH_MAX_CALLS", d.max_calls as u64, 1, MAX_CALLS as u64)? as usize,
+            max_calls: match lookup("LAJUSH_MAX_CALLS") {
+                None => None,
+                Some(_) => Some(number(&lookup, "LAJUSH_MAX_CALLS", 1, 1, MAX_CALLS as u64)? as usize),
+            },
             max_shell_tasks: Self::max_shell_tasks_from_lookup(&lookup)?,
         })
     }
@@ -369,7 +376,7 @@ mod tests {
     #[test]
     fn defaults_when_nothing_is_set() {
         assert_eq!(with(&[]), Ok(Config::default()));
-        assert!((16..=MAX_CALLS).contains(&Config::default().max_calls));
+        assert!((16..=MAX_CALLS).contains(&Config::default().max_calls()));
     }
 
     #[test]
@@ -426,7 +433,7 @@ mod tests {
                 core_idle: Duration::from_millis(5),
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
-                max_calls: 3,
+                max_calls: Some(3),
                 max_shell_tasks: 4,
             }
         );
@@ -439,8 +446,8 @@ mod tests {
         };
         assert_eq!(with_cap(&[]), Ok(DEFAULT_SHELL_TASKS));
         assert_eq!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", "1")]), Ok(1));
-        assert_eq!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", "1024")]), Ok(1024));
-        for bad in ["0", "1025", "lots", ""] {
+        assert_eq!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", "32768")]), Ok(MAX_SHELL_TASKS));
+        for bad in ["0", "32769", "lots", ""] {
             assert!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", bad)]).is_err(), "{bad}");
         }
         assert_eq!(MAX_SHELL_TASKS + BLOCKING_HEADROOM, MAX_BLOCKING_THREADS);
@@ -472,10 +479,10 @@ mod tests {
             ("LAJUSH_DRAIN_MS", "60000"),
             ("LAJUSH_READY_MS", "600000"),
             ("LAJUSH_MAX_CALLS", "1024"),
-            ("LAJUSH_MAX_SHELL_TASKS", "1024"),
+            ("LAJUSH_MAX_SHELL_TASKS", "32768"),
         ])
         .unwrap();
-        assert_eq!((c.timeout.get(), c.drain, c.ready, c.max_calls), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY, MAX_CALLS));
+        assert_eq!((c.timeout.get(), c.drain, c.ready, c.max_calls), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY, Some(MAX_CALLS)));
         assert_eq!(c.max_shell_tasks, MAX_SHELL_TASKS);
         assert!(std::time::Instant::now().checked_add(MAX_TIMEOUT).is_some());
     }
@@ -527,7 +534,7 @@ mod tests {
             ("LAJUSH_PIPE", PIPE_PREFIX),
             ("LAJUSH_CORE_IDLE_MS", "0"),
             ("LAJUSH_MAX_SHELL_TASKS", "0"),
-            ("LAJUSH_MAX_SHELL_TASKS", "1025"),
+            ("LAJUSH_MAX_SHELL_TASKS", "32769"),
             ("LAJUSH_MAX_SHELL_TASKS", "many"),
             ("LAJUSH_MAX_SHELL_TASKS", ""),
         ] {

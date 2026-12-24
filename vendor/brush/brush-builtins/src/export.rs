@@ -80,6 +80,11 @@ impl ExportCommand {
     ) -> Result<ExecutionResult, brush_core::Error> {
         match decl {
             brush_core::CommandArg::String(s) => {
+                // What was set for this command alone (`x=1 export x`) is then the shell's.
+                if !self.unexport && !self.names_are_functions {
+                    context.shell.env_mut().keep_given(s)?;
+                }
+
                 // See if this is supposed to be a function name.
                 if self.names_are_functions {
                     // Try to find the function already present; if we find it, then mark it
@@ -128,6 +133,7 @@ impl ExportCommand {
                         variable.unexport();
                     } else {
                         variable.export();
+                        context.shell.env_mut().outlast_command(s, false);
                     }
                 } else if !self.unexport {
                     // A bare name records the export attribute, not an array type,
@@ -205,6 +211,9 @@ impl ExportCommand {
         value: variables::ShellValueLiteral,
         append: bool,
     ) -> Result<ExecutionResult, brush_core::Error> {
+        if !self.unexport {
+            context.shell.env_mut().keep_given(name)?;
+        }
         let place = places::find(context.shell, &context.params, name, None).await?;
         if place.is_unbound {
             places::assign_at(context.shell, &context.params, place, value)?;
@@ -249,6 +258,8 @@ impl ExportCommand {
                 .shell
                 .env_mut()
                 .add(name, fresh, EnvironmentScope::Global)?;
+        } else if !self.unexport {
+            context.shell.env_mut().outlast_command(name, false);
         }
 
         let Err(error) = result else {

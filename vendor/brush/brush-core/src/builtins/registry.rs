@@ -3,6 +3,7 @@
 use super::Registration;
 use crate::env::NameMap;
 use crate::extensions;
+use crate::shared::Shared;
 
 /// The builtins registered with a shell, by name; see
 /// [`Shell::builtins`](crate::Shell::builtins) and
@@ -12,9 +13,17 @@ use crate::extensions;
 /// anyone. A clone (as a subshell's) is independent of the registry it was
 /// cloned from: registering, enabling or disabling a builtin in one doesn't
 /// change the other.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Registry<SE: extensions::ShellExtensions> {
-    registrations: NameMap<Registration<SE>>,
+    registrations: Shared<NameMap<Registration<SE>>>,
+}
+
+impl<SE: extensions::ShellExtensions> Default for Registry<SE> {
+    fn default() -> Self {
+        Self {
+            registrations: NameMap::default().into(),
+        }
+    }
 }
 
 impl<SE: extensions::ShellExtensions> Registry<SE> {
@@ -49,7 +58,7 @@ impl<SE: extensions::ShellExtensions> Registry<SE> {
     /// * `name` - The builtin's name.
     /// * `registration` - The builtin's registration.
     pub fn register(&mut self, name: impl Into<String>, registration: Registration<SE>) {
-        self.registrations.insert(name.into(), registration);
+        self.registrations.insert(name.into().into(), registration);
     }
 
     /// Registers a builtin under `name` unless one is registered under it
@@ -61,7 +70,7 @@ impl<SE: extensions::ShellExtensions> Registry<SE> {
     /// * `registration` - The builtin's registration.
     pub fn register_if_absent(&mut self, name: impl Into<String>, registration: Registration<SE>) {
         self.registrations
-            .entry(name.into())
+            .entry(name.into().into())
             .or_insert(registration);
     }
 
@@ -73,7 +82,7 @@ impl<SE: extensions::ShellExtensions> Registry<SE> {
         let mut entries: Vec<_> = self
             .registrations
             .iter()
-            .map(|(name, registration)| (name.as_str(), registration))
+            .map(|(name, registration)| (&**name, registration))
             .collect();
         entries.sort_unstable_by_key(|(name, _)| *name);
         entries.into_iter()

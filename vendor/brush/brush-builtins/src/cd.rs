@@ -39,6 +39,9 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CdCommand {
         self,
         mut context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
+        if context.shell.options().restricted_shell {
+            return Err(brush_core::ErrorKind::Restricted.into());
+        }
         if !self.others.is_empty() {
             writeln!(
                 context.stderr(),
@@ -70,6 +73,9 @@ pub(crate) fn change_dir<SE: brush_core::ShellExtensions>(
     target: Option<&str>,
     is_physical: bool,
 ) -> Result<ExecutionResult, brush_core::Error> {
+    if context.shell.options().restricted_shell {
+        return Err(brush_core::ErrorKind::Restricted.into());
+    }
     let variable = match target {
         None => Some("HOME"),
         Some("-") => Some("OLDPWD"),

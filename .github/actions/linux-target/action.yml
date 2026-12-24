@@ -1,0 +1,13 @@
+name: Static Linux target
+description: Has cargo build the static Linux program that is published. On Windows it does nothing.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        target="$(uname -m)-unknown-linux-musl"
+        sudo apt-get update --quiet
+        sudo apt-get install --yes --quiet musl-tools
+        rustup target add "$target"
+        echo "CARGO_BUILD_TARGET=$target" >> "$GITHUB_ENV"

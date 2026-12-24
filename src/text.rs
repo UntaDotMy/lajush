@@ -2,6 +2,7 @@
 
 pub mod basenc;
 pub mod comm;
+pub mod expr;
 pub mod fmt;
 pub mod fold;
 pub mod join;
@@ -21,7 +22,7 @@ use std::io::{self, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, maybe_quote, read_some};
 use crate::input::Room;
-use crate::tool::{Io, broken_pipe};
+use crate::tool::{Io, broken_pipe, folder_opens};
 use crate::wc::display_width;
 
 /// How much of a line without an end is held before it is handed on in parts.
@@ -209,20 +210,7 @@ fn open(io: &mut Io, name: &str) -> io::Result<Box<dyn Read>> {
     if name == "-" {
         return Ok(io.take_stdin());
     }
-    match io.opener(name)() {
-        Err(e) if e.kind() == io::ErrorKind::IsADirectory => Ok(Box::new(Refuses(Some(e)))),
-        other => other,
-    }
-}
-
-/// What opens but cannot be read: the reason, told once.
-struct Refuses(Option<io::Error>);
-
-impl Read for Refuses {
-    /// @param _room: stays as it is.
-    fn read(&mut self, _room: &mut [u8]) -> io::Result<usize> {
-        self.0.take().map_or(Ok(0), Err)
-    }
+    folder_opens(io.opener(name)())
 }
 
 #[cfg(test)]

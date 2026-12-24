@@ -9,6 +9,7 @@ use regex_syntax::hir::{Class, Hir, HirKind, Look};
 
 use crate::backtrack::Backtrack;
 use crate::gnu_regex;
+use crate::line_search;
 use crate::utf8::Chars;
 
 /// The automata of a pattern. An empty match may stand before any byte, also one inside a character, as with GNU's, unless the text is the shell's own.
@@ -348,6 +349,11 @@ impl Regex {
                 },
             }
         })
+    }
+
+    /// The pattern as one for whole lines, if there is such. The text it is matched against has to be one line without its end.
+    pub(crate) fn of_lines(&self) -> Option<Hir> {
+        if matches!(self.engine, Engine::Backtrack(_)) { None } else { line_search::of_lines(&self.hir) }
     }
 
     /// Whether there is a match. @param hay: the text.

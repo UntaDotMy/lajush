@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use brush_core::signals::{Signals, Source};
+use brush_core::sys::actions::{self, Action};
 use brush_core::sys::signal::Signal;
 use brush_core::traps::TrapSignal;
 
@@ -41,11 +42,7 @@ extern "C" fn note_pipe() {
 
 /// Whether this process ignores a signal. @param signal: its number.
 fn is_ignored(signal: i32) -> bool {
-    // SAFETY: the call only fills in the action.
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        libc::sigaction(signal, std::ptr::null(), &mut action) == 0 && action.sa_sigaction == libc::SIG_IGN
-    }
+    actions::get(signal) == Some(libc::SIG_IGN)
 }
 
 /// The signals this process was started to ignore: its shell and the programs it runs go on ignoring them.
@@ -137,6 +134,11 @@ pub(crate) fn takes(signal: i32) -> bool {
     (1..=64).contains(&signal) && TAKEN.load(Ordering::Acquire) & (1 << (signal - 1)) != 0
 }
 
+/// Takes what a session of a shell outlives: an interrupt ends no more than its command, and the others nothing.
+pub(crate) fn begin_session() {
+    [libc::SIGINT, libc::SIGTERM, libc::SIGQUIT].into_iter().for_each(take);
+}
+
 /// Whether the programs that this process started end with it.
 static ENDS_PROGRAMS: AtomicBool = AtomicBool::new(false);
 
@@ -167,14 +169,7 @@ fn handle(signal: i32) {
     if TAKEN.load(Ordering::Acquire) & bit != 0 || signal == libc::SIGINT && is_ignored(signal) {
         return;
     }
-    // SAFETY: the handler only writes to a pipe.
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = note as extern "C" fn(i32, *const libc::siginfo_t) as usize;
-        action.sa_flags = libc::SA_RESTART | libc::SA_SIGINFO;
-        libc::sigemptyset(&mut action.sa_mask);
-        libc::sigaction(signal, &action, std::ptr::null_mut());
-    }
+    actions::set(signal, Action::Call(note));
     TAKEN.fetch_or(bit, Ordering::AcqRel);
 }
 
@@ -238,16 +233,13 @@ fn listen() -> bool {
 /// Has `SEGV` or `BUS` end this process when it sends one to itself: Rust's runtime catches the first of each to tell of a stack overflow, and goes on if there was no fault. @param signal: the signal it is about to send.
 pub(crate) fn stop_catching(signal: i32) {
     if [libc::SIGSEGV, libc::SIGBUS].contains(&signal) {
-        // SAFETY: the default action runs no code of this process.
-        unsafe { libc::signal(signal, libc::SIG_DFL) };
+        actions::set(signal, Action::Default);
     }
 }
 
 /// Ends this process as a signal does that nothing takes. @param signal: its number.
 pub(crate) fn die_of(signal: i32) {
+    actions::set(signal, Action::Default);
     // SAFETY: plain numbers.
-    unsafe {
-        libc::signal(signal, libc::SIG_DFL);
-        libc::kill(libc::getpid(), signal);
-    }
+    unsafe { libc::kill(libc::getpid(), signal) };
 }

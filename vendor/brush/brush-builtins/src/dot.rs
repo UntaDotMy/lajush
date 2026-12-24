@@ -38,6 +38,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for DotCommand {
         let options = context.shell.options();
         let (is_posix, searches_path) = (options.posix_mode, options.source_builtin_searches_path);
         let is_name = !name.is_empty() && !name.contains(std::path::is_separator);
+        if options.restricted_shell && name.contains(std::path::is_separator) {
+            let command = &context.command_name;
+            writeln!(context.stderr(), "{command}: {name}: restricted")?;
+            return Ok(brush_core::ExecutionResult::general_error());
+        }
         let found = if is_name && searches_path {
             context.shell.find_script_in_path(&name)
         } else {
@@ -51,6 +56,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for DotCommand {
             None => name.into(),
         };
 
+        context.shell.env_mut().give_to_commands();
         context
             .shell
             .source_script(path, self.script_args.iter(), &context.params)

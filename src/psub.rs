@@ -197,6 +197,7 @@ impl Launcher {
         #[cfg(target_os = "linux")]
         let (place, request) = {
             let mut request = request;
+            crate::timeout::set_apart(&mut request);
             let place = match &self.containment {
                 Some(containment) if request.process_group == ProcessGroup::Inherit => Some(containment.group.enter()?),
                 _ => None,
@@ -284,6 +285,8 @@ impl ProcessLauncher for Launcher {
 
     /// This program, as `bash`.
     fn script_shell(&self) -> Option<Interpreter> {
-        Some(Interpreter { program: crate::self_exe::path().ok()?, args: vec!["bash".to_owned()] })
+        let program = crate::self_exe::path().ok()?;
+        let args = crate::self_exe::before_arguments(&program).iter().chain(&["bash"]).map(ToString::to_string).collect();
+        Some(Interpreter { program, args })
     }
 }

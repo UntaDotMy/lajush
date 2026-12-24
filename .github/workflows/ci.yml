@@ -67,12 +67,14 @@ jobs:
         run: |
           ${{ matrix.python }} tools/test_bench_fastsh.py
           ${{ matrix.python }} tools/test_bench_rivals.py
+          ${{ matrix.python }} tools/test_link_in_order.py
       - name: Install Rust 1.99.0 with clippy and rustfmt
         shell: bash
         run: |
           rustup toolchain install 1.99.0 --profile minimal --component clippy --component rustfmt
           rustup default 1.99.0
           rustc --version
+      - uses: ./.github/actions/linux-target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -114,6 +116,9 @@ jobs:
       - name: Build release binary
         if: ${{ !cancelled() }}
         run: cargo build --release --locked
+      - name: Put the static program where a build for the machine itself goes
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: install -D "target/$CARGO_BUILD_TARGET/release/lajush" target/release/lajush
       - name: Binary size and memory budget
         if: ${{ !cancelled() && runner.os == 'Linux' && runner.arch == 'X64' }}
         run: |
@@ -146,11 +151,14 @@ jobs:
             mktemp_out=$("$exe" run "mktemp")
             test -n "$mktemp_out"
           done
-      - name: Record the Linux binary architecture and glibc symbols
+      - name: Check that the Linux program needs nothing of the system it runs on
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           file target/release/lajush
-          objdump -T target/release/lajush | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1
+          test -z "$(readelf --program-headers target/release/lajush | grep INTERP)"
+          mkdir empty-root
+          cp target/release/lajush empty-root/bash
+          test "$(sudo chroot empty-root /bash -c 'seq 5 | tail -n 1')" = 5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ success() }}
         with:
@@ -180,17 +188,6 @@ jobs:
         run: |
           echo "test matrix result: $RESULT, bash's answers: $ANSWERS"
           test "$RESULT $ANSWERS" = "success success"
-  # Phase 2 shim (seamless updates): two stamped builds of the same source,
-  # then the end-to-end driver (install/migrate, pointer swap, relay
-  # pickup, rollback, uninstall) on Windows and Linux, with no Developer
-  # Mode and no elevation. The builds differ only in their version stamp
-  # (version + commit), so the swap has a visible before/after. Cargo does
-  # not track LAJUSH_* env vars in its fingerprint, so the second build
-  # cleans just the lajush package first, or it would reuse the first
-  # build's stamp. The tree carries the new version (0.0.10), so the old
-  # build first stamps Cargo.toml back to 0.0.9 and the new build restores
-  # 0.0.10. Each version change also changes the lockfile entry, so both
-  # builds run without --locked (cargo updates the lock for the package).
   shim:
     strategy:
       matrix:
@@ -209,6 +206,7 @@ jobs:
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
           rustc --version
+      - uses: ./.github/actions/linux-target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -219,31 +217,31 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-
-      - name: Build the old version (v0.0.9, release lane)
+      - name: Build the old version (v0.0.10, release lane), without --locked as the lock names the version
         env:
           LAJUSH_LANE: release
           LAJUSH_COMMIT: "1111111111111111111111111111111111111111"
         run: |
-          sed -i 's/^version = "0.0.10"/version = "0.0.9"/' Cargo.toml
-          grep -m1 '^version = "0.0.9"' Cargo.toml
+          sed -i 's/^version = "0.0.11"/version = "0.0.10"/' Cargo.toml
+          grep -m1 '^version = "0.0.10"' Cargo.toml
           cargo build
       - name: Keep the old binary
         run: |
           mkdir -p shim-old
-          cp target/debug/lajush.exe shim-old/lajush.exe 2>/dev/null || cp target/debug/lajush shim-old/lajush
-      - name: Build the new version (v0.0.10, release lane)
+          cp target/debug/lajush.exe shim-old/lajush.exe 2>/dev/null || cp "target/$CARGO_BUILD_TARGET/debug/lajush" shim-old/lajush
+      - name: Build the new version (v0.0.11, release lane), lajush alone anew, as cargo does not watch LAJUSH_*
         env:
           LAJUSH_LANE: release
           LAJUSH_COMMIT: "2222222222222222222222222222222222222222"
         run: |
-          sed -i 's/^version = "0.0.9"/version = "0.0.10"/' Cargo.toml
-          grep -m1 '^version = "0.0.10"' Cargo.toml
+          sed -i 's/^version = "0.0.10"/version = "0.0.11"/' Cargo.toml
+          grep -m1 '^version = "0.0.11"' Cargo.toml
           cargo clean -p lajush
           cargo build
       - name: Keep the new binary
         run: |
           mkdir -p shim-new
-          cp target/debug/lajush.exe shim-new/lajush.exe 2>/dev/null || cp target/debug/lajush shim-new/lajush
+          cp target/debug/lajush.exe shim-new/lajush.exe 2>/dev/null || cp "target/$CARGO_BUILD_TARGET/debug/lajush" shim-new/lajush
       - name: Run the shim end-to-end test
         id: shim_e2e
         run: |
@@ -251,7 +249,7 @@ jobs:
           new=shim-new/lajush; [ -f "$new.exe" ] && new="$new.exe"
           python3 e2e-sandbox/phase2_test.py \
             --old-bin "$old" --new-bin "$new" \
-            --old-tag v0.0.9 --new-tag v0.0.10 \
+            --old-tag v0.0.10 --new-tag v0.0.11 \
             --old-commit 1111111 --new-commit 2222222 2>&1 | tee shim-e2e.log
           code="${PIPESTATUS[0]}"
           test "$code" -eq 0
@@ -260,7 +258,7 @@ jobs:
         run: |
           {
             echo "## Phase 2 shim e2e (${{ matrix.os }})"
-            echo "Old build: v0.0.9 (release, 1111111). New build: v0.0.10 (release, 2222222)."
+            echo "Old build: v0.0.10 (release, 1111111). New build: v0.0.11 (release, 2222222)."
             echo "Driver: e2e-sandbox/phase2_test.py (install/migrate, corrupt refusal, relay pickup, rollback, uninstall)."
             echo "Result: ${{ steps.shim_e2e.outcome }}"
             echo '```'
@@ -291,6 +289,7 @@ jobs:
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
           rustc --version
+      - uses: ./.github/actions/linux-target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -303,6 +302,9 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-
       - name: Build release binary
         run: cargo build --release --locked
+      - name: Put the static program where a build for the machine itself goes
+        if: runner.os == 'Linux'
+        run: install -D "target/$CARGO_BUILD_TARGET/release/lajush" target/release/lajush
       - name: Installer end to end (pinned bootstrap, tamper refusal, install, update, uninstall, reinstall)
         shell: bash
         run: |

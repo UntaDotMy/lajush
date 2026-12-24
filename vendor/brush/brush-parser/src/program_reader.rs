@@ -27,6 +27,8 @@ pub struct ProgramReader<R> {
     from_aliases: Vec<usize>,
     /// What the end of the text brought, once it has been reached.
     end: Option<Result<(), ParseError>>,
+    /// Whether the text goes on after the error that ended the program.
+    can_go_on: bool,
     unended_here_docs: Vec<ast::UnendedHereDocument>,
     options: ParserOptions,
     aliases: HashMap<String, String>,
@@ -58,6 +60,7 @@ impl<R: BufRead> ProgramReader<R> {
             next: 0,
             from_aliases: vec![],
             end: None,
+            can_go_on: false,
             unended_here_docs: vec![],
             options: ParserOptions::default(),
             aliases: HashMap::new(),
@@ -143,7 +146,7 @@ impl<R: BufRead> ProgramReader<R> {
                 break;
             }
             match self.end.take() {
-                None => self.read_ahead(1),
+                None => self.read_line(),
                 Some(Ok(())) => {
                     self.end = Some(Ok(()));
                     return None;
@@ -152,11 +155,20 @@ impl<R: BufRead> ProgramReader<R> {
             }
         }
 
+        // How many tokens there were when the command was last parsed.
+        let mut tried = 0;
         loop {
+            // A command that isn't closed yet needs no parsing. As its words only seem to say so,
+            // it's parsed all the same once it has got twice as long.
+            let count = self.tokens.len() - self.next;
+            if self.names.open > 0 && self.end.is_none() && count < tried * 2 {
+                self.read_line();
+                continue;
+            }
+            tried = count;
             let tokens = Tokens {
                 tokens: &self.tokens[self.next..],
             };
-            let count = tokens.tokens.len();
             let grammar = || peg::token_parser::first_complete_command(&tokens, &self.options);
             let command = match Tokens::read(grammar) {
                 Ok(command) => command,
@@ -184,15 +196,17 @@ impl<R: BufRead> ProgramReader<R> {
                     // Bash reads no further than the error.
                     self.unended_here_docs.clear();
                     let error = crate::error::convert_peg_parse_error(&error, tokens.tokens);
-                    return Some(self.fail(error, end));
+                    let is_at_end = self.end.is_some();
+                    let error = self.fail(error, end);
+                    self.can_go_on = !is_at_end;
+                    return Some(error);
                 }
                 // This is the start of a command.
                 _ => (),
             }
 
             match self.end.take() {
-                // Twice as much each time, so that a long command isn't parsed over and over.
-                None => self.read_ahead(count * 2),
+                None => self.read_line(),
                 Some(Ok(())) => {
                     let end = self.source.end_of_line();
                     return Some(self.fail(ParseError::ParsingAtEndOfInput, end));
@@ -200,6 +214,37 @@ impl<R: BufRead> ProgramReader<R> {
                 Some(Err(error)) => return Some(self.fail(error, self.source.end_of_line())),
             }
         }
+    }
+
+    /// Goes on with the line after the one that an error was in, as an interactive shell does.
+    pub fn go_on(&mut self) {
+        if std::mem::take(&mut self.can_go_on) {
+            self.end = None;
+            self.names = CommandNames::default();
+        }
+    }
+
+    /// Lets go of what has been read and not returned, and goes on with what comes next: whoever
+    /// gives an interactive shell its commands began one and thought better of it.
+    pub fn start_over(&mut self) {
+        let text = &self.source.text;
+        let before = self.at.byte_offset.saturating_sub(self.source.start);
+        let rest = text.get(before..).unwrap_or_default();
+        let lines = rest.split(|&byte| byte == b'\n').count() - 1;
+        self.at = SourcePosition {
+            byte_offset: self.source.start + text.len(),
+            line: self.at.line + lines,
+            column: 1,
+        };
+        self.source.read = self.at.byte_offset;
+        self.lines = self.at.byte_offset..self.at.byte_offset;
+        self.tokens.clear();
+        self.next = 0;
+        self.from_aliases.clear();
+        self.unended_here_docs.clear();
+        self.names = CommandNames::default();
+        self.end = None;
+        self.can_go_on = false;
     }
 
     /// Ends the program with an error.
@@ -258,20 +303,15 @@ impl<R: BufRead> ProgramReader<R> {
         self.source.forget(start.min(self.lines.start));
     }
 
-    /// Reads tokens up to the end of a line.
-    ///
-    /// # Arguments
-    ///
-    /// * `count` - How many more tokens to read, at the least.
-    fn read_ahead(&mut self, count: usize) {
+    /// Reads the tokens of a line, or of more where a here-document or a quotation goes on. The
+    /// lines after it may be for a command to read.
+    fn read_line(&mut self) {
         self.source.read = self.at.byte_offset;
         let mut tokenizer = Tokenizer::new_at(
             &mut self.source,
             &self.options.tokenizer_options(),
             self.at.clone(),
         );
-        let wanted = self.tokens.len() + count;
-
         loop {
             let read = next_token(&mut tokenizer, &self.aliases, &self.names);
             self.unended_here_docs
@@ -305,9 +345,7 @@ impl<R: BufRead> ProgramReader<R> {
                 if let Some(at) = tokenizer.current_location() {
                     self.at = at;
                 }
-                if self.tokens.len() >= wanted {
-                    return;
-                }
+                return;
             }
         }
     }
@@ -412,6 +450,8 @@ pub(crate) struct CommandNames {
     is_in_test: bool,
     /// The `case` commands the text is in.
     cases: Vec<Case>,
+    /// How many compound commands have begun and not ended, but for those in parentheses.
+    open: usize,
 }
 
 impl Default for CommandNames {
@@ -424,6 +464,7 @@ impl Default for CommandNames {
             is_in_array: false,
             is_in_test: false,
             cases: vec![],
+            open: 0,
         }
     }
 }
@@ -547,6 +588,7 @@ impl CommandNames {
             }
             Some(Case::Patterns) => {
                 if word == "esac" {
+                    self.open = self.open.saturating_sub(1);
                     self.cases.pop();
                     self.is_name_next = true;
                 }
@@ -558,6 +600,11 @@ impl CommandNames {
         self.was_name_next = self.is_name_next;
         if !self.is_name_next {
             return;
+        }
+        match word {
+            "if" | "while" | "until" | "for" | "select" | "case" | "{" => self.open += 1,
+            "fi" | "done" | "esac" | "}" => self.open = self.open.saturating_sub(1),
+            _ => (),
         }
         match word {
             "!" | "{" | "}" | "do" | "done" | "elif" | "else" | "fi" | "if" | "then" | "time"

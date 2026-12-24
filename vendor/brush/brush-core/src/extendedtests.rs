@@ -3,7 +3,7 @@ use std::io::Write as _;
 
 use crate::{
     ExecutionParameters, Shell, ShellFd, arithmetic, env, error, escape, expansion, extensions,
-    filetests, namedoptions, patterns, places, rawbytes, stack, variables,
+    filetests, namedoptions, patterns, places, rawbytes, regex, stack,
 };
 
 #[allow(clippy::double_must_use)]
@@ -203,16 +203,14 @@ async fn apply_binary_predicate(
             }
 
             let captures = regex.matches(&shell.characters(&s))?;
-            let matches = captures.is_some();
-            let captures = captures.unwrap_or_default();
-
-            let captures: Vec<String> = captures
-                .into_iter()
-                .map(|capture| rawbytes::rejoin(capture.unwrap_or_default()))
-                .collect();
-            let captures_value = variables::ShellValueLiteral::from(captures);
-
-            places::assign(shell, params, "BASH_REMATCH", None, captures_value).await?;
+            let found: Option<Vec<String>> = captures.map(|captures| {
+                captures
+                    .into_iter()
+                    .map(|capture| rawbytes::rejoin(capture.unwrap_or_default()))
+                    .collect()
+            });
+            let matches = found.is_some();
+            regex::keep(shell, found)?;
 
             Ok(matches)
         }

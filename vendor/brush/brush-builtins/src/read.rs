@@ -18,7 +18,7 @@ const CTRL_C: char = '\x03';
 /// What Ctrl+D types.
 const CTRL_D: char = '\x04';
 /// The variable that gets the line where no name is given.
-const REPLY: &str = "REPLY";
+pub(crate) const REPLY: &str = "REPLY";
 
 /// Parse standard input.
 #[derive(winnow_args::Args)]
@@ -144,10 +144,13 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for ReadCommand {
             stderr.flush()?;
         }
 
-        let input = Input::new(file, context.shell.signals().clone(), timeout);
+        let delimiter = self.delimiter(context.shell);
+        let last = delimiter.filter(|_| limit.is_none()).map(u8::try_from);
+        let input = Input::new(file, context.shell.signals().clone(), timeout)
+            .ending_with(last.and_then(Result::ok).filter(u8::is_ascii));
         let mut reader = LineReader {
             characters: Characters::new(input, context.shell.counts_bytes()),
-            delimiter: self.delimiter(context.shell),
+            delimiter,
             limit,
             is_raw: self.raw_mode,
             is_terminal,
@@ -162,6 +165,7 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for ReadCommand {
                 Ok(Ended::Time) => break ExecutionResult::new(TIMED_OUT),
                 Ok(Ended::Interrupted) => {
                     reader.line = Line::default();
+                    context.shell.signals().interrupt_command();
                     break ExecutionResult::general_error();
                 }
                 Ok(Ended::Signal) => {
@@ -320,6 +324,20 @@ impl Characters {
         }
     }
 
+    /// Takes ASCII characters that have been read already, as far as they're wanted.
+    ///
+    /// # Arguments
+    ///
+    /// * `most` - The most to take.
+    /// * `is_wanted` - Whether one is wanted.
+    fn take_ascii(&mut self, most: usize, is_wanted: impl Fn(u8) -> bool) -> &str {
+        if !self.ahead.is_empty() || !self.begun.is_empty() {
+            return "";
+        }
+        let is_wanted = |byte: u8| byte.is_ascii() && is_wanted(byte);
+        str::from_utf8(self.input.at_hand_while(most, is_wanted)).unwrap_or_default()
+    }
+
     /// Returns what comes next, once it has come.
     async fn next(&mut self) -> io::Result<Got> {
         loop {
@@ -452,6 +470,92 @@ impl Line {
     }
 }
 
+/// The words of a line without escapes, for separators that are ASCII.
+pub(crate) struct Words<'t> {
+    /// The line.
+    text: &'t str,
+    /// The separators.
+    ifs: &'t [u8],
+    /// Where the next word starts.
+    start: usize,
+    /// How many there may be yet; the last one is all that's left then.
+    left: usize,
+}
+
+impl<'t> Words<'t> {
+    /// Returns the words of a line, as [`Line::words`] does.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The line.
+    /// * `ifs` - What separates them.
+    /// * `most` - How many there may be.
+    pub(crate) fn new(text: &'t str, ifs: &'t [u8], most: usize) -> Self {
+        let mut words = Self {
+            text,
+            ifs,
+            start: 0,
+            left: most,
+        };
+        words.start = words.after_blanks(0);
+        words
+    }
+
+    /// Whether a byte is a blank that separates words.
+    ///
+    /// # Arguments
+    ///
+    /// * `byte` - The byte.
+    fn is_blank(&self, byte: u8) -> bool {
+        matches!(byte, b' ' | b'\t' | b'\n') && self.ifs.contains(&byte)
+    }
+
+    /// Returns where the first byte is that isn't such a blank.
+    ///
+    /// # Arguments
+    ///
+    /// * `from` - Where to look from.
+    fn after_blanks(&self, from: usize) -> usize {
+        let mut rest = self.text.bytes().skip(from);
+        rest.position(|byte| !self.is_blank(byte))
+            .map_or(self.text.len(), |count| from + count)
+    }
+
+    /// Returns the byte at a place.
+    ///
+    /// # Arguments
+    ///
+    /// * `at` - The place.
+    fn at(&self, at: usize) -> Option<u8> {
+        self.text.as_bytes().get(at).copied()
+    }
+}
+
+impl<'t> Iterator for Words<'t> {
+    type Item = &'t str;
+
+    fn next(&mut self) -> Option<&'t str> {
+        let start = self.start;
+        self.left = self.left.checked_sub(1)?;
+        let mut rest = self.text.bytes().skip(start);
+        let length = rest.position(|byte| self.ifs.contains(&byte));
+        let mut end = length.map_or(self.text.len(), |length| start + length);
+        let mut next = self.after_blanks(end);
+        // One separator counts, whether or not there are blanks before it.
+        if self.at(next).is_some_and(|byte| self.ifs.contains(&byte)) {
+            next = self.after_blanks(next + 1);
+        }
+        if self.left == 0 && next < self.text.len() {
+            let blanks = self.text.bytes().rev();
+            let blanks = blanks.take_while(|byte| self.is_blank(*byte)).count();
+            end = self.text.len() - blanks;
+            next = self.text.len();
+        }
+        self.start = next;
+        self.text.get(start..end)
+    }
+}
+
 /// How the reading of a line ended.
 enum Ended {
     /// The line is whole.
@@ -484,9 +588,27 @@ struct LineReader {
 }
 
 impl LineReader {
+    /// Takes characters that have been read already and only go into the line, if there are some.
+    fn take_plain(&mut self) -> bool {
+        if self.is_terminal || self.is_after_backslash {
+            return false;
+        }
+        let most = self.limit.map_or(usize::MAX, |limit| limit - self.count);
+        let (delimiter, is_raw) = (self.delimiter, self.is_raw);
+        let plain = self.characters.take_ascii(most, |byte| {
+            byte != 0 && (is_raw || byte != b'\\') && delimiter != Some(byte.into())
+        });
+        self.count += plain.len();
+        self.line.text.push_str(plain);
+        !plain.is_empty()
+    }
+
     /// Reads until the line ends, or something else ends the reading.
     async fn read(&mut self) -> io::Result<Ended> {
         while self.limit.is_none_or(|limit| self.count < limit) {
+            if self.take_plain() {
+                continue;
+            }
             let character = match self.characters.next().await? {
                 Got::Character(character) => character,
                 Got::End => return Ok(Ended::Input),

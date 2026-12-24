@@ -1,11 +1,11 @@
 //! PEG-based parser implementation for shell scripts.
 
-use crate::SourceSpan;
 use crate::ast::{self, SeparatorOperator, SourceLocation, maybe_location};
 use crate::error::ParseError;
 use crate::stack::{self, Branch};
 use crate::tokenizer::Token;
 use crate::word;
+use crate::{Kept, SourceSpan};
 
 use super::{ParserOptions, Tokens};
 
@@ -57,7 +57,7 @@ peg::parser! {
                     Err("empty pipeline")
                 } else {
                     let invert = bang.len() % 2 == 1;
-                    Ok(ast::Pipeline { timed, bang: invert, seq })
+                    Ok(ast::Pipeline { timed, bang: invert, seq, kept: Kept::default() })
                 }
             }
 
@@ -220,7 +220,7 @@ peg::parser! {
                 let start = s.location();
                 let end = &body.loc;
                 let loc = SourceSpan::within(start, end);
-                ast::ArithmeticForClauseCommand { initializer, condition, updater, body, loc }
+                ast::ArithmeticForClauseCommand { initializer, condition, updater, body, loc, kept: Kept::default() }
             }
 
         // The condition of an arithmetic for loop, along with the `;` on each side of it. When the
@@ -358,7 +358,7 @@ peg::parser! {
         pub(crate) rule case_clause() -> ast::CaseClauseCommand =
             start:specific_word("case") w:word() linebreak() _in() linebreak() cases:case_item()* end:specific_word("esac") {
                 let loc = SourceSpan::within(start.location(), end.location());
-                ast::CaseClauseCommand { value: ast::Word::from(w), cases, loc }
+                ast::CaseClauseCommand { value: ast::Word::from(w), cases, loc, kept: Kept::default() }
             }
 
         // What ends an item is looked at once its commands are read, which are read once:

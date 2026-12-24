@@ -129,7 +129,7 @@ pub(crate) fn chld_signal_listener() -> Result<FakeSignal, error::Error> {
     Ok(FakeSignal::new())
 }
 
-pub(crate) fn mask_sigttou() -> Result<(), error::Error> {
+pub(crate) fn ignore_stops() -> Result<(), error::Error> {
     Ok(())
 }
 

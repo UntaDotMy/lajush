@@ -283,7 +283,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
             .env()
             .iter_exported()
             .filter_map(|(name, var)| match var.resolve_value(shell) {
-                ShellValue::String(value) => Some((name.clone(), own(value))),
+                ShellValue::String(value) => Some((name.to_owned(), own(value))),
                 _ => None,
             })
             .collect();

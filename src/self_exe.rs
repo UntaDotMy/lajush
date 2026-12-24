@@ -41,6 +41,14 @@ pub fn path() -> std::io::Result<PathBuf> {
     Ok(moved().unwrap_or(exe))
 }
 
+/// What stands first where a copy of this program that is named as a shell starts itself: without it, `bash.exe worker` would run a script of that name.
+pub const TO_ITSELF: &str = "--to-lajush-itself";
+
+/// What to put before the arguments when starting this program for work of its own. @param exe: the file, as [`path`] gives it.
+pub fn before_arguments(exe: &std::path::Path) -> &'static [&'static str] {
+    if crate::bash_cli::shell_name(exe).is_some() { &[TO_ITSELF] } else { &[] }
+}
+
 /// The program a relay or update acts on: the install's current version when
 /// the versioned layout is in place (Phase 2), else this process's own
 /// file. The versioned layout is `<root>/<tag>/<exe>` with a pointer file

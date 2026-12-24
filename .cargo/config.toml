@@ -1,5 +1,17 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
+[target.x86_64-unknown-linux-musl]
+linker = "tools/link_in_order.py"
+rustflags = ["-C", "relocation-model=static"]
+rustdocflags = ["-C", "relocation-model=static"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "tools/link_in_order.py"
+rustflags = ["-C", "relocation-model=static"]
+rustdocflags = ["-C", "relocation-model=static"]
+
 [env]
+CC_aarch64_unknown_linux_musl = "musl-gcc"
+CC_x86_64_unknown_linux_musl = "musl-gcc"
 PCRE2_SYS_STATIC = "1"

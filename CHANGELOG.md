@@ -6,8 +6,46 @@ published version.
 
 ## Unreleased
 
+## 0.0.11 — 2026-12-24
+
+In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
+the numbers.
+
+- **Right answers.** The shell is held against 6,849 recorded answers of bash, and
+  61 tools against 6,284 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
+  `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
+  bytes are lajush's own now, in place of bundled copies.
+- **Whole answers.** An output of up to 30,000 bytes comes back whole, not cut at
+  4096, so an agent need not ask again. What repeats is counted or said once.
+- **Speed.** Searches use several threads. `sort`, `jq`, `awk`, `find`, `du` and
+  commands over many files take a half or less of the time.
+- **A steady server.** One that dies is replaced at the next call. Busy commands
+  stop at their time limit, deep recursion no longer ends the server, memory goes
+  back once a command has freed it, and no processes are left, however it ends.
+- **Safer.** Secrets in output are redacted, `lajush update` checks where a release
+  was built, and archives and patches cannot write outside their folder.
+- **More places.** 22 agent clients, 11 of them new, and programs for arm64.
+  Installing and updating need no account and no GitHub CLI.
+
 ### Added
 
+- A core that dies, be it killed or crashed, no longer takes the MCP session
+  along. The relay answers the calls that were running with an error that says
+  so, ends every program they had started, and starts a new core for the next
+  call. With `LAJUSH_SHARED=on` this holds for every client of the core.
+- `bash -i`, `bash -l` and `bash -r` (also `--rcfile`, `--norc`, `--noprofile`
+  and `--restricted`). An interactive shell has its startup file,
+  prompts, aliases, history, Ctrl-C that ends the command and not the shell, and
+  word of ended jobs; a login shell reads the profiles and `~/.bash_logout`; a
+  restricted one refuses what bash's refuses. Up to now `-i` and `-r` were
+  refused, and `-l` read nothing.
+- `ls --color` and `--hyperlink`, with `LS_COLORS` as GNU coreutils 9.12 reads
+  it, and `fd --color` and `--hyperlink` as in fd 10.5.2. On a terminal `ls`
+  writes columns and quotes names, as GNU's does.
+- Up to 8,192 background jobs run at once in one shell, and
+  `LAJUSH_MAX_SHELL_TASKS` allows 32,768. Starting one takes as long with
+  thousands beside it as with none, and thousands that wait for input leave
+  the processor alone.
 - `CONTRIBUTORS.md`, linked from the README, lists everyone whose pull
   request was merged or whose issue proved right. The README shows their
   pictures and their number in a badge.
@@ -56,8 +94,7 @@ published version.
   type, spec type, style, colour name, ansi256 number or RGB triple)
   as ripgrep does, instead of one format message for all of them. The
   GNU differential test in CI now uses ripgrep 14.1.0, so its `rg` cases
-  are compared there and no longer skipped. Unreleased and absent from
-  v0.0.10.
+  are compared there and no longer skipped.
 
 - The built-in `jq --seq` now follows jq inside strings: a lone low
   surrogate escape and a byte sequence that is not UTF-8 are read as
@@ -65,7 +102,7 @@ published version.
   complete but invalid sequence, and a sequence cut short by the end
   of the string replaced whole). Previously both were kept as read.
   The GNU differential test compares these cases against native
-  `jq`. Unreleased and absent from v0.0.10.
+  `jq`.
 
 - The built-in `jq` (and `yq`) now follows jq for
   `-C`/`--color-output` and `-M`/`--monochrome-output`: JSON output
@@ -307,8 +344,7 @@ published version.
   runners in CI (test, shim and installer legs) and in the release
   workflow, which asserts the runner architecture matches each asset.
   `SHA256SUMS` and the SLSA build-provenance attestation now cover all
-  six files. Both Linux programs keep a glibc 2.35 floor (oldest
-  supported Ubuntu runners, asserted in the release workflow). The
+  six files. The
   installers select the native architecture's asset, verify the
   downloaded program really is that architecture, and refuse any other
   architecture; the built-in updater's asset is chosen by the build's
@@ -346,17 +382,19 @@ published version.
   whose attestation still fails is not published. Only the publish
   job holds `contents: write`, `id-token: write` and
   `attestations: write`; the workflow's other jobs are read-only
-  (previously the whole workflow held `contents: write`). Verify a
-  download manually with `gh attestation verify <file> -R
-  UntaDotMy/lajush --signer-workflow
-  UntaDotMy/lajush/.github/workflows/release.yml`. The published
-  v0.0.10 release predates attestation and has none, and the
-  installer and updater do not yet verify attestations themselves;
-  they still check `SHA256SUMS` only. The installer end-to-end test
-  now asserts the exact per-job permissions, the pinned attestation
-  action, its retry shape and asset coverage, and the documented
-  verification command. Workflow, test and documentation change
-  only; no program behaviour change.
+  (previously the whole workflow held `contents: write`). The
+  attestation is published with the release as
+  `lajush.sigstore.json`. The published v0.0.10 release predates it
+  and has none.
+- `lajush update` and the automatic updates check where a release was
+  built, by that attestation: an update that this repository's release
+  workflow on `dev` did not build is refused before its program is
+  downloaded, and the installed version stays. Before, the checksum
+  came from the same release as the program, so a release replaced as a
+  whole would have been taken. No GitHub CLI and no sign-in is needed.
+  `lajush verify <attestation> <file>...` does the same check for files
+  already downloaded, and the release workflow runs it before it
+  publishes. See `docs/releases.md`.
 
 - Dependabot now proposes weekly updates, capped at three open pull
   requests per ecosystem, for the SHA-pinned GitHub Actions and the
@@ -456,18 +494,14 @@ published version.
   measurement of 12 Dec 2026 without the stale replacement
   wording, an unlabelled bundled-process timing figure is replaced
   by a sentence without a number, and the known-limitations opener
-  now states that it describes v0.0.10 rather than the status of
-  unreleased `dev` changes. Historical figures are stated not to
-  describe unreleased changes. No existing benchmark number was
+  now states which version it describes. No existing benchmark number was
   changed and no new performance claim was added. Documentation
   only; no behaviour change.
 
 - Documentation completeness audit corrections: `docs/releases.md`
   now states the current download bound (100 attempts with resume
-  while progress continues, replacing the stale 20-attempt figure)
-  and its unreleased status against the published v0.0.10 assets;
-  `docs/configuration.md` now lists `LAJUSH_BOOTSTRAP_BASE_URL` and
-  marks the `LAJUSH_VERSION` grammar refusal as unreleased;
+  while progress continues, replacing the stale 20-attempt figure);
+  `docs/configuration.md` now lists `LAJUSH_BOOTSTRAP_BASE_URL`;
   `docs/commands.md` carries its correct title; `SECURITY.md` names
   the supported release; troubleshooting covers a refused
   `LAJUSH_VERSION` value and bounded, resuming downloads; the README
@@ -589,8 +623,7 @@ published version.
   previous bounded passes, the same pass cap and the same fail-closed
   doubt. The children walk also reuses one path and read buffer
   across a process's threads instead of allocating both per thread.
-  Containment semantics are unchanged; cold-path change only,
-  unreleased and absent from v0.0.10.
+  Containment semantics are unchanged; cold-path change only.
 
 - A worker now reads only the settings it uses
   (`LAJUSH_FRAME_LIMIT`, `LAJUSH_DRAIN_MS` and
@@ -601,7 +634,7 @@ published version.
   still validate the whole configuration before a request runs, so a
   bad value elsewhere is still the same error; containment, request
   isolation and the warm worker paths are unchanged. Cold-path
-  change only, unreleased and absent from v0.0.10.
+  change only.
 
 - The binary no longer carries two datetime stacks: the direct `jiff`
   dependency matches the version already in the tree through
@@ -653,6 +686,14 @@ published version.
 
 ### Fixed
 
+- On Windows, what nests deep (3,000 brackets in `[[ … ]]`) could now and then end
+  lajush with a stack overflow. The first new piece of stack could leave its own
+  limit behind as that of the thread, which then seemed to have room without end.
+- A script named `worker` or `core`, or like a bundled command (`seq`, `vdir`),
+  is one: a lajush that stands in as `bash` took the name for work of its own.
+  For the same reason `vdir` failed in a folder that has a file of that name.
+- On Linux, programs that had detached themselves went on when the server was
+  killed with `KILL`. They end with it now.
 - Bytes that are not UTF-8, and the `C` locale (`docs/commands.md`):
   - names with such bytes, as an old archive leaves them, can be listed,
     globbed, copied, searched and removed. The shell gave programs another name
@@ -779,6 +820,11 @@ published version.
   moment, as virus scanners read every new program. They gave up at once with
   "being used by another process", and an installation could be left without its
   `bash.exe`.
+- `umask` is there on Windows too, as in Git Bash: a script that begins with
+  `umask 077` said "command not found". It keeps the mask; files have no such bits.
+- On Windows, `mv folder new/` works also while Windows Defender puts a new version
+  of itself in place. For those ten seconds Windows refused a folder's new name
+  with a `/` at its end, and `mv` said "Invalid argument".
 - Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
   the times of a zone that no program would have been told of.
 - `timeout` ends a command also where what started lajush ignores the signal, as
@@ -808,8 +854,8 @@ published version.
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
 - **The shell engine stands in this repository** (`vendor/brush`), and 6,849
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,593
-  are answered as by bash, the other 256 are listed. `docs/engine.md` says
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,596
+  are answered as by bash, the other 253 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -818,7 +864,7 @@ published version.
     143 and 137. A script's `kill 0`, as in `trap 'kill 0' EXIT`, ended the
     server and the agent's client with it; it reaches the programs of its own
     command. More than 48 background jobs were refused;
-    the limit is 1,024, and the shell says so at once where it is reached,
+    the limit is 8,192, and the shell says so at once where it is reached,
     not only to a `wait`. With `BASH_ENV` set, as some CI services do, lajush
     could not run anything.
   - **Programs that stay behind.** On Linux a program went on for good when its
@@ -1039,6 +1085,10 @@ published version.
   time limit too, where it came half a second later, and a file that `sed -i`,
   `gzip` or `zip` had not finished goes with it. `docs/file-tools.md` names the
   few things that still cannot be stopped.
+- `for i in {1..100000000}` and `echo {a,b}{a,b}…` stop at their time limit as
+  well, and so do words made of millions of lines, `$(cat FILE)`, and
+  `${x//a/b}` in a long text. Braces filled the memory after the reply had
+  come, until the system ended the server.
 - What awk's `system()` and pipes and sed's `e` run belongs to the job that awk
   or sed is part of, so `kill %1` ends it.
 - `$!` is the ID of the last job started with `&`; it was empty. `$(jobs -p)`

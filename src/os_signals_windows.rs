@@ -34,6 +34,11 @@ fn take() {
     });
 }
 
+/// Takes what a session of a shell outlives: an interrupt ends no more than its command.
+pub(crate) fn begin_session() {
+    take();
+}
+
 /// What the console sends this process.
 struct Process;
 

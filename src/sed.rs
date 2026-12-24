@@ -17,6 +17,7 @@
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, device, move_over, named_stream, os_error_text, remove};
 use crate::gnu_regex::{self, Syntax};
 use crate::input::{self, Room};
+use crate::line_search::{Hits, LineSearch, Passed};
 use crate::posix_match::Regex;
 use crate::stop::{Unfinished, Watched};
 use crate::utf8;
@@ -108,7 +109,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
     /// Runs sed in the shell. @param context: the call.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
-        let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
+        let stdin = || Box::new(crate::stop::Watched(context.stdin())) as Box<dyn Read>;
         // @param name: a file.
         let path = |name: &str| context.absolute_path(name);
         let device = |name: &str| device(&context, name);
@@ -816,13 +817,58 @@ struct Reader {
     end: usize,
     eof: bool,
     error: Option<io::Error>,
+    /// Whether it is a regular file, of which nobody can tell whether it is read to its end.
+    is_file: bool,
+    /// Whether all in `buf` that was not read yet is ASCII.
+    is_ascii: bool,
+    /// The lines in `buf` to stop at.
+    hits: Hits,
+    /// The number of the line at `pos` among those in `buf`.
+    number: u64,
+    /// Where the last line in `buf` that has its end starts, once that is asked for.
+    last: Option<usize>,
 }
 
 impl Reader {
     /// @param src: the input.
     fn new(src: impl Read + 'static) -> Reader {
         let src = Box::new(crate::stop::Watched(src));
-        Reader { src, buf: Room::new(), pos: 0, end: 0, eof: false, error: None }
+        Reader {
+            src,
+            buf: Room::new(),
+            pos: 0,
+            end: 0,
+            eof: false,
+            error: None,
+            is_file: false,
+            is_ascii: true,
+            hits: Hits::default(),
+            number: 0,
+            last: None,
+        }
+    }
+
+    /// Goes over lines that were read whole, but not over the last of them. @param lines: finds the lines to stop at, if there are such. @param most: how many it may go over. @returns their text and number.
+    fn pass(&mut self, lines: Option<&LineSearch>, most: u64) -> (&[u8], u64) {
+        let to = self.last.unwrap_or_else(|| self.last_line());
+        let way = lines.map(|lines| lines.way(|| self.is_ascii));
+        if self.pos >= to || way.is_some_and(|way| way.is_none()) {
+            return (&[], 0);
+        }
+        let Passed { size, count, .. } = self.hits.pass(way.flatten(), &self.buf[..to], self.pos, self.number, most);
+        self.pos += size;
+        self.number += count;
+        (&self.buf[self.pos - size..self.pos], count)
+    }
+
+    /// Where the last line that was read whole starts, or a place before the next one.
+    #[cold]
+    fn last_line(&mut self) -> usize {
+        let text = &self.buf[self.pos..self.end];
+        let before = memchr::memrchr(b'\n', text).and_then(|end| memchr::memrchr(b'\n', &text[..end]));
+        let last = before.map_or(self.pos, |at| self.pos + at + 1);
+        self.last = Some(last);
+        last
     }
 
     /// Reads more; false at the end or on an error (kept for the next read).
@@ -830,12 +876,15 @@ impl Reader {
         if self.eof || self.error.is_some() {
             return false;
         }
+        self.last = None;
         if self.pos == self.end {
-            (self.pos, self.end) = (0, 0);
+            (self.pos, self.end, self.is_ascii) = (0, 0, true);
+            self.hits.forget();
         } else if self.end == self.buf.len() {
             if self.pos > 0 {
                 self.buf.copy_within(self.pos..self.end, 0);
                 (self.pos, self.end) = (0, self.end - self.pos);
+                self.hits.forget();
             } else {
                 let twice = self.buf.len() * 2;
                 self.buf.resize(twice, 0);
@@ -848,6 +897,7 @@ impl Reader {
                     return false;
                 }
                 Ok(n) => {
+                    self.is_ascii = self.is_ascii && self.buf[self.end..self.end + n].is_ascii();
                     self.end += n;
                     return true;
                 }
@@ -876,6 +926,7 @@ impl Reader {
             if let Some(i) = memchr::memchr(delim, &self.buf[self.pos..self.end]) {
                 out.extend_from_slice(&self.buf[self.pos..self.pos + i]);
                 self.pos += i + 1;
+                self.number += 1;
                 return Ok(Some(true));
             }
             if self.pos < self.end {
@@ -1014,11 +1065,20 @@ struct Inputs {
     target: Option<PathBuf>,
 }
 
+/// What tells the lines for which no command does anything.
+struct Idle {
+    /// The commands whose addresses say for which lines they do something.
+    watched: Vec<usize>,
+    /// Finds the lines that a pattern matches, if there are patterns.
+    lines: Option<LineSearch>,
+}
+
 /// The whole of one `sed` run.
 struct Editor<'h> {
     host: &'h Host<'h>,
     o: Settings,
     cmds: Vec<Cmd>,
+    idle: Option<Idle>,
     regexes: Vec<Regex>,
     rfiles: Vec<ReadFile>,
     out: Outputs,
@@ -1068,6 +1128,7 @@ impl<'h> Editor<'h> {
                 debug: false,
             },
             cmds: Vec::new(),
+            idle: None,
             regexes: Vec::new(),
             rfiles: Vec::new(),
             out: Outputs {
@@ -1870,7 +1931,12 @@ impl<'h> Editor<'h> {
             self.input.files.push("-".into());
         }
         let mut status = 0;
-        while self.read_pattern_space(false)? {
+        self.idle = self.find_idle();
+        loop {
+            self.pass_over()?;
+            if !self.read_pattern_space(false)? {
+                break;
+            }
             if self.o.debug {
                 self.debug_input()?;
                 self.debug_line(false)?;
@@ -1885,6 +1951,93 @@ impl<'h> Editor<'h> {
             status = EXIT_BAD_INPUT;
         }
         Ok(status)
+    }
+
+    /// What tells the lines for which the script does nothing, if anything does.
+    fn find_idle(&self) -> Option<Idle> {
+        if self.o.debug || self.o.unbuffered || self.o.delim != b'\n' {
+            return None;
+        }
+        let (mut watched, mut patterns, mut pc) = (vec![], vec![], 0);
+        while let Some(cmd) = self.cmds.get(pc) {
+            let is_block = matches!(cmd.op, Op::Block(_));
+            // A block is stored as one that is jumped over.
+            if cmd.a1.is_some() && cmd.bang != is_block {
+                return None;
+            }
+            // An empty pattern stands for the one that was used last.
+            if [cmd.a1, cmd.a2].into_iter().flatten().any(|address| matches!(address.kind, AddrKind::Regex(None))) {
+                return None;
+            }
+            let pattern = match (cmd.a1, &cmd.op) {
+                (None, Op::EndBlock | Op::Label(_) | Op::Branch(b't', _)) => None,
+                (None, Op::Block(_)) if cmd.bang => None,
+                (None, Op::Subst(subst)) => Some(subst.regex?),
+                (None, _) => return None,
+                (Some(address), _) => {
+                    watched.push(pc);
+                    if let AddrKind::Regex(regex) = address.kind { regex } else { None }
+                }
+            };
+            if let Some(pattern) = pattern {
+                patterns.push(self.regexes[pattern].of_lines()?);
+            }
+            pc = match cmd.op {
+                Op::Block(end) if cmd.a1.is_some() => end,
+                _ => pc + 1,
+            };
+        }
+        // What a watched command holds may need the pattern that was used last too.
+        let is_last = |cmd: &Cmd| matches!(&cmd.op, Op::Subst(subst) if subst.regex.is_none());
+        if self.cmds.iter().any(is_last) {
+            return None;
+        }
+        let lines = if patterns.is_empty() { None } else { Some(LineSearch::any_of(patterns)?) };
+        Some(Idle { watched, lines })
+    }
+
+    /// The next line a watched command does something for by its number, if no pattern finds one before. @param idle: what is watched.
+    fn next_by_number(&self, idle: &Idle) -> i64 {
+        let line = self.input.line_number;
+        let next = idle.watched.iter().map(|&pc| {
+            let cmd = &self.cmds[pc];
+            match cmd.a1.map(|address| address.kind) {
+                _ if cmd.range == Range::Active => line + 1,
+                Some(AddrKind::Num(_)) if cmd.range == Range::Closed => i64::MAX,
+                Some(AddrKind::Num(first)) if cmd.a2.is_some() => first.max(line + 1),
+                Some(AddrKind::Num(only)) if only > line => only,
+                Some(AddrKind::NumMod(first, _)) if first > line => first,
+                Some(AddrKind::NumMod(first, step)) => line + step - (line - first) % step,
+                // The last line that was read is never gone over.
+                _ => i64::MAX,
+            }
+        });
+        next.min().unwrap_or(i64::MAX)
+    }
+
+    /// Goes over lines for which no command does anything.
+    fn pass_over(&mut self) -> Res<()> {
+        let Some(idle) = self.idle.take() else { return Ok(()) };
+        if !self.queue.is_empty() {
+            self.dump_append_queue()?;
+        }
+        let next = self.next_by_number(&idle);
+        let is_done = next == i64::MAX && idle.lines.is_none() && self.o.quiet && !self.has_last();
+        if let Some(reader) = &mut self.input.reader
+            && is_done
+            && reader.is_file
+        {
+            (reader.pos, reader.end, reader.eof) = (0, 0, true);
+        } else if let Some(reader) = &mut self.input.reader {
+            let (text, count) = reader.pass(idle.lines.as_ref(), next.abs_diff(self.input.line_number) - 1);
+            if count > 0 && !self.o.quiet {
+                self.out.missing_newline(Out::Main)?;
+                self.out.raw(text, Out::Main)?;
+            }
+            self.input.line_number += count.cast_signed();
+        }
+        self.idle = Some(idle);
+        Ok(())
     }
 
     /// GNU's `read_pattern_space`: the next line into the pattern space
@@ -1989,7 +2142,8 @@ impl<'h> Editor<'h> {
             self.out.main_missing = false;
             self.input.target = Some(path);
         }
-        self.input.reader = Some(Reader::new(source));
+        let is_file = source.is_regular();
+        self.input.reader = Some(Reader { is_file, ..Reader::new(source) });
         Ok(())
     }
 
@@ -2070,6 +2224,11 @@ impl<'h> Editor<'h> {
                 usage: false,
             }),
         }
+    }
+
+    /// Whether an address asks for the last line.
+    fn has_last(&self) -> bool {
+        self.cmds.iter().any(|cmd| cmd.a1.is_some_and(|address| matches!(address.kind, AddrKind::Last)))
     }
 
     /// Whether the current line is the one an address names.

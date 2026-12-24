@@ -114,20 +114,28 @@ pub(crate) fn chld_signal_listener() -> Result<tokio::signal::unix::Signal, erro
     Ok(signal)
 }
 
-pub(crate) fn mask_sigttou() -> Result<(), error::Error> {
+/// The signals that stop a process and can be ignored.
+pub(crate) const STOPS: [i32; 3] = [nix::libc::SIGTSTP, nix::libc::SIGTTIN, nix::libc::SIGTTOU];
+
+/// Ignores what would stop the process: a key, or the use of a terminal that another process
+/// group has.
+pub(crate) fn ignore_stops() -> Result<(), error::Error> {
     let ignore = nix::sys::signal::SigAction::new(
         nix::sys::signal::SigHandler::SigIgn,
         nix::sys::signal::SaFlags::empty(),
         nix::sys::signal::SigSet::empty(),
     );
 
-    // SAFETY:
-    // Setting the signal action should be safe here. The unsafe concerns
-    // for calling `sigaction` are primarily around ensuring that any provided
-    // signal handler functions are only performing operations that are
-    // safe to do in a signal handler context. Here we are not providing
-    // a custom handler, just asking the OS to ignore the signal.
-    unsafe { nix::sys::signal::sigaction(nix::sys::signal::Signal::SIGTTOU, &ignore) }?;
+    for signal in STOPS {
+        let signal = nix::sys::signal::Signal::try_from(signal)?;
+        // SAFETY:
+        // Setting the signal action should be safe here. The unsafe concerns
+        // for calling `sigaction` are primarily around ensuring that any provided
+        // signal handler functions are only performing operations that are
+        // safe to do in a signal handler context. Here we are not providing
+        // a custom handler, just asking the OS to ignore the signal.
+        unsafe { nix::sys::signal::sigaction(signal, &ignore) }?;
+    }
 
     Ok(())
 }

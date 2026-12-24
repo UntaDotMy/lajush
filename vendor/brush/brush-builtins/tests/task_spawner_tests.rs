@@ -239,7 +239,7 @@ async fn a_subshell_lists_the_jobs_of_its_parent() -> Result<()> {
     let mut listed = Vec::new();
     for job in subshell.jobs().inherited() {
         let id = job.info.process_id().await;
-        listed.push((job.id, job.command_line.as_str(), job.is_current, id));
+        listed.push((job.id, job.command_line.as_ref(), job.is_current, id));
     }
 
     assert!(subshell.jobs().jobs.is_empty());

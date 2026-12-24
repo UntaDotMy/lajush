@@ -18,6 +18,7 @@ use std::io::{self, Read, Write};
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, named_stream, os_error_text, read_some, regular_file};
 use crate::getopt::{Item, Spec, scan};
 use crate::input::{Room, Source};
+use crate::line_search::Finder;
 
 /// Which lines get numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,11 +126,16 @@ pub(crate) struct Lines {
     pending_cr: bool,
     /// A blank line was just printed (for `-s`).
     blank_kept: bool,
+    /// Finds the bytes that are not printed as they are, where no line counts for another.
+    odd: Option<Finder>,
+    room: Vec<u8>,
 }
 
 impl Lines {
     pub(crate) fn new(show: Show) -> Self {
-        Lines { show, number: 1, at_line_start: true, pending_cr: false, blank_kept: false }
+        let is_by_byte = show.nonprinting && show.number == Numbering::None && !show.squeeze_blank;
+        let odd = is_by_byte.then(|| Finder::new(&[(0, 31), (127, 255)])).flatten();
+        Lines { show, number: 1, at_line_start: true, pending_cr: false, blank_kept: false, odd, room: vec![] }
     }
 
     fn write_number(&mut self, out: &mut impl Write) -> io::Result<()> {
@@ -144,6 +150,21 @@ impl Lines {
 
     /// Prints one buffer of input.
     pub(crate) fn feed(&mut self, input: &[u8], out: &mut impl Write) -> io::Result<()> {
+        if let Some(odd) = &self.odd {
+            let (room, mut from) = (&mut self.room, 0);
+            room.clear();
+            odd.each(input, &mut |at| {
+                room.extend_from_slice(&input[from..at]);
+                from = at + 1;
+                match input[at] {
+                    b'\n' if self.show.ends => room.extend(b"$\n"),
+                    byte @ b'\n' => room.push(byte),
+                    byte => push_shown(byte, self.show.tabs, room),
+                }
+            });
+            room.extend_from_slice(&input[from..]);
+            return out.write_all(room);
+        }
         let mut pos = 0;
         while pos < input.len() {
             if input[pos] == b'\n' {
@@ -208,18 +229,11 @@ impl Lines {
     fn write_to_end(&self, input: &[u8], out: &mut impl Write) -> io::Result<usize> {
         if self.show.nonprinting {
             let end = memchr::memchr(b'\n', input).unwrap_or(input.len());
-            let tab: &[u8] = if self.show.tabs { b"^I" } else { b"\t" };
+            let mut shown = Vec::with_capacity(2 * end);
             for &byte in &input[..end] {
-                match byte {
-                    9 => out.write_all(tab),
-                    0..=8 | 10..=31 => out.write_all(&[b'^', byte + 64]),
-                    32..=126 => out.write_all(&[byte]),
-                    127 => out.write_all(b"^?"),
-                    128..=159 => out.write_all(&[b'M', b'-', b'^', byte - 64]),
-                    160..=254 => out.write_all(&[b'M', b'-', byte - 128]),
-                    255 => out.write_all(b"M-^?"),
-                }?;
+                push_shown(byte, self.show.tabs, &mut shown);
             }
+            out.write_all(&shown)?;
             return Ok(end);
         }
         let end = memchr::memchr2(b'\n', b'\r', input).unwrap_or(input.len());
@@ -235,6 +249,19 @@ impl Lines {
             out.write_all(&input[..end])?;
         }
         Ok(end)
+    }
+}
+
+/// Adds a byte as `-v` shows it. @param byte: it. @param tabs: whether a tab is shown. @param out: the text so far.
+fn push_shown(byte: u8, tabs: bool, out: &mut Vec<u8>) {
+    match byte {
+        9 if !tabs => out.push(byte),
+        0..=31 => out.extend([b'^', byte + 64]),
+        32..=126 => out.push(byte),
+        127 => out.extend(b"^?"),
+        128..=159 => out.extend([b'M', b'-', b'^', byte - 64]),
+        160..=254 => out.extend([b'M', b'-', byte - 128]),
+        255 => out.extend(b"M-^?"),
     }
 }
 
@@ -330,7 +357,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
                 status = 1;
                 continue;
             }
-            print(&mut context.stdin(), &mut out, lines.as_mut())
+            print(&mut crate::stop::Watched(context.stdin()), &mut out, lines.as_mut())
         } else if let Some(mut file) = named_stream(context, name) {
             print(&mut file, &mut out, lines.as_mut())
         } else {

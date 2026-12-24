@@ -13,11 +13,12 @@ use crate::{
     Shell, ShellFd, builtins, error, escape,
     extensions::{self, ProcessLauncher as _, ShellExtensions, TaskSpawner as _},
     functions,
-    interp::{self, Execute, ProcessGroupPolicy},
+    handed::Handed,
+    interp::{self, ProcessGroupPolicy},
     openfiles::{self, OpenFiles},
     pathsearch, processes,
     results::ExecutionSpawnResult,
-    scripts, sys, trace_categories, traps, variables,
+    scripts, sys, trace_categories, traps,
 };
 
 /// The function that stands in for a command that isn't found.
@@ -252,7 +253,12 @@ pub fn environment(
     shell: &Shell<impl extensions::ShellExtensions>,
     program: Option<&Path>,
 ) -> Vec<(String, String)> {
-    compose_env(shell, program.map(crate::rawbytes::path_text).as_deref())
+    use crate::rawbytes::os_text;
+    let handed = handed(shell, program.map(crate::rawbytes::path_text).as_deref());
+    let texts = handed
+        .iter()
+        .map(|(name, value)| (os_text(&name).into_owned(), os_text(&value).into_owned()));
+    texts.collect()
 }
 
 /// Composes the [`processes::LaunchRequest`] for the process that runs the given
@@ -275,11 +281,11 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
     args: &[S],
     env: ProgramEnvironment,
 ) -> processes::LaunchRequest {
-    use crate::rawbytes::{into_os, path_text, to_os};
+    use crate::rawbytes::{path_text, to_os};
     let env = match env {
-        ProgramEnvironment::Empty => vec![],
-        ProgramEnvironment::Exported => compose_env(context.shell, None),
-        ProgramEnvironment::Command => compose_env(context.shell, Some(&path_text(program))),
+        ProgramEnvironment::Empty => Handed::default(),
+        ProgramEnvironment::Exported => handed(context.shell, None),
+        ProgramEnvironment::Command => handed(context.shell, Some(&path_text(program))),
     };
     processes::LaunchRequest {
         program: program.to_owned(),
@@ -288,16 +294,14 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
             .iter()
             .map(|arg| to_os(arg.as_ref()).into_owned())
             .collect(),
-        env: env
-            .into_iter()
-            .map(|(name, value)| (into_os(name), into_os(value)))
-            .collect(),
+        env,
         working_dir: context.shell.working_dir().to_owned(),
         open_files: context.iter_fds().into(),
         ignored_signals: context
             .shell
             .traps()
             .ignored_signals(context.params.is_job_command),
+        heeded_signals: vec![],
         limits: context.shell.limits().clone(),
         process_group: processes::ProcessGroup::Inherit,
         kill_on_drop: context.shell.options().kill_external_commands_on_drop,
@@ -311,35 +315,13 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
 ///
 /// * `shell` - The shell whose exported state should be used.
 /// * `program` - The program's path, to set `_` to, if it's to be set.
-fn compose_env(
-    shell: &Shell<impl extensions::ShellExtensions>,
-    program: Option<&str>,
-) -> Vec<(String, String)> {
-    let mut env = vec![];
-    let program = program.filter(|_| !shell.env().is_of_program());
-
-    // Add in exported variables, but `_`, if it's to be set below.
-    for (k, v) in shell.env().iter_exported() {
-        // NOTE: To match bash behavior, we only include exported variables
-        // that are set and are not arrays. Arrays retain their export attribute
-        // in the shell but are not serialized into a child process's environment.
-        if (program.is_none() || k != "_")
-            && let variables::ShellValue::String(value) = v.resolve_value(shell)
-        {
-            env.push((k.clone(), value));
-        }
-    }
-
-    if let Some(program) = program {
-        env.push(("_".to_owned(), program.to_owned()));
-    }
-
-    // Add in exported functions.
+fn handed(shell: &Shell<impl extensions::ShellExtensions>, program: Option<&str>) -> Handed {
+    let mut env = shell.env().handed(shell, program);
     for (func_name, registration) in shell.funcs().iter() {
         if registration.is_exported() {
             let var_name = std::format!("BASH_FUNC_{func_name}%%");
             let value = std::format!("() {}", registration.definition().body.exported_text());
-            env.push((var_name, value));
+            env.set(&var_name, &value);
         }
     }
 
@@ -375,6 +357,10 @@ pub struct SimpleCommand<'a, SE: extensions::ShellExtensions> {
     /// Optional override for the `argv[0]` value presented to an externally
     /// spawned process. When `None`, `command_name` is used.
     pub argv0: Option<String>,
+
+    /// Whether the command is one that someone gave the shell, to whom a restricted shell gives no
+    /// program by its path.
+    pub is_given: bool,
 }
 
 impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
@@ -404,6 +390,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             path_dirs: None,
             process_group_id: None,
             argv0: None,
+            is_given: false,
         }
     }
 
@@ -424,7 +411,8 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
 
         // One such as `env` makes way for the command that it runs.
         while let Some(successor) = builtin.as_ref().and_then(|own| self.successor(own)) {
-            self = self.succeeded_by(successor);
+            let command = *self;
+            self = Box::new(command.succeeded_by(successor));
             builtin = self.shell.builtins().get(&self.command_name).cloned();
         }
 
@@ -463,6 +451,12 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         // If we were given path directories to search, look through them for a match.
         // Otherwise, use our default search logic.
         let name = self.command_name.clone();
+        if self.is_given
+            && self.shell.options().restricted_shell
+            && sys::fs::contains_path_separator(&name)
+        {
+            return Err(ErrorKind::RestrictedCommandName(name).into());
+        }
         let path = match &self.path_dirs {
             Some(path_dirs) if !sys::fs::contains_path_separator(&name) => {
                 let name = crate::rawbytes::to_os(&name);
@@ -500,8 +494,8 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
 
     /// Returns the command that another command line makes of this one. The shell that it leaves
     /// remembers this one's last argument as `$_`.
-    fn succeeded_by(self: Box<Self>, successor: builtins::Successor<SE>) -> Box<Self> {
-        let mut command = *self;
+    fn succeeded_by(self, successor: builtins::Successor<SE>) -> Self {
+        let mut command = self;
         if let Some(target) = successor.shell {
             let parent = match command.shell {
                 ShellForCommand::ParentShell(parent) => {
@@ -520,13 +514,13 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         command.args = successor.args;
         command.argv0 = successor.argv0;
         command.use_functions = false;
-        Box::new(command)
+        command
     }
 
     /// Lets a function of the user's, which gets the command as its arguments, stand in for a
     /// command that isn't found. It runs in a subshell, as it does in bash.
     fn execute_via_handler(
-        self: Box<Self>,
+        self,
         handler: functions::Registration,
     ) -> impl Future<Output = ExecutionSpawnResult> + use<SE> {
         let mut args = self.args;
@@ -534,9 +528,8 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         let subshell = match self.shell {
             ShellForCommand::OwnedShell { target, .. } => target,
             ShellForCommand::ParentShell(shell) => {
-                let mut subshell = shell.to_subshell();
+                let mut subshell = shell.to_subshell_without_jobs();
                 subshell.leave_loops();
-                subshell.jobs_mut().forget_inherited();
                 subshell
             }
         };
@@ -685,19 +678,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             let args = args.into_iter().skip(1).map(String::from);
 
             let result = signals
-                .run(async {
-                    match invoke_shell_function(func_registration, cmd_context, args).await? {
-                        ExecutionSpawnResult::Completed(result)
-                        | ExecutionSpawnResult::NotRun(result) => Ok(result),
-                        // invoke_shell_function() only ever returns Completed
-                        // today; this guards against a silent behavior change
-                        // rather than dropping already-started work.
-                        ExecutionSpawnResult::StartedProcess(_)
-                        | ExecutionSpawnResult::StartedTask(_) => error::unimp(
-                            "invoke_shell_function returned an unexpected spawn result",
-                        ),
-                    }
-                })
+                .run(invoke_shell_function(func_registration, cmd_context, args))
                 .await;
 
             // Update $_ after command execution.
@@ -729,7 +710,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         // where the caller observes only the invocation's last argument.
         shell.update_last_arg_variable(last_arg);
 
-        result
+        Ok(result?.into())
     }
 
     fn execute_via_external(self, path: &Path) -> Result<ExecutionSpawnResult, error::Error> {
@@ -904,24 +885,61 @@ async fn execute_builtin_command<SE: extensions::ShellExtensions>(
     let _waiting = builtin.is_program().then(|| signals.wait_for_children());
     match builtin.execute(context, args).await {
         Ok(result) => Ok(result),
-        Err(e) => {
-            // Where nobody reads what a builtin writes, the shell it runs in is sent the signal,
-            // as a program is: it ends, unless it has a trap for that or ignores it.
-            let is_unread = e
-                .as_io_error()
-                .is_some_and(|err| err.kind() == std::io::ErrorKind::BrokenPipe);
-            if is_unread {
-                let is_handled = !builtin.is_program() && signals.handles(BROKEN_PIPE);
-                if !builtin.is_program() {
-                    signals.send(BROKEN_PIPE);
-                }
-                if !is_handled {
-                    return Ok(ExecutionExitCode::BrokenPipe.into());
-                }
-            }
+        Err(e) => failed_builtin(&signals, builtin.is_program(), mark_errors_fatal, e),
+    }
+}
 
-            Err(if mark_errors_fatal { e.into_fatal() } else { e })
+/// Returns what comes of the error that a builtin ended with: a result, or that error again.
+///
+/// # Arguments
+///
+/// * `signals` - The signals of the shell it ran in.
+/// * `is_program` - Whether it's a program in bash.
+/// * `is_fatal` - Whether its errors end the shell.
+/// * `error` - The error.
+fn failed_builtin(
+    signals: &crate::signals::Signals,
+    is_program: bool,
+    is_fatal: bool,
+    error: error::Error,
+) -> Result<ExecutionResult, error::Error> {
+    // Where nobody reads what a builtin writes, the shell it runs in is sent the signal, as a
+    // program is: it ends, unless it has a trap for that or ignores it.
+    let is_unread = error
+        .as_io_error()
+        .is_some_and(|err| err.kind() == std::io::ErrorKind::BrokenPipe);
+    if is_unread {
+        let is_handled = !is_program && signals.handles(BROKEN_PIPE);
+        if !is_program {
+            signals.send(BROKEN_PIPE);
         }
+        if !is_handled {
+            return Ok(ExecutionExitCode::BrokenPipe.into());
+        }
+    }
+    Err(if is_fatal { error.into_fatal() } else { error })
+}
+
+impl<SE: extensions::ShellExtensions> Shell<SE> {
+    /// Returns what comes of the error that a builtin ended with that ran at once in this shell: a
+    /// result, or an error if it ends more than the command.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - The parameters it ran with.
+    /// * `name` - Its name.
+    /// * `error` - The error.
+    /// * `is_fatal` - Whether its errors end the shell.
+    pub(crate) fn failed_quick_builtin(
+        &self,
+        params: &ExecutionParameters,
+        name: &str,
+        error: error::Error,
+        is_fatal: bool,
+    ) -> Result<ExecutionResult, error::Error> {
+        let error = error::ErrorKind::BuiltinError(Box::new(error), name.to_owned()).into();
+        failed_builtin(self.signals(), false, is_fatal, error)
+            .or_else(|error| self.failed_command(params.try_stderr(self), error))
     }
 }
 
@@ -929,7 +947,7 @@ pub(crate) async fn invoke_shell_function(
     function: functions::Registration,
     mut context: ExecutionContext<'_, impl extensions::ShellExtensions>,
     args: impl Iterator<Item = String> + Send,
-) -> Result<ExecutionSpawnResult, error::Error> {
+) -> Result<ExecutionResult, error::Error> {
     let ast::FunctionBody(body, redirects) = &function.definition().body;
 
     // As a background job, bash runs a function without ignoring `INT`.
@@ -957,14 +975,14 @@ pub(crate) async fn invoke_shell_function(
         if !result.is_exit() {
             result.next_control_flow = ExecutionControlFlow::Normal;
         }
-        return Ok(result.into());
+        return Ok(result);
     }
 
     // A function executes within the current shell process and shares its caller's open files,
     // so the parameters are passed through by shared reference rather than cloned. This prevents
     // direct mutation of the caller's `ExecutionParameters` open-file table, though the function
     // may still change the shell's persistent open files via builtins (e.g. `exec`).
-    let result = match body.execute(&mut shell, &context.params).await {
+    let result = match interp::run_compound(body, &mut shell, &context.params).await {
         Ok(result) => {
             let trap = shell.run_return_trap(&result, Some(body), &context.params);
             trap.await.map(|leaves| leaves.unwrap_or(result))
@@ -993,7 +1011,7 @@ pub(crate) async fn invoke_shell_function(
         _ => {}
     }
 
-    Ok(result.into())
+    Ok(result)
 }
 
 pub(crate) async fn invoke_command_in_subshell_and_get_output(

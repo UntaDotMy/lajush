@@ -63,17 +63,12 @@ pub async fn new_shell_with_spawner(spawner: crate::spawner::ShellTaskSpawner) -
     new_named_shell_with_spawner(None, Vec::new(), spawner).await
 }
 
-/// The MCP core's in-process shell template: tasks admitted by
-/// `spawner`, programs started through `launcher` (which contains
-/// them), and the worker's passed-stdin variable removed from the
-/// shell's environment, as the worker removed it from its own before
-/// any command could see it. The core process's environment itself is
-/// left alone: other engines and the server still read it.
+/// The MCP core's in-process shell template: tasks admitted by `spawner`, programs started through `launcher` (which contains them), and the worker's passed-stdin variable removed from the shell's environment, as the worker removed it from its own before any command could see it. The core process's environment itself is left alone: other engines and the server still read it. @param spawner: admits its tasks. @param launcher: starts its programs.
 pub(crate) async fn new_core_shell(
     spawner: crate::spawner::ShellTaskSpawner,
     launcher: crate::psub::Launcher,
 ) -> Result<Shell, brush_core::Error> {
-    let mut shell = build_shell(None, Vec::new(), spawner, launcher).await?;
+    let mut shell = build_shell(None, Vec::new(), false, spawner, launcher).await?;
     let _ = shell.env_mut().unset(crate::worker::STDIN_VAR);
     Ok(shell)
 }
@@ -85,13 +80,14 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
 }
 
 /// The shell a process is there for: `exec` puts a program in the process's place, and the shell takes the signals the process is sent.
-/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param spawner: admits its tasks.
+/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param is_interactive: whether it is one that `bash -i` starts; @param spawner: admits its tasks.
 pub(crate) async fn new_process_shell(
     name: Option<String>,
     args: Vec<String>,
+    is_interactive: bool,
     spawner: crate::spawner::ShellTaskSpawner,
 ) -> Result<Shell, brush_core::Error> {
-    let shell = build_shell(name, args, spawner, crate::psub::Launcher::whole_process()).await?;
+    let shell = build_shell(name, args, is_interactive, spawner, crate::psub::Launcher::whole_process()).await?;
     #[cfg(unix)]
     let shell = {
         let mut shell = shell;
@@ -108,7 +104,11 @@ const LEFT: std::time::Duration = std::time::Duration::from_millis(200);
 /// Ends a shell that a process was there for. What its `>(…)` still write comes first, for they end with the process, and the programs it left in the background start; and the process ends as the shell did: by a signal where one ended it. @param shell: the shell, whose last trap has run.
 pub(crate) async fn end(shell: Shell) {
     let signals = Arc::clone(shell.signals());
-    drop(shell);
+    if crate::background::is_unused() {
+        std::mem::forget(shell);
+    } else {
+        drop(shell);
+    }
     crate::background::settle(signals.root(), LEFT).await;
     crate::background::launch(signals.root(), LEFT).await;
     #[cfg(unix)]
@@ -118,13 +118,13 @@ pub(crate) async fn end(shell: Shell) {
     }
 }
 
-/// Like [`new_named_shell`], with tasks admitted by `spawner`.
+/// Like [`new_named_shell`], with tasks admitted by `spawner`. @param name: its `$0`. @param args: its parameters. @param spawner: admits its tasks.
 pub async fn new_named_shell_with_spawner(
     name: Option<String>,
     args: Vec<String>,
     spawner: crate::spawner::ShellTaskSpawner,
 ) -> Result<Shell, brush_core::Error> {
-    build_shell(name, args, spawner, crate::psub::Launcher::default()).await
+    build_shell(name, args, false, spawner, crate::psub::Launcher::default()).await
 }
 
 /// A command that bash runs as a program.
@@ -133,10 +133,11 @@ fn program<B: Builtin<Extensions> + Send>() -> Registration<Extensions> {
 }
 
 /// Builds a shell with every built-in command registered: those that run in this process first, for the bundled ones only fill the names still free.
-/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param spawner: admits its tasks; @param launcher: starts its programs.
+/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param is_interactive: whether it is one that `bash -i` starts; @param spawner: admits its tasks; @param launcher: starts its programs.
 async fn build_shell(
     name: Option<String>,
     args: Vec<String>,
+    is_interactive: bool,
     spawner: crate::spawner::ShellTaskSpawner,
     launcher: crate::psub::Launcher,
 ) -> Result<Shell, brush_core::Error> {
@@ -144,6 +145,9 @@ async fn build_shell(
         .default_builtins(brush_builtins::BuiltinSet::BashMode)
         .shell_name(name.unwrap_or_else(|| "bash".to_owned()))
         .shell_args(args)
+        .interactive(is_interactive)
+        .profile(brush_core::ProfileLoadBehavior::Skip)
+        .rc(brush_core::RcLoadBehavior::Skip)
         .task_spawner(spawner)
         .process_launcher(launcher)
         .build()
@@ -187,6 +191,7 @@ async fn build_shell(
     builtins.register_if_absent("rev", program::<crate::rev::Rev>());
     builtins.register_if_absent("comm", program::<crate::text::comm::Comm>());
     builtins.register_if_absent("expand", program::<crate::text::tabs::Expand>());
+    builtins.register_if_absent("expr", program::<crate::text::expr::Expr>());
     builtins.register_if_absent("fold", program::<crate::text::fold::Fold>());
     builtins.register_if_absent("join", program::<crate::text::join::Join>());
     builtins.register_if_absent("nl", program::<crate::text::nl::Nl>());
@@ -197,6 +202,7 @@ async fn build_shell(
     builtins.register_if_absent("base64", program::<crate::text::basenc::Base64>());
     builtins.register_if_absent("basenc", program::<crate::text::basenc::Basenc>());
     builtins.register_if_absent("fmt", program::<crate::text::fmt::Fmt>());
+    builtins.register_if_absent("sleep", program::<crate::sleep::Sleep>());
     builtins.register_if_absent("split", program::<crate::text::split::Split>());
     builtins.register_if_absent("sum", program::<crate::text::sum::Sum>());
     builtins.register_if_absent("tac", program::<crate::text::tac::Tac>());
@@ -284,16 +290,8 @@ pub fn run(command: &str) -> u8 {
             return 2;
         }
     };
-    let runtime =
-        match tokio::runtime::Builder::new_multi_thread().enable_all().max_blocking_threads(crate::config::MAX_BLOCKING_THREADS).build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                eprintln!("lajush: cannot start runtime: {e}");
-                return 1;
-            }
-        };
-    let code = runtime.block_on(async {
-        let mut shell = match new_process_shell(None, Vec::new(), crate::spawner::ShellTaskSpawner::new(cap)).await {
+    let code = crate::driver::run(async {
+        let mut shell = match new_process_shell(None, Vec::new(), false, crate::spawner::ShellTaskSpawner::new(cap)).await {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("lajush: cannot create shell: {e}");
@@ -311,6 +309,8 @@ pub fn run(command: &str) -> u8 {
             }
         }
     });
-    crate::spawner::leave_runtime(runtime);
-    code
+    code.unwrap_or_else(|e| {
+        eprintln!("lajush: cannot start runtime: {e}");
+        1
+    })
 }

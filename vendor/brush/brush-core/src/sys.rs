@@ -31,6 +31,10 @@ pub(crate) mod tokio_tasks;
 
 pub mod fs;
 
+#[cfg(unix)]
+pub use platform::accounts;
+#[cfg(unix)]
+pub use platform::actions;
 pub use platform::async_pipe;
 #[cfg(any(unix, windows))]
 pub(crate) use platform::commands;

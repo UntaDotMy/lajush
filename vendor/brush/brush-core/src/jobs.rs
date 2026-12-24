@@ -1,8 +1,8 @@
 //! Job management
 
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt::Display;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -33,6 +33,33 @@ pub struct JobManager {
 
     /// Whether the shell is a command or process substitution, or part of one.
     is_substitution: bool,
+
+    /// What was looked at of the list, for the host to keep.
+    pub seen: Seen,
+}
+
+/// What a host has looked at of a shell's list of jobs, so that it needn't look at all of a long
+/// one for each command that asks about a job.
+#[derive(Clone, Default)]
+pub struct Seen {
+    /// How many jobs from the start of the list were looked at.
+    pub jobs: usize,
+
+    /// When the shell had last waited by then.
+    pub waited: Option<Instant>,
+
+    /// How many jobs a signal had ended by then, in the whole process; nothing if one of those
+    /// that were looked at may yet be news even if that stays the same.
+    pub ended: Option<u64>,
+
+    /// Where on the list the jobs are that have been told of.
+    pub told: Range<usize>,
+
+    /// How many jobs were taken off since the list was last gone through for them.
+    pub gone: usize,
+
+    /// Where on the list a job was last found.
+    pub found: usize,
 }
 
 /// A job of the shell that a subshell comes from. A forked bash still lists its
@@ -49,7 +76,7 @@ pub struct InheritedJob {
     pub is_prev: bool,
 
     /// The command line of the job.
-    pub command_line: String,
+    pub command_line: Arc<str>,
 
     /// What the host knows of the job.
     pub info: Arc<dyn tasks::JobInfo>,
@@ -134,7 +161,7 @@ impl JobManager {
         reason = "push() guarantees the vector length is >= 1"
     )]
     pub fn add_as_current(&mut self, mut job: Job) -> &Job {
-        for j in &mut self.jobs {
+        for j in self.jobs.iter_mut().rev() {
             if matches!(j.annotation, JobAnnotation::Current) {
                 j.annotation = JobAnnotation::Previous;
                 break;
@@ -153,9 +180,10 @@ impl JobManager {
             self.jobs.pop();
         }
 
-        let own = self.jobs.iter().map(|j| j.id);
-        let inherited = self.inherited.iter().map(|j| j.id);
-        job.id = own.chain(inherited).max().unwrap_or_default() + 1;
+        // Each has a higher number than all before it.
+        let own = self.jobs.last().map(|j| j.id);
+        let inherited = self.inherited.last().map(|j| j.id);
+        job.id = own.max(inherited).unwrap_or_default() + 1;
         job.annotation = JobAnnotation::Current;
         self.jobs.push(job);
 
@@ -178,11 +206,39 @@ impl JobManager {
             })
         });
         Self {
-            jobs: Vec::new(),
             inherited: self.inherited.iter().cloned().chain(own).collect(),
+            ..self.for_subshell_without_jobs()
+        }
+    }
+
+    /// Returns a job manager for a subshell that doesn't list the jobs of its parent.
+    pub(crate) fn for_subshell_without_jobs(&self) -> Self {
+        Self {
+            jobs: Vec::new(),
+            inherited: Vec::new(),
             last_background: self.last_background.clone(),
             is_substitution: self.is_substitution,
+            seen: Seen::default(),
         }
+    }
+
+    /// Notes that the shell has told of a job that it's over.
+    ///
+    /// # Arguments
+    ///
+    /// * `place` - Its place on the list.
+    pub fn tell(&mut self, place: usize) {
+        let Some(job) = self.jobs.get_mut(place) else {
+            return;
+        };
+        job.state = JobState::Done;
+        job.told = Some(Instant::now());
+        let told = &mut self.seen.told;
+        *told = if told.start == told.end {
+            place..place + 1
+        } else {
+            told.start.min(place)..told.end.max(place + 1)
+        };
     }
 
     /// Notes that the shell is a command or process substitution.
@@ -211,12 +267,6 @@ impl JobManager {
     pub fn is_last_background(&self, info: &Arc<dyn tasks::JobInfo>) -> bool {
         let last = self.last_background.as_ref();
         last.is_some_and(|last| Arc::ptr_eq(last, info))
-    }
-
-    /// Forgets the jobs of the shell this one is a subshell of. As in bash, only a command or
-    /// process substitution, and `jobs` as a stage of a pipeline, list them.
-    pub(crate) fn forget_inherited(&mut self) {
-        self.inherited.clear();
     }
 
     /// Returns the jobs of the shell this one is a subshell of, as they were when it
@@ -404,7 +454,7 @@ pub struct Job {
     pub id: usize,
 
     /// The command line of the job.
-    pub command_line: String,
+    pub command_line: Arc<str>,
 
     /// The current operational state of the job.
     pub state: JobState,
@@ -443,7 +493,7 @@ impl Job {
     /// * `children` - The job's known child processes.
     /// * `command_line` - The command line of the job.
     /// * `state` - The current operational state of the job.
-    pub(crate) fn new<I>(tasks: I, command_line: String, state: JobState) -> Self
+    pub(crate) fn new<I>(tasks: I, command_line: Arc<str>, state: JobState) -> Self
     where
         I: IntoIterator<Item = JobTask>,
     {
@@ -463,16 +513,6 @@ impl Job {
             is_unmarked: false,
             result: None,
         }
-    }
-
-    /// Returns a pid-style string for the job.
-    pub fn to_pid_style_string(&self) -> String {
-        let display_pid = self
-            .representative_pid()
-            .map_or(Cow::Borrowed("<pid unknown>"), |pid| {
-                Cow::Owned(pid.to_string())
-            });
-        std::format!("[{}]{}\t{}", self.id, self.annotation, display_pid)
     }
 
     /// Returns the annotation of the job.

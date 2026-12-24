@@ -11,12 +11,15 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 MARKER = "@@LAJUSH-BENCH-END@@"
 CALL_TIMEOUT_S = 30
+# A server that says nothing for so long has hung: the slowest answer takes about 20 s.
+WARM_TIMEOUT_S = 90
 
 COMMANDS = [
     ("true", "$null", ""),
@@ -152,6 +155,51 @@ def cold_mcp(exe, arg, work, env, cmd, factory=None):
             server.close()
 
 
+class Patience:
+    """Ends a server that has hung, so that its lane fails by name and the run goes on. One thread for all, as one a call would be measured too."""
+
+    waits = {}
+    starting = threading.Lock()
+    is_on = False
+
+    def __init__(self, child, seconds=WARM_TIMEOUT_S):
+        """@param child: the server. @param seconds: how long it may say nothing."""
+        self.child, self.seconds, self.is_over = child, seconds, False
+        with Patience.starting:
+            if not Patience.is_on:
+                Patience.is_on = True
+                threading.Thread(target=Patience.watch, daemon=True).start()
+
+    def __enter__(self):
+        """Starts to wait."""
+        Patience.waits[self] = time.monotonic() + self.seconds
+        return self
+
+    def __exit__(self, kind, fault, trace):
+        """The answer came, or the server ended. @param kind: a failure's type. @param fault: it. @param trace: where."""
+        Patience.waits.pop(self, None)
+        if self.is_over:
+            raise RuntimeError(f"no answer in {self.seconds} s, ended") from fault
+
+    @staticmethod
+    def watch():
+        """Looks once a second for a server that is late."""
+        while True:
+            time.sleep(1)
+            for wait, until in list(Patience.waits.items()):
+                if time.monotonic() > until and not wait.is_over:
+                    wait.is_over = True
+                    on_hang(wait.child)
+                    wait.child.kill()
+
+
+def on_hang(child):
+    """Runs the program that `LAJUSH_BENCH_ON_HANG` names, with the number of a server that has hung. @param child: the server."""
+    program = os.environ.get("LAJUSH_BENCH_ON_HANG")
+    if program:
+        subprocess.run([sys.executable, program, str(child.pid)], timeout=300, check=False)
+
+
 class Mcp:
     """One MCP stdio server (lajush arg 'command', fastsh arg 'cmd')."""
 
@@ -163,6 +211,7 @@ class Mcp:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self.next_id = 1
+        self.patience = Patience(self.child)
         self.request("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "bench", "version": "0"}})
@@ -175,15 +224,16 @@ class Mcp:
     def request(self, method, params):
         rid = self.next_id
         self.next_id += 1
-        self.send({"jsonrpc": "2.0", "id": rid, "method": method,
-                   "params": params})
-        while True:
-            line = self.child.stdout.readline()
-            if not line:
-                raise RuntimeError("MCP server ended")
-            reply = json.loads(line)
-            if reply.get("id") == rid:
-                return reply
+        with self.patience:
+            self.send({"jsonrpc": "2.0", "id": rid, "method": method,
+                       "params": params})
+            while True:
+                line = self.child.stdout.readline()
+                if not line:
+                    raise RuntimeError("MCP server ended")
+                reply = json.loads(line)
+                if reply.get("id") == rid:
+                    return reply
 
     def call_tool(self, name, arguments):
         """@param name: tool name. @param arguments: tool arguments."""
@@ -245,6 +295,7 @@ class WarmShell:
         self.child = subprocess.Popen(
             argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, bufsize=1)
+        self.patience = Patience(self.child)
 
     def call(self, cmd):
         if self.dead or self.child.poll() is not None:
@@ -264,21 +315,22 @@ class WarmShell:
             self.dead = True
             raise
         text = []
-        while True:
-            line = self.child.stdout.readline()
-            if not line:
-                self.dead = True
-                raise RuntimeError("warm shell ended before marker")
-            stripped = line.strip()
-            if stripped.startswith(marker + ":"):
-                status = stripped[len(marker) + 1:]
-                joined = "".join(text)
-                detail = None
-                if status != "0":
-                    detail = (f"exit status {status}; "
-                              f"output={snippet(joined)}")
-                return joined, status != "0", detail
-            text.append(line)
+        with self.patience:
+            while True:
+                line = self.child.stdout.readline()
+                if not line:
+                    self.dead = True
+                    raise RuntimeError("warm shell ended before marker")
+                stripped = line.strip()
+                if stripped.startswith(marker + ":"):
+                    status = stripped[len(marker) + 1:]
+                    joined = "".join(text)
+                    detail = None
+                    if status != "0":
+                        detail = (f"exit status {status}; "
+                                  f"output={snippet(joined)}")
+                    return joined, status != "0", detail
+                text.append(line)
 
     def close(self):
         try:

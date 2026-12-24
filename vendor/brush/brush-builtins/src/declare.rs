@@ -1,8 +1,10 @@
 use itertools::Itertools;
+use std::collections::BTreeMap;
 use std::io::Write;
 
 use brush_core::{
     ErrorKind, ExecutionResult, builtins,
+    elements::Elements,
     env::{self, EnvironmentLookup, EnvironmentScope},
     functions::Registration,
     parser::ast,
@@ -264,7 +266,12 @@ impl DeclareCommand {
                 // For some reason, bash does not print an error message in this case.
                 Ok(false)
             }
-        } else if let Some(variable) = context.shell.env().get_using_policy(name, lookup) {
+        } else if let Some(variable) = context
+            .shell
+            .env()
+            .get_using_policy(name, lookup)
+            .filter(|var| !matches!(verb, DeclareVerb::Local) || !var.is_given())
+        {
             let mut cs = variable.attribute_flags(context.shell);
             if cs.is_empty() {
                 cs.push('-');
@@ -373,6 +380,12 @@ impl DeclareCommand {
             return Ok(true);
         }
 
+        let gives_attribute =
+            self.make_exported.contains(&true) || self.make_readonly.contains(&true);
+        if matches!(verb, DeclareVerb::Readonly) || (gives_attribute && !place.is_local) {
+            context.shell.env_mut().keep_given(&declared.name)?;
+        }
+
         // A function's own variable can't stand in for a global one that is readonly.
         let env = context.shell.env();
         let existing = env.get_using_policy(&declared.name, place.lookup);
@@ -466,16 +479,26 @@ impl DeclareCommand {
         change: Change<'_>,
     ) -> Result<(), brush_core::Error> {
         if let Some(var) = env.get_mut_using_policy(&name, place.lookup) {
-            return change.apply(var, false);
+            let is_declared = !matches!(change.verb, DeclareVerb::Readonly);
+            let command = change.command;
+            let keeps = !is_declared
+                || command.make_exported.contains(&true)
+                || command.make_readonly.contains(&true);
+            if place.is_local {
+                var.declare_local(change.array_type);
+            }
+            change.apply(var, false)?;
+            if keeps {
+                env.outlast_command(&name, is_declared);
+            }
+            return Ok(());
         }
 
-        // `local -I x`, `declare -I x`: a new variable of the function starts as the one it hides.
-        let hidden = env
-            .get_own(&name)
-            .filter(|_| place.inherits)
-            .map(|(_, var)| var.clone());
-        let mut var = hidden
-            .unwrap_or_else(|| ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped)));
+        let hidden = env.get_own(&name).filter(|_| place.is_local);
+        let mut var = hidden.map_or_else(
+            || ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped)),
+            |(scope, hidden)| Self::hide(hidden, scope, place, change.array_type),
+        );
         change.apply(&mut var, true)?;
         let scope = if place.is_local {
             EnvironmentScope::Local
@@ -483,6 +506,38 @@ impl DeclareCommand {
             EnvironmentScope::Global
         };
         env.add(name, var, scope)
+    }
+
+    /// Returns what a new variable of a function starts as. It's exported if the one it hides is,
+    /// and has the value that was set for the function's command alone (`x=1 f`).
+    ///
+    /// # Arguments
+    ///
+    /// * `hidden` - The variable it hides.
+    /// * `scope` - The scope of that.
+    /// * `place` - Where the new one is.
+    /// * `array_type` - The kind of array it becomes.
+    fn hide(
+        hidden: &ShellVariable,
+        scope: EnvironmentScope,
+        place: &Place,
+        array_type: ShellValueUnsetType,
+    ) -> ShellVariable {
+        if place.inherits {
+            return hidden.clone().not_given();
+        }
+        let is_of_command = matches!(scope, EnvironmentScope::Command) || hidden.was_given();
+        let var = ShellVariable::new(match array_type {
+            _ if !is_of_command => ShellValue::Unset(ShellValueUnsetType::Untyped),
+            ShellValueUnsetType::Untyped => hidden.value().clone(),
+            ShellValueUnsetType::IndexedArray => ShellValue::IndexedArray(Elements::default()),
+            ShellValueUnsetType::AssociativeArray => ShellValue::AssociativeArray(BTreeMap::new()),
+        });
+        if hidden.is_exported() {
+            var.exported()
+        } else {
+            var
+        }
     }
 
     /// Returns where a declaration makes its variable.
@@ -707,12 +762,15 @@ impl DeclareCommand {
 
         // We start by excluding all variables that are not enumerable.
         #[expect(clippy::type_complexity)]
-        let mut filters: Vec<Box<dyn Fn((&String, &ShellVariable)) -> bool>> =
+        let mut filters: Vec<Box<dyn Fn((&str, &ShellVariable)) -> bool>> =
             vec![Box::new(|(_, v)| v.is_enumerable())];
 
         // Add filters depending on verb.
         if matches!(verb, DeclareVerb::Readonly) {
             filters.push(Box::new(|(_, v)| v.is_readonly()));
+        }
+        if matches!(verb, DeclareVerb::Local) {
+            filters.push(Box::new(|(_, v)| !v.is_given()));
         }
 
         // Add filters depending on attribute flags. Only `-X` filters; `+X` doesn't.

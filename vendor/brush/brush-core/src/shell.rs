@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::shared::Shared;
 use crate::{
     ExecutionControlFlow, ExecutionResult, builtins, env::ShellEnvironment, error, extensions,
     functions, interfaces, jobs, keywords, openfiles, options::RuntimeOptions, pathcache,
@@ -41,6 +42,8 @@ mod job_control;
 mod parsing;
 mod prompts;
 mod readline;
+mod restricted;
+mod session;
 mod state;
 mod traps;
 
@@ -88,6 +91,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     command_text: String,
 
+    /// What the quick way to run commands uses over and over.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) scratch: crate::quick::Scratch,
+
     /// The text of the command that gave the shell the commands it's running, as `eval` does: the
     /// outermost one. `$BASH_COMMAND` is that again once the shell is done with them.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -104,6 +111,14 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// `$?` when a signal ended the shell, which its `EXIT` trap sees, as in bash.
     #[cfg_attr(feature = "serde", serde(skip))]
     status_when_ended: Option<u8>,
+
+    /// Whether a login shell has followed the file it follows when it's left.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    has_logged_out: bool,
+
+    /// Whether the shell runs the files it reads when it starts, of which an error ends one alone.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    is_starting: bool,
 
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
@@ -135,7 +150,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     jobs: jobs::JobManager,
 
     /// Shell aliases.
-    aliases: HashMap<String, String>,
+    aliases: Shared<HashMap<String, String>>,
 
     /// The status of the last completed command.
     last_exit_status: u8,
@@ -158,7 +173,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     name: Option<String>,
 
     /// Positional shell arguments (not including shell name).
-    args: Vec<String>,
+    args: Shared<Vec<String>>,
 
     /// Shell version
     version: Option<String>,
@@ -170,10 +185,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     call_stack: crate::callstack::CallStack,
 
     /// Directory stack used by pushd et al.
-    directory_stack: Vec<PathBuf>,
+    directory_stack: Shared<Vec<PathBuf>>,
 
     /// Programmable completion state.
-    completion: crate::completion::State,
+    completion: Shared<crate::completion::State>,
 
     /// Shell built-in commands.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -205,11 +220,39 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     key_bindings: Option<KeyBindingsHelper>,
 
     /// History of commands executed in the shell.
-    history: crate::history::History,
+    history: Shared<crate::history::History>,
 }
 
 impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
     fn clone(&self) -> Self {
+        self.copy_with(self.jobs.for_subshell())
+    }
+}
+
+impl<SE: extensions::ShellExtensions> Shell<SE> {
+    /// Returns a copy of the shell for a subshell, as `clone` does. The copy takes room on the
+    /// stack only while it's made, for a shell takes kilobytes and its subshells nest.
+    #[inline(never)]
+    #[must_use]
+    pub fn to_subshell(&self) -> Box<Self> {
+        Box::new(self.clone())
+    }
+
+    /// Returns a copy of the shell for a subshell that doesn't list this shell's jobs. As in
+    /// bash, only a command or process substitution, and `jobs` as a stage of a pipeline, list
+    /// them. The time it takes doesn't depend on how many jobs there are.
+    #[inline(never)]
+    #[must_use]
+    pub(crate) fn to_subshell_without_jobs(&self) -> Box<Self> {
+        Box::new(self.copy_with(self.jobs.for_subshell_without_jobs()))
+    }
+
+    /// Returns a copy of the shell for a subshell.
+    ///
+    /// # Arguments
+    ///
+    /// * `jobs` - The jobs the subshell knows.
+    fn copy_with(&self, jobs: crate::jobs::JobManager) -> Self {
         Self {
             error_formatter: self.error_formatter.clone(),
             process_launcher: self.process_launcher.clone(),
@@ -218,10 +261,13 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             traps: self.traps.for_subshell(&self.options),
             loop_depth: self.loop_depth,
             command_text: self.command_text.clone(),
+            scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
             status_before_return: self.status_before_return,
             status_when_ended: None,
+            has_logged_out: self.has_logged_out,
+            is_starting: self.is_starting,
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
@@ -229,7 +275,7 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             env: self.env.clone(),
             funcs: self.funcs.clone(),
             options: self.options.clone(),
-            jobs: self.jobs.for_subshell(),
+            jobs,
             aliases: self.aliases.clone(),
             last_exit_status: self.last_exit_status,
             last_exit_status_change_count: self.last_exit_status_change_count,
@@ -264,16 +310,6 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             depth: self.depth + 1,
             command_number: self.command_number,
         }
-    }
-}
-
-impl<SE: extensions::ShellExtensions> Shell<SE> {
-    /// Returns a copy of the shell for a subshell, as `clone` does. The copy takes room on the
-    /// stack only while it's made, for a shell takes kilobytes and its subshells nest.
-    #[inline(never)]
-    #[must_use]
-    pub fn to_subshell(&self) -> Box<Self> {
-        Box::new(self.clone())
     }
 
     /// Returns a copy of the shell that's a main shell itself, not a subshell of this one. A
@@ -329,7 +365,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             open_files: openfiles::OpenFiles::new(),
             options: runtime_options,
             name: options.shell_name,
-            args: options.shell_args.unwrap_or_default(),
+            args: options.shell_args.unwrap_or_default().into(),
             version: options.shell_version,
             product_display_str: options.shell_product_display_str,
             working_dir: crate::sys::fs::shell_path(
@@ -381,6 +417,73 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     pub fn set_current_cmd(&mut self, cmd: &impl brush_parser::ast::Node) {
         self.call_stack
             .set_current_pos(cmd.location().map(|span| span.start), cmd.line());
+    }
+
+    /// Has the pipeline that ran last be one of a single command.
+    ///
+    /// # Arguments
+    ///
+    /// * `status` - The command's status.
+    pub(crate) fn set_only_pipeline_status(&mut self, status: u8) {
+        self.last_pipeline_statuses.clear();
+        self.last_pipeline_statuses.push(status);
+    }
+
+    /// Whether [`Self::set_text`] can set a variable.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name, a valid one.
+    pub fn takes_text(&self, name: &str) -> bool {
+        self.env.is_plain_or_new(name)
+    }
+
+    /// Sets a variable to a text, as an assignment does. Returns whether that was all there is to
+    /// it; if not, nothing has been done: the variable is an array, a reference or has an attribute.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name, a valid one.
+    /// * `text` - The text.
+    pub fn set_text(&mut self, name: &str, text: &str) -> bool {
+        let Some(value) = self.env.plain_or_new(name) else {
+            return false;
+        };
+        value.clear();
+        crate::rawbytes::append(value, text);
+        true
+    }
+
+    /// Updates where the currently executing command is.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - Where it starts, if that's known.
+    /// * `line` - The line it's said to be on.
+    pub(crate) fn set_current_position(
+        &mut self,
+        position: Option<std::sync::Arc<crate::SourcePosition>>,
+        line: Option<usize>,
+    ) {
+        self.call_stack.set_current_pos(position, line);
+    }
+
+    /// Updates `$_` as [`Self::update_last_arg_variable`] does, in the variable that is there if it
+    /// can be.
+    ///
+    /// # Arguments
+    ///
+    /// * `last` - The last argument.
+    pub(crate) fn set_last_argument(&mut self, last: &str) {
+        if let Some((crate::env::EnvironmentScope::Global, var)) = self.env.get_own_mut("_")
+            && !var.is_exported()
+            && let Some(text) = var.text_mut()
+        {
+            text.clear();
+            crate::rawbytes::append(text, last);
+            return;
+        }
+        self.update_last_arg_variable(Some(last.to_owned()));
     }
 
     /// Updates the `$_` shell variable (last-argument of the previous simple
