@@ -487,116 +487,116 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p c/d c/e && cd c && touch a.txt b.tar B.TAR c.gz README x~ 'a b' \"it's\" && TERM=xterm ls --color",
-      "stdout": "B.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n",
+      "cmd": "mkdir -p c/d c/e && cd c && touch a.txt b.tar C.TAR c.gz README x~ 'a b' \"it's\" && TERM=xterm ls --color",
+      "stdout": "C.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM= ls --color",
-      "stdout": "B.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
+      "stdout": "C.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM=dumb ls --color",
-      "stdout": "B.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
+      "stdout": "C.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM=dumb COLORTERM=1 ls --color",
-      "stdout": "B.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n",
+      "stdout": "C.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM=dumb COLORTERM= ls --color",
-      "stdout": "B.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
+      "stdout": "C.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM=xterm ls --color=auto; TERM=xterm ls --color=tty --color=never; TERM=xterm ls --color=bogus",
-      "stdout": "B.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
+      "stdout": "C.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
       "stderr": "ls: invalid argument ‘bogus’ for ‘--color’\nValid arguments are:\n  - ‘always’, ‘yes’, ‘force’\n  - ‘never’, ‘no’, ‘none’\n  - ‘auto’, ‘tty’, ‘if-tty’\nTry 'ls --help' for more information.\n",
       "status": 1
     },
     {
       "cmd": "cd c; TERM=xterm ls --color=always -C -w 40; TERM=xterm ls --color -x -w 40; TERM=xterm ls --color -m -w 30; TERM=xterm ls --color -C -w 0",
-      "stdout": "B.TAR   a b    b.tar  \u001b[0m\u001b[01;34md\u001b[0m  it's\nREADME  a.txt  c.gz   \u001b[01;34me\u001b[0m  x~\nB.TAR  README  a b   a.txt  b.tar  c.gz\n\u001b[0m\u001b[01;34md\u001b[0m      \u001b[01;34me\u001b[0m       it's  x~\nB.TAR, README, a b, a.txt,\nb.tar, c.gz, \u001b[0m\u001b[01;34md\u001b[0m, \u001b[01;34me\u001b[0m, it's, x~\nB.TAR  README  a b  a.txt  b.tar  c.gz  \u001b[0m\u001b[01;34md\u001b[0m  \u001b[01;34me\u001b[0m  it's  x~\n",
+      "stdout": "C.TAR   a b    b.tar  \u001b[0m\u001b[01;34md\u001b[0m  it's\nREADME  a.txt  c.gz   \u001b[01;34me\u001b[0m  x~\nC.TAR  README  a b   a.txt  b.tar  c.gz\n\u001b[0m\u001b[01;34md\u001b[0m      \u001b[01;34me\u001b[0m       it's  x~\nC.TAR, README, a b, a.txt,\nb.tar, c.gz, \u001b[0m\u001b[01;34md\u001b[0m, \u001b[01;34me\u001b[0m, it's, x~\nC.TAR  README  a b  a.txt  b.tar  c.gz  \u001b[0m\u001b[01;34md\u001b[0m  \u001b[01;34me\u001b[0m  it's  x~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM=xterm ls --color -C -w 40 -T 4; TERM=xterm ls --color -F; TERM=xterm ls --color -p; TERM=xterm ls --color -Q -d d e",
-      "stdout": "B.TAR   a b    b.tar  \u001b[0m\u001b[01;34md\u001b[0m  it's\nREADME  a.txt  c.gz   \u001b[01;34me\u001b[0m  x~\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m/\n\u001b[01;34me\u001b[0m/\nit's\nx~\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m/\n\u001b[01;34me\u001b[0m/\nit's\nx~\n\u001b[0m\u001b[01;34m\"d\"\u001b[0m\n\u001b[01;34m\"e\"\u001b[0m\n",
+      "stdout": "C.TAR   a b    b.tar  \u001b[0m\u001b[01;34md\u001b[0m  it's\nREADME  a.txt  c.gz   \u001b[01;34me\u001b[0m  x~\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m/\n\u001b[01;34me\u001b[0m/\nit's\nx~\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m/\n\u001b[01;34me\u001b[0m/\nit's\nx~\n\u001b[0m\u001b[01;34m\"d\"\u001b[0m\n\u001b[01;34m\"e\"\u001b[0m\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM=xterm ls --color -R; TERM=xterm ls --color .. | head -n 3; TERM=xterm ls --color d nosuch e",
-      "stdout": ".:\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\n./d:\n\n./e:\na b.txt\nall.bin\nbad.txt\nd:\n\ne:\n",
+      "stdout": ".:\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\n./d:\n\n./e:\na b.txt\nall.bin\nbad.txt\nd:\n\ne:\n",
       "stderr": "ls: cannot access 'nosuch': No such file or directory\n",
       "status": 2
     },
     {
       "cmd": "cd c; TERM=xterm ls --color --zero; TERM=xterm ls --zero --color d; TERM=xterm ls -f --color d | sed 's/^.\\[0m//' | sort; TERM=xterm ls --color -f d | sed 's/^.\\[0m//' | sort",
-      "stdout": "B.TAR\u0000README\u0000a b\u0000a.txt\u0000b.tar\u0000c.gz\u0000d\u0000e\u0000it's\u0000x~\u0000\u001b[01;34m.\u001b[0m\n\u001b[01;34m..\u001b[0m\n\u001b[01;34m.\u001b[0m\n\u001b[01;34m..\u001b[0m\n",
+      "stdout": "C.TAR\u0000README\u0000a b\u0000a.txt\u0000b.tar\u0000c.gz\u0000d\u0000e\u0000it's\u0000x~\u0000\u001b[01;34m.\u001b[0m\n\u001b[01;34m..\u001b[0m\n\u001b[01;34m.\u001b[0m\n\u001b[01;34m..\u001b[0m\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; TERM=xterm ls --color --group-directories-first; TERM=xterm ls --color -C -w 12; TERM=xterm ls --color -m -w 9",
-      "stdout": "\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nit's\nx~\nB.TAR   c.gz\nREADME  \u001b[0m\u001b[01;34md\u001b[0m\na b     \u001b[01;34me\u001b[0m\na.txt   it's\nb.tar   x~\nB.TAR,\nREADME,\na b,\na.txt,\nb.tar,\nc.gz, \u001b[0m\u001b[01;34md\u001b[0m,\n\u001b[01;34me\u001b[0m, it's,\nx~\n",
+      "stdout": "\u001b[0m\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nit's\nx~\nC.TAR   c.gz\nREADME  \u001b[0m\u001b[01;34md\u001b[0m\na b     \u001b[01;34me\u001b[0m\na.txt   it's\nb.tar   x~\nC.TAR,\nREADME,\na b,\na.txt,\nb.tar,\nc.gz, \u001b[0m\u001b[01;34md\u001b[0m,\n\u001b[01;34me\u001b[0m, it's,\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -C -w 40; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -m -w 30",
-      "stdout": "\u001b[0m\u001b[1m\u001b[m\u001b[2mB.TAR\u001b[0m\n\u001b[1m\u001b[m\u001b[4mREADME\u001b[0m\n\u001b[1m\u001b[m\u001b[7ma b\u001b[0m\n\u001b[1m\u001b[m\u001b[7ma.txt\u001b[0m\n\u001b[1m\u001b[m\u001b[1mb.tar\u001b[0m\n\u001b[1m\u001b[m\u001b[3mc.gz\u001b[0m\n\u001b[1m\u001b[m\u001b[01;34md\u001b[0m\n\u001b[1m\u001b[m\u001b[01;34me\u001b[0m\n\u001b[1m\u001b[m\u001b[7mit's\u001b[0m\n\u001b[1m\u001b[m\u001b[9mx~\u001b[0m\n\u001b[0m\u001b[1m\u001b[m\u001b[2mB.TAR\u001b[0m   \u001b[1m\u001b[m\u001b[7ma b\u001b[0m    \u001b[1m\u001b[m\u001b[1mb.tar\u001b[0m  \u001b[1m\u001b[m\u001b[01;34md\u001b[0m  \u001b[1m\u001b[m\u001b[7mit's\u001b[0m\n\u001b[1m\u001b[m\u001b[4mREADME\u001b[0m  \u001b[1m\u001b[m\u001b[7ma.txt\u001b[0m  \u001b[1m\u001b[m\u001b[3mc.gz\u001b[0m   \u001b[1m\u001b[m\u001b[01;34me\u001b[0m  \u001b[1m\u001b[m\u001b[9mx~\u001b[0m\n\u001b[0m\u001b[1m\u001b[m\u001b[2mB.TAR\u001b[0m, \u001b[1m\u001b[m\u001b[4mREADME\u001b[0m, \u001b[1m\u001b[m\u001b[7ma b\u001b[0m, \u001b[1m\u001b[m\u001b[7ma.txt\u001b[0m,\n\u001b[1m\u001b[m\u001b[1mb.tar\u001b[0m, \u001b[1m\u001b[m\u001b[3mc.gz\u001b[0m, \u001b[1m\u001b[m\u001b[01;34md\u001b[0m, \u001b[1m\u001b[m\u001b[01;34me\u001b[0m, \u001b[1m\u001b[m\u001b[7mit's\u001b[0m, \u001b[1m\u001b[m\u001b[9mx~\u001b[0m\n",
+      "stdout": "\u001b[0m\u001b[1m\u001b[m\u001b[2mC.TAR\u001b[0m\n\u001b[1m\u001b[m\u001b[4mREADME\u001b[0m\n\u001b[1m\u001b[m\u001b[7ma b\u001b[0m\n\u001b[1m\u001b[m\u001b[7ma.txt\u001b[0m\n\u001b[1m\u001b[m\u001b[1mb.tar\u001b[0m\n\u001b[1m\u001b[m\u001b[3mc.gz\u001b[0m\n\u001b[1m\u001b[m\u001b[01;34md\u001b[0m\n\u001b[1m\u001b[m\u001b[01;34me\u001b[0m\n\u001b[1m\u001b[m\u001b[7mit's\u001b[0m\n\u001b[1m\u001b[m\u001b[9mx~\u001b[0m\n\u001b[0m\u001b[1m\u001b[m\u001b[2mC.TAR\u001b[0m   \u001b[1m\u001b[m\u001b[7ma b\u001b[0m    \u001b[1m\u001b[m\u001b[1mb.tar\u001b[0m  \u001b[1m\u001b[m\u001b[01;34md\u001b[0m  \u001b[1m\u001b[m\u001b[7mit's\u001b[0m\n\u001b[1m\u001b[m\u001b[4mREADME\u001b[0m  \u001b[1m\u001b[m\u001b[7ma.txt\u001b[0m  \u001b[1m\u001b[m\u001b[3mc.gz\u001b[0m   \u001b[1m\u001b[m\u001b[01;34me\u001b[0m  \u001b[1m\u001b[m\u001b[9mx~\u001b[0m\n\u001b[0m\u001b[1m\u001b[m\u001b[2mC.TAR\u001b[0m, \u001b[1m\u001b[m\u001b[4mREADME\u001b[0m, \u001b[1m\u001b[m\u001b[7ma b\u001b[0m, \u001b[1m\u001b[m\u001b[7ma.txt\u001b[0m,\n\u001b[1m\u001b[m\u001b[1mb.tar\u001b[0m, \u001b[1m\u001b[m\u001b[3mc.gz\u001b[0m, \u001b[1m\u001b[m\u001b[01;34md\u001b[0m, \u001b[1m\u001b[m\u001b[01;34me\u001b[0m, \u001b[1m\u001b[m\u001b[7mit's\u001b[0m, \u001b[1m\u001b[m\u001b[9mx~\u001b[0m\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; LS_COLORS='no=35:di=\\e[1:ec=\\033[m:*b=^A\\x41;^?:lc=<:rc=>' ls --color; LS_COLORS='no=35:lc=<:rc=>:rs=9' ls --color -C -w 40",
-      "stdout": "\u001b[m<35>B.TAR\u001b[m\n<35>README\u001b[m\n<35><><\u0001A;\u007f?>a b\u001b[m\n<35>a.txt\u001b[m\n<35>b.tar\u001b[m\n<35>c.gz\u001b[m\n<35><><\u001b[1>d\u001b[m\n<35><><\u001b[1>e\u001b[m\n<35>it's\u001b[m\n<35>x~\u001b[m\n<><9><35>B.TAR<9>   <35>a b<9>    <35>b.tar<9>  <35><><01;34>d<9>  <35>it's<9>\n<35>README<9>  <35>a.txt<9>  <35>c.gz<9>   <35><><01;34>e<9>  <35>x~<9>\n<>",
+      "stdout": "\u001b[m<35>C.TAR\u001b[m\n<35>README\u001b[m\n<35><><\u0001A;\u007f?>a b\u001b[m\n<35>a.txt\u001b[m\n<35>b.tar\u001b[m\n<35>c.gz\u001b[m\n<35><><\u001b[1>d\u001b[m\n<35><><\u001b[1>e\u001b[m\n<35>it's\u001b[m\n<35>x~\u001b[m\n<><9><35>C.TAR<9>   <35>a b<9>    <35>b.tar<9>  <35><><01;34>d<9>  <35>it's<9>\n<35>README<9>  <35>a.txt<9>  <35>c.gz<9>   <35><><01;34>e<9>  <35>x~<9>\n<>",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; LS_COLORS='rs=:*.txt=36' ls --color; LS_COLORS='*.tar=31:*.TAR=31' ls --color; LS_COLORS='*.tar=31:*.TAR=32:*.tar=33' ls --color",
-      "stdout": "B.TAR\nREADME\na b\n\u001b[m\u001b[36ma.txt\u001b[m\nb.tar\nc.gz\n\u001b[01;34md\u001b[m\n\u001b[01;34me\u001b[m\nit's\nx~\n\u001b[0m\u001b[31mB.TAR\u001b[0m\nREADME\na b\na.txt\n\u001b[31mb.tar\u001b[0m\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\u001b[0m\u001b[32mB.TAR\u001b[0m\nREADME\na b\na.txt\n\u001b[33mb.tar\u001b[0m\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n",
+      "stdout": "C.TAR\nREADME\na b\n\u001b[m\u001b[36ma.txt\u001b[m\nb.tar\nc.gz\n\u001b[01;34md\u001b[m\n\u001b[01;34me\u001b[m\nit's\nx~\n\u001b[0m\u001b[31mC.TAR\u001b[0m\nREADME\na b\na.txt\n\u001b[31mb.tar\u001b[0m\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\u001b[0m\u001b[32mC.TAR\u001b[0m\nREADME\na b\na.txt\n\u001b[33mb.tar\u001b[0m\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; LS_COLORS='*.tar=31:*.Tar=31:*.TAR=32' ls --color; LS_COLORS='*r=31:*.tar=32:*R=33' ls --color; LS_COLORS='*=36' ls --color",
-      "stdout": "\u001b[0m\u001b[32mB.TAR\u001b[0m\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\u001b[0m\u001b[33mB.TAR\u001b[0m\nREADME\na b\na.txt\n\u001b[32mb.tar\u001b[0m\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\u001b[0m\u001b[36mB.TAR\u001b[0m\n\u001b[36mREADME\u001b[0m\n\u001b[36ma b\u001b[0m\n\u001b[36ma.txt\u001b[0m\n\u001b[36mb.tar\u001b[0m\n\u001b[36mc.gz\u001b[0m\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\n\u001b[36mit's\u001b[0m\n\u001b[36mx~\u001b[0m\n",
+      "stdout": "\u001b[0m\u001b[32mC.TAR\u001b[0m\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\u001b[0m\u001b[33mC.TAR\u001b[0m\nREADME\na b\na.txt\n\u001b[32mb.tar\u001b[0m\nc.gz\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\nit's\nx~\n\u001b[0m\u001b[36mC.TAR\u001b[0m\n\u001b[36mREADME\u001b[0m\n\u001b[36ma b\u001b[0m\n\u001b[36ma.txt\u001b[0m\n\u001b[36mb.tar\u001b[0m\n\u001b[36mc.gz\u001b[0m\n\u001b[01;34md\u001b[0m\n\u001b[01;34me\u001b[0m\n\u001b[36mit's\u001b[0m\n\u001b[36mx~\u001b[0m\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; LS_COLORS='xx=1' ls --color d; LS_COLORS='di' ls --color d; LS_COLORS='*.a=\\' ls --color d; LS_COLORS='di=^' ls --color d; LS_COLORS=':::di=^[' ls --color",
-      "stdout": "B.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[\u001bmd\u001b[0m\n\u001b[\u001bme\u001b[0m\nit's\nx~\n",
+      "stdout": "C.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[\u001bmd\u001b[0m\n\u001b[\u001bme\u001b[0m\nit's\nx~\n",
       "stderr": "ls: unrecognized prefix: ‘xx’\nls: unparsable value for LS_COLORS environment variable\nls: unparsable value for LS_COLORS environment variable\nls: unparsable value for LS_COLORS environment variable\nls: unrecognized prefix: ‘di’\nls: unparsable value for LS_COLORS environment variable\n",
       "status": 0
     },
     {
       "cmd": "cd c; LS_COLORS='di=\\a\\b\\e\\f\\n\\r\\t\\v\\?\\_\\q\\101\\x4A' ls --color -d d | cat -v; LS_COLORS='di=^A^?^@' ls --color -d d | cat -v; LS_COLORS='di=0' ls --color; LS_COLORS='di=00:cl=C' ls --color -C -w 12",
-      "stdout": "^[[0m^[[^G^H^[^L\n^M\t^K^? qAJmd^[[0m\n^[[0m^[[^A^??^@md^[[0m\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[0md\u001b[0m\n\u001b[0me\u001b[0m\nit's\nx~\nB.TAR   c.gz\nREADME  \u001b[0m\u001b[00md\u001b[0m\na b     \u001b[00me\u001b[0m\na.txt   it's\nb.tar   x~\n",
+      "stdout": "^[[0m^[[^G^H^[^L\n^M\t^K^? qAJmd^[[0m\n^[[0m^[[^A^??^@md^[[0m\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\n\u001b[0m\u001b[0md\u001b[0m\n\u001b[0me\u001b[0m\nit's\nx~\nC.TAR   c.gz\nREADME  \u001b[0m\u001b[00md\u001b[0m\na b     \u001b[00me\u001b[0m\na.txt   it's\nb.tar   x~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; ls --hyperlink | sed \"s,//[^/]*$(pwd),//H,g\"; ls --hyperlink=always -m | sed \"s,//[^/]*$(pwd),//H,g\"; ls --hyperlink=auto; ls --hyperlink=never",
-      "stdout": "\u001b]8;;file://H/B.TAR\u001b\\B.TAR\u001b]8;;\u001b\\\n\u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\\n\u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\\n\u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\\n\u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\\n\u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\\n\u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\\n\u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\\n\u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\\n\u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\n\u001b]8;;file://H/B.TAR\u001b\\B.TAR\u001b]8;;\u001b\\, \u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\, \u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\, \u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\, \u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\, \u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\, \u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\, \u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\, \u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\, \u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\nB.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
+      "stdout": "\u001b]8;;file://H/C.TAR\u001b\\C.TAR\u001b]8;;\u001b\\\n\u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\\n\u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\\n\u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\\n\u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\\n\u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\\n\u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\\n\u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\\n\u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\\n\u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\n\u001b]8;;file://H/C.TAR\u001b\\C.TAR\u001b]8;;\u001b\\, \u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\, \u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\, \u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\, \u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\, \u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\, \u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\, \u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\, \u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\, \u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\nC.TAR\nREADME\na b\na.txt\nb.tar\nc.gz\nd\ne\nit's\nx~\n",
       "stderr": "",
       "status": 0
     },
     {
       "cmd": "cd c; ls --hyperlink --quoting-style=shell-escape -C -w 60 | sed \"s,//[^/]*$(pwd),//H,g\"; TERM=xterm ls --hyperlink --color -R . | sed \"s,//[^/]*$(pwd),//H,g\"; ls --hyperlink=x",
-      "stdout": " \u001b]8;;file://H/B.TAR\u001b\\B.TAR\u001b]8;;\u001b\\\t '\u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\'\t  \u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\   \u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\  \"\u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\\"\n \u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\   \u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\   \u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\\t  \u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\   \u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\n\u001b]8;;file://H\u001b\\.\u001b]8;;\u001b\\:\n\u001b]8;;file://H/B.TAR\u001b\\B.TAR\u001b]8;;\u001b\\\n\u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\\n\u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\\n\u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\\n\u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\\n\u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\\n\u001b[0m\u001b[01;34m\u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\\u001b[0m\n\u001b[01;34m\u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\\u001b[0m\n\u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\\n\u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\n\n\u001b]8;;file://H/d\u001b\\./d\u001b]8;;\u001b\\:\n\n\u001b]8;;file://H/e\u001b\\./e\u001b]8;;\u001b\\:\n",
+      "stdout": " \u001b]8;;file://H/C.TAR\u001b\\C.TAR\u001b]8;;\u001b\\\t '\u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\'\t  \u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\   \u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\  \"\u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\\"\n \u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\   \u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\   \u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\\t  \u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\   \u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\n\u001b]8;;file://H\u001b\\.\u001b]8;;\u001b\\:\n\u001b]8;;file://H/C.TAR\u001b\\C.TAR\u001b]8;;\u001b\\\n\u001b]8;;file://H/README\u001b\\README\u001b]8;;\u001b\\\n\u001b]8;;file://H/a%20b\u001b\\a b\u001b]8;;\u001b\\\n\u001b]8;;file://H/a.txt\u001b\\a.txt\u001b]8;;\u001b\\\n\u001b]8;;file://H/b.tar\u001b\\b.tar\u001b]8;;\u001b\\\n\u001b]8;;file://H/c.gz\u001b\\c.gz\u001b]8;;\u001b\\\n\u001b[0m\u001b[01;34m\u001b]8;;file://H/d\u001b\\d\u001b]8;;\u001b\\\u001b[0m\n\u001b[01;34m\u001b]8;;file://H/e\u001b\\e\u001b]8;;\u001b\\\u001b[0m\n\u001b]8;;file://H/it%27s\u001b\\it's\u001b]8;;\u001b\\\n\u001b]8;;file://H/x~\u001b\\x~\u001b]8;;\u001b\\\n\n\u001b]8;;file://H/d\u001b\\./d\u001b]8;;\u001b\\:\n\n\u001b]8;;file://H/e\u001b\\./e\u001b]8;;\u001b\\:\n",
       "stderr": "ls: invalid argument ‘x’ for ‘--hyperlink’\nValid arguments are:\n  - ‘always’, ‘yes’, ‘force’\n  - ‘never’, ‘no’, ‘none’\n  - ‘auto’, ‘tty’, ‘if-tty’\nTry 'ls --help' for more information.\n",
       "status": 1
     },

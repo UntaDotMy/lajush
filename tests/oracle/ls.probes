@@ -79,7 +79,7 @@ ls -m --quoting-style=shell-escape 'q d'
 ls -Q 'q d' sub
 ls -R h sub
 # Colours and links. TERM and LS_COLORS say which; without a terminal --color=auto has none.
-mkdir -p c/d c/e && cd c && touch a.txt b.tar B.TAR c.gz README x~ 'a b' "it's" && TERM=xterm ls --color
+mkdir -p c/d c/e && cd c && touch a.txt b.tar C.TAR c.gz README x~ 'a b' "it's" && TERM=xterm ls --color
 cd c; TERM= ls --color
 cd c; TERM=dumb ls --color
 cd c; TERM=dumb COLORTERM=1 ls --color
