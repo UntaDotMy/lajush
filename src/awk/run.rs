@@ -20,6 +20,7 @@ use super::text::Text;
 use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
 use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
 use crate::gnu_regex::{self, Syntax};
+use crate::input;
 use crate::posix_match::Regex;
 use crate::utf8::Chars;
 
@@ -3716,17 +3717,13 @@ impl<'p> Interp<'p> {
                 self.main = Some(Main::File(Reader::new(file, self.host.chars)));
                 Opened::Yes
             } else {
-                let path = (self.host.path)(&arg);
-                if path.is_dir() {
-                    Opened::Directory
-                } else {
-                    match File::open(&path) {
-                        Ok(f) => {
-                            self.main = Some(Main::File(Reader::new(f, self.host.chars)));
-                            Opened::Yes
-                        }
-                        Err(e) => Opened::Failed(e),
+                match input::Source::open(&(self.host.path)(&arg)) {
+                    Ok(source) => {
+                        self.main = Some(Main::File(Reader::new(source, self.host.chars)));
+                        Opened::Yes
                     }
+                    Err(e) if e.kind() == io::ErrorKind::IsADirectory => Opened::Directory,
+                    Err(e) => Opened::Failed(e),
                 }
             };
             if self.begin_file(&arg, opened)? {
@@ -3856,13 +3853,12 @@ impl<'p> Interp<'p> {
         } else if let Some(file) = (self.host.device)(&name) {
             Input::of(file, self.host.chars)
         } else {
-            let path = (self.host.path)(&name);
-            if path.is_dir() {
-                self.set_errno("Is a directory", if cfg!(unix) { Some(21) } else { None });
-                return None;
-            }
-            match File::open(&path) {
-                Ok(file) => Input::of(file, self.host.chars),
+            match input::Source::open(&(self.host.path)(&name)) {
+                Ok(source) => Input::of(source, self.host.chars),
+                Err(e) if e.kind() == io::ErrorKind::IsADirectory => {
+                    self.set_errno("Is a directory", if cfg!(unix) { Some(21) } else { None });
+                    return None;
+                }
                 Err(e) => {
                     self.set_errno_error(&e);
                     return None;

@@ -608,12 +608,14 @@ impl Spec {
         if let Some(glob_pattern) = &self.glob_pattern {
             let pattern = shell_pattern(shell, glob_pattern.as_str());
 
+            // As in bash, `dotglob` and `GLOBIGNORE` are of no meaning here.
+            let options = patterns::FilenameExpansionOptions {
+                takes_hidden: false,
+                ignored: vec![],
+                ..shell.file_name_options()
+            };
             let expansions = pattern
-                .expand(
-                    shell.working_dir(),
-                    Some(&patterns::Pattern::accept_all_expand_filter),
-                    &patterns::FilenameExpansionOptions::default(),
-                )?
+                .expand(shell.working_dir(), None, &options)
                 .into_paths();
 
             candidates.extend(expansions);
@@ -1323,9 +1325,11 @@ async fn get_file_completions(
         .expand(
             shell.working_dir(),
             Some(&path_filter),
-            &patterns::FilenameExpansionOptions::default(),
+            &patterns::FilenameExpansionOptions {
+                takes_hidden: true,
+                ..Default::default()
+            },
         )
-        .unwrap_or_default()
         .into_paths()
         .into_iter()
         .map(|p| match sys::fs::normalize_path_separators(&p) {

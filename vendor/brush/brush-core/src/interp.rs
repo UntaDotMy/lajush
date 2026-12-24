@@ -1042,7 +1042,8 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
             return Ok(ExecutionSpawnResult::Completed(ExecutionResult::success()));
         }
 
-        pipeline_context.shell.follow_posix_variable();
+        pipeline_context.shell.task_spawner().command_begins();
+        pipeline_context.shell.follow_variables();
         // Updates the shell with information about the currently executing command, which has that
         // of a simple one from the pipeline.
         if !matches!(self, Self::Simple(_)) {
@@ -1805,6 +1806,11 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
         let mut args: Vec<CommandArg> = vec![];
         let mut redirects = vec![];
         let mut command_takes_assignments = false;
+        // With `set -k` they're for the command wherever they stand.
+        let sets_for_command = context
+            .shell
+            .options()
+            .place_all_assignment_args_in_command_env;
 
         // Capture the status change count before expansion, so we can detect
         // if expansion (e.g., command substitution) set an exit status.
@@ -1819,7 +1825,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                     redirects.push(redirect);
                 }
                 Part::Item(CommandPrefixOrSuffixItem::AssignmentWord(assignment, word)) => {
-                    if args.is_empty() {
+                    if args.is_empty() || sets_for_command {
                         // If we haven't yet seen any arguments, then this must be a proper
                         // scoped assignment. Add it to the list we're accumulating.
                         assignments.push(assignment);
@@ -2100,7 +2106,7 @@ async fn execute_command(
         .await
         .map_err(error::Error::abandoning_command)?;
     }
-    shell.follow_posix_variable();
+    shell.follow_variables();
 
     if shell.options().print_commands_and_arguments {
         shell

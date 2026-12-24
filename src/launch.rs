@@ -53,6 +53,7 @@ pub(crate) fn is_process<SE: ShellExtensions>(shell: &Shell<SE>, name: &str) -> 
 /// Runs a program, or the built-in that stands for one, and waits for it: never a function, nor a built-in only a shell has.
 /// @param shell: the shell it runs in; @param params: its open files; @param words: its name and arguments.
 pub(crate) async fn run<SE: ShellExtensions>(shell: &mut Shell<SE>, params: ExecutionParameters, words: Vec<String>) -> Ended {
+    crate::stop::check();
     if let Err((status, why)) = findable(shell, &words[0]) {
         return Ended::NotRun(status, why.to_owned());
     }

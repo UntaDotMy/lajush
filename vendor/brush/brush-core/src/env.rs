@@ -102,6 +102,8 @@ pub struct ShellEnvironment {
     had_posix_variable: bool,
     /// Whether [`NESTING_VARIABLE`] was ever here, and so is worth looking for.
     had_nesting_variable: bool,
+    /// Whether [`IGNORED_FILES_VARIABLE`] was ever here, and so is worth looking for.
+    had_ignored_files_variable: bool,
 }
 
 /// The variable a shell is in POSIX mode while it's set.
@@ -109,6 +111,9 @@ const POSIX_VARIABLE: &str = "POSIXLY_CORRECT";
 
 /// The variable that says how deeply functions may call each other.
 const NESTING_VARIABLE: &str = "FUNCNEST";
+
+/// The variable that names the files that no pattern stands for.
+pub(crate) const IGNORED_FILES_VARIABLE: &str = "GLOBIGNORE";
 
 impl Default for ShellEnvironment {
     fn default() -> Self {
@@ -126,6 +131,7 @@ impl ShellEnvironment {
             entry_count: 0,
             had_posix_variable: false,
             had_nesting_variable: false,
+            had_ignored_files_variable: false,
         }
     }
 
@@ -137,6 +143,11 @@ impl ShellEnvironment {
     /// Whether the variable that asks for POSIX mode is set.
     pub(crate) fn asks_for_posix(&self) -> bool {
         self.had_posix_variable && self.is_set(POSIX_VARIABLE)
+    }
+
+    /// Whether the variable that names files to leave out was ever set.
+    pub(crate) const fn may_ignore_files(&self) -> bool {
+        self.had_ignored_files_variable
     }
 
     /// Returns how deeply functions may call each other, if the variable for that says so.
@@ -536,16 +547,32 @@ impl ShellEnvironment {
     ///
     /// * `name` - The name of the variable to unset.
     pub fn unset(&mut self, name: &str) -> Result<Option<ShellVariable>, error::Error> {
+        self.unset_as(name, false)
+    }
+
+    /// Tries to unset a variable. One of the function that runs leaves its place taken, so that
+    /// the name still doesn't stand for a variable outside of it.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name of the variable to unset.
+    /// * `keeps_places` - Whether that goes for the variables of its callers too.
+    pub(crate) fn unset_as(
+        &mut self,
+        name: &str,
+        keeps_places: bool,
+    ) -> Result<Option<ShellVariable>, error::Error> {
         let Some(index) = self.index_of(name, EnvironmentLookup::Anywhere) else {
             return Ok(None);
         };
-        let is_in_current_function = self.innermost(EnvironmentScope::Local) == Some(index);
+        let keeps_place = self.innermost(EnvironmentScope::Local) == Some(index)
+            || (keeps_places && matches!(self.scopes[index].0, EnvironmentScope::Local));
         let map = &mut self.scopes[index].1;
         let unset_result = Self::try_unset_in_map(map, name)?;
 
         // If we end up finding a local in the top-most local frame, then we replace
         // it with a placeholder.
-        if is_in_current_function {
+        if keeps_place {
             map.set(
                 name,
                 ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped)),
@@ -751,6 +778,7 @@ impl ShellEnvironment {
         let name = name.into();
         self.had_posix_variable |= name == POSIX_VARIABLE;
         self.had_nesting_variable |= name == NESTING_VARIABLE;
+        self.had_ignored_files_variable |= name == IGNORED_FILES_VARIABLE;
         let index = self
             .innermost(target_scope)
             .ok_or(error::ErrorKind::MissingScopeForNewVariable)?;

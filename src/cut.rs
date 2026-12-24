@@ -13,11 +13,11 @@ use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Par
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::rawbytes;
-use std::fs::File;
 use std::io::{self, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, gnu_quote, input_device, maybe_quote, os_error_text};
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::input::Source;
 use crate::text_out::TextOut;
 use crate::utf8::{blank, step};
 
@@ -666,12 +666,9 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
             cut(&mut file, o, &mut out)
         } else {
             let path = context.absolute_path(name);
-            match std::fs::metadata(&path) {
-                Ok(m) if m.is_dir() => Err(Failure::Read(io::Error::other("Is a directory"))),
-                _ => match File::open(&path) {
-                    Ok(mut file) => cut(&mut file, o, &mut out),
-                    Err(e) => Err(Failure::Read(e)),
-                },
+            match Source::open(&path) {
+                Ok(mut source) => cut(&mut source, o, &mut out),
+                Err(e) => Err(Failure::Read(e)),
             }
         };
         match result {

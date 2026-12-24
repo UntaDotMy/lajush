@@ -17,6 +17,7 @@ use std::io::{self, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, input_device, maybe_quote, os_error_text, read_some, regular_file};
 use crate::getopt::{Item, Spec, scan};
+use crate::input::{Room, Source};
 
 /// Which lines get numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,20 +335,15 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
             print(&mut file, &mut out, lines.as_mut())
         } else {
             let path = context.absolute_path(name);
-            let opened = match std::fs::metadata(&path) {
-                Ok(m) if m.is_dir() => Err("Is a directory".to_string()),
-                Ok(_) => File::open(&path).map_err(|e| os_error_text(&e)),
-                Err(e) => Err(os_error_text(&e)),
-            };
-            match opened {
-                Ok(f) if is_own_output(&f, &output) => {
+            match Source::open(&path) {
+                Ok(source) if is_own_output(source.file(), &output) => {
                     complain(name, "input file is output file");
                     status = 1;
                     continue;
                 }
-                Ok(mut file) => print(&mut file, &mut out, lines.as_mut()),
-                Err(what) => {
-                    complain(name, &what);
+                Ok(mut source) => print(&mut source, &mut out, lines.as_mut()),
+                Err(e) => {
+                    complain(name, &os_error_text(&e));
                     status = 1;
                     continue;
                 }
@@ -374,7 +370,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
 
 /// Copies the input. @param from: read. @param to: written. @param lines: what it goes through when anything is shown.
 fn print(from: &mut impl Read, to: &mut impl Write, lines: Option<&mut Lines>) -> Result<(), Failure> {
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = Room::new();
     let Some(lines) = lines else {
         return copy(from, to, &mut buf);
     };

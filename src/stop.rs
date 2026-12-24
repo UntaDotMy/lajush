@@ -1,21 +1,16 @@
 //! Where a command that is busy inside lajush ends: a time limit, a cancelled call or `kill %1` cannot end a thread from outside, so a command
-//! looks for itself, each time it reads or writes and every so often in a loop that does neither.
+//! looks for itself, each time it reads or writes and every so often in a loop that does neither, and the shell before each of its commands.
 
 use std::cell::{Cell, RefCell};
-use std::fmt;
 use std::io::{self, Read, Write};
 use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
-use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::signals::Within;
-use brush_core::{BuiltinError, ErrorKind, ExecutionExitCode, ExecutionResult};
 
 use crate::background::Work;
-use crate::engine::Extensions;
 use crate::spawner::StopGate;
 
 /// How many turns of a loop go by between two looks.
@@ -207,102 +202,53 @@ impl Drop for Unfinished {
     }
 }
 
-/// The shell engine's own commands that loops are made of. It has no place to look in the loop itself.
-const LOOPED: [&str; 9] = [":", "true", "false", "test", "[", "echo", "printf", "read", "let"];
-static ENGINE_S: OnceLock<Vec<(&'static str, Registration<Extensions>)>> = OnceLock::new();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool::{Io, tool};
 
-/// Puts a [`check`] before each of [`LOOPED`]. @param builtins: the shell's commands.
-pub(crate) fn watch(builtins: &mut brush_core::builtins::Registry<Extensions>) {
-    let engine_s = ENGINE_S.get_or_init(|| LOOPED.iter().filter_map(|name| Some((*name, builtins.get(name)?.clone()))).collect());
-    for (name, own) in engine_s {
-        let watched = Registration::of::<Looped>();
-        builtins.register(*name, if own.is_special() { watched.special() } else { watched });
+    /// Stops the shell that runs it, as a cancelled call does while a program starts. @param _io: unused. @param _args: unused.
+    fn halt(_io: &mut Io, _args: &[&str]) -> u8 {
+        HERE.with_borrow(|here| here.gate.iter().for_each(|gate| gate.stop()));
+        0
     }
-}
+    tool!(Halt, "halt", "stop the shell", halt);
 
-/// The engine's command of a name. @param name: one of [`LOOPED`].
-fn engine_s(name: &str) -> Result<&'static Registration<Extensions>, ErrorKind> {
-    let known = ENGINE_S.get().into_iter().flatten().find(|(known, _)| *known == name);
-    known.map(|(_, own)| own).ok_or_else(|| ErrorKind::CommandNotFound(name.to_owned()))
-}
-
-/// One of [`LOOPED`].
-struct Looped {
-    name: String,
-    args: Vec<CommandArg>,
-}
-
-impl ParseArgs for Looped {
-    /// @param name: the command. @param content_type: what is asked for. @param options: how.
-    fn content(name: &str, content_type: ContentType, options: &ContentOptions) -> Result<String, brush_core::Error> {
-        engine_s(name)?.content(name, content_type, options)
-    }
-
-    /// @param invocation: the command line.
-    fn parse(invocation: Invocation<'_>) -> Result<Self, UsageError> {
-        let name = invocation.name().to_owned();
-        let args = std::iter::once(CommandArg::String(name.clone())).chain(invocation.into_args()).collect();
-        Ok(Self { name, args })
-    }
-}
-
-impl Builtin<Extensions> for Looped {
-    type Error = Own;
-
-    /// @param context: the running command.
-    async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
-        check();
-        engine_s(&self.name).map_err(|e| Own(e.into()))?.execute(context, self.args).await.map_err(Own)
-    }
-}
-
-/// An error of the engine's command, without the command's name, which the shell puts before it.
-#[derive(Debug)]
-struct Own(brush_core::Error);
-
-impl Own {
-    fn inner(&self) -> &dyn BuiltinError {
-        match self.0.kind() {
-            ErrorKind::BuiltinError(inner, _) => &**inner,
-            _ => &self.0,
+    #[test]
+    fn a_stopped_shell_makes_no_file_for_its_next_command() {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let dir = std::env::temp_dir().join(format!("lajush-stopped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, script) in [
+            "halt; : > late",
+            "halt; { :; } > late",
+            "halt && (: > late)",
+            "halt; echo > late",
+            "f() { : > late; }; halt; f",
+            "while halt; do : > late; done",
+            "halt; [[ a ]] > late",
+            "halt; ((1)) > late",
+            "halt; cat > late < /dev/null",
+            "echo > start; halt | cat; echo > late",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let own = dir.join(i.to_string());
+            std::fs::create_dir_all(&own).unwrap();
+            let gate = Arc::new(StopGate::new());
+            let spawner = crate::spawner::ShellTaskSpawner::with_stop(8, Arc::clone(&gate), Arc::default());
+            let work = async {
+                let mut shell = crate::engine::new_shell_with_spawner(spawner).await.unwrap();
+                shell.builtins_mut().register("halt", brush_core::builtins::Registration::of::<Halt>());
+                shell.set_working_dir(&own).unwrap();
+                let params = shell.default_exec_params();
+                shell.run_string(script, &brush_core::SourceInfo::from("test"), &params).await.unwrap()
+            };
+            let done = Here { gate: Some(gate), ..Here::default() }.run(work, |whole| runtime.block_on(whole));
+            assert!(done.is_none(), "{script}: went on to its end");
+            assert!(!own.join("late").exists(), "{script}: went on");
         }
-    }
-}
-
-impl fmt::Display for Own {
-    /// @param f: where to.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self.inner(), f)
-    }
-}
-
-impl std::error::Error for Own {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.inner().source()
-    }
-}
-
-impl From<&Own> for ExecutionExitCode {
-    /// @param e: the error.
-    fn from(e: &Own) -> Self {
-        e.inner().as_exit_code()
-    }
-}
-
-impl BuiltinError for Own {
-    fn as_io_error(&self) -> Option<&io::Error> {
-        self.inner().as_io_error()
-    }
-
-    fn abandons_command(&self) -> bool {
-        self.inner().abandons_command()
-    }
-
-    fn is_reported(&self) -> bool {
-        self.inner().is_reported()
-    }
-
-    fn ends_shell(&self) -> bool {
-        self.inner().ends_shell()
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

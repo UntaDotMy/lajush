@@ -18,6 +18,7 @@ use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, input_device, os_er
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
+use crate::input::{Room, Source};
 use crate::pcre::Pcre;
 use crate::text_out::TextOut;
 use crate::utf8::Chars;
@@ -155,8 +156,8 @@ pub(crate) struct Options {
     pub byte_offset: bool,
     /// `-d skip`: directory operands are passed over silently.
     pub dir_skip: bool,
-    /// `--devices=skip`: device operands are passed over silently.
-    pub devices_skip: bool,
+    /// `--devices`: whether pipes and devices are read. Unless it is given, those named are, and with `-R` those met on the way.
+    pub devices: Option<bool>,
     /// `--exclude-from` files holding exclude globs.
     pub exclude_from: Vec<(usize, String)>,
     /// `-z`: NUL line delimiter (not implemented).
@@ -233,7 +234,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         binary: BinaryFiles::Binary,
         byte_offset: false,
         dir_skip: false,
-        devices_skip: false,
+        devices: None,
         exclude_from: Vec::new(),
         null_data: false,
         null_sep: false,
@@ -365,8 +366,8 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
             }
             Item::Long("label", Some(name)) => o.label = Some(name),
             Item::Short('D', Some(method)) | Item::Long("devices", Some(method)) => match method.as_str() {
-                "read" => o.devices_skip = false,
-                "skip" => o.devices_skip = true,
+                "read" => o.devices = Some(true),
+                "skip" => o.devices = Some(false),
                 _ => return Err(ParseError::Plain("unknown devices method".into())),
             },
             Item::Long("exclude-from", Some(file)) => {
@@ -619,6 +620,8 @@ struct Search<'a, W: Write> {
     /// Some input could not be read; some line was selected.
     error: bool,
     line_width: usize,
+    /// The input may have to be waited for, as no regular file has.
+    waits: bool,
     success: bool,
 }
 
@@ -703,18 +706,25 @@ impl<'a, W: Write> Search<'a, W> {
             dir_globs: o.exclude_dirs.iter().map(|g| glob(false, g)).collect(),
             quit: false,
             line_width: 19,
+            waits: true,
             used: false,
             error: false,
             success: false,
         }
     }
 
-    /// A file that could not be searched.
+    /// A file that could not be searched. @param name: the file; @param what: why.
     fn fail(&mut self, name: &str, what: &str) {
+        self.warn(name, what);
+        self.error = true;
+    }
+
+    /// Says something about a file, unless `-s` is given, after what was found so far, as glibc's `error` does. @param name: the file; @param what: what to say.
+    fn warn(&mut self, name: &str, what: &str) {
         if !self.o.no_messages {
+            let _ = self.out.flush();
             (self.complain)(name, what);
         }
-        self.error = true;
     }
 
     /// Whether the globs leave out a file or directory named `name`.
@@ -722,19 +732,24 @@ impl<'a, W: Write> Search<'a, W> {
         excluded(if is_dir { &self.dir_globs } else { &self.file_globs }, name, command_line)
     }
 
-    /// @param path: file path. @param name: shown name.
+    /// Searches an operand. What it is gets asked before it is opened only where the options make that matter. @param path: file path. @param name: shown name.
     fn operand(&mut self, path: &Path, name: &str) -> Result<(), Failure> {
-        let is_dir = match std::fs::metadata(path) {
-            Ok(m) => m.is_dir(),
+        if self.o.devices != Some(false) && self.file_globs.is_empty() && self.dir_globs.is_empty() {
+            let opened = Source::open(path);
+            if !matches!(&opened, Err(e) if e.kind() == io::ErrorKind::IsADirectory) {
+                return self.opened(opened, name);
+            }
+        }
+        let kind = match std::fs::metadata(path) {
+            Ok(m) => m.file_type(),
             Err(e) => {
                 self.fail(name, &os_error_text(&e));
                 return Ok(());
             }
         };
-        if self.skipped(name, true, is_dir) {
-            return Ok(());
-        }
-        if is_dir && self.o.dir_skip {
+        let is_dir = kind.is_dir();
+        let is_passed_over = if is_dir { self.o.dir_skip } else { self.o.devices == Some(false) && !kind.is_file() };
+        if is_passed_over || self.skipped(name, true, is_dir) {
             return Ok(());
         }
         match (is_dir, self.o.recursive) {
@@ -743,7 +758,7 @@ impl<'a, W: Write> Search<'a, W> {
                 self.fail(name, "Is a directory");
                 Ok(())
             }
-            (false, _) => self.file(path, name),
+            (false, _) => self.opened(Source::open(path), name),
         }
     }
 
@@ -754,9 +769,7 @@ impl<'a, W: Write> Search<'a, W> {
         let depth = inside.len();
         if follow && let Ok(real) = std::fs::canonicalize(dir) {
             if inside.contains(&real) {
-                if !self.o.no_messages {
-                    (self.complain)(shown, "warning: recursive directory loop");
-                }
+                self.warn(shown, "warning: recursive directory loop");
                 return Ok(());
             }
             inside.push(real);
@@ -779,29 +792,31 @@ impl<'a, W: Write> Search<'a, W> {
             let name = rawbytes::os_text(&entry.file_name()).into_owned();
             let child = child_name(shown, &name);
             let path = entry.path();
-            let is_dir = match entry.file_type() {
+            let kind = match entry.file_type() {
                 // -r passes over links met on the way; -R follows them.
                 Ok(t) if t.is_symlink() && !follow => continue,
                 Ok(t) if t.is_symlink() => match std::fs::metadata(&path) {
-                    Ok(m) => m.is_dir(),
+                    Ok(m) => m.file_type(),
                     Err(e) => {
                         self.fail(&child, &os_error_text(&e));
                         continue;
                     }
                 },
-                Ok(t) => t.is_dir(),
+                Ok(t) => t,
                 Err(e) => {
                     self.fail(&child, &os_error_text(&e));
                     continue;
                 }
             };
-            if self.skipped(&name, false, is_dir) {
+            let is_dir = kind.is_dir();
+            let is_read = is_dir || kind.is_file() || self.o.devices.unwrap_or(follow);
+            if !is_read || self.skipped(&name, false, is_dir) {
                 continue;
             }
             if is_dir {
                 stack::with_room(|| self.walk(&path, &child, inside))?;
             } else {
-                self.file(&path, &child)?;
+                self.opened(Source::open(&path), &child)?;
             }
             if self.quit {
                 break;
@@ -811,20 +826,15 @@ impl<'a, W: Write> Search<'a, W> {
         Ok(())
     }
 
-    /// @param path: file path. @param name: shown name.
-    fn file(&mut self, path: &Path, name: &str) -> Result<(), Failure> {
-        if self.o.devices_skip
-            && let Ok(meta) = std::fs::metadata(path)
-            && !meta.is_file()
-        {
-            return Ok(());
-        }
-        self.line_width = match std::fs::metadata(path) {
-            Ok(meta) if meta.is_file() && meta.len() > 0 => meta.len().to_string().len(),
-            _ => 19,
-        };
-        match File::open(path) {
-            Ok(mut f) => self.whole_input(&mut f, name),
+    /// Searches what was opened, or tells why it was not. @param source: the file. @param name: shown name.
+    fn opened(&mut self, source: io::Result<Source>, name: &str) -> Result<(), Failure> {
+        match source {
+            Ok(mut source) => {
+                let size = source.metadata().len();
+                self.line_width = if source.is_regular() && size > 0 { size.to_string().len() } else { 19 };
+                self.waits = !source.is_regular();
+                self.whole_input(&mut source, name)
+            }
             Err(e) => {
                 self.fail(name, &os_error_text(&e));
                 Ok(())
@@ -870,12 +880,13 @@ impl<'a, W: Write> Search<'a, W> {
             return Ok(InputResult { selected: 0, binary_selected: false });
         }
         let lines_out = self.o.mode == Mode::Lines;
-        let mut buf = vec![0u8; CHUNK];
+        let mut buf = Room::new();
         // `buf[..keep]`: lines already searched, kept for leading context.
         let (mut len, mut keep) = (0, 0);
         loop {
             if len == buf.len() {
-                buf.resize(buf.len() * 2, 0);
+                let twice = buf.len() * 2;
+                buf.resize(twice, 0);
             }
             let got = read_some(input, &mut buf[len..])?;
             let eof = got == 0;
@@ -901,7 +912,9 @@ impl<'a, W: Write> Search<'a, W> {
                 return Ok(InputResult { selected: st.selected, binary_selected: st.binary_selected });
             }
             // Pass on what this block found before waiting for more input.
-            self.out.flush().map_err(Failure::Write)?;
+            if self.waits {
+                self.out.flush().map_err(Failure::Write)?;
+            }
             // Keep the last lines a match in the next block may show before
             // it, back to the last line printed, as GNU grep does.
             let mut beg = end;
@@ -1169,6 +1182,7 @@ impl<'a, W: Write> Search<'a, W> {
     /// @param name: shown name. @param result: what the input gave.
     fn finish_input(&mut self, name: &str, result: &InputResult) -> Result<(), Failure> {
         if self.o.mode == Mode::Lines && self.o.binary == BinaryFiles::Binary && result.binary_selected {
+            let _ = self.out.flush();
             (self.complain)(name, "binary file matches");
         }
         match self.o.mode {
@@ -1595,13 +1609,11 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         }
     } else {
         for &file in &files {
-            if file == "-" {
-                search.line_width = 19;
-            }
+            (search.line_width, search.waits) = (19, true);
             let searched = if file == "-" {
                 search.whole_input(&mut context.stdin(), o.label.as_deref().unwrap_or(STDIN_NAME))
             } else if let Some(mut input) = input_device(context, file) {
-                if o.devices_skip || search.skipped(file, true, false) { Ok(()) } else { search.whole_input(&mut input, file) }
+                if o.devices == Some(false) || search.skipped(file, true, false) { Ok(()) } else { search.whole_input(&mut input, file) }
             } else {
                 search.operand(&context.absolute_path(file), file)
             };

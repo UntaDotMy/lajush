@@ -16,6 +16,7 @@
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, input_device, move_over, os_error_text, remove};
 use crate::gnu_regex::{self, Syntax};
+use crate::input::{self, Room};
 use crate::posix_match::Regex;
 use crate::stop::{Unfinished, Watched};
 use crate::utf8;
@@ -810,7 +811,7 @@ enum Queued {
 /// Reads lines from one input.
 struct Reader {
     src: Box<dyn Read>,
-    buf: Vec<u8>,
+    buf: Room,
     pos: usize,
     end: usize,
     eof: bool,
@@ -821,7 +822,7 @@ impl Reader {
     /// @param src: the input.
     fn new(src: impl Read + 'static) -> Reader {
         let src = Box::new(crate::stop::Watched(src));
-        Reader { src, buf: vec![0; CHUNK], pos: 0, end: 0, eof: false, error: None }
+        Reader { src, buf: Room::new(), pos: 0, end: 0, eof: false, error: None }
     }
 
     /// Reads more; false at the end or on an error (kept for the next read).
@@ -836,7 +837,8 @@ impl Reader {
                 self.buf.copy_within(self.pos..self.end, 0);
                 (self.pos, self.end) = (0, self.end - self.pos);
             } else {
-                self.buf.resize(self.buf.len() * 2, 0);
+                let twice = self.buf.len() * 2;
+                self.buf.resize(twice, 0);
             }
         }
         loop {
@@ -1936,7 +1938,7 @@ impl<'h> Editor<'h> {
         if self.input.name == "-" { "stdin".into() } else { self.input.name.clone() }
     }
 
-    /// GNU's `open_next_file`.
+    /// GNU's `open_next_file`. A folder can be opened, as on GNU/Linux, but every read fails.
     fn open_next_file(&mut self) -> Res<()> {
         let name = self.input.files[self.input.next].clone();
         self.input.next += 1;
@@ -1956,18 +1958,17 @@ impl<'h> Editor<'h> {
             path = follow_symlink(path);
             self.input.name = path.display().to_string();
         }
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
-            if self.o.in_place.is_some() {
-                return Err(Exit::panic(format!("couldn't edit {}: not a regular file", self.input.name)));
+        let source = match input::Source::open(&path) {
+            Ok(source) => source,
+            Err(e) if e.kind() == io::ErrorKind::IsADirectory => {
+                if self.o.in_place.is_some() {
+                    return Err(Exit::panic(format!("couldn't edit {}: not a regular file", self.input.name)));
+                }
+                let mut reader = Reader::new(io::empty());
+                reader.error = Some(e);
+                self.input.reader = Some(reader);
+                return Ok(());
             }
-            // Opened, as on GNU/Linux, but every read fails.
-            let mut reader = Reader::new(io::empty());
-            reader.error = Some(io::Error::other("Is a directory"));
-            self.input.reader = Some(reader);
-            return Ok(());
-        }
-        let file = match File::open(&path) {
-            Ok(f) => f,
             Err(e) => {
                 let _ = writeln!(self.out.stderr, "sed: can't read {name}: {}", os_error_text(&e));
                 self.input.reader = None;
@@ -1976,7 +1977,7 @@ impl<'h> Editor<'h> {
             }
         };
         if self.o.in_place.is_some() {
-            if !file.metadata().is_ok_and(|m| m.is_file()) {
+            if !source.is_regular() {
                 return Err(Exit::panic(format!("couldn't edit {}: not a regular file", self.input.name)));
             }
             let dir = path.parent().map_or_else(|| PathBuf::from("."), PathBuf::from);
@@ -1986,7 +1987,7 @@ impl<'h> Editor<'h> {
             self.out.main_missing = false;
             self.input.target = Some(path);
         }
-        self.input.reader = Some(Reader::new(file));
+        self.input.reader = Some(Reader::new(source));
         Ok(())
     }
 
@@ -2655,7 +2656,7 @@ impl<'h> Editor<'h> {
                 Err(_) => return Ok(()),
             }
         };
-        let mut buf = vec![0; CHUNK];
+        let mut buf = Room::new();
         loop {
             match src.read(&mut buf) {
                 Ok(0) => return Ok(()),

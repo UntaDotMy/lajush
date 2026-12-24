@@ -504,6 +504,16 @@ published version.
   memory table for each, which cost more the more jobs there were; now it
   shares the memory with the new process until that has begun, as
   `posix_spawn` does.
+- Commands that read thousands of small files ask the system less: each file is
+  opened once, its end is known from its size, and the room to read it in is
+  used again. Over 2,000 files, against v0.0.10: `wc -l` takes 21 ms instead of
+  50, `wc` 23 instead of 52, `awk 'FNR == 1'` 32 instead of 54, `tail -n 1` 16
+  instead of 24, `grep -c` 16 instead of 20, and `sort -m` 0.11 s instead of
+  4.8.
+- What `grep -c` and `grep -l` say about a file they cannot read comes after what
+  they found in the files before it. `column` goes on with the files after a
+  missing one. `head` ends without a word when its reader goes, as the native one
+  does.
 - On Linux the MCP server gives memory back once a command has freed it. After
   a few heavy commands (`sort` or `jq` over some megabytes) it held 90 to
   240 MB that it did not use; it holds under 10 now. Starting a program takes
@@ -759,8 +769,8 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,626
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,349
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,754
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,477
   are answered as by bash, the other 277 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
@@ -896,9 +906,20 @@ published version.
     current one leaves the list.
   - **What signals end.** A program that one ended is named as in bash: `Terminated`, or
     `Killed: sleep 5`; the shell said nothing. `kill -SEGV $$` had no effect.
+  - **Names of files.** `shopt -s globstar` was accepted, but `**` looked only one
+    folder deep, so `ls **/*.ts` left files out without a word. `GLOBIGNORE` was
+    ignored. Names from several folders came in another order than bash's
+    (`a/x a-b/x`, not `a-b/x a/x`), and `d//*` lost a slash.
+  - **Options that did nothing.** `localvar_inherit`, `localvar_unset`,
+    `assoc_expand_once` and `globskipdots` of `shopt` and `set -k` were accepted
+    without effect; `shopt` listed two options of bash 5.3.
+  - **`let` with a variable as the subscript.** `let 'a[$k]+=1'` and `let 'b[$i]=1'`
+    were errors.
   - **Small things.** `command_not_found_handle` is called. `BASH_ARGV0` sets
     `$0`, `BASH_EXECUTION_STRING` holds the text of `-c`. `bash -c 'x & PROGRAM &'`
     could end before the last program had started.
+- `grep -r` no longer waits for ever for a named pipe that it meets in a folder.
+  `grep` knows `-D` and `-d`, and `rg x <(cmd)` names the pipe as ripgrep does.
 - On Windows 11 24H2 and later, programs start as fast when lajush has no
   console as when it has one: it asks for one hidden console, once, that they
   share. Windows made a new console for each, and `git rev-parse HEAD` took
@@ -1067,7 +1088,11 @@ published version.
   could run the `rm` after the reply said "timed out". Measured on
   Linux with a 150 ms timeout: 79 of 100 calls before, none of 200
   now. `lajush run` was not affected; the single-process runner that
-  tests force off Windows had the same fault and is fixed too.
+  tests force off Windows had the same fault and is fixed too. The shell
+  also looks before each of its commands, ahead of the redirections: a
+  call cancelled in the moment a program started could still make the
+  file of the next command, `sleep 2; echo > late` (seen once on Windows
+  in CI).
 
 - Continuous integration no longer runs the same commit twice for a
   pull-request branch push: `ci` and `seamless-repeat` push triggers

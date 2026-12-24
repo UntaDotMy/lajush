@@ -353,6 +353,11 @@ impl TaskSpawner for ShellTaskSpawner {
         self.dispatch_future(future, Some(Work::start(background::Shape::default(), Arc::default(), None)), true)
     }
 
+    /// Leaves the shell here if it was told to stop, before the command so much as makes a file: a program that the stop ended may just have woken it.
+    fn command_begins(&self) {
+        crate::stop::check();
+    }
+
     /// @param future: the job. @param shell: starts it. @param command_line: its text. @param signals: those of the job's own shell.
     fn spawn_job<F, SE>(
         &self,

@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::PathBuf};
 
 pub use shell_builder::State as ShellBuilderState;
 
-use super::Shell;
+use super::{IgnoredFiles, Shell};
 use crate::{
     ProfileLoadBehavior, RcLoadBehavior, ShellFd, ShellVariable, builtins, callstack, completion,
     env, error, extensions, functions, jobs, openfiles, options, pathcache,
@@ -284,6 +284,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             completion: completion::State::default(),
             builtins: builtins::Registry::default(),
             program_location_cache: pathcache::PathCache::default(),
+            ignored_files: IgnoredFiles::default(),
             last_stopwatch_time: std::time::SystemTime::now(),
             last_stopwatch_offset: 0,
             random: crate::random::Random::default(),

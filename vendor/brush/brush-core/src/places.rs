@@ -158,6 +158,53 @@ pub async fn find_key(
     find_key_in(shell, params, array, array_type, subscript).await
 }
 
+/// Works out which element a subscript is about that `unset`, `read` or `test -v` was given.
+///
+/// The shell has expanded that word already, and with `shopt -s assoc_expand_once` the key of an
+/// associative array isn't expanded once more.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command.
+/// * `array` - The array's name; it needn't exist.
+/// * `subscript` - The subscript, as given.
+pub async fn find_given_key(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    array: &str,
+    subscript: &str,
+) -> Result<String, error::Error> {
+    if shell.options().assoc_expand_once {
+        find_expanded_key(shell, params, array, subscript).await
+    } else {
+        find_key(shell, params, array, subscript).await
+    }
+}
+
+/// Works out which element a subscript is about, as [`find_key`] does, but takes the key of an
+/// associative array as it is.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command.
+/// * `array` - The array's name; it needn't exist.
+/// * `subscript` - The subscript, expanded.
+pub(crate) async fn find_expanded_key(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    array: &str,
+    subscript: &str,
+) -> Result<String, error::Error> {
+    match array_type(shell, array) {
+        array_type @ ShellValueUnsetType::AssociativeArray => {
+            key_of(shell, array, array_type, subscript)
+        }
+        array_type => find_key_in(shell, params, array, array_type, subscript).await,
+    }
+}
+
 /// Works out which element a subscript is about, as [`find_key`] does, for an array that may only
 /// become the given kind.
 ///
@@ -517,6 +564,16 @@ pub async fn assign_to_word(
         split_element(word).map_or((word, None), |(name, subscript)| (name, Some(subscript)));
     if !valid_variable_name(name) {
         return Err(error::ErrorKind::InvalidIdentifier(word.to_owned()).into());
+    }
+    if let Some(subscript) = subscript.filter(|_| shell.options().assoc_expand_once)
+        && !shell.env().is_reference(name)
+    {
+        let key = find_given_key(shell, params, name, subscript).await?;
+        let place = Place {
+            key: Some(key),
+            ..Place::variable(name)
+        };
+        return assign_at(shell, params, place, value);
     }
     assign(shell, params, name, subscript, value).await
 }

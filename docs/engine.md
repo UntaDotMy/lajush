@@ -21,7 +21,7 @@ What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, 
 
 ## How it is checked
 
-- **Bash's own answers.** `tests/shell/bash.json` holds 6,626 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 6,349 of them (95.8 %) are answered as by bash; the other 277 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
+- **Bash's own answers.** `tests/shell/bash.json` holds 6,754 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 6,477 of them (95.9 %) are answered as by bash; the other 277 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
 - **The recording is checked too.** `python3 tools/record_shell.py` asks the bash of the machine again and fails when an answer differs; `--write` records anew. Both give the scripts the same resource limits and no other descriptors than the three standard ones, whatever the machine has. A script whose answer depends on the machine (its name, its processor, its coreutils) does not belong in the file.
 - The engine's own unit tests run in CI: `cargo test --manifest-path vendor/brush/Cargo.toml`.
 - Clippy and the compiler refuse any warning in the engine, as in lajush.
@@ -86,6 +86,10 @@ An `EXIT` trap runs where the shell is when it ends, as in bash: after `exit` in
 A substitution takes jobs off the list that were known to be over when it began. A job that the shell's own `kill` ended still counts as running until the shell has waited for something, or for 10 ms: `kill %1; x=$(date); wait %1` gives 143. In bash that depends on how fast the system is; lajush gives the answer that bash gives most often. The rules are in [`src/jobs.rs`](../src/jobs.rs) and [`src/background.rs`](../src/background.rs).
 
 A program, subshell or job that a signal ended is told of on standard error, but for `INT` and `PIPE`: `Terminated` for `TERM` and for signals the shell has a trap for, `Killed: sleep 5` otherwise. What runs directly in a substitution is not told of.
+
+## Names of files
+
+`*`, `?`, `[…]` and the extended patterns stand for names as in bash: sorted by their bytes over the whole name, with the slashes of the pattern as they are written before its first special part. With `shopt -s globstar`, `**` stands for everything below a folder; it goes into no folder through a link. `GLOBIGNORE` names what to leave out, and `dotglob`, `nullglob`, `failglob`, `nocaseglob` and `globskipdots` do what bash's manual says. The names of 2,000 files take 1.6 ms (bash: 2.0).
 
 ## What differs from bash
 

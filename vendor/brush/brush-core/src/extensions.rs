@@ -232,6 +232,12 @@ pub trait TaskSpawner: Clone + Default + Send + Sync + 'static {
         self.spawn(future)
     }
 
+    /// Called on the thread that runs a shell before each of its commands, ahead of the command's
+    /// words and redirections. A host that ends shells from outside can look here whether this
+    /// one is to end, and unwind: the end of a program that it killed would otherwise let the
+    /// shell go on to the next command.
+    fn command_begins(&self) {}
+
     /// Called when a shell with job control has waited for a pipeline, for the host to tell of
     /// the jobs that have ended.
     ///

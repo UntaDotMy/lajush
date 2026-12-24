@@ -1,6 +1,7 @@
 use std::io::Write;
 
-use brush_core::{ExecutionResult, arithmetic::Evaluatable, builtins};
+use brush_core::arithmetic::{self, Evaluatable};
+use brush_core::{ExecutionResult, builtins};
 
 /// Evaluate arithmetic expressions.
 #[derive(winnow_args::Args)]
@@ -37,7 +38,8 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for LetCommand {
         }
 
         for expr in &self.exprs {
-            let parsed = brush_parser::arithmetic::parse(expr.as_str())?;
+            let expr = arithmetic::expand_subscripts(context.shell, &context.params, expr).await?;
+            let parsed = brush_parser::arithmetic::parse(&expr)?;
             let evaluated = parsed.eval(context.shell)?;
 
             if evaluated == 0 {

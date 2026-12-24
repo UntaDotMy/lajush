@@ -1,5 +1,6 @@
 //! Filesystem utilities.
 
+use std::ffi::OsStr;
 use std::os::fd::AsRawFd as _;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt as _};
@@ -345,8 +346,8 @@ pub fn pattern_path_root(first_component: &str) -> Option<PathBuf> {
 /// Pushes a component onto a path for pattern expansion.
 ///
 /// On Unix, this delegates directly to `PathBuf::push`.
-pub fn push_path_for_pattern(path: &mut std::path::PathBuf, component: &str) {
-    path.push(component);
+pub fn push_path_for_pattern(path: &mut std::path::PathBuf, component: impl AsRef<OsStr>) {
+    path.push(component.as_ref());
 }
 
 /// Normalizes path separators for shell output.
