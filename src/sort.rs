@@ -1982,9 +1982,8 @@ fn seed<SE: ShellExtensions>(io: &Io<'_, '_, SE>, source: Option<&str>) -> Resul
         seed[8..].copy_from_slice(&state.hash_one(2u8).to_le_bytes());
         return Ok(seed);
     };
-    let path = io.path(name);
     let mut file =
-        File::open(&path).about(&path).map_err(|e| Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
+        crate::input::open(&io.path(name)).map_err(|e| Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
     let mut got = 0;
     while got < seed.len() {
         match file.read(&mut seed[got..]) {

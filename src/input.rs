@@ -19,8 +19,7 @@ pub(crate) struct Source {
 impl Source {
     /// Opens a file; a folder is an error of the kind `IsADirectory`. @param path: where it is.
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        let folder = || io::Error::new(io::ErrorKind::IsADirectory, "Is a directory");
-        let file = File::open(path).about(path).map_err(|e| if cfg!(windows) && path.is_dir() { folder() } else { e })?;
+        let file = open(path)?;
         let meta = file.metadata()?;
         if meta.is_dir() { Err(folder()) } else { Ok(Self { file, meta, passed: 0, ended: false }) }
     }
@@ -67,6 +66,16 @@ impl Read for Source {
     fn read_to_end(&mut self, out: &mut Vec<u8>) -> io::Result<usize> {
         if self.ended { Ok(0) } else { self.file.read_to_end(out) }
     }
+}
+
+/// The error for a folder where a file is wanted.
+fn folder() -> io::Error {
+    io::Error::new(io::ErrorKind::IsADirectory, "Is a directory")
+}
+
+/// Opens a file to read it. Windows does not open a folder, of which Unix says so when it is read: there this is what is said of it. @param path: where it is.
+pub(crate) fn open(path: &Path) -> io::Result<File> {
+    File::open(path).about(path).map_err(|e| if cfg!(windows) && path.is_dir() { folder() } else { e })
 }
 
 thread_local! {

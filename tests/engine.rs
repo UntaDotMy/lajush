@@ -4605,6 +4605,31 @@ fn a_path_through_a_file_is_no_folder() {
     assert!(others.is_empty(), "{}", others.join("\n"));
 }
 
+/// A folder given for a file is named as one: Windows itself only refuses to open it.
+#[test]
+fn a_folder_is_named_where_a_file_is_wanted() {
+    let named = [
+        "cat d",
+        "env --env0-from=d true",
+        "find -files0-from d",
+        "sort -R --random-source=d f",
+        "awk -f d f",
+        "awk -i d 1 f",
+        "patch -i d f",
+        "grep -f d f",
+        "uniq d",
+    ];
+    let dir = fresh_dir("folder_for_file");
+    let mut others = Vec::new();
+    for cmd in named {
+        let o = lajush_in(&dir, &["run", &format!("exec 2>&1; mkdir -p d; echo b > f; {cmd}")]);
+        if !o.stdout.contains("Is a directory") || o.code == Some(0) {
+            others.push(format!("{cmd}: {:?} [{:?}]", o.stdout, o.code));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+}
+
 /// Programs that `env`, `command`, `nohup` and a subshell start with `&` have the number that `$!` gives, and are ended by it.
 #[cfg(unix)]
 #[test]

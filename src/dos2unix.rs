@@ -73,7 +73,7 @@ fn run(io: &mut Io, args: &[&str], tool: &str, to_dos: bool) -> u8 {
     let mut status = 0;
     for name in files {
         let path = io.path(name);
-        let data = match std::fs::read(&path) {
+        let data = match crate::stop::read(&path) {
             Ok(d) => d,
             Err(e) => {
                 io.complain(tool, &format!("{}: {name}", os_error_text(&e)));
