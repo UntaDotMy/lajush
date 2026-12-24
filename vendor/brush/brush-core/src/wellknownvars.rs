@@ -7,9 +7,9 @@ use crate::shell::ShellState;
 use crate::variables::ShellValueUnsetType;
 use crate::{Shell, ShellValue, ShellVariable, error, extensions, sys, variables};
 
-const BASH_MAJOR: u32 = 5;
-const BASH_MINOR: u32 = 2;
-const BASH_PATCH: u32 = 37;
+pub(crate) const BASH_MAJOR: u32 = 5;
+pub(crate) const BASH_MINOR: u32 = 2;
+pub(crate) const BASH_PATCH: u32 = 37;
 const BASH_BUILD: u32 = 1;
 const BASH_RELEASE: &str = "release";
 const BASH_MACHINE: &str = "unknown";
@@ -101,7 +101,10 @@ pub(crate) fn init_well_known_vars(
         "BASH_COMMAND",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
-            getter: |shell| shell.command_text().to_owned().into(),
+            getter: |shell| {
+                let text = brush_parser::normalized(shell.command_text());
+                text.into_owned().into()
+            },
             setter: |_, _, _| (),
         }),
     )?;
@@ -159,8 +162,7 @@ pub(crate) fn init_well_known_vars(
                 let argv0 = shell.current_shell_name().unwrap_or_default();
                 argv0.to_string().into()
             },
-            // TODO(vars): implement updating BASH_ARGV0
-            setter: |_, _, _| (),
+            setter: |shell, _, value| shell.set_current_shell_name(value.to_owned()),
         }),
     )?;
 
@@ -182,9 +184,6 @@ pub(crate) fn init_well_known_vars(
             },
         }),
     )?;
-
-    // TODO(vars): implement BASH_COMMAND
-    // TODO(vars): implement BASH_EXECUTION_STRING
 
     // BASH_LINENO
     shell.env_mut().set_global(
@@ -357,9 +356,12 @@ pub(crate) fn init_well_known_vars(
     let mut histcmd_var = ShellVariable::new(ShellValue::Dynamic {
         array_type: ShellValueUnsetType::Untyped,
         getter: |shell| {
-            shell
-                .history()
-                .map_or_else(|| "0".into(), |h| h.count().to_string().into())
+            let count = if shell.options().enable_command_history {
+                shell.history().count()
+            } else {
+                0
+            };
+            count.to_string().into()
         },
         setter: |_, _, _| (),
     });

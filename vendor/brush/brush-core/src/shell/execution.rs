@@ -8,6 +8,9 @@ use crate::{
     arithmetic::Evaluatable as _, callstack, error, interp::Execute as _, openfiles::OpenFile,
 };
 
+/// How much of a script file is read at once.
+const SCRIPT_BUFFER: usize = 8 * 1024;
+
 /// A script to run.
 enum Script<'a> {
     /// A program parsed already.
@@ -155,7 +158,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let mut options = std::fs::File::options();
         options.read(true);
 
-        let opened_file: OpenFile = self.open_file(&options, path, params).map_err(|e| {
+        let opened_file: OpenFile = self.open_file(&options, path, params, true).map_err(|e| {
             // Windows says of a folder only that access to it is denied.
             let name = path.to_string_lossy().into_owned();
             if self.absolute_path(path).is_dir() {
@@ -170,6 +173,13 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             return Err(error::ErrorKind::ScriptIsADirectory(name).into());
         }
 
+        // What a script gets through a pipe is read no further than its commands go: the rest
+        // may be for them to read, as with `bash /dev/stdin`.
+        let buffer = if opened_file.is_regular_file() {
+            SCRIPT_BUFFER
+        } else {
+            1
+        };
         let source_info = crate::SourceInfo::from(path.to_owned());
         let mut decoder = crate::rawbytes::Decoder::new(opened_file);
         let text: Box<dyn std::io::BufRead + Send> = if is_sourced {
@@ -179,7 +189,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             std::io::Read::read_to_end(&mut decoder, &mut text)?;
             Box::new(std::io::Cursor::new(text))
         } else {
-            Box::new(std::io::BufReader::new(decoder))
+            Box::new(std::io::BufReader::with_capacity(buffer, decoder))
         };
         let script = Script::Text(Box::new(brush_parser::ProgramReader::new(text)));
 
@@ -218,7 +228,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 }
                 Script::Text(mut commands) => {
                     shell
-                        .run_commands(&mut commands, source_info, params)
+                        .run_commands(&mut commands, source_info, params, !is_sourced)
                         .await?
                 }
             };
@@ -292,7 +302,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         for _ in 0..count {
             let _ = commands.next_command(&options, None);
         }
-        self.run_commands(&mut commands, source_info, params).await
+        self.run_commands(&mut commands, source_info, params, false)
+            .await
     }
 
     /// Runs commands given as a text by one that is running, as `eval` does. Their lines are counted
@@ -313,6 +324,33 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         shell.run_string(commands, &source_info, params).await
     }
 
+    /// Runs commands of the history that `fc` changed: each is written to the standard error, and
+    /// becomes the history's last, before it's run.
+    ///
+    /// # Arguments
+    ///
+    /// * `commands` - The commands.
+    /// * `params` - Execution parameters.
+    pub async fn run_edited(
+        &mut self,
+        commands: &str,
+        params: &ExecutionParameters,
+    ) -> Result<ExecutionResult, error::Error> {
+        self.check_text_nesting()?;
+        let options = &mut self.options;
+        let are_written = std::mem::replace(&mut options.print_shell_input_lines, true);
+        let are_recorded = std::mem::replace(&mut options.enable_command_history, true);
+        let mut commands = brush_parser::ProgramReader::new(commands.as_bytes());
+        let source_info = SourceInfo::from("(history)");
+        let result = self
+            .enter_text()
+            .run_commands(&mut commands, &source_info, params, true)
+            .await;
+        self.options.print_shell_input_lines = are_written;
+        self.options.enable_command_history = are_recorded;
+        result
+    }
+
     /// Runs the commands of a program as they're read, up to one that ends it, and returns the
     /// last one's result. A syntax error ends it too.
     ///
@@ -321,16 +359,22 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `commands` - Reads the commands.
     /// * `source_info` - Where the program comes from.
     /// * `params` - Execution parameters.
+    /// * `is_recorded` - Whether it's what the history is of: the shell's own program.
     async fn run_commands<R: std::io::BufRead + Send>(
         &mut self,
         commands: &mut brush_parser::ProgramReader<R>,
         source_info: &crate::SourceInfo,
         params: &ExecutionParameters,
+        is_recorded: bool,
     ) -> Result<ExecutionResult, error::Error> {
         let mut result = ExecutionResult::success();
         while let Some(command) =
             commands.next_command(&self.parser_options(), self.substituted_aliases())
         {
+            if is_recorded && self.options.enable_command_history {
+                let lines = String::from_utf8_lossy(commands.lines()).into_owned();
+                self.add_to_history(lines.trim_end_matches('\n'))?;
+            }
             if self.options.print_shell_input_lines {
                 let lines = commands.lines();
                 let mut stderr = params.stderr(self);
@@ -403,6 +447,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         command: String,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
+        let text = crate::ShellVariable::new(command.clone());
+        self.env.set_global("BASH_EXECUTION_STRING", text)?;
         if let Some(result) = Box::pin(self.run_env_file(params)).await? {
             return Ok(result);
         }
@@ -434,7 +480,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 if let Some(result) = Box::pin(self.run_env_file(&params)).await? {
                     return Ok(result);
                 }
-                self.run_commands(&mut commands, &source_info, &params)
+                self.run_commands(&mut commands, &source_info, &params, true)
                     .await
             };
             result = signals.run(program).await?;

@@ -1,6 +1,6 @@
 //! Filesystem interaction in the shell.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use normalize_path::NormalizePath as _;
 
@@ -280,6 +280,27 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         path_in(self.working_dir(), path.as_ref())
     }
 
+    /// Gets the absolute form of a path that a command names, as [`Self::absolute_path`] does. One
+    /// that names an open file, such as `/dev/stdin`, is that of what the command has open there:
+    /// for the system it would be what this process has.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The path to get the absolute form of.
+    /// * `params` - The parameters of the command.
+    pub fn absolute_path_for(
+        &self,
+        path: impl AsRef<Path>,
+        params: &ExecutionParameters,
+    ) -> PathBuf {
+        let path = self.absolute_path(path);
+        match descriptor_in(&path).map(|fd| params.try_fd(self, fd)) {
+            None => path,
+            Some(None) => PathBuf::from("/dev/fd/-1"),
+            Some(Some(file)) => crate::sys::fs::path_of_open_file(&file).unwrap_or(path),
+        }
+    }
+
     /// Opens the given file, using the context of this shell and the provided execution parameters.
     ///
     /// # Arguments
@@ -287,11 +308,15 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `options` - The options to use opening the file.
     /// * `path` - The path to the file to open; may be relative to the shell's working directory.
     /// * `params` - Execution parameters.
+    /// * `is_input` - Whether it's opened to be read. As in bash, a regular file is then read from
+    ///   its start, where the path names an open one that was read already. Output goes on where
+    ///   the open file is: bash would cut it off there.
     pub(crate) fn open_file(
         &self,
         options: &std::fs::OpenOptions,
         path: impl AsRef<Path>,
         params: &ExecutionParameters,
+        is_input: bool,
     ) -> Result<openfiles::OpenFile, std::io::Error> {
         // Give platform-specific code a chance to handle special files
         // (e.g. /dev/null on Windows, which needs to open NUL instead).
@@ -301,13 +326,13 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             return result.map(openfiles::OpenFile::from);
         }
 
-        let path_to_open = self.absolute_path(path.as_ref());
+        let path_to_open = self.absolute_path_for(path.as_ref(), params);
 
         // See if this is a reference to a file descriptor. These paths should
         // reflect the shell's current execution fds, which can differ from the
         // host process fds after redirections like here-docs.
-        if let Some(fd_num) = shell_fd_path_to_fd(&path_to_open)
-            && let Some(open_file) = params.try_fd(self, fd_num)
+        if let Some(open_file) = params.named(self, path.as_ref())
+            && !(is_input && open_file.is_regular_file())
         {
             return Ok(open_file);
         }
@@ -344,19 +369,33 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     }
 }
 
-fn shell_fd_path_to_fd(path: &Path) -> Option<ShellFd> {
-    match path.to_str()? {
-        "/dev/stdin" => return Some(openfiles::OpenFiles::STDIN_FD),
-        "/dev/stdout" => return Some(openfiles::OpenFiles::STDOUT_FD),
-        "/dev/stderr" => return Some(openfiles::OpenFiles::STDERR_FD),
-        _ => {}
+/// Returns the descriptor that an absolute path names: `/dev/stdin`, `/dev/stdout`, `/dev/stderr`,
+/// `/dev/fd/3` or, as Linux also has it, `/proc/self/fd/3`. On Windows a drive may stand before it.
+///
+/// # Arguments
+///
+/// * `path` - The path.
+pub fn descriptor_in(path: &Path) -> Option<ShellFd> {
+    let mut parts = path.components();
+    if !parts.any(|part| part == Component::RootDir) {
+        return None;
     }
-
-    if let Some(parent) = path.parent()
-        && parent == Path::new("/dev/fd")
-        && let Some(filename) = path.file_name()
-    {
-        filename.to_string_lossy().parse::<ShellFd>().ok()
+    let mut names = parts.map(|part| match part {
+        Component::Normal(name) => name.to_str().unwrap_or_default(),
+        _ => "",
+    });
+    let number = match (names.next()?, names.next()?, names.next()) {
+        ("dev", "stdin", None) => return Some(openfiles::OpenFiles::STDIN_FD),
+        ("dev", "stdout", None) => return Some(openfiles::OpenFiles::STDOUT_FD),
+        ("dev", "stderr", None) => return Some(openfiles::OpenFiles::STDERR_FD),
+        ("dev", "fd", Some(number)) => number,
+        ("proc", "self", Some("fd")) => names.next()?,
+        _ => return None,
+    };
+    let is_number = number.bytes().all(|b| b.is_ascii_digit());
+    let is_written_so = number == "0" || !number.starts_with('0');
+    if is_number && is_written_so && names.next().is_none() {
+        number.parse().ok()
     } else {
         None
     }

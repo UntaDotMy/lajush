@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
-    Shell, error, extensions,
+    ExecutionResult, Shell, error, extensions,
+    openfiles::OpenFile,
     processes::{ChildProcess, LaunchRequest},
     scripts::Interpreter,
     signals::Signals,
@@ -129,6 +130,12 @@ pub trait ProcessLauncher: Clone + Default + Send + Sync + 'static {
         true
     }
 
+    /// Returns whether the shell's process has work that would end with it, such as a process
+    /// substitution: `exec` then runs its program as a child, too. By default it has none.
+    fn has_work(&self) -> bool {
+        false
+    }
+
     /// Returns what runs a script as this shell would, for an executable text file that the
     /// system doesn't take for a program. By default there's nothing, and running such a file
     /// fails.
@@ -191,12 +198,53 @@ pub trait TaskSpawner: Clone + Default + Send + Sync + 'static {
         signals: &Arc<Signals>,
     ) -> TaskHandle<F::Output>
     where
-        F: Future + Send + 'static,
-        F::Output: Send + 'static,
+        F: Future<Output = Result<ExecutionResult, error::Error>> + Send + 'static,
         SE: ShellExtensions,
     {
         let _ = (shell, command_line, signals);
         self.spawn(future)
+    }
+
+    /// Starts running the command of a process substitution concurrently with the caller. It's
+    /// none of the shell's jobs, but a host that knows what process stands for it adds that with
+    /// [`TaskHandle::with_info`], for `$!`; the shell doesn't await the handle.
+    ///
+    /// # Arguments
+    ///
+    /// * `future` - The future to run.
+    /// * `shell` - The shell the substitution belongs to, as it is now.
+    /// * `command` - The command, as it was written.
+    /// * `signals` - The signals of the subshell the command runs in.
+    /// * `input` - What the command reads from, where it's one that's written to: `>(…)`. What
+    ///   writes there never hears that nobody reads any more as long as a host keeps a copy.
+    fn spawn_substitution<F, SE: ShellExtensions>(
+        &self,
+        future: F,
+        shell: &Shell<SE>,
+        command: &str,
+        signals: &Arc<Signals>,
+        input: Option<&OpenFile>,
+    ) -> TaskHandle<F::Output>
+    where
+        F: Future<Output = Result<ExecutionResult, error::Error>> + Send + 'static,
+    {
+        let _ = (shell, command, signals, input);
+        self.spawn(future)
+    }
+
+    /// Called when a shell with job control has waited for a pipeline, for the host to tell of
+    /// the jobs that have ended.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `params` - The pipeline's execution parameters.
+    fn pipeline_ended<SE: ShellExtensions>(
+        &self,
+        shell: &mut Shell<SE>,
+        params: &crate::ExecutionParameters,
+    ) {
+        let _ = (shell, params);
     }
 
     /// Returns the number a subshell is known by: `$BASHPID` in it, and what the host's

@@ -23,7 +23,8 @@ const NAMED_AFTER_FIRST: i32 = 15;
 const SYNOPSIS: &str = "kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]";
 const TERM: i32 = 15;
 /// Signals that the system must act on itself, whatever the shell has a `trap` for: `KILL`, and `STOP`, `TSTP`, `TTIN` and `TTOU`.
-const NOT_ENDING: [i32; 5] = [9, 19, 20, 21, 22];
+const NOT_ENDING: [i32; 5] = [KILL, 19, 20, 21, 22];
+const KILL: i32 = 9;
 
 /// The `kill` builtin.
 pub struct Kill {
@@ -198,8 +199,8 @@ fn list(specs: &[&str], out: &mut impl Write, err: &mut impl Write) -> bool {
 fn send(shell: &mut Shell, target: &str, signal: i32) -> Result<(), String> {
     if target.starts_with('%') {
         let (place, work) = crate::jobs::target(shell, target)?;
-        let done = if let Some(work) = work.as_ref().filter(|work| !(work.is_over() && work.is_new())) {
-            work.signal(signal, deliver).is_ok()
+        let done = if let Some(work) = work.as_ref().filter(|work| !work.is_news(shell.signals())) {
+            work.signal(signal, work.is_group(), deliver).is_ok()
         } else if work.is_some() {
             true
         } else {
@@ -217,8 +218,9 @@ fn send(shell: &mut Shell, target: &str, signal: i32) -> Result<(), String> {
         return Err(format!("`{target}': not a pid or valid job spec"));
     }
     let Ok(id) = target.parse::<i64>() else { return Err(format!("{target}: arguments must be process or job IDs")) };
-    let done = if let Some(work) = crate::background::named(id) {
-        work.signal(signal, deliver)
+    let group = || crate::background::named(id.checked_neg()?).filter(|work| work.is_group());
+    let done = if let Some(work) = crate::background::named(id).or_else(group) {
+        work.signal(signal, id < 0, deliver)
     } else if let Some(subshell) = crate::background::subshell(id) {
         tell(&subshell, signal);
         Ok(())
@@ -249,7 +251,9 @@ fn is_this_shell(shell: &Shell, id: i64, signal: i32) -> bool {
         let has_trap = TrapSignal::try_from(signal).is_ok_and(|signal| root.handles(signal));
         #[cfg(unix)]
         let has_trap = has_trap || crate::os_signals::takes(signal) || [libc::SIGPIPE, libc::SIGINT, libc::SIGQUIT].contains(&signal);
-        return id == own && (has_trap || !NOT_ENDING.contains(&signal) && root.handles(TrapSignal::Exit));
+        let is_ending = !NOT_ENDING.contains(&signal);
+        let has_work = (is_ending || signal == KILL) && shell.process_launcher().has_work();
+        return id == own && (has_trap || has_work || is_ending && root.handles(TrapSignal::Exit));
     }
     #[cfg(unix)]
     // SAFETY: takes nothing.

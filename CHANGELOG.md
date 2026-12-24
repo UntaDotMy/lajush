@@ -740,8 +740,8 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 5,248
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,956
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,201
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 5,909
   are answered as by bash, the other 292 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
@@ -835,6 +835,29 @@ published version.
     error of a special built-in did not end the shell.
     `shift` and `set --` in a sourced file brought the caller's parameters
     back wrong.
+  - **Commands beside a command: `<(…)` and `>(…)`.** They stand anywhere in a
+    word now. `--file=<(…)` was split in two, and `a=(<(…))` and `&> >(…)` were
+    syntax errors. The shell waited for `>(…)` neither at its end, when what the
+    command had still to write was lost, nor in `wait`, and `$!` did not name it.
+    On Windows a program can be given `>(…)` and `--option=<(…)` too.
+  - **Names of open files.** `/dev/stdin`, `/dev/stdout`, `/dev/stderr`,
+    `/dev/fd/N` and `/proc/self/fd/N` in redirections, tests, `source` and
+    the operands of built-in commands name what the command has open. Some meant
+    what lajush itself has open: `[ -p /dev/stdin ]` in a pipeline was false,
+    `[ -e /dev/fd/9 ]` true, `read x < /dev/fd/5` took lajush's own output, and
+    `fetch -o /dev/stdout` wrote past the command's. They work on Windows too.
+  - **`fc`, `history` and `enable`.** `fc` can edit and run commands again (`-e`,
+    `-s`), and `history` reads files, takes ranges and expands `!!`, `!N` and
+    `!text` (`-r`, `-n`, `-p`, `-d 2-5`). In a script both failed, also after
+    `set -o history`, which records the script's lines now.
+    `enable` lists the 61 built-ins of bash, not every command that runs in process.
+  - **Job control in scripts.** With `set -m`, `kill -INT %1` was ignored,
+    `kill -- -$!` did not find the group, and a script did not hear of a job that had
+    ended while it waited for a program. `jobs` and `wait %1` know a job that is over for
+    just as long as in bash: until the shell has waited for another process.
+  - **Small things.** `command_not_found_handle` is called. `BASH_ARGV0` sets
+    `$0`, `BASH_EXECUTION_STRING` holds the text of `-c`. `bash -c 'x & PROGRAM &'`
+    could end before the last program had started.
 - On Windows 11 24H2 and later, programs start as fast when lajush has no
   console as when it has one: it asks for one hidden console, once, that they
   share. Windows made a new console for each, and `git rev-parse HEAD` took

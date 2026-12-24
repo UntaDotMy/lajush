@@ -26,8 +26,8 @@ pub struct JobManager {
     /// The jobs of the shell this one is a subshell of, as they were when it started.
     inherited: Vec<InheritedJob>,
 
-    /// The job most recently started in the background, which `$!` names even once it
-    /// has ended.
+    /// The job or process substitution most recently started in the background, which `$!`
+    /// names even once it has ended.
     last_background: Option<Arc<dyn tasks::JobInfo>>,
 }
 
@@ -134,6 +134,14 @@ impl JobManager {
             self.last_background = Some(info.clone());
         }
 
+        while self
+            .jobs
+            .last()
+            .is_some_and(|j| matches!(j.state, JobState::Done))
+        {
+            self.jobs.pop();
+        }
+
         let own = self.jobs.iter().map(|j| j.id);
         let inherited = self.inherited.iter().map(|j| j.id);
         job.id = own.chain(inherited).max().unwrap_or_default() + 1;
@@ -172,6 +180,15 @@ impl JobManager {
     /// started; of those, only the ones its host knows something of.
     pub fn inherited(&self) -> &[InheritedJob] {
         &self.inherited
+    }
+
+    /// Notes what was started in the background last, for `$!`, where it's no job.
+    ///
+    /// # Arguments
+    ///
+    /// * `info` - What the host knows of it.
+    pub(crate) fn set_last_background(&mut self, info: Arc<dyn tasks::JobInfo>) {
+        self.last_background = Some(info);
     }
 
     /// Returns the process ID `$!` expands to, if there is one.

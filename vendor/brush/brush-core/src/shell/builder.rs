@@ -286,7 +286,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             random: crate::random::Random::default(),
             parser_impl: crate::parser::ParserImpl::default(),
             key_bindings: None,
-            history: None,
+            history: crate::history::History::default(),
         }
     }
 }

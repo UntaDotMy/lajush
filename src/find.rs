@@ -55,7 +55,7 @@ use regex_automata::meta;
 use regex_syntax::hir::{Hir, Look};
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, is_link_loop, is_separator, link_text, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, Places, gnu_quote, is_link_loop, is_separator, link_text, os_error_text};
 use crate::clock;
 use crate::fnmatch::Wild;
 use crate::gnu_regex::{self, Syntax};
@@ -741,7 +741,7 @@ fn class_of(key: &str) -> Option<Class> {
 /// What `find` needs from the shell to read its command line.
 struct Host {
     /// The shell's working directory.
-    base: PathBuf,
+    places: Places,
     tz: jiff::tz::TimeZone,
     now: SystemTime,
     /// What a character is.
@@ -749,9 +749,9 @@ struct Host {
 }
 
 impl Host {
-    /// @param name: a path as written; `/c/dir` is `C:/dir`, as the shell reads it.
-    fn path(&self, name: &str) -> PathBuf {
-        brush_core::path_in(&self.base, Path::new(name))
+    /// @param name: a path as written; @param is_followed: whether it is followed where it is a link.
+    fn path(&self, name: &str, is_followed: bool) -> PathBuf {
+        self.places.path(name, is_followed)
     }
 
     /// A time shown by a format; nothing in a year that no system can count. @param t: nanoseconds since 1970; @param format: the format.
@@ -897,7 +897,7 @@ impl Parser<'_> {
         while let Some(arg) = self.args.get(self.at).cloned() {
             if !looks_like_expression(&arg, false) {
                 let mut text = format!("find: paths must precede expression: `{arg}'\n");
-                if fs::symlink_metadata(self.host.path(&arg)).is_ok() {
+                if fs::symlink_metadata(self.host.path(&arg, false)).is_ok() {
                     let last = self.toks.last().map_or("", |t| t.name.as_str());
                     text.push_str(&format!("find: possible unquoted pattern after predicate `{last}'?\n"));
                 }
@@ -1226,7 +1226,7 @@ impl Parser<'_> {
             "samefile" => {
                 let Some(file) = self.arg() else { return Ok(Some(Stop::Invalid)) };
                 let follow = self.o.follow != Follow::Never;
-                let stat = ls::win::stat(&self.host.path(&file), follow, false)
+                let stat = ls::win::stat(&self.host.path(&file, follow), follow, false)
                     .map_err(|e| fatal(format!("{}: {}", quoted(&file), os_error_text(&e))))?;
                 self.primary(Test::SameFile { dev: stat.dev, ino: stat.ino })?
             }
@@ -1311,8 +1311,8 @@ impl Parser<'_> {
 
     /// A reference file's time, for `-newer` and kin. @param file: the file; @param which: which of its times.
     fn file_time(&self, file: &str, which: Which) -> Result<i128, Fatal> {
-        let path = self.host.path(file);
         let follow = self.o.follow != Follow::Never;
+        let path = self.host.path(file, follow);
         // @param e: what the system said.
         let missing = |e: io::Error| fatal(format!("{}: {}", quoted(file), os_error_text(&e)));
         let meta = if follow { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.map_err(missing)?;
@@ -1379,7 +1379,7 @@ impl Parser<'_> {
             "/dev/stderr" => return Ok(Out::Stderr),
             _ => {}
         }
-        let path = self.host.path(file);
+        let path = self.host.path(file, true);
         if let Some(i) = self.files.iter().position(|(p, _)| *p == path) {
             return Ok(Out::File(i));
         }
@@ -2068,12 +2068,12 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             self.error(text, &io::Error::from_raw_os_error(2));
             return;
         }
-        let fs_path = self.host.path(text);
+        let fs_path = self.host.path(text, cfg!(unix) && self.o.follow != Follow::Never);
         let trimmed = text.trim_end_matches(is_separator);
         // `file/` names a directory that is not there.
         if trimmed.len() < text.len()
             && !trimmed.is_empty()
-            && let Ok(m) = fs::metadata(self.host.path(trimmed))
+            && let Ok(m) = fs::metadata(self.host.path(trimmed, false))
             && !m.is_dir()
         {
             self.error(text, &io::Error::from(io::ErrorKind::NotADirectory));
@@ -2762,7 +2762,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
         let host = Host {
-            base: context.shell.absolute_path("."),
+            places: Places::of(&context, &args),
             tz: ls::time_zone(context.shell.exported_str("TZ").as_deref()),
             now: SystemTime::now(),
             chars: Chars::of_input(context.shell.programs_count_bytes()),
@@ -2796,7 +2796,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             let read = if from == "-" {
                 Watched(context.stdin()).read_to_end(&mut bytes)
             } else {
-                File::open(host.path(from)).and_then(|mut f| f.read_to_end(&mut bytes))
+                File::open(host.path(from, true)).and_then(|mut f| f.read_to_end(&mut bytes))
             };
             if let Err(e) = read {
                 let _ = writeln!(err, "find: cannot open {} for reading: {}", quoted(from), os_error_text(&e));
@@ -2880,7 +2880,7 @@ mod tests {
     }
 
     fn host() -> Host {
-        Host { base: std::env::temp_dir(), tz: jiff::tz::TimeZone::UTC, now: SystemTime::now(), chars: Chars::Utf8 }
+        Host { places: Places::below(std::env::temp_dir()), tz: jiff::tz::TimeZone::UTC, now: SystemTime::now(), chars: Chars::Utf8 }
     }
 
     fn error_of(args: &[&str]) -> String {

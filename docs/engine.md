@@ -21,7 +21,7 @@ What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, 
 
 ## How it is checked
 
-- **Bash's own answers.** `tests/shell/bash.json` holds 5,248 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 4,956 of them (94.4 %) are answered as by bash; the other 292 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
+- **Bash's own answers.** `tests/shell/bash.json` holds 6,201 scripts with what bash 5.2.21 answers: standard output, status, and whether it writes to standard error. CI on Linux replays them all through lajush (`tests/shell.rs`). 5,909 of them (95.3 %) are answered as by bash; the other 292 stand in a list of their own, which has to be true as well: a script that is answered right has to leave it. The scripts come from brush's compatibility cases and from lines written while each part was mended. They were chosen to find differences, so the share says nothing about everyday commands.
 - **The recording is checked too.** `python3 tools/record_shell.py` asks the bash of the machine again and fails when an answer differs; `--write` records anew. Both give the scripts the same resource limits and no other descriptors than the three standard ones, whatever the machine has. A script whose answer depends on the machine (its name, its processor, its coreutils) does not belong in the file.
 - The engine's own unit tests run in CI: `cargo test --manifest-path vendor/brush/Cargo.toml`.
 - Clippy and the compiler refuse any warning in the engine, as in lajush.
@@ -65,8 +65,10 @@ By choice:
 - `bash -i`, `-r`, `--debugger`, `--dump-strings`, `-D` and `--pretty-print` are refused with a message.
 - Messages of the shell itself start with `error:` or the command's name, not with `bash: line 1:`.
 - Associative arrays print in the order of their keys.
+- `enable -n NAME` works for each command that runs in process, such as `enable -n sort`: the system's program is run instead.
+- A loop or list in the background, such as `(sleep 5; rm x) &`, ends with `bash -c` or `lajush run`, for the shell that would go on is this process. Programs go on. In the MCP server both do.
 
-Known, and listed under `differing` in `tests/shell/bash.json`: completion (`compgen`, `complete`) knows fewer kinds of words; prompts (`PS1`, `${x@P}`) lack some escapes; `trap '' PIPE` does not reach built-in tools; a here-document cut short by the end of input runs without bash's warning; `$BASH_VERSINFO` and `$MACHTYPE` are lajush's own.
+Known, and listed under `differing` in `tests/shell/bash.json`: completion (`compgen`, `complete`) knows fewer kinds of words; prompts (`PS1`, `${x@P}`) lack some escapes; `trap '' PIPE` does not reach built-in tools; `history -p` knows no word designators and modifiers (`!!:1`, `!!:s/a/b/`); `> /dev/stdout` does not cut off a file that standard output goes to; a listing of `/dev/fd` shows what lajush has open; a here-document cut short by the end of input runs without bash's warning; `$BASH_VERSINFO` and `$MACHTYPE` are lajush's own.
 
 ## Changing it
 

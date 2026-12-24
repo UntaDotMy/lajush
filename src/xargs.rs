@@ -108,9 +108,9 @@ async fn build<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Opti
     };
     let mut params = context.params.clone();
     let from = match &o.file {
-        Some(name) if name != "-" => match crate::builtin_io::device(context, name) {
+        Some(name) if name != "-" => match crate::builtin_io::input_device(context, name) {
             Some(file) => Ok(file),
-            None => std::fs::File::open(context.shell.absolute_path(name)).map(OpenFile::from),
+            None => std::fs::File::open(context.absolute_path(name)).map(OpenFile::from),
         },
         _ => {
             if let Ok(null) = brush_core::openfiles::null() {
@@ -122,7 +122,7 @@ async fn build<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Opti
     let from: Box<dyn std::io::Read + Send> = match (from, &o.file) {
         (Ok(file), _) => Box::new(file),
         (Err(_), None) => Box::new(std::io::empty()),
-        (Err(_), Some(name)) if context.shell.absolute_path(name).is_dir() => Box::new(std::io::empty()),
+        (Err(_), Some(name)) if context.absolute_path(name).is_dir() => Box::new(std::io::empty()),
         (Err(e), Some(name)) => {
             let _ = writeln!(err, "xargs: Cannot open input file {}: {}", gnu_quote(name), os_error_text(&e));
             return FAILED;

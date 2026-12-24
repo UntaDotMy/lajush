@@ -98,7 +98,12 @@ pub(crate) fn to_run(
         path = found;
     }
 
-    let file = shell.absolute_path(&path);
+    let params = shell.default_exec_params();
+    let open = params.named(shell, &path);
+    if open.is_some_and(|open| !open.is_regular_file() && !open.is_dir()) {
+        return Ok(path);
+    }
+    let file = shell.absolute_path_for(&path, &params);
     let cannot = |error| error::ErrorKind::FailedToExecuteCommand(name.clone(), error);
     if name.is_empty() || !file.exists() {
         let missing = system_text(&std::io::ErrorKind::NotFound.into());

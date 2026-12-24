@@ -16,31 +16,8 @@ ParseResult(
                   loc: "[location]",
                 )),
                 suffix: Some(CommandSuffix([
-                  ProcessSubstitution(Write, SubshellCommand(
-                    list: CompoundList([
-                      CompoundListItem(AndOrList(
-                        first: Pipeline(
-                          seq: [
-                            Simple(SimpleCommand(
-                              word_or_name: Some(Word(
-                                value: "grep",
-                                loc: "[location]",
-                              )),
-                              suffix: Some(CommandSuffix([
-                                Word(Word(
-                                  value: "error",
-                                  loc: "[location]",
-                                )),
-                                IoRedirect(File(None, Write, Filename(Word(
-                                  value: "errors.txt",
-                                  loc: "[location]",
-                                )))),
-                              ])),
-                            )),
-                          ],
-                        ),
-                      ), Sequence),
-                    ]),
+                  Word(Word(
+                    value: ">(grep error > errors.txt)",
                     loc: "[location]",
                   )),
                 ])),

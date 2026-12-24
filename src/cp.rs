@@ -143,6 +143,11 @@ struct Line {
     is_symbolic: bool,
 }
 
+/// An operand. @param io: the command's streams; @param name: the operand; @param is_followed: whether it is followed where it is a link.
+fn named(io: &Io, name: String, is_followed: bool) -> Name {
+    if is_followed { Name::followed(io, name) } else { Name::new(io, name) }
+}
+
 /// Runs `cp`; returns its status.
 /// @param io: the command's streams. @param args: its arguments.
 fn cp(io: &mut Io, args: &[&str]) -> u8 {
@@ -309,6 +314,8 @@ fn run(io: &mut Io, mut o: Options, mut operands: Operands, has_parents: bool) -
         Ok(target) => target,
         Err(status) => return status,
     };
+    let copies = o.make == Make::Copy;
+    let follows = copies && o.follow != Follow::Never;
     let folder = match target {
         Target::Folder(folder) => folder,
         Target::Name(_) if has_parents => return io.misused("cp", "with --parents, the destination must be a directory"),
@@ -323,7 +330,7 @@ fn run(io: &mut Io, mut o: Options, mut operands: Operands, has_parents: bool) -
                 name = o.backup.name(io, &name);
                 o.backup = Backup::default();
             }
-            let (from, to) = (Name::new(io, file), Name::new(io, name));
+            let (from, to) = (named(io, file, follows), named(io, name, copies));
             return u8::from(Copier::new(io, o, false).operand(&from, &to, false) == Came::Failed);
         }
     };
@@ -339,7 +346,7 @@ fn run(io: &mut Io, mut o: Options, mut operands: Operands, has_parents: bool) -
             ".." => ".",
             name => name,
         };
-        let (to, from) = (Name::new(copier.io, join(&folder, name)), Name::new(copier.io, file));
+        let (to, from) = (Name::new(copier.io, join(&folder, name)), named(copier.io, file, follows));
         is_done &= copier.operand(&from, &to, false) != Came::Failed;
     }
     u8::from(!is_done)

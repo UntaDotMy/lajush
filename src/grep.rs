@@ -14,7 +14,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, os_error_text, read_some};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, input_device, os_error_text, read_some};
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
@@ -1340,7 +1340,7 @@ fn exclude_before_error<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>,
             .or_else(|| if arg.starts_with("--exclude-f") && !arg.contains('=') { args.get(i).copied() } else { None })
         {
             if file != "-"
-                && let Err(e) = read_text(&context.shell.absolute_path(file))
+                && let Err(e) = check(&context.absolute_path(file))
             {
                 let _ = writeln!(context.stderr(), "grep: {file}: {}", os_error_text(&e));
                 return Some(2);
@@ -1350,7 +1350,7 @@ fn exclude_before_error<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>,
         if matches!(arg, "-f" | "--file") {
             if let Some(file) = args.get(i)
                 && *file != "-"
-                && read_text(&context.shell.absolute_path(file)).is_err()
+                && check(&context.absolute_path(file)).is_err()
             {
                 break;
             }
@@ -1411,7 +1411,7 @@ fn exclude_before_error<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>,
         }
         if let Some(file) = arg.strip_prefix("--file=")
             && file != "-"
-            && read_text(&context.shell.absolute_path(file)).is_err()
+            && check(&context.absolute_path(file)).is_err()
         {
             break;
         }
@@ -1453,7 +1453,7 @@ fn exclude_before_error<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>,
 fn check_exclude_from<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, files: &[String]) -> Option<u8> {
     for file in files {
         if file != "-"
-            && let Err(e) = read_text(&context.shell.absolute_path(file))
+            && let Err(e) = check(&context.absolute_path(file))
         {
             let _ = writeln!(context.stderr(), "grep: {file}: {}", os_error_text(&e));
             return Some(2);
@@ -1477,6 +1477,15 @@ fn all_of(mut from: impl Read) -> io::Result<String> {
     Ok(rawbytes::decode(&bytes))
 }
 
+/// Whether a file, of patterns or of names, can be read. One that is no regular file is not opened for this: a pipe gives what it holds only once. @param path: the file.
+fn check(path: &Path) -> io::Result<()> {
+    let kind = std::fs::metadata(path)?.file_type();
+    if kind.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    if kind.is_file() { File::open(path).map(drop) } else { Ok(()) }
+}
+
 /// The text of a file, of patterns or of names. @param path: the file.
 fn read_text(path: &Path) -> io::Result<String> {
     all_of(File::open(path)?)
@@ -1490,8 +1499,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     for source in &o.patterns {
         if let PatternSource::File(name) = source
             && name != "-"
-            && device(context, name).is_none()
-            && let Err(e) = read_text(&context.shell.absolute_path(name))
+            && input_device(context, name).is_none()
+            && let Err(e) = check(&context.absolute_path(name))
         {
             complain(&format!("{name}: {}", os_error_text(&e)));
             return 2;
@@ -1508,7 +1517,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         } else if file == "-" {
             all_of(context.stdin())
         } else {
-            read_text(&context.shell.absolute_path(file))
+            read_text(&context.absolute_path(file))
         };
         match read {
             Ok(text) => exclude_texts.push((*at, text)),
@@ -1528,10 +1537,10 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
                     Ok(std::mem::take(&mut pattern_stdin))
                 } else if name == "-" {
                     all_of(context.stdin())
-                } else if let Some(file) = device(context, name) {
+                } else if let Some(file) = input_device(context, name) {
                     all_of(file)
                 } else {
-                    read_text(&context.shell.absolute_path(name))
+                    read_text(&context.absolute_path(name))
                 };
                 match read {
                     Ok(text) => patterns.extend(text.lines().map(String::from)),
@@ -1567,7 +1576,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     // directory (GNU: "grep -r PATTERN NONDIRECTORY" shows none).
     let with_filename = o.with_filename.unwrap_or_else(|| match files.as_slice() {
         _ if implied_dot => true,
-        [one] if o.recursive.is_some() && *one != "-" => std::fs::metadata(context.shell.absolute_path(one)).is_ok_and(|m| m.is_dir()),
+        [one] if o.recursive.is_some() && *one != "-" => std::fs::metadata(context.absolute_path(one)).is_ok_and(|m| m.is_dir()),
         [_] => false,
         _ => true,
     });
@@ -1581,7 +1590,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         }
     }
     if implied_dot {
-        if let Err(e) = search.walk(&context.shell.absolute_path("."), "", &mut Vec::new()) {
+        if let Err(e) = search.walk(&context.absolute_path("."), "", &mut Vec::new()) {
             return failed(context, &e);
         }
     } else {
@@ -1591,10 +1600,10 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
             }
             let searched = if file == "-" {
                 search.whole_input(&mut context.stdin(), o.label.as_deref().unwrap_or(STDIN_NAME))
-            } else if let Some(mut input) = device(context, file) {
+            } else if let Some(mut input) = input_device(context, file) {
                 if o.devices_skip || search.skipped(file, true, false) { Ok(()) } else { search.whole_input(&mut input, file) }
             } else {
-                search.operand(&context.shell.absolute_path(file), file)
+                search.operand(&context.absolute_path(file), file)
             };
             if let Err(e) = searched {
                 return failed(context, &e);

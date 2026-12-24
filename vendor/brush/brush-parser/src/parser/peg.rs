@@ -544,10 +544,6 @@ peg::parser! {
 
         rule cmd_suffix() -> ast::CommandSuffix =
             s:(
-                non_posix_extensions_enabled() sub:process_substitution() {
-                    let (kind, subshell) = sub;
-                    ast::CommandPrefixOrSuffixItem::ProcessSubstitution(kind, subshell)
-                } /
                 i:io_redirect() {
                     ast::CommandPrefixOrSuffixItem::IoRedirect(i)
                 } /
@@ -583,7 +579,6 @@ peg::parser! {
             n:io_number()? h:io_here() { ast::IoRedirect::HereDocument(n, h) } /
             expected!("I/O redirect")
 
-        // N.B. Process substitution forms are extensions to the POSIX standard.
         rule io_file() -> (ast::IoFileRedirectKind, ast::IoFileRedirectTarget) =
             specific_operator("<")  f:io_filename() { (ast::IoFileRedirectKind::Read, f) } /
             specific_operator("<&") f:io_fd_duplication_source() { (ast::IoFileRedirectKind::DuplicateInput, f) } /
@@ -600,10 +595,6 @@ peg::parser! {
             w:[Token::Word(_, _)] {? w.to_str().parse().or(Err("io_fd u32")) }
 
         rule io_filename() -> ast::IoFileRedirectTarget =
-            non_posix_extensions_enabled() sub:process_substitution() {
-                let (kind, subshell) = sub;
-                ast::IoFileRedirectTarget::ProcessSubstitution(kind, subshell)
-            } /
             f:filename() { ast::IoFileRedirectTarget::Filename(ast::Word::from(f)) }
 
         rule filename() -> &'input Token =
@@ -631,10 +622,6 @@ peg::parser! {
 
         rule here_tag() -> &'input Token =
             word()
-
-        rule process_substitution() -> (ast::ProcessSubstitutionKind, ast::SubshellCommand) =
-            specific_operator("<") s:subshell() { (ast::ProcessSubstitutionKind::Read, s) } /
-            specific_operator(">") s:subshell() { (ast::ProcessSubstitutionKind::Write, s) }
 
         rule newline_list() -> () =
             newline()+ {}

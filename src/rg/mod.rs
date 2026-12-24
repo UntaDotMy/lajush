@@ -20,7 +20,7 @@ use ignore::types::{Types, TypesBuilder};
 use ignore::{DirEntry, Error, WalkBuilder};
 
 use self::flags::{Asked, By, Input, Mode, Options, Source, Type};
-use crate::builtin_io::{device, regular_file};
+use crate::builtin_io::{input_device, regular_file};
 use crate::stop::Watched;
 use crate::walk::{Plan, Root, Want, error_text};
 
@@ -98,7 +98,7 @@ fn config<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> Vec<String
     if path.is_empty() {
         return Vec::new();
     }
-    match std::fs::read(context.shell.absolute_path(&path)) {
+    match std::fs::read(context.absolute_path(&path)) {
         Ok(text) => {
             let text = String::from_utf8_lossy(&text).into_owned();
             text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_owned).collect()
@@ -142,7 +142,7 @@ impl<SE: ShellExtensions> Place<'_, '_, SE> {
     /// Reads what an option names. @param name: a file, or `-`. @param option: that option.
     fn read(&mut self, name: &str, option: &str) -> Result<Vec<u8>, String> {
         if name != "-" {
-            return crate::stop::read(&self.context.shell.absolute_path(name)).map_err(|e| format!("{name}: {}", error_text(&e)));
+            return crate::stop::read(&self.context.absolute_path(name)).map_err(|e| format!("{name}: {}", error_text(&e)));
         }
         if std::mem::replace(&mut self.consumed, true) {
             return Err(format!("error reading {option} from stdin: stdin has already been consumed"));
@@ -352,7 +352,7 @@ fn find<SE: ShellExtensions>(
     let output = regular_file(place.context.try_fd(OpenFiles::STDOUT_FD)).and_then(|file| same_file::Handle::from_file(file).ok());
     let mut extra = Vec::new();
     for name in o.ignore_files.iter().filter(|_| !o.unheeded.files) {
-        extra.push(Root { shown: Some(name.clone()), path: shell.absolute_path(name) });
+        extra.push(Root { shown: Some(name.clone()), path: place.context.absolute_path(name) });
     }
     found.single = paths.len() == 1;
     for (number, shown) in paths.into_iter().enumerate() {
@@ -361,11 +361,11 @@ fn find<SE: ShellExtensions>(
             found.items.push(Item::Open("<stdin>".to_owned(), Mutex::new(place.context.try_fd(OpenFiles::STDIN_FD))));
             continue;
         }
-        if let Some(file) = device(place.context, given) {
+        if let Some(file) = input_device(place.context, given) {
             found.items.push(Item::Open(given.to_owned(), Mutex::new(Some(file))));
             continue;
         }
-        let root = Root { path: shell.absolute_path(given).components().collect(), shown };
+        let root = Root { path: place.context.absolute_path(given).components().collect(), shown };
         match std::fs::metadata(&root.path) {
             Ok(data) if data.is_dir() => {}
             Ok(_) => {

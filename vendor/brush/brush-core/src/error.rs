@@ -104,7 +104,7 @@ pub enum ErrorKind {
     FailedToExecuteCommand(String, #[source] std::io::Error),
 
     /// History item was not found.
-    #[error("history item not found")]
+    #[error("no command found")]
     HistoryItemNotFound,
 
     /// The requested functionality has not yet been implemented in this shell.
@@ -348,10 +348,6 @@ pub enum ErrorKind {
     /// Operation not supported on this platform.
     #[error("operation not supported on this platform: {0}")]
     NotSupportedOnThisPlatform(&'static str),
-
-    /// Command history is not enabled in this shell.
-    #[error("command history is not enabled in this shell")]
-    HistoryNotEnabled,
 
     /// Expanding an unset variable.
     #[error("{0}: unbound variable")]

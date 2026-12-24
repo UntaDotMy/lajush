@@ -218,7 +218,7 @@ impl<SE: extensions::ShellExtensions> Registration<SE> {
     }
 
     /// Returns whether the command is a program in bash.
-    pub(crate) const fn is_program(&self) -> bool {
+    pub const fn is_program(&self) -> bool {
         self.is_program
     }
 

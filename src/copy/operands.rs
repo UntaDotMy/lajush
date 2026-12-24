@@ -105,7 +105,7 @@ fn is_folder(io: &Io, name: &str) -> io::Result<()> {
     if name.is_empty() {
         return Err(io::ErrorKind::NotFound.into());
     }
-    let path = io.path(name);
+    let path = io.followed(name);
     match path.metadata().map_err(|e| unix_error(&path, e)) {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(io::ErrorKind::NotADirectory.into()),

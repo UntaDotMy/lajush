@@ -342,7 +342,9 @@ fn resolve(io: &Io, here: &mut Option<Real>, name: &str, how: How) -> io::Result
     if name.is_empty() {
         return Err(missing());
     }
-    let name = brush_core::rawbytes::to_os(name);
+    let of_open = brush_core::descriptor_in(Path::new(name)).filter(|_| how.follows);
+    let open = of_open.map(|_| io.followed(name).into_os_string());
+    let name = open.map_or_else(|| brush_core::rawbytes::to_os(name), std::borrow::Cow::Owned);
     let name = brush_core::sys::fs::msys_drive_path(Path::new(&name)).map_or_else(|| name.into_owned(), PathBuf::into_os_string);
     let from = match rooted(&name) {
         Some((Some(_), _)) => Real::default(),

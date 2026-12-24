@@ -121,8 +121,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.signals().child_ended();
     }
 
-    /// Notes the command the shell is about to run, for `$BASH_COMMAND`. The `DEBUG` trap
-    /// comes next: see [`Self::run_debug_trap`].
+    /// Notes the command the shell is about to run, for `$BASH_COMMAND`, with the commands of
+    /// its substitutions as they were written. The `DEBUG` trap comes next: see
+    /// [`Self::run_debug_trap`].
     ///
     /// # Arguments
     ///
@@ -133,7 +134,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         // In a trap, it stays the command that the trap came after.
         if !self.call_stack.is_in_trap_handler() {
             self.command_text.clear();
-            let _ = write!(self.command_text, "{command}");
+            let _ = write!(self.command_text, "{command:#}");
         }
     }
 

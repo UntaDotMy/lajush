@@ -266,7 +266,7 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             Script::File(path) => shell.run_script(Path::new(path), invocation.args.iter().cloned()).await,
             Script::Stdin => shell.run_standard_input().await,
         };
-        crate::engine::end_as(&shell);
+        crate::engine::end(shell).await;
         match result {
             Ok(result) => result.exit_code.into(),
             Err(e) => {

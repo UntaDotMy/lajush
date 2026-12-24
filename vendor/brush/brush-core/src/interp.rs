@@ -20,7 +20,7 @@ use crate::variables::{ShellValue, ShellValueLiteral, ShellVariable};
 use crate::{
     ShellFd, builtins, error, expansion, extendedtests, extensions, ioutils, jobs, openfiles,
     places::{self, Place, Target},
-    stack, sys, tasks, timing,
+    procsub, stack, sys, tasks, timing,
 };
 
 /// Encapsulates the context of execution in a command pipeline.
@@ -50,6 +50,8 @@ pub struct ExecutionParameters {
     is_in_job: bool,
     /// Whether the command is one that a background job consists of, and ignores them too.
     pub(crate) is_job_command: bool,
+    /// The pipes that the words of the command, and of those it's in, have the names of.
+    pub(crate) pipes: procsub::Pipes,
 }
 
 impl ExecutionParameters {
@@ -148,9 +150,25 @@ impl ExecutionParameters {
             openfiles::OpenFileEntry::NotSpecified => {
                 // We didn't have this fd specified one way or the other; we fallback
                 // to what's represented in the shell's open files.
-                shell.persistent_open_files().try_fd(fd).cloned()
+                let kept = shell.persistent_open_files().try_fd(fd).cloned();
+                kept.or_else(|| self.pipes.get(fd))
             }
         }
+    }
+
+    /// Returns the open file that a path names, such as `/dev/stdin` or `/dev/fd/3`.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell, which a relative path is absolute through.
+    /// * `path` - The path.
+    pub fn named(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+        path: &Path,
+    ) -> Option<openfiles::OpenFile> {
+        let fd = crate::shell::descriptor_in(&shell.absolute_path(path))?;
+        self.try_fd(shell, fd)
     }
 
     /// Sets the given file descriptor to the provided open file.
@@ -169,6 +187,19 @@ impl ExecutionParameters {
     ///
     /// * `shell` - The shell context.
     pub fn iter_fds(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+    ) -> impl Iterator<Item = (ShellFd, openfiles::OpenFile)> {
+        self.iter_lasting_fds(shell).chain(self.pipes.all())
+    }
+
+    /// Iterates over the open file descriptors that `exec` can leave open in the shell: all but
+    /// the pipes of process substitutions, which close with their command.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell context.
+    pub fn iter_lasting_fds(
         &self,
         shell: &Shell<impl extensions::ShellExtensions>,
     ) -> impl Iterator<Item = (ShellFd, openfiles::OpenFile)> {
@@ -427,6 +458,9 @@ fn job_replaces_stdout(ao_list: &ast::AndOrList) -> bool {
 
     const STDOUT: ShellFd = openfiles::OpenFiles::STDOUT_FD;
 
+    // @param word: a word.
+    let runs_beside = |word: &ast::Word| word.value.contains("<(") || word.value.contains(">(");
+
     if !ao_list.additional.is_empty() || ao_list.first.seq.len() != 1 {
         return false;
     }
@@ -438,7 +472,12 @@ fn job_replaces_stdout(ao_list: &ast::AndOrList) -> bool {
             for item in prefix.chain(suffix) {
                 match item {
                     CommandPrefixOrSuffixItem::IoRedirect(redirect) => redirects.push(redirect),
-                    CommandPrefixOrSuffixItem::ProcessSubstitution(..) => return false,
+                    CommandPrefixOrSuffixItem::Word(word)
+                    | CommandPrefixOrSuffixItem::AssignmentWord(_, word)
+                        if runs_beside(word) =>
+                    {
+                        return false;
+                    }
                     _ => (),
                 }
             }
@@ -466,6 +505,9 @@ fn job_replaces_stdout(ao_list: &ast::AndOrList) -> bool {
                 };
                 let dest = fd.unwrap_or(default_fd);
                 let source = match target {
+                    ast::IoFileRedirectTarget::Filename(name) if runs_beside(name) => {
+                        return false;
+                    }
                     ast::IoFileRedirectTarget::Filename(_) => None,
                     ast::IoFileRedirectTarget::Fd(source) => lookup(&refers_to, *source),
                     ast::IoFileRedirectTarget::Duplicate(word) => {
@@ -481,13 +523,13 @@ fn job_replaces_stdout(ao_list: &ast::AndOrList) -> bool {
                             return false;
                         }
                     }
-                    ast::IoFileRedirectTarget::ProcessSubstitution(..) => return false,
                 };
                 refers_to.insert(dest, source);
             }
             ast::IoRedirect::HereDocument(fd, _) | ast::IoRedirect::HereString(fd, _) => {
                 refers_to.insert(fd.unwrap_or(0), None);
             }
+            ast::IoRedirect::OutputAndError(name, _) if runs_beside(name) => return false,
             ast::IoRedirect::OutputAndError(..) => {
                 refers_to.insert(1, None);
                 refers_to.insert(2, None);
@@ -509,12 +551,13 @@ impl Execute for ast::AndOrList {
         let has_operators = !self.additional.is_empty();
 
         // For the first command, suppress errexit if there are more commands after it
-        let mut first_params = params.clone();
-        if has_operators {
-            first_params.suppress_errexit = true;
-        }
-
-        let mut result = self.first.execute(shell, &first_params).await?;
+        let mut result = if has_operators {
+            let mut params = params.clone();
+            params.suppress_errexit = true;
+            self.first.execute(shell, &params).await?
+        } else {
+            self.first.execute(shell, params).await?
+        };
 
         for (index, next_ao) in self.additional.iter().enumerate() {
             // Check for non-normal control flow.
@@ -751,6 +794,7 @@ async fn spawn_pipeline_processes(
         let mut cmd_params = params.clone();
         let is_in_job = std::mem::take(&mut cmd_params.is_in_job);
         cmd_params.is_job_command = is_in_job && matches!(command, ast::Command::Simple(_));
+        cmd_params.pipes.begin_command();
 
         // Install pipes.
         if let Some(Some(reader)) = pipe_readers.pop() {
@@ -909,6 +953,10 @@ async fn wait_for_pipeline_processes_and_update_status(
         sys::terminal::move_self_to_foreground()?;
     }
 
+    if has_job_control && shell.signals().take_waited() {
+        shell.task_spawner().clone().pipeline_ended(shell, params);
+    }
+
     // If there were stopped jobs, then encapsulate the pipeline as a managed job and hand it
     // off to the job manager.
     if let Some(signal) = stopped_by {
@@ -933,14 +981,17 @@ async fn wait_for_pipeline_processes_and_update_status(
 }
 
 /// Says that a signal ended a program or subshell, as bash does for any but `INT` and `PIPE`: a
-/// crash would otherwise leave nothing but its status.
+/// crash would otherwise leave nothing but its status. A shell that a signal ends as well says
+/// nothing any more.
 fn report_ended_by(
     signal: i32,
     command: &ast::Command,
     shell: &Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) {
-    if let Some(description) = crate::signals::describe(signal)
+    if shell.signals().ending().is_none()
+        && !crate::signals::is_told_to_stop()
+        && let Some(description) = crate::signals::describe(signal)
         && let Some(mut stderr) = params.try_stderr(shell)
     {
         let _ = writeln!(stderr, "{description}: {command}");
@@ -1723,25 +1774,6 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                 Part::Item(CommandPrefixOrSuffixItem::IoRedirect(redirect)) => {
                     redirects.push(redirect);
                 }
-                Part::Item(CommandPrefixOrSuffixItem::ProcessSubstitution(
-                    kind,
-                    subshell_command,
-                )) => {
-                    let (installed_fd_num, substitution_file) = setup_process_substitution(
-                        &context.shell,
-                        &params,
-                        kind,
-                        subshell_command,
-                    )?;
-
-                    params
-                        .open_files
-                        .set_fd(installed_fd_num, substitution_file);
-
-                    args.push(CommandArg::String(std::format!(
-                        "/dev/fd/{installed_fd_num}"
-                    )));
-                }
                 Part::Item(CommandPrefixOrSuffixItem::AssignmentWord(assignment, word)) => {
                     if args.is_empty() {
                         // If we haven't yet seen any arguments, then this must be a proper
@@ -2318,6 +2350,7 @@ pub(crate) async fn setup_redirect(
         }
 
         ast::IoRedirect::OutputAndError(f, append) => {
+            let pipes = params.pipes.count();
             let mut expanded_fields =
                 expansion::full_expand_and_split_word(shell, params, f).await?;
             if expanded_fields.len() != 1 {
@@ -2326,6 +2359,7 @@ pub(crate) async fn setup_redirect(
 
             let expanded_file_path = expanded_fields.remove(0);
             setup_redirect_output_and_error_to(shell, params, &expanded_file_path, *append)?;
+            params.pipes.keep(pipes);
         }
 
         ast::IoRedirect::File(specified_fd_num, kind, target) => {
@@ -2333,6 +2367,7 @@ pub(crate) async fn setup_redirect(
                 ast::IoFileRedirectTarget::Filename(f) => {
                     let mut options = std::fs::File::options();
 
+                    let pipes = params.pipes.count();
                     let mut expanded_fields =
                         expansion::full_expand_and_split_word(shell, params, f).await?;
 
@@ -2356,7 +2391,8 @@ pub(crate) async fn setup_redirect(
                             {
                                 // First check to see if the path points to an existing regular
                                 // file.
-                                if !expanded_file_path.is_file() {
+                                let path = shell.absolute_path_for(&expanded_file_path, params);
+                                if !path.is_file() {
                                     options.create(true);
                                 } else {
                                     options.create_new(true);
@@ -2392,9 +2428,13 @@ pub(crate) async fn setup_redirect(
                     }
 
                     let fd_num = specified_fd_num.unwrap_or(default_fd_if_unspecified);
+                    let is_input = matches!(
+                        kind,
+                        ast::IoFileRedirectKind::Read | ast::IoFileRedirectKind::ReadAndWrite
+                    );
 
                     let opened_file = shell
-                        .open_file(&options, &expanded_file_path, params)
+                        .open_file(&options, &expanded_file_path, params, is_input)
                         .map_err(|err| {
                             error::ErrorKind::RedirectionFailure(
                                 written_path,
@@ -2403,6 +2443,7 @@ pub(crate) async fn setup_redirect(
                         })?;
 
                     params.open_files.set_fd(fd_num, opened_file);
+                    params.pipes.keep(pipes);
                 }
 
                 ast::IoFileRedirectTarget::Fd(fd) => {
@@ -2478,29 +2519,6 @@ pub(crate) async fn setup_redirect(
                         )?;
                     } else {
                         return Err(error::ErrorKind::InvalidRedirection.into());
-                    }
-                }
-
-                ast::IoFileRedirectTarget::ProcessSubstitution(substitution_kind, subshell_cmd) => {
-                    match kind {
-                        ast::IoFileRedirectKind::Read
-                        | ast::IoFileRedirectKind::Write
-                        | ast::IoFileRedirectKind::Append
-                        | ast::IoFileRedirectKind::ReadAndWrite
-                        | ast::IoFileRedirectKind::Clobber => {
-                            let (_, target_file) = setup_process_substitution(
-                                shell,
-                                params,
-                                substitution_kind,
-                                subshell_cmd,
-                            )?;
-
-                            let fd_num = specified_fd_num
-                                .unwrap_or_else(|| get_default_fd_for_redirect_kind(kind));
-
-                            params.open_files.set_fd(fd_num, target_file);
-                        }
-                        _ => return error::unimp("invalid process substitution"),
                     }
                 }
             }
@@ -2636,7 +2654,7 @@ fn setup_redirect_output_and_error_to(
         .append(append);
 
     let stdout_file = shell
-        .open_file(&file_options, &abs_file_path, params)
+        .open_file(&file_options, &abs_file_path, params, false)
         .map_err(|err| {
             error::ErrorKind::RedirectionFailure(
                 file_path.to_owned(),
@@ -2680,61 +2698,6 @@ fn lists_jobs(stage: &ast::Command) -> bool {
         }),
         _ => false,
     }
-}
-
-fn setup_process_substitution(
-    shell: &Shell<impl extensions::ShellExtensions>,
-    params: &ExecutionParameters,
-    kind: &ast::ProcessSubstitutionKind,
-    subshell_cmd: &ast::SubshellCommand,
-) -> Result<(ShellFd, OpenFile), error::Error> {
-    // TODO(execute): Don't execute synchronously!
-    // Execute in a subshell.
-    let mut subshell = shell.to_subshell();
-
-    // Set up execution parameters for the child execution.
-    let mut child_params = params.clone();
-    child_params.stay_in_process_group();
-
-    // Set up pipe so we can connect to the command.
-    let (reader, writer) = sys::pipes::pipe()?;
-    let (reader, writer) = (reader.into(), writer.into());
-
-    let target_file = match kind {
-        ast::ProcessSubstitutionKind::Read => {
-            child_params.open_files.set_fd(OpenFiles::STDOUT_FD, writer);
-            reader
-        }
-        ast::ProcessSubstitutionKind::Write => {
-            child_params.open_files.set_fd(OpenFiles::STDIN_FD, reader);
-            writer
-        }
-    };
-
-    // Asynchronously spawn off the subshell; we intentionally don't block on its
-    // completion.
-    let subshell_cmd = subshell_cmd.to_owned();
-    let signals = Arc::clone(subshell.signals());
-    signals.stands_apart();
-    shell.task_spawner().spawn(async move {
-        let result = signals
-            .run(subshell_cmd.list.execute(&mut subshell, &child_params))
-            .await;
-        // Intentionally ignore the result of the subshell command.
-        let _ = subshell.end_subshell(result, &child_params).await;
-    });
-
-    // Starting at 63 (a.k.a. 64-1)--and decrementing--look for an
-    // available fd.
-    let mut candidate_fd_num = 63;
-    while params.open_files.contains_fd(candidate_fd_num) {
-        candidate_fd_num -= 1;
-        if candidate_fd_num == 0 {
-            return error::unimp("no available file descriptors");
-        }
-    }
-
-    Ok((candidate_fd_num, target_file))
 }
 
 /// Bytes a Windows anonymous pipe holds before a write waits for a reader.

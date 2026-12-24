@@ -45,7 +45,7 @@ mod state;
 mod traps;
 
 pub use builder::{CreateOptions, ShellBuilder, ShellBuilderState};
-pub use fs::path_in;
+pub use fs::{descriptor_in, path_in};
 pub use initscripts::{ProfileLoadBehavior, RcLoadBehavior};
 pub use state::ShellState;
 
@@ -188,7 +188,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     key_bindings: Option<KeyBindingsHelper>,
 
     /// History of commands executed in the shell.
-    history: Option<crate::history::History>,
+    history: crate::history::History,
 }
 
 impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
@@ -343,12 +343,6 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         }
         let is_posix = shell.options.posix_mode || shell.env.asks_for_posix();
         shell.set_posix_mode(is_posix)?;
-
-        // Set up history, if relevant. The history file itself is loaded later, once startup
-        // files have run, since they may change HISTFILE.
-        if shell.options.enable_command_history {
-            shell.history = Some(crate::history::History::default());
-        }
 
         Ok(shell)
     }
@@ -690,6 +684,15 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         self.name.as_deref().map(|name| name.into())
     }
 
+    /// Changes the name that the shell goes by, which is `$0`.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    pub fn set_current_shell_name(&mut self, name: String) {
+        self.name = Some(name);
+    }
+
     /// Returns the current subshell depth; 0 is returned if this shell is not a subshell.
     pub fn depth(&self) -> usize {
         self.depth
@@ -700,14 +703,15 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         &self.call_stack
     }
 
-    /// Returns the shell's history, if it exists.
-    pub fn history(&self) -> Option<&crate::history::History> {
-        self.history.as_ref()
+    /// Returns the shell's history. A shell that doesn't record its commands has one too, of what
+    /// `history` puts there.
+    pub fn history(&self) -> &crate::history::History {
+        &self.history
     }
 
-    /// Returns a mutable reference to the shell's history, if it exists.
-    pub fn history_mut(&mut self) -> Option<&mut crate::history::History> {
-        self.history.as_mut()
+    /// Returns a mutable reference to the shell's history.
+    pub fn history_mut(&mut self) -> &mut crate::history::History {
+        &mut self.history
     }
 
     /// Returns the shell's official version string (if available).

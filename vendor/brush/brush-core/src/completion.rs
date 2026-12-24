@@ -777,7 +777,8 @@ impl Spec {
                 ),
                 // For now, we only have help topics for built-in commands.
                 CompleteAction::Builtin | CompleteAction::HelpTopic => {
-                    extend_matching(c, shell.builtins().iter().map(|(name, _)| name), prefix);
+                    let own = shell.builtins().iter().filter(|(_, of)| !of.is_program());
+                    extend_matching(c, own.map(|(name, _)| name), prefix);
                 }
                 CompleteAction::Command => c.extend(command_completions(shell, prefix)),
                 CompleteAction::Directory => {

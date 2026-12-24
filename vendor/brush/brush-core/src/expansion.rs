@@ -19,6 +19,7 @@ use crate::escape;
 use crate::extensions;
 use crate::patterns;
 use crate::places;
+use crate::procsub;
 use crate::prompt;
 use crate::rawbytes;
 use crate::shell::Shell;
@@ -901,6 +902,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         if matches!(options.kind, WordKind::ArithmeticExpression) {
             parser_options.tilde_expansion_at_word_start = false;
             parser_options.tilde_expansion_after_colon = false;
+            parser_options.process_substitutions = false;
         }
 
         Self {
@@ -965,7 +967,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         {
             return self.expand_arithmetic(word).await;
         }
-        if !word.contains(STARTS_EXPANSION) {
+        if !word.contains(STARTS_EXPANSION) && !self.may_run_beside(word) {
             return Ok(word.to_owned());
         }
         if let Some((_, value)) = self.plain_variable(word) {
@@ -975,6 +977,17 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         // Boxed, as below, for the future of whatever expands a word would be as large as this one's.
         let expansion = Box::pin(self.expand_word(word)).await?;
         Ok(self.fields_to_string(expansion))
+    }
+
+    /// Returns whether a word may have process substitutions in it.
+    ///
+    /// # Arguments
+    ///
+    /// * `word` - The word, as it was written.
+    fn may_run_beside(&self, word: &str) -> bool {
+        self.parser_options.process_substitutions
+            && word.contains('(')
+            && (word.contains("<(") || word.contains(">("))
     }
 
     /// What joins an [`Expansion`]'s fields where they become one text.
@@ -1211,7 +1224,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         // understood to be the *only* ones indicative of *possible* expansion. There's
         // still a possibility no expansion needs to be done, but that's okay; we'll still
         // yield a correct result.
-        if !word.contains(['$', '`', '\\', '\'', '\"', '~']) {
+        if !word.contains(['$', '`', '\\', '\'', '\"', '~']) && !self.may_run_beside(word) {
             return Ok(Expansion::from(ExpansionPiece::UnquotedLiteral(
                 word.to_owned(),
             )));
@@ -1532,6 +1545,19 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 cmd_output.truncate(trimmed_len);
 
                 Expansion::from(ExpansionPiece::Splittable(cmd_output))
+            }
+            brush_parser::word::WordPiece::ProcessSubstitution(kind, command) => {
+                let name = if self.disable_command_substitutions {
+                    String::new()
+                } else {
+                    procsub::start(self.shell, self.params, kind, command)?
+                };
+                // Where there's nothing to run, there's no word either.
+                Expansion::from(if name.is_empty() {
+                    ExpansionPiece::Splittable(name)
+                } else {
+                    ExpansionPiece::Unsplittable(name)
+                })
             }
             brush_parser::word::WordPiece::EscapeSequence(s) => {
                 let Some(escaped) = s.strip_prefix('\\') else {

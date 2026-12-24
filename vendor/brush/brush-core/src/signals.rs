@@ -10,6 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
+use std::time::Instant;
 use tokio::sync::Notify;
 
 use crate::{ExecutionControlFlow, ExecutionResult, error, sys::signal::Signal, traps::TrapSignal};
@@ -140,6 +141,10 @@ pub struct Signals {
     children: Mutex<Children>,
     /// Whether no other shell waits for this one, or for the one it's part of.
     is_apart: AtomicBool,
+    /// Whether the shell learned of the end of a child: see [`Self::child_ended`].
+    has_waited: AtomicBool,
+    /// When the shell last ended to wait for a child: see [`Self::last_wait`].
+    last_wait: Mutex<Option<Instant>>,
     source: OnceLock<Box<dyn Source>>,
 }
 
@@ -250,6 +255,7 @@ impl Signals {
         Arc::new(Self {
             root: Some(Arc::clone(self.root())),
             is_apart: AtomicBool::new(self.is_apart.load(Ordering::Acquire)),
+            last_wait: Mutex::new(self.last_wait()),
             ..Self::default()
         })
     }
@@ -271,10 +277,35 @@ impl Signals {
     /// Notes that the shell learns of the end of something bash runs as a process of its own:
     /// a program, a subshell or a pipeline's stage. Its `CHLD` trap, if any, runs for each.
     pub fn child_ended(&self) {
+        self.has_waited.store(true, Ordering::Release);
+        self.substitution_ended();
+    }
+
+    /// Notes that the shell learns of the end of a command substitution. Unlike after
+    /// [`Self::child_ended`], bash doesn't tell of ended jobs then.
+    pub(crate) fn substitution_ended(&self) {
         const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
+        self.has_waited_for_children();
         if self.handles(CHLD) {
             self.send(CHLD);
         }
+    }
+
+    /// Notes that the shell has waited for a child until now, or is a command or process
+    /// substitution that starts now: bash has those know nothing of earlier ends either.
+    pub fn has_waited_for_children(&self) {
+        *locked(&self.last_wait) = Some(Instant::now());
+    }
+
+    /// Returns when the shell last ended to wait for a child, if it ever did. Bash's shell has
+    /// learned then of all of its children that ended before.
+    pub fn last_wait(&self) -> Option<Instant> {
+        *locked(&self.last_wait)
+    }
+
+    /// Returns whether [`Self::child_ended`] was called since this was last asked.
+    pub(crate) fn take_waited(&self) -> bool {
+        self.has_waited.swap(false, Ordering::AcqRel)
     }
 
     /// Notes that the shell waits for children.
@@ -341,13 +372,33 @@ impl Signals {
     ///
     /// * `signal` - The signal.
     pub fn send(&self, signal: TrapSignal) {
+        self.send_with(signal, false);
+    }
+
+    /// Sends a signal to the shell as one of a process group. An interrupt isn't left to what the
+    /// shell is waiting for, since that gets it too.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    pub fn send_to_group(&self, signal: TrapSignal) {
+        self.send_with(signal, true);
+    }
+
+    /// Sends a signal to the shell.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    /// * `is_for_group` - Whether what the shell is waiting for gets it too.
+    fn send_with(&self, signal: TrapSignal, is_for_group: bool) {
         if self.ignored.load(Ordering::Acquire) & bit(signal) != 0 {
             return;
         }
         if !self.handles(signal) {
             // Bash ignores `QUIT`, but its subshells don't.
             let is_ignored = signal == QUIT && self.root.is_none();
-            let is_left = signal == INT && locked(&self.children).interrupt();
+            let is_left = signal == INT && !is_for_group && locked(&self.children).interrupt();
             if ends_a_process(signal) && !is_ignored && !is_left {
                 self.end_by(signal);
             }
@@ -601,8 +652,19 @@ pub(crate) fn ended(signal: TrapSignal) -> ExecutionResult {
 ///
 /// * `signal` - The signal's number.
 pub(crate) fn describe(signal: i32) -> Option<&'static str> {
+    let is_told = signal != Signal::SIGINT as i32 && signal != Signal::SIGPIPE as i32;
+    text_of(signal).filter(|_| is_told)
+}
+
+/// Returns what `jobs` says of a job that the signal ended, if it's one that has a name.
+///
+/// # Arguments
+///
+/// * `signal` - The signal's number.
+pub fn text_of(signal: i32) -> Option<&'static str> {
     Some(match Signal::try_from(signal).ok()? {
-        Signal::SIGINT | Signal::SIGPIPE => return None,
+        Signal::SIGINT => "Interrupt",
+        Signal::SIGPIPE => "Broken pipe",
         Signal::SIGHUP => "Hangup",
         Signal::SIGQUIT => "Quit",
         Signal::SIGILL => "Illegal instruction",

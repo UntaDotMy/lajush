@@ -24,7 +24,9 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::ops::Range;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{
+    BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote,
+};
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
 use crate::text_out::TextOut;
@@ -460,10 +462,10 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     };
     let input = if o.input == "-" {
         Input::Stdin
-    } else if let Some(file) = device(context, &o.input) {
+    } else if let Some(file) = input_device(context, &o.input) {
         Input::Device(file)
     } else {
-        let path = context.shell.absolute_path(&o.input);
+        let path = context.absolute_path(&o.input);
         match std::fs::metadata(&path) {
             Ok(m) if m.is_dir() => Input::Directory,
             _ => match File::open(&path) {
@@ -479,7 +481,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         let mut out = TextOut::with_capacity(CHUNK, file);
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
     } else {
-        match File::create(context.shell.absolute_path(&o.output)) {
+        match File::create(context.absolute_path(&o.output)) {
             Ok(file) => {
                 let mut out = TextOut::with_capacity(CHUNK, file);
                 read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))

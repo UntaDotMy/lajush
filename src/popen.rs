@@ -3,6 +3,7 @@
 
 use std::io::{PipeReader, PipeWriter, Read};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use brush_core::commands::ExecutionContext;
@@ -145,8 +146,9 @@ impl Inherited {
 /// @param inherited: what the shell has of its caller; @param command: what `sh -c` would run; @param spawner: admits its tasks.
 async fn run_in_new_shell(inherited: Inherited, command: String, spawner: crate::spawner::ShellTaskSpawner) -> Result<u8, String> {
     let mut shell = inherited.into_shell(spawner).await.map_err(|e| e.to_string())?;
-    Ok(match shell.run_dash_c_command(&command).await {
-        Ok(result) => result.exit_code.into(),
-        Err(_) => 127,
-    })
+    let result = shell.run_dash_c_command(&command).await;
+    let signals = Arc::clone(shell.signals());
+    drop(shell);
+    crate::background::settle(signals.root(), std::time::Duration::ZERO).await;
+    Ok(result.map_or(127, |result| result.exit_code.into()))
 }

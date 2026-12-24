@@ -14,6 +14,7 @@ pub mod escape;
 pub mod expansion;
 mod extendedtests;
 pub mod extensions;
+mod filetests;
 pub mod functions;
 pub mod history;
 pub mod int_utils;
@@ -32,6 +33,7 @@ pub mod pathsearch;
 pub mod patterns;
 pub mod places;
 pub mod processes;
+mod procsub;
 mod prompt;
 pub mod random;
 pub mod rawbytes;
@@ -70,7 +72,7 @@ pub use parser::{SourcePosition, SourcePositionOffset, SourceSpan};
 pub use results::{ExecutionControlFlow, ExecutionExitCode, ExecutionResult, ExecutionSpawnResult};
 pub use shell::{
     CreateOptions, ProfileLoadBehavior, RcLoadBehavior, SavedCommandStatus, Shell, ShellBuilder,
-    ShellBuilderState, ShellFd, ShellState, path_in,
+    ShellBuilderState, ShellFd, ShellState, descriptor_in, path_in,
 };
 pub use sourceinfo::SourceInfo;
 pub use variables::{ShellValue, ShellVariable};

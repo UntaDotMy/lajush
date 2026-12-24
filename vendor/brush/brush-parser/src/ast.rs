@@ -1014,7 +1014,7 @@ impl SourceLocation for CommandSuffix {
 }
 
 /// Represents the I/O direction of a process substitution.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 #[cfg_attr(
     any(test, feature = "serde"),
@@ -1050,8 +1050,6 @@ pub enum CommandPrefixOrSuffixItem {
     Word(Word),
     /// An assignment/declaration word.
     AssignmentWord(Assignment, Word),
-    /// A process substitution.
-    ProcessSubstitution(ProcessSubstitutionKind, SubshellCommand),
 }
 
 impl Node for CommandPrefixOrSuffixItem {}
@@ -1062,8 +1060,6 @@ impl SourceLocation for CommandPrefixOrSuffixItem {
             Self::Word(w) => w.location(),
             Self::IoRedirect(io_redirect) => io_redirect.location(),
             Self::AssignmentWord(assignment, _word) => assignment.location(),
-            // TODO(source-location): account for the kind token
-            Self::ProcessSubstitution(_kind, cmd) => cmd.location(),
         }
     }
 }
@@ -1348,9 +1344,6 @@ pub enum IoFileRedirectTarget {
     Filename(Word),
     /// File descriptor number.
     Fd(IoFd),
-    /// Process substitution: substitution with the results of executing the given
-    /// command in a subshell.
-    ProcessSubstitution(ProcessSubstitutionKind, SubshellCommand),
     /// Item to duplicate in a word redirection. After expansion, this could be a
     /// filename, a file descriptor, or a file descriptor and a "-" to indicate
     /// requested closure.
@@ -1362,9 +1355,6 @@ impl Display for IoFileRedirectTarget {
         match self {
             Self::Filename(word) => write!(f, "{word}"),
             Self::Fd(fd) => write!(f, "{fd}"),
-            Self::ProcessSubstitution(kind, subshell_command) => {
-                write!(f, "{kind}{subshell_command}")
-            }
             Self::Duplicate(word) => write!(f, "{word}"),
         }
     }
