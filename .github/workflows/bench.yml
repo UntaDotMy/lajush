@@ -48,19 +48,19 @@ jobs:
           rustc --version
       - name: Build lajush release from this commit
         run: cargo build --release --locked
-      - name: Download pinned fastsh v1.5.0 and verify SHA-256
+      - name: Download pinned fastsh v2.0.3 and verify SHA-256
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'v1.5.0'
-          $want = '046610d0efe44779a141b7a0841a88f02cd82d963743ce61c731a7d918d3d89d'
+          $tag = 'v2.0.3'
+          $want = '3623fb92307a8c8a8ccd74666a30551531201717bc58008f7e88824d9c90a809'
           New-Item -ItemType Directory fastsh | Out-Null
           gh release download $tag -R QwinkleTee/fastsh --dir fastsh --pattern fastsh-windows-x86_64.exe
           if ($LASTEXITCODE) { exit 1 }
           $got = (Get-FileHash fastsh/fastsh-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
-          if ($got -ne $want) { throw "fastsh v1.5.0 checksum mismatch: $got vs $want" }
+          if ($got -ne $want) { throw "fastsh v2.0.3 checksum mismatch: $got vs $want" }
           "fastsh $tag pinned, sha256 $got verified" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           "" | Add-Content $env:GITHUB_STEP_SUMMARY
           "FASTSH_EXE=$PWD\fastsh\fastsh-windows-x86_64.exe" | Add-Content $env:GITHUB_ENV
@@ -99,7 +99,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
-          name: bench-fastsh-v1.5.0
+          name: bench-fastsh-v2.0.3
           path: bench-out/
           if-no-files-found: error
       - name: Legacy cargo bench (supplementary)

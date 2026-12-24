@@ -58,7 +58,7 @@ Review date: 22 December 2026
 ## Windows four-shell comparison method
 
 The `bench` workflow builds lajush from the checked-out source, downloads
-pinned fastsh v1.5.0 and verifies its SHA-256, and measures native Git
+pinned fastsh v2.0.3 and verifies its SHA-256, and measures native Git
 Bash and PowerShell 7 on the same GitHub Windows runner. Pull requests
 touching the harness, workflow, landing page or product source run
 warm/process-cold at n=100 per lane and command, batch at n=50 and
