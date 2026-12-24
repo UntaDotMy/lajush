@@ -375,11 +375,9 @@ dependencies = [
  "uu_comm",
  "uu_csplit",
  "uu_dd",
- "uu_df",
  "uu_dir",
  "uu_dircolors",
  "uu_dirname",
- "uu_du",
  "uu_echo",
  "uu_env",
  "uu_expand",
@@ -3281,20 +3279,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "uu_df"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "537b4991a0996888e1c64872f2fd2eea978102418e0576a58c2e4a0e8c0e716e"
-dependencies = [
- "clap",
- "fluent",
- "rustix",
- "thiserror",
- "unicode-width",
- "uucore",
-]
-
-[[package]]
 name = "uu_dir"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3325,21 +3309,6 @@ dependencies = [
  "clap",
  "fluent",
  "uucore",
-]
-
-[[package]]
-name = "uu_du"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ae0fca6efbb42021688f47ce7c1ef88059452c6b73b744c0a99304a38973363"
-dependencies = [
- "clap",
- "fluent",
- "glob",
- "rustc-hash",
- "thiserror",
- "uucore",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

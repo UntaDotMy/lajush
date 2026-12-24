@@ -74,9 +74,101 @@ pub(crate) fn plain(text: &str) -> Option<u64> {
     Some(digits.parse().unwrap_or(u64::MAX))
 }
 
+/// What is wrong with a count.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Wrong {
+    /// It is no number.
+    Text,
+    /// Something is behind the number that is no unit.
+    Unit,
+    /// It is too large.
+    Size,
+}
+
+impl Wrong {
+    /// How GNU's commands say so. @param option: the option, with its dashes; @param value: what it was given.
+    pub(crate) fn told(self, option: &str, value: &str) -> String {
+        let value = crate::builtin_io::gnu_quote(value);
+        match self {
+            Self::Text => format!("invalid {option} argument {value}"),
+            Self::Unit => format!("invalid suffix in {option} argument {value}"),
+            Self::Size => format!("{option} argument {value} too large"),
+        }
+    }
+}
+
+/// A count with a sign and a unit, as `xstrtoimax` reads it: also in base 8 (`010`) and 16 (`0x10`), and a unit alone is one of it.
+/// @param text: the count. @param units: the letters that are units here; each may stand before `B` (then it counts in thousands) or `iB`.
+pub(crate) fn whole(text: &str, units: &str) -> Result<i128, Wrong> {
+    let rest = text.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
+    let (sign, digits) = match rest.strip_prefix('-') {
+        Some(digits) => (-1, digits),
+        None => (1, rest.strip_prefix('+').unwrap_or(rest)),
+    };
+    let hex =
+        digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")).filter(|hex| hex.starts_with(|c: char| c.is_ascii_hexdigit()));
+    let (digits, base) = match hex {
+        Some(hex) => (hex, 16),
+        None => (digits, if digits.starts_with('0') { 8 } else { 10 }),
+    };
+    let unit = digits.trim_start_matches(|c: char| c.is_digit(base));
+    let number = if unit.len() < digits.len() {
+        i128::from_str_radix(&digits[..digits.len() - unit.len()], base).ok()
+    } else if text.starts_with(|c| units.contains(c)) {
+        return whole_units(1, text, units);
+    } else {
+        return Err(Wrong::Text);
+    };
+    whole_units(sign * number.ok_or(Wrong::Size)?, unit, units)
+}
+
+/// @param number: how many. @param unit: of what. @param units: the letters that are units here.
+fn whole_units(number: i128, unit: &str, units: &str) -> Result<i128, Wrong> {
+    if !unit.is_empty() && !unit.starts_with(|c| units.contains(c)) {
+        return Err(Wrong::Unit);
+    }
+    let unit = match unit.as_bytes().first() {
+        Some(b'g') => unit.replacen('g', "G", 1),
+        Some(b't') => unit.replacen('t', "T", 1),
+        _ => unit.to_owned(),
+    };
+    let factor = suffix_factor(&unit).ok_or(Wrong::Unit)?;
+    let factor = i128::try_from(factor).map_err(|_| Wrong::Size)?;
+    let all = number.checked_mul(factor).ok_or(Wrong::Size)?;
+    if (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&all) { Ok(all) } else { Err(Wrong::Size) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_counts_take_signs_bases_and_units() {
+        let units = "kKmMGgT";
+        for (text, want) in [
+            ("12", Ok(12)),
+            (" +1K", Ok(1024)),
+            ("-2kB", Ok(-2000)),
+            ("1MiB", Ok(1 << 20)),
+            ("1g", Ok(1 << 30)),
+            ("K", Ok(1024)),
+            ("010", Ok(8)),
+            ("0x1fK", Ok(31 << 10)),
+            ("0", Ok(0)),
+            ("0x", Err(Wrong::Unit)),
+            ("08", Err(Wrong::Unit)),
+            ("", Err(Wrong::Text)),
+            ("-", Err(Wrong::Text)),
+            ("x", Err(Wrong::Text)),
+            ("1x", Err(Wrong::Unit)),
+            ("1Kx", Err(Wrong::Unit)),
+            ("1P", Err(Wrong::Unit)),
+            ("99999999999999999999", Err(Wrong::Size)),
+            ("99999999T", Err(Wrong::Size)),
+        ] {
+            assert_eq!(whole(text, units), want, "{text:?}");
+        }
+    }
 
     #[test]
     fn plain_counts_take_no_suffix() {

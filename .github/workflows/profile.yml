@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_WARNINGS: deny
+
 jobs:
   linux:
     # As the release: the oldest supported runner, so the binary runs on older glibc.

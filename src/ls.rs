@@ -17,6 +17,7 @@ use std::time::SystemTime;
 use crate::builtin_io::{BROKEN_PIPE_STATUS, Named, Places, describe, is_link_loop, os_error_text};
 use crate::clock;
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::human::Unit;
 use crate::utf8::Chars;
 
 mod access;
@@ -524,202 +525,7 @@ pub(crate) fn quotef(name: &(impl Named + ?Sized)) -> String {
     String::from_utf8_lossy(&quotearg(&name.named(), Style::ShellEscape, None)).into_owned()
 }
 
-// ---- gnulib human ----
-
-const HUMAN_CEILING: u32 = 0;
-const HUMAN_ROUND_TO_NEAREST: u32 = 1;
-const HUMAN_FLOOR: u32 = 2;
-const HUMAN_GROUP_DIGITS: u32 = 4;
-const HUMAN_SUPPRESS_POINT_ZERO: u32 = 8;
-const HUMAN_AUTOSCALE: u32 = 16;
-const HUMAN_BASE_1024: u32 = 32;
-const HUMAN_SPACE_BEFORE_UNIT: u32 = 64;
-const HUMAN_SI: u32 = 128;
-const HUMAN_B: u32 = 256;
-
-const POWER_LETTER: &[u8] = b"\0KMGTPEZYRQ";
-
-/// `human_readable`: `n` units of `from` bytes in units of `to` bytes.
-/// @param n: how many. @param opts: how to round and to show it. @param from: the bytes of one. @param to: the bytes of a unit shown.
-fn human(n: u64, opts: u32, from: u64, to: u64) -> String {
-    if from == to && opts & (HUMAN_AUTOSCALE | HUMAN_SI | HUMAN_B) == 0 {
-        return group(n, opts);
-    }
-    // HUMAN_CEILING is 0: the style when neither bit is set.
-    let inexact = opts & (HUMAN_ROUND_TO_NEAREST | HUMAN_FLOOR);
-    let base: u64 = if opts & HUMAN_BASE_1024 != 0 { 1024 } else { 1000 };
-    let exponent_max = POWER_LETTER.len() as i32 - 1;
-    let mut exponent: i32 = -1;
-    let mut digits = String::new();
-    let exact = if to <= from {
-        if from.is_multiple_of(to) { n.checked_mul(from / to).map(|amt| (amt, 0, 0)) } else { None }
-    } else if from != 0 && to.is_multiple_of(from) {
-        let divisor = to / from;
-        let r10 = (n % divisor) * 10;
-        let r2 = (r10 % divisor) * 2;
-        let rounding = if r2 < divisor { u64::from(0 < r2) } else { 2 + u64::from(divisor < r2) };
-        Some((n / divisor, r10 / divisor, rounding))
-    } else {
-        None
-    };
-    match exact {
-        Some((mut amt, mut tenths, mut rounding)) => {
-            let mut point = String::new();
-            if opts & HUMAN_AUTOSCALE != 0 {
-                exponent = 0;
-                if base <= amt {
-                    loop {
-                        let r10 = (amt % base) * 10 + tenths;
-                        let r2 = (r10 % base) * 2 + (rounding >> 1);
-                        amt /= base;
-                        tenths = r10 / base;
-                        rounding = if r2 < base { u64::from(r2 + rounding != 0) } else { 2 + u64::from(base < r2 + rounding) };
-                        exponent += 1;
-                        if !(base <= amt && exponent < exponent_max) {
-                            break;
-                        }
-                    }
-                    if amt < 10 {
-                        let up = if inexact == HUMAN_ROUND_TO_NEAREST {
-                            2 < rounding + (tenths & 1)
-                        } else {
-                            inexact == HUMAN_CEILING && 0 < rounding
-                        };
-                        if up {
-                            tenths += 1;
-                            rounding = 0;
-                            if tenths == 10 {
-                                amt += 1;
-                                tenths = 0;
-                            }
-                        }
-                        if amt < 10 && (tenths != 0 || opts & HUMAN_SUPPRESS_POINT_ZERO == 0) {
-                            point = format!(".{tenths}");
-                            tenths = 0;
-                            rounding = 0;
-                        }
-                    }
-                }
-            }
-            let up = if inexact == HUMAN_ROUND_TO_NEAREST {
-                5 < tenths + u64::from(0 < rounding + (amt & 1))
-            } else {
-                inexact == HUMAN_CEILING && 0 < tenths + rounding
-            };
-            if up {
-                amt += 1;
-                if opts & HUMAN_AUTOSCALE != 0 && amt == base && exponent < exponent_max {
-                    exponent += 1;
-                    if opts & HUMAN_SUPPRESS_POINT_ZERO == 0 {
-                        point = ".0".into();
-                    }
-                    amt = 1;
-                }
-            }
-            digits = format!("{}{point}", group(amt, opts));
-        }
-        None => {
-            let damt = n as f64 * (from as f64 / to as f64);
-            // `adjust_value`; `sprintf` does the rest of the rounding.
-            let adjust = |v: f64| -> f64 {
-                if inexact != HUMAN_ROUND_TO_NEAREST && v < u64::MAX as f64 {
-                    let u = v as u64;
-                    u as f64 + if inexact == HUMAN_CEILING && (u as f64) != v { 1.0 } else { 0.0 }
-                } else {
-                    v
-                }
-            };
-            if opts & HUMAN_AUTOSCALE == 0 {
-                digits.push_str(&format!("{:.0}", adjust(damt)));
-            } else {
-                let mut e = 1.0f64;
-                exponent = 0;
-                loop {
-                    e *= base as f64;
-                    exponent += 1;
-                    if !(e * base as f64 <= damt && exponent < exponent_max) {
-                        break;
-                    }
-                }
-                let v = damt / e;
-                let one = format!("{:.1}", adjust(v));
-                if 1 + 2 + usize::from(opts & HUMAN_BASE_1024 == 0) < one.len()
-                    || (opts & HUMAN_SUPPRESS_POINT_ZERO != 0 && one.ends_with('0'))
-                {
-                    digits.push_str(&format!("{:.0}", adjust(v * 10.0) / 10.0));
-                } else {
-                    digits.push_str(&one);
-                }
-            }
-        }
-    }
-    if opts & HUMAN_SI != 0 {
-        if exponent < 0 {
-            exponent = 0;
-            let mut power = 1u64;
-            while power < to {
-                exponent += 1;
-                if exponent == exponent_max {
-                    break;
-                }
-                power = power.saturating_mul(base);
-            }
-        }
-        if (exponent != 0 || opts & HUMAN_B != 0) && opts & HUMAN_SPACE_BEFORE_UNIT != 0 {
-            digits.push(' ');
-        }
-        if exponent != 0 {
-            digits.push(if opts & HUMAN_BASE_1024 == 0 && exponent == 1 { 'k' } else { char::from(POWER_LETTER[exponent as usize]) });
-        }
-        if opts & HUMAN_B != 0 {
-            if opts & HUMAN_BASE_1024 != 0 && exponent != 0 {
-                digits.push('i');
-            }
-            digits.push('B');
-        }
-    }
-    digits
-}
-
-/// The digits of `n`; grouping has no separator in the C locale.
-fn group(n: u64, _opts: u32) -> String {
-    n.to_string()
-}
-
-/// `human_options`: the options and block size `spec` gives; `None` if it
-/// is not one.
-fn human_options(spec: &str) -> Option<(u32, u64)> {
-    let mut opts = 0;
-    let mut spec = spec;
-    if let Some(rest) = spec.strip_prefix('\'') {
-        opts |= HUMAN_GROUP_DIGITS;
-        spec = rest;
-    }
-    if let Ok(found) = argmatch("", spec, &[("human-readable", 0u8), ("si", 1u8)]) {
-        let o = if found == 0 { HUMAN_AUTOSCALE | HUMAN_SI | HUMAN_BASE_1024 } else { HUMAN_AUTOSCALE | HUMAN_SI };
-        return Some((opts | o, 1));
-    }
-    let digits = spec.bytes().take_while(u8::is_ascii_digit).count();
-    let suffix = &spec[digits..];
-    if suffix.starts_with(['b', 'c', 'w', 'r', 'R', 'q', 'Q']) {
-        return None;
-    }
-    let size = crate::count::size(spec)?;
-    // A unit with no number ("K") prints its letter; "1K" does not.
-    if digits == 0 && !suffix.is_empty() {
-        opts |= HUMAN_SI;
-        if suffix.ends_with('B') {
-            opts |= HUMAN_B;
-        }
-        if !suffix.ends_with('B') || suffix.ends_with("iB") {
-            opts |= HUMAN_BASE_1024;
-        }
-    }
-    (size != 0).then_some((opts, size))
-}
-
-// ---- options ----
-
+/// What the command line asks for.
 struct Options {
     format: Format,
     sort: SortType,
@@ -740,10 +546,9 @@ struct Options {
     print_author: bool,
     print_scontext: bool,
     numeric_ids: bool,
-    human_opts: u32,
-    block_size: u64,
-    file_human_opts: u32,
-    file_block_size: u64,
+    unit: Unit,
+    /// Of the sizes in the long format.
+    file_unit: Unit,
     line_length: usize,
     tabsize: usize,
     style: Style,
@@ -768,6 +573,18 @@ enum Stop {
     Fatal(String),
 }
 
+/// Finds a style of times by its name, as `x_timestyle_match` does; or gives what is wrong with it. @param style: the name; @param prefix: what may stand before each of the names; @param styles: the names.
+pub(crate) fn style_of_times<T: Copy + PartialEq>(style: &str, prefix: &str, styles: &[(&str, T)]) -> Result<T, String> {
+    argmatch("time style", style, styles).map_err(|e| {
+        let problem = e.split(' ').next().unwrap_or("invalid");
+        let names: String = styles.iter().map(|(name, _)| format!("\n  - {prefix}{name}")).collect();
+        let style = quote_arg(style);
+        format!(
+            "{problem} argument {style} for 'time style'\nValid arguments are:{names}\n  - +FORMAT (e.g., +%H:%M) for a 'date'-style format"
+        )
+    })
+}
+
 /// Reads the options and the names. @param args: the arguments; @param env: gives an exported variable; @param chars: what a character is.
 fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) -> Result<(Options, Vec<String>), Stop> {
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -780,7 +597,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
     let mut time_style: Option<String> = None;
     let mut kibibytes = false;
     let mut explicit_time = false;
-    let mut human_set: Option<(u32, u64)> = None;
+    let mut unit: Option<Unit> = None;
     let mut o = Options {
         format: Format::OnePerLine,
         sort: SortType::Name,
@@ -801,10 +618,8 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
         print_author: false,
         print_scontext: false,
         numeric_ids: false,
-        human_opts: 0,
-        block_size: 0,
-        file_human_opts: 0,
-        file_block_size: 1,
+        unit: Unit::blocks(1024),
+        file_unit: Unit::blocks(1),
         line_length: 80,
         tabsize: 8,
         style: Style::Literal,
@@ -839,7 +654,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
                 o.print_owner = false;
             }
             Item::Short('h', _) | Item::Long("human-readable", _) => {
-                human_set = Some((HUMAN_AUTOSCALE | HUMAN_SI | HUMAN_BASE_1024, 1));
+                unit = Some(Unit::PEOPLE);
             }
             Item::Short('i', _) | Item::Long("inode", _) => o.print_inode = true,
             Item::Short('k', _) | Item::Long("kibibytes", _) => kibibytes = true,
@@ -932,13 +747,9 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             Item::Long("show-control-chars", _) => hide_control = Some(false),
             Item::Long("block-size", v) => {
                 let v = value(v);
-                let set = human_options(&v).ok_or_else(|| Stop::Fatal(format!("invalid --block-size argument {}", quote_arg(&v))))?;
-                o.human_opts = set.0;
-                o.block_size = set.1;
-                o.file_human_opts = set.0;
-                o.file_block_size = set.1;
+                unit = Some(Unit::read(&v).map_err(|wrong| Stop::Fatal(wrong.told("--block-size", &v)))?);
             }
-            Item::Long("si", _) => human_set = Some((HUMAN_AUTOSCALE | HUMAN_SI, 1)),
+            Item::Long("si", _) => unit = Some(Unit::PEOPLE_SI),
             Item::Short('Z', _) | Item::Long("context", _) => o.print_scontext = true,
             Item::Long("zero", _) => {
                 o.eol = 0;
@@ -952,27 +763,16 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             Item::Long("version", _) => return Err(Stop::Version),
             other => unreachable!("{other:?} is in SPEC but not handled"),
         }
-        if let Some((opts, size)) = human_set.take() {
-            o.human_opts = opts;
-            o.block_size = size;
-            o.file_human_opts = opts;
-            o.file_block_size = size;
-        }
     }
-    if o.block_size == 0 {
-        let ls_block_size = env("LS_BLOCK_SIZE");
-        let from_env = ls_block_size.clone().or_else(|| env("BLOCK_SIZE")).or_else(|| env("BLOCKSIZE"));
-        let (opts, size) =
-            from_env.as_deref().and_then(human_options).unwrap_or((0, if env("POSIXLY_CORRECT").is_some() { 512 } else { 1024 }));
-        o.human_opts = opts;
-        o.block_size = size;
-        if ls_block_size.is_some() || env("BLOCK_SIZE").is_some() {
-            o.file_human_opts = opts;
-            o.file_block_size = size;
+    if let Some(unit) = unit {
+        (o.unit, o.file_unit) = (unit, unit);
+    } else {
+        o.unit = Unit::of_environment(env, "LS_BLOCK_SIZE");
+        if env("LS_BLOCK_SIZE").or_else(|| env("BLOCK_SIZE")).is_some() {
+            o.file_unit = o.unit;
         }
         if kibibytes {
-            o.human_opts = 0;
-            o.block_size = 1024;
+            o.unit = Unit::blocks(1024);
         }
     }
     o.format = format_opt.unwrap_or(Format::OnePerLine);
@@ -1041,16 +841,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             o.time_formats = [first, second];
         } else {
             let styles: &[(&str, u8)] = &[("full-iso", 0), ("long-iso", 1), ("iso", 2), ("locale", 3)];
-            // `x_timestyle_match`: the valid list names the prefix and `+FORMAT`.
-            let found = argmatch("time style", &style, styles).map_err(|e| {
-                let problem = e.split(' ').next().unwrap_or("invalid");
-                let mut message = format!("{problem} argument '{style}' for 'time style'\nValid arguments are:");
-                for (name, _) in styles {
-                    message.push_str(&format!("\n  - [posix-]{name}"));
-                }
-                message.push_str("\n  - +FORMAT (e.g., +%H:%M) for a 'date'-style format");
-                Stop::Usage(message)
-            })?;
+            let found = style_of_times(&style, "[posix-]", styles).map_err(Stop::Usage)?;
             o.time_formats = match found {
                 0 => ["%Y-%m-%d %H:%M:%S.%N %z".into(), "%Y-%m-%d %H:%M:%S.%N %z".into()],
                 1 => ["%Y-%m-%d %H:%M".into(), "%Y-%m-%d %H:%M".into()],
@@ -1478,6 +1269,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                         }
                     }
                     let shown = quoteaf(&full_name(&f));
+                    let e = crate::builtin_io::unix_error(&path, e);
                     self.fail(command_line_arg, format!("cannot access {shown}: {}", os_error_text(&e)));
                     if !command_line_arg {
                         self.files.push(f);
@@ -1527,7 +1319,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         }
         let blocks = f.stat.as_ref().map_or(0, |stat| stat.blocks);
         if o.print_block_size {
-            let len = human(blocks, o.human_opts, 512, o.block_size).len();
+            let len = o.unit.show(blocks, 512).len();
             self.widths.block_size = self.widths.block_size.max(len);
         }
         if is_long {
@@ -1563,7 +1355,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             widths.minor = widths.minor.max(digits(minor));
             widths.major + 2 + widths.minor
         } else {
-            human(stat.size, o.file_human_opts, 1, o.file_block_size).len()
+            o.file_unit.show(stat.size, 1).len()
         };
         widths.file_size = widths.file_size.max(width);
     }
@@ -1644,7 +1436,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             self.extract_dirs_from_files(Some(name), false);
         }
         if o.format == Format::Long || o.print_block_size {
-            let total = human(total_blocks, o.human_opts, 512, o.block_size);
+            let total = o.unit.show(total_blocks, 512);
             self.out.write_all(b"total ")?;
             self.out.write_all(total.as_bytes())?;
             self.out.write_all(&[o.eol])?;
@@ -1842,7 +1634,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     /// A file's size in blocks. @param f: the file.
     fn blocks(&self, f: &FileInfo) -> String {
         let o = self.o;
-        f.stat.as_ref().map_or_else(|| "?".into(), |stat| human(stat.blocks, o.human_opts, 512, o.block_size))
+        f.stat.as_ref().map_or_else(|| "?".into(), |stat| o.unit.show(stat.blocks, 512))
     }
 
     /// `length_of_file_name_and_frills`. @param f: the file.
@@ -2043,7 +1835,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             || "?".into(),
             |stat| match stat.device() {
                 Some((major, minor)) => format!("{major}, {minor:>0$}", self.widths.minor),
-                None => human(stat.size, o.file_human_opts, 1, o.file_block_size),
+                None => o.file_unit.show(stat.size, 1),
             },
         );
         push_right(line, &size, self.widths.file_size);
@@ -2242,7 +2034,7 @@ fn needs_quoting(name: &[u8], o: &Options) -> bool {
 
 /// `mbsnwidth` with `MBSW_REJECT_INVALID` and `MBSW_REJECT_UNPRINTABLE`, as ls calls it: the columns a text takes, or 0 if any byte is not a printable character.
 /// @param bytes: the text.
-fn text_width(bytes: &[u8]) -> usize {
+pub(crate) fn text_width(bytes: &[u8]) -> usize {
     if bytes.iter().all(|b| (b' '..=b'~').contains(b)) {
         return bytes.len();
     }
@@ -2446,7 +2238,7 @@ pub(crate) mod win {
         GetFileInformationByHandleEx, OPEN_EXISTING, READ_CONTROL,
     };
 
-    struct Handle(HANDLE);
+    pub(crate) struct Handle(pub(crate) HANDLE);
 
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -2456,7 +2248,7 @@ pub(crate) mod win {
     }
 
     /// Opens a file or a folder. @param path: where it is; @param follow: whether a link is taken for what it leads to; @param access: what for.
-    fn open(path: &Path, follow: bool, access: u32) -> io::Result<Handle> {
+    pub(crate) fn open(path: &Path, follow: bool, access: u32) -> io::Result<Handle> {
         let wide = crate::builtin_io::wide(path);
         let flags = FILE_FLAG_BACKUP_SEMANTICS | if follow { 0 } else { FILE_FLAG_OPEN_REPARSE_POINT };
         // SAFETY: `wide` is a NUL-terminated path that outlives the call.
@@ -2485,8 +2277,7 @@ pub(crate) mod win {
         if rel >= 0 { UNIX_EPOCH.checked_add(nanos(rel)?) } else { UNIX_EPOCH.checked_sub(nanos(-rel)?) }
     }
 
-    /// The file's information; `follow` follows a link; `owner` reads its
-    /// owner and group too.
+    /// @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
         let (h, with_owner) = if owner {
             match open(path, follow, FILE_READ_ATTRIBUTES | READ_CONTROL) {
@@ -2535,6 +2326,7 @@ pub(crate) mod win {
         if s.is_symlink {
             s.is_dir = false;
             s.blocks = 0;
+            s.size = crate::builtin_io::link_size(path);
         }
         if with_owner {
             let (owner, group) = owners(&h);
@@ -2929,18 +2721,6 @@ mod tests {
         assert_eq!(q("", Style::Shell), "''");
         assert_eq!(q("a\\b", Style::Shell), "'a\\b'");
         assert_eq!(q("x", Style::Literal), "x");
-    }
-
-    #[test]
-    fn human_sizes_round_up() {
-        let h = HUMAN_AUTOSCALE | HUMAN_SI | HUMAN_BASE_1024;
-        assert_eq!(human(1023, h, 1, 1), "1023");
-        assert_eq!(human(1024, h, 1, 1), "1.0K");
-        assert_eq!(human(1025, h, 1, 1), "1.1K");
-        assert_eq!(human(10 * 1024 + 1, h, 1, 1), "11K");
-        assert_eq!(human(8, 0, 512, 1024), "4");
-        assert_eq!(human(3, 0, 512, 1024), "2");
-        assert_eq!(human(1_000_000, HUMAN_AUTOSCALE | HUMAN_SI, 1, 1), "1.0M");
     }
 
     #[test]

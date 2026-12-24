@@ -1,0 +1,118 @@
+{
+  "oracle": {
+    "version": "du (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/du",
+    "locale": "C.UTF-8",
+    "commit": "ca3f09e27fe0cefad2c178e38bd74d3a3bd66445"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -ab d | sort -k2; r du -b d | sort -k2; r du -sb d; r du -bS d | sort -k2; r du -abS d | sort -k2; r du -bc d d/e d/g | sort -k2; cd ../..; rm -rf t",
+      "stdout": "[0]\n2131\td\n100\td/a\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n2131\td\n2000\td/e\n31\td/g\n2131\td\n[0]\n[0]\n100\td\n2000\td/e\n31\td/g\n[0]\n100\td\n100\td/a\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n2131\td\n2000\td/e\n31\td/g\n2131\ttotal\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -A --block-size=1 d | sort -k2; r du -aA d | sort -k2; r du -aAh d | sort -k2; r du -aA --si d | sort -k2; r du -aA -B1000 d | sort -k2; r du -aA -BK d | sort -k2; r du -aA -BkB d | sort -k2; r du -aA -B KiB d | sort -k2; r du -aAm d | sort -k2; cd ../..; rm -rf t",
+      "stdout": "[0]\n2131\td\n2000\td/e\n31\td/g\n[0]\n3\td\n1\td/a\n2\td/e\n2\td/e/b\n1\td/g\n1\td/g/.h\n1\td/g/c\n[0]\n2.1K\td\n100\td/a\n2.0K\td/e\n2.0K\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n2.2k\td\n100\td/a\n2.0k\td/e\n2.0k\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n3\td\n1\td/a\n2\td/e\n2\td/e/b\n1\td/g\n1\td/g/.h\n1\td/g/c\n[0]\n3K\td\n1K\td/a\n2K\td/e\n2K\td/e/b\n1K\td/g\n1K\td/g/.h\n1K\td/g/c\n[0]\n3kB\td\n1kB\td/a\n2kB\td/e\n2kB\td/e/b\n1kB\td/g\n1kB\td/g/.h\n1kB\td/g/c\n[0]\n3KiB\td\n1KiB\td/a\n2KiB\td/e\n2KiB\td/e/b\n1KiB\td/g\n1KiB\td/g/.h\n1KiB\td/g/c\n[0]\n1\td\n1\td/a\n1\td/e\n1\td/e/b\n1\td/g\n1\td/g/.h\n1\td/g/c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -ab -d 0 d; r du -ab -d1 d | sort -k2; r du -ab --max-depth=2 d | sort -k2; r du -b -d 1 d d/e | sort -k2; r du -s -d 0 -b d; r du -s -d 1 d; r du -as d; r du -d x d; r du -d -1 d; r du -d '' d; cd ../..; rm -rf t",
+      "stdout": "2131\td\n[0]\n[0]\n2131\td\n100\td/a\n2000\td/e\n31\td/g\n[0]\n2131\td\n100\td/a\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n2131\td\n2000\td/e\n31\td/g\ndu: warning: summarizing is the same as using --max-depth=0\n2131\td\n[0]\ndu: warning: summarizing conflicts with --max-depth=1\nTry 'du --help' for more information.\n[1]\ndu: cannot both summarize and show all entries\nTry 'du --help' for more information.\n[1]\ndu: invalid maximum depth ‘x’\nTry 'du --help' for more information.\n[1]\ndu: invalid maximum depth ‘-1’\nTry 'du --help' for more information.\n[1]\ndu: invalid maximum depth ‘’\nTry 'du --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du --inodes d | sort -k2; r du --inodes -a d | sort -k2; r du --inodes -S d | sort -k2; r du --inodes -s d; r du --inodes -h d | sort -k2; r du --inodes -BM -s d; r du --inodes -b -s d; r du --inodes -A -s d; r du --inodes -c d/e d/g | sort -k2; cd ../..; rm -rf t",
+      "stdout": "[0]\n7\td\n2\td/e\n3\td/g\n[0]\n7\td\n1\td/a\n2\td/e\n1\td/e/b\n3\td/g\n1\td/g/.h\n1\td/g/c\n[0]\n2\td\n2\td/e\n3\td/g\n7\td\n[0]\n[0]\n7\td\n2\td/e\n3\td/g\n7\td\n[0]\ndu: warning: options --apparent-size and -b are ineffective with --inodes\n7\td\n[0]\ndu: warning: options --apparent-size and -b are ineffective with --inodes\n7\td\n[0]\n[0]\n2\td/e\n3\td/g\n5\ttotal\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -ab -t 100 d | sort -k2; r du -ab -t -100 d | sort -k2; r du -ab -t 1K d | sort -k2; r du -ab -t2kB d | sort -k2; r du --threshold=-0 d; r du -t x d; r du -t 1x d; r du -t 99999999999999999999 d; r du -ab -t0 d | sort -k2; r du --inodes -t 2 d | sort -k2; cd ../..; rm -rf t",
+      "stdout": "[0]\n2131\td\n100\td/a\n2000\td/e\n2000\td/e/b\n[0]\n100\td/a\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n2131\td\n2000\td/e\n2000\td/e/b\n[0]\n2131\td\n2000\td/e\n2000\td/e/b\ndu: invalid --threshold argument '-0'\n[1]\ndu: invalid -t argument ‘x’\n[1]\ndu: invalid suffix in -t argument ‘1x’\n[1]\ndu: -t argument ‘99999999999999999999’ too large\n[1]\n[0]\n2131\td\n100\td/a\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n7\td\n2\td/e\n3\td/g\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -b0 d/e d/g | tr '\\0' '\\n' | sort -k2; r du -b d/a d/a; r du -bl d/a d/a; r du -bc d/a d | sort -k2; r du -b d d/e | sort -k2; r du -bs d/e d; r du -b d/ | sort -k2; r du -b d// | sort -k2; r du -b ./d/e/; r du -b d/e/.; cd d; r du -b | sort -k2; r du -sb; r du -b ../d/e; cd ..; cd ../..; rm -rf t",
+      "stdout": "[0]\n2000\td/e\n31\td/g\n100\td/a\n[0]\n100\td/a\n100\td/a\n[0]\n[0]\n2031\td\n100\td/a\n2000\td/e\n31\td/g\n2131\ttotal\n[0]\n2131\td\n2000\td/e\n31\td/g\n2000\td/e\n131\td\n[0]\n[0]\n2131\td/\n2000\td/e\n31\td/g\n[0]\n2131\td/\n2000\td/e\n31\td/g\n2000\t./d/e/\n[0]\n2000\td/e/.\n[0]\n[0]\n2131\t.\n2000\t./e\n31\t./g\n2131\t.\n[0]\n2000\t../d/e\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; DU_BLOCK_SIZE=1M r du -A d/a; DU_BLOCK_SIZE=human r du -A d/a; BLOCK_SIZE=1 r du -A d/a; BLOCKSIZE=10 r du -A d/a; DU_BLOCK_SIZE=x BLOCK_SIZE=1 r du -A d/a; POSIXLY_CORRECT=1 r du -A d/a; DU_BLOCK_SIZE=1 r du -Ak d/a; POSIXLY_CORRECT=1 r du -b d/a -c; cd ../..; rm -rf t",
+      "stdout": "1\td/a\n[0]\n100\td/a\n[0]\n100\td/a\n[0]\n10\td/a\n[0]\n1\td/a\n[0]\n1\td/a\n[0]\n1\td/a\n[0]\n100\td/a\ndu: cannot access '-c': No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -b no; r du -b no d/a; r du -b '' d/a; r du -b d/a/x; r du -bc no; r du -sb d/a no d/e; r du -b 'no such' \"it's\"; cd ../..; rm -rf t",
+      "stdout": "du: cannot access 'no': No such file or directory\n[1]\ndu: cannot access 'no': No such file or directory\n100\td/a\n[1]\ndu: invalid zero-length file name\n100\td/a\n[1]\ndu: cannot access 'd/a/x': Not a directory\n[1]\ndu: cannot access 'no': No such file or directory\n0\ttotal\n[1]\n100\td/a\ndu: cannot access 'no': No such file or directory\n2000\td/e\n[1]\ndu: cannot access 'no such': No such file or directory\ndu: cannot access \"it's\": No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; printf 'd/a\\0d/e\\0' > l; r du -b --files0-from=l; r du -b --files0-from=- < l; r du -bc --files0-from=l; r du --files0-from=l d; r du --files0-from=no; printf 'd/a\\0\\0no\\0d/e' > m; r du -b --files0-from=m; : > n; r du -b --files0-from=n; r du --files0-from=d; printf -- '-\\0' > o; r du -b --files0-from=o; cd ../..; rm -rf t",
+      "stdout": "100\td/a\n2000\td/e\n[0]\n100\td/a\n2000\td/e\n[0]\n100\td/a\n2000\td/e\n2100\ttotal\n[0]\ndu: extra operand ‘d’\nfile operands cannot be combined with --files0-from\nTry 'du --help' for more information.\n[1]\ndu: cannot open 'no' for reading: No such file or directory\n[1]\n100\td/a\ndu: m:2: invalid zero-length file name\ndu: cannot access 'no': No such file or directory\n2000\td/e\n[1]\n[0]\ndu: d: read error: Is a directory\n[1]\ndu: cannot access '-': No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > 'a b'; printf 1 > $'c\\td'; printf 12 > é; r du -ab | sort -k2; r du -b 'a b' $'c\\td' é; cd ../..; rm -rf t",
+      "stdout": "[0]\n3\t.\n0\t./a b\n1\t./c\td\n2\t./é\n0\ta b\n1\tc\td\n2\té\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -ab --exclude=a d | sort -k2; r du -ab --exclude='*b' d | sort -k2; r du -ab --exclude=d/e d | sort -k2; r du -ab --exclude=e/b d | sort -k2; r du -ab --exclude='.*' d | sort -k2; r du -ab --exclude=d d; r du -ab --exclude='d*' d/a d/e; r du -ab --exclude='[ae]' d | sort -k2; r du -ab --exclude='?' d; r du -ab --exclude='d/*/b' d | sort -k2; cd ../..; rm -rf t",
+      "stdout": "[0]\n2031\td\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n131\td\n100\td/a\n0\td/e\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n131\td\n100\td/a\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n131\td\n100\td/a\n0\td/e\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n2101\td\n100\td/a\n2000\td/e\n2000\td/e/b\n1\td/g\n1\td/g/c\n[0]\n[0]\n[0]\n31\td\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n[0]\n131\td\n100\td/a\n0\td/e\n31\td/g\n30\td/g/.h\n1\td/g/c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; printf 'a\\ne\\n' > x; r du -ab -X x d | sort -k2; r du -ab -X- d < x | sort -k2; printf '*b' > y; r du -ab -X x -X y --exclude=.h d | sort -k2; r du -X no d; : > z; r du -sb -X z d; r du -ab --exclude='e/' d | sort -k2; r du -ab --exclude=$'a\\nb' d | sort -k2; cd ../..; rm -rf t",
+      "stdout": "[0]\n31\td\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n31\td\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n1\td\n1\td/g\n1\td/g/c\ndu: no: No such file or directory\nTry 'du --help' for more information.\n[1]\n2131\td\n[0]\n[0]\n2131\td\n100\td/a\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n2131\td\n100\td/a\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; ln d/a d/i; ln d/a k; r du -b d/a d/i k; r du -bl d/a d/i k; r du -sb d k; r du -sbl d k; r du --inodes -s d k; r du --inodes -sl d k; r du -bc k d | tail -n 1; r du -sbc d d; r du -sblc d d; cd ../..; rm -rf t",
+      "stdout": "100\td/a\n[0]\n100\td/a\n100\td/i\n100\tk\n[0]\n2131\td\n[0]\n2231\td\n100\tk\n[0]\n7\td\n[0]\n8\td\n1\tk\n[0]\n[0]\n2131\td\n2131\ttotal\n[0]\n2231\td\n2231\td\n4462\ttotal\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; ln -s d s; ln -s ../d d/l; ln -s no n; r du -b s; r du -bD s | sort -k2; r du -bH s | sort -k2; r du -sbL s; r du -b s/ | sort -k2; r du -abP s; r du -bDP s; r du -b n; r du -bL n; r du -bD n; r du -abL d | sort -k2; r du --inodes -L d | sort -k2; ln -s none d/g/n; r du -bL d/g; r du -b none; cd ../..; rm -rf t",
+      "stdout": "1\ts\n[0]\n[0]\n2135\ts\n2000\ts/e\n31\ts/g\n[0]\n2135\ts\n2000\ts/e\n31\ts/g\n2131\ts\n[0]\n[0]\n2135\ts/\n2000\ts/e\n31\ts/g\n1\ts\n[0]\n1\ts\n[0]\n2\tn\n[0]\ndu: cannot access 'n'\n[1]\ndu: cannot access 'n'\n[1]\n[0]\n2131\td\n100\td/a\n2000\td/e\n2000\td/e/b\n31\td/g\n30\td/g/.h\n1\td/g/c\n[0]\n7\td\n2\td/e\n3\td/g\ndu: cannot access 'd/g/n'\n31\td/g\n[1]\ndu: cannot access 'none': No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; ln -s .. d/e/up; ln -s d/a f; r du -sbL d; r du -abL d/e | sort -k2; r du -bL f d/a; r du -b f d/a; r du -bLl f d/a; r du -sbD f; ln -s o o; r du -b o; r du -bL o; r du -bD o; cd ../..; rm -rf t",
+      "stdout": "2131\td\n[0]\n[0]\n2131\td/e\n2000\td/e/b\n131\td/e/up\n100\td/e/up/a\n31\td/e/up/g\n30\td/e/up/g/.h\n1\td/e/up/g/c\n100\tf\n[0]\n3\tf\n100\td/a\n[0]\n100\tf\n100\td/a\n[0]\n100\tf\n[0]\n1\to\n[0]\ndu: cannot access 'o': Too many levels of symbolic links\n[1]\ndu: cannot access 'o': Too many levels of symbolic links\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; touch -d '2001-02-03 04:05:06.789 UTC' d/a; find d ! -name a -exec touch -d '2000-01-01 UTC' {} +; TZ=UTC0 r du -b --time d | sort -k2; TZ=UTC0 r du -b --time --time-style=full-iso d/a; TZ=UTC0 r du -b --time --time-style=iso d/a; TZ=UTC0 r du -b --time --time-style=+%Y/%m/%d-%H d/a d/e; TZ=UTC0 r du -bS --time d/g d | sort -k2; TZ=UTC0 r du -bc --time d/e d/a; TZ=UTC0 TIME_STYLE=iso r du -b --time d/a; TZ=EST5 r du -b --time d/a; TZ=UTC0 TIME_STYLE=posix-iso r du -b --time d/a; cd ../..; rm -rf t",
+      "stdout": "[0]\n2000\t2000-01-01 00:00\td/e\n31\t2000-01-01 00:00\td/g\n2131\t2001-02-03 04:05\td\n100\t2001-02-03 04:05:06.789000000 +0000\td/a\n[0]\n100\t2001-02-03\td/a\n[0]\n100\t2001/02/03-04\td/a\n2000\t2000/01/01-00\td/e\n[0]\n[0]\n2000\t2000-01-01 00:00\td/e\n31\t2000-01-01 00:00\td/g\n100\t2001-02-03 04:05\td\n2000\t2000-01-01 00:00\td/e\n100\t2001-02-03 04:05\td/a\n2100\t2001-02-03 04:05\ttotal\n[0]\n100\t2001-02-03\td/a\n[0]\n100\t2001-02-02 23:05\td/a\n[0]\n100\t2001-02-03\td/a\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du --time=no d; r du --time=m d; r du --time=a -s --time-style=+x -b d/a; r du --time --time-style=no d; r du --time-style=no -b d/a; r du --time=status --time-style=+y -b d/a; TIME_STYLE=no r du --time d; TIME_STYLE=locale TZ=UTC0 r du --time=mtime -b d/a; cd ../..; rm -rf t",
+      "stdout": "du: invalid argument ‘no’ for ‘--time’\nValid arguments are:\n  - ‘atime’, ‘access’, ‘use’\n  - ‘ctime’, ‘status’\nTry 'du --help' for more information.\n[1]\ndu: invalid argument ‘m’ for ‘--time’\nValid arguments are:\n  - ‘atime’, ‘access’, ‘use’\n  - ‘ctime’, ‘status’\nTry 'du --help' for more information.\n[1]\n100\tx\td/a\n[0]\ndu: invalid argument ‘no’ for ‘time style’\nValid arguments are:\n  - full-iso\n  - long-iso\n  - iso\n  - +FORMAT (e.g., +%H:%M) for a 'date'-style format\nTry 'du --help' for more information.\n[1]\n100\td/a\n[0]\n100\ty\td/a\n[0]\ndu: invalid argument ‘no’ for ‘time style’\nValid arguments are:\n  - full-iso\n  - long-iso\n  - iso\n  - +FORMAT (e.g., +%H:%M) for a 'date'-style format\nTry 'du --help' for more information.\n[1]\ndu: invalid argument ‘mtime’ for ‘--time’\nValid arguments are:\n  - ‘atime’, ‘access’, ‘use’\n  - ‘ctime’, ‘status’\nTry 'du --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -Z d; r du -b --no d/a; r du --a d; r du --s d; r du -B; r du -B0 d; r du -Bx d; r du -B1x d; r du --block-size=1x d; r du -B 99999999999999999999 d; r du --block-size=9Z d; r du --max-depth; r du --total=1 d; cd ../..; rm -rf t",
+      "stdout": "du: invalid option -- 'Z'\nTry 'du --help' for more information.\n[1]\n100\td/a\n[0]\ndu: option '--a' is ambiguous; possibilities: '--all' '--apparent-size'\nTry 'du --help' for more information.\n[1]\ndu: option '--s' is ambiguous; possibilities: '--si' '--separate-dirs' '--summarize'\nTry 'du --help' for more information.\n[1]\ndu: option requires an argument -- 'B'\nTry 'du --help' for more information.\n[1]\ndu: invalid -B argument ‘0’\n[1]\ndu: invalid -B argument ‘x’\n[1]\ndu: invalid suffix in -B argument ‘1x’\n[1]\ndu: invalid suffix in --block-size argument ‘1x’\n[1]\ndu: -B argument ‘99999999999999999999’ too large\n[1]\ndu: --block-size argument ‘9Z’ too large\n[1]\ndu: option '--max-depth' requires an argument\nTry 'du --help' for more information.\n[1]\ndu: option '--total' doesn't allow an argument\nTry 'du --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

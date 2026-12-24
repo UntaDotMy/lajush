@@ -150,7 +150,8 @@ impl Io<'_> {
         } else if let Some(device) = self.device(name) {
             device
         } else {
-            Box::new(Watched(std::fs::File::open(self.followed(name))?))
+            let path = self.followed(name);
+            Box::new(Watched(std::fs::File::open(&path).map_err(|e| unix_error(&path, e))?))
         };
         Ok((from, &mut self.out))
     }
