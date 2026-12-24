@@ -238,18 +238,6 @@ async fn apply_binary_predicate(
 
             Ok(left != right)
         }
-        ast::BinaryPredicate::StringContainsSubstring => {
-            let s = expansion::basic_expand_word(shell, params, left).await?;
-            let substring = expansion::basic_expand_word(shell, params, right).await?;
-
-            if shell.options().print_commands_and_arguments {
-                shell
-                    .trace_command(params, std::format!("[[ {s} {op} {substring} ]]"))
-                    .await;
-            }
-
-            Ok(s.contains(substring.as_str()))
-        }
         ast::BinaryPredicate::FilesReferToSameDeviceAndInodeNumbers
         | ast::BinaryPredicate::LeftFileIsNewerOrExistsWhenRightDoesNot
         | ast::BinaryPredicate::LeftFileIsOlderOrDoesNotExistWhenRightDoes => {

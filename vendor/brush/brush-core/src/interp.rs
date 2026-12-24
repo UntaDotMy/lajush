@@ -1473,7 +1473,6 @@ async fn run_extended_test(
     if let Err(err) = &value
         && matches!(err.kind(), error::ErrorKind::InvalidRegexError(..))
     {
-        let _ = shell.display_error(&mut params.stderr(shell), err);
         return Ok(ExecutionExitCode::InvalidUsage.into());
     }
     Ok(match report_evaluation(shell, params, value)? {

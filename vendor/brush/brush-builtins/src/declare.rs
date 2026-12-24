@@ -221,6 +221,26 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for DeclareCommand {
     }
 }
 
+/// Assigns an element of an array for `readonly`. It can't be readonly by itself, which is said;
+/// it's still assigned, as in bash.
+///
+/// # Arguments
+///
+/// * `context` - The context the command runs in.
+/// * `declared` - The element and its value.
+async fn assign_element(
+    context: &mut brush_core::ExecutionContext<'_, impl brush_core::ShellExtensions>,
+    declared: Declaration,
+) -> Result<(), brush_core::Error> {
+    let (name, subscript) = (&declared.name, declared.subscript.as_deref());
+    let element = format!("{name}[{}]", subscript.unwrap_or_default());
+    refuse(context, &format!("`{element}': not a valid identifier"))?;
+    if let Some(value) = declared.value {
+        places::assign(context.shell, &context.params, name, subscript, value).await?;
+    }
+    Ok(())
+}
+
 impl DeclareCommand {
     fn try_display_declaration(
         &self,
@@ -367,16 +387,8 @@ impl DeclareCommand {
             return Ok(is_done);
         }
 
-        // An element can't be readonly by itself; it's still assigned, as in bash.
-        if matches!(verb, DeclareVerb::Readonly)
-            && let Some(subscript) = &declared.subscript
-        {
-            let element = format!("{}[{subscript}]", declared.name);
-            refuse(context, &format!("`{element}': not a valid identifier"))?;
-            if let Some(value) = declared.value {
-                let (name, subscript) = (&declared.name, Some(subscript.as_str()));
-                places::assign(context.shell, &context.params, name, subscript, value).await?;
-            }
+        if matches!(verb, DeclareVerb::Readonly) && declared.subscript.is_some() {
+            assign_element(context, declared).await?;
             return Ok(true);
         }
 

@@ -335,7 +335,8 @@ impl<'a> Alone<'a> {
             )
         };
         let is_granted = done == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING.cast_signed());
-        is_granted.then_some(Self { pending, _given: given })
+        // One that was refused is never over, so none may be made of it to be dropped.
+        is_granted.then(|| Self { pending, _given: given })
     }
 }
 

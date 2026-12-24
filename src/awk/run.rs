@@ -15,7 +15,7 @@ use brush_core::{rawbytes, stack};
 
 use super::Builtin;
 use super::array::{Array, Key, KeyRef};
-use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, SPECIALS, Source, Stmt, StmtKind, Var};
+use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, Rule, SPECIALS, Source, Stmt, StmtKind, Var};
 use super::text::Text;
 use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
@@ -243,8 +243,8 @@ struct Reader {
     plain: usize,
     /// Whether it is a regular file, of which nobody can tell whether it is read to its end.
     is_file: bool,
-    /// The lines in `buf` that are wanted.
-    hits: Hits,
+    /// The lines in `buf` that are wanted: those that all of these have.
+    hits: Vec<Hits>,
     /// The number of the line at `pos` among those in `buf`.
     number: u64,
     /// Where the last line in `buf` that has its end starts, and where it is over, once that is asked for.
@@ -307,7 +307,7 @@ impl Reader {
             ascii: true,
             plain: 0,
             is_file: false,
-            hits: Hits::default(),
+            hits: Vec::new(),
             number: 0,
             last: None,
             facts: Vec::new(),
@@ -330,27 +330,39 @@ impl Reader {
     }
 
     /// Goes over the lines that were read whole, up to the next that is wanted, but not over the last of them.
-    /// @param wanted: finds those that are, if there are such. @param most: how many it may go over.
+    /// @param wanted: each finds lines, of which those are that all of them find; none are if it is empty. @param most: how many it may go over.
     #[inline]
-    fn skip(&mut self, wanted: Option<&LineSearch>, most: u64) -> Passed {
+    fn skip(&mut self, wanted: &[LineSearch], most: u64) -> Passed {
         let (to, _) = self.last.unwrap_or_else(|| self.last_line());
-        if self.pos >= to {
+        if self.pos >= to || !wanted.is_empty() && !self.is_plain(to) {
             return Passed::default();
         }
-        let way = match wanted {
-            None => None,
-            Some(wanted) => {
-                if !self.is_plain(to) {
-                    return Passed::default();
+        self.hits.resize_with(wanted.len().max(1), Hits::default);
+        let mut all = Passed::default();
+        // How many of them, one after the other, have the line that is next.
+        let mut agreed = 0;
+        for at in (0..self.hits.len()).cycle() {
+            let way = match wanted.get(at) {
+                None => None,
+                Some(wanted) => {
+                    let Some(way) = wanted.way(|| self.ascii) else { break };
+                    Some(way)
                 }
-                let Some(way) = wanted.way(|| self.ascii) else { return Passed::default() };
-                Some(way)
+            };
+            let passed = self.hits[at].pass(way, &self.buf[..to], self.pos, self.number, most - all.count);
+            self.pos += passed.size;
+            self.number += passed.count;
+            (all.size, all.count) = (all.size + passed.size, all.count + passed.count);
+            if !passed.is_hit {
+                break;
             }
-        };
-        let passed = self.hits.pass(way, &self.buf[..to], self.pos, self.number, most);
-        self.pos += passed.size;
-        self.number += passed.count;
-        passed
+            agreed = if passed.count == 0 { agreed + 1 } else { 1 };
+            if agreed == wanted.len() {
+                all.is_hit = true;
+                break;
+            }
+        }
+        all
     }
 
     /// Where the last line that was read whole starts, and where it is over; the place of the next one where there is none.
@@ -390,6 +402,13 @@ impl Reader {
     fn copy(&self, line: Line, into: &mut String) {
         into.clear();
         decode_into(into, &self.buf[line.from..line.to], self.ascii, self.chars);
+    }
+
+    /// Whether a regular expression matches a line, if its lines are looked for already. @param regex: which. @param line: as for [`Self::matches`].
+    #[inline]
+    fn told(&mut self, regex: (usize, bool), line: Line) -> Option<bool> {
+        let at = self.facts.iter().position(|fact| fact.regex == regex && fact.lines.is_some())?;
+        self.matches(at, line)
     }
 
     /// Counts a question for a regular expression. @param regex: which. @returns its place among the facts, if it is asked for often enough.
@@ -445,7 +464,7 @@ impl Reader {
             self.buf.copy_within(self.pos..self.end, 0);
             self.end -= self.pos;
             (self.pos, self.plain) = (0, 0);
-            self.hits.forget();
+            self.hits.iter_mut().for_each(Hits::forget);
             self.facts.iter_mut().for_each(|fact| fact.hits.forget());
         }
         self.last = None;
@@ -474,7 +493,7 @@ impl Reader {
         if matches!(rs, Rs::Line) {
             self.number += 1;
         } else {
-            self.hits.forget();
+            self.hits.iter_mut().for_each(Hits::forget);
         }
         // How much of a long record was looked through before more of it was read.
         let mut seen = 0;
@@ -995,12 +1014,14 @@ enum Main {
 enum Wanted<'p> {
     All,
     Some {
-        /// Finds some of them, by what is in them.
-        lines: Option<LineSearch>,
+        /// Each finds lines by what is in them; these are the ones that all of them find.
+        lines: Vec<LineSearch>,
         /// Conditions that hold only for the others, by their numbers.
         numbers: Vec<&'p Expr>,
         /// The regular expression that all found by what is in them match.
         only: Option<usize>,
+        /// Whether these are the lines that the only rule is for, and no others.
+        is_all: bool,
     },
 }
 
@@ -1025,6 +1046,28 @@ fn needs(e: &Expr) -> Option<Vec<usize>> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Whether a condition asks for nothing but constant expressions, so that [`needs`] tells all of it. @param e: the condition.
+fn is_by_text(e: &Expr) -> bool {
+    match e {
+        Expr::Group(inner) => is_by_text(inner),
+        Expr::Or(first, second) => is_by_text(first) && is_by_text(second),
+        Expr::Regex(_) | Expr::Match(..) => needs(e).is_some(),
+        _ => false,
+    }
+}
+
+/// Takes a condition apart into what has to hold, from the left, as far as each part before it is [`is_by_text`]. @param e: the condition. @param parts: gets for each the expressions of which one has to match. @returns whether that is all of it.
+fn demands(e: &Expr, parts: &mut Vec<Vec<usize>>) -> bool {
+    match e {
+        Expr::Group(inner) => demands(inner, parts),
+        Expr::And(first, second) => demands(first, parts) && demands(second, parts),
+        _ => {
+            parts.extend(needs(e));
+            is_by_text(e)
+        }
     }
 }
 
@@ -1214,6 +1257,8 @@ pub(super) struct Interp<'p> {
     line: Option<Line>,
     /// Whether it is only there.
     is_unread: bool,
+    /// Whether the record is known to be one that the only rule is for.
+    is_told: bool,
     turns: Turns,
     /// The program's constant expressions by their numbers, each with the `IGNORECASE` it was compiled for.
     constants: Vec<Option<(bool, RegexRef)>>,
@@ -1342,6 +1387,7 @@ impl<'p> Interp<'p> {
             known: None,
             line: None,
             is_unread: false,
+            is_told: false,
             turns: Turns::default(),
             constants: vec![None; prog.regexes.len()],
             regexes: HashMap::new(),
@@ -1712,7 +1758,7 @@ impl<'p> Interp<'p> {
         self.dirty = false;
         self.known = None;
         self.line = None;
-        self.is_unread = false;
+        (self.is_unread, self.is_told) = (false, false);
         self.fields.clear();
         if self.split_stale {
             self.record_split = self.split_mode()?;
@@ -2318,8 +2364,17 @@ impl<'p> Interp<'p> {
             return Ok(Some(true));
         }
         let Some(line) = self.line else { return Ok(None) };
-        let Some(reader) = main_reader(&mut self.main, &mut self.stdin) else { return Ok(None) };
+        match main_reader(&mut self.main, &mut self.stdin).and_then(|reader| reader.told(regex, line)) {
+            None => self.find_out(id, line),
+            told => Ok(told),
+        }
+    }
+
+    /// Has a regular expression that is asked for often looked for in many lines at once, for [`Self::is_known`]. @param id: its number. @param line: where the record stands.
+    fn find_out(&mut self, id: usize, line: Line) -> R<Option<bool>> {
         let mut found = None;
+        let regex = (id, self.icase);
+        let Some(reader) = main_reader(&mut self.main, &mut self.stdin) else { return Ok(None) };
         if let Some(at) = reader.fact(regex) {
             if reader.facts[at].lines.is_none() {
                 let pattern = self.constant(id)?.borrow().of_lines();
@@ -4205,7 +4260,8 @@ impl<'p> Interp<'p> {
         }
         let next = match &self.wanted {
             // Within a range each record counts.
-            Some((_, Wanted::Some { .. })) if self.ranges.contains(&true) => self.nr + 1.0,
+            Some((_, Wanted::Some { .. })) if self.ranges.iter().any(|is_on| *is_on) => self.nr + 1.0,
+            Some((_, Wanted::Some { numbers, .. })) if numbers.is_empty() => f64::INFINITY,
             Some((_, Wanted::Some { numbers, .. })) => numbers.iter().map(|e| self.next_number(e)).fold(f64::INFINITY, f64::min),
             _ => 0.0,
         };
@@ -4213,19 +4269,19 @@ impl<'p> Interp<'p> {
             next == f64::INFINITY && self.prog.end.is_empty() && self.prog.end_file.is_empty() && self.argi >= self.argument_count();
         let Some(reader) = main_reader(&mut self.main, &mut self.stdin) else { return Ok(false) };
         if is_new {
-            reader.hits.forget();
+            reader.hits.clear();
         }
-        let (passed, known) = match &self.wanted {
-            Some((_, Wanted::Some { lines, only, .. })) => {
-                if is_last && lines.is_none() && reader.is_file {
+        let (passed, known, is_told) = match &self.wanted {
+            Some((_, Wanted::Some { lines, only, is_all, .. })) => {
+                if is_last && lines.is_empty() && reader.is_file {
                     // Nothing asks how many records there are.
-                    (reader.pos, reader.end, reader.eof) = (0, 0, true);
+                    reader.close();
                 }
                 // As many as there is no other number for.
-                let passed = reader.skip(lines.as_ref(), (next - self.nr - 1.0).max(0.0) as u64);
-                (passed.count, only.filter(|_| passed.is_hit).map(|id| (id, self.icase)))
+                let passed = reader.skip(lines, (next - self.nr - 1.0).max(0.0) as u64);
+                (passed.count, only.filter(|_| passed.is_hit).map(|id| (id, self.icase)), *is_all && passed.is_hit)
             }
-            _ => (0, None),
+            _ => (0, None, false),
         };
         let line = reader.line();
         if self.prog.takes_record
@@ -4238,7 +4294,7 @@ impl<'p> Interp<'p> {
         self.fnr += count;
         if line.is_some() {
             self.start_record()?;
-            (self.known, self.line, self.is_unread) = (known, line, !self.prog.takes_record);
+            (self.known, self.line, self.is_unread, self.is_told) = (known, line, !self.prog.takes_record, is_told);
         }
         Ok(line.is_some())
     }
@@ -4262,17 +4318,36 @@ impl<'p> Interp<'p> {
                 return Ok(Wanted::All);
             }
         }
-        let only = if let [id] = ids[..] { Some(id) } else { None };
-        let mut patterns = vec![];
-        for id in ids {
-            let Some(pattern) = self.constant(id)?.borrow().of_lines() else { return Ok(Wanted::All) };
-            patterns.push(pattern);
+        let mut parts = vec![];
+        let mut is_all = match &prog.rules[..] {
+            [Rule { pattern: Pattern::Expr(e), .. }] if numbers.is_empty() => demands(e, &mut parts),
+            _ => false,
+        };
+        if parts.is_empty() && !ids.is_empty() {
+            parts.push(ids);
         }
-        let lines = if patterns.is_empty() { None } else { LineSearch::any_of(patterns) };
-        if lines.is_none() && prog.rules.len() > numbers.len() {
+        let only = if let [part] = &parts[..] { if let [id] = part[..] { Some(id) } else { None } } else { None };
+        let mut lines = vec![];
+        for part in parts {
+            let mut patterns = Some(vec![]);
+            for id in part {
+                let pattern = self.constant(id)?.borrow().of_lines();
+                patterns = patterns.zip(pattern).map(|(mut patterns, pattern)| {
+                    patterns.push(pattern);
+                    patterns
+                });
+            }
+            let Some(found) = patterns.and_then(LineSearch::any_of) else {
+                // Those that the parts before it find are all that it can hold for.
+                is_all = false;
+                break;
+            };
+            lines.push(found);
+        }
+        if lines.is_empty() && prog.rules.len() > numbers.len() {
             return Ok(Wanted::All);
         }
-        Ok(Wanted::Some { lines, numbers, only })
+        Ok(Wanted::Some { lines, numbers, only, is_all })
     }
 
     /// The number of the next record that a condition can hold for, or one before that. @param e: a condition by [`is_by_number`].
@@ -4335,7 +4410,7 @@ impl<'p> Interp<'p> {
             self.at = Some(rule.at);
             let hit = match &rule.pattern {
                 Pattern::All => true,
-                Pattern::Expr(e) => self.truth(e)?,
+                Pattern::Expr(e) => std::mem::take(&mut self.is_told) || self.truth(e)?,
                 Pattern::Range(from, to) => {
                     if self.ranges[i] {
                         if self.truth(to)? {
