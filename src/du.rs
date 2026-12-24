@@ -457,7 +457,7 @@ impl Counter<'_> {
         }
         let (meta, place) = match look(io.path(file), self.of_operands) {
             Ok(found) => found,
-            Err(e) => return self.fail(io, &format!("cannot access {}: {}", quoteaf(shown), os_error_text(&e))),
+            Err(e) => return self.unseen(io, shown, &e),
         };
         let may_come_again = self.knows_folders || (meta.has_names && !self.plan.counts_names);
         if may_come_again && !self.seen.insert(meta.id) {
@@ -471,6 +471,13 @@ impl Counter<'_> {
         let system = meta.id.0;
         let folder = Folder::new(place, &meta, shown.to_owned(), system);
         self.folder(io, Arc::new(folder), start);
+    }
+
+    /// Tells of a file that could not be looked at. As GNU's, it gives no reason for a link that leads nowhere. @param io: the command's streams; @param shown: the file; @param e: why.
+    fn unseen(&mut self, io: &mut Io, shown: &str, e: &io::Error) {
+        let is_link = e.kind() == io::ErrorKind::NotFound && std::fs::symlink_metadata(io.path(shown)).is_ok();
+        let why = if is_link { String::new() } else { format!(": {}", os_error_text(e)) };
+        self.fail(io, &format!("cannot access {}{why}", quoteaf(shown)));
     }
 
     /// Counts a folder that is an operand, and all below it. @param io: the command's streams; @param folder: the folder; @param start: starts the helpers.
@@ -489,7 +496,7 @@ impl Counter<'_> {
             };
             let name = &frame.names[entry.name];
             match entry.what {
-                What::Fault(e) => self.fail(io, &format!("cannot access {}: {}", quoteaf(&below(&self.path, name)[..]), os_error_text(&e))),
+                What::Fault(e) => self.unseen(io, &below(&self.path, name), &e),
                 What::File(_, Some(id)) if !self.seen.insert(id) => {}
                 What::File(sum, _) => {
                     self.all.add(sum);
