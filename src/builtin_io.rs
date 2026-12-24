@@ -1,6 +1,5 @@
 //! Pieces shared by the in-process builtins.
 
-use brush_core::ShellFd;
 use brush_core::commands::ExecutionContext;
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFile;
@@ -422,27 +421,68 @@ pub(crate) fn system_file(file: OpenFile) -> Option<File> {
     }
 }
 
-/// The open file a device name stands for on Linux, for Windows has no such files: `None` for any other name, and for a descriptor
-/// the shell does not have open, which then fails as a missing file. @param context: the running command. @param name: a file operand.
+/// The open file that a name of a device stands for, or of what the command has open: `None` for any other name, and for a descriptor
+/// that is not open, which then fails as a missing file. @param context: the running command; @param name: a file operand.
 pub(crate) fn device<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<OpenFile> {
-    let fd: ShellFd = match name {
-        "/dev/null" => return brush_core::sys::fs::open_null_file().ok().map(OpenFile::from),
+    match name {
+        "/dev/null" => brush_core::sys::fs::open_null_file().ok().map(OpenFile::from),
         #[cfg(windows)]
-        "/dev/zero" => return Some(OpenFile::Stream(Box::new(Endless::Zeros))),
+        "/dev/zero" => Some(OpenFile::Stream(Box::new(Endless::Zeros))),
         #[cfg(windows)]
-        "/dev/random" | "/dev/urandom" => return Some(OpenFile::Stream(Box::new(Endless::Random))),
-        "/dev/stdin" => 0,
-        "/dev/stdout" => 1,
-        "/dev/stderr" => 2,
-        _ => {
-            let n = name.strip_prefix("/dev/fd/")?;
-            if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            n.parse().ok()?
+        "/dev/random" | "/dev/urandom" => Some(OpenFile::Stream(Box::new(Endless::Random))),
+        _ if name.starts_with("/dev/") || name.starts_with("/proc/") => context.named(name),
+        _ => None,
+    }
+}
+
+/// What [`device`] gives, for a command that reads it. A regular file is none here: it is opened by its path, as Linux does it, and so read from its start again.
+/// @param context: the running command; @param name: a file operand.
+pub(crate) fn input_device<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<OpenFile> {
+    device(context, name).filter(|file| !file.is_regular_file())
+}
+
+/// Whether a name of an open file, such as `/dev/fd/3`, is of the command's own: `/dev/stdin` is a link that every program finds.
+/// Windows has none of them, so nothing there is to be taken for the file that they lead to. @param name: the name.
+fn is_own(name: &str) -> bool {
+    cfg!(unix) && !matches!(name, "/dev/stdin" | "/dev/stdout" | "/dev/stderr")
+}
+
+/// The path of a name that is not followed where it is a link: to be removed, moved or asked about itself.
+/// @param context: the running command; @param name: the name as written.
+pub(crate) fn own_path<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> PathBuf {
+    if is_own(name) { context.absolute_path(name) } else { context.shell.absolute_path(name) }
+}
+
+/// Where the files are that a command's arguments name, for one that outlives its context.
+pub(crate) struct Places {
+    /// The folder that relative names start in.
+    pub(crate) base: PathBuf,
+    /// The names among the arguments that are of open files, each with the path of its file.
+    open: Vec<(String, PathBuf)>,
+}
+
+impl Places {
+    /// @param context: the running command; @param args: its arguments.
+    pub(crate) fn of<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[String]) -> Self {
+        let named = args.iter().filter(|arg| brush_core::descriptor_in(Path::new(arg.as_str())).is_some());
+        Self { base: context.shell.absolute_path("."), open: named.map(|arg| (arg.clone(), context.absolute_path(arg))).collect() }
+    }
+
+    /// Those of a command that has nothing open. @param base: the folder that relative names start in.
+    #[cfg(test)]
+    pub(crate) fn below(base: PathBuf) -> Self {
+        Self { base, open: Vec::new() }
+    }
+
+    /// The path of a name; on Windows `/c/dir` is `C:/dir`, as the shell reads it.
+    /// @param name: the name as written; @param is_followed: whether it is followed where it is a link.
+    pub(crate) fn path(&self, name: &str, is_followed: bool) -> PathBuf {
+        let mut open = self.open.iter().filter(|_| is_followed || is_own(name));
+        match open.find(|(open, _)| open == name) {
+            Some((_, path)) => path.clone(),
+            None => brush_core::path_in(&self.base, Path::new(name)),
         }
-    };
-    context.try_fd(fd)
+    }
 }
 
 /// The devices of Linux that give bytes without end, and take any.

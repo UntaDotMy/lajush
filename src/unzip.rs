@@ -337,7 +337,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     };
     let candidates = [archive.clone(), format!("{archive}.zip"), format!("{archive}.ZIP")];
     let Some((shown, file)) = candidates.iter().find_map(|name| {
-        let path = io.path(name);
+        let path = io.followed(name);
         if path.is_file() { File::open(path).ok().map(|f| (name.clone(), f)) } else { None }
     }) else {
         let _ = writeln!(io.err, "unzip:  cannot find or open {archive}, {archive}.zip or {archive}.ZIP.");

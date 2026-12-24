@@ -196,7 +196,7 @@ impl Run<'_, '_> {
             let time = meta.filter(Metadata::is_file).and_then(|meta| meta.modified().ok()).unwrap_or_else(SystemTime::now);
             return Place { name: name.to_owned(), path: PathBuf::new(), state: State::Input(time) };
         }
-        let path = self.io.path(name);
+        let path = if self.o.follow { self.io.followed(name) } else { self.io.path(name) };
         match self.io.device(name) {
             Some(device) => Place { name: name.to_owned(), path, state: State::Device(device) },
             None => self.place(name.to_owned(), path),

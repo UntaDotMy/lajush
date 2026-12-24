@@ -1,37 +1,18 @@
-//! The shell's task spawner: every task brush starts runs on tokio's
-//! blocking pool, never on an async worker thread.
-//!
-//! Audit of brush-core 0.6 (fork rev 0cb4ee9): `TaskSpawner::spawn` has
-//! three call sites, all shell work that can busy-loop without yielding
-//! (an asynchronous list, a coprocess body, a process-substitution
-//! subshell), and `spawn_blocking` has four (a compound subshell, builtin
-//! and function pipeline stages, a command substitution), which already
-//! ran on the blocking pool. With the default spawner the first three ran
-//! on the worker's two async threads, so two busy-loop background jobs
-//! held both and starved the foreground's timers and any further job
-//! (D-2, #24). Here both go to the blocking pool, where the operating
-//! system preempts them, and the async threads stay free to drive timers
-//! and I/O.
-//!
-//! Admission is fail-fast: at most [`crate::config::MAX_SHELL_TASKS`]
-//! shell tasks are admitted per spawner family (one worker, or one
-//! standalone shell), below the runtime's blocking-pool ceiling so other
-//! blocking work keeps headroom. A task past the cap is rejected at once
-//! with an error handle, never queued: a parent task can hold a permit
-//! while it waits for a child, so waiting for admission could deadlock.
-//! The rejected future is dropped immediately, so pipes and shell clones
-//! it held are released even if nobody ever awaits its handle.
+//! The shell's task spawner: every task the shell starts runs on tokio's blocking pool, never on an async worker thread. Jobs, coprocesses, process substitutions, subshells, pipeline stages and command substitutions are shell work that can be busy without yielding: on the few async threads, two busy background jobs would starve the foreground's timers and I/O and any further job (D-2, #24). On the blocking pool the operating system preempts them.
+//! Admission is fail-fast: at most [`crate::config::MAX_SHELL_TASKS`] shell tasks per spawner family (one worker, or one standalone shell), below the runtime's ceiling, so that other blocking work keeps headroom. A task past the cap is rejected at once with an error handle, never queued, for a parent can hold a permit while it waits for a child; its future is dropped immediately, which releases the pipes and shell clones it held even if nobody awaits the handle.
 
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
 use brush_core::extensions::TaskSpawner;
+use brush_core::openfiles::OpenFile;
 use brush_core::signals::{Signals, Within};
 use brush_core::tasks::TaskHandle;
 
-use crate::background::{self, Ends, Work};
+use crate::background::{self, Beside, Ends, Work};
 use crate::config;
 use crate::stop::Here;
 
@@ -43,13 +24,14 @@ pub struct ShellTaskSpawner {
     inner: Arc<Admission>,
     /// The statuses of jobs this shell has waited for, by ID, for `wait` to answer again.
     waited: Mutex<HashMap<i64, u8>>,
+    /// The process substitutions of this shell that are not over, and the newest one.
+    beside: Mutex<Vec<Arc<Work>>>,
 }
 
 impl Clone for ShellTaskSpawner {
     /// A shell that is made from another has none of its jobs.
     fn clone(&self) -> Self {
-        background::copied();
-        Self { inner: Arc::clone(&self.inner), waited: Mutex::default() }
+        Self::of(Arc::clone(&self.inner))
     }
 }
 
@@ -104,24 +86,26 @@ impl ShellTaskSpawner {
     /// A spawner for a shell that ends with its process. @param cap: how many shell tasks it admits at once.
     pub fn new(cap: usize) -> Self {
         assert!((1..=config::MAX_SHELL_TASKS).contains(&cap), "shell task cap {cap} out of range");
-        Self { inner: Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: None, threads: None }), waited: Mutex::default() }
+        Self::of(Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: None, threads: None }))
+    }
+
+    /// The spawner of a shell that has started nothing yet. @param inner: admits its tasks.
+    fn of(inner: Arc<Admission>) -> Self {
+        Self { inner, waited: Mutex::default(), beside: Mutex::default() }
     }
 
     /// A spawner for a shell that must be stoppable without ending the process. @param cap: how many shell tasks it admits at once.
     /// @param stop: once set, drops every admitted task that yields and admits no more. @param threads: gets the threads tasks run on.
     pub(crate) fn with_stop(cap: usize, stop: Arc<StopGate>, threads: Arc<Mutex<Vec<u64>>>) -> Self {
         assert!((1..=config::MAX_SHELL_TASKS).contains(&cap), "shell task cap {cap} out of range");
-        Self {
-            inner: Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: Some(stop), threads: Some(threads) }),
-            waited: Mutex::default(),
-        }
+        Self::of(Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: Some(stop), threads: Some(threads) }))
     }
 
     /// A spawner for a shell that a command starts: what stops the command stops its tasks. @param here: what the command's thread does.
     pub(crate) fn within(here: &Here) -> Self {
         let gate = here.gate.clone();
         let inner = Admission { cap: config::DEFAULT_SHELL_TASKS, active: AtomicUsize::new(0), stop: gate, threads: None };
-        Self { inner: Arc::new(inner), waited: Mutex::default() }
+        Self::of(Arc::new(inner))
     }
 
     /// Notes how a job went. @param id: the job's ID. @param status: its status.
@@ -137,6 +121,25 @@ impl ShellTaskSpawner {
     /// Forgets how jobs went, as bash does after a `wait` for all of them.
     pub(crate) fn forget(&self) {
         self.waited.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    /// The process substitutions of this shell that may not be over.
+    pub(crate) fn beside(&self) -> Vec<Arc<Work>> {
+        self.beside.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Adds a process substitution. Of the earlier ones that are over, the statuses stay for those whose ID was asked for. @param work: it.
+    fn add_beside(&self, work: Arc<Work>) {
+        let mut beside = self.beside.lock().unwrap_or_else(PoisonError::into_inner);
+        beside.retain(|earlier| {
+            if earlier.is_over()
+                && let Some(id) = earlier.given_id()
+            {
+                self.remember(id, earlier.outcome().0);
+            }
+            !earlier.is_over()
+        });
+        beside.push(work);
     }
 
     /// Whether this spawner's engine has been stopped for good.
@@ -185,11 +188,10 @@ impl ShellTaskSpawner {
         }))
     }
 
-    /// The handle of a task that does not start: an error each time it is asked. @param cap: the limit it is past; none where the engine has stopped.
-    fn refused<T>(cap: Option<usize>) -> TaskHandle<T> {
+    /// The handle of a task that does not start: an error each time it is asked. @param why: what the shell says of it; none where the engine has stopped.
+    fn refused<T>(why: Option<String>) -> TaskHandle<T> {
         TaskHandle::from_future(std::future::poll_fn(move |_| {
-            let kind = cap.map_or(brush_core::ErrorKind::Interrupted, |cap| {
-                let why = format!("lajush: too many concurrent shell tasks (limit: {cap}); task not started");
+            let kind = why.clone().map_or(brush_core::ErrorKind::Interrupted, |why| {
                 brush_core::ErrorKind::TaskError(Box::new(std::io::Error::new(std::io::ErrorKind::ResourceBusy, why)))
             });
             Poll::Ready(Err(kind.into()))
@@ -229,7 +231,13 @@ impl ShellTaskSpawner {
                     None => Err(brush_core::ErrorKind::Interrupted.into()),
                 }
             }),
-            Err(cap) => Self::refused((!self.stopped()).then_some(cap)),
+            Err(cap) => {
+                let why = (!self.stopped()).then(|| format!("lajush: too many concurrent shell tasks (limit: {cap}); task not started"));
+                if let (Some(job), Some(why)) = (&job, &why) {
+                    job.refuse(why.clone());
+                }
+                Self::refused(why)
+            }
         };
         match job {
             Some(job) => handle.with_info(Arc::new(background::Known(job))),
@@ -325,6 +333,16 @@ impl std::fmt::Display for Panicked {
 
 impl std::error::Error for Panicked {}
 
+/// Runs a job or a process substitution, and has its work know how it went. @param future: what it does. @param work: its work.
+async fn noted<F>(future: F, work: Arc<Work>) -> F::Output
+where
+    F: Future<Output = Result<brush_core::ExecutionResult, brush_core::Error>>,
+{
+    let result = future.await;
+    work.went(&result);
+    result
+}
+
 impl TaskSpawner for ShellTaskSpawner {
     /// @param future: a job of its own.
     fn spawn<F>(&self, future: F) -> TaskHandle<F::Output>
@@ -332,7 +350,7 @@ impl TaskSpawner for ShellTaskSpawner {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        self.dispatch_future(future, Some(Work::start(background::Shape::default(), Arc::default())), true)
+        self.dispatch_future(future, Some(Work::start(background::Shape::default(), Arc::default(), None)), true)
     }
 
     /// @param future: the job. @param shell: starts it. @param command_line: its text. @param signals: those of the job's own shell.
@@ -344,12 +362,65 @@ impl TaskSpawner for ShellTaskSpawner {
         signals: &Arc<Signals>,
     ) -> TaskHandle<F::Output>
     where
-        F: Future + Send + 'static,
-        F::Output: Send + 'static,
+        F: Future<Output = Result<brush_core::ExecutionResult, brush_core::Error>> + Send + 'static,
         SE: brush_core::extensions::ShellExtensions,
     {
-        let work = Work::start(crate::jobs::shape(shell, command_line), Arc::clone(signals));
-        self.dispatch_future(future, Some(work), true)
+        let mut shape = crate::jobs::shape(shell, command_line);
+        shape.is_group = shell.options().enable_job_control;
+        let work = Work::start(shape, Arc::clone(signals), None);
+        self.dispatch_future(noted(future, Arc::clone(&work)), Some(work), true)
+    }
+
+    /// Tells of the jobs that ended meanwhile, as bash does under job control. @param shell: the shell. @param params: where its errors go.
+    fn pipeline_ended<SE: brush_core::extensions::ShellExtensions>(
+        &self,
+        shell: &mut brush_core::Shell<SE>,
+        params: &brush_core::ExecutionParameters,
+    ) {
+        let shell: &mut dyn std::any::Any = shell;
+        let Some(shell) = shell.downcast_mut::<crate::engine::Shell>() else { return };
+        let lines = crate::jobs::clean(shell);
+        if !lines.is_empty() {
+            let _ = params.stderr(shell).write_all(lines.as_bytes());
+        }
+    }
+
+    /// Takes jobs that are over off the list, so that the next one can have their numbers, and says so if that one was refused. @param shell: the shell. @param params: where its errors go. @param job: the new job.
+    fn job_begins<SE: brush_core::extensions::ShellExtensions>(
+        &self,
+        shell: &mut brush_core::Shell<SE>,
+        params: &brush_core::ExecutionParameters,
+        job: &brush_core::jobs::Job,
+    ) {
+        if let Some(why) = job.info().and_then(background::work_of).and_then(|work| work.refusal()) {
+            let _ = writeln!(params.stderr(shell), "{}: {why}", job.command_line);
+        }
+        let shell: &mut dyn std::any::Any = shell;
+        if let Some(shell) = shell.downcast_mut::<crate::engine::Shell>() {
+            crate::jobs::tidy(shell);
+        }
+    }
+
+    /// @param future: the substitution. @param shell: starts it. @param command: its text. @param signals: those of its own shell. @param input: what `>(…)` reads from.
+    fn spawn_substitution<F, SE>(
+        &self,
+        future: F,
+        shell: &brush_core::Shell<SE>,
+        command: &str,
+        signals: &Arc<Signals>,
+        input: Option<&OpenFile>,
+    ) -> TaskHandle<F::Output>
+    where
+        F: Future<Output = Result<brush_core::ExecutionResult, brush_core::Error>> + Send + 'static,
+        SE: brush_core::extensions::ShellExtensions,
+    {
+        let beside = match input {
+            Some(OpenFile::PipeReader(input)) => Beside::Reads(Arc::downgrade(input)),
+            _ => Beside::Writes,
+        };
+        let work = Work::start(crate::jobs::shape(shell, command), Arc::clone(signals), Some(beside));
+        self.add_beside(Arc::clone(&work));
+        self.dispatch_future(noted(future, Arc::clone(&work)), Some(work), true)
     }
 
     /// @param signals: those of the subshell.
@@ -357,15 +428,12 @@ impl TaskSpawner for ShellTaskSpawner {
         Some(background::subshell_id(signals))
     }
 
-    /// @param future: a part of the job that this thread does, if it does one.
+    /// It is admitted and dispatched now, so that the caller may go on at once. @param future: a part of the job that this thread does, if it does one.
     fn spawn_blocking<F>(&self, future: F) -> impl Future<Output = TaskHandle<F::Output>> + Send + use<F>
     where
         F: Future + Send + 'static,
         F::Output: Send + Sync + 'static,
     {
-        background::child();
-        // Admitted and dispatched now, so the caller may go on at once,
-        // exactly as the default spawner's blocking path behaved.
         std::future::ready(self.dispatch_future(future, background::current(), false))
     }
 }

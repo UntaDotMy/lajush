@@ -1,10 +1,12 @@
 //! Filesystem utilities.
 
+use std::os::fd::AsRawFd as _;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use crate::error;
+use crate::openfiles::OpenFile;
 
 #[cfg(target_os = "android")]
 // _PATH_DEFPATH in https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/include/paths.h
@@ -249,6 +251,26 @@ pub const fn msys_drive_path(_path: &Path) -> Option<PathBuf> {
 /// * `into` - Gets what is read.
 pub(crate) fn read_stdin(stdin: &std::io::Stdin, into: &mut [u8]) -> std::io::Result<usize> {
     Ok(nix::unistd::read(stdin, into)?)
+}
+
+/// Returns a path by which what's open can be asked about, and a regular file opened anew.
+///
+/// # Arguments
+///
+/// * `file` - The open file.
+pub fn path_of_open_file(file: &OpenFile) -> Option<PathBuf> {
+    let fd = file.try_borrow_as_fd().ok()?;
+    Some(PathBuf::from(format!("/dev/fd/{}", fd.as_raw_fd())))
+}
+
+/// Returns whether an open file that has no path is a device: here only a stream of this
+/// process's own has none.
+///
+/// # Arguments
+///
+/// * `_file` - The open file.
+pub(crate) const fn is_device(_file: &OpenFile) -> bool {
+    false
 }
 
 /// Gives the platform an opportunity to handle a special file path (e.g. `/dev/null`).

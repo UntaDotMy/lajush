@@ -14,7 +14,7 @@
 //! exported variables and the working directory, reads nothing, and its
 //! errors go to `sed`'s. `--debug` prints GNU's annotations (`debug.c`).
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, move_over, os_error_text, remove};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, input_device, move_over, os_error_text, remove};
 use crate::gnu_regex::{self, Syntax};
 use crate::posix_match::Regex;
 use crate::stop::{Unfinished, Watched};
@@ -109,14 +109,16 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
         let args = crate::builtin_io::arg_texts(&self.args);
         let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
         // @param name: a file.
-        let path = |name: &str| context.shell.absolute_path(name);
+        let path = |name: &str| context.absolute_path(name);
         let device = |name: &str| device(&context, name);
+        // @param name: a file to read.
+        let input = |name: &str| input_device(&context, name);
         // @param name: the variable.
         let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
         // @param command: its text.
         let exec = |command: &[u8]| crate::popen::run_command(&context, command);
         let chars = Chars::of_input(context.shell.programs_count_bytes());
-        let host = Host { stdin: &stdin, path: &path, device: &device, env: &env, exec: &exec, chars };
+        let host = Host { stdin: &stdin, path: &path, device: &device, input: &input, env: &env, exec: &exec, chars };
         let status = sed_main(&args, &host, Box::new(context.stdout()), Box::new(context.stderr()));
         Ok(ExecutionResult::new(status))
     }
@@ -129,6 +131,8 @@ struct Host<'h> {
     /// The open file a device name such as `/dev/null` stands for: see
     /// [`device`].
     device: &'h dyn Fn(&str) -> Option<OpenFile>,
+    /// The one that is read under such a name: see [`input_device`].
+    input: &'h dyn Fn(&str) -> Option<OpenFile>,
     env: &'h dyn Fn(&str) -> Option<String>,
     /// Runs a command for `e`; returns its output.
     exec: &'h RunCommand<'h>,
@@ -1225,7 +1229,7 @@ impl<'h> Editor<'h> {
         let read = if name == "-" {
             let mut text = Vec::new();
             Watched((self.host.stdin)()).read_to_end(&mut text).map(|_| text)
-        } else if let Some(file) = (self.host.device)(name) {
+        } else if let Some(file) = (self.host.input)(name) {
             let mut text = Vec::new();
             Watched(file).read_to_end(&mut text).map(|_| text)
         } else {
@@ -1933,12 +1937,12 @@ impl<'h> Editor<'h> {
         let name = self.input.files[self.input.next].clone();
         self.input.next += 1;
         self.input.name = name.clone();
-        if (name == "-" && self.o.in_place.is_none()) || name == "/dev/stdin" {
+        if self.o.in_place.is_some() && name == "/dev/stdin" || self.o.in_place.is_none() && name == "-" {
             self.input.reader = Some(Reader::new((self.host.stdin)()));
             return Ok(());
         }
         if self.o.in_place.is_none()
-            && let Some(file) = (self.host.device)(&name)
+            && let Some(file) = (self.host.input)(&name)
         {
             self.input.reader = Some(Reader::new(file));
             return Ok(());
@@ -2637,11 +2641,9 @@ impl<'h> Editor<'h> {
         Ok(())
     }
 
-    /// `r`: the whole of a file, if it can be read.
+    /// `r`: the whole of a file, if it can be read. @param name: the file.
     fn print_file(&mut self, name: &str) -> Res<()> {
-        let mut src: Box<dyn Read> = if name == "/dev/stdin" {
-            (self.host.stdin)()
-        } else if let Some(file) = (self.host.device)(name) {
+        let mut src: Box<dyn Read> = if let Some(file) = (self.host.input)(name) {
             Box::new(file)
         } else {
             match File::open((self.host.path)(name)) {
@@ -2819,7 +2821,7 @@ fn open_reader(host: &Host<'_>, name: &str) -> Option<Reader> {
     if name == "/dev/stdin" {
         return Some(Reader::new((host.stdin)()));
     }
-    if let Some(file) = (host.device)(name) {
+    if let Some(file) = (host.input)(name) {
         return Some(Reader::new(file));
     }
     File::open((host.path)(name)).ok().map(Reader::new)

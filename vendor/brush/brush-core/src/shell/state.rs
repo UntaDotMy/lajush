@@ -117,17 +117,25 @@ pub trait ShellState {
     /// Returns the *current* name of the shell ($0).
     fn current_shell_name(&self) -> Option<Cow<'_, str>>;
 
+    /// Changes the name that the shell goes by, which is `$0`.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    fn set_current_shell_name(&mut self, name: String);
+
     /// Returns the current subshell depth; 0 is returned if this shell is not a subshell.
     fn depth(&self) -> usize;
 
     /// Returns the call stack for the shell.
     fn call_stack(&self) -> &crate::callstack::CallStack;
 
-    /// Returns the shell's history, if it exists.
-    fn history(&self) -> Option<&crate::history::History>;
+    /// Returns the shell's history. A shell that doesn't record its commands has one too, of what
+    /// `history` puts there.
+    fn history(&self) -> &crate::history::History;
 
-    /// Returns a mutable reference to the shell's history, if it exists.
-    fn history_mut(&mut self) -> Option<&mut crate::history::History>;
+    /// Returns a mutable reference to the shell's history.
+    fn history_mut(&mut self) -> &mut crate::history::History;
 
     /// Returns the shell's official version string (if available).
     fn version(&self) -> Option<&str>;

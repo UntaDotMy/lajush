@@ -15,7 +15,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
 use crate::stop::{Here, Watched, caught, check as check_stop, turn};
 
@@ -1735,8 +1735,9 @@ struct Io<'c, 'a, SE: ShellExtensions> {
 }
 
 impl<SE: ShellExtensions> Io<'_, '_, SE> {
+    /// @param name: a file, as written.
     fn path(&self, name: &str) -> std::path::PathBuf {
-        self.context.shell.absolute_path(name)
+        self.context.absolute_path(name)
     }
 
     /// One input's bytes; `-` is standard input. @param name: the input. @param what: what to say of one that cannot be opened.
@@ -1747,7 +1748,7 @@ impl<SE: ShellExtensions> Io<'_, '_, SE> {
             Watched(self.context.stdin()).read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: -: {}", os_error_text(&e))))?;
             return Ok(data);
         }
-        if let Some(file) = device(self.context, name) {
+        if let Some(file) = input_device(self.context, name) {
             Watched(file)
                 .read_to_end(&mut data)
                 .map_err(|e| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
@@ -1850,7 +1851,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         }
         return check(&io, &o.files[0], c == b'c', o.eol, &order).map_err(|Fatal(m)| Stop::Fatal(m));
     }
-    for name in o.files.iter().filter(|n| *n != "-" && device(io.context, n).is_none()) {
+    for name in o.files.iter().filter(|n| *n != "-" && input_device(io.context, n).is_none()) {
         let path = io.path(name);
         let readable = match std::fs::metadata(&path) {
             Ok(m) if m.is_dir() => Ok(()),

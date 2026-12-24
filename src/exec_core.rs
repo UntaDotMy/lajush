@@ -187,7 +187,9 @@ pub async fn run_one(
         Err(e) => (2, Some(format!("lajush: {e}\n"))),
     };
     // Drop this command's ends of the pipes so the readers can see them close.
+    let signals = Arc::clone(shell.signals());
     drop(shell);
+    crate::background::settle(signals.root(), Duration::ZERO).await;
 
     let mut pipes = Pipes { told, closed: [false; 2], caught_up: [false; 2] };
     pipes.wait(Instant::now() + drain);

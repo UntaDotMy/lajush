@@ -682,7 +682,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         }
         Box::new(io::Cursor::new(bytes))
     } else {
-        match File::open(io.path(&file)) {
+        match File::open(io.followed(&file)) {
             Ok(f) => Box::new(Watched(f)),
             Err(e) => return fatal(io, &format!("{file}: Cannot open: {}", os_error_text(&e))),
         }
@@ -1224,7 +1224,7 @@ fn create(io: &mut Io, o: &Options, file: &str) -> u8 {
         return 2;
     }
     let to_stdout = file == "-";
-    let archive = (!to_stdout).then(|| io.path(file));
+    let archive = (!to_stdout).then(|| io.followed(file));
     let mut said = Vec::new();
     let mut found = Gathered::default();
     for (dir, name) in &o.names {
@@ -1252,7 +1252,8 @@ fn create(io: &mut Io, o: &Options, file: &str) -> u8 {
         found.trouble.push(message);
     }
     let made = match &archive {
-        Some(path) => File::create(path)
+        Some(_) => io
+            .create(file)
             .map_err(|e| format!("{file}: Cannot open: {}", os_error_text(&e)))
             .and_then(|f| store(&found.list, codec, Box::new(io::BufWriter::with_capacity(64 * 1024, f)))),
         None => store(&found.list, codec, Box::new(&mut io.out)),

@@ -29,8 +29,10 @@ pub(crate) struct Io<'a> {
     stdin_file: &'a dyn Fn() -> Option<File>,
     stdout_file: &'a dyn Fn() -> io::Result<Option<File>>,
     open_device: &'a dyn Fn(&str) -> Option<OpenFile>,
-    /// Makes a name absolute against the shell's folder.
-    pub absolute: &'a dyn Fn(&str) -> PathBuf,
+    /// Makes a name absolute against the shell's folder, as [`Io::path`] does.
+    absolute: &'a dyn Fn(&str) -> PathBuf,
+    /// Does it as [`Io::followed`] does.
+    pub followed: &'a dyn Fn(&str) -> PathBuf,
     env: &'a dyn Fn(&str) -> Option<String>,
     system: &'a dyn Fn() -> Option<PathBuf>,
     /// The system's program the command line was left to.
@@ -42,9 +44,22 @@ pub(crate) struct Io<'a> {
 }
 
 impl Io<'_> {
-    /// `name` made absolute against the shell's folder.
+    /// A name made absolute against the shell's folder, for what is about the name itself: `/dev/stdin` is the link. @param name: the name.
     pub fn path(&self, name: &str) -> PathBuf {
         (self.absolute)(name)
+    }
+
+    /// The absolute path of a file that is read, written or asked about: `/dev/stdin` is what the command has open there. @param name: its name.
+    pub fn followed(&self, name: &str) -> PathBuf {
+        (self.followed)(name)
+    }
+
+    /// Opens a file to be written from its start, or what the command has open under the name. @param name: the file.
+    pub fn create(&self, name: &str) -> io::Result<Box<dyn Write>> {
+        match self.shell_file(name) {
+            Some(file) => Ok(Box::new(file)),
+            None => Ok(Box::new(File::create(self.followed(name))?)),
+        }
     }
 
     /// The shell variable `name` (the environment it was started with
@@ -87,7 +102,7 @@ impl Io<'_> {
         if let Some(dev) = self.device(name) {
             return Box::new(move || Ok(dev));
         }
-        let path = self.path(name);
+        let path = self.followed(name);
         Box::new(move || {
             if path.is_dir() {
                 return Err(io::Error::new(io::ErrorKind::IsADirectory, "Is a directory"));
@@ -99,12 +114,17 @@ impl Io<'_> {
 
     /// What reads a name that stands for a device or a descriptor of the shell, if it is one. @param name: an input operand.
     pub fn device(&self, name: &str) -> Option<Box<dyn Read>> {
-        self.shell_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
+        self.input_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
     }
 
-    /// The open file that a name stands for, if it names a device or a descriptor of the shell, to be read or written. @param name: an operand.
+    /// The open file that a name stands for, if it names a device or a descriptor of the shell. @param name: an operand.
     pub fn shell_file(&self, name: &str) -> Option<OpenFile> {
         (self.open_device)(name)
+    }
+
+    /// What [`Io::shell_file`] gives, for a command that reads it: no regular file, which is opened by its path, as Linux does it, and so read from its start again. @param name: an input operand.
+    pub fn input_file(&self, name: &str) -> Option<OpenFile> {
+        self.shell_file(name).filter(|file| !file.is_regular_file())
     }
 
     /// The file standard input is, for the questions only the system answers; none for the shell's own streams.
@@ -130,7 +150,7 @@ impl Io<'_> {
         } else if let Some(device) = self.device(name) {
             device
         } else {
-            Box::new(Watched(std::fs::File::open((self.absolute)(name))?))
+            Box::new(Watched(std::fs::File::open(self.followed(name))?))
         };
         Ok((from, &mut self.out))
     }
@@ -204,7 +224,9 @@ fn run_tool<SE: ShellExtensions>(
     // @param name: the device.
     let open_device = |name: &str| device(context, name);
     // @param name: a file.
-    let absolute = |name: &str| context.shell.absolute_path(name);
+    let absolute = |name: &str| crate::builtin_io::own_path(context, name);
+    // @param name: a file.
+    let followed = |name: &str| context.absolute_path(name);
     // @param name: the variable.
     let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
     let system = || crate::system::program(context);
@@ -229,6 +251,7 @@ fn run_tool<SE: ShellExtensions>(
         stdout_file: &stdout_file,
         open_device: &open_device,
         absolute: &absolute,
+        followed: &followed,
         env: &env,
         system: &system,
         left_to: None,

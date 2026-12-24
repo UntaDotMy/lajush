@@ -135,7 +135,7 @@ fn run(io: &mut Io, args: &[&str], tool: &str) -> u8 {
     };
     let mut status = 0;
     for name in files {
-        let path = io.path(name);
+        let path = io.followed(name);
         if std::fs::symlink_metadata(&path).is_err() {
             if !quiet {
                 io.complain(tool, &format!("cannot access {}: No such file or directory", quote(name)));

@@ -488,7 +488,7 @@ fn list(io: &mut Io, c: &Codec, o: &Options, name: &str, sums: &mut Sums) -> Res
     let mut size = 0;
     let mut time = None;
     if name != "-" {
-        match std::fs::metadata(io.path(&name)) {
+        match std::fs::metadata(io.followed(&name)) {
             Ok(m) => (size, time) = (m.len(), m.modified().ok()),
             Err(e) => {
                 io.complain(c.name, &format!("{name}: {}", os_error_text(&e)));

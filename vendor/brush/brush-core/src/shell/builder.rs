@@ -257,7 +257,10 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             traps: traps::TrapHandlerConfig::default(),
             loop_depth: 0,
             command_text: String::new(),
+            outer_command_text: None,
+            failed_at: None,
             status_before_return: 0,
+            status_when_ended: None,
             status_before_trap: None,
             open_files: openfiles::OpenFiles::default(),
             working_dir: PathBuf::default(),
@@ -286,7 +289,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             random: crate::random::Random::default(),
             parser_impl: crate::parser::ParserImpl::default(),
             key_bindings: None,
-            history: None,
+            history: crate::history::History::default(),
         }
     }
 }

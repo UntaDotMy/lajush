@@ -20,6 +20,12 @@ pub struct History {
     /// finds an item by ID (by binary search) without a separate map from IDs to items.
     items: rpds::VectorSync<Item>,
     next_id: ItemId,
+    /// How many entries of the history file are known: what it had when it was last read, and what
+    /// was written to it since.
+    in_file: usize,
+    /// Whether the last item is a command that was added on its own: one that ran, or one of
+    /// `history -s`. It's what `fc` runs something else instead of.
+    ends_with_command: bool,
 }
 
 impl History {
@@ -35,11 +41,22 @@ impl History {
     /// * `reader` - The readable stream to import history from.
     pub fn import(reader: impl Read) -> Result<Self, error::Error> {
         let mut history = Self::default();
-        let read_time = ItemTimestamp::now();
+        history.read(reader, 0)?;
+        Ok(history)
+    }
 
+    /// Adds the entries of a history file to the history.
+    ///
+    /// # Arguments
+    ///
+    /// * `reader` - Reads the file.
+    /// * `skipped` - How many of the file's entries to leave out, from its first.
+    pub fn read(&mut self, reader: impl Read, skipped: usize) -> Result<(), error::Error> {
+        let read_time = ItemTimestamp::now();
         let buf_reader = std::io::BufReader::new(reader);
 
         let mut next_timestamp = None;
+        let mut count = 0;
         for line_result in buf_reader.lines() {
             let line = match line_result {
                 Ok(line) => line,
@@ -57,28 +74,33 @@ impl History {
                 }
             };
 
-            // Look for timestamp comments; ignore other comment lines.
-            if let Some(comment) = line.strip_prefix("#") {
-                if let Ok(seconds_since_epoch) = comment.trim().parse() {
-                    next_timestamp = ItemTimestamp::from_unix_seconds(seconds_since_epoch);
-                } else {
-                    next_timestamp = None;
-                }
-
+            // A number after `#` is the time of the entry after it.
+            if let Some(comment) = line.strip_prefix('#')
+                && comment.starts_with(|c: char| c.is_ascii_digit())
+            {
+                next_timestamp = comment
+                    .trim()
+                    .parse()
+                    .ok()
+                    .and_then(ItemTimestamp::from_unix_seconds);
                 continue;
             }
 
-            let item = Item {
-                id: history.next_id,
-                command_line: line,
-                timestamp: Some(next_timestamp.take().unwrap_or(read_time)),
-                dirty: false,
-            };
-
-            history.add(item)?;
+            count += 1;
+            let timestamp = next_timestamp.take().unwrap_or(read_time);
+            if count > skipped {
+                self.add(Item {
+                    id: self.next_id,
+                    command_line: line,
+                    timestamp: Some(timestamp),
+                    dirty: false,
+                })?;
+            }
         }
 
-        Ok(history)
+        self.in_file = count;
+        self.ends_with_command = false;
+        Ok(())
     }
 
     /// Tries to retrieve a history item by its unique identifier. Returns `None` if no item is
@@ -110,6 +132,7 @@ impl History {
     /// Removes the nth item from the history (counting from 0, the oldest). Returns whether
     /// there was such an item to remove.
     pub fn remove_nth_item(&mut self, n: usize) -> bool {
+        self.ends_with_command = false;
         let len = self.items.len();
         if n >= len {
             return false;
@@ -162,6 +185,7 @@ impl History {
 
         item.id = id;
         self.next_id += 1;
+        self.ends_with_command = true;
 
         self.items.push_back_mut(item);
 
@@ -182,8 +206,21 @@ impl History {
         Ok(())
     }
 
+    /// Returns how many entries of the history file are known: what it had when it was last read,
+    /// and what was written to it since.
+    pub const fn entries_in_file(&self) -> usize {
+        self.in_file
+    }
+
+    /// Returns whether the last item is a command that was added on its own, rather than read
+    /// from a file.
+    pub const fn ends_with_command(&self) -> bool {
+        self.ends_with_command
+    }
+
     /// Clears all history items.
     pub fn clear(&mut self) -> Result<(), error::Error> {
+        self.ends_with_command = false;
         self.items = rpds::VectorSync::new_sync();
         Ok(())
     }
@@ -204,6 +241,11 @@ impl History {
         unsaved_items_only: bool,
         write_timestamps: bool,
     ) -> Result<(), error::Error> {
+        // A file isn't made for nothing.
+        if append && unsaved_items_only && !self.items.iter().any(|item| item.dirty) {
+            return Ok(());
+        }
+
         // Open the file
         let mut file_options = std::fs::File::options();
 
@@ -217,6 +259,7 @@ impl History {
             std::io::BufWriter::new(file_options.create(true).open(history_file_path.as_ref())?);
 
         let mut written = Vec::new();
+        let mut count = 0;
         for (index, item) in self.items.iter().enumerate() {
             if unsaved_items_only && !item.dirty {
                 continue;
@@ -227,6 +270,7 @@ impl History {
             }
 
             writeln!(file, "{}", item.command_line)?;
+            count += 1;
 
             if unsaved_items_only {
                 written.push(index);
@@ -237,6 +281,7 @@ impl History {
         // stay unsaved, so a later flush retries them.
         file.into_inner()
             .map_err(std::io::IntoInnerError::into_error)?;
+        self.in_file = if append { self.in_file + count } else { count };
         for index in written {
             if let Some(item) = self.items.get_mut(index) {
                 item.dirty = false;
@@ -970,7 +1015,7 @@ mod tests {
     }
 
     /// Importing reads command lines and the timestamp comments before them (the last of
-    /// several; a comment that isn't one clears it), skips unreadable lines, and leaves the
+    /// several; a comment that isn't one is an entry, as in bash), skips unreadable lines, and leaves the
     /// items saved and numbered from 0.
     #[test]
     fn import_reads_history_files() -> Result<(), error::Error> {
@@ -978,24 +1023,31 @@ mod tests {
         let file = b"#1700000000\na\n#1700000005\n#not a time\nb\n#1700000001\n#1700000002\nc\n\xff\xfe\nd\n";
         let mut history = History::import(&file[..])?;
 
-        assert_eq!(command_lines(history.iter()), ["a", "b", "c", "d"]);
+        assert_eq!(
+            command_lines(history.iter()),
+            ["a", "#not a time", "b", "c", "d"]
+        );
         let timestamps: Vec<_> = history.iter().map(|item| item.timestamp).collect();
         assert_eq!(
             timestamps[0],
             ItemTimestamp::from_unix_seconds(1_700_000_000)
         );
-        assert!(timestamps[1].is_some_and(|ts| ts >= before));
         assert_eq!(
-            timestamps[2],
+            timestamps[1],
+            ItemTimestamp::from_unix_seconds(1_700_000_005)
+        );
+        assert!(timestamps[2].is_some_and(|ts| ts >= before));
+        assert_eq!(
+            timestamps[3],
             ItemTimestamp::from_unix_seconds(1_700_000_002)
         );
-        assert!(timestamps[3].is_some_and(|ts| ts >= before));
+        assert!(timestamps[4].is_some_and(|ts| ts >= before));
         assert!(history.iter().all(|item| !item.dirty));
         assert_eq!(
             history.iter().map(|item| item.id).collect::<Vec<_>>(),
-            [0, 1, 2, 3]
+            [0, 1, 2, 3, 4]
         );
-        assert_eq!(history.add(Item::new("e"))?, 4);
+        assert_eq!(history.add(Item::new("e"))?, 5);
 
         assert!(History::import(&b""[..])?.is_empty());
 

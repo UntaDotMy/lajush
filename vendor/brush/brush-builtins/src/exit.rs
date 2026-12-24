@@ -1,4 +1,4 @@
-use brush_core::{ExecutionControlFlow, builtins};
+use brush_core::builtins;
 
 use crate::numeric;
 
@@ -25,8 +25,8 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExitCommand {
         self,
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<brush_core::ExecutionResult, Self::Error> {
-        let mut result = numeric::operand(&context, &self.args)?.status(context.shell);
-        result.next_control_flow = ExecutionControlFlow::ExitShell;
-        Ok(result)
+        let result = numeric::operand(&context, &self.args)?.status(context.shell);
+        let params = &context.params;
+        Ok(context.shell.leave(result.exit_code, params).await)
     }
 }

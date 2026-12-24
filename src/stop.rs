@@ -293,4 +293,16 @@ impl BuiltinError for Own {
     fn as_io_error(&self) -> Option<&io::Error> {
         self.inner().as_io_error()
     }
+
+    fn abandons_command(&self) -> bool {
+        self.inner().abandons_command()
+    }
+
+    fn is_reported(&self) -> bool {
+        self.inner().is_reported()
+    }
+
+    fn ends_shell(&self) -> bool {
+        self.inner().ends_shell()
+    }
 }

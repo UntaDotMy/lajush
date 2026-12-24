@@ -830,7 +830,7 @@ fn filter(io: &mut Io, o: &Options, code: &str, styles: Option<&[String; 8]>) ->
     globals.push(("JQ_BUILD_CONFIGURATION".to_owned(), Val::from(BUILD)));
     let home = io.env("HOME").or_else(|| if cfg!(windows) { io.env("USERPROFILE") } else { None });
     let file = o.filter.as_deref().filter(|_| o.from_file);
-    let shelf = modules::Shelf::new(io.absolute, o.folders.as_deref(), home, file);
+    let shelf = modules::Shelf::new(io.followed, o.folders.as_deref(), home, file);
     let program = match parse::program(code, &globals, &shelf) {
         Ok(program) => program,
         Err((messages, count)) => {

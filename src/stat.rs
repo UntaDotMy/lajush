@@ -72,7 +72,13 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     let tz = io.time_zone();
     let mut status = 0;
     for name in names {
-        let path = io.path(name);
+        let is_stdin = name == "-";
+        let follow = follow || is_stdin;
+        let path = match name {
+            _ if is_stdin => io.followed("/dev/stdin"),
+            name if follow || cfg!(windows) => io.followed(name),
+            name => io.path(name),
+        };
         let info = match crate::ls::win::stat(&path, follow, true) {
             Ok(s) => s,
             Err(e) => {

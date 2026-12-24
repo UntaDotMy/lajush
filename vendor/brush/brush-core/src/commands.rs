@@ -20,6 +20,9 @@ use crate::{
     scripts, sys, trace_categories, traps, variables,
 };
 
+/// The function that stands in for a command that isn't found.
+const NOT_FOUND_HANDLER: &str = "command_not_found_handle";
+
 /// Encapsulates the result of waiting for a command to complete.
 pub enum CommandWaitResult {
     /// The command completed.
@@ -98,6 +101,25 @@ impl<SE: ShellExtensions> ExecutionContext<'_, SE> {
     /// * `fd` - The file descriptor number to retrieve.
     pub fn try_fd(&self, fd: ShellFd) -> Option<openfiles::OpenFile> {
         self.params.try_fd(self.shell, fd)
+    }
+
+    /// Returns the open file that a path names, such as `/dev/stdin` or `/dev/fd/3`.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The path.
+    pub fn named(&self, path: impl AsRef<Path>) -> Option<openfiles::OpenFile> {
+        self.params.named(self.shell, path.as_ref())
+    }
+
+    /// Returns the absolute form of a path that the command was given; see
+    /// [`Shell::absolute_path_for`].
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The path.
+    pub fn absolute_path(&self, path: impl AsRef<Path>) -> PathBuf {
+        self.shell.absolute_path_for(path, &self.params)
     }
 
     /// Iterates over all open file descriptors.
@@ -436,8 +458,37 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             let last_arg = Self::take_last_arg(&self.args);
             self.shell.update_last_arg_variable(last_arg);
 
+            if let Some(handler) = self.shell.funcs().get(NOT_FOUND_HANDLER).cloned() {
+                return Ok(self.execute_via_handler(handler).await);
+            }
             Err(ErrorKind::CommandNotFound(self.command_name).into())
         }
+    }
+
+    /// Lets a function of the user's, which gets the command as its arguments, stand in for a
+    /// command that isn't found. It runs in a subshell, as it does in bash.
+    fn execute_via_handler(
+        self: Box<Self>,
+        handler: functions::Registration,
+    ) -> impl Future<Output = ExecutionSpawnResult> + use<SE> {
+        let mut args = self.args;
+        args.insert(0, CommandArg::String(NOT_FOUND_HANDLER.to_owned()));
+        let subshell = match self.shell {
+            ShellForCommand::OwnedShell { target, .. } => target,
+            ShellForCommand::ParentShell(shell) => {
+                let mut subshell = shell.to_subshell();
+                subshell.leave_loops();
+                subshell.jobs_mut().forget_inherited();
+                subshell
+            }
+        };
+        Self::execute_via_function_in_owned_shell(
+            subshell,
+            self.params,
+            handler,
+            NOT_FOUND_HANDLER.to_owned(),
+            args,
+        )
     }
 
     /// Extracts the owned string representation of the last argument of a
@@ -841,6 +892,9 @@ pub(crate) async fn invoke_shell_function(
         .enter_function(context.command_name.as_str(), &function, args)?;
 
     // Where it's traced, the function's call is one more command to its `DEBUG` trap.
+    if shell.traps().handles(crate::traps::TrapSignal::Debug) {
+        shell.set_current_cmd(body);
+    }
     if let Some(mut result) = shell.run_debug_trap(&context.params).await? {
         if !result.is_exit() {
             result.next_control_flow = ExecutionControlFlow::Normal;
@@ -853,7 +907,10 @@ pub(crate) async fn invoke_shell_function(
     // direct mutation of the caller's `ExecutionParameters` open-file table, though the function
     // may still change the shell's persistent open files via builtins (e.g. `exec`).
     let result = match body.execute(&mut shell, &context.params).await {
-        Ok(result) => shell.run_return_trap(result, &context.params).await,
+        Ok(result) => {
+            let trap = shell.run_return_trap(&result, Some(body), &context.params);
+            trap.await.map(|leaves| leaves.unwrap_or(result))
+        }
         // It reported what only failed one of its commands: the rest isn't run.
         Err(error) => {
             let error = shell.reported_to(&context.params, error);
@@ -887,8 +944,12 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     s: String,
 ) -> Result<String, error::Error> {
     // Instantiate a subshell to run the command in.
+    shell.signals().starts_substitution();
     let mut subshell = shell.to_subshell();
+    let keeps_last = !shell.options().tells_of_jobs() || shell.jobs().is_substitution();
+    subshell.jobs_mut().start_substitution(keeps_last);
     subshell.signals().stands_apart();
+    subshell.signals().says_nothing();
 
     // Command substitutions don't inherit errexit by default. Only inherit it when
     // command_subst_inherits_errexit is enabled, otherwise disable errexit in the subshell.
@@ -911,7 +972,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     // that thread must stay free to deliver readiness to the reader below.
     let cmd_join_handle = shell
         .task_spawner()
-        .spawn_blocking(run_substitution_command(subshell, params, s))
+        .spawn_blocking(async move { run_substitution_command(&mut subshell, params, s).await })
         .await;
 
     let output_str = async_reader.read_to_string().await?;
@@ -922,7 +983,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
 
     // Store the status.
     shell.set_last_exit_status(cmd_result.exit_code.into());
-    shell.note_child_ended();
+    shell.signals().substitution_ended();
 
     // An interrupt that ended the command was for the shell too.
     let interrupt = sys::signal::Signal::SIGINT;
@@ -938,8 +999,16 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     Ok(output_str)
 }
 
-async fn run_substitution_command(
-    mut shell: Box<Shell<impl extensions::ShellExtensions>>,
+/// Runs the command of a command or process substitution. Returns its status, or what went wrong
+/// where it's an input redirection alone.
+///
+/// # Arguments
+///
+/// * `shell` - The subshell it runs in, which is over with it.
+/// * `params` - Its parameters.
+/// * `command` - The command, as it was written.
+pub(crate) async fn run_substitution_command(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
     mut params: ExecutionParameters,
     command: String,
 ) -> Result<ExecutionResult, error::Error> {
@@ -951,8 +1020,8 @@ async fn run_substitution_command(
     // If we failed to parse, then we'll fall below and handle it there.
     if let Ok(program) = &parse_result {
         if let Some(redir) = try_unwrap_bare_input_redir_program(program) {
-            interp::setup_redirect(&mut shell, &mut params, redir).await?;
-            std::io::copy(&mut params.stdin(&shell), &mut params.stdout(&shell))?;
+            interp::setup_redirect(shell, &mut params, redir).await?;
+            std::io::copy(&mut params.stdin(shell), &mut params.stdout(shell))?;
             return Ok(ExecutionResult::new(0));
         }
     }
@@ -962,7 +1031,7 @@ async fn run_substitution_command(
     params.is_whole_shell = parse_result.as_ref().is_ok_and(is_one_pipeline);
 
     let source_info = shell.call_stack().current_pos_as_source_info();
-    let mut shell = shell.enter_text();
+    let mut shell = shell.enter_text(true);
 
     // Handle the parse result using default shell behavior.
     let signals = std::sync::Arc::clone(shell.signals());
@@ -978,9 +1047,7 @@ async fn run_substitution_command(
                 .await
         }
     };
-    let result = shell.end_subshell(result, &params).await;
-    drop(shell);
-    Ok(result)
+    Ok(shell.end_subshell(result, &params).await)
 }
 
 /// Returns whether a program is a single pipeline.

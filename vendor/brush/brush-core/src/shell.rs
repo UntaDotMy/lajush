@@ -45,7 +45,7 @@ mod state;
 mod traps;
 
 pub use builder::{CreateOptions, ShellBuilder, ShellBuilderState};
-pub use fs::path_in;
+pub use fs::{descriptor_in, path_in};
 pub use initscripts::{ProfileLoadBehavior, RcLoadBehavior};
 pub use state::ShellState;
 
@@ -87,9 +87,22 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     command_text: String,
 
+    /// The text of the command that gave the shell the commands it's running, as `eval` does: the
+    /// outermost one. `$BASH_COMMAND` is that again once the shell is done with them.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    outer_command_text: Option<String>,
+
+    /// Where the command was, in functions, that had the shell end because it failed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    failed_at: Option<crate::callstack::CallStack>,
+
     /// `$?` before the last `return`, which a `RETURN` trap sees.
     #[cfg_attr(feature = "serde", serde(skip))]
     status_before_return: u8,
+
+    /// `$?` when a signal ended the shell, which its `EXIT` trap sees, as in bash.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    status_when_ended: Option<u8>,
 
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
@@ -188,7 +201,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     key_bindings: Option<KeyBindingsHelper>,
 
     /// History of commands executed in the shell.
-    history: Option<crate::history::History>,
+    history: crate::history::History,
 }
 
 impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
@@ -201,7 +214,10 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             traps: self.traps.for_subshell(&self.options),
             loop_depth: self.loop_depth,
             command_text: self.command_text.clone(),
+            outer_command_text: None,
+            failed_at: None,
             status_before_return: self.status_before_return,
+            status_when_ended: None,
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
@@ -344,12 +360,6 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         let is_posix = shell.options.posix_mode || shell.env.asks_for_posix();
         shell.set_posix_mode(is_posix)?;
 
-        // Set up history, if relevant. The history file itself is loaded later, once startup
-        // files have run, since they may change HISTFILE.
-        if shell.options.enable_command_history {
-            shell.history = Some(crate::history::History::default());
-        }
-
         Ok(shell)
     }
 }
@@ -373,7 +383,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     /// Updates the currently executing command in the shell.
     pub fn set_current_cmd(&mut self, cmd: &impl brush_parser::ast::Node) {
         self.call_stack
-            .set_current_pos(cmd.location().map(|span| span.start));
+            .set_current_pos(cmd.location().map(|span| span.start), cmd.line());
     }
 
     /// Updates the `$_` shell variable (last-argument of the previous simple
@@ -439,19 +449,20 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         }
     }
 
-    /// Applies errexit semantics to a result if enabled and appropriate.
+    /// Applies errexit semantics to a result if enabled and appropriate. Returns whether it did.
     /// This should be called at "statement boundaries" where errexit should be checked.
     ///
     /// # Arguments
     ///
     /// * `result` - The execution result to potentially modify.
-    pub const fn apply_errexit_if_enabled(&self, result: &mut ExecutionResult) {
-        if self.options.exit_on_nonzero_command_exit
+    pub const fn apply_errexit_if_enabled(&self, result: &mut ExecutionResult) -> bool {
+        let applies = self.options.exit_on_nonzero_command_exit
             && !result.is_success()
-            && result.is_normal_flow()
-        {
+            && result.is_normal_flow();
+        if applies {
             result.next_control_flow = ExecutionControlFlow::ExitShell;
         }
+        applies
     }
 
     /// Returns the keywords that are reserved by the shell, in the order bash lists them.
@@ -690,6 +701,15 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         self.name.as_deref().map(|name| name.into())
     }
 
+    /// Changes the name that the shell goes by, which is `$0`.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    pub fn set_current_shell_name(&mut self, name: String) {
+        self.name = Some(name);
+    }
+
     /// Returns the current subshell depth; 0 is returned if this shell is not a subshell.
     pub fn depth(&self) -> usize {
         self.depth
@@ -700,14 +720,15 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         &self.call_stack
     }
 
-    /// Returns the shell's history, if it exists.
-    pub fn history(&self) -> Option<&crate::history::History> {
-        self.history.as_ref()
+    /// Returns the shell's history. A shell that doesn't record its commands has one too, of what
+    /// `history` puts there.
+    pub fn history(&self) -> &crate::history::History {
+        &self.history
     }
 
-    /// Returns a mutable reference to the shell's history, if it exists.
-    pub fn history_mut(&mut self) -> Option<&mut crate::history::History> {
-        self.history.as_mut()
+    /// Returns a mutable reference to the shell's history.
+    pub fn history_mut(&mut self) -> &mut crate::history::History {
+        &mut self.history
     }
 
     /// Returns the shell's official version string (if available).

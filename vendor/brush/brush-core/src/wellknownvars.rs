@@ -7,9 +7,9 @@ use crate::shell::ShellState;
 use crate::variables::ShellValueUnsetType;
 use crate::{Shell, ShellValue, ShellVariable, error, extensions, sys, variables};
 
-const BASH_MAJOR: u32 = 5;
-const BASH_MINOR: u32 = 2;
-const BASH_PATCH: u32 = 37;
+pub(crate) const BASH_MAJOR: u32 = 5;
+pub(crate) const BASH_MINOR: u32 = 2;
+pub(crate) const BASH_PATCH: u32 = 37;
 const BASH_BUILD: u32 = 1;
 const BASH_RELEASE: &str = "release";
 const BASH_MACHINE: &str = "unknown";
@@ -101,7 +101,10 @@ pub(crate) fn init_well_known_vars(
         "BASH_COMMAND",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
-            getter: |shell| shell.command_text().to_owned().into(),
+            getter: |shell| {
+                let text = brush_parser::normalized(shell.command_text());
+                text.into_owned().into()
+            },
             setter: |_, _, _| (),
         }),
     )?;
@@ -159,8 +162,7 @@ pub(crate) fn init_well_known_vars(
                 let argv0 = shell.current_shell_name().unwrap_or_default();
                 argv0.to_string().into()
             },
-            // TODO(vars): implement updating BASH_ARGV0
-            setter: |_, _, _| (),
+            setter: |shell, _, value| shell.set_current_shell_name(value.to_owned()),
         }),
     )?;
 
@@ -182,9 +184,6 @@ pub(crate) fn init_well_known_vars(
             },
         }),
     )?;
-
-    // TODO(vars): implement BASH_COMMAND
-    // TODO(vars): implement BASH_EXECUTION_STRING
 
     // BASH_LINENO
     shell.env_mut().set_global(
@@ -357,9 +356,12 @@ pub(crate) fn init_well_known_vars(
     let mut histcmd_var = ShellVariable::new(ShellValue::Dynamic {
         array_type: ShellValueUnsetType::Untyped,
         getter: |shell| {
-            shell
-                .history()
-                .map_or_else(|| "0".into(), |h| h.count().to_string().into())
+            let count = if shell.options().enable_command_history {
+                shell.history().count()
+            } else {
+                0
+            };
+            count.to_string().into()
         },
         setter: |_, _, _| (),
     });
@@ -627,107 +629,29 @@ fn get_srandom_value(_shell: &dyn ShellState) -> ShellValue {
     str.into()
 }
 
+/// The value of `FUNCNAME`: the functions and scripts being run, while there's a function.
 fn get_funcname_value(shell: &dyn ShellState) -> variables::ShellValue {
     let stack = shell.call_stack();
-
     if stack.iter_function_calls().next().is_none() {
-        ShellValue::Unset(variables::ShellValueUnsetType::IndexedArray)
-    } else {
-        // When in a function, include both functions and sourced scripts in the stack
-        stack
-            .iter()
-            .filter_map(|frame| match &frame.frame_type {
-                crate::callstack::FrameType::Function(func) => Some(func.function_name.as_str()),
-                crate::callstack::FrameType::Script(script) => {
-                    // Only include sourced scripts, not run scripts
-                    if matches!(script.call_type, crate::callstack::ScriptCallType::Source) {
-                        Some("source")
-                    } else {
-                        None
-                    }
-                }
-                crate::callstack::FrameType::TrapHandler(_)
-                | crate::callstack::FrameType::Eval
-                | crate::callstack::FrameType::CommandString
-                | crate::callstack::FrameType::InteractiveSession => None,
-            })
-            .collect::<Vec<_>>()
-            .into()
+        return ShellValue::Unset(variables::ShellValueUnsetType::IndexedArray);
     }
+    let names = stack.calls().map(|call| call.name.into_owned());
+    names.collect::<Vec<_>>().into()
 }
 
+/// The value of `BASH_LINENO`: where each of those that `FUNCNAME` would show was called.
 fn get_bash_lineno_value(shell: &dyn ShellState) -> variables::ShellValue {
-    let stack = shell.call_stack();
-
-    // BASH_LINENO[$i] contains the line number where FUNCNAME[$i] was called
-    // This is extracted from the call_site of each frame
-    if stack.iter_function_calls().next().is_none() {
-        ShellValue::Unset(variables::ShellValueUnsetType::IndexedArray)
-    } else {
-        stack
-            .iter()
-            .enumerate()
-            .filter_map(|(frame_idx, frame)| match &frame.frame_type {
-                crate::callstack::FrameType::Function(..)
-                | crate::callstack::FrameType::Script(..) => {
-                    let caller_idx = frame_idx + 1;
-                    if caller_idx < stack.depth() {
-                        let caller_frame = &stack[caller_idx];
-                        Some(
-                            caller_frame
-                                .current_line()
-                                .unwrap_or(DEFAULT_LINENO)
-                                .to_string(),
-                        )
-                    } else {
-                        None
-                    }
-                }
-                crate::callstack::FrameType::TrapHandler(_)
-                | crate::callstack::FrameType::Eval
-                | crate::callstack::FrameType::CommandString
-                | crate::callstack::FrameType::InteractiveSession => None,
-            })
-            .collect::<Vec<_>>()
-            .into()
-    }
+    let lines = shell.call_stack().calls().map(|call| call.line.to_string());
+    lines.collect::<Vec<_>>().into()
 }
 
+/// The value of `BASH_SOURCE`: where each of those that `FUNCNAME` would show comes from.
 fn get_bash_source_value(shell: &dyn ShellState) -> variables::ShellValue {
-    let stack = shell.call_stack();
-
-    if stack.iter_function_calls().next().is_none() {
-        stack
-            .iter_script_calls()
-            .map(|frame| frame.source_info.source.clone())
-            .collect::<Vec<_>>()
-            .into()
-    } else {
-        // When in a function, include both functions and sourced scripts in the stack
-        // This mirrors the FUNCNAME array structure
-        stack
-            .iter()
-            .filter_map(|frame| match &frame.frame_type {
-                crate::callstack::FrameType::Function(func) => {
-                    Some(func.function.source().source.clone())
-                }
-                crate::callstack::FrameType::Script(script) => {
-                    // Only include sourced scripts (matching the "source" in FUNCNAME)
-                    if matches!(script.call_type, crate::callstack::ScriptCallType::Source) {
-                        Some(script.source_info.source.clone())
-                    } else {
-                        None
-                    }
-                }
-                crate::callstack::FrameType::TrapHandler(_) | crate::callstack::FrameType::Eval => {
-                    None
-                }
-                crate::callstack::FrameType::CommandString
-                | crate::callstack::FrameType::InteractiveSession => None,
-            })
-            .collect::<Vec<_>>()
-            .into()
-    }
+    let sources = shell
+        .call_stack()
+        .calls()
+        .map(|call| call.source.to_owned());
+    sources.collect::<Vec<_>>().into()
 }
 
 /// Returns the positional arguments that the given call-stack frame contributes

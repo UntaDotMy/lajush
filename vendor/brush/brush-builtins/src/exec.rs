@@ -111,7 +111,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             // to ensure that any redirections setup for this builtin get applied to the calling
             // shell instance.
             #[allow(clippy::needless_collect)]
-            let fds: Vec<_> = context.iter_fds().collect();
+            let fds: Vec<_> = context.params.iter_lasting_fds(context.shell).collect();
 
             context.shell.replace_open_files(fds.into_iter());
             return Ok(ExecutionResult::success());
@@ -149,8 +149,8 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
 
 impl ExecCommand {
     /// Runs the program in the shell's place. It replaces the shell's process where that has
-    /// nothing else to do; a subshell shares it with its parent, so its program runs as a
-    /// child, and the subshell ends after it.
+    /// nothing else to do, not even for the shell; a subshell shares it with its parent, so its
+    /// program runs as a child, and the subshell ends after it.
     async fn run(
         &self,
         context: &mut brush_core::ExecutionContext<'_, impl brush_core::ShellExtensions>,
@@ -164,8 +164,9 @@ impl ExecCommand {
         };
         let has_options =
             self.empty_environment || self.exec_as_login || self.name_for_argv0.is_some();
+        let launcher = context.shell.process_launcher();
         let replaces =
-            !context.shell.is_subshell() && context.shell.process_launcher().replaces_process();
+            !context.shell.is_subshell() && launcher.replaces_process() && !launcher.has_work();
         let is_builtin = !SHELL_ONLY.contains(&name)
             && context
                 .shell

@@ -91,7 +91,7 @@ pub(crate) fn leave(
     Ok(result)
 }
 
-fn ends_the_shell(exit_code: ExecutionExitCode) -> ExecutionResult {
+pub(crate) fn ends_the_shell(exit_code: ExecutionExitCode) -> ExecutionResult {
     let mut result = ExecutionResult::from(exit_code);
     result.next_control_flow = ExecutionControlFlow::ExitShell;
     result

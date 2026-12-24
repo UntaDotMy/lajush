@@ -95,7 +95,7 @@ fn complain<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, message: &s
 /// The shell in the folder that `-C` names, if it does. @param context: the running command. @param o: what is asked for.
 fn elsewhere<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> Result<Option<Shell<SE>>, String> {
     let Some(base) = &o.base else { return Ok(None) };
-    let path = context.shell.absolute_path(base);
+    let path = context.absolute_path(base);
     if !path.is_dir() {
         return Err(format!("The '--base-directory' path {base:?} is not a directory."));
     }

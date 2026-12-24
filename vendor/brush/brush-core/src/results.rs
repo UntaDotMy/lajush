@@ -120,9 +120,9 @@ impl From<ExecutionWaitResult> for ExecutionResult {
     }
 }
 
-impl From<std::process::Output> for ExecutionResult {
-    fn from(output: std::process::Output) -> Self {
-        if let Some(code) = output.status.code() {
+impl From<std::process::ExitStatus> for ExecutionResult {
+    fn from(status: std::process::ExitStatus) -> Self {
+        if let Some(code) = status.code() {
             // What Windows gives a program that Ctrl-C ended: `STATUS_CONTROL_C_EXIT`.
             if cfg!(windows) && code.cast_unsigned() == 0xC000_013A {
                 let mut result = Self::from(ExecutionExitCode::Interrupted);
@@ -134,7 +134,7 @@ impl From<std::process::Output> for ExecutionResult {
         }
 
         #[cfg(unix)] // ast-grep-ignore: platform-cfg-outside-sys
-        if let Some(signal) = output.status.signal() {
+        if let Some(signal) = status.signal() {
             #[expect(clippy::cast_sign_loss)]
             let mut result = Self::new((signal & 0xFF) as u8 + 128);
             result.ended_by = Some(signal);

@@ -29,6 +29,16 @@ pub(crate) fn read_stdin(mut stdin: &std::io::Stdin, into: &mut [u8]) -> std::io
     std::io::Read::read(&mut stdin, into)
 }
 
+/// Returns a path by which what's open can be asked about: there is none.
+pub const fn path_of_open_file(_file: &crate::openfiles::OpenFile) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Returns whether an open file that has no path is a device: nothing tells.
+pub(crate) const fn is_device(_file: &crate::openfiles::OpenFile) -> bool {
+    false
+}
+
 /// Gives the platform an opportunity to handle a special file path (e.g. `/dev/null`).
 //
 // This is a stub implementation that returns no result.
