@@ -39,10 +39,9 @@ inside the shell peer range and far above single-purpose tools;
 that gap is the cost of the bundled command set, not overhead
 that trimming alone removes.
 
-Known limitation found while measuring: the Linux CI artifact
-requires `GLIBC_2.43` (built on `ubuntu-latest`) and does not run
-on glibc 2.39 systems. Peak-RSS measurement of the smoke command
-therefore happens in CI, not on older developer machines.
+The Linux programs are static since 0.0.11 (musl), and run on every
+distribution. The measuring ran in CI, as the artifact of that time
+needed the C library of `ubuntu-latest`.
 
 ## Approved budget (owner decision, 20 December 2026)
 

@@ -61,7 +61,7 @@ Not there: zip64, encryption, archive comments, and methods other than stored an
 
 ## `gzip`, `xz` and `bzip2`
 
-With `gunzip`, `zcat`, `unxz`, `xzcat`, `bunzip2` and `bzcat`. All three follow GNU gzip in how they treat files: `FILE` becomes `FILE.gz` (`.xz`, `.bz2`) and back, the original goes unless `-k`, no file or `-` filters standard input. Options: `-c`, `-d`, `-k`, `-f`, `-q`, `-v`, `-t`, `-l`, `-r`, `-n`, `-N`, `-S SUF`, `-1` to `-9` and their long names. Data is read and written as it goes, never held whole. A link, or a file with other links, is left alone unless `-f`. Status: 0; 1 for an error, 2 for a warning only.
+With `gunzip`, `zcat`, `unxz`, `xzcat`, `bunzip2` and `bzcat`. All three follow GNU gzip in how they treat files: `FILE` becomes `FILE.gz` (`.xz`, `.bz2`) and back, the original goes unless `-k`, no file or `-` filters standard input. Options: `-c`, `-d`, `-k`, `-f`, `-q`, `-v`, `-t`, `-l`, `-r`, `-n`, `-N`, `-S SUF`, `-1` to `-9` and their long names. Data is read and written as it goes, never held whole. `gzip` packs with several threads, in blocks of 128 KiB that each know what comes before, so what it makes is one ordinary member that every `gunzip` reads, about as large as GNU's but not the same byte for byte. A link, or a file with other links, is left alone unless `-f`. Status: 0; 1 for an error, 2 for a warning only.
 
 ## `patch`
 
