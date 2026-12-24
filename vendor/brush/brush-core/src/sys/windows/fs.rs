@@ -417,7 +417,7 @@ pub fn pattern_path_root(first_component: &str) -> Option<PathBuf> {
 /// onto `D:\bar` replaces the whole path). This function always appends the
 /// component as a child, operating on the underlying `OsString` so non-UTF-8
 /// content in the path is preserved and no reallocation is needed.
-pub fn push_path_for_pattern(path: &mut PathBuf, component: &str) {
+pub fn push_path_for_pattern(path: &mut PathBuf, component: impl AsRef<OsStr>) {
     // Separator characters are ASCII, and WTF-8-encoded OsStr bytes are a
     // superset of UTF-8, so checking the last byte directly is safe.
     let bytes = path.as_os_str().as_encoded_bytes();

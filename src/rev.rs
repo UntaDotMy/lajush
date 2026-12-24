@@ -9,6 +9,7 @@ use crate::tool::{Io, broken_pipe, tool};
 
 tool!(Rev, "rev", "reverse lines characterwise", run);
 
+/// @param io: its streams; @param args: the files. @returns the status.
 fn run(io: &mut Io, args: &[&str]) -> u8 {
     let files: Vec<&str> = if args.is_empty() { vec!["-"] } else { args.to_vec() };
     let mut status = 0;
@@ -16,7 +17,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         let bytes = match io.read_all(name) {
             Ok(b) => b,
             Err(e) => {
-                io.complain("rev", &format!("cannot open {name}: {}", os_error_text(&e)));
+                io.warn("rev", &format!("cannot open {name}: {}", os_error_text(&e)));
                 status = 1;
                 continue;
             }

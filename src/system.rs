@@ -46,6 +46,20 @@ pub(crate) fn may(path: &std::path::Path, how: libc::c_int) -> bool {
     path.is_ok_and(|path| unsafe { libc::access(path.as_ptr(), how) } == 0)
 }
 
+/// Whether a file can be read, asked without opening it: a pipe whose reader comes and goes ends its writer.
+/// @param path: the file.
+pub(crate) fn readable(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))?;
+        // SAFETY: a NUL-terminated path; the call only reads it.
+        let answer = unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::R_OK, libc::AT_EACCESS) };
+        if answer == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+    #[cfg(windows)]
+    crate::input::Source::open(path).map(drop).or_else(|e| if e.kind() == std::io::ErrorKind::IsADirectory { Ok(()) } else { Err(e) })
+}
+
 /// Whether this process may write to a file.
 /// @param path: the file.
 pub(crate) fn may_write(path: &std::path::Path) -> bool {

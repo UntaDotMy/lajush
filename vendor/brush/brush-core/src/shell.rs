@@ -45,6 +45,7 @@ mod state;
 mod traps;
 
 pub use builder::{CreateOptions, ShellBuilder, ShellBuilderState};
+pub(crate) use env::IgnoredFiles;
 pub use fs::{descriptor_in, path_in};
 pub use initscripts::{ProfileLoadBehavior, RcLoadBehavior};
 pub use state::ShellState;
@@ -182,6 +183,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// Shell program location cache.
     program_location_cache: pathcache::PathCache,
 
+    /// The files that no pattern stands for.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    ignored_files: IgnoredFiles,
+
     /// Last "SECONDS" captured time.
     last_stopwatch_time: std::time::SystemTime,
 
@@ -249,6 +254,7 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             completion: self.completion.clone(),
             builtins: self.builtins.clone(),
             program_location_cache: self.program_location_cache.clone(),
+            ignored_files: self.ignored_files.clone(),
             last_stopwatch_time: self.last_stopwatch_time,
             last_stopwatch_offset: self.last_stopwatch_offset,
             // A subshell's numbers are its own, whatever its parent's seed.
@@ -359,6 +365,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         }
         let is_posix = shell.options.posix_mode || shell.env.asks_for_posix();
         shell.set_posix_mode(is_posix)?;
+        shell.note_ignored_files();
 
         Ok(shell)
     }

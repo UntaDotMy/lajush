@@ -28,7 +28,9 @@ use crate::builtin_io::{
     BROKEN_PIPE_STATUS, CHUNK, Failure, describe, input_device, maybe_quote, os_error_text, quote, read_some, regular_file,
 };
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::input::{Room, Source};
 use crate::stop::Watched;
+use crate::text_out::TextOut;
 use crate::utf8::{Decoded, decode};
 
 const SPEC: Spec = Spec {
@@ -64,6 +66,11 @@ pub(crate) struct Want {
 }
 
 impl Want {
+    /// Whether only the size is asked for, which needs no reading.
+    fn is_size_only(self) -> bool {
+        self.bytes && !(self.lines || self.words || self.chars || self.max_line)
+    }
+
     fn how_many(self) -> usize {
         [self.lines, self.words, self.chars, self.bytes, self.max_line].iter().filter(|w| **w).count()
     }
@@ -422,10 +429,10 @@ impl Counter {
     }
 }
 
-/// Counts what `from` holds from where it stands.
+/// Counts what a stream still holds. @param from: the stream; @param want: what to count.
 fn count_stream(from: &mut impl Read, want: Want) -> (Counts, Option<io::Error>) {
     let mut counter = Counter::new(want);
-    let mut buf = vec![0u8; CHUNK * 4];
+    let mut buf = Room::new();
     loop {
         match read_some(from, &mut buf) {
             Ok(0) => return (counter.finish(), None),
@@ -435,10 +442,9 @@ fn count_stream(from: &mut impl Read, want: Want) -> (Counts, Option<io::Error>)
     }
 }
 
-/// Counts a regular file from where it stands; `-c` alone takes the size
-/// and moves to the end, as GNU leaves it.
+/// Counts a regular file from where it stands; `-c` alone takes the size and moves to the end, as GNU leaves it. @param file: the file; @param want: what to count.
 fn count_file(file: &mut File, want: Want) -> (Counts, Option<io::Error>) {
-    if want == (Want { bytes: true, ..Want::default() })
+    if want.is_size_only()
         && let Ok(at) = file.stream_position()
         && let Ok(end) = file.seek(SeekFrom::End(0))
     {
@@ -614,19 +620,17 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
             (Watched(file).read_to_end(&mut bytes).map_err(|e| os_error_text(&e)), true)
         } else {
             let path = context.absolute_path(from);
-            let status_of_it = std::fs::metadata(&path);
-            if status_of_it.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
-                (Err("Is a directory".to_owned()), true)
-            } else {
-                let mut file = match File::open(&path) {
-                    Ok(file) => file,
-                    Err(e) => {
-                        let _ = writeln!(context.stderr(), "wc: cannot open {} for reading: {}", quote(from), os_error_text(&e));
-                        *status = 1;
-                        return None;
-                    }
-                };
-                (file.read_to_end(&mut bytes).map_err(|e| os_error_text(&e)), !status_of_it.is_ok_and(|m| m.is_file()))
+            match Source::open(&path) {
+                Ok(source) => {
+                    let streamed = !source.is_regular();
+                    (Watched(source).read_to_end(&mut bytes).map_err(|e| os_error_text(&e)), streamed)
+                }
+                Err(e) if e.kind() == io::ErrorKind::IsADirectory => (Err(os_error_text(&e)), true),
+                Err(e) => {
+                    let _ = writeln!(context.stderr(), "wc: cannot open {} for reading: {}", quote(from), os_error_text(&e));
+                    *status = 1;
+                    return None;
+                }
             }
         };
         if let Err(e) = read {
@@ -658,38 +662,36 @@ fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> 
     Some(if m.is_file() { Kind::Regular(m.len()) } else { Kind::Other })
 }
 
-/// Counts one named input; `None` if it could not be opened (reported).
+/// Counts one named input, or says why it could not be opened. A folder can be, as in GNU's, but not read.
 /// @param context: the running command; @param name: the input's name; @param want: the counts asked for.
-fn count_input<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str, want: Want) -> Option<(Counts, Option<String>)> {
+fn count_input<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    name: &str,
+    want: Want,
+) -> Result<(Counts, Option<String>), String> {
     if name == "-" {
         let (counts, error) = match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
             Some(mut file) => count_file(&mut file, want),
             None => count_stream(&mut context.stdin(), want),
         };
-        return Some((counts, error.map(|e| os_error_text(&e))));
+        return Ok((counts, error.map(|e| os_error_text(&e))));
     }
     if let Some(mut file) = input_device(context, name) {
         let (counts, error) = count_stream(&mut file, want);
-        return Some((counts, error.map(|e| os_error_text(&e))));
+        return Ok((counts, error.map(|e| os_error_text(&e))));
     }
     let path = context.absolute_path(name);
-    match std::fs::metadata(&path) {
-        // Windows will not open a directory; GNU reads it and fails.
-        Ok(m) if m.is_dir() => Some((Counts::default(), Some("Is a directory".into()))),
-        Ok(m) => match File::open(&path) {
-            Ok(mut file) => {
-                let (counts, error) = if m.is_file() { count_file(&mut file, want) } else { count_stream(&mut file, want) };
-                Some((counts, error.map(|e| os_error_text(&e))))
-            }
-            Err(e) => {
-                let _ = writeln!(context.stderr(), "wc: {}: {}", maybe_quote(name), os_error_text(&e));
-                None
-            }
-        },
-        Err(e) => {
-            let _ = writeln!(context.stderr(), "wc: {}: {}", maybe_quote(name), os_error_text(&e));
-            None
+    match Source::open(&path) {
+        Ok(mut source) => {
+            let (counts, error) = if source.is_regular() && want.is_size_only() {
+                count_file(source.file_mut(), want)
+            } else {
+                count_stream(&mut source, want)
+            };
+            Ok((counts, error.map(|e| os_error_text(&e))))
         }
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory => Ok((Counts::default(), Some(os_error_text(&e)))),
+        Err(e) => Err(format!("{}: {}", maybe_quote(name), os_error_text(&e))),
     }
 }
 
@@ -712,26 +714,35 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         let kinds: Vec<Option<Kind>> = inputs.names.iter().map(|n| if n.is_empty() { None } else { kind(context, n) }).collect();
         column_width(o.want, o.total, &kinds)
     };
-    let mut out = context.stdout();
+    let mut out = TextOut::with_capacity(CHUNK, context.stdout());
+    // @param out: what was printed so far, which comes first; @param message: what went wrong.
+    let complain = |out: &mut dyn Write, message: &str| {
+        let _ = out.flush();
+        let _ = writeln!(context.stderr(), "wc: {message}");
+    };
     let mut total = Counts::default();
     for (index, name) in inputs.names.iter().enumerate() {
         if o.files0_from.is_some() && name.is_empty() {
             let from = o.files0_from.as_deref().unwrap_or_default();
-            let _ = writeln!(context.stderr(), "wc: {}:{}: invalid zero-length file name", maybe_quote(from), index + 1);
+            complain(&mut out, &format!("{}:{}: invalid zero-length file name", maybe_quote(from), index + 1));
             status = 1;
             continue;
         }
         if from_stdin && name == "-" {
-            let _ = writeln!(context.stderr(), "wc: when reading file names from standard input, no file name of '-' allowed");
+            complain(&mut out, "when reading file names from standard input, no file name of '-' allowed");
             status = 1;
             continue;
         }
-        let Some((counts, error)) = count_input(context, name, o.want) else {
-            status = 1;
-            continue;
+        let (counts, error) = match count_input(context, name, o.want) {
+            Ok(counted) => counted,
+            Err(why) => {
+                complain(&mut out, &why);
+                status = 1;
+                continue;
+            }
         };
         if let Some(error) = error {
-            let _ = writeln!(context.stderr(), "wc: {}: {error}", maybe_quote(name));
+            complain(&mut out, &format!("{}: {error}", maybe_quote(name)));
             status = 1;
         }
         total.add(&counts);

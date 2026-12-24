@@ -126,6 +126,57 @@ pub(crate) async fn expand_and_eval(
     Ok(value)
 }
 
+/// Expands the subscripts in an expression that no shell expansion has reached, as in
+/// `let 'a[$k] += 2'`. The text is the same where there is nothing to expand.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that evaluates it.
+/// * `expression` - The expression.
+pub async fn expand_subscripts<'a>(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    expression: &'a str,
+) -> Result<Cow<'a, str>, error::Error> {
+    let is_special = |c: char| matches!(c, '$' | '`' | '\\' | '\'' | '"');
+    if !expression.contains('[') || !expression.contains(is_special) {
+        return Ok(Cow::Borrowed(expression));
+    }
+    let mut expanded = String::with_capacity(expression.len());
+    let mut rest = expression;
+    while let Some((before, after)) = rest.split_once('[') {
+        expanded.push_str(before);
+        expanded.push('[');
+        rest = after;
+        let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let name = before.trim_end_matches(is_name).len();
+        let name = before.get(name..).unwrap_or_default();
+        let is_key = shell
+            .env()
+            .get(name)
+            .is_some_and(|(_, var)| var.value().is_associative_array());
+        let is_expanded = is_key && shell.options().assoc_expand_once;
+        let mut depth = 1_usize;
+        let end = after.char_indices().find(|(_, c)| {
+            match c {
+                '[' => depth += 1,
+                ']' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        if let Some((end, _)) = end.filter(|_| !name.is_empty() && !is_expanded)
+            && let Some((key, behind)) = after.split_at_checked(end)
+        {
+            expanded.push_str(&expansion::basic_expand_word(shell, params, key).await?);
+            rest = behind;
+        }
+    }
+    expanded.push_str(rest);
+    Ok(Cow::Owned(expanded))
+}
+
 /// Trait implemented by evaluatable arithmetic expressions.
 pub trait Evaluatable {
     /// Evaluate the given arithmetic expression, returning the resulting numeric value.

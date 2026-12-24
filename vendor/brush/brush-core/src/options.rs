@@ -67,14 +67,10 @@ pub struct RuntimeOptions {
 
     //
     // Options set through shopt.
-    /// `array_expand_once`
-    pub array_expand_once: bool,
     /// `assoc_expand_once`
     pub assoc_expand_once: bool,
     /// 'autocd'
     pub auto_cd: bool,
-    /// `bash_source_full_path`
-    pub bash_source_full_path: bool,
     /// `cdable_vars`
     pub cdable_vars: bool,
     /// 'cdspell'

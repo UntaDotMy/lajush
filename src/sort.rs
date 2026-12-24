@@ -17,6 +17,7 @@ use std::io::{self, BufWriter, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
+use crate::input::Source;
 use crate::stop::{Here, Watched, caught, check as check_stop, turn};
 
 const SPEC: Spec = Spec {
@@ -1754,13 +1755,12 @@ impl<SE: ShellExtensions> Io<'_, '_, SE> {
                 .map_err(|e| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
             return Ok(data);
         }
-        let path = self.path(name);
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
-            return Err(Fatal(format!("read failed: {}: Is a directory", maybe_quote(name))));
-        }
-        let file = File::open(&path).map_err(failed)?;
-        let _ = data.try_reserve_exact(file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0)));
-        Watched(file).read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
+        // @param e: why it can't be read.
+        let unread = |e: &io::Error| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(e)));
+        let source =
+            Source::open(&self.path(name)).map_err(|e| if e.kind() == io::ErrorKind::IsADirectory { unread(&e) } else { failed(e) })?;
+        let _ = data.try_reserve_exact(usize::try_from(source.metadata().len()).unwrap_or(0));
+        Watched(source).read_to_end(&mut data).map_err(|e| unread(&e))?;
         Ok(data)
     }
 }
@@ -1852,12 +1852,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         return check(&io, &o.files[0], c == b'c', o.eol, &order).map_err(|Fatal(m)| Stop::Fatal(m));
     }
     for name in o.files.iter().filter(|n| *n != "-" && input_device(io.context, n).is_none()) {
-        let path = io.path(name);
-        let readable = match std::fs::metadata(&path) {
-            Ok(m) if m.is_dir() => Ok(()),
-            _ => File::open(&path).map(drop),
-        };
-        if let Err(e) = readable {
+        if let Err(e) = crate::system::readable(&io.path(name)) {
             return Err(Stop::Fatal(format!("cannot read: {}: {}", maybe_quote(name), os_error_text(&e))));
         }
     }
@@ -1880,7 +1875,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
     let read = o.files.iter().map(|name| io.read(name, "open failed")).collect::<Result<Vec<_>, _>>().map_err(|Fatal(m)| Stop::Fatal(m))?;
     let written = if o.merge {
         let inputs: Vec<Vec<_>> = read.iter().map(|data| lines(data, o.eol).collect()).collect();
-        write_to(output, context, (o.eol, o.debug), &order, merge(&inputs, &order).into_iter())
+        write_to(output, context, (o.eol, o.debug), &order, merge(inputs, &order).into_iter())
     } else {
         let mut all = Vec::with_capacity(read.iter().map(|data| memchr::memchr_iter(o.eol, data).count() + 1).sum());
         all.extend(read.iter().flat_map(|data| lines(data, o.eol)).map(|line| Ranked { rank: 0, key: line, line }));
@@ -1930,32 +1925,32 @@ fn write_all<'a, W: Write>(out: W, order: &Order, eol: u8, debug: bool, lines: i
     w.out.flush()
 }
 
-/// GNU's `mergefps`: repeatedly the least of each input's next line, the earlier input first on a tie; with `-u`, the first of each equal run. @param inputs: the lines of each. @param order: how they compare.
-fn merge<'a>(inputs: &[Vec<&'a [u8]>], order: &Order) -> Vec<&'a [u8]> {
-    let mut next = vec![0; inputs.len()];
-    let mut out: Vec<&[u8]> = Vec::new();
-    let mut saved: Option<&[u8]> = None;
-    loop {
-        let mut best: Option<(usize, &[u8])> = None;
-        for (i, lines) in inputs.iter().enumerate() {
-            if let Some(&line) = lines.get(next[i])
-                && best.is_none_or(|(_, b)| order.compare(line, b) == Ordering::Less)
-            {
-                best = Some((i, line));
-            }
-        }
-        let Some((i, line)) = best else { break };
-        next[i] += 1;
-        if order.unique {
-            if saved.is_some_and(|s| order.compare(s, line) != Ordering::Equal) {
-                out.extend(saved.take());
-            }
-            saved.get_or_insert(line);
-        } else {
-            out.push(line);
-        }
+/// GNU's `mergefps`: repeatedly the least of each input's next line, the earlier input first on a tie; with `-u`, the first of each equal run. Inputs are merged by twos, then what came of that, for the least of all is the lesser of two that are each the least of a half.
+/// @param inputs: the lines of each. @param order: how they compare.
+fn merge<'a>(mut inputs: Vec<Vec<&'a [u8]>>, order: &Order) -> Vec<&'a [u8]> {
+    while inputs.len() > 1 {
+        check_stop();
+        inputs = inputs.chunks(2).map(|pair| pair.get(1).map_or_else(|| pair[0].clone(), |later| both(&pair[0], later, order))).collect();
     }
-    out.extend(saved);
+    let mut out = inputs.pop().unwrap_or_default();
+    if order.unique {
+        out.dedup_by(|later, kept| order.compare(kept, later) == Ordering::Equal);
+    }
+    out
+}
+
+/// The lines of two inputs: always the lesser of their next ones, the earlier input's on a tie. @param earlier: the lines of one. @param later: those of the other. @param order: how they compare.
+fn both<'a>(earlier: &[&'a [u8]], later: &[&'a [u8]], order: &Order) -> Vec<&'a [u8]> {
+    let mut out = Vec::with_capacity(earlier.len() + later.len());
+    let (mut a, mut b) = (0, 0);
+    while let (Some(&first), Some(&second)) = (earlier.get(a), later.get(b)) {
+        let is_later = order.compare(second, first) == Ordering::Less;
+        out.push(if is_later { second } else { first });
+        a += usize::from(!is_later);
+        b += usize::from(is_later);
+    }
+    out.extend_from_slice(&earlier[a..]);
+    out.extend_from_slice(&later[b..]);
     out
 }
 

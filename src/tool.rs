@@ -11,6 +11,7 @@ use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
+use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 
@@ -104,11 +105,8 @@ impl Io<'_> {
         }
         let path = self.followed(name);
         Box::new(move || {
-            if path.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::IsADirectory, "Is a directory"));
-            }
-            let file = std::fs::File::open(&path).map_err(|e| unix_error(&path, e))?;
-            Ok(Box::new(Watched(file)))
+            let source = Source::open(&path).map_err(|e| unix_error(&path, e))?;
+            Ok(Box::new(Watched(source)))
         })
     }
 
@@ -170,6 +168,11 @@ impl Io<'_> {
     /// Writes `tool: message` and a newline to stderr, after what the command has said so far, as glibc's `error` does. @param tool: the command; @param message: what is wrong.
     pub fn complain(&mut self, tool: &str, message: &str) {
         let _ = self.out.flush();
+        let _ = writeln!(self.err, "{tool}: {message}");
+    }
+
+    /// Writes `tool: message` and a newline to stderr at once, as the tools of util-linux do. @param tool: the command; @param message: what is wrong.
+    pub fn warn(&mut self, tool: &str, message: &str) {
         let _ = writeln!(self.err, "{tool}: {message}");
     }
 

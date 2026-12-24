@@ -47,6 +47,7 @@ pub mod head;
 pub mod hook;
 pub(crate) mod html;
 pub mod iconv;
+pub(crate) mod input;
 pub mod install;
 #[cfg(windows)]
 pub mod job;

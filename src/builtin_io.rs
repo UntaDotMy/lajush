@@ -10,6 +10,8 @@ use std::io::Write;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use crate::input::Room;
+
 /// Bytes read and written at a time.
 pub(crate) const CHUNK: usize = 64 * 1024;
 
@@ -167,7 +169,7 @@ pub(crate) fn read_some(from: &mut impl io::Read, buf: &mut [u8]) -> Result<usiz
 /// that lacks one).
 pub(crate) struct Lines<'r, R> {
     from: &'r mut R,
-    buf: Vec<u8>,
+    buf: Room,
     start: usize,
     end: usize,
     eof: bool,
@@ -175,8 +177,9 @@ pub(crate) struct Lines<'r, R> {
 }
 
 impl<'r, R: io::Read> Lines<'r, R> {
+    /// Starts to read lines. @param from: where they come from; @param sep: what ends one.
     pub(crate) fn new(from: &'r mut R, sep: u8) -> Self {
-        Self { from, buf: vec![0; CHUNK], start: 0, end: 0, eof: false, sep }
+        Self { from, buf: Room::new(), start: 0, end: 0, eof: false, sep }
     }
 
     pub(crate) fn next_line(&mut self) -> Result<Option<&[u8]>, Failure> {
@@ -214,7 +217,8 @@ impl<'r, R: io::Read> Lines<'r, R> {
             }
             searched = self.end;
             if self.end == self.buf.len() {
-                self.buf.resize(self.buf.len() * 2, 0);
+                let twice = self.buf.len() * 2;
+                self.buf.resize(twice, 0);
             }
             match read_some(self.from, &mut self.buf[self.end..])? {
                 0 => self.eof = true,

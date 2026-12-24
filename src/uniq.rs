@@ -29,6 +29,7 @@ use crate::builtin_io::{
 };
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
+use crate::input::Source;
 use crate::text_out::TextOut;
 use crate::utf8::{self, Chars};
 
@@ -446,7 +447,7 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
 /// Where the lines come from.
 enum Input {
     Stdin,
-    File(File),
+    File(Source),
     /// A device name such as `/dev/null` or `/dev/fd/63`: see [`device`].
     Device(OpenFile),
     /// A directory, which opens but cannot be read.
@@ -466,12 +467,10 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         Input::Device(file)
     } else {
         let path = context.absolute_path(&o.input);
-        match std::fs::metadata(&path) {
-            Ok(m) if m.is_dir() => Input::Directory,
-            _ => match File::open(&path) {
-                Ok(file) => Input::File(file),
-                Err(e) => return fail(&o.input, &e),
-            },
+        match Source::open(&path) {
+            Ok(source) => Input::File(source),
+            Err(e) if e.kind() == io::ErrorKind::IsADirectory => Input::Directory,
+            Err(e) => return fail(&o.input, &e),
         }
     };
     let result = if o.output == "-" {

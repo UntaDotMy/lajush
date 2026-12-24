@@ -362,13 +362,15 @@ fn find<SE: ShellExtensions>(
             continue;
         }
         if let Some(file) = input_device(place.context, given) {
+            found.single = false;
             found.items.push(Item::Open(given.to_owned(), Mutex::new(Some(file))));
             continue;
         }
         let root = Root { path: place.context.absolute_path(given).components().collect(), shown };
         match std::fs::metadata(&root.path) {
             Ok(data) if data.is_dir() => {}
-            Ok(_) => {
+            Ok(data) => {
+                found.single &= data.is_file();
                 found.items.push(Item::Named(root.shown.unwrap_or_default(), root.path));
                 continue;
             }

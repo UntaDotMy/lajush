@@ -3531,15 +3531,14 @@ fn head_stops_its_writer_early() {
     }
 }
 
+/// The native one is ended by a signal then, without a word.
 #[test]
-fn head_reports_a_closed_reader_like_the_bundled_head() {
+fn head_ends_quietly_when_its_reader_goes() {
     let d = fresh_dir("head_closed");
     let line = format!("{}\n", "a".repeat(99));
     std::fs::write(d.join("big.txt"), line.repeat(10 * 1024 * 1024 / line.len())).unwrap();
     let o = lajush_in(&d, &["run", "head -c 100000000 big.txt | true; echo \"st=${PIPESTATUS[0]}\""]);
-    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "st=1\n"), "stderr: {}", o.stderr);
-    assert!(o.stderr.starts_with("head: error writing 'standard output': "), "{:?}", o.stderr);
-    assert_eq!(o.stderr.lines().count(), 1, "{:?}", o.stderr);
+    assert_eq!((o.code, &*o.stdout, &*o.stderr), (Some(0), "st=141\n", ""));
 }
 
 /// stdin that is a regular file is left just after what `head` printed, as
@@ -4253,6 +4252,56 @@ fn copies_on_linux() {
             ),
             ("timeout 0.3 cp /dev/zero /dev/null; echo $?; mkfifo p; timeout 0.3 cp p x; echo $?; ls", "124\n124\np\n"),
             ("cp /proc/self/status s; [ -s s ] && echo full; cp -r /proc/version v; [ -s v ] && echo full", "full\nfull\n"),
+        ],
+    );
+}
+
+/// Files are opened once, so nothing that comes through a named pipe is lost; a pipe met in a folder is not waited for; and what comes slowly is passed on at once.
+#[cfg(target_os = "linux")]
+#[test]
+fn pipes_with_names() {
+    scripts_print(
+        "named_pipes",
+        &[
+            ("mkfifo p; printf 'b\\na\\n' > p & sort p; printf '1\\n3\\n' > p & echo 2 | sort -m p -", "a\nb\n1\n2\n3\n"),
+            ("mkfifo p q; echo a > p & echo b > q & cat p q; echo c > p & wc -l p; echo d > p & head -n 1 p", "a\nb\n1 p\nd\n"),
+            (
+                "mkdir d; mkfifo d/p; echo x > d/f; timeout 5 grep -r x d; echo $?; timeout 5 grep -D skip x d/p; echo $?; echo xy > d/p & grep x d/p",
+                "d/f:x\n0\n1\nxy\n",
+            ),
+            ("rg x <(echo ax) | sed 's/[0-9][0-9]*/N/'; echo bx | rg x /dev/stdin; echo x > f; rg x f", "/dev/fd/N:ax\n/dev/stdin:bx\nx\n"),
+            ("{ echo 1; sleep 1; echo 2; } | head -n 2 | { read a; echo $a; read -t 0.1 b || echo later; }", "1\nlater\n"),
+            ("{ echo 1; sleep 1; echo 2; } | tail -n +1 | { read a; echo $a; read -t 0.1 b || echo later; }", "1\nlater\n"),
+        ],
+    );
+}
+
+/// Commands read many small files, name each that can't be read, and go on.
+#[test]
+fn many_files_of_which_some_cannot_be_read() {
+    scripts_print(
+        "many_files",
+        &[
+            (
+                "mkdir d; for i in {101..140}; do echo $i > d/$i; done; mkdir d/115x; wc -l d/* | tail -n 1; head -qn 1 d/1[13]* 2> /dev/null | wc -l; cat d/11[4-6]*; echo $?",
+                "wc: d/115x: Is a directory\n     40 total\n20\n114\n115\ncat: d/115x: Is a directory\n116\n1\n",
+            ),
+            (
+                "echo a > f; echo b > g; grep -h . f none g; sed -n '$p' f none g; awk 'FNR == 1' f g; sort -m g f; cut -c1 f none; uniq -c f; tr a b < f",
+                "a\ngrep: none: No such file or directory\nb\nsed: can't read none: No such file or directory\nb\na\nb\na\nb\na\ncut: none: No such file or directory\n      1 a\nb\n",
+            ),
+            (
+                "echo a > f; echo b > g; { grep -c . f none g; wc -l f none g; head -qn 1 f none g; tail -qn 1 f none g; } 2>&1 | cat",
+                "f:1\ngrep: none: No such file or directory\ng:1\n1 f\nwc: none: No such file or directory\n1 g\n2 total\na\nhead: cannot open 'none' for reading: No such file or directory\nb\na\ntail: cannot open 'none' for reading: No such file or directory\nb\n",
+            ),
+            (
+                "echo a > f; echo b > g; column f none g; echo $?; seq 100000 | head -n 90000 | head -n 1; echo ${PIPESTATUS[1]}",
+                "column: none: No such file or directory\na\tb\n1\n1\n141\n",
+            ),
+            (
+                "for i in {1..30}; do echo $i > s$i; done; sort -nm s* | tr '\\n' ' '",
+                &(1..=30).map(|i| format!("{i} ")).collect::<String>(),
+            ),
         ],
     );
 }

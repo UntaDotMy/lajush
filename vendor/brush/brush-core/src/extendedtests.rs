@@ -69,6 +69,9 @@ async fn apply_unary_predicate(
             .await;
     }
 
+    if matches!(op, ast::UnaryPredicate::ShellVariableIsSetAndAssigned) {
+        return is_set(shell, params, &expanded_operand, true).await;
+    }
     apply_unary_predicate_to_str(op, expanded_operand.as_str(), shell, params).await
 }
 
@@ -79,10 +82,12 @@ async fn apply_unary_predicate(
 /// * `shell` - The shell.
 /// * `params` - The parameters of the command that asks.
 /// * `operand` - Its name: `x`, `a[1]` or `1`.
+/// * `is_word_expanded` - Whether the key of an associative array is taken as it is.
 async fn is_set(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
     operand: &str,
+    is_word_expanded: bool,
 ) -> Result<bool, error::Error> {
     if let Ok(position) = operand.parse::<usize>() {
         return Ok(position == 0 || position <= shell.current_shell_args().len());
@@ -105,7 +110,19 @@ async fn is_set(
         return Ok(!var.value().element_keys(shell).is_empty());
     }
 
-    let key = places::find_key(shell, params, array, subscript).await?;
+    let key = if is_word_expanded {
+        places::find_expanded_key(shell, params, array, subscript).await
+    } else {
+        places::find_given_key(shell, params, array, subscript).await
+    };
+    let key = match key {
+        Ok(key) => key,
+        Err(err) if matches!(err.kind(), error::ErrorKind::BadArraySubscript(_)) => {
+            writeln!(params.stderr(shell), "{err}")?;
+            return Ok(false);
+        }
+        Err(err) => return Err(err),
+    };
     let Some((_, var)) = shell.env().get(array) else {
         return Ok(false);
     };
@@ -152,7 +169,9 @@ pub(crate) async fn apply_unary_predicate_to_str(
                 Ok(false)
             }
         }
-        ast::UnaryPredicate::ShellVariableIsSetAndAssigned => is_set(shell, params, operand).await,
+        ast::UnaryPredicate::ShellVariableIsSetAndAssigned => {
+            is_set(shell, params, operand, false).await
+        }
         ast::UnaryPredicate::ShellVariableIsSetAndNameRef => Ok(shell
             .env()
             .get_own(operand)

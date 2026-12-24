@@ -21,6 +21,22 @@ impl<W: Write> TextOut<W> {
     }
 }
 
+/// Passes on at once what a buffered output is given: for input that may have to be waited for.
+pub(crate) struct AtOnce<'a, W: Write>(pub(crate) &'a mut TextOut<W>);
+
+impl<W: Write> Write for AtOnce<'_, W> {
+    /// @param bytes: what is written, as it is.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.0.write(bytes)?;
+        self.0.flush()?;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 impl<W: Write> Write for TextOut<W> {
     /// @param bytes: what is written, as it is.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {

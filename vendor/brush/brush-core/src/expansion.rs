@@ -1441,20 +1441,8 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             .set_extended_globbing(self.parser_options.enable_extended_globbing)
             .set_case_insensitive(self.shell.options().case_insensitive_pathname_expansion);
 
-        let options = patterns::FilenameExpansionOptions {
-            require_dot_in_pattern_to_match_dot_files: !self.shell.options().glob_matches_dotfiles,
-            counts_bytes: self.shell.counts_bytes(),
-        };
-
-        // On error (e.g. malformed pattern), default to NoGlob so the field
-        // passes through as a literal rather than triggering failglob.
-        let expansion = pattern
-            .expand(
-                self.shell.working_dir(),
-                Some(&patterns::Pattern::accept_all_expand_filter),
-                &options,
-            )
-            .unwrap_or_default();
+        let options = self.shell.file_name_options();
+        let expansion = pattern.expand(self.shell.working_dir(), None, &options);
 
         if expansion.is_unmatched_glob()
             && self.shell.options().fail_expansion_on_globs_without_match
