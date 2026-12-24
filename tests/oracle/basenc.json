@@ -1,0 +1,994 @@
+{
+  "oracle": {
+    "version": "basenc (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/basenc",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "basenc --base64 s1.txt; echo $?",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64 -w 9 words.txt; echo $?",
+      "stdout": "b25lIHR3b\nyAgdGhyZW\nUKCWZvdXI\nKZml2ZSBz\naXggc2V2Z\nW4gZWlnaH\nQKCiAgbml\nuZQo=\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64 nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64url s1.txt; echo $?",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64url < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64url -w 9 words.txt; echo $?",
+      "stdout": "b25lIHR3b\nyAgdGhyZW\nUKCWZvdXI\nKZml2ZSBz\naXggc2V2Z\nW4gZWlnaH\nQKCiAgbml\nuZQo=\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64url nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32 s1.txt; echo $?",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32 -w 9 words.txt; echo $?",
+      "stdout": "N5XGKIDUO\n5XSAIDUNB\nZGKZIKBFT\nG65LSBJTG\nS5TFEBZWS\n6BAONSXMZ\nLOEBSWSZ3\nIOQFAUIBA\nNZUW4ZIK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32 nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32hex s1.txt; echo $?",
+      "stdout": "C5O70R3519HMGPBIE9SGKOR8CLP74U8ACPKME2G=\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32hex < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32hex -w 9 words.txt; echo $?",
+      "stdout": "DTN6A83KE\nTNI083KD1\nP6AP8A15J\n6UTBI19J6\nITJ541PMI\nU10EDINCP\nBE41IMIPR\n8EG50K810\nDPKMSP8A\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32hex nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 s1.txt; echo $?",
+      "stdout": "6170706C650A6368657272790A6368657272790A6669670A\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 -w 9 words.txt; echo $?",
+      "stdout": "6F6E65207\n4776F2020\n746872656\n50A09666F\n75720A666\n976652073\n697820736\n576656E20\n656967687\n40A0A2020\n6E696E650\nA\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2msbf s1.txt; echo $?",
+      "stdout": "0110000101110000011100000110110001100101000010100110001101101000011001010111\n0010011100100111100100001010011000110110100001100101011100100111001001111001\n0000101001100110011010010110011100001010\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2msbf < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2msbf -w 9 words.txt; echo $?",
+      "stdout": "011011110\n110111001\n100101001\n000000111\n010001110\n111011011\n110010000\n000100000\n011101000\n110100001\n110010011\n001010110\n010100001\n010000010\n010110011\n001101111\n011101010\n111001000\n001010011\n001100110\n100101110\n110011001\n010010000\n001110011\n011010010\n111100000\n100000011\n100110110\n010101110\n110011001\n010110111\n000100000\n011001010\n110100101\n100111011\n010000111\n010000001\n010000010\n100010000\n000100000\n011011100\n110100101\n101110011\n001010000\n1010\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2msbf nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2lsbf s1.txt; echo $?",
+      "stdout": "1000011000001110000011100011011010100110010100001100011000010110101001100100\n1110010011101001111001010000110001100001011010100110010011100100111010011110\n0101000001100110100101101110011001010000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2lsbf < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2lsbf -w 9 words.txt; echo $?",
+      "stdout": "111101100\n111011010\n100110000\n001000010\n111011101\n110111101\n100000010\n000000100\n001011100\n001011001\n001110101\n001101010\n011001010\n000100100\n000110011\n011110110\n101011100\n100111001\n010000011\n001101001\n011001101\n110101001\n100000010\n011001110\n100101100\n001111000\n000100110\n011101010\n011001101\n110101001\n100111011\n000000100\n101001101\n001011011\n100110000\n101100010\n111001010\n000010100\n000000010\n000000100\n011101101\n001011001\n110110101\n001100101\n0000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base2lsbf nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --z85 s1.txt; echo $?",
+      "stdout": "vq{g4wEq{XwPz*p3s^:XA=MBjw[+(+\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --z85 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --z85 -w 9 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: invalid input (length must be multiple of 4 characters)\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --z85 nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base58 s1.txt; echo $?",
+      "stdout": "9tDF1yx8SGT1tmbFFSE6XE1C6hQVkVdHB\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base58 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base58 -w 9 words.txt; echo $?",
+      "stdout": "2NdgJabcc\nXjHiwSyx8\ncQfzrHQbY\nvJJBhGPq4\nppqh3aKhv\nKPoPC6YUP\nTp6oE9oYU\nomWBiH\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base58 nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base64 | cksum",
+      "stdout": "4122592209 544\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base64 | basenc --base64 -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base64 -w 0 | basenc -d --base64 -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base64 | tail -n 2",
+      "stdout": "q6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj\n5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base64 | basenc --base64 -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base64; echo",
+      "stdout": "AABh\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base64; echo",
+      "stdout": "AAAAAA==\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base64 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   i\n0000001\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base64 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   i 267 035\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base64 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 323   ]   t 327   M   4\n0000006\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base64 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 320 001   E\n0000003\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base64url | cksum",
+      "stdout": "4122592209 544\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base64url | basenc --base64url -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base64url -w 0 | basenc -d --base64url -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base64url | tail -n 2",
+      "stdout": "q6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj\n5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_w==\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base64url | basenc --base64url -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base64url; echo",
+      "stdout": "AABh\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base64url; echo",
+      "stdout": "AAAAAA==\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base64url | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   i\n0000001\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base64url | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   i 267 035\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base64url | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 323   ]   t 327   M   4\n0000006\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base64url | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 320 001   E\n0000003\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base32 | cksum",
+      "stdout": "3092006216 649\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base32 | basenc --base32 -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base32 -w 0 | basenc -d --base32 -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base32 | tail -n 2",
+      "stdout": "X274BQOCYPCMLRWHZDE4VS6MZXHM7UGR2LJ5JVOW27MNTWW33TO55X7A4HROHZHF43T6R2PK5PWO\n33XP6DY7F47U6X3PP6HZ7L57Z7P674======\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base32 | basenc --base32 -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base32; echo",
+      "stdout": "AAAGC===\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base32; echo",
+      "stdout": "AAAAAAA=\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base32 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base32 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base32 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base32 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base32hex | cksum",
+      "stdout": "4053109371 649\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base32hex | basenc --base32hex -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base32hex -w 0 | basenc -d --base32hex -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base32hex | tail -n 2",
+      "stdout": "NQVS1GE2OF2CBHM7P34SLIUCPN7CVK6HQB9T9LEMQVCDJMMRRJETTNV0S7HE7P75SRJUHQFATFME\nRRNFU3OV5SVKUNRFFU7PVBTVPVFUVS======\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base32hex | basenc --base32hex -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base32hex; echo",
+      "stdout": "00062===\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base32hex; echo",
+      "stdout": "0000000=\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base32hex | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base32hex | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base32hex | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000  \\0   B  \\0 200  \\0\n0000005\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base32hex | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 002 236 375\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base16 | cksum",
+      "stdout": "2446499588 811\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base16 | basenc --base16 -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base16 -w 0 | basenc -d --base16 -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base16 | tail -n 2",
+      "stdout": "BEBFC0C1C2C3C4C5C6C7C8C9CACBCCCDCECFD0D1D2D3D4D5D6D7D8D9DADBDCDDDEDFE0E1E2E3\nE4E5E6E7E8E9EAEBECEDEEEFF0F1F2F3F4F5F6F7F8F9FAFBFCFDFEFF\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base16 | basenc --base16 -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base16; echo",
+      "stdout": "000061\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base16; echo",
+      "stdout": "00000000\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base16 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 253\n0000001\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base16 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 253 315\n0000002\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base16 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 001 020 020  \\0\n0000004\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base16 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000  \\n 377\n0000002\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base2msbf | cksum",
+      "stdout": "2715163847 3243\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base2msbf | basenc --base2msbf -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base2msbf -w 0 | basenc -d --base2msbf -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base2msbf | tail -n 2",
+      "stdout": "1101111011101110111111110000111100011111001011110011111101001111010111110110\n111101111111100011111001111110101111101111111100111111011111111011111111\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base2msbf | basenc --base2msbf -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base2msbf; echo",
+      "stdout": "000000000000000001100001\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base2msbf; echo",
+      "stdout": "00000000000000000000000000000000\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base2msbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base2msbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base2msbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   h\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base2msbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base2lsbf | cksum",
+      "stdout": "3931559485 3243\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base2lsbf | basenc --base2lsbf -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base2lsbf -w 0 | basenc -d --base2lsbf -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base2lsbf | tail -n 2",
+      "stdout": "0111011101111111011100001111100011110100111111001111001011111010111101101111\n111011110001111110011111010111111101111100111111101111110111111111111111\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base2lsbf | basenc --base2lsbf -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base2lsbf; echo",
+      "stdout": "000000000000000010000110\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base2lsbf; echo",
+      "stdout": "00000000000000000000000000000000\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base2lsbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base2lsbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base2lsbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 026\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base2lsbf | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --z85 | cksum",
+      "stdout": "2345512838 507\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --z85 | basenc --z85 -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --z85 -w 0 | basenc -d --z85 -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --z85 | tail -n 2",
+      "stdout": "uKXvGh.YUh4]Z})[9-kP:p:JqPF+*1CV^9Zp<!yAd4/Xb0k*$*&A&nJXQ<MkK!>&}x#)cTlf[Bu8\nv].4}L}1:^-@qDS{\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --z85 | basenc --z85 -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --z85; echo",
+      "stdout": "\n",
+      "stderr": "basenc: invalid input (length must be multiple of 4 characters)\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --z85; echo",
+      "stdout": "00000\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --z85 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --z85 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --z85 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000  \\0  \\t   {   '\n0000004\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --z85 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 001   U 354   F\n0000004\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base58 | cksum",
+      "stdout": "1571844360 554\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base58 | basenc --base58 -d | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 200 | head -c 400 | basenc --base58 -w 0 | basenc -d --base58 -i | cksum",
+      "stdout": "4265590368 400\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base58 | tail -n 2",
+      "stdout": "cNTcaB723LchjeKun7MuGW5qyCBZYzA1KjofN1gYBV3NqyhQJ3Ns746GNuf9N2pQPmHz4xpnSrrf\nCvy6TVVz5d4PdrjeshsWQwpZsZGzvbdAdN8MKV5QsBDY\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "head -c 256 all.bin | basenc --base58 | basenc --base58 -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0a' | basenc --base58; echo",
+      "stdout": "112g\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\0\\0\\0\\0' | basenc --base58; echo",
+      "stdout": "1111\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d --base58 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab cd' | basenc -d -i --base58 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   d 006 002\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s' '01101000' | basenc -d --base58 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0AFFQ' | basenc -d --base58 | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: missing encoding type\nTry 'basenc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: missing encoding type\nTry 'basenc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc -d s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: missing encoding type\nTry 'basenc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 a b; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: extra operand ‘b’\nTry 'basenc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 -q; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: invalid option -- 'q'\nTry 'basenc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 -w x; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: invalid wrap size: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base16 --base64 s1.txt",
+      "stdout": "YXBwbGUKY2hlcnJ5CmNoZXJyeQpmaWcK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base64 --base16 s1.txt",
+      "stdout": "6170706C650A6368657272790A6368657272790A6669670A\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: option '--base' is ambiguous; possibilities: '--base64' '--base64url' '--base58' '--base32' '--base32hex' '--base16' '--base2msbf' '--base2lsbf'\nTry 'basenc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --base32h s1.txt; echo $?",
+      "stdout": "C5O70R3519HMGPBIE9SGKOR8CLP74U8ACPKME2G=\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "basenc --z85 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: invalid input (length must be multiple of 4 characters)\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abc' | basenc --z85; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: invalid input (length must be multiple of 4 characters)\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'abcd' | basenc --z85; echo $?",
+      "stdout": "vpA.S\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'VPRom' | basenc --z85 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 263   =   T   {\n0000004\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'VPRo' | basenc --z85 -d; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '#####' | basenc --z85 -d; echo $?",
+      "stdout": "1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%%nSc1' | basenc --z85 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '6A6b' | basenc --base16 -d; echo $?",
+      "stdout": "jk0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '6A6' | basenc --base16 -d; echo $?",
+      "stdout": "j1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '6a 6b' | basenc --base16 -d; echo $?",
+      "stdout": "j1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '6a 6b' | basenc --base16 -di; echo $?",
+      "stdout": "jk0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '011' | basenc --base2msbf -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0110000121' | basenc --base2lsbf -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 206\n0000001\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0110000121' | basenc --base2lsbf -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000 206\n0000001\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'YW-_' | basenc --base64url -d | od -c",
+      "stdout": "0000000   a   o 277\n0000003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'YW+/' | basenc --base64url -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '0OIl' | basenc --base58 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '111' | basenc --base58 -d | od -c",
+      "stdout": "0000000  \\0  \\0  \\0\n0000003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'c5qMg \\n' | basenc --base58 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "basenc: invalid input\n",
+      "status": 0
+    }
+  ]
+}

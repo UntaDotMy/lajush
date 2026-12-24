@@ -1296,7 +1296,7 @@ fn drop_empty_parents(file: &Path, homes: &[PathBuf]) {
         for home in homes {
             inside |= dir != home && dir.starts_with(home);
         }
-        if !inside || (dir.exists() && std::fs::remove_dir(dir).is_err()) {
+        if !inside || (dir.exists() && crate::busy::remove_folder(dir).is_err()) {
             break;
         }
     }

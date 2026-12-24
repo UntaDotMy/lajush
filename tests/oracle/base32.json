@@ -1,0 +1,658 @@
+{
+  "oracle": {
+    "version": "base32 (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/base32",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "base32 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 words.txt",
+      "stdout": "N5XGKIDUO5XSAIDUNBZGKZIKBFTG65LSBJTGS5TFEBZWS6BAONSXMZLOEBSWSZ3IOQFAUIBANZUW\n4ZIK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 - < s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 all.bin",
+      "stdout": "AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSAIJCEMSCKJRHFAUSUKZMFUXC\n6MBRGIZTINJWG44DSOR3HQ6T4P2AIFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2UKVLFOWCZLJNVYXK6\nL5QGCYTDMRSWMZ3INFVGW3DNNZXXA4LSON2HK5TXPB4XU634PV7H7AEBQKBYJBMGQ6EITCULRSGY\n5D4QSGJJHFEVS2LZRGM2TOOJ3HU7UCQ2FI5EUWTKPKFJVKV2ZLNOV6YLDMVTWS23NN5YXG5LXPF5\nX274BQOCYPCMLRWHZDE4VS6MZXHM7UGR2LJ5JVOW27MNTWW33TO55X7A4HROHZHF43T6R2PK5PWO\n33XP6DY7F47U6X3PP6HZ7L57Z7P674======\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 0 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 0 s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 0 words.txt",
+      "stdout": "N5XGKIDUO5XSAIDUNBZGKZIKBFTG65LSBJTGS5TFEBZWS6BAONSXMZLOEBSWSZ3IOQFAUIBANZUW4ZIK",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 0 - < s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 0 all.bin",
+      "stdout": "AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSAIJCEMSCKJRHFAUSUKZMFUXC6MBRGIZTINJWG44DSOR3HQ6T4P2AIFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2UKVLFOWCZLJNVYXK6L5QGCYTDMRSWMZ3INFVGW3DNNZXXA4LSON2HK5TXPB4XU634PV7H7AEBQKBYJBMGQ6EITCULRSGY5D4QSGJJHFEVS2LZRGM2TOOJ3HU7UCQ2FI5EUWTKPKFJVKV2ZLNOV6YLDMVTWS23NN5YXG5LXPF5X274BQOCYPCMLRWHZDE4VS6MZXHM7UGR2LJ5JVOW27MNTWW33TO55X7A4HROHZHF43T6R2PK5PWO33XP6DY7F47U6X3PP6HZ7L57Z7P674======",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 1 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 1 s1.txt",
+      "stdout": "M\nF\nY\nH\nA\n3\nD\nF\nB\nJ\nR\nW\nQ\nZ\nL\nS\nO\nJ\n4\nQ\nU\nY\n3\nI\nM\nV\nZ\nH\nE\n6\nI\nK\nM\nZ\nU\nW\nO\nC\nQ\n=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 1 words.txt",
+      "stdout": "N\n5\nX\nG\nK\nI\nD\nU\nO\n5\nX\nS\nA\nI\nD\nU\nN\nB\nZ\nG\nK\nZ\nI\nK\nB\nF\nT\nG\n6\n5\nL\nS\nB\nJ\nT\nG\nS\n5\nT\nF\nE\nB\nZ\nW\nS\n6\nB\nA\nO\nN\nS\nX\nM\nZ\nL\nO\nE\nB\nS\nW\nS\nZ\n3\nI\nO\nQ\nF\nA\nU\nI\nB\nA\nN\nZ\nU\nW\n4\nZ\nI\nK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 1 - < s1.txt",
+      "stdout": "M\nF\nY\nH\nA\n3\nD\nF\nB\nJ\nR\nW\nQ\nZ\nL\nS\nO\nJ\n4\nQ\nU\nY\n3\nI\nM\nV\nZ\nH\nE\n6\nI\nK\nM\nZ\nU\nW\nO\nC\nQ\n=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 1 all.bin",
+      "stdout": "A\nA\nA\nQ\nE\nA\nY\nE\nA\nU\nD\nA\nO\nC\nA\nJ\nB\nI\nF\nQ\nY\nD\nI\nO\nB\n4\nI\nB\nC\nE\nQ\nT\nC\nQ\nK\nR\nM\nF\nY\nY\nD\nE\nN\nB\nW\nH\nA\n5\nD\nY\nP\nS\nA\nI\nJ\nC\nE\nM\nS\nC\nK\nJ\nR\nH\nF\nA\nU\nS\nU\nK\nZ\nM\nF\nU\nX\nC\n6\nM\nB\nR\nG\nI\nZ\nT\nI\nN\nJ\nW\nG\n4\n4\nD\nS\nO\nR\n3\nH\nQ\n6\nT\n4\nP\n2\nA\nI\nF\nB\nE\nG\nR\nC\nF\nI\nZ\nD\nU\nQ\nS\nK\nK\nJ\nN\nG\nE\n2\nT\nS\nP\nK\nB\nI\nV\nE\nU\n2\nU\nK\nV\nL\nF\nO\nW\nC\nZ\nL\nJ\nN\nV\nY\nX\nK\n6\nL\n5\nQ\nG\nC\nY\nT\nD\nM\nR\nS\nW\nM\nZ\n3\nI\nN\nF\nV\nG\nW\n3\nD\nN\nN\nZ\nX\nX\nA\n4\nL\nS\nO\nN\n2\nH\nK\n5\nT\nX\nP\nB\n4\nX\nU\n6\n3\n4\nP\nV\n7\nH\n7\nA\nE\nB\nQ\nK\nB\nY\nJ\nB\nM\nG\nQ\n6\nE\nI\nT\nC\nU\nL\nR\nS\nG\nY\n5\nD\n4\nQ\nS\nG\nJ\nJ\nH\nF\nE\nV\nS\n2\nL\nZ\nR\nG\nM\n2\nT\nO\nO\nJ\n3\nH\nU\n7\nU\nC\nQ\n2\nF\nI\n5\nE\nU\nW\nT\nK\nP\nK\nF\nJ\nV\nK\nV\n2\nZ\nL\nN\nO\nV\n6\nY\nL\nD\nM\nV\nT\nW\nS\n2\n3\nN\nN\n5\nY\nX\nG\n5\nL\nX\nP\nF\n5\nX\n2\n7\n4\nB\nQ\nO\nC\nY\nP\nC\nM\nL\nR\nW\nH\nZ\nD\nE\n4\nV\nS\n6\nM\nZ\nX\nH\nM\n7\nU\nG\nR\n2\nL\nJ\n5\nJ\nV\nO\nW\n2\n7\nM\nN\nT\nW\nW\n3\n3\nT\nO\n5\n5\nX\n7\nA\n4\nH\nR\nO\nH\nZ\nH\nF\n4\n3\nT\n6\nR\n2\nP\nK\n5\nP\nW\nO\n3\n3\nX\nP\n6\nD\nY\n7\nF\n4\n7\nU\n6\nX\n3\nP\nP\n6\nH\nZ\n7\nL\n5\n7\nZ\n7\nP\n6\n7\n4\n=\n=\n=\n=\n=\n=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 7 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 7 s1.txt",
+      "stdout": "MFYHA3D\nFBJRWQZ\nLSOJ4QU\nY3IMVZH\nE6IKMZU\nWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 7 words.txt",
+      "stdout": "N5XGKID\nUO5XSAI\nDUNBZGK\nZIKBFTG\n65LSBJT\nGS5TFEB\nZWS6BAO\nNSXMZLO\nEBSWSZ3\nIOQFAUI\nBANZUW4\nZIK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 7 - < s1.txt",
+      "stdout": "MFYHA3D\nFBJRWQZ\nLSOJ4QU\nY3IMVZH\nE6IKMZU\nWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 7 all.bin",
+      "stdout": "AAAQEAY\nEAUDAOC\nAJBIFQY\nDIOB4IB\nCEQTCQK\nRMFYYDE\nNBWHA5D\nYPSAIJC\nEMSCKJR\nHFAUSUK\nZMFUXC6\nMBRGIZT\nINJWG44\nDSOR3HQ\n6T4P2AI\nFBEGRCF\nIZDUQSK\nKJNGE2T\nSPKBIVE\nU2UKVLF\nOWCZLJN\nVYXK6L5\nQGCYTDM\nRSWMZ3I\nNFVGW3D\nNNZXXA4\nLSON2HK\n5TXPB4X\nU634PV7\nH7AEBQK\nBYJBMGQ\n6EITCUL\nRSGY5D4\nQSGJJHF\nEVS2LZR\nGM2TOOJ\n3HU7UCQ\n2FI5EUW\nTKPKFJV\nKV2ZLNO\nV6YLDMV\nTWS23NN\n5YXG5LX\nPF5X274\nBQOCYPC\nMLRWHZD\nE4VS6MZ\nXHM7UGR\n2LJ5JVO\nW27MNTW\nW33TO55\nX7A4HRO\nHZHF43T\n6R2PK5P\nWO33XP6\nDY7F47U\n6X3PP6H\nZ7L57Z7\nP674===\n===\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 76 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 76 s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 76 words.txt",
+      "stdout": "N5XGKIDUO5XSAIDUNBZGKZIKBFTG65LSBJTGS5TFEBZWS6BAONSXMZLOEBSWSZ3IOQFAUIBANZUW\n4ZIK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 76 - < s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 76 all.bin",
+      "stdout": "AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSAIJCEMSCKJRHFAUSUKZMFUXC\n6MBRGIZTINJWG44DSOR3HQ6T4P2AIFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2UKVLFOWCZLJNVYXK6\nL5QGCYTDMRSWMZ3INFVGW3DNNZXXA4LSON2HK5TXPB4XU634PV7H7AEBQKBYJBMGQ6EITCULRSGY\n5D4QSGJJHFEVS2LZRGM2TOOJ3HU7UCQ2FI5EUWTKPKFJVKV2ZLNOV6YLDMVTWS23NN5YXG5LXPF5\nX274BQOCYPCMLRWHZDE4VS6MZXHM7UGR2LJ5JVOW27MNTWW33TO55X7A4HROHZHF43T6R2PK5PWO\n33XP6DY7F47U6X3PP6HZ7L57Z7P674======\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 100 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 100 s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 100 words.txt",
+      "stdout": "N5XGKIDUO5XSAIDUNBZGKZIKBFTG65LSBJTGS5TFEBZWS6BAONSXMZLOEBSWSZ3IOQFAUIBANZUW4ZIK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 100 - < s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 100 all.bin",
+      "stdout": "AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSAIJCEMSCKJRHFAUSUKZMFUXC6MBRGIZTINJWG44DSOR3HQ6T\n4P2AIFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2UKVLFOWCZLJNVYXK6L5QGCYTDMRSWMZ3INFVGW3DNNZXXA4LSON2HK5TXPB4XU634\nPV7H7AEBQKBYJBMGQ6EITCULRSGY5D4QSGJJHFEVS2LZRGM2TOOJ3HU7UCQ2FI5EUWTKPKFJVKV2ZLNOV6YLDMVTWS23NN5YXG5L\nXPF5X274BQOCYPCMLRWHZDE4VS6MZXHM7UGR2LJ5JVOW27MNTWW33TO55X7A4HROHZHF43T6R2PK5PWO33XP6DY7F47U6X3PP6HZ\n7L57Z7P674======\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 --wrap=20 < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 --wrap=20 s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4Q\nUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 --wrap=20 words.txt",
+      "stdout": "N5XGKIDUO5XSAIDUNBZG\nKZIKBFTG65LSBJTGS5TF\nEBZWS6BAONSXMZLOEBSW\nSZ3IOQFAUIBANZUW4ZIK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 --wrap=20 - < s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4Q\nUY3IMVZHE6IKMZUWOCQ=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 --wrap=20 all.bin",
+      "stdout": "AAAQEAYEAUDAOCAJBIFQ\nYDIOB4IBCEQTCQKRMFYY\nDENBWHA5DYPSAIJCEMSC\nKJRHFAUSUKZMFUXC6MBR\nGIZTINJWG44DSOR3HQ6T\n4P2AIFBEGRCFIZDUQSKK\nJNGE2TSPKBIVEU2UKVLF\nOWCZLJNVYXK6L5QGCYTD\nMRSWMZ3INFVGW3DNNZXX\nA4LSON2HK5TXPB4XU634\nPV7H7AEBQKBYJBMGQ6EI\nTCULRSGY5D4QSGJJHFEV\nS2LZRGM2TOOJ3HU7UCQ2\nFI5EUWTKPKFJVKV2ZLNO\nV6YLDMVTWS23NN5YXG5L\nXPF5X274BQOCYPCMLRWH\nZDE4VS6MZXHM7UGR2LJ5\nJVOW27MNTWW33TO55X7A\n4HROHZHF43T6R2PK5PWO\n33XP6DY7F47U6X3PP6HZ\n7L57Z7P674======\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: read error: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 a b; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: extra operand ‘b’\nTry 'base32 --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -q; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: invalid option -- 'q'\nTry 'base32 --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: option requires an argument -- 'w'\nTry 'base32 --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w x s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: invalid wrap size: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w -1 s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: invalid wrap size: ‘-1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 1K s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: invalid wrap size: ‘1K’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w '' s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: invalid wrap size: ‘’\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 99999999999999999999999 s1.txt",
+      "stdout": "MFYHA3DFBJRWQZLSOJ4QUY3IMVZHE6IKMZUWOCQ=",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -d < /dev/null",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 s1.txt | base32 -d",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 5 all.bin | base32 -d | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -w 0 all.bin | base32 --decode | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 all.bin | tr '\\n' ' ' | base32 -di | cksum",
+      "stdout": "1313719201 256\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 all.bin | tr '\\n' ' ' | base32 -d | cksum",
+      "stdout": "1682854326 47\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -d s1.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -di s1.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -d -i words.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 --decode --ignore-garbage utf8.txt | od -c; echo ${PIPESTATUS[0]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -d nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "base32 -d sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "base32: read error: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 5000 | base32 | cksum",
+      "stdout": "3134111713 38736\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 5000 | base32 -w 0 | base32 -d | cksum",
+      "stdout": "1163661111 23893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes abc | head -c 100000 | base32 -w 10 | cksum",
+      "stdout": "2250729146 176000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'ME======' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'ME======' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRA====' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRA====' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG===' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG===' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZA=' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d\n0000004\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZA=' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d\n0000004\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDF' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e\n0000005\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDF' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e\n0000005\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFR' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFR' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'ME' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'ME' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'M' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'M' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MF======' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MF======' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a\n0000001\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRB====' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRB====' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b\n0000002\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG==' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG==' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'me======' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'me======' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'mfrggzdf' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'mfrggzdf' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDFME======MFRGG===' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e   a   a   b   c\n0000011\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDFME======MFRGG===' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e   a   a   b   c\n0000011\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRG\\nG===\\n' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRG\\nG===\\n' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG!==' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c\n0000003\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGG!==' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '1' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '1' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '8' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '8' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '0' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '0' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDF\\n' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e\n0000005\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDF\\n' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e\n0000005\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '========' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' '========' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'M=======' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'M=======' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000\n1\n",
+      "stderr": "base32: invalid input\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDFMZTWQ2LK' | base32 -d | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e   f   g   h   i   j\n0000012\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%b' 'MFRGGZDFMZTWQ2LK' | base32 -di | od -c; echo ${PIPESTATUS[1]}",
+      "stdout": "0000000   a   b   c   d   e   f   g   h   i   j\n0000012\n0\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

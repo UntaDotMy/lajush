@@ -1383,7 +1383,7 @@ impl Parser<'_> {
         if let Some(i) = self.files.iter().position(|(p, _)| *p == path) {
             return Ok(Out::File(i));
         }
-        let f = File::create(&path).about(&path).map_err(|e| fatal(format!("{}: {}", quoted(file), os_error_text(&e))))?;
+        let f = File::create(&path).about_file(&path).map_err(|e| fatal(format!("{}: {}", quoted(file), os_error_text(&e))))?;
         self.files.push((path, BufWriter::new(f)));
         Ok(Out::File(self.files.len() - 1))
     }

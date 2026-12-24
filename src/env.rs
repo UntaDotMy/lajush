@@ -9,7 +9,7 @@ use brush_core::env::ShellEnvironment;
 use brush_core::extensions::ShellExtensions;
 use brush_core::{ExecutionResult, Shell, ShellVariable};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, input_device, maybe_quote, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, maybe_quote, named_stream, os_error_text};
 use crate::getopt::{Item, Spec, scan_to, scan_to_operand};
 use crate::ls::quoteaf;
 use crate::program::{NOT_FOUND, findable};
@@ -484,7 +484,7 @@ fn prepare<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[Comm
         let mut all = Vec::new();
         if file == "-" {
             context.stdin().read_to_end(&mut all)?;
-        } else if let Some(mut open) = input_device(context, file) {
+        } else if let Some(mut open) = named_stream(context, file) {
             open.read_to_end(&mut all)?;
         } else {
             all = read(shell, file)?;

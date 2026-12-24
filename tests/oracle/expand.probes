@@ -1,0 +1,78 @@
+expand tabs.txt
+expand words.txt
+expand blanks.txt | od -c
+expand -i tabs.txt
+expand -i words.txt
+expand -i blanks.txt | od -c
+expand --initial tabs.txt
+expand --initial words.txt
+expand --initial blanks.txt | od -c
+expand -t 4 tabs.txt
+expand -t 4 words.txt
+expand -t 4 blanks.txt | od -c
+expand -t 1 tabs.txt
+expand -t 1 words.txt
+expand -t 1 blanks.txt | od -c
+expand -t 3,7,11 tabs.txt
+expand -t 3,7,11 words.txt
+expand -t 3,7,11 blanks.txt | od -c
+expand -t '3 7 11' tabs.txt
+expand -t '3 7 11' words.txt
+expand -t '3 7 11' blanks.txt | od -c
+expand -t 4,/8 tabs.txt
+expand -t 4,/8 words.txt
+expand -t 4,/8 blanks.txt | od -c
+expand -t 4,+8 tabs.txt
+expand -t 4,+8 words.txt
+expand -t 4,+8 blanks.txt | od -c
+expand -t /4 tabs.txt
+expand -t /4 words.txt
+expand -t /4 blanks.txt | od -c
+expand -t +4 tabs.txt
+expand -t +4 words.txt
+expand -t +4 blanks.txt | od -c
+expand --tabs=5 tabs.txt
+expand --tabs=5 words.txt
+expand --tabs=5 blanks.txt | od -c
+expand -4 tabs.txt
+expand -4 words.txt
+expand -4 blanks.txt | od -c
+expand -4,9 tabs.txt
+expand -4,9 words.txt
+expand -4,9 blanks.txt | od -c
+expand -i -t 2 tabs.txt
+expand -i -t 2 words.txt
+expand -i -t 2 blanks.txt | od -c
+expand -t 0 tabs.txt; echo $?
+expand -t x tabs.txt; echo $?
+expand -t 4x tabs.txt; echo $?
+expand -t -4 tabs.txt; echo $?
+expand -t 4,2 tabs.txt; echo $?
+expand -t 4,4 tabs.txt; echo $?
+expand -t 4,0 tabs.txt; echo $?
+expand -t /4,8 tabs.txt; echo $?
+expand -t /4,/8 tabs.txt; echo $?
+expand -t +4,/8 tabs.txt; echo $?
+expand -t 4,/ tabs.txt; echo $?
+expand -t 4,/8,9 tabs.txt; echo $?
+expand -t '' tabs.txt; echo $?
+expand -t , tabs.txt; echo $?
+expand -t 99999999999999999999999 tabs.txt; echo $?
+expand -t 2 -t 5 tabs.txt; echo $?
+expand -t; echo $?
+expand -q tabs.txt; echo $?
+expand --tab=3 tabs.txt
+expand nosuch tabs.txt; echo $?
+expand tabs.txt nosuch; echo $?
+expand sub; echo $?
+expand - < tabs.txt
+expand tabs.txt - < tabs.txt
+printf 'a\bb\tc\n\t\b\bx\ty\n' | expand | od -c
+printf 'a\bb\tc\n\t\b\bx\ty\n' | expand -t 3 | od -c
+printf 'a\tb\0c\td\n' | expand | od -c
+printf '\303\251\tx\n\346\227\245\ty\n' | expand
+printf '\303\251\tx\n\346\227\245\ty\n' | expand -t 4
+printf 'a\tb' | expand | od -c
+printf 'a\tb' > n1; expand n1 tabs.txt; rm n1
+printf '\t\t x\ty\n' | expand -i -t 2,5
+printf ' \t \t\n\n\t' | expand | od -c

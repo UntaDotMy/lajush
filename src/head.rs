@@ -19,7 +19,7 @@ use brush_core::openfiles::OpenFiles;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, input_device, maybe_quote, os_error_text, quote, read_some, regular_file,
+    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote, read_some, regular_file,
 };
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
@@ -397,7 +397,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
                 },
                 None => copy_part(&mut context.stdin(), &mut AtOnce(&mut out), options.mode, sep).map(drop),
             }
-        } else if let Some(mut file) = input_device(context, name) {
+        } else if let Some(mut file) = named_stream(context, name) {
             if let Err(e) = header(&mut out, &mut first) {
                 return write_failed(context, &e).exit_code.into();
             }

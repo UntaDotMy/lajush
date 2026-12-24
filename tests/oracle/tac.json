@@ -1,0 +1,430 @@
+{
+  "oracle": {
+    "version": "tac (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tac",
+    "locale": "C.UTF-8",
+    "commit": "01289362ea55bdaa08deb04c684dc8543332eceb"
+  },
+  "cases": [
+    {
+      "cmd": "tac s1.txt",
+      "stdout": "fig\ncherry\ncherry\napple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac nonl.txt",
+      "stdout": "gammaalpha beta\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac words.txt",
+      "stdout": "  nine\n\nfive six seven eight\n\tfour\none two  three\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac s1.txt nonl.txt s2.txt",
+      "stdout": "fig\ncherry\ncherry\napple\ngammaalpha beta\ndate\ncherry\nbanana\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b s1.txt",
+      "stdout": "\n\nfig\ncherry\ncherryapple",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b nonl.txt",
+      "stdout": "\ngammaalpha beta",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b words.txt",
+      "stdout": "\n\n  nine\n\nfive six seven eight\n\tfourone two  three",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b s1.txt nonl.txt s2.txt",
+      "stdout": "\n\nfig\ncherry\ncherryapple\ngammaalpha beta\n\ndate\ncherrybanana",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s a s1.txt",
+      "stdout": "pple\ncherry\ncherry\nfig\na",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s a nonl.txt",
+      "stdout": "mma\nga betalphaa",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s a words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s a s1.txt nonl.txt s2.txt",
+      "stdout": "pple\ncherry\ncherry\nfig\namma\nga betalphaate\n\ncherry\ndananaba",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -s a s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -s a nonl.txt",
+      "stdout": "aamma\nga betalph",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -s a words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -s a s1.txt nonl.txt s2.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\naamma\nga betalphate\na\ncherry\ndananb",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s '' s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s '' nonl.txt",
+      "stdout": "alpha beta\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s '' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s '' s1.txt nonl.txt s2.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\nalpha beta\ngammabanana\ncherry\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '[ae]' s1.txt",
+      "stdout": "rry\nfig\nrry\nche\nchepplea",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '[ae]' nonl.txt",
+      "stdout": "mma\ngata belphaa",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '[ae]' words.txt",
+      "stdout": "\night\n\n  ninen eve six se\n\tfour\nfivee two  threone",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '[ae]' s1.txt nonl.txt s2.txt",
+      "stdout": "rry\nfig\nrry\nche\ncheppleamma\ngata belphaa\nterry\nda\nchenanaba",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -r -s '[ae]' s1.txt",
+      "stdout": "erry\nfig\nerry\nche\nchappl",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -r -s '[ae]' nonl.txt",
+      "stdout": "aamma\ngeta balph",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -r -s '[ae]' words.txt",
+      "stdout": "e\neight\n\n  ninen eve six se\n\tfour\nfivee two  thron",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -b -r -s '[ae]' s1.txt nonl.txt s2.txt",
+      "stdout": "erry\nfig\nerry\nche\nchapplaamma\ngeta balphe\naterry\nda\nchananb",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s 'e*r' s1.txt",
+      "stdout": "y\nfig\nry\ncherrapple\ncher",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s 'e*r' nonl.txt",
+      "stdout": "alpha beta\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s 'e*r' words.txt",
+      "stdout": "\nfive six seven eight\n\n  nine\nee\n\tfourone two  thr",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s 'e*r' s1.txt nonl.txt s2.txt",
+      "stdout": "y\nfig\nry\ncherrapple\ncheralpha beta\ngammay\ndate\nrbanana\ncher",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ' ' s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ' ' nonl.txt",
+      "stdout": "beta\ngammaalpha ",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ' ' words.txt",
+      "stdout": "nine\n eight\n\n seven six three\n\tfour\nfive  two one ",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ' ' s1.txt nonl.txt s2.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\nbeta\ngammaalpha banana\ncherry\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ab s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ab nonl.txt",
+      "stdout": "alpha beta\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ab words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s ab s1.txt nonl.txt s2.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\nalpha beta\ngammabanana\ncherry\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac nosuch s1.txt; echo $?",
+      "stdout": "fig\ncherry\ncherry\napple\n1\n",
+      "stderr": "tac: failed to open 'nosuch' for reading: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "tac s1.txt nosuch; echo $?",
+      "stdout": "fig\ncherry\ncherry\napple\n1\n",
+      "stderr": "tac: failed to open 'nosuch' for reading: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "tac - < s1.txt",
+      "stdout": "fig\ncherry\ncherry\napple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac < s1.txt",
+      "stdout": "fig\ncherry\ncherry\napple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat s1.txt | tac",
+      "stdout": "fig\ncherry\ncherry\napple\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cat s1.txt | tac s2.txt - u1.txt",
+      "stdout": "date\ncherry\nbanana\nfig\ncherry\ncherry\napple\nzoo\napple\npear\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -q s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "tac: invalid option -- 'q'\nTry 'tac --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s; echo $?",
+      "stdout": "1\n",
+      "stderr": "tac: option requires an argument -- 's'\nTry 'tac --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '[' s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "tac: Invalid regular expression\n",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '' s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "tac: separator cannot be empty\n",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s 'x\\|y' words.txt",
+      "stdout": " seven eight\n\n  nine\none two  three\n\tfour\nfive six",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '\\(p\\)\\1' s1.txt",
+      "stdout": "le\ncherry\ncherry\nfig\napp",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '^c' s1.txt | od -c",
+      "stdout": "0000000   h   e   r   r   y  \\n   f   i   g  \\n   h   e   r   r   y  \\n\n0000020   c   a   p   p   l   e  \\n   c\n0000030\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s 'y$' s1.txt | od -c",
+      "stdout": "0000000  \\n   f   i   g  \\n  \\n   c   h   e   r   r   y   a   p   p   l\n0000020   e  \\n   c   h   e   r   r   y\n0000030\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '.' nonl.txt | od -c",
+      "stdout": "0000000   a   m   m   a  \\n   g   a   t   e   b       a   h   p   l   a\n0000020\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -r -s '[[:space:]]' words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s 'pp' s1.txt | od -c",
+      "stdout": "0000000   l   e  \\n   c   h   e   r   r   y  \\n   c   h   e   r   r   y\n0000020  \\n   f   i   g  \\n   a   p   p\n0000030\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac -s \"$(printf '\\n')x\" s1.txt; echo $?",
+      "stdout": "apple\ncherry\ncherry\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\0c' | tac -s '' | od -c",
+      "stdout": "0000000   c   b  \\0   a  \\0\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\0c' | tac -b -s '' | od -c",
+      "stdout": "0000000  \\0   c  \\0   b   a\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1xx2xxx3' | tac -s xx | od -c",
+      "stdout": "0000000   3   2   x   x   x   1   x   x\n0000010\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1xx2xxx3' | tac -r -s 'x*' | od -c",
+      "stdout": "0000000   3   x   x   2   x   x   1   x\n0000010\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1xx2xxx3' | tac -r -s 'xx*' | od -c",
+      "stdout": "0000000   3   x   x   2   x   x   1   x\n0000010\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aXbYc' | tac -r -s '[XY]' | od -c",
+      "stdout": "0000000   c   b   Y   a   X\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\n\\na\\n\\n' | tac | od -c",
+      "stdout": "0000000  \\n   a  \\n  \\n  \\n\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a' | tac | od -c",
+      "stdout": "0000000   a\n0000001\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb' | tac | od -c",
+      "stdout": "0000000   b   a  \\n\n0000003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac --before --separator=e s1.txt | od -c",
+      "stdout": "0000000   e   r   r   y  \\n   f   i   g  \\n   e   r   r   y  \\n   c   h\n0000020   e  \\n   c   h   a   p   p   l\n0000030\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tac --regex --separator='[r]' s1.txt | od -c",
+      "stdout": "0000000   y  \\n   f   i   g  \\n   r   y  \\n   c   h   e   r   r   a   p\n0000020   p   l   e  \\n   c   h   e   r\n0000030\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

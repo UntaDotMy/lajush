@@ -20,10 +20,7 @@ brush-builtins = { path = "vendor/brush/brush-builtins", version = "0.3" }
 brush-core = { path = "vendor/brush/brush-core", version = "0.6" }
 brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", version = "0.2", features = [
     # Every bundled command except those now built in natively (wc, tail, uniq).
-    "coreutils.base32",
-    "coreutils.base64",
     "coreutils.basename",
-    "coreutils.basenc",
     "coreutils.cat",
     "coreutils.cksum",
     "coreutils.b2sum",
@@ -33,45 +30,29 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.sha256sum",
     "coreutils.sha384sum",
     "coreutils.sha512sum",
-    "coreutils.comm",
     "coreutils.csplit",
     "coreutils.dd",
     "coreutils.dir",
     "coreutils.dircolors",
     "coreutils.dirname",
     "coreutils.echo",
-    "coreutils.expand",
     "coreutils.expr",
     "coreutils.factor",
     "coreutils.false",
-    "coreutils.fmt",
-    "coreutils.fold",
     "coreutils.head",
-    "coreutils.join",
-    "coreutils.nl",
     "coreutils.numfmt",
-    "coreutils.od",
-    "coreutils.paste",
     "coreutils.pr",
     "coreutils.printf",
     "coreutils.ptx",
     "coreutils.pwd",
     "coreutils.seq",
     "coreutils.shred",
-    "coreutils.shuf",
     "coreutils.sleep",
-    "coreutils.split",
-    "coreutils.sum",
     "coreutils.sync",
-    "coreutils.tac",
-    "coreutils.tee",
     "coreutils.test",
     "coreutils.true",
-    "coreutils.truncate",
     "coreutils.tsort",
-    "coreutils.unexpand",
     "coreutils.vdir",
-    "coreutils.yes",
 ]}
 
 brush-parser = { path = "vendor/brush/brush-parser", version = "0.5" }
@@ -156,9 +137,7 @@ uu_dircolors.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"
 uu_shred.opt-level = "s"
-uu_split.opt-level = "s"
 uu_test.opt-level = "s"
-uu_truncate.opt-level = "s"
 winnow.opt-level = "s"
 yaml-rust2.opt-level = "s"
 

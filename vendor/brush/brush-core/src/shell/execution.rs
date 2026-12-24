@@ -158,7 +158,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let mut options = std::fs::File::options();
         options.read(true);
 
-        let opened_file: OpenFile = self.open_file(&options, path, params, true).map_err(|e| {
+        let opened_file: OpenFile = self.open_file(&options, path, params).map_err(|e| {
             // Windows says of a folder only that access to it is denied.
             let name = path.to_string_lossy().into_owned();
             if self.absolute_path(path).is_dir() {

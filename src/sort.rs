@@ -15,7 +15,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
 use crate::input::Source;
 use crate::stop::{Here, Watched, caught, check as check_stop, turn};
@@ -1749,7 +1749,7 @@ impl<SE: ShellExtensions> Io<'_, '_, SE> {
             Watched(self.context.stdin()).read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: -: {}", os_error_text(&e))))?;
             return Ok(data);
         }
-        if let Some(file) = input_device(self.context, name) {
+        if let Some(file) = named_stream(self.context, name) {
             Watched(file)
                 .read_to_end(&mut data)
                 .map_err(|e| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
@@ -1851,21 +1851,21 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         }
         return check(&io, &o.files[0], c == b'c', o.eol, &order).map_err(|Fatal(m)| Stop::Fatal(m));
     }
-    for name in o.files.iter().filter(|n| *n != "-" && input_device(io.context, n).is_none()) {
+    for name in o.files.iter().filter(|n| *n != "-" && named_stream(io.context, n).is_none()) {
         if let Err(e) = crate::system::readable(&io.path(name)) {
             return Err(Stop::Fatal(format!("cannot read: {}: {}", maybe_quote(name), os_error_text(&e))));
         }
     }
     let output = match &o.output {
         None => None,
-        Some(name) => match device(io.context, name) {
+        Some(name) => match named_stream(io.context, name) {
             Some(file) => Some((name.clone(), Output::Device(file))),
             None => {
                 let path = io.path(name);
                 let opened = if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
                     Err(io::Error::other("Is a directory"))
                 } else {
-                    OpenOptions::new().write(true).create(true).truncate(false).open(&path).about(&path)
+                    OpenOptions::new().write(true).create(true).truncate(false).open(&path).about_file(&path)
                 };
                 let file = opened.map_err(|e| Stop::Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
                 Some((name.clone(), Output::File(file)))

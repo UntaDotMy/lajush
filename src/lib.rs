@@ -125,6 +125,7 @@ pub mod strings;
 pub(crate) mod system;
 pub mod tail;
 pub mod tar;
+pub mod text;
 mod text_out;
 pub mod timeout;
 pub mod toml_text;

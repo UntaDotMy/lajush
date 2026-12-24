@@ -303,21 +303,19 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     }
 
     /// Opens the given file, using the context of this shell and the provided execution parameters.
+    /// Where the path names a regular file that is open already, that is opened anew, as Linux does
+    /// it: it's read from its start, or cut off if it's to be written anew.
     ///
     /// # Arguments
     ///
     /// * `options` - The options to use opening the file.
     /// * `path` - The path to the file to open; may be relative to the shell's working directory.
     /// * `params` - Execution parameters.
-    /// * `is_input` - Whether it's opened to be read. As in bash, a regular file is then read from
-    ///   its start, where the path names an open one that was read already. Output goes on where
-    ///   the open file is: bash would cut it off there.
     pub(crate) fn open_file(
         &self,
         options: &std::fs::OpenOptions,
         path: impl AsRef<Path>,
         params: &ExecutionParameters,
-        is_input: bool,
     ) -> Result<openfiles::OpenFile, std::io::Error> {
         // Give platform-specific code a chance to handle special files
         // (e.g. /dev/null on Windows, which needs to open NUL instead).
@@ -333,13 +331,13 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         // reflect the shell's current execution fds, which can differ from the
         // host process fds after redirections like here-docs.
         if let Some(open_file) = params.named(self, path.as_ref())
-            && !(is_input && open_file.is_regular_file())
+            && !open_file.is_regular_file()
         {
             return Ok(open_file);
         }
 
         let file = self.limits.with_file_mask(|| options.open(&path_to_open));
-        let file = file.map_err(|e| crate::scripts::unix_error(&path_to_open, e))?;
+        let file = file.map_err(|e| crate::scripts::open_error(&path_to_open, e))?;
         Ok(file.into())
     }
 

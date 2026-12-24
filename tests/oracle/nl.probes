@@ -1,0 +1,81 @@
+nl words.txt
+nl list0e.txt nonl.txt
+nl -ba words.txt
+nl -ba list0e.txt nonl.txt
+nl -bn words.txt
+nl -bn list0e.txt nonl.txt
+nl -bt words.txt
+nl -bt list0e.txt nonl.txt
+nl -b p^f words.txt
+nl -b p^f list0e.txt nonl.txt
+nl -n ln words.txt
+nl -n ln list0e.txt nonl.txt
+nl -n rn words.txt
+nl -n rn list0e.txt nonl.txt
+nl -n rz words.txt
+nl -n rz list0e.txt nonl.txt
+nl -w 3 words.txt
+nl -w 3 list0e.txt nonl.txt
+nl -w 1 words.txt
+nl -w 1 list0e.txt nonl.txt
+nl -v 5 words.txt
+nl -v 5 list0e.txt nonl.txt
+nl -v -3 words.txt
+nl -v -3 list0e.txt nonl.txt
+nl -i 10 words.txt
+nl -i 10 list0e.txt nonl.txt
+nl -i -1 words.txt
+nl -i -1 list0e.txt nonl.txt
+nl -i 0 words.txt
+nl -i 0 list0e.txt nonl.txt
+nl -s : words.txt
+nl -s : list0e.txt nonl.txt
+nl -s '' words.txt
+nl -s '' list0e.txt nonl.txt
+nl -l 2 -ba words.txt
+nl -l 2 -ba list0e.txt nonl.txt
+nl -ba -l 3 words.txt
+nl -ba -l 3 list0e.txt nonl.txt
+nl --body-numbering=a --number-format=rz --number-width=4 words.txt
+nl --body-numbering=a --number-format=rz --number-width=4 list0e.txt nonl.txt
+printf 'a\n\\:\\:\\:\nh\n\\:\\:\nb\nc\n\\:\nf\n\\:\\:\\:\nh2\n\\:\\:\nd\n' | nl
+printf 'a\n\\:\\:\\:\nh\n\\:\\:\nb\nc\n\\:\nf\n\\:\\:\\:\nh2\n\\:\\:\nd\n' | nl -ha -fa
+printf 'a\n\\:\\:\\:\nh\n\\:\\:\nb\nc\n\\:\nf\n\\:\\:\\:\nh2\n\\:\\:\nd\n' | nl -p -ha
+printf 'a\nxyxy\nb\nxy\nc\n' | nl -d xy -fa
+printf 'a\nx:x:\nb\nx:\nc\n' | nl -d x -fa
+printf 'a\n\\:\\:\nb\n' | nl -d ''
+printf 'a\nabcabc\nb\n' | nl -d abc
+nl -b x words.txt; echo $?
+nl -b '' words.txt; echo $?
+nl -b 'p[' words.txt; echo $?
+nl -b 'p\(' words.txt; echo $?
+nl -b 'pf.v' words.txt
+nl -b 'p\(five\|one\)' words.txt
+nl -h x words.txt; echo $?
+nl -f x words.txt; echo $?
+nl -n x words.txt; echo $?
+nl -w 0 words.txt; echo $?
+nl -w x words.txt; echo $?
+nl -w -1 words.txt; echo $?
+nl -l 0 words.txt; echo $?
+nl -l -1 words.txt; echo $?
+nl -l 99999999999999999999 words.txt; echo $?
+nl -w 99999999999999999999 s1.txt; echo $?
+nl -v -99999999999999999999 s1.txt; echo $?
+nl -l x words.txt; echo $?
+nl -v x words.txt; echo $?
+nl -i x words.txt; echo $?
+nl -v 99999999999999999999 words.txt; echo $?
+nl -b x -n y words.txt; echo $?
+nl -v 9223372036854775806 words.txt; echo $?
+nl -q words.txt; echo $?
+nl nosuch words.txt; echo $?
+nl sub; echo $?
+nl - < words.txt
+nl empty.txt; echo $?
+nl -ba empty.txt; echo $?
+nl -w 2 -v 98 -ba words.txt
+nl -nrz -w 3 -v -2 -ba words.txt
+nl -ba -s ' | ' utf8.txt
+printf 'a\0b\nc\n' | nl | od -c
+printf '\n\n\n\n\n' | nl -ba -l 2

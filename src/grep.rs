@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, input_device, os_error_text, read_some};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, named_stream, os_error_text, read_some};
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
@@ -1575,7 +1575,7 @@ fn check(path: &Path) -> io::Result<()> {
 
 /// The text of a file, of patterns or of names. @param path: the file.
 fn read_text(path: &Path) -> io::Result<String> {
-    all_of(File::open(path).about(path)?)
+    all_of(File::open(path).about_file(path)?)
 }
 
 /// Runs `grep`; returns the status. @param context: the running command. @param o: its options.
@@ -1586,7 +1586,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     for source in &o.patterns {
         if let PatternSource::File(name) = source
             && name != "-"
-            && input_device(context, name).is_none()
+            && named_stream(context, name).is_none()
             && let Err(e) = check(&context.absolute_path(name))
         {
             complain(&format!("{name}: {}", os_error_text(&e)));
@@ -1624,7 +1624,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
                     Ok(std::mem::take(&mut pattern_stdin))
                 } else if name == "-" {
                     all_of(context.stdin())
-                } else if let Some(file) = input_device(context, name) {
+                } else if let Some(file) = named_stream(context, name) {
                     all_of(file)
                 } else {
                     read_text(&context.absolute_path(name))
@@ -1708,7 +1708,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
 
 /// What an operand names that is open already: standard input, a device or a descriptor of the shell. @param context: the running command. @param file: the operand.
 fn open_input<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, file: &str) -> Option<Box<dyn Read>> {
-    if file == "-" { Some(Box::new(context.stdin())) } else { input_device(context, file).map(|input| Box::new(input) as _) }
+    if file == "-" { Some(Box::new(context.stdin())) } else { named_stream(context, file).map(|input| Box::new(input) as _) }
 }
 
 /// The status for what ended `grep`. @param context: the running command. @param failure: what it was.

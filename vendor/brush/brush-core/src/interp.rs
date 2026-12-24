@@ -2484,13 +2484,8 @@ pub(crate) async fn setup_redirect(
                     }
 
                     let fd_num = specified_fd_num.unwrap_or(default_fd_if_unspecified);
-                    let is_input = matches!(
-                        kind,
-                        ast::IoFileRedirectKind::Read | ast::IoFileRedirectKind::ReadAndWrite
-                    );
-
                     let opened_file = shell
-                        .open_file(&options, &expanded_file_path, params, is_input)
+                        .open_file(&options, &expanded_file_path, params)
                         .map_err(|err| {
                             error::ErrorKind::RedirectionFailure(
                                 written_path,
@@ -2710,7 +2705,7 @@ fn setup_redirect_output_and_error_to(
         .append(append);
 
     let stdout_file = shell
-        .open_file(&file_options, &abs_file_path, params, false)
+        .open_file(&file_options, &abs_file_path, params)
         .map_err(|err| {
             error::ErrorKind::RedirectionFailure(
                 file_path.to_owned(),

@@ -25,7 +25,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use unicode_width::UnicodeWidthChar;
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, input_device, maybe_quote, os_error_text, quote, read_some, regular_file,
+    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, named_stream, os_error_text, quote, read_some, regular_file,
 };
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::input::{Room, Source};
@@ -616,7 +616,7 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
             }
         }
     } else {
-        let (read, streamed) = if let Some(file) = input_device(context, from) {
+        let (read, streamed) = if let Some(file) = named_stream(context, from) {
             (Watched(file).read_to_end(&mut bytes).map_err(|e| os_error_text(&e)), true)
         } else {
             let path = context.absolute_path(from);
@@ -655,7 +655,7 @@ fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> 
             None => Kind::Other,
         });
     }
-    if input_device(context, name).is_some() {
+    if named_stream(context, name).is_some() {
         return Some(Kind::Other);
     }
     let m = std::fs::metadata(context.absolute_path(name)).ok()?;
@@ -676,7 +676,7 @@ fn count_input<SE: ShellExtensions>(
         };
         return Ok((counts, error.map(|e| os_error_text(&e))));
     }
-    if let Some(mut file) = input_device(context, name) {
+    if let Some(mut file) = named_stream(context, name) {
         let (counts, error) = count_stream(&mut file, want);
         return Ok((counts, error.map(|e| os_error_text(&e))));
     }

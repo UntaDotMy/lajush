@@ -14,7 +14,7 @@
 //! exported variables and the working directory, reads nothing, and its
 //! errors go to `sed`'s. `--debug` prints GNU's annotations (`debug.c`).
 
-use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, device, input_device, move_over, os_error_text, remove};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, device, move_over, named_stream, os_error_text, remove};
 use crate::gnu_regex::{self, Syntax};
 use crate::input::{self, Room};
 use crate::posix_match::Regex;
@@ -113,7 +113,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
         let path = |name: &str| context.absolute_path(name);
         let device = |name: &str| device(&context, name);
         // @param name: a file to read.
-        let input = |name: &str| input_device(&context, name);
+        let input = |name: &str| named_stream(&context, name);
         // @param name: the variable.
         let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
         // @param command: its text.
@@ -132,7 +132,7 @@ struct Host<'h> {
     /// The open file a device name such as `/dev/null` stands for: see
     /// [`device`].
     device: &'h dyn Fn(&str) -> Option<OpenFile>,
-    /// The one that is read under such a name: see [`input_device`].
+    /// The one that is read under such a name: see [`named_stream`].
     input: &'h dyn Fn(&str) -> Option<OpenFile>,
     env: &'h dyn Fn(&str) -> Option<String>,
     /// Runs a command for `e`; returns its output.
@@ -1575,7 +1575,7 @@ impl<'h> Editor<'h> {
             None => {
                 let path = (self.host.path)(&name);
                 let file = File::create(&path)
-                    .about(&path)
+                    .about_file(&path)
                     .map_err(|e| Exit::panic(format!("couldn't open file {name}: {}", os_error_text(&e))))?;
                 Box::new(file)
             }

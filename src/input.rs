@@ -73,9 +73,9 @@ fn folder() -> io::Error {
     io::Error::new(io::ErrorKind::IsADirectory, "Is a directory")
 }
 
-/// Opens a file to read it. Windows does not open a folder, of which Unix says so when it is read: there this is what is said of it. @param path: where it is.
+/// Opens a file to read it; where it is a folder, that is what is said of it, on Windows too. @param path: where it is.
 pub(crate) fn open(path: &Path) -> io::Result<File> {
-    File::open(path).about(path).map_err(|e| if cfg!(windows) && path.is_dir() { folder() } else { e })
+    File::open(path).about_file(path)
 }
 
 thread_local! {

@@ -1,0 +1,108 @@
+base32 < /dev/null
+base32 s1.txt
+base32 words.txt
+base32 - < s1.txt
+base32 all.bin
+base32 -w 0 < /dev/null
+base32 -w 0 s1.txt
+base32 -w 0 words.txt
+base32 -w 0 - < s1.txt
+base32 -w 0 all.bin
+base32 -w 1 < /dev/null
+base32 -w 1 s1.txt
+base32 -w 1 words.txt
+base32 -w 1 - < s1.txt
+base32 -w 1 all.bin
+base32 -w 7 < /dev/null
+base32 -w 7 s1.txt
+base32 -w 7 words.txt
+base32 -w 7 - < s1.txt
+base32 -w 7 all.bin
+base32 -w 76 < /dev/null
+base32 -w 76 s1.txt
+base32 -w 76 words.txt
+base32 -w 76 - < s1.txt
+base32 -w 76 all.bin
+base32 -w 100 < /dev/null
+base32 -w 100 s1.txt
+base32 -w 100 words.txt
+base32 -w 100 - < s1.txt
+base32 -w 100 all.bin
+base32 --wrap=20 < /dev/null
+base32 --wrap=20 s1.txt
+base32 --wrap=20 words.txt
+base32 --wrap=20 - < s1.txt
+base32 --wrap=20 all.bin
+base32 nosuch; echo $?
+base32 sub; echo $?
+base32 a b; echo $?
+base32 -q; echo $?
+base32 -w; echo $?
+base32 -w x s1.txt; echo $?
+base32 -w -1 s1.txt; echo $?
+base32 -w 1K s1.txt; echo $?
+base32 -w '' s1.txt; echo $?
+base32 -w 99999999999999999999999 s1.txt
+base32 -d < /dev/null
+base32 s1.txt | base32 -d
+base32 -w 5 all.bin | base32 -d | cksum
+base32 -w 0 all.bin | base32 --decode | cksum
+base32 all.bin | tr '\n' ' ' | base32 -di | cksum
+base32 all.bin | tr '\n' ' ' | base32 -d | cksum
+base32 -d s1.txt | od -c; echo ${PIPESTATUS[0]}
+base32 -di s1.txt | od -c; echo ${PIPESTATUS[0]}
+base32 -d -i words.txt | od -c; echo ${PIPESTATUS[0]}
+base32 --decode --ignore-garbage utf8.txt | od -c; echo ${PIPESTATUS[0]}
+base32 -d nosuch; echo $?
+base32 -d sub; echo $?
+seq 5000 | base32 | cksum
+seq 5000 | base32 -w 0 | base32 -d | cksum
+yes abc | head -c 100000 | base32 -w 10 | cksum
+printf '%b' 'ME======' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'ME======' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRA====' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRA====' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG===' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG===' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZA=' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZA=' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDF' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDF' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFR' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFR' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'ME' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'ME' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'M' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'M' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MF======' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MF======' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRB====' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRB====' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG==' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG==' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'me======' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'me======' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'mfrggzdf' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'mfrggzdf' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDFME======MFRGG===' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDFME======MFRGG===' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRG\nG===\n' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRG\nG===\n' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG!==' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGG!==' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '1' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '1' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '8' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '8' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '0' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '0' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDF\n' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDF\n' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '========' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' '========' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'M=======' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'M=======' | base32 -di | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDFMZTWQ2LK' | base32 -d | od -c; echo ${PIPESTATUS[1]}
+printf '%b' 'MFRGGZDFMZTWQ2LK' | base32 -di | od -c; echo ${PIPESTATUS[1]}

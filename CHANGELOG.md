@@ -746,6 +746,15 @@ published version.
   `Not a directory`, not `No such file or directory`. So is a folder given for a file
   (`awk -f folder`, `patch -i folder`, `sort --random-source=folder`):
   `Is a directory`, not `Permission denied`.
+- 19 tools for text and bytes too: `base32`, `base64`, `basenc`, `comm`,
+  `expand`, `fmt`, `fold`, `join`, `nl`, `od`, `paste`, `shuf`, `split`, `sum`,
+  `tac`, `tee`, `truncate`, `unexpand` and `yes`. CI replays 1,513 answers that
+  GNU's 9.12 gave; the bundled copies gave another one to 344 of them, and to 149
+  of those another result or status. `fmt` and `paste` lost the files after one
+  that is missing, `fold`, `split`, `tac` and `join` refused an option given
+  twice, `fmt` often broke lines elsewhere, `base64 -d` of a text cut short
+  gave nothing of it, and `od -tfL` printed 0 for what is no number. Each call
+  started a process.
 - `du` and `df` as well. The bundled `du` ended in a crash in folders some
   thousand levels deep, took twice as long as the native one, and answered 109
   of 396 random command lines otherwise than it; now none, and `du -sh /usr`
@@ -798,9 +807,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,836
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,579
-  are answered as by bash, the other 257 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,849
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,593
+  are answered as by bash, the other 256 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -931,6 +940,8 @@ published version.
     what lajush itself has open: `[ -p /dev/stdin ]` in a pipeline was false,
     `[ -e /dev/fd/9 ]` true, `read x < /dev/fd/5` took lajush's own output, and
     `fetch -o /dev/stdout` wrote past the command's. They work on Windows too.
+    A regular file behind such a name is opened anew, as on Linux: `> /dev/stdout`
+    or `tee /dev/stdout` cuts it off, where the output used to be added to it.
   - **`fc`, `history` and `enable`.** `fc` can edit and run commands again (`-e`,
     `-s`), and `history` reads files, takes ranges and expands `!!`, `!N` and
     `!text` (`-r`, `-n`, `-p`, `-d 2-5`). In a script both failed, also after

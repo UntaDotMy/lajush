@@ -1,0 +1,50 @@
+shuf empty.txt; echo $?
+shuf -i 5-5
+shuf -e a
+shuf -e
+shuf -n 0 s1.txt; echo $?
+shuf -n 0 nosuch; echo $?
+shuf -i 1-10 | sort -n | tr '\n' ' '
+shuf -i 1-10 -n 3 | wc -l
+shuf -i 1-10 -n 20 | wc -l
+shuf -i 1-3 -r -n 7 | wc -l
+shuf -e a b c | sort
+shuf -e a b c -n 2 | wc -l
+shuf -e -n 2 a b c | wc -l
+shuf s1.txt | sort
+shuf - < s1.txt | sort
+shuf < s1.txt | sort
+shuf -n 2 s1.txt | wc -l
+shuf -n 2 -n 3 -i 1-10 | wc -l
+shuf -z -e a b | tr '\0' '\n' | sort
+shuf -z s1.txt | od -c
+shuf nonl.txt | sort
+shuf -r -n 5 empty.txt; echo $?
+shuf -r -n 0 empty.txt; echo $?
+shuf -i 3-1; echo $?
+shuf -i 2-1; echo $?
+shuf -i x-3; echo $?
+shuf -i 1; echo $?
+shuf -i 1-x; echo $?
+shuf -i 1-3x; echo $?
+shuf -i -1-3; echo $?
+shuf -i 1-2 -i 3-4; echo $?
+shuf -i 1-2 -e a; echo $?
+shuf -i 1-2 s1.txt; echo $?
+shuf -n x s1.txt; echo $?
+shuf -n -1 s1.txt; echo $?
+shuf -q; echo $?
+shuf s1.txt s2.txt; echo $?
+shuf nosuch; echo $?
+shuf sub; echo $?
+shuf -o n1 s1.txt; sort n1; rm n1
+shuf -o n1 -o n2 s1.txt; echo $?
+shuf -o n1/x s1.txt; echo $?
+shuf -o s0 -e x; cat s0; rm s0
+shuf --random-source=nosuch -e a b; echo $?
+shuf --random-source=empty.txt -e a b; echo $?
+shuf --random-source=a --random-source=b -e a b; echo $?
+shuf --repeat -n 2 -e a
+shuf --head-count=1 --echo b
+shuf --input-range=7-7
+cp s1.txt n1; shuf n1 -o n1; sort n1; rm n1

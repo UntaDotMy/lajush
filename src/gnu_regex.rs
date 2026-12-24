@@ -101,7 +101,17 @@ pub(crate) fn parse(pattern: &str, syntax: Syntax, ignore_case: bool, chars: Cha
 /// Reads a `sed` pattern, as GNU sed compiles it: the pattern space may hold several lines, so `.` and negated classes match a newline and `^` and `$` anchor at the ends of the whole space, unless `multiline` (the `M` flag) makes them line-wise. Groups capture, numbered by their opening; the count of groups comes back with the pattern. An ERE repetition with nothing to repeat, or a `)` with no group, is an error, as in glibc.
 /// @param pattern: it. @param syntax: how it is written. @param ignore_case: whether it takes no notice of case. @param multiline: the `M` flag. @param chars: what a character is.
 pub(crate) fn parse_sed(pattern: &str, syntax: Syntax, ignore_case: bool, multiline: bool, chars: Chars) -> Result<Parsed, String> {
-    let mut p = Parser::new(pattern, syntax, ignore_case, Some(SedMode { multiline }), chars);
+    parse_space(pattern, syntax, ignore_case, SedMode { multiline, is_wide: !multiline }, chars)
+}
+
+/// Reads a basic pattern as `tac` compiles it: `^` and `$` anchor at every line, `.` does not match a line end, and `[^…]` does. @param pattern: it. @param chars: what a character is.
+pub(crate) fn parse_tac(pattern: &str, chars: Chars) -> Result<Parsed, String> {
+    parse_space(pattern, Syntax::Basic, false, SedMode { multiline: true, is_wide: true }, chars)
+}
+
+/// Reads a pattern for a text that may hold several lines. @param pattern: it. @param syntax: how it is written. @param ignore_case: whether it takes no notice of case. @param mode: what line ends mean to it. @param chars: what a character is.
+fn parse_space(pattern: &str, syntax: Syntax, ignore_case: bool, mode: SedMode, chars: Chars) -> Result<Parsed, String> {
+    let mut p = Parser::new(pattern, syntax, ignore_case, Some(mode), chars);
     p.capture = true;
     let hir = p.whole()?;
     Ok(Parsed { hir, groups: p.groups, backrefs: p.backrefs, chars })
@@ -112,6 +122,8 @@ pub(crate) fn parse_sed(pattern: &str, syntax: Syntax, ignore_case: bool, multil
 struct SedMode {
     /// The `M` flag.
     multiline: bool,
+    /// Whether a negated class matches a line end.
+    is_wide: bool,
 }
 
 /// What an atom is, for the repetition operators after it.
@@ -238,7 +250,7 @@ impl Parser {
     fn class(&self, set: ClassUnicode, negated: bool) -> Hir {
         let strip_newline = match self.sed {
             None => true,
-            Some(m) => negated && m.multiline,
+            Some(m) => negated && !m.is_wide,
         };
         class_hir(set, negated, self.ignore_case, strip_newline, self.kind)
     }
@@ -550,7 +562,7 @@ impl Parser {
         Ok(Some((min as u32, max.map(|m| m as u32))))
     }
 
-    /// A bracket expression, after its `[`.
+    /// A bracket expression, after its `[`. One of which nothing else is there gets the words of glibc's own reader, except in `grep`, which has its own for all.
     fn bracket(&mut self) -> Result<Hir, String> {
         const UNMATCHED: &str = "Unmatched [, [^, [:, [., or [=";
         let negated = self.peek() == Some('^');
@@ -564,7 +576,9 @@ impl Parser {
         let starts_colon = self.peek() == Some(':');
         let (mut ends_colon, mut not_colon, mut not_plain) = (false, false, false);
         loop {
-            let Some(c) = self.peek() else { return Err(UNMATCHED.into()) };
+            let Some(c) = self.peek() else {
+                return Err(if first && self.sed.is_some() { "Invalid regular expression" } else { UNMATCHED }.into());
+            };
             if c == ']' && !first {
                 self.at += 1;
                 break;

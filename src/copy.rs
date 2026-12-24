@@ -395,13 +395,8 @@ impl<'a, 'b> Copier<'a, 'b> {
         turn.is_operand() && self.o.make == Make::Copy && !self.o.moves && (cfg!(windows) || self.follows(turn))
     }
 
-    /// The stream that is copied, if the operand stands for one that is no file. @param name: the operand; @param turn: where in the work it comes up.
-    fn source(&self, name: &Name, turn: Turn<'_>) -> Option<OpenFile> {
-        if self.has_streams(turn) { self.io.input_file(&name.shown) } else { None }
-    }
-
-    /// The stream that is copied to, if the operand stands for one. @param name: the operand; @param turn: where in the work it comes up.
-    fn sink(&self, name: &Name, turn: Turn<'_>) -> Option<OpenFile> {
+    /// The stream that is copied, or copied to, if the operand stands for one that is no file. @param name: the operand; @param turn: where in the work it comes up.
+    fn stream(&self, name: &Name, turn: Turn<'_>) -> Option<OpenFile> {
         if self.has_streams(turn) { self.io.shell_file(&name.shown) } else { None }
     }
 
@@ -470,7 +465,7 @@ impl<'a, 'b> Copier<'a, 'b> {
     /// Looks at a file and at its new place; or gives what came of it already. @param from: the file; @param to: its new place; @param turn: where in the work it comes up.
     fn case<'c>(&mut self, from: &'c Name, to: &'c Name, turn: Turn<'c>) -> Result<Case<'c>, Came> {
         let shown = from.quoted();
-        let meta = match Self::look(from, self.source(from, turn), self.follows(turn)) {
+        let meta = match Self::look(from, self.stream(from, turn), self.follows(turn)) {
             Ok(meta) => meta,
             Err(e) => return Err(self.fail(&format!("cannot stat {shown}"), Some(&e)).into()),
         };
@@ -489,7 +484,7 @@ impl<'a, 'b> Copier<'a, 'b> {
             return Ok(case);
         }
         let is_itself = self.is_replaced_itself(&case.meta);
-        match Self::look(to, if is_itself { None } else { self.sink(to, turn) }, !is_itself) {
+        match Self::look(to, if is_itself { None } else { self.stream(to, turn) }, !is_itself) {
             Ok(there) => case.old = Some(there),
             Err(e) if e.kind() == io::ErrorKind::NotFound => case.is_new = true,
             Err(e) if is_link_loop(&e) && !is_itself && self.o.is_forced => {}
@@ -967,7 +962,7 @@ impl<'a, 'b> Copier<'a, 'b> {
     /// Copies what is in a file, but not to where only a link leads: Windows would follow it. @param case: the file.
     fn content(&mut self, case: &mut Case<'_>) -> Result<Came, Undone> {
         let (from, to) = (case.from.quoted(), case.to.quoted());
-        let input = match self.source(case.from, case.turn) {
+        let input = match self.stream(case.from, case.turn) {
             Some(stream) => End::Stream(stream),
             None => match file::open_input(&case.from.path, self.o.follow != Follow::Never) {
                 Ok(input) => End::File(input),
@@ -1010,7 +1005,7 @@ impl<'a, 'b> Copier<'a, 'b> {
     fn output(&mut self, case: &mut Case<'_>) -> Result<(End, u32), Undone> {
         let (to, path) = (case.to.quoted(), &case.to.path);
         if !case.is_new {
-            if let Some(stream) = self.sink(case.to, case.turn) {
+            if let Some(stream) = self.stream(case.to, case.turn) {
                 let _ = self.io.out.flush();
                 return Ok((End::Stream(stream), 0));
             }
@@ -1222,9 +1217,9 @@ fn is_there(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::AlreadyExists
 }
 
-/// Whether a folder was to go into itself. @param e: the error it was not renamed for.
+/// Whether a folder was to go into itself. Unix says so by this error; Windows has it for much else, so there [`file::rename_new`] compares the names and gives it without a number. @param e: the error it was not renamed for.
 fn is_into_itself(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::InvalidInput
+    e.kind() == io::ErrorKind::InvalidInput && (cfg!(unix) || e.raw_os_error().is_none())
 }
 
 /// Whether what is in the new place is why a file could not get that name. @param e: the error.
