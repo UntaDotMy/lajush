@@ -238,18 +238,20 @@ fn stat_open(p: &Path, access: u32) -> HANDLE {
     let w = wide(p); unsafe { CreateFileW(w.as_ptr(), access, 7, null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, null_mut()) }
 }
 
+const HOLDERS: [(&str, &str); 4] = [
+    ("another process holds it to append", "import sys;f=open('FILE','a');f.write('x');f.flush();print('ok',flush=True);sys.stdin.read()"),
+        ("another process holds it to read", "import sys;f=open('FILE');print('ok',flush=True);sys.stdin.read()"),
+        ("another process has it mapped, handle open", "import sys,mmap;f=open('FILE','r+b');m=mmap.mmap(f.fileno(),0);print('ok',flush=True);sys.stdin.read()"),
+        ("another process has it mapped, no handle", "import sys,ctypes as c;k=c.WinDLL('kernel32');k.CreateFileW.restype=k.CreateFileMappingW.restype=k.MapViewOfFile.restype=c.c_void_p;k.MapViewOfFile.argtypes=[c.c_void_p,c.c_ulong,c.c_ulong,c.c_ulong,c.c_size_t];k.CloseHandle.argtypes=[c.c_void_p];k.CreateFileMappingW.argtypes=[c.c_void_p,c.c_void_p,c.c_ulong,c.c_ulong,c.c_ulong,c.c_void_p];h=k.CreateFileW('FILE',0xC0000000,7,None,3,0,None);m=k.CreateFileMappingW(h,None,4,0,0,None);v=k.MapViewOfFile(m,2,0,0,0);k.CloseHandle(m);k.CloseHandle(h);c.memmove(v,b'zz',2);print('ok',flush=True);sys.stdin.read()"),
+];
+
 fn in_use(tmp: &Path) {
     let p = tmp.join("used.txt"); fs::write(&p, vec![b'a'; 50_000]).unwrap();
     let me = std::process::id() as usize;
     let show = |what: &str| { let a = stat_open(&p, FILE_READ_ATTRIBUTES); let b = stat_open(&p, GENERIC_READ); println!("  {what}: by attributes {:?}, by reading {:?}, me {me}", users(a).map_err(|e| format!("{e:x}")), users(b).map_err(|e| format!("{e:x}"))); unsafe { CloseHandle(a); CloseHandle(b); } };
     show("nobody else");
     let py = |code: &str| { let mut c = std::process::Command::new("python"); c.arg("-c").arg(code.replace("FILE", &p.display().to_string().replace('\\', "/"))).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()); let mut c = c.spawn().unwrap(); let mut b = [0u8; 2]; c.stdout.as_mut().unwrap().read(&mut b).unwrap(); c };
-    for (what, code) in [
-        ("another process holds it to append", "import sys;f=open('FILE','a');f.write('x');f.flush();print('ok',flush=True);sys.stdin.read()"),
-        ("another process holds it to read", "import sys;f=open('FILE');print('ok',flush=True);sys.stdin.read()"),
-        ("another process has it mapped, handle open", "import sys,mmap;f=open('FILE','r+b');m=mmap.mmap(f.fileno(),0);print('ok',flush=True);sys.stdin.read()"),
-        ("another process has it mapped, no handle", "import sys,ctypes as c;k=c.WinDLL('kernel32');k.CreateFileW.restype=k.CreateFileMappingW.restype=k.MapViewOfFile.restype=c.c_void_p;k.MapViewOfFile.argtypes=[c.c_void_p,c.c_ulong,c.c_ulong,c.c_ulong,c.c_size_t];k.CloseHandle.argtypes=[c.c_void_p];k.CreateFileMappingW.argtypes=[c.c_void_p,c.c_void_p,c.c_ulong,c.c_ulong,c.c_ulong,c.c_void_p];h=k.CreateFileW('FILE',0xC0000000,7,None,3,0,None);m=k.CreateFileMappingW(h,None,4,0,0,None);v=k.MapViewOfFile(m,2,0,0,0);k.CloseHandle(m);k.CloseHandle(h);c.memmove(v,b'zz',2);print('ok',flush=True);sys.stdin.read()"),
-    ] { let mut c = py(code); println!("   (its id {})", c.id()); show(what); drop(c.stdin.take()); c.wait().unwrap(); show("  gone"); }
+    for (what, code) in HOLDERS { let mut c = py(code); println!("   (its id {})", c.id()); show(what); drop(c.stdin.take()); c.wait().unwrap(); show("  gone"); }
     let files: Vec<PathBuf> = (0..500).map(|i| { let q = tmp.join(format!("u{i}")); fs::write(&q, "x").unwrap(); q }).collect();
     let held: Vec<HANDLE> = files.iter().map(|f| stat_open(f, GENERIC_READ)).collect();
     println!("  asking who uses 500 files: {}", med(|| for h in &held { let _ = users(*h); }));
@@ -284,6 +286,42 @@ fn wide_ids(tmp: &Path, vol: &str) {
     println!("  40 listings with wide ids: {}", med(|| { let mut buf = vec![0u64; 8192]; for _ in 0..40 { let h = stat_open(&dir, FILE_LIST_DIRECTORY | SYNCHRONIZE); unsafe { let mut io: IO_STATUS_BLOCK = zeroed(); let mut n = 0; while NtQueryDirectoryFile(h, null_mut(), None, null(), &mut io, buf.as_mut_ptr().cast(), 65536, FileIdExtdBothDirectoryInformation, false, null(), false) == 0 { n += 1; } assert!(n > 0); CloseHandle(h); } } }));
 }
 
+/// Whether a read oplock is granted, and by what error it's refused.
+fn oplock(h: HANDLE, level: u32) -> String { unsafe {
+    let mut i: REQUEST_OPLOCK_INPUT_BUFFER = zeroed(); i.StructureVersion = 1; i.StructureLength = size_of::<REQUEST_OPLOCK_INPUT_BUFFER>() as u16; i.RequestedOplockLevel = level; i.Flags = 1;
+    let mut o: Box<REQUEST_OPLOCK_OUTPUT_BUFFER> = Box::new(zeroed()); let mut ov: Box<OVERLAPPED> = Box::new(zeroed()); ov.hEvent = CreateEventW(null(), 1, 0, null()); let mut n = 0;
+    let ok = DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, (&raw const i).cast(), size_of::<REQUEST_OPLOCK_INPUT_BUFFER>() as u32, (&raw mut *o).cast(), size_of::<REQUEST_OPLOCK_OUTPUT_BUFFER>() as u32, &mut n, &mut *ov);
+    let e = GetLastError();
+    let said = if ok != 0 { "done at once".into() } else if e == ERROR_IO_PENDING { "granted".into() } else { format!("refused {e}") };
+    if ok == 0 && e == ERROR_IO_PENDING { CancelIoEx(h, &*ov); GetOverlappedResult(h, &*ov, &mut n, 1); }
+    CloseHandle(ov.hEvent); said
+} }
+
+fn over(p: &Path, access: u32) -> HANDLE { let w = wide(p); unsafe { CreateFileW(w.as_ptr(), access, 7, null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED | FILE_FLAG_BACKUP_SEMANTICS, null_mut()) } }
+
+fn close_record(h: HANDLE) -> Result<i64, u32> { let mut usn = 0i64; let mut n = 0; if unsafe { DeviceIoControl(h, FSCTL_WRITE_USN_CLOSE_RECORD, null(), 0, (&raw mut usn).cast(), 8, &mut n, null_mut()) } == 0 { Err(unsafe { GetLastError() }) } else { Ok(usn) } }
+
+fn three(tmp: &Path, vol: &str) {
+    let j = Journal::new(vol, FILE_TRAVERSE, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL).unwrap();
+    let p = tmp.join("lock.txt"); fs::write(&p, vec![b'a'; 50_000]).unwrap();
+    let show = |what: &str| { for (access, name) in [(FILE_READ_ATTRIBUTES | SYNCHRONIZE, "attributes"), (GENERIC_READ, "read")] { let h = over(&p, access); println!("  {what}, by {name}: R {}, RH {}, RW {}", oplock(h, 1), oplock(h, 3), oplock(h, 5)); unsafe { CloseHandle(h); } } };
+    show("nobody else");
+    for (what, code) in HOLDERS {
+        let mut c = std::process::Command::new("python"); c.arg("-c").arg(code.replace("FILE", &p.display().to_string().replace('\\', "/"))).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()); let mut c = c.spawn().unwrap(); let mut b = [0u8; 2]; let _ = c.stdout.as_mut().unwrap().read(&mut b).unwrap();
+        show(what); drop(c.stdin.take()); c.wait().unwrap();
+    }
+    let files: Vec<PathBuf> = (0..500).map(|i| { let q = tmp.join(format!("v{i}")); fs::write(&q, "x").unwrap(); q }).collect();
+    println!("  500 files opened and closed: {}", med(|| for f in &files { let h = over(f, GENERIC_READ); unsafe { CloseHandle(h); } }));
+    println!("  with an oplock asked for: {}", med(|| for f in &files { let h = over(f, GENERIC_READ); oplock(h, 1); unsafe { CloseHandle(h); } }));
+    println!("close records");
+    for access in [FILE_READ_ATTRIBUTES | SYNCHRONIZE, GENERIC_READ, GENERIC_WRITE] { let h = stat_open(&p, access); println!("  access {access:x}: {:?}", close_record(h)); unsafe { CloseHandle(h); } }
+    let g = OpenOptions::new().append(true).open(&p).unwrap(); let r = File::open(&p).unwrap();
+    for i in 0..3 { (&g).write_all(b"b").unwrap(); println!("  write {i}: usn {}, record {:x?}", usn_of(&r), one(&j, usn_of(&r))); (&g).write_all(b"b").unwrap(); println!("   again: usn {}", usn_of(&r)); println!("   close record {:?}, then usn {}, record {:x?}", close_record(r.as_raw_handle()), usn_of(&r), one(&j, usn_of(&r))); }
+    let hs: Vec<HANDLE> = files.iter().map(|f| stat_open(f, GENERIC_READ)).collect();
+    println!("  500 close records: {}", med(|| for h in &hs { let _ = close_record(*h); }));
+    println!("  500 last usns: {}", med(|| for f in &files { let f = File::open(f).unwrap(); usn_of(&f); }));
+}
+
 fn stores() {
     let n = 24 << 20; let data = vec![b'q'; n];
     println!("  24 MB scanned in own memory: {}", med(|| { std::hint::black_box(memchr(&data)); }));
@@ -311,12 +349,17 @@ fn main() {
     }
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
-    if mode == "low" { unsafe {
+    if mode == "three" {
+        let tmp = std::env::temp_dir().join(format!("usnprobe{}", std::process::id())); fs::create_dir_all(&tmp).unwrap(); three(&tmp, "C:\\");
+        if let Some(d) = args.next() { println!("on {d}"); let t = PathBuf::from(format!("{d}\\probe3")); if fs::create_dir_all(&t).is_ok() { three(&t, &format!("{d}\\")); } else { println!("  not allowed there"); } }
+        let _ = fs::remove_dir_all(&tmp); return;
+    }
+    if mode == "low" { let rest = args.next().unwrap_or("run".into()); unsafe {
         let mut t = null_mut(); OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut t);
         let mut sid = [0u8; 68]; let mut n = 68; CreateWellKnownSid(WinBuiltinAdministratorsSid, null_mut(), sid.as_mut_ptr().cast(), &mut n);
         let deny = SID_AND_ATTRIBUTES { Sid: sid.as_mut_ptr().cast(), Attributes: 0 }; let mut r = null_mut();
         println!("restricted token: {}", CreateRestrictedToken(t, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 1, &deny, 0, null(), 0, null(), &mut r));
-        let exe = std::env::current_exe().unwrap(); let mut cmd = wide(format!("\"{}\" run", exe.display()));
+        let exe = std::env::current_exe().unwrap(); let mut cmd = wide(format!("\"{}\" {rest}", exe.display()));
         let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed();
         let ok = CreateProcessAsUserW(r, null(), cmd.as_mut_ptr(), null(), null(), 1, 0, null(), null(), &si, &mut pi);
         println!("started: {ok} {}", if ok == 0 { GetLastError() } else { 0 });
