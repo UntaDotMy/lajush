@@ -796,6 +796,8 @@ the numbers.
   moment, as virus scanners read every new program. They gave up at once with
   "being used by another process", and an installation could be left without its
   `bash.exe`.
+- `umask` is there on Windows too, as in Git Bash: a script that begins with
+  `umask 077` said "command not found". It keeps the mask; files have no such bits.
 - On Windows, `mv folder new/` works also while Windows Defender puts a new version
   of itself in place. For those ten seconds Windows refused a folder's new name
   with a `/` at its end, and `mv` said "Invalid argument".
@@ -1059,6 +1061,10 @@ the numbers.
   time limit too, where it came half a second later, and a file that `sed -i`,
   `gzip` or `zip` had not finished goes with it. `docs/file-tools.md` names the
   few things that still cannot be stopped.
+- `for i in {1..100000000}` and `echo {a,b}{a,b}…` stop at their time limit as
+  well, and so do words made of millions of lines, `$(cat FILE)`, and
+  `${x//a/b}` in a long text. Braces filled the memory after the reply had
+  come, until the system ended the server.
 - What awk's `system()` and pipes and sed's `e` run belongs to the job that awk
   or sed is part of, so `kill %1` ends it.
 - `$!` is the ID of the last job started with `&`; it was empty. `$(jobs -p)`

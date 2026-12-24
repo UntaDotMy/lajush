@@ -5481,7 +5481,7 @@
 {"run": "echo | { read -ei foo x; echo \"[$x] $?\"; }", "out": "[] 0\n", "status": 0, "err": false},
 {"run": "x='\\!'; echo \"${x@P}\"", "out": "1\n", "status": 0, "err": false},
 {"run": "x='\\t'; echo \"${x@P}\" | tr 0-9 9", "out": "99:99:99\n", "status": 0, "err": false},
-{"run": "x='\\T \\@ \\A'; echo \"${x@P}\" | tr 0-9 9", "out": "99:99:99 99:99 AM 99:99\n", "status": 0, "err": false},
+{"run": "x='\\T \\@ \\A'; echo \"${x@P}\" | tr 0-9 9 | tr P A", "out": "99:99:99 99:99 AM 99:99\n", "status": 0, "err": false},
 {"run": "echo \"$BASH_EXECUTION_STRING\"", "out": "echo \"$BASH_EXECUTION_STRING\"\n", "status": 0, "err": false},
 {"run": "BASH_ARGV0=foo; echo $0 $BASH_ARGV0", "out": "foo foo\n", "status": 0, "err": false},
 {"run": "jobs -x echo a; echo $?", "out": "a\n0\n", "status": 0, "err": false},

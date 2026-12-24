@@ -4716,11 +4716,11 @@ fn env_runs_the_tools_of_lajush() {
     );
 }
 
-/// Scripts tell Windows by the answers of `uname`, which are those of Git's bash, and by `$OSTYPE`, which is the `msys` that it has said up to Git 2.55; since then it says `cygwin`.
+/// Scripts tell Windows by the answers of `uname`, which are those of Git's bash, as `umask` is, and by `$OSTYPE`, which is the `msys` that it has said up to Git 2.55; since then it says `cygwin`.
 #[cfg(windows)]
 #[test]
 fn the_system_is_named_as_in_git_bash() {
-    let script = "uname -s; uname -o; uname | cut -d- -f1";
+    let script = "uname -s; uname -o; uname | cut -d- -f1; umask 077; umask; umask -S";
     let git = Command::new(r"C:\Program Files\Git\bin\bash.exe").args(["-c", script]).output().expect("Git is there on the runners");
     let own = lajush_in(&fresh_dir("system_name"), &["run", script]);
     assert_eq!(own.stdout, String::from_utf8_lossy(&git.stdout), "{}", String::from_utf8_lossy(&git.stderr));
@@ -5282,6 +5282,7 @@ fn a_busy_command_ends_with_its_job() {
     // @param command: a command to give zeros without an end. On Windows only lajush's own commands know `/dev/zero`, so `cat` reads it there.
     let zeros = |command: &str| if cfg!(windows) { format!("cat /dev/zero | {command}") } else { format!("{command} < /dev/zero") };
     let [tr, rg] = ["tr a b", "rg -a x -"].map(zeros);
+    let braces = format!("echo {}", "{,}".repeat(60));
     let busy = [
         "while :; do :; done",
         "f() { until false; do test a = b; done; }; f",
@@ -5307,6 +5308,10 @@ fn a_busy_command_ends_with_its_job() {
         "awk 'BEGIN { while (1) print 1 }' | xargs -n1 echo",
         "while ((1)); do x=1; done",
         "for ((;;)); do x=1; done",
+        "for i in {1..1000000000000}; do :; done",
+        "echo {1..1000000000000}",
+        braces.as_str(),
+        "x=$(seq 3000000); for i in $x; do :; done; echo ${x//1/a b}; while :; do :; done",
     ];
     // @param command: a busy command.
     let ended = |command: &str| format!("{{ {command}; }} > {reader} & sleep 0.1; kill %1; {look}");
@@ -5325,7 +5330,8 @@ fn the_documentation_names_every_command() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs").join("commands.md")).unwrap();
     let section = text.split("## Every command, by name").nth(1).and_then(|rest| rest.split("\n## ").next()).unwrap();
     let mut listed: Vec<&str> = Vec::new();
-    for line in section.lines().filter(|line| line.starts_with("- **") && (cfg!(windows) || !line.contains("on Windows only"))) {
+    let other = if cfg!(windows) { "on Linux only" } else { "on Windows only" };
+    for line in section.lines().filter(|line| line.starts_with("- **") && !line.contains(other)) {
         let names = line.rsplit_once(": ").unwrap().1.trim_end_matches('.');
         listed.extend(names.split(", ").map(|name| name.trim_matches('`')));
     }

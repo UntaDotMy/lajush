@@ -14,6 +14,7 @@
 //! at the very end closes the field before it but does not open an empty one after it.
 
 use super::{Expansion, ExpansionPiece, WordField};
+use crate::stack;
 
 /// Where the splitter is relative to the field boundaries it has emitted.
 enum SplitState {
@@ -48,7 +49,8 @@ const fn is_ifs_whitespace(c: char) -> bool {
 /// Splits an expansion's fields on the characters in `ifs`, following bash's rules
 /// (see the module docs). Only [`ExpansionPiece::Splittable`] text is examined;
 /// quoted text and the word's own literal text always stay in the field they are in.
-pub(super) fn split_fields(ifs: &str, expansion: Expansion) -> Vec<WordField> {
+/// Lets others have a turn at each field, as a file of millions of lines makes as many.
+pub(super) async fn split_fields(ifs: &str, expansion: Expansion) -> Vec<WordField> {
     let mut fields: Vec<WordField> = vec![];
     let mut current_field = WordField::new();
     let has_hard_delimiter = ifs.chars().any(|c| !is_ifs_whitespace(c));
@@ -90,6 +92,10 @@ pub(super) fn split_fields(ifs: &str, expansion: Expansion) -> Vec<WordField> {
                             }
                             state = SplitState::InField;
                             continue;
+                        }
+
+                        if stack::is_pause_due() {
+                            tokio::task::consume_budget().await;
                         }
 
                         // A delimiter. What it does depends on whether it is soft
@@ -161,7 +167,7 @@ mod tests {
             fields: fields.into_iter().map(WordField).collect(),
             ..Expansion::default()
         };
-        split_fields(ifs, expansion)
+        futures::executor::block_on(split_fields(ifs, expansion))
             .into_iter()
             .map(|field| field.0)
             .collect()
