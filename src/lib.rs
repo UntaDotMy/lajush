@@ -26,11 +26,13 @@ pub mod cp;
 pub mod cut;
 pub mod cygpath;
 pub mod date;
+mod desk;
 mod df;
 pub mod diff;
 pub mod dos2unix;
 mod du;
 pub mod engine;
+pub mod env;
 pub(crate) mod exec_core;
 pub mod fd;
 pub mod fetch;
@@ -73,6 +75,7 @@ pub mod mktemp;
 pub(crate) mod mode;
 mod mounts;
 pub mod mv;
+pub mod nohup;
 mod orphans;
 #[cfg(unix)]
 mod os_signals;
@@ -93,10 +96,12 @@ pub mod pipe;
 #[path = "pipe_unix.rs"]
 pub mod pipe;
 pub(crate) mod pipe_reader;
+pub(crate) mod pool;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;
 pub mod proto;
+pub mod provenance;
 #[cfg(windows)]
 pub mod ps;
 pub mod psub;
@@ -121,6 +126,7 @@ pub mod strings;
 pub(crate) mod system;
 pub mod tail;
 pub mod tar;
+pub mod text;
 mod text_out;
 pub mod timeout;
 pub mod toml_text;
@@ -128,7 +134,9 @@ pub(crate) mod tool;
 pub mod touch;
 pub mod tr;
 pub mod tree;
+pub mod uname;
 pub mod uniq;
+mod unread;
 pub mod unzip;
 pub mod update;
 pub mod usage;
@@ -148,5 +156,19 @@ pub mod zip;
 /// name must never be one of these (checked by a test in [`bundled`]); the
 /// CLI rejects any other first argument that is not a bundled name.
 /// `worker` and `timeout-run` are internal: lajush starts itself with them.
-pub const SUBCOMMANDS: &[&str] =
-    &["--help", "--version", "core", "hook", "install", "mcp", "run", "run_batch", "timeout-run", "uninstall", "update", "usage", "worker"];
+pub const SUBCOMMANDS: &[&str] = &[
+    "--help",
+    "--version",
+    "core",
+    "hook",
+    "install",
+    "mcp",
+    "run",
+    "run_batch",
+    "timeout-run",
+    "uninstall",
+    "update",
+    "usage",
+    "verify",
+    "worker",
+];

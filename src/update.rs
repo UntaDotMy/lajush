@@ -1,46 +1,5 @@
-//! Automatic updates within a release lane (see [`crate::stamp`]).
-//!
-//! Releases are the GitHub releases of `UntaDotMy/lajush`, each carrying
-//! `lajush.exe` (Windows), `lajush-linux-x86_64` (Linux) and `SHA256SUMS`.
-//! A build updates only to a later release of its own lane; a `dev` build
-//! (one built from source, not by the release workflow) never updates.
-//!
-//! The MCP server checks for one in the background at most once an hour, and
-//! again each hour it keeps running
-//! ([`CHECK_EVERY`], or `LAJUSH_UPDATE_CHECK_SECS`), downloads it with curl (Windows' own `curl.exe`; on
-//! Unix the system's), and checks it
-//! against the release's `SHA256SUMS`.
-//!
-//! A release install is versioned (see [`crate::layout`]): one directory
-//! per version under `<prefix>/lib/lajush`, with a plain-text pointer file
-//! naming the current one, and the program on PATH is a launcher that
-//! starts the version the pointer names. A checked download is staged into
-//! its own version directory, and the pointer is swapped to it at once: the
-//! swap is atomic, running processes keep their old version, and every new
-//! process is the new one. The previous version stays on disk, so `lajush
-//! update --rollback` puts it back with the same swap. A running relay
-//! server picks a swapped-in version up at its next request. `lajush
-//! update` does the same at once. `LAJUSH_UPDATE=off` turns automatic
-//! updates off.
-//!
-//! A single-file install (no versioned layout yet) still updates the old
-//! way: the download waits beside the program as `lajush.exe.update`, the
-//! next server start puts it in the program's place (the old program is
-//! kept as `lajush.exe.old` until a later start removes it) and runs it in
-//! its own place, once no other process runs the same program file. `lajush
-//! update` and `lajush install` move a release build in a `bin` directory
-//! into the versioned layout first (see [`ensure_layout`]).
-//!
-//! The `bash.exe`/`sh.exe` copies beside the program are updated with it:
-//! in the versioned layout they are copies of the launcher, which
-//! dispatches through the pointer, so they are made sure to exist rather
-//! than replaced; beside a single-file install each copy of the old program
-//! becomes a copy of the new one (a copy elsewhere is not; a symbolic link
-//! follows by itself). A copy is moved aside to `<copy>.old` first, so one
-//! that runs goes on.
-//!
-//! The checksums come from the same release as the program, so they catch a
-//! damaged download, not a forged release: the release itself is trusted.
+//! Automatic updates within a release lane (see [`crate::stamp`]): a later release's program is downloaded with curl, checked against what this repository's release workflow signed ([`crate::provenance`]), and put in place beside the version that runs ([`crate::layout`]).
+//! How it goes, for a versioned and for a single-file install, is told in `docs/releases.md` ("Updating").
 
 use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
@@ -72,8 +31,6 @@ const PROGRAM: &str = "lajush-linux-aarch64";
     all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
 const PROGRAM: &str = "lajush-unreleased";
-/// The checksums' asset name in a release.
-const SUMS: &str = "SHA256SUMS";
 /// How often the MCP server looks for an update.
 pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// Least the update check may be set to (`LAJUSH_UPDATE_CHECK_SECS`): five
@@ -262,11 +219,11 @@ fn grew(before: Option<u64>, now: Option<u64>) -> bool {
 struct Found {
     release: Release,
     program: String,
-    sums: String,
+    attestation: Option<String>,
 }
 
-/// The newest release after `current` on its lane in GitHub's list of
-/// `releases`, if it has both files. Drafts don't count.
+/// The newest release after `current` on its lane in GitHub's list of `releases`, if it has this system's program. Drafts don't count.
+/// @param current: the release to go on from. @param releases: the list.
 fn newest(current: &Release, releases: &serde_json::Value) -> Option<Found> {
     let mut best: Option<Found> = None;
     for r in releases.as_array()? {
@@ -280,20 +237,11 @@ fn newest(current: &Release, releases: &serde_json::Value) -> Option<Found> {
         let url = |name: &str| {
             r["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?["browser_download_url"].as_str().map(str::to_owned)
         };
-        if let (Some(program), Some(sums)) = (url(PROGRAM), url(SUMS)) {
-            best = Some(Found { release, program, sums });
+        if let Some(program) = url(PROGRAM) {
+            best = Some(Found { release, program, attestation: url(crate::provenance::ASSET) });
         }
     }
     best
-}
-
-/// The checksum `sums` (`sha256sum` output) gives for `name`.
-fn sum_for(sums: &str, name: &str) -> Option<String> {
-    sums.lines().find_map(|line| {
-        let (sum, file) = line.split_once(' ')?;
-        let file = file.strip_prefix(['*', ' ']).unwrap_or(file);
-        (file == name && sum.len() == 64).then(|| sum.to_ascii_lowercase())
-    })
 }
 
 /// The SHA-256 of `bytes` in hexadecimal. @param bytes: what to hash.
@@ -317,7 +265,7 @@ pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
     }
 }
 
-/// Downloads `url` into `part`, and checks it against `want` (the checksum the release's `SHA256SUMS` gives for it). A download that does not match is taken away. A part left by an earlier run is resumed only when it is of this download: the caller removes a stale one first.
+/// Downloads `url` into `part`, and checks it against `want` (the checksum the release's attestation gives for it). A download that does not match is taken away. A part left by an earlier run is resumed only when it is of this download: the caller removes a stale one first.
 /// @param url: the download. @param part: the file it goes to. @param want: its checksum. @param tag: the release, for messages.
 fn download_checked(url: &str, part: &Path, want: &str, tag: &str) -> Result<(), String> {
     fetch(url, Some(part))?;
@@ -453,16 +401,24 @@ fn stage_single(exe: &Path, url: &str, want: &str, tag: &str) -> Result<(), Stri
     rename_own(&part, &staged(exe)).map_err(|e| format!("cannot keep the update: {e}"))
 }
 
-/// Looks for a later release of `current`'s lane and, if there is one,
-/// downloads and checks it, leaving it beside `exe` as `<exe>.update`,
-/// or in its version directory when `exe` is in the versioned layout.
+/// The checksum of this system's program in the release `found`, by what the release workflow signed: a release changed afterwards, or one made anywhere else, is refused before its program is downloaded.
+/// @param found: the release. @param fetch: reads the file at an address.
+fn attested_sum(found: &Found, fetch: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<String, String> {
+    // @param why: what is wrong with it.
+    let refused = |why: String| format!("the update to {} is refused: {why}", found.release.tag());
+    let Some(url) = &found.attestation else { return Err(refused(format!("it has no {}", crate::provenance::ASSET))) };
+    crate::provenance::checksum_of(&fetch(url)?, PROGRAM).map_err(|why| {
+        refused(format!("{}: {why}. The installer in the README puts the newest release in place", crate::provenance::ASSET))
+    })
+}
+
+/// Looks for a later release of `current`'s lane and, if there is one, downloads and checks it, leaving it beside `exe` as `<exe>.update`, or in its version directory when `exe` is in the versioned layout.
+/// @param exe: the installed program. @param current: the release it is.
 fn check_and_stage(exe: &Path, current: &Release) -> Result<Option<Release>, String> {
     let list = fetch(RELEASES, None)?;
     let list: serde_json::Value = serde_json::from_slice(&list).map_err(|e| format!("cannot read the release list: {e}"))?;
     let Some(found) = newest(current, &list) else { return Ok(None) };
-    let sums = fetch(&found.sums, None)?;
-    let want = sum_for(&String::from_utf8_lossy(&sums), PROGRAM)
-        .ok_or_else(|| format!("{} lists no checksum for {PROGRAM}", found.release.tag()))?;
+    let want = attested_sum(&found, |url| fetch(url, None))?;
     if let Some(root) = crate::layout::root_for(exe) {
         stage_version(&root, &found.release, &found.program, &want)?;
     } else {
@@ -1045,34 +1001,47 @@ mod tests {
 
     #[test]
     fn the_newest_later_release_of_the_lane_wins() {
-        let both = [PROGRAM, SUMS];
+        let both = [PROGRAM, crate::provenance::ASSET];
         let list = json!([
             release("v0.0.1-alpha.9", false, &both),
             release("v0.0.1-alpha.12", true, &both),
-            release("v0.0.1-alpha.11", false, &[PROGRAM]),
+            release("v0.0.1-alpha.13", false, &[crate::provenance::ASSET]),
+            release("v0.0.1-alpha.11", false, &both),
             release("v0.0.1-alpha.10", false, &both),
             release("v0.0.2-beta.1", false, &both),
             release("v0.0.1-alpha.3", false, &both),
             release("not-a-tag", false, &both),
         ]);
         let found = newest(&tag("v0.0.1-alpha.4"), &list).unwrap();
-        assert_eq!(found.release, tag("v0.0.1-alpha.10"));
-        assert_eq!(found.program, format!("https://x/v0.0.1-alpha.10/{PROGRAM}"));
-        assert_eq!(found.sums, "https://x/v0.0.1-alpha.10/SHA256SUMS");
-        assert_eq!(newest(&tag("v0.0.1-alpha.10"), &list), None);
+        assert_eq!(found.release, tag("v0.0.1-alpha.11"));
+        assert_eq!(found.program, format!("https://x/v0.0.1-alpha.11/{PROGRAM}"));
+        assert_eq!(found.attestation.as_deref(), Some("https://x/v0.0.1-alpha.11/lajush.sigstore.json"));
+        assert_eq!(newest(&tag("v0.0.1-alpha.11"), &list), None);
         assert_eq!(newest(&tag("v0.0.1"), &list), None);
     }
 
     #[test]
-    fn checksums_are_read_as_sha256sum_writes_them() {
-        let a = "a".repeat(64);
-        let b = "B".repeat(64);
-        let sums = format!("{a}  other.exe\n{b} *lajush.exe\n");
-        assert_eq!(sum_for(&sums, "lajush.exe"), Some("b".repeat(64)));
-        assert_eq!(sum_for(&sums, "other.exe"), Some(a));
-        assert_eq!(sum_for(&sums, "missing.exe"), None);
-        assert_eq!(sum_for("abc  lajush.exe\n", "lajush.exe"), None);
+    fn a_checksum_is_the_one_of_the_standard() {
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn a_release_without_this_repository_s_attestation_is_refused() {
+        // @param attestation: its address.
+        let found = |attestation: Option<&str>| Found {
+            release: tag("v0.0.12"),
+            program: "https://x/program".to_owned(),
+            attestation: attestation.map(str::to_owned),
+        };
+        let none = attested_sum(&found(None), |url| panic!("nothing is read, not {url}")).unwrap_err();
+        assert_eq!(none, "the update to v0.0.12 is refused: it has no lajush.sigstore.json");
+        let other = attested_sum(&found(Some("https://x/lajush.sigstore.json")), |url| {
+            assert_eq!(url, "https://x/lajush.sigstore.json");
+            Ok(include_bytes!("../tests/data/codegraphV-v0.0.16.sigstore.json").to_vec())
+        });
+        assert!(other.unwrap_err().contains("it was not made by this repository's release workflow"));
+        let unread = attested_sum(&found(Some("https://x/lajush.sigstore.json")), |_| Err("cannot fetch it".to_owned()));
+        assert_eq!(unread.unwrap_err(), "cannot fetch it");
     }
 
     #[test]

@@ -1,0 +1,57 @@
+comm s1.txt s2.txt; echo $?
+comm u1.txt u2.txt; echo $?
+comm -1 s1.txt s2.txt; echo $?
+comm -1 u1.txt u2.txt; echo $?
+comm -2 s1.txt s2.txt; echo $?
+comm -2 u1.txt u2.txt; echo $?
+comm -3 s1.txt s2.txt; echo $?
+comm -3 u1.txt u2.txt; echo $?
+comm -12 s1.txt s2.txt; echo $?
+comm -12 u1.txt u2.txt; echo $?
+comm -13 s1.txt s2.txt; echo $?
+comm -13 u1.txt u2.txt; echo $?
+comm -23 s1.txt s2.txt; echo $?
+comm -23 u1.txt u2.txt; echo $?
+comm -123 s1.txt s2.txt; echo $?
+comm -123 u1.txt u2.txt; echo $?
+comm --total s1.txt s2.txt; echo $?
+comm --total u1.txt u2.txt; echo $?
+comm -3 --total s1.txt s2.txt; echo $?
+comm -3 --total u1.txt u2.txt; echo $?
+comm --output-delimiter=, s1.txt s2.txt; echo $?
+comm --output-delimiter=, u1.txt u2.txt; echo $?
+comm --check-order s1.txt s2.txt; echo $?
+comm --check-order u1.txt u2.txt; echo $?
+comm --nocheck-order s1.txt s2.txt; echo $?
+comm --nocheck-order u1.txt u2.txt; echo $?
+comm s1.txt s1.txt; echo $?
+comm s1.txt empty.txt; echo $?
+comm empty.txt s2.txt; echo $?
+comm empty.txt empty.txt; echo $?
+comm nonl.txt nonl.txt; echo $?
+comm nonl.txt words.txt; echo $?
+comm s1.txt u1.txt; echo $?
+comm u1.txt s1.txt; echo $?
+comm s1.txt - < s2.txt
+comm - s2.txt < s1.txt
+comm s1.txt /dev/stdin < s2.txt
+comm s1.txt nosuch; echo $?
+comm nosuch s1.txt; echo $?
+comm nosuch nosuch2; echo $?
+comm s1.txt; echo $?
+comm; echo $?
+comm s1.txt s2.txt u1.txt; echo $?
+comm -4 s1.txt s2.txt; echo $?
+comm --output-delimiter s1.txt s2.txt; echo $?
+comm --output-delimiter=, --output-delimiter=, s1.txt s2.txt; echo $?
+comm --output-delimiter=, --output-delimiter=: s1.txt s2.txt; echo $?
+comm --output-delimiter= s1.txt s2.txt | od -c
+comm --output-delimiter=ab -1 s1.txt s2.txt
+comm --output-delimiter=: --total -12 s1.txt s2.txt
+comm -z s1.txt s2.txt | od -c
+comm --zero-terminated --total s1.txt s2.txt | od -c
+printf 'a\0b\0' > n1; printf 'b\0c' > n2; comm -z n1 n2 | od -c; rm n1 n2
+printf 'b\na\nc\n' > n1; comm n1 s1.txt; echo $?; comm --nocheck-order n1 s1.txt; echo $?; comm --check-order n1 s1.txt; echo $?; rm n1
+printf 'a\na\nb\n' > n1; printf 'a\nb\nb\n' > n2; comm n1 n2; comm --total n1 n2; rm n1 n2
+printf 'B\na\n' > n1; printf 'a\nB\n' > n2; comm n1 n2; echo $?; rm n1 n2
+comm sub s1.txt; echo $?

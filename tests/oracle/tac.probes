@@ -1,0 +1,70 @@
+tac s1.txt
+tac nonl.txt
+tac words.txt
+tac s1.txt nonl.txt s2.txt
+tac -b s1.txt
+tac -b nonl.txt
+tac -b words.txt
+tac -b s1.txt nonl.txt s2.txt
+tac -s a s1.txt
+tac -s a nonl.txt
+tac -s a words.txt
+tac -s a s1.txt nonl.txt s2.txt
+tac -b -s a s1.txt
+tac -b -s a nonl.txt
+tac -b -s a words.txt
+tac -b -s a s1.txt nonl.txt s2.txt
+tac -s '' s1.txt
+tac -s '' nonl.txt
+tac -s '' words.txt
+tac -s '' s1.txt nonl.txt s2.txt
+tac -r -s '[ae]' s1.txt
+tac -r -s '[ae]' nonl.txt
+tac -r -s '[ae]' words.txt
+tac -r -s '[ae]' s1.txt nonl.txt s2.txt
+tac -b -r -s '[ae]' s1.txt
+tac -b -r -s '[ae]' nonl.txt
+tac -b -r -s '[ae]' words.txt
+tac -b -r -s '[ae]' s1.txt nonl.txt s2.txt
+tac -r -s 'e*r' s1.txt
+tac -r -s 'e*r' nonl.txt
+tac -r -s 'e*r' words.txt
+tac -r -s 'e*r' s1.txt nonl.txt s2.txt
+tac -s ' ' s1.txt
+tac -s ' ' nonl.txt
+tac -s ' ' words.txt
+tac -s ' ' s1.txt nonl.txt s2.txt
+tac -s ab s1.txt
+tac -s ab nonl.txt
+tac -s ab words.txt
+tac -s ab s1.txt nonl.txt s2.txt
+tac empty.txt; echo $?
+tac nosuch s1.txt; echo $?
+tac s1.txt nosuch; echo $?
+tac - < s1.txt
+tac < s1.txt
+cat s1.txt | tac
+cat s1.txt | tac s2.txt - u1.txt
+tac -q s1.txt; echo $?
+tac -s; echo $?
+tac -r -s '[' s1.txt; echo $?
+tac -r -s '' s1.txt; echo $?
+tac -r -s 'x\|y' words.txt
+tac -r -s '\(p\)\1' s1.txt
+tac -r -s '^c' s1.txt | od -c
+tac -r -s 'y$' s1.txt | od -c
+tac -r -s '.' nonl.txt | od -c
+tac -r -s '[[:space:]]' words.txt | od -c
+tac -s 'pp' s1.txt | od -c
+tac -s "$(printf '\n')x" s1.txt; echo $?
+printf 'a\0b\0c' | tac -s '' | od -c
+printf 'a\0b\0c' | tac -b -s '' | od -c
+printf '1xx2xxx3' | tac -s xx | od -c
+printf '1xx2xxx3' | tac -r -s 'x*' | od -c
+printf '1xx2xxx3' | tac -r -s 'xx*' | od -c
+printf 'aXbYc' | tac -r -s '[XY]' | od -c
+printf '\n\na\n\n' | tac | od -c
+printf 'a' | tac | od -c
+printf 'a\nb' | tac | od -c
+tac --before --separator=e s1.txt | od -c
+tac --regex --separator='[r]' s1.txt | od -c

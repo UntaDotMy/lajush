@@ -92,14 +92,14 @@ pub fn dispatch(args: &[OsString]) -> Option<i32> {
     Some(quiet_broken_pipe(name, || func(args.to_vec())))
 }
 
-/// Runs a bundled command as a GNU program runs when its reader goes away
-/// (`seq 9 | od | head -1`): `SIGPIPE` ends it, with status 141 and no
-/// message. Unix: `SIGPIPE` is put back to its default, which Rust's runtime
-/// changed to ignored.
+/// Runs a bundled command as a GNU program runs when its reader goes away (`seq 9 | od | head -1`): `SIGPIPE` ends it, with status 141 and no message. `SIGPIPE` is put back to its default, which Rust's runtime changed to ignored, unless the shell ignores it (`trap '' PIPE`).
+/// @param _name: the command, which only Windows needs. @param run: the command's work. @returns its status.
 #[cfg(unix)]
 fn quiet_broken_pipe(_name: &str, run: impl FnOnce() -> i32) -> i32 {
-    // SAFETY: setting a signal's disposition to its default.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    if !crate::os_signals::ignored_at_start().contains(&libc::SIGPIPE) {
+        // SAFETY: setting a signal's disposition to its default.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     run()
 }
 
@@ -166,22 +166,11 @@ fn is_broken_pipe_message(line: &[u8], prefix: &str) -> bool {
 /// Commands whose arguments are text, not files (`echo`, `printf`, `expr`, `basename`, …), get theirs as written.
 const FILE_NAMES: &[&str] = &[
     "b2sum",
-    "base32",
-    "base64",
-    "basenc",
     "cksum",
-    "comm",
     "csplit",
     "dd",
     "dir",
-    "expand",
-    "fmt",
-    "fold",
-    "join",
     "md5sum",
-    "nl",
-    "od",
-    "paste",
     "pr",
     "ptx",
     "sha1sum",
@@ -190,14 +179,7 @@ const FILE_NAMES: &[&str] = &[
     "sha384sum",
     "sha512sum",
     "shred",
-    "shuf",
-    "split",
-    "sum",
-    "tac",
-    "tee",
-    "truncate",
     "tsort",
-    "unexpand",
     "vdir",
 ];
 

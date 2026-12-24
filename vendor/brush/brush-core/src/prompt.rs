@@ -158,7 +158,7 @@ fn format_prompt_piece(
         brush_parser::prompt::PromptPiece::TerminalDeviceBaseName => {
             sys::terminal::try_get_terminal_device_path()
                 .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
-                .unwrap_or_default()
+                .unwrap_or_else(|| "tty".to_owned())
         }
         brush_parser::prompt::PromptPiece::Time(time_fmt) => format_time(
             jiff::Timestamp::now().as_second(),
@@ -229,6 +229,7 @@ fn format_date(
 ) -> String {
     let fmt = match format {
         brush_parser::prompt::PromptDateFormat::WeekdayMonthDate => "%a %b %d",
+        brush_parser::prompt::PromptDateFormat::Custom(fmt) if fmt.is_empty() => "%X",
         brush_parser::prompt::PromptDateFormat::Custom(fmt) => fmt.as_str(),
     };
 

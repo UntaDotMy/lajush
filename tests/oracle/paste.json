@@ -1,0 +1,388 @@
+{
+  "oracle": {
+    "version": "paste (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/paste",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "paste s1.txt s2.txt",
+      "stdout": "apple\tbanana\ncherry\tcherry\ncherry\tdate\nfig\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste s1.txt s2.txt u1.txt",
+      "stdout": "apple\tbanana\tpear\ncherry\tcherry\tapple\ncherry\tdate\tzoo\nfig\t\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste nonl.txt s1.txt",
+      "stdout": "alpha beta\tapple\ngamma\tcherry\n\tcherry\n\tfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s s1.txt s2.txt",
+      "stdout": "apple\tcherry\tcherry\tfig\nbanana\tcherry\tdate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s s1.txt s2.txt u1.txt",
+      "stdout": "apple\tcherry\tcherry\tfig\nbanana\tcherry\tdate\npear\tapple\tzoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s nonl.txt s1.txt",
+      "stdout": "alpha beta\tgamma\napple\tcherry\tcherry\tfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d , s1.txt s2.txt",
+      "stdout": "apple,banana\ncherry,cherry\ncherry,date\nfig,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d , s1.txt s2.txt u1.txt",
+      "stdout": "apple,banana,pear\ncherry,cherry,apple\ncherry,date,zoo\nfig,,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d , nonl.txt s1.txt",
+      "stdout": "alpha beta,apple\ngamma,cherry\n,cherry\n,fig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d , s1.txt s2.txt",
+      "stdout": "apple,cherry,cherry,fig\nbanana,cherry,date\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d , s1.txt s2.txt u1.txt",
+      "stdout": "apple,cherry,cherry,fig\nbanana,cherry,date\npear,apple,zoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d , nonl.txt s1.txt",
+      "stdout": "alpha beta,gamma\napple,cherry,cherry,fig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d ',;' s1.txt s2.txt",
+      "stdout": "apple,banana\ncherry,cherry\ncherry,date\nfig,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d ',;' s1.txt s2.txt u1.txt",
+      "stdout": "apple,banana;pear\ncherry,cherry;apple\ncherry,date;zoo\nfig,;\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d ',;' nonl.txt s1.txt",
+      "stdout": "alpha beta,apple\ngamma,cherry\n,cherry\n,fig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d ',;' s1.txt s2.txt",
+      "stdout": "apple,cherry;cherry,fig\nbanana,cherry;date\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d ',;' s1.txt s2.txt u1.txt",
+      "stdout": "apple,cherry;cherry,fig\nbanana,cherry;date\npear,apple;zoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d ',;' nonl.txt s1.txt",
+      "stdout": "alpha beta,gamma\napple,cherry;cherry,fig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '' s1.txt s2.txt",
+      "stdout": "applebanana\ncherrycherry\ncherrydate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '' s1.txt s2.txt u1.txt",
+      "stdout": "applebananapear\ncherrycherryapple\ncherrydatezoo\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '' nonl.txt s1.txt",
+      "stdout": "alpha betaapple\ngammacherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d '' s1.txt s2.txt",
+      "stdout": "applecherrycherryfig\nbananacherrydate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d '' s1.txt s2.txt u1.txt",
+      "stdout": "applecherrycherryfig\nbananacherrydate\npearapplezoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s -d '' nonl.txt s1.txt",
+      "stdout": "alpha betagamma\napplecherrycherryfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\n' s1.txt s2.txt",
+      "stdout": "apple\nbanana\ncherry\ncherry\ncherry\ndate\nfig\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\n' s1.txt s2.txt u1.txt",
+      "stdout": "apple\nbanana\npear\ncherry\ncherry\napple\ncherry\ndate\nzoo\nfig\n\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\n' nonl.txt s1.txt",
+      "stdout": "alpha beta\napple\ngamma\ncherry\n\ncherry\n\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\t:' s1.txt s2.txt",
+      "stdout": "apple\tbanana\ncherry\tcherry\ncherry\tdate\nfig\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\t:' s1.txt s2.txt u1.txt",
+      "stdout": "apple\tbanana:pear\ncherry\tcherry:apple\ncherry\tdate:zoo\nfig\t:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\t:' nonl.txt s1.txt",
+      "stdout": "alpha beta\tapple\ngamma\tcherry\n\tcherry\n\tfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\0,' s1.txt s2.txt",
+      "stdout": "applebanana\ncherrycherry\ncherrydate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\0,' s1.txt s2.txt u1.txt",
+      "stdout": "applebanana,pear\ncherrycherry,apple\ncherrydate,zoo\nfig,\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\0,' nonl.txt s1.txt",
+      "stdout": "alpha betaapple\ngammacherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d 'é-' s1.txt s2.txt",
+      "stdout": "appleébanana\ncherryécherry\ncherryédate\nfigé\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d 'é-' s1.txt s2.txt u1.txt",
+      "stdout": "appleébanana-pear\ncherryécherry-apple\ncherryédate-zoo\nfigé-\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d 'é-' nonl.txt s1.txt",
+      "stdout": "alpha betaéapple\ngammaécherry\nécherry\néfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste s1.txt",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste - - < s1.txt",
+      "stdout": "apple\tcherry\ncherry\tfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste - - - < s1.txt",
+      "stdout": "apple\tcherry\tcherry\nfig\t\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s - < s1.txt",
+      "stdout": "apple\tcherry\tcherry\tfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste s1.txt - < s2.txt",
+      "stdout": "apple\tbanana\ncherry\tcherry\ncherry\tdate\nfig\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste - s1.txt - < s2.txt",
+      "stdout": "banana\tapple\tcherry\ndate\tcherry\t\n\tcherry\t\n\tfig\t\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\' s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "paste: delimiter list ends with an unescaped backslash: \\\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d 'a\\' s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "paste: delimiter list ends with an unescaped backslash: a\\\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\\\' s1.txt s2.txt",
+      "stdout": "apple\\banana\ncherry\\cherry\ncherry\\date\nfig\\\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\q' s1.txt s2.txt",
+      "stdout": "appleqbanana\ncherryqcherry\ncherryqdate\nfigq\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d '\\b\\f\\r\\v' s1.txt s2.txt u1.txt u2.txt s1.txt | od -c",
+      "stdout": "0000000   a   p   p   l   e  \\b   b   a   n   a   n   a  \\f   p   e   a\n0000020   r  \\r   k   i   w   i  \\v   a   p   p   l   e  \\n   c   h   e\n0000040   r   r   y  \\b   c   h   e   r   r   y  \\f   a   p   p   l   e\n0000060  \\r   b   a   n   a   n   a  \\v   c   h   e   r   r   y  \\n   c\n0000100   h   e   r   r   y  \\b   d   a   t   e  \\f   z   o   o  \\r   a\n0000120   p   p   l   e  \\v   c   h   e   r   r   y  \\n   f   i   g  \\b\n0000140  \\f  \\r  \\v   f   i   g  \\n\n0000147\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d; echo $?",
+      "stdout": "1\n",
+      "stderr": "paste: option requires an argument -- 'd'\nTry 'paste --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste -q s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "paste: invalid option -- 'q'\nTry 'paste --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste nosuch s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "paste: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste s1.txt nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "paste: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s nosuch s1.txt; echo $?",
+      "stdout": "apple\tcherry\tcherry\tfig\n1\n",
+      "stderr": "paste: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste sub s1.txt; echo $?",
+      "stdout": "\tapple\n\tcherry\n\tcherry\n\tfig\n1\n",
+      "stderr": "paste: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s sub s1.txt; echo $?",
+      "stdout": "\napple\tcherry\tcherry\tfig\n1\n",
+      "stderr": "paste: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "paste empty.txt s1.txt",
+      "stdout": "\tapple\n\tcherry\n\tcherry\n\tfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -s empty.txt s1.txt | od -c",
+      "stdout": "0000000  \\n   a   p   p   l   e  \\t   c   h   e   r   r   y  \\t   c   h\n0000020   e   r   r   y  \\t   f   i   g  \\n\n0000031\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste empty.txt empty.txt | od -c",
+      "stdout": "0000000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -z s1.txt s2.txt | od -c",
+      "stdout": "0000000   a   p   p   l   e  \\n   c   h   e   r   r   y  \\n   c   h   e\n0000020   r   r   y  \\n   f   i   g  \\n  \\t   b   a   n   a   n   a  \\n\n0000040   c   h   e   r   r   y  \\n   d   a   t   e  \\n  \\0\n0000055\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -sz s1.txt s2.txt | od -c",
+      "stdout": "0000000   a   p   p   l   e  \\n   c   h   e   r   r   y  \\n   c   h   e\n0000020   r   r   y  \\n   f   i   g  \\n  \\0   b   a   n   a   n   a  \\n\n0000040   c   h   e   r   r   y  \\n   d   a   t   e  \\n  \\0\n0000055\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\0' > n1; printf 'c\\0d' > n2; paste -z n1 n2 | od -c; paste -sz n1 n2 | od -c; rm n1 n2",
+      "stdout": "0000000   a  \\t   c  \\0   b  \\t   d  \\0\n0000010\n0000000   a  \\t   b  \\0   c  \\t   d  \\0\n0000010\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\nb' > n1; paste -s n1 | od -c; paste n1 n1 | od -c; rm n1",
+      "stdout": "0000000   a  \\t  \\t   b  \\n\n0000005\n0000000   a  \\t   a  \\n  \\t  \\n   b  \\t   b  \\n\n0000012\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste -d , -d ';' s1.txt s2.txt",
+      "stdout": "apple;banana\ncherry;cherry\ncherry;date\nfig;\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "paste --serial --delimiters=: s1.txt",
+      "stdout": "apple:cherry:cherry:fig\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

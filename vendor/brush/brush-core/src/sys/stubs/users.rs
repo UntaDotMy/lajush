@@ -41,10 +41,10 @@ pub(crate) fn get_user_group_ids() -> Result<Vec<u32>, error::Error> {
     Ok(vec![])
 }
 
-pub(crate) fn get_all_users() -> Result<Vec<String>, error::Error> {
-    Ok(vec![])
+pub(crate) const fn get_all_users() -> Vec<String> {
+    vec![]
 }
 
-pub(crate) fn get_all_groups() -> Result<Vec<String>, error::Error> {
-    Ok(vec![])
+pub(crate) const fn get_all_groups() -> Vec<String> {
+    vec![]
 }

@@ -171,8 +171,10 @@ fn list(specs: &[&str], out: &mut impl Write, err: &mut impl Write) -> bool {
         let known: Vec<_> = (1..=REAL_TIME[1]).filter_map(|n| Some((n, name(n)?))).collect();
         let mut text = String::new();
         for (at, (n, name)) in known.iter().enumerate() {
-            let ends_line = at % 5 == 4 || at + 1 == known.len();
-            text.push_str(&format!("{n:>2}) SIG{name}{}", if ends_line { '\n' } else { '\t' }));
+            text.push_str(&format!("{n:>2}) SIG{name}{}", if at % 5 == 4 { '\n' } else { '\t' }));
+        }
+        if text.ends_with('\t') {
+            text.push('\n');
         }
         let _ = out.write_all(text.as_bytes());
     }

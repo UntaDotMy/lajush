@@ -276,7 +276,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
         // @param name: the file; `/dev/fd/3` goes on where the open file is, as in gawk, and is not opened anew.
         let device = |name: &str| {
             let is_opened_anew = name.starts_with("/proc/");
-            if is_opened_anew { crate::builtin_io::input_device(&context, name) } else { crate::builtin_io::device(&context, name) }
+            if is_opened_anew { crate::builtin_io::named_stream(&context, name) } else { crate::builtin_io::device(&context, name) }
         };
         let shell = &*context.shell;
         let env: Vec<(String, String)> = shell
@@ -291,7 +291,7 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
         let exec = |command: &str| crate::popen::run(&context, command);
         // @param command: its text.
         let write_to = |command: &str| {
-            let (writer, running) = crate::popen::write_to(&context, command)?;
+            let (writer, running) = crate::popen::write_to(&context, command, &[])?;
             Ok(run::PipeChild { writer: Box::new(writer), wait: Box::new(|| running.wait()) })
         };
         // @param command: its text.
@@ -698,10 +698,10 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
                     let mut b = Vec::new();
                     file.read_to_end(&mut b).map(|_| b)
                 } else {
-                    let first = std::fs::read((io.path)(name));
+                    let first = crate::stop::read(&(io.path)(name));
                     match first {
                         Err(e) if matches!(piece, Piece::Include(_)) && !name.ends_with(".awk") => {
-                            std::fs::read((io.path)(&format!("{name}.awk"))).map_err(|_| e)
+                            crate::stop::read(&(io.path)(&format!("{name}.awk"))).map_err(|_| e)
                         }
                         r => r,
                     }

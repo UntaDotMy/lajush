@@ -104,6 +104,9 @@ pub struct ShellEnvironment {
     had_nesting_variable: bool,
     /// Whether [`IGNORED_FILES_VARIABLE`] was ever here, and so is worth looking for.
     had_ignored_files_variable: bool,
+    /// Whether this is what a program such as `env` hands on; see
+    /// [`ShellEnvironment::of_program`].
+    is_of_program: bool,
 }
 
 /// The variable a shell is in POSIX mode while it's set.
@@ -132,7 +135,22 @@ impl ShellEnvironment {
             had_posix_variable: false,
             had_nesting_variable: false,
             had_ignored_files_variable: false,
+            is_of_program: false,
         }
+    }
+
+    /// Returns a new shell environment that stands for what a program hands on to those that it
+    /// starts: `_` is a variable like the others, for only a shell sets it to a program's path.
+    pub fn of_program() -> Self {
+        Self {
+            is_of_program: true,
+            ..Self::new()
+        }
+    }
+
+    /// Whether it's from [`ShellEnvironment::of_program`].
+    pub(crate) const fn is_of_program(&self) -> bool {
+        self.is_of_program
     }
 
     /// Returns how many scopes deep the environment is.

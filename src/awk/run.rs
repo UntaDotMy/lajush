@@ -18,7 +18,7 @@ use super::array::{Array, Key, KeyRef};
 use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, SPECIALS, Source, Stmt, StmtKind, Var};
 use super::text::Text;
 use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
-use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
 use crate::gnu_regex::{self, Syntax};
 use crate::input;
 use crate::posix_match::Regex;
@@ -2758,7 +2758,7 @@ impl<'p> Interp<'p> {
                         } else {
                             let path = (self.host.path)(&name);
                             let file = if append { File::options().append(true).create(true).open(&path) } else { File::create(&path) };
-                            file.map(OpenFile::from)
+                            file.about_file(&path).map(OpenFile::from)
                         };
                         let file = match opened {
                             Ok(file) => file,

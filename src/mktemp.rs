@@ -230,7 +230,7 @@ fn tell(io: &mut Io, name: &str, options: &Options) -> u8 {
     std::mem::replace(&mut io.out, TextOut::with_capacity(0, Box::new(io::sink()))).discard();
     if !options.is_dry {
         let path = io.path(name);
-        let _ = if options.makes_folder { std::fs::remove_dir(path) } else { std::fs::remove_file(path) };
+        let _ = if options.makes_folder { crate::busy::remove_folder(&path) } else { crate::busy::remove_file(&path) };
     }
     if !options.is_quiet {
         io.complain("mktemp", &format!("write error: {}", os_error_text(&e)));

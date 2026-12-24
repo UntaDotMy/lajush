@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use brush_core::strftime::Moment;
 use jiff::tz::TimeZone;
 
-use crate::builtin_io::gnu_quote;
+use crate::builtin_io::{About, gnu_quote};
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::ls::quotef;
 use crate::tool::{Io, tool};
@@ -171,13 +171,16 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Source::Lines(name) => return lines(io, &name, &style),
         Source::Now => now(),
         Source::Resolution => (0, 1),
-        Source::ChangeOf(name) => match io.followed(&name).metadata().and_then(|meta| meta.modified()) {
-            Ok(time) => clock::since_1970(time),
-            Err(e) => {
-                io.complain_io("date", &quotef(&name), &e);
-                return 1;
+        Source::ChangeOf(name) => {
+            let path = io.followed(&name);
+            match path.metadata().and_then(|meta| meta.modified()).about(&path) {
+                Ok(time) => clock::since_1970(time),
+                Err(e) => {
+                    io.complain_io("date", &quotef(&name), &e);
+                    return 1;
+                }
             }
-        },
+        }
         Source::Text(text) => match when::meant(&text, now(), &style.zone) {
             Some(then) => then,
             None => return invalid(io, &text),

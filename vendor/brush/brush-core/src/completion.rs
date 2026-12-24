@@ -23,7 +23,7 @@ use itertools::Itertools;
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use strum::IntoEnumIterator;
 
@@ -182,9 +182,6 @@ pub enum CompleteOption {
     DirNames,
     /// Treat completions as filenames.
     FileNames,
-    /// Quote completions even if they aren't file names. Not yet implemented: it's
-    /// accepted and shown, but has no effect.
-    FullQuote,
     /// Suppress default auto-quotation of completions.
     NoQuote,
     /// Do not sort completions.
@@ -721,10 +718,6 @@ impl Spec {
             tracing::debug!(target: trace_categories::COMPLETION, "unimplemented: complete -o bashdefault");
         }
 
-        if options.get(CompleteOption::FullQuote) {
-            tracing::debug!(target: trace_categories::COMPLETION, "unimplemented: complete -o fullquote");
-        }
-
         // If we still have no candidates, and default completions were requested, then generate
         // those.
         if candidates.is_empty() && options.get(CompleteOption::Default) {
@@ -768,7 +761,7 @@ impl Spec {
                     shell
                         .env()
                         .iter()
-                        .filter(|(_, var)| var.value().is_array())
+                        .filter(|(_, var)| var.value().is_array() && has_value(shell, var))
                         .map(|(name, _)| name),
                     prefix,
                 ),
@@ -777,10 +770,14 @@ impl Spec {
                     interfaces::InputFunction::iter().map(<&'static str>::from),
                     prefix,
                 ),
-                // For now, we only have help topics for built-in commands.
-                CompleteAction::Builtin | CompleteAction::HelpTopic => {
+                CompleteAction::Builtin => {
                     let own = shell.builtins().iter().filter(|(_, of)| !of.is_program());
                     extend_matching(c, own.map(|(name, _)| name), prefix);
+                }
+                CompleteAction::HelpTopic => {
+                    let own = shell.builtins().iter().filter(|(_, of)| !of.is_program());
+                    let topics = own.map(|(name, _)| name).chain(SYNTAX_TOPICS);
+                    extend_matching(c, topics.sorted(), prefix);
                 }
                 CompleteAction::Command => c.extend(command_completions(shell, prefix)),
                 CompleteAction::Directory => {
@@ -811,7 +808,7 @@ impl Spec {
                     shell
                         .env()
                         .iter()
-                        .filter(|(_, var)| var.is_exported())
+                        .filter(|(_, var)| var.is_exported() && has_value(shell, var))
                         .map(|(name, _)| name),
                     prefix,
                 ),
@@ -824,15 +821,14 @@ impl Spec {
                     shell.funcs().iter().map(|(name, _)| name).sorted(),
                     prefix,
                 ),
-                CompleteAction::Group => extend_matching(c, users::get_all_groups()?, prefix),
-                // N.B. We only retrieve one hostname.
-                CompleteAction::HostName => extend_matching(
-                    c,
-                    sys::network::get_hostname()
-                        .ok()
-                        .map(|name| crate::rawbytes::os_text(&name).into_owned()),
-                    prefix,
-                ),
+                CompleteAction::Group => extend_matching(c, users::get_all_groups(), prefix),
+                CompleteAction::HostName => {
+                    let named = shell
+                        .env_str("HOSTFILE")
+                        .map(|file| shell.absolute_path(&*file));
+                    let file = named.unwrap_or_else(|| network_file("hosts"));
+                    extend_matching(c, host_names(&read_text(&file)), prefix);
+                }
                 CompleteAction::Job => extend_matching(
                     c,
                     shell.jobs().jobs.iter().map(|job| job.command_name()),
@@ -850,27 +846,29 @@ impl Spec {
                     prefix,
                 ),
                 CompleteAction::Service => {
-                    tracing::debug!(target: trace_categories::COMPLETION, "unimplemented: complete -A service");
+                    extend_matching(
+                        c,
+                        service_names(&read_text(&network_file("services"))),
+                        prefix,
+                    );
                 }
                 CompleteAction::SetOpt => extend_matching(
                     c,
                     namedoptions::options(namedoptions::ShellOptionKind::SetO)
                         .iter()
-                        .map(|option| option.name),
+                        .map(|option| option.name)
+                        .sorted(),
                     prefix,
                 ),
                 CompleteAction::ShOpt => extend_matching(
                     c,
                     namedoptions::options(namedoptions::ShellOptionKind::Shopt)
                         .iter()
-                        .map(|option| option.name),
+                        .map(|option| option.name)
+                        .sorted(),
                     prefix,
                 ),
-                CompleteAction::Signal => extend_matching(
-                    c,
-                    traps::TrapSignal::iterator().map(traps::TrapSignal::as_str),
-                    prefix,
-                ),
+                CompleteAction::Signal => extend_matching(c, traps::names(), prefix),
                 CompleteAction::Stopped => extend_matching(
                     c,
                     shell
@@ -881,9 +879,10 @@ impl Spec {
                         .map(|job| job.command_name()),
                     prefix,
                 ),
-                CompleteAction::User => extend_matching(c, users::get_all_users()?, prefix),
+                CompleteAction::User => extend_matching(c, users::get_all_users(), prefix),
                 CompleteAction::Variable => {
-                    extend_matching(c, shell.env().iter().map(|(name, _)| name), prefix);
+                    let set = shell.env().iter().filter(|(_, var)| has_value(shell, var));
+                    extend_matching(c, set.map(|(name, _)| name).sorted(), prefix);
                 }
             }
         }
@@ -929,6 +928,16 @@ async fn call_completion_command(
     shell.restore_command_status(status);
 
     Ok(output?.lines().map(str::to_owned).collect())
+}
+
+/// Returns whether a variable is set, as opposed to only declared.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `variable` - The variable.
+fn has_value(shell: &Shell<impl extensions::ShellExtensions>, variable: &ShellVariable) -> bool {
+    variable.resolve_value(shell).is_set()
 }
 
 /// Runs the completion function `function_name` (`complete -F`) to generate candidates for
@@ -1457,6 +1466,75 @@ fn extend_matching<S: AsRef<str>>(
             .filter(|name| name.as_ref().starts_with(prefix))
             .map(|name| name.as_ref().to_owned()),
     );
+}
+
+/// What `help` tells of besides the builtins.
+const SYNTAX_TOPICS: [&str; 15] = [
+    "%",
+    "(( ... ))",
+    "[[ ... ]]",
+    "case",
+    "coproc",
+    "for",
+    "for ((",
+    "function",
+    "if",
+    "select",
+    "time",
+    "until",
+    "variables",
+    "while",
+    "{ ... }",
+];
+
+/// Returns where the system keeps a list about the network.
+///
+/// # Arguments
+///
+/// * `name` - The list's name.
+fn network_file(name: &str) -> PathBuf {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        return PathBuf::from(root)
+            .join("System32\\drivers\\etc")
+            .join(name);
+    }
+    Path::new("/etc").join(name)
+}
+
+/// Returns a file's text; none if there's no such file.
+///
+/// # Arguments
+///
+/// * `path` - The file.
+fn read_text(path: &Path) -> String {
+    std::fs::read(path)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default()
+}
+
+/// Returns the names in a list of hosts. As in bash, what begins a line is an address if it
+/// begins with a digit.
+///
+/// # Arguments
+///
+/// * `list` - The list, as in `/etc/hosts`.
+fn host_names(list: &str) -> impl Iterator<Item = &str> {
+    list.lines().flat_map(|line| {
+        let line = line.split('#').next().unwrap_or_default();
+        let has_address = line.starts_with(|c: char| c.is_ascii_digit());
+        line.split_whitespace().skip(usize::from(has_address))
+    })
+}
+
+/// Returns the names in a list of services.
+///
+/// # Arguments
+///
+/// * `list` - The list, as in `/etc/services`.
+fn service_names(list: &str) -> impl Iterator<Item = &str> {
+    list.lines()
+        .filter_map(|line| line.split('#').next()?.split_whitespace().next())
 }
 
 async fn get_completions_using_basic_lookup(

@@ -66,13 +66,17 @@ pub struct Program {
 pub struct UnendedHereDocument {
     /// The line that would have ended it.
     pub delimiter: String,
-    /// The number of the line it was asked for on.
+    /// The number of the last line before it.
     pub line: usize,
+    /// The number of the input's last line.
+    pub last_line: usize,
 }
 
 impl Display for UnendedHereDocument {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { delimiter, line } = self;
+        let Self {
+            delimiter, line, ..
+        } = self;
         write!(
             f,
             "here-document at line {line} delimited by end-of-file (wanted `{delimiter}')"

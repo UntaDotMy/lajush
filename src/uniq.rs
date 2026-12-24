@@ -25,7 +25,7 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote,
+    About, BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote,
 };
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
@@ -463,7 +463,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     };
     let input = if o.input == "-" {
         Input::Stdin
-    } else if let Some(file) = input_device(context, &o.input) {
+    } else if let Some(file) = named_stream(context, &o.input) {
         Input::Device(file)
     } else {
         let path = context.absolute_path(&o.input);
@@ -476,11 +476,12 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     let result = if o.output == "-" {
         let mut out = TextOut::with_capacity(CHUNK, context.stdout());
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
-    } else if let Some(file) = device(context, &o.output) {
+    } else if let Some(file) = named_stream(context, &o.output) {
         let mut out = TextOut::with_capacity(CHUNK, file);
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
     } else {
-        match File::create(context.absolute_path(&o.output)) {
+        let path = context.absolute_path(&o.output);
+        match File::create(&path).about_file(&path) {
             Ok(file) => {
                 let mut out = TextOut::with_capacity(CHUNK, file);
                 read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))

@@ -10,13 +10,34 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, named_stream, os_error_text, system_file};
 use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 
+/// What opens but cannot be read: the reason, told once.
+struct Refuses(Option<io::Error>);
+
+impl Read for Refuses {
+    /// @param _room: stays as it is.
+    fn read(&mut self, _room: &mut [u8]) -> io::Result<usize> {
+        self.0.take().map_or(Ok(0), Err)
+    }
+}
+
+/// Lets a folder open as on Unix, where only reading it fails; Windows opens none. @param opened: what came of the opening.
+pub(crate) fn folder_opens(opened: io::Result<Box<dyn Read>>) -> io::Result<Box<dyn Read>> {
+    match opened {
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory => Ok(Box::new(Refuses(Some(e)))),
+        other => other,
+    }
+}
+
 /// Opens an input operand when it is called.
 pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
+
+/// Starts a command for its input to be written; it is given the variables beside those of the shell.
+type StartWriter<'a> = dyn Fn(&str, &[(&str, &str)]) -> Result<(io::PipeWriter, crate::popen::Running), String> + 'a;
 
 /// What a command reads and writes.
 pub(crate) struct Io<'a> {
@@ -38,10 +59,14 @@ pub(crate) struct Io<'a> {
     system: &'a dyn Fn() -> Option<PathBuf>,
     /// The system's program the command line was left to.
     left_to: Option<PathBuf>,
+    /// The status when standard output cannot be written to.
+    pub write_failed: u8,
     /// Whether every byte is a character, as in the `C` locale.
     pub counts_bytes: bool,
     /// The variables a command started here would get.
     pub environment: &'a dyn Fn() -> Vec<(String, String)>,
+    /// Starts a shell command to write to, with more variables: see [`crate::popen::write_to`].
+    pub write_to: &'a StartWriter<'a>,
 }
 
 impl Io<'_> {
@@ -55,11 +80,14 @@ impl Io<'_> {
         (self.followed)(name)
     }
 
-    /// Opens a file to be written from its start, or what the command has open under the name. @param name: the file.
+    /// Opens a file to be written from its start, or the pipe or device that the command has open under the name. @param name: the file.
     pub fn create(&self, name: &str) -> io::Result<Box<dyn Write>> {
         match self.shell_file(name) {
             Some(file) => Ok(Box::new(file)),
-            None => Ok(Box::new(File::create(self.followed(name))?)),
+            None => {
+                let path = self.followed(name);
+                Ok(Box::new(File::create(&path).about_file(&path)?))
+            }
         }
     }
 
@@ -105,24 +133,19 @@ impl Io<'_> {
         }
         let path = self.followed(name);
         Box::new(move || {
-            let source = Source::open(&path).map_err(|e| unix_error(&path, e))?;
+            let source = Source::open(&path)?;
             Ok(Box::new(Watched(source)))
         })
     }
 
     /// What reads a name that stands for a device or a descriptor of the shell, if it is one. @param name: an input operand.
     pub fn device(&self, name: &str) -> Option<Box<dyn Read>> {
-        self.input_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
+        self.shell_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
     }
 
-    /// The open file that a name stands for, if it names a device or a descriptor of the shell. @param name: an operand.
+    /// The open file that a name stands for, if it names a device or a descriptor of the shell; no regular file, which is opened by its path. @param name: an operand.
     pub fn shell_file(&self, name: &str) -> Option<OpenFile> {
         (self.open_device)(name)
-    }
-
-    /// What [`Io::shell_file`] gives, for a command that reads it: no regular file, which is opened by its path, as Linux does it, and so read from its start again. @param name: an input operand.
-    pub fn input_file(&self, name: &str) -> Option<OpenFile> {
-        self.shell_file(name).filter(|file| !file.is_regular_file())
     }
 
     /// The file standard input is, for the questions only the system answers; none for the shell's own streams.
@@ -140,7 +163,7 @@ impl Io<'_> {
         std::mem::replace(&mut self.stdin, Box::new(io::empty()))
     }
 
-    /// An input operand opened as [`Io::open`] does, and standard output to copy it to.
+    /// An input operand opened as [`Io::open`] does, and standard output to copy it to. A folder opens on every system, as on Unix, and refuses to be read.
     /// @param name: the file, or `-`.
     pub fn open_beside_out(&mut self, name: &str) -> io::Result<(Box<dyn Read + '_>, &mut dyn Write)> {
         let from: Box<dyn Read + '_> = if name == "-" {
@@ -148,8 +171,7 @@ impl Io<'_> {
         } else if let Some(device) = self.device(name) {
             device
         } else {
-            let path = self.followed(name);
-            Box::new(Watched(std::fs::File::open(&path).map_err(|e| unix_error(&path, e))?))
+            folder_opens(crate::input::open(&self.followed(name)).map(|file| Box::new(Watched(file)) as Box<dyn Read>))?
         };
         Ok((from, &mut self.out))
     }
@@ -180,7 +202,12 @@ impl Io<'_> {
     /// Says that standard output cannot be written to, and lets go of what it did not take, so that it is said once.
     /// @param tool: the name the command runs by; @param e: the error.
     pub fn complain_out(&mut self, tool: &str, e: &io::Error) {
+        self.let_go();
         self.complain_io(tool, "standard output", e);
+    }
+
+    /// Writes no more to standard output, not even what it has not taken yet.
+    pub fn let_go(&mut self) {
         std::mem::replace(&mut self.out, TextOut::with_capacity(0, Box::new(io::sink()))).discard();
     }
 
@@ -226,7 +253,7 @@ fn run_tool<SE: ShellExtensions>(
     run: fn(&mut Io, &[&str]) -> u8,
 ) -> Result<u8, PathBuf> {
     // @param name: the device.
-    let open_device = |name: &str| device(context, name);
+    let open_device = |name: &str| named_stream(context, name);
     // @param name: a file.
     let absolute = |name: &str| crate::builtin_io::own_path(context, name);
     // @param name: a file.
@@ -237,9 +264,11 @@ fn run_tool<SE: ShellExtensions>(
     let stdin_file = || context.try_fd(OpenFiles::STDIN_FD).and_then(system_file);
     let stdout_file = || context.try_fd(OpenFiles::STDOUT_FD).map(system_file).ok_or_else(|| io::Error::other("Bad file descriptor"));
     let environment = || {
-        let exported = context.shell.env().iter_exported();
-        exported.map(|(name, variable)| (name.clone(), variable.value().to_cow_str(context.shell).into_owned())).collect()
+        let itself = context.shell.find_first_executable_in_path(&context.command_name);
+        brush_core::commands::environment(context.shell, itself.as_deref())
     };
+    // @param command: the command. @param more: the variables.
+    let write_to = |command: &str, more: &[(&str, &str)]| crate::popen::write_to(context, command, more);
     let mut terminals = [false; 2];
     for (terminal, fd) in terminals.iter_mut().zip([OpenFiles::STDIN_FD, OpenFiles::STDOUT_FD]) {
         *terminal = context.try_fd(fd).is_some_and(|file| file.is_terminal());
@@ -259,8 +288,10 @@ fn run_tool<SE: ShellExtensions>(
         env: &env,
         system: &system,
         left_to: None,
+        write_failed: 1,
         counts_bytes: context.shell.programs_count_bytes(),
         environment: &environment,
+        write_to: &write_to,
     };
     let is_strict = io.env("POSIXLY_CORRECT").is_some();
     let status = crate::getopt::in_order(is_strict, || run(&mut io, args));
@@ -272,7 +303,7 @@ fn run_tool<SE: ShellExtensions>(
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => BROKEN_PIPE_STATUS,
         Err(e) => {
             io.complain(&context.command_name, &format!("write error: {}", os_error_text(&e)));
-            1
+            io.write_failed
         }
     })
 }

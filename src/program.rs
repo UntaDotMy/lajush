@@ -7,6 +7,8 @@
 use brush_core::Shell;
 use brush_core::extensions::ShellExtensions;
 
+use crate::builtin_io::{About, os_error_text};
+
 /// The status for a command found but not runnable (a directory).
 pub(crate) const CANNOT_INVOKE: u8 = 126;
 /// The status for a command not found.
@@ -73,17 +75,22 @@ const SHELL_ONLY: &[&str] = &[
 
 /// Whether a program is found: `Err` with GNU's status and reason when not.
 /// @param shell: the shell; @param name: the program's.
-pub(crate) fn findable<SE: ShellExtensions>(shell: &mut Shell<SE>, name: &str) -> Result<(), (u8, &'static str)> {
-    const MISSING: (u8, &str) = (NOT_FOUND, "No such file or directory");
+pub(crate) fn findable<SE: ShellExtensions>(shell: &mut Shell<SE>, name: &str) -> Result<(), (u8, String)> {
+    let missing = || (NOT_FOUND, "No such file or directory".to_owned());
     if name.is_empty() {
-        return Err(MISSING);
+        return Err(missing());
     }
     if name.contains(crate::builtin_io::is_separator) {
-        return match std::fs::metadata(shell.absolute_path(name)) {
-            Ok(m) if m.is_dir() => Err((CANNOT_INVOKE, "Permission denied")),
+        let path = shell.absolute_path(name);
+        return match std::fs::metadata(&path).about(&path) {
+            Ok(m) if m.is_dir() => Err((CANNOT_INVOKE, "Permission denied".to_owned())),
             Ok(_) => Ok(()),
-            Err(_) => Err(MISSING),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(missing()),
+            Err(e) => Err((CANNOT_INVOKE, os_error_text(&e))),
         };
+    }
+    if [".", ".."].contains(&name) {
+        return Err((CANNOT_INVOKE, "Permission denied".to_owned()));
     }
     let builtin = shell.builtins().get(name).is_some_and(|b| b.is_enabled());
     if builtin && !SHELL_ONLY.contains(&name) {
@@ -91,6 +98,6 @@ pub(crate) fn findable<SE: ShellExtensions>(shell: &mut Shell<SE>, name: &str) -
     }
     match shell.resolve_external_command(name) {
         Some(_) => Ok(()),
-        None => Err(MISSING),
+        None => Err(missing()),
     }
 }

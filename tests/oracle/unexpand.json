@@ -1,0 +1,364 @@
+{
+  "oracle": {
+    "version": "unexpand (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/unexpand",
+    "locale": "C.UTF-8",
+    "commit": "01289362ea55bdaa08deb04c684dc8543332eceb"
+  },
+  "cases": [
+    {
+      "cmd": "unexpand words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -a words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o  \\t       t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -a tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -a widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand --all words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o  \\t       t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand --all tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand --all widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4 words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o  \\t       t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4 tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 3,7,11 words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 3,7,11 tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 3,7,11 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4,/8 words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o  \\t       t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4,/8 tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4,/8 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4,+8 words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4,+8 tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4,+8 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand --first-only words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand --first-only tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand --first-only widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -a --first-only words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -a --first-only tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -a --first-only widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4 --first-only words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4 --first-only tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4 --first-only widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -3 words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o           t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n           n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -3 tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -3 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 1 words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o  \\t  \\t   t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n  \\t  \\t   n   i   n\n0000060   e  \\n\n0000062\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 1 tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 1 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 2 words.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o  \\t       t   h   r   e   e  \\n  \\t\n0000020   f   o   u   r  \\n   f   i   v   e       s   i   x       s   e\n0000040   v   e   n       e   i   g   h   t  \\n  \\n  \\t   n   i   n   e\n0000060  \\n\n0000061\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 2 tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 2 widths.txt | od -c",
+      "stdout": "0000000   x 314 201   y  \\n   a 001   b  \\n   a   b   c  \\r   d  \\n   a\n0000020   b   c  \\f   d  \\n   a   b   c  \\v   d  \\n 360 237 230 200    \n0000040   z  \\n 344 270 200  \\t   x  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '        a       b   c        d\\n' | unexpand | od -c",
+      "stdout": "0000000  \\t   a                               b               c        \n0000020                           d  \\n\n0000030\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '        a       b   c        d\\n' | unexpand -a | od -c",
+      "stdout": "0000000  \\t   a  \\t   b               c  \\t                       d  \\n\n0000020\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '        a       b   c        d\\n' | unexpand -t 4 | od -c",
+      "stdout": "0000000  \\t  \\t   a  \\t  \\t   b  \\t   c  \\t  \\t       d  \\n\n0000015\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '  \\t  a \\t b\\n' | unexpand | od -c",
+      "stdout": "0000000  \\t           a      \\t       b  \\n\n0000011\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '  \\t  a \\t b\\n' | unexpand -a | od -c",
+      "stdout": "0000000  \\t           a  \\t       b  \\n\n0000010\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '1234567 9\\n1234567  a\\n' | unexpand -a | od -c",
+      "stdout": "0000000   1   2   3   4   5   6   7       9  \\n   1   2   3   4   5   6\n0000020   7  \\t       a  \\n\n0000025\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '        \\n       \\n    ' | unexpand | od -c",
+      "stdout": "0000000  \\t  \\n                              \\n                \n0000016\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '        \\n       \\n    ' | unexpand -t 4 | od -c",
+      "stdout": "0000000  \\t  \\t  \\n  \\t              \\n  \\t\n0000011\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\b\\b        b\\n' | unexpand -a | od -c",
+      "stdout": "0000000   a  \\b  \\b  \\t   b  \\n\n0000006\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\303\\251       x\\n\\346\\227\\245      y\\n' | unexpand -a | od -c",
+      "stdout": "0000000 303 251  \\t   x  \\n 346 227 245  \\t   y  \\n\n0000013\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '    a\\0    b\\n' | unexpand -t 4 | od -c",
+      "stdout": "0000000  \\t   a  \\0  \\t       b  \\n\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '        a' > n1; unexpand n1 words.txt | od -c; rm n1",
+      "stdout": "0000000  \\t   a   o   n   e       t   w   o           t   h   r   e   e\n0000020  \\n  \\t   f   o   u   r  \\n   f   i   v   e       s   i   x    \n0000040   s   e   v   e   n       e   i   g   h   t  \\n  \\n           n\n0000060   i   n   e  \\n\n0000064\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 0 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "unexpand: tab size cannot be 0\n",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "unexpand: tab size contains invalid character(s): ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t 4,2 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "unexpand: tab sizes must be ascending\n",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -t /4,8 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "unexpand: '/' specifier only allowed with the last value\n",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand -q words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "unexpand: invalid option -- 'q'\nTry 'unexpand --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand nosuch words.txt; echo $?",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n1\n",
+      "stderr": "unexpand: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "unexpand: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "unexpand - < tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

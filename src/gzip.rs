@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use flate2::Compression;
 use flate2::GzBuilder;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, is_separator, move_over, os_error_text, remove};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, is_separator, move_over, os_error_text, remove};
 use crate::clock;
 use crate::tool::{Io, broken_pipe, tool};
 use brush_core::{rawbytes, stack};
@@ -488,7 +488,8 @@ fn list(io: &mut Io, c: &Codec, o: &Options, name: &str, sums: &mut Sums) -> Res
     let mut size = 0;
     let mut time = None;
     if name != "-" {
-        match std::fs::metadata(io.followed(&name)) {
+        let path = io.followed(&name);
+        match std::fs::metadata(&path).about(&path) {
             Ok(m) => (size, time) = (m.len(), m.modified().ok()),
             Err(e) => {
                 io.complain(c.name, &format!("{name}: {}", os_error_text(&e)));
@@ -582,7 +583,7 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
     if !filter {
         let path = io.path(name);
         let looked = if o.stdout || o.force { std::fs::metadata(&path) } else { std::fs::symlink_metadata(&path) };
-        match looked {
+        match looked.about(&path) {
             Ok(m) if m.is_dir() => {
                 if !o.quiet {
                     let _ = io.out.flush();

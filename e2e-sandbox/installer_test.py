@@ -470,7 +470,8 @@ def check_pinned_route():
           found == set(expected_permissions), str(sorted(found)))
     expected_job_permissions["pages.yml"] = {
         "build": {"contents": "read"},
-        "deploy": {"pages": "write", "id-token": "write"}}
+        "deploy": {"actions": "read", "pages": "write",
+                   "id-token": "write"}}
     for name, want in expected_permissions.items():
         text = (ROOT / ".github" / "workflows" / name).read_text()
         got = workflow_permissions(text)
@@ -534,8 +535,6 @@ def check_pinned_route():
             "45bfe0192ca1faeb007ade9deae92b16b8254a0d",
         "actions/upload-pages-artifact":
             "184611a949513b20f61dfa428290541c8711cfdf",
-        "actions/deploy-pages":
-            "368f82528645a54fb793d4d04e342629a3f51346",
         "actions/attest-build-provenance":
             "4d101475d8b20a2381f78447822ac1eab6504dd8"}
     for name in expected_permissions:
@@ -558,7 +557,20 @@ def check_pinned_route():
           and release_text.index("name: Package")
           < release_text.index("id: attest1")
           < release_text.index("id: attest2")
+          < release_text.index("id: attest3")
           < release_text.index("name: Publish"))
+    accepted = release_text[
+        release_text.index("name: The updater accepts what is published"):
+        release_text.index("name: Publish")]
+    check("release publishes only what an installed lajush would update to",
+          all(f"steps.attest{n}.outputs.bundle-path" in accepted
+              for n in (1, 2, 3))
+          and "./lajush-linux-x86_64 verify lajush.sigstore.json "
+          "lajush.exe lajush-windows-arm64.exe lajush-linux-x86_64 "
+          "lajush-linux-aarch64 install.sh install.ps1 SHA256SUMS"
+          in accepted
+          and "dist/lajush.sigstore.json" in release_text[
+              release_text.index("name: Publish"):])
     ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     updater_text = (ROOT / "src" / "update.rs").read_text()
     check("arm64 build, test and release legs are native and fail-closed",
@@ -590,6 +602,10 @@ def check_pinned_route():
           verify in texts["README.md"] and signer in texts["README.md"]
           and verify in texts["docs/releases.md"]
           and signer in texts["docs/releases.md"])
+    check("installing and updating need no GitHub CLI",
+          all("gh attestation" not in texts[name]
+              for name in ("install.sh", "install.ps1"))
+          and 'Command::new("gh")' not in updater_text)
     checkout_pin = pinned_actions["actions/checkout"]
     check("action pin assertion catches mutable and unknown refs",
           action_refs_pinned(

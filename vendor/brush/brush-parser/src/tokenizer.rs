@@ -1634,6 +1634,8 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                     // See if this was a newline character following the terminating here tag.
                     if c == '\n' {
                         self.remove_here_end_tag(&mut state, &mut result, true)?;
+                    } else if c == ')' {
+                        self.end_here_doc_beside_tag(&mut state, &mut result)?;
                     } else if c == '\\'
                         && self
                             .cross_state
@@ -2021,13 +2023,36 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         };
         let delimiter = unquote_str(tag.tag.trim_end_matches('\n'));
         let missing = std::format!("{}{delimiter}\n", if is_line_open { "\n" } else { "" });
-        self.unended_here_docs
-            .push(crate::ast::UnendedHereDocument {
-                delimiter,
-                line: tag.position.line,
-            });
+        self.note_unended_here_doc(state);
         self.unread_at_end(&missing);
         true
+    }
+
+    /// Notes that the here-document being read ends without a line that is its tag alone.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The token so far.
+    fn note_unended_here_doc(&mut self, state: &TokenParseState) {
+        let Some(tag) = self.cross_state.frame.current_here_tags.first() else {
+            return;
+        };
+        let line_before = |position: &SourcePosition| {
+            let is_new_line = position.column == 1 && position.line > 1;
+            position.line - usize::from(is_new_line)
+        };
+        let is_in_body = matches!(self.cross_state.frame.here_state, HereState::InHereDocs);
+        let line = if is_in_body {
+            line_before(&state.start_position)
+        } else {
+            tag.position.line
+        };
+        self.unended_here_docs
+            .push(crate::ast::UnendedHereDocument {
+                delimiter: unquote_str(tag.tag.trim_end_matches('\n')),
+                line,
+                last_line: line_before(&self.cross_state.cursor),
+            });
     }
 
     /// Has text read after the input's end.
@@ -2045,6 +2070,54 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
     /// Returns the here-documents that the input's end cut short.
     pub(crate) fn take_unended_here_docs(&mut self) -> Vec<crate::ast::UnendedHereDocument> {
         std::mem::take(&mut self.unended_here_docs)
+    }
+
+    /// Ends a here-document at the `)` just read, if it is in a command substitution and the line
+    /// starts with the tag, and has what follows the tag read again. Bash ends the body there, so
+    /// that `x=$(cat <<EOF⏎body⏎EOF)` works.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The body so far.
+    /// * `result` - Gets the body, if it ends.
+    fn end_here_doc_beside_tag(
+        &mut self,
+        state: &mut TokenParseState,
+        result: &mut Option<TokenizeResult>,
+    ) -> Result<(), TokenizerError> {
+        let frame = &self.cross_state.frame;
+        let is_in_substitution =
+            matches!(frame.expansion, Some(NestedExpansion::CommandSubstitution));
+        let Some(tag) = frame
+            .current_here_tags
+            .first()
+            .filter(|_| is_in_substitution)
+        else {
+            return Ok(());
+        };
+
+        let tag = unquote_str(tag.tag.trim_end_matches('\n'));
+        let line = state.current_token().rsplit('\n').next().unwrap_or("");
+        let Some(rest) = line.strip_prefix(tag.as_str()).filter(|_| !tag.is_empty()) else {
+            return Ok(());
+        };
+
+        let rest = rest.to_owned();
+        self.note_unended_here_doc(state);
+        let resume_at = self.cross_state.cursor.clone();
+        self.cross_state.cursor.column -= rest.chars().count();
+        self.cross_state.cursor.byte_offset -= rest.len();
+        self.unread
+            .get_or_insert_with(|| UnreadChars {
+                chars: vec![],
+                resume_at,
+            })
+            .chars
+            .extend(rest.chars().rev());
+        let end = state.token_so_far.len() - rest.len();
+        state.token_so_far.truncate(end);
+        self.remove_here_end_tag(state, result, false)?;
+        Ok(())
     }
 
     fn remove_here_end_tag(

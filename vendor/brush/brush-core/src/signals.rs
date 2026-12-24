@@ -259,7 +259,8 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The bit of `handled` that stands for `signal`; 0 for one that no shell can handle.
+/// The bit of `handled` that stands for `signal`; 0 for one that no shell can handle. The last
+/// signal, 64, has that of 32, which the C library keeps for itself.
 fn bit(signal: TrapSignal) -> u64 {
     if matches!(
         signal,
@@ -269,7 +270,14 @@ fn bit(signal: TrapSignal) -> u64 {
     }
     i32::try_from(signal)
         .ok()
-        .and_then(|number| 1_u64.checked_shl(number.unsigned_abs()))
+        .map(|number| {
+            if number == 64 {
+                32
+            } else {
+                number.unsigned_abs()
+            }
+        })
+        .and_then(|number| 1_u64.checked_shl(number))
         .unwrap_or(0)
 }
 
@@ -497,6 +505,15 @@ impl Signals {
     /// * `signal` - The signal.
     pub fn handles(&self, signal: TrapSignal) -> bool {
         self.handled.load(Ordering::Acquire) & bit(signal) != 0
+    }
+
+    /// Returns whether the shell ignores the signal, and so do the programs it starts.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    pub fn ignores(&self, signal: TrapSignal) -> bool {
+        self.ignored.load(Ordering::Acquire) & bit(signal) != 0
     }
 
     /// Has the shell get the signals that the system sends its process.
@@ -769,6 +786,7 @@ const fn ends_a_process(signal: TrapSignal) -> bool {
                 | Signal::SIGTTIN
                 | Signal::SIGTTOU
         ),
+        TrapSignal::RealTime(_) => true,
         _ => false,
     }
 }

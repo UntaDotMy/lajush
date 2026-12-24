@@ -54,7 +54,7 @@ use regex_automata::meta;
 use regex_syntax::hir::{Hir, Look};
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{BROKEN_PIPE_STATUS, Places, gnu_quote, is_link_loop, is_separator, link_text, os_error_text};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, Places, gnu_quote, is_link_loop, is_separator, link_text, os_error_text};
 use crate::clock;
 use crate::fnmatch::Wild;
 use crate::gnu_regex::{self, Syntax};
@@ -1315,7 +1315,7 @@ impl Parser<'_> {
         let path = self.host.path(file, follow);
         // @param e: what the system said.
         let missing = |e: io::Error| fatal(format!("{}: {}", quoted(file), os_error_text(&e)));
-        let meta = if follow { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.map_err(missing)?;
+        let meta = if follow { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.about(&path).map_err(missing)?;
         let time = match which {
             Which::Access => meta.accessed().ok(),
             Which::Birth => meta.created().ok(),
@@ -1383,7 +1383,7 @@ impl Parser<'_> {
         if let Some(i) = self.files.iter().position(|(p, _)| *p == path) {
             return Ok(Out::File(i));
         }
-        let f = File::create(&path).map_err(|e| fatal(format!("{}: {}", quoted(file), os_error_text(&e))))?;
+        let f = File::create(&path).about_file(&path).map_err(|e| fatal(format!("{}: {}", quoted(file), os_error_text(&e))))?;
         self.files.push((path, BufWriter::new(f)));
         Ok(Out::File(self.files.len() - 1))
     }
@@ -2084,7 +2084,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             return;
         }
         let follow = self.o.follow != Follow::Never;
-        let lmeta = match fs::symlink_metadata(&fs_path) {
+        let lmeta = match fs::symlink_metadata(&fs_path).about(&fs_path) {
             Ok(m) => m,
             Err(e) => {
                 self.error(text, &e);
@@ -2737,7 +2737,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             let read = if from == "-" {
                 Watched(context.stdin()).read_to_end(&mut bytes)
             } else {
-                File::open(host.path(from, true)).and_then(|mut f| f.read_to_end(&mut bytes))
+                crate::input::open(&host.path(from, true)).and_then(|mut f| f.read_to_end(&mut bytes))
             };
             if let Err(e) = read {
                 let _ = writeln!(err, "find: cannot open {} for reading: {}", quoted(from), os_error_text(&e));

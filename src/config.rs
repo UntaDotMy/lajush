@@ -62,7 +62,7 @@ pub struct Config {
     /// (`LAJUSH_READY_MS`) before it is given up on.
     pub ready: Duration,
     /// Most commands the MCP server runs at once (`LAJUSH_MAX_CALLS`);
-    /// by default one per logical processor.
+    /// by default [`calls_at_once`].
     pub max_calls: usize,
     /// Most shell tasks (background jobs, pipeline stages, substitutions)
     /// admitted at once in one shell (`LAJUSH_MAX_SHELL_TASKS`); a task
@@ -138,7 +138,7 @@ fn is_pipe_name(name: &str) -> bool {
 pub const MAX_DRAIN: Duration = Duration::from_secs(60);
 
 /// Output drain wait when `LAJUSH_DRAIN_MS` is unset.
-pub const DEFAULT_DRAIN: Duration = Duration::from_millis(200);
+pub const DEFAULT_DRAIN: Duration = Duration::from_millis(100);
 
 /// Longest accepted shell start wait: ten minutes.
 pub const MAX_READY: Duration = Duration::from_secs(10 * 60);
@@ -148,6 +148,12 @@ pub const MIN_FRAME_LIMIT: u32 = 64 * 1024;
 
 /// Most accepted commands at once.
 pub const MAX_CALLS: usize = 1024;
+
+/// Commands at once by default: four per logical processor, and no fewer than sixteen. Much of what agents start waits, for a program, a disk or a server, and does so beside the others.
+fn calls_at_once() -> usize {
+    let processors = std::thread::available_parallelism().map_or(1, usize::from);
+    (4 * processors).clamp(16, MAX_CALLS)
+}
 
 /// Most blocking-pool threads a shell runtime may grow to: the shell tasks, which run there (see [`crate::spawner`]), and the headroom.
 /// A thread is started when a task needs one and ends once it has been idle for a while.
@@ -188,7 +194,7 @@ impl Default for Config {
             core_idle: Duration::from_secs(10 * 60),
             drain: DEFAULT_DRAIN,
             ready: Duration::from_secs(10),
-            max_calls: std::thread::available_parallelism().map_or(1, usize::from).min(MAX_CALLS),
+            max_calls: calls_at_once(),
             max_shell_tasks: DEFAULT_SHELL_TASKS,
         }
     }
@@ -363,8 +369,7 @@ mod tests {
     #[test]
     fn defaults_when_nothing_is_set() {
         assert_eq!(with(&[]), Ok(Config::default()));
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        assert_eq!(Config::default().max_calls, cores.min(MAX_CALLS));
+        assert!((16..=MAX_CALLS).contains(&Config::default().max_calls));
     }
 
     #[test]

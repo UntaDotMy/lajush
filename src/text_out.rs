@@ -15,6 +15,11 @@ impl<W: Write> TextOut<W> {
         Self(BufWriter::with_capacity(room, to))
     }
 
+    /// Where the bytes go; what is held back is not there yet.
+    pub(crate) fn target(&mut self) -> &mut W {
+        self.0.get_mut()
+    }
+
     /// Lets go of what it holds, unwritten.
     pub(crate) fn discard(self) {
         drop(self.0.into_parts());

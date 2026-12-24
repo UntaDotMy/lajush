@@ -14,6 +14,7 @@ use crate::cache::Cache;
 use crate::config::{CallTimeout, Config, MAX_TIMEOUT};
 use crate::core_shell::CoreSession;
 use crate::output;
+use crate::pool::{Lent, PATIENCE, Pool, steady};
 use crate::same::{Note, Same};
 use crate::session::{Outcome, Status};
 
@@ -78,9 +79,6 @@ const SERVER_ERROR: i64 = -32000;
 /// Calls that may wait for a place, per place (`max_calls`): past this a
 /// call is refused instead of queued.
 const QUEUE_PER_PLACE: usize = 4;
-
-/// Idle sessions kept for the next calls; extras are shut down.
-const IDLE_CAP: usize = 4;
 
 /// Least output shown of a long stream of a batch, whatever the batch's size.
 const MIN_BATCH_SHARE: usize = 2048;
@@ -461,55 +459,34 @@ pub(crate) struct Core {
     cache: Cache,
     /// Counts for the line written to stderr at the end.
     stats: Stats,
-    /// Sessions not in use.
-    idle: Mutex<Vec<CoreSession>>,
+    /// The sessions that run commands.
+    sessions: Pool<CoreSession>,
 }
 
 impl Core {
+    /// A core whose first session builds its shell engine now, on its own thread, so that it is warm by the first call. @param config: the settings.
     pub(crate) fn new(config: Config) -> Self {
-        // The first session's shell engine builds now, on its own
-        // thread, so it is warm by the first call.
         let first = CoreSession::new(config.clone());
-        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, idle: Mutex::new(vec![first]) }
+        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, sessions: Pool::new(vec![first]) }
     }
 
-    /// A core whose first session builds its shell only when a call
-    /// needs it ([`CoreSession::cold`]): for an HTTP session, whose
-    /// `initialize` must not wait on a shell build. A call that builds
-    /// the shell instead waits at most `LAJUSH_READY_MS` and gets a
-    /// proper error when the shell will not start.
+    /// A core whose first session builds its shell only when a call needs it ([`CoreSession::cold`]): for an HTTP session, whose `initialize` must not wait on a shell build. A call that builds the shell instead waits at most `LAJUSH_READY_MS` and gets a proper error when the shell will not start.
+    /// @param config: the settings.
     fn cold(config: Config) -> Self {
-        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, idle: Mutex::new(Vec::new()) }
+        Self { cache: Cache::new(config.cache), stats: Stats::default(), config, sessions: Pool::new(Vec::new()) }
     }
 
-    /// A session for one command: a warm one if there is one.
-    fn take_session(&self) -> CoreSession {
-        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-        // Sweep every idle session, not only the one taken: a retired
-        // engine whose background work ended in a session nobody
-        // reuses would otherwise sit in the pool for the core's life.
-        for session in idle.iter_mut() {
-            session.reap_retired();
-        }
-        match idle.iter().rposition(CoreSession::is_warm) {
-            Some(i) => idle.swap_remove(i),
-            None => idle.pop().unwrap_or_else(|| CoreSession::cold(self.config.clone())),
-        }
-    }
-
-    /// Keeps a session for later, its engine warm. At most [`IDLE_CAP`]
-    /// sessions are kept: a further one is shut down (background work
-    /// it still held included) instead of pooled, so the pool cannot grow
-    /// to peak concurrency and stay there. The cap decision is made under
-    /// the lock; the shutdown itself waits with no lock held.
-    fn give_session(&self, mut session: CoreSession) {
-        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-        if idle.len() >= IDLE_CAP {
-            drop(idle);
-            session.shutdown();
-            return;
-        }
-        idle.push(session);
+    /// A session for one command: a warm one if there is one. Every idle one is swept on the way, or a retired engine whose background work ended in a session that nobody uses again would stay as long as the core. @param patience: how long it waits for one in use before it starts one more.
+    fn session(&self, patience: Duration) -> Lent<'_, CoreSession> {
+        // @param idle: the sessions not in use.
+        let choose = |idle: &mut Vec<CoreSession>| {
+            idle.iter_mut().for_each(CoreSession::reap_retired);
+            match idle.iter().rposition(CoreSession::is_warm) {
+                Some(i) => Some(idle.swap_remove(i)),
+                None => idle.pop(),
+            }
+        };
+        self.sessions.lend(patience, choose, || CoreSession::cold(self.config.clone()))
     }
 
     /// Stops every idle session, background work included: how a
@@ -517,8 +494,7 @@ impl Core {
     /// as ending a core process ends its sessions by dropping them.
     /// Call only once no call is running (the server thread joined).
     pub(crate) fn shutdown_idle(&self) {
-        let idle = std::mem::take(&mut *self.idle.lock().unwrap_or_else(PoisonError::into_inner));
-        for mut session in idle {
+        while let Some(mut session) = self.sessions.take_idle() {
             session.shutdown();
         }
     }
@@ -529,7 +505,7 @@ impl Core {
     }
 
     /// Runs one command in a session of its own, or answers it from the cache.
-    /// @param command: the command line. @param cwd: its folder. @param timeout: its limit. @param cancel: set when the call is cancelled. @param room: how much of its output is shown.
+    /// @param command: the command line. @param cwd: its folder. @param timeout: its limit. @param cancel: set when the call is cancelled. @param room: how much of its output is shown. @param patience: how long it waits for a session in use.
     fn run_command(
         &self,
         command: &str,
@@ -537,12 +513,15 @@ impl Core {
         timeout: Option<CallTimeout>,
         cancel: &Arc<AtomicBool>,
         room: output::Room,
+        patience: Duration,
     ) -> Outcome {
         let wait = timeout.unwrap_or(self.config.timeout).get();
         self.cache.answer(command, cwd, room, wait, cancel, || {
-            let mut session = self.take_session();
-            let outcome = session.run_capped(command, cwd, timeout, cancel, room);
-            self.give_session(session);
+            let mut lent = self.session(patience);
+            let outcome = lent.shell.run_capped(command, cwd, timeout, cancel, room);
+            if let Some(mut further) = lent.give_back() {
+                further.shutdown();
+            }
             outcome
         })
     }
@@ -1027,7 +1006,7 @@ impl Server {
             self.core.stats.guessed(hit, hit && self.core.cache.would_keep(&run.command, run.cwd.as_deref()));
         }
         let room = self.core.config.room();
-        let outcome = self.core.run_command(&run.command, run.cwd.as_deref(), run.timeout, flag, room);
+        let outcome = self.core.run_command(&run.command, run.cwd.as_deref(), run.timeout, flag, room, PATIENCE);
         let cancelled = self.end(flag);
         // A cancelled request gets no reply.
         if outcome.status != Status::Cancelled && !cancelled {
@@ -1070,7 +1049,7 @@ impl Server {
                     if batch.commands[i] == "__panic" {
                         panic!("test panic in a batch slot");
                     }
-                    self.core.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, flag, room)
+                    self.core.run_command(&batch.commands[i], batch.cwd.as_deref(), batch.timeout, flag, room, Duration::ZERO)
                 })) {
                     Ok(outcome) => outcome,
                     Err(_) => Outcome {
@@ -1090,13 +1069,7 @@ impl Server {
                 changed.notify_all();
             }
         };
-        /* @param scope: joins the workers for the extra places before those places are returned. */
-        std::thread::scope(|scope| {
-            for _ in 0..extra {
-                scope.spawn(run_slots);
-            }
-            run_slots();
-        });
+        beside(extra + 1, PATIENCE, &slots, &changed, run_slots);
         drop(_places);
         let cancelled = self.end(flag);
         let mut outcomes = outcomes.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -1539,6 +1512,32 @@ pub(crate) fn next_slot(slots: &Mutex<Vec<Slot>>, changed: &Condvar, batch: &Bat
     }
 }
 
+/// Runs the commands of a batch beside each other, first as many as [`steady`] says. All that may run at once do once none of those has ended for a while: short commands are done sooner by the shells there are than by new ones, and long ones mostly wait for something. Shared with the `run_batch` command line, as [`next_slot`] is.
+/// @param most: how many may run at once. @param patience: how long none may have ended. @param slots: where each command stands. @param changed: told when one ends. @param work: runs one command after another until none is left.
+pub(crate) fn beside(most: usize, patience: Duration, slots: &Mutex<Vec<Slot>>, changed: &Condvar, work: impl Fn() + Sync) {
+    if most <= 1 {
+        return work();
+    }
+    std::thread::scope(|scope| {
+        let first = most.min(steady());
+        for _ in 0..first {
+            scope.spawn(&work);
+        }
+        let mut held = slots.lock().unwrap_or_else(PoisonError::into_inner);
+        while first < most && held.contains(&Slot::Waiting) {
+            let (after, waited) = changed.wait_timeout(held, patience).unwrap_or_else(PoisonError::into_inner);
+            held = after;
+            if waited.timed_out() && held.contains(&Slot::Waiting) {
+                drop(held);
+                for _ in first..most {
+                    scope.spawn(&work);
+                }
+                break;
+            }
+        }
+    });
+}
+
 /// @param commands: batch commands. @param outcomes: per-command outcomes. @param slots: per-command slots.
 /// @param notes: per-command notes. @param ms: batch elapsed milliseconds. @param redact: redact command headers.
 pub(crate) fn render_batch(
@@ -1694,15 +1693,29 @@ mod tests {
         assert!(check_after(vec![vec![], vec![0]], 2).unwrap_err().contains("not 0"));
     }
 
+    /// How many of a batch's runners came to run something. @param commands: how many it has. @param each: how long one takes.
+    fn runners(commands: usize, each: Duration) -> usize {
+        let slots = Mutex::new(vec![Slot::Waiting; commands]);
+        let batch = BatchArgs { commands: vec![String::new(); commands], cwd: None, timeout: None, fail_fast: false, after: Vec::new() };
+        let (changed, cancel, busy) = (Condvar::new(), AtomicBool::new(false), std::sync::atomic::AtomicUsize::new(0));
+        beside(commands, Duration::from_millis(100), &slots, &changed, || {
+            busy.fetch_add(1, Ordering::AcqRel);
+            while let Some(i) = next_slot(&slots, &changed, &batch, &cancel) {
+                std::thread::sleep(each);
+                slots.lock().unwrap()[i] = Slot::Ok;
+                changed.notify_all();
+            }
+        });
+        assert!(slots.into_inner().unwrap().iter().all(|slot| *slot == Slot::Ok));
+        busy.into_inner()
+    }
+
     #[test]
-    /// Idle sessions are capped: extras are shut down instead of pooled, so the pool cannot grow to peak concurrency and stay there for the process's life.
-    fn the_idle_session_pool_is_capped_at_four() {
-        let core = Core::cold(Config::default());
-        for _ in 0..7 {
-            core.give_session(CoreSession::cold(Config::default()));
-            assert!(core.idle.lock().unwrap().len() <= 4, "idle pool past the cap");
-        }
-        assert_eq!(core.idle.lock().unwrap().len(), 4);
+    fn a_batch_grows_only_while_its_commands_take_long() {
+        let some = 3 * steady();
+        assert_eq!(runners(1, Duration::ZERO), 1);
+        assert_eq!(runners(some, Duration::ZERO), steady());
+        assert_eq!(runners(some, Duration::from_millis(400)), some);
     }
 
     /// Finished thread handles are pruned (and joined) when a new thread is tracked, instead of the list growing for the server's life.

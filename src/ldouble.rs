@@ -10,7 +10,7 @@ use crate::cfmt::{Spec, trim_zeros};
 
 /// The largest binary exponent of a significand in `[1, 2)`.
 const MAX_EXP: i64 = 16383;
-/// Below this binary exponent a value is taken as zero.
+/// The binary exponent of the smallest number there is.
 const MIN_EXP: i64 = -16445;
 
 /// A `long double`. A finite value is `m × 2^e` with the top bit of `m` set.
@@ -30,8 +30,9 @@ pub(crate) const ONE: LongDouble = Finite { negative: false, m: 1 << 63, e: -63 
 pub(crate) const ZERO: LongDouble = Zero { negative: false };
 
 impl LongDouble {
+    /// @param v: a whole number.
     pub(crate) fn from_u64(v: u64) -> Self {
-        from_big(false, &Big::from_u64(v), 0, false)
+        from_big(false, &Big::from_u64(v), 0)
     }
 
     pub(crate) fn is_nan(self) -> bool {
@@ -66,6 +67,7 @@ impl LongDouble {
         }
     }
 
+    /// The product. @param other: the other factor.
     pub(crate) fn times(self, other: Self) -> Self {
         let negative = self.is_sign_negative() != other.is_sign_negative();
         match (self, other) {
@@ -73,11 +75,12 @@ impl LongDouble {
             (Inf { .. }, _) | (_, Inf { .. }) => Inf { negative },
             (Zero { .. }, _) | (_, Zero { .. }) => Zero { negative },
             (Finite { m: a, e: ea, .. }, Finite { m: b, e: eb, .. }) => {
-                from_big(negative, &Big::from_u128(u128::from(a) * u128::from(b)), ea + eb, false)
+                from_big(negative, &Big::from_u128(u128::from(a) * u128::from(b)), ea + eb)
             }
         }
     }
 
+    /// The sum. @param other: the other summand.
     pub(crate) fn plus(self, other: Self) -> Self {
         match (self, other) {
             (Nan, _) | (_, Nan) => Nan,
@@ -100,12 +103,12 @@ impl LongDouble {
                 let a = Big::from_u64(ma).shl((ea - low) as u64);
                 let b = Big::from_u64(mb).shl((eb - low) as u64);
                 if na == nb {
-                    return from_big(na, &a.add(&b), low, false);
+                    return from_big(na, &a.add(&b), low);
                 }
                 match a.order(&b) {
                     Ordering::Equal => Zero { negative: false },
-                    Ordering::Greater => from_big(na, &a.sub(&b), low, false),
-                    Ordering::Less => from_big(nb, &b.sub(&a), low, false),
+                    Ordering::Greater => from_big(na, &a.sub(&b), low),
+                    Ordering::Less => from_big(nb, &b.sub(&a), low),
                 }
             }
         }
@@ -130,36 +133,46 @@ impl LongDouble {
     }
 }
 
-/// `big × 2^exp` (plus less than one unit of `big` when `sticky`), rounded to
-/// nearest with ties to even.
-fn from_big(negative: bool, big: &Big, exp: i64, sticky: bool) -> LongDouble {
+/// `big × 2^exp`, rounded to nearest with ties to even. @param negative: its sign. @param big: the whole number. @param exp: the power of two.
+fn from_big(negative: bool, big: &Big, exp: i64) -> LongDouble {
+    rounded(negative, big, exp, false).value
+}
+
+/// What a text is read as.
+struct Read {
+    value: LongDouble,
+    /// Whether it is too small for a number with all its bits, and lost some.
+    is_short: bool,
+}
+
+/// `big × 2^exp`, rounded to nearest with ties to even; a very small number has fewer bits than others. @param negative: its sign. @param big: the whole number. @param exp: the power of two. @param sticky: whether less than one unit of `big` is to be added.
+fn rounded(negative: bool, big: &Big, exp: i64, sticky: bool) -> Read {
+    // @param value: the number, with all its bits.
+    let exact = |value| Read { value, is_short: false };
     if big.is_zero() {
-        return Zero { negative };
+        return exact(Zero { negative });
     }
     let bits = big.bits();
-    let (m, e) = if bits <= 64 {
-        (big.low_u64() << (64 - bits), exp - (64 - bits) as i64)
-    } else {
-        let drop = bits - 64;
-        let mut m = big.shr(drop).low_u64();
-        let mut e = exp + drop as i64;
-        let half = big.bit(drop - 1);
-        if half && (sticky || big.any_below(drop - 1) || m & 1 == 1) {
-            m = m.wrapping_add(1);
-            if m == 0 {
-                m = 1 << 63;
-                e += 1;
-            }
+    let top = exp + bits as i64 - 1;
+    let mut low = exp.max(MIN_EXP).max(top - 63);
+    let drop = low.abs_diff(exp);
+    let mut m = big.shr(drop).low_u64();
+    let is_exact = !sticky && !big.any_below(drop);
+    if drop > 0 && big.bit(drop - 1) && (sticky || big.any_below(drop - 1) || m & 1 == 1) {
+        m = m.wrapping_add(1);
+        if m == 0 {
+            m = 1 << 63;
+            low += 1;
         }
-        (m, e)
-    };
-    if e + 63 > MAX_EXP {
-        Inf { negative }
-    } else if e + 63 < MIN_EXP {
-        Zero { negative }
-    } else {
-        Finite { negative, m, e }
     }
+    let is_short = !is_exact && top < 1 - MAX_EXP;
+    if m == 0 {
+        return Read { value: Zero { negative }, is_short };
+    }
+    let shift = m.leading_zeros();
+    let e = low - i64::from(shift);
+    let value = if e + 63 > MAX_EXP { Inf { negative } } else { Finite { negative, m: m << shift, e } };
+    Read { value, is_short }
 }
 
 /// C's `isspace` in the C locale.
@@ -167,10 +180,20 @@ pub(crate) fn c_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }
 
-/// All of `text` read as glibc's `strtold` reads a number (leading blanks
-/// allowed): decimal, hexadecimal (`0x1.8p3`), `inf`, `infinity` or `nan`.
-/// `None` when something follows the number or a finite number is too large.
+/// A number as GNU's tools take it: none is one that is too large, nor one so small that bits of it are lost, unless it is read as 0. @param text: it, as for [`nearest`].
 pub(crate) fn parse(text: &str) -> Option<LongDouble> {
+    read(text).filter(|read| !read.is_short || read.value.is_zero()).map(|read| read.value)
+}
+
+/// The number nearest to what a text says. @param text: it, as for [`read`].
+pub(crate) fn nearest(text: &str) -> Option<LongDouble> {
+    read(text).map(|read| read.value)
+}
+
+/// Reads a text as glibc's `strtold` does: decimal, hexadecimal (`0x1.8p3`), `inf`, `infinity` or `nan`, with blanks before it. @param text: it. @returns nothing if something follows the number, or a finite one is too large.
+fn read(text: &str) -> Option<Read> {
+    // @param value: the number, with all its bits.
+    let exact = |value| Some(Read { value, is_short: false });
     let t = text.trim_start_matches(c_space);
     let (negative, t) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -179,7 +202,7 @@ pub(crate) fn parse(text: &str) -> Option<LongDouble> {
     };
     let lower = t.to_ascii_lowercase();
     if lower == "inf" || lower == "infinity" {
-        return Some(Inf { negative });
+        return exact(Inf { negative });
     }
     if lower == "nan"
         || lower
@@ -187,13 +210,13 @@ pub(crate) fn parse(text: &str) -> Option<LongDouble> {
             .and_then(|r| r.strip_suffix(')'))
             .is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
     {
-        return Some(Nan);
+        return exact(Nan);
     }
     let value = match lower.strip_prefix("0x") {
         Some(h) => parse_hex(negative, h)?,
         None => parse_decimal(negative, &lower)?,
     };
-    (!matches!(value, Inf { .. })).then_some(value)
+    (!matches!(value.value, Inf { .. })).then_some(value)
 }
 
 /// Digits, an optional point and digits, then an optional exponent after
@@ -231,11 +254,14 @@ fn split_number(text: &str, is_digit: fn(u8) -> bool, marker: u8) -> Option<(Str
     Some((digits, fraction, exponent))
 }
 
-fn parse_decimal(negative: bool, text: &str) -> Option<LongDouble> {
+/// Reads a decimal number. @param negative: its sign. @param text: the rest of it.
+fn parse_decimal(negative: bool, text: &str) -> Option<Read> {
+    // @param value: the number; @param is_short: whether it lost bits.
+    let far = |value, is_short| Some(Read { value, is_short });
     let (digits, fraction, exponent) = split_number(text, |c| c.is_ascii_digit(), b'e')?;
     let digits = digits.trim_start_matches('0');
     if digits.is_empty() {
-        return Some(Zero { negative });
+        return far(Zero { negative }, false);
     }
     let mut d = Big::zero();
     for chunk in digits.as_bytes().chunks(9) {
@@ -246,30 +272,31 @@ fn parse_decimal(negative: bool, text: &str) -> Option<LongDouble> {
     let k = exponent - fraction as i64;
     let magnitude = digits.len() as i64 + k;
     if magnitude > 4940 {
-        return Some(Inf { negative });
+        return far(Inf { negative }, false);
     }
     if magnitude < -4960 {
-        return Some(Zero { negative });
+        return far(Zero { negative }, true);
     }
     if k >= 0 {
         d.mul_pow10(k as u64);
-        return Some(from_big(negative, &d, 0, false));
+        return Some(rounded(negative, &d, 0, false));
     }
     let mut q = Big::from_u64(1);
     q.mul_pow10((-k) as u64);
     let shift = (66 + q.bits()).saturating_sub(d.bits());
     let (quotient, remainder) = d.shl(shift).divmod(&q);
-    Some(from_big(negative, &quotient, -(shift as i64), !remainder.is_zero()))
+    Some(rounded(negative, &quotient, -(shift as i64), !remainder.is_zero()))
 }
 
-fn parse_hex(negative: bool, text: &str) -> Option<LongDouble> {
+/// Reads a hexadecimal number. @param negative: its sign. @param text: the rest of it.
+fn parse_hex(negative: bool, text: &str) -> Option<Read> {
     let (digits, fraction, exponent) = split_number(text, |c| c.is_ascii_hexdigit(), b'p')?;
     let mut h = Big::zero();
     for c in digits.chars() {
         h.mul_small(16);
         h.add_small(c.to_digit(16)?);
     }
-    Some(from_big(negative, &h, exponent - 4 * fraction as i64, false))
+    Some(rounded(negative, &h, exponent - 4 * fraction as i64, false))
 }
 
 /// The digits of `round(m × 2^e × 10^t)`, ties to even.
@@ -383,11 +410,13 @@ fn general(v: LongDouble, p: usize, alt: bool) -> String {
     if alt { body } else { trim_zeros(&body) }
 }
 
-/// glibc's `%La` for an x87 `long double`: the significand's top nibble
-/// (8 to f) before the point, the other 60 bits after it.
+/// glibc's `%La` for an x87 `long double`: the significand's top nibble (8 to f, or less in a very small number) before the point, the other 60 bits after it. @param c: how it is to be shown. @param v: it.
 fn hex(c: &Spec, v: LongDouble) -> String {
     let (mut lead, mut frac, mut exp) = match v {
-        Finite { m, e, .. } => (m >> 60, m & ((1 << 60) - 1), e + 60),
+        Finite { m, e, .. } => {
+            let (m, e) = if e < MIN_EXP { (m >> (MIN_EXP - e), MIN_EXP) } else { (m, e) };
+            (m >> 60, m & ((1 << 60) - 1), e + 60)
+        }
         _ => (0, 0, 0),
     };
     let mut digits: Vec<u8> = (0..15).rev().map(|k| ((frac >> (4 * k)) & 0xf) as u8).collect();
@@ -630,30 +659,55 @@ impl Big {
         (q, rem as u32)
     }
 
-    /// Quotient and remainder, by binary long division.
+    /// Quotient and remainder, by the long division of Knuth's Algorithm D: a digit is guessed from the first ones, and the guess is at most one too large. @param d: what is divided by, not 0.
     fn divmod(&self, d: &Big) -> (Big, Big) {
-        if d.0.len() == 1 {
-            let (q, r) = self.divmod_small(d.0[0]);
+        if let [small] = d.0[..] {
+            let (q, r) = self.divmod_small(small);
             return (q, Big::from_u64(u64::from(r)));
         }
         if self.order(d) == Ordering::Less {
             return (Big::zero(), self.clone());
         }
-        let mut q = vec![0u32; self.0.len()];
-        let mut r = Big::zero();
-        for i in (0..self.bits()).rev() {
-            r = r.shl(1);
-            if self.bit(i) {
-                r.add_small(1);
+        let n = d.0.len();
+        let shift = u64::from(d.0[n - 1].leading_zeros());
+        let below = d.shl(shift).0;
+        let mut rest = self.shl(shift).0;
+        rest.push(0);
+        let (first, second) = (u64::from(below[n - 1]), u64::from(below[n - 2]));
+        let mut q = vec![0; rest.len() - n];
+        for at in (0..q.len()).rev() {
+            let top = u64::from(rest[at + n]) << 32 | u64::from(rest[at + n - 1]);
+            let (mut guess, mut left) = (top / first, top % first);
+            while guess >> 32 != 0 || guess * second > (left << 32 | u64::from(rest[at + n - 2])) {
+                guess -= 1;
+                left += first;
+                if left >> 32 != 0 {
+                    break;
+                }
             }
-            if r.order(d) != Ordering::Less {
-                r = r.sub(d);
-                q[(i / 32) as usize] |= 1 << (i % 32);
+            let (mut carry, mut borrow) = (0, false);
+            for (digit, by) in rest[at..=at + n].iter_mut().zip(below.iter().chain([&0])) {
+                let product = guess * u64::from(*by) + carry;
+                carry = product >> 32;
+                let (less, one) = digit.overflowing_sub(product as u32);
+                let (less, other) = less.overflowing_sub(u32::from(borrow));
+                (*digit, borrow) = (less, one || other);
             }
+            if borrow {
+                guess -= 1;
+                let mut carry = 0;
+                for (digit, by) in rest[at..=at + n].iter_mut().zip(below.iter().chain([&0])) {
+                    let sum = u64::from(*digit) + u64::from(*by) + carry;
+                    *digit = sum as u32;
+                    carry = sum >> 32;
+                }
+            }
+            q[at] = guess as u32;
         }
-        let mut q = Big(q);
+        let (mut q, mut rest) = (Big(q), Big(rest));
         q.trim();
-        (q, r)
+        rest.trim();
+        (q, rest.shr(shift))
     }
 
     fn to_decimal(&self) -> String {
@@ -724,6 +778,41 @@ mod tests {
         assert_eq!(a(Some(2), "2"), "0x8.00p-2");
         assert_eq!(a(Some(1), "0x8.f8p0"), "0x9.0p+0");
         assert_eq!(a(Some(0), "0xf.8p0"), "0x1p+4");
+        assert_eq!(a(None, "0x1p-16440"), "0x0.00000000000002p-16385");
+    }
+
+    /// What is divided is the quotient times the divisor and the rest, which is less than it; also where a digit is guessed one too large.
+    #[test]
+    fn a_quotient_and_its_rest_make_the_number() {
+        let edges = [0, 1, 2, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, u32::MAX - 1, u32::MAX];
+        let mut seed = 1_u64;
+        // @param count: how many numbers there are to choose from.
+        let mut draw = |count: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % count
+        };
+        for _ in 0..20_000 {
+            // @param most: how many digits it has at most.
+            let mut number = |most: u64| {
+                let mut big =
+                    Big((0..=draw(most)).map(|_| if draw(4) == 0 { draw(1 << 31) as u32 } else { edges[draw(8) as usize] }).collect());
+                big.trim();
+                big
+            };
+            let (all, by) = (number(9), number(5));
+            if by.is_zero() {
+                continue;
+            }
+            let (q, rest) = all.divmod(&by);
+            assert_eq!(rest.order(&by), Ordering::Less);
+            let mut sum = rest;
+            for (at, digit) in q.0.iter().enumerate() {
+                let mut part = by.shl(32 * at as u64);
+                part.mul_small(*digit);
+                sum = sum.add(&part);
+            }
+            assert_eq!(sum, all, "{by:?}");
+        }
     }
 
     #[test]
@@ -750,7 +839,14 @@ mod tests {
         for bad in ["", "x", "1e", "1e+", "0x", "0x1p", "1 ", ". ", "1e5000", "--1", "1.2.3"] {
             assert!(parse(bad).is_none(), "{bad:?}");
         }
-        for good in [" 1", "+1", "1.", ".5", "1e-5000", "INF", "-Infinity", "nan", "0X1P-2", "0x.8"] {
+        for small in ["4e-4940", "1e-4945"] {
+            assert!(parse(small).is_none() && nearest(small).is_some_and(|value| !value.is_zero()), "{small:?}");
+        }
+        assert_eq!(
+            nearest("4.0659285347559e-4937").unwrap().compare(nearest("4.0659285347559030349e-4937").unwrap()),
+            Some(Ordering::Equal)
+        );
+        for good in ["0x1p-16445", "1e-4951", " 1", "+1", "1.", ".5", "1e-5000", "INF", "-Infinity", "nan", "0X1P-2", "0x.8"] {
             assert!(parse(good).is_some(), "{good:?}");
         }
         assert_eq!(parse("1e-5000").map(LongDouble::is_zero), Some(true));

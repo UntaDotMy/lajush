@@ -17,6 +17,11 @@ concurrency:
   group: macos-refusal-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   refusal:
     runs-on: macos-15

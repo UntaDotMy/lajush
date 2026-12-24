@@ -7,7 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use brush_core::rawbytes;
 use memchr::memchr_iter;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, fill, os_error_text};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, fill, os_error_text};
 use crate::getopt::{Item, Spec, scan};
 use crate::ls::quotef;
 use crate::stop::Watched;
@@ -197,7 +197,7 @@ impl Input {
         if path.is_dir() {
             return Ok(Self { reader: Box::new(io::empty()), file: None, is_folder: true });
         }
-        let file = File::open(path)?;
+        let file = File::open(&path).about_file(&path)?;
         Ok(Self { file: Some(file.try_clone()?), reader: Box::new(Watched(file)), is_folder: false })
     }
 

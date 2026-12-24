@@ -3,6 +3,7 @@
 use crate::utf8::Chars;
 use std::cell::{Cell, RefCell};
 use std::ptr::{self, NonNull};
+use std::sync::Arc;
 
 use pcre2_sys as sys;
 
@@ -16,10 +17,27 @@ const PAGE: usize = 4 << 10;
 /// A compiled pattern, with room for one search at a time.
 /// On ARM64 PCRE2 10.46 reads the 16 bytes around the end of a text too (`ffcs` in `pcre2_jit_neon_inc.h`), so a text whose end may be no memory is copied first: an empty one, which Rust may place at address 1, and one that ends with a page.
 pub(crate) struct Pcre {
-    code: NonNull<sys::pcre2_code_8>,
+    code: Arc<Code>,
     found: NonNull<sys::pcre2_match_data_8>,
     stack: RefCell<Option<Stack>>,
     size: Cell<usize>,
+}
+
+/// What PCRE2 made of a pattern.
+struct Code(NonNull<sys::pcre2_code_8>);
+
+// SAFETY: PCRE2 only reads a compiled pattern once `Pcre::new` is done with it, so any thread may have it, and several at a time.
+unsafe impl Send for Code {}
+// SAFETY: as above.
+unsafe impl Sync for Code {}
+// SAFETY: what is not shared, the room for a search and its stack, goes with it from thread to thread, and is used through one place at a time.
+unsafe impl Send for Pcre {}
+
+impl Drop for Code {
+    fn drop(&mut self) {
+        // SAFETY: it came from PCRE2 in `Pcre::new`, and nothing else holds it.
+        unsafe { sys::pcre2_code_free_8(self.0.as_ptr()) }
+    }
 }
 
 /// More stack than PCRE2 has by itself, and what tells a search of it.
@@ -56,11 +74,8 @@ impl Drop for Stack {
 
 impl Drop for Pcre {
     fn drop(&mut self) {
-        // SAFETY: both came from PCRE2 in `new`, and nothing else holds them.
-        unsafe {
-            sys::pcre2_match_data_free_8(self.found.as_ptr());
-            sys::pcre2_code_free_8(self.code.as_ptr());
-        }
+        // SAFETY: it came from PCRE2 in `with_room`, and nothing else holds it.
+        unsafe { sys::pcre2_match_data_free_8(self.found.as_ptr()) }
     }
 }
 
@@ -92,20 +107,28 @@ impl Pcre {
         }
         let extra = sys::PCRE2_EXTRA_ASCII_BSD | if line { sys::PCRE2_EXTRA_MATCH_LINE } else { 0 };
         let (mut error, mut at) = (0, 0);
-        // SAFETY: the pattern is given with its length; every result is checked before use and freed once, here or in `drop`.
+        // SAFETY: the pattern is given with its length; every result is checked before use and freed once, here or where `Code` is dropped.
         unsafe {
             let context = NonNull::new(sys::pcre2_compile_context_create_8(ptr::null_mut())).ok_or("memory exhausted")?;
             sys::pcre2_set_compile_extra_options_8(context.as_ptr(), extra);
             let code = sys::pcre2_compile_8(pattern.as_ptr(), pattern.len(), flags, &mut error, &mut at, context.as_ptr());
             sys::pcre2_compile_context_free_8(context.as_ptr());
             let code = NonNull::new(code).ok_or_else(|| message(error))?;
-            let Some(found) = NonNull::new(sys::pcre2_match_data_create_from_pattern_8(code.as_ptr(), ptr::null_mut())) else {
-                sys::pcre2_code_free_8(code.as_ptr());
-                return Err("memory exhausted".to_owned());
-            };
             sys::pcre2_jit_compile_8(code.as_ptr(), sys::PCRE2_JIT_COMPLETE);
-            Ok(Self { code, found, stack: RefCell::new(None), size: Cell::new(STACK) })
+            Self::with_room(Arc::new(Code(code))).ok_or_else(|| "memory exhausted".to_owned())
         }
+    }
+
+    /// The same pattern with room of its own, for another thread. @returns nothing where memory is exhausted.
+    pub(crate) fn another(&self) -> Option<Self> {
+        Self::with_room(Arc::clone(&self.code))
+    }
+
+    /// @param code: the pattern.
+    fn with_room(code: Arc<Code>) -> Option<Self> {
+        // SAFETY: the pattern is compiled, and null stands for the default memory functions.
+        let found = NonNull::new(unsafe { sys::pcre2_match_data_create_from_pattern_8(code.0.as_ptr(), ptr::null_mut()) })?;
+        Some(Self { code, found, stack: RefCell::new(None), size: Cell::new(STACK) })
     }
 
     /// The first match in a line. @param line: the line, without its end. @param at: where to start. @returns its start and end, or what stopped the search.
@@ -123,7 +146,7 @@ impl Pcre {
             let context = stack.as_ref().map_or(ptr::null_mut(), |stack| stack.context.as_ptr());
             // SAFETY: the line is given with its length and `at` is within it; `found` was made for this pattern, and only this search uses it.
             let (code, ends) = unsafe {
-                let code = sys::pcre2_match_8(self.code.as_ptr(), line.as_ptr(), line.len(), at, options, self.found.as_ptr(), context);
+                let code = sys::pcre2_match_8(self.code.0.as_ptr(), line.as_ptr(), line.len(), at, options, self.found.as_ptr(), context);
                 let ends = sys::pcre2_get_ovector_pointer_8(self.found.as_ptr());
                 (code, if code < 0 { (0, 0) } else { (*ends, *ends.add(1)) })
             };

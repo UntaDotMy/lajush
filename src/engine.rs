@@ -18,21 +18,25 @@ pub type Shell = brush_core::Shell<Extensions>;
 /// the runtime's timers (D-2, #24).
 pub type Extensions = ShellExtensionsImpl<LajushErrorFormatter, crate::psub::Launcher, crate::spawner::ShellTaskSpawner>;
 
-/// brush's error formatting, except that a task error keeps its cause:
-/// brush displays `TaskError` as just "task error", which would hide why
-/// a task was rejected at the admission cap (D-2, #24) or why it
-/// panicked. Other errors format exactly as brush's default does.
+/// brush's error formatting, but an error in a script file starts with the file and the line, as in bash, and a task error keeps its cause.
+/// brush displays `TaskError` as just "task error", which would hide why a task was rejected at the admission cap (D-2, #24) or why it panicked.
 #[derive(Clone, Default)]
 pub struct LajushErrorFormatter;
 
 impl brush_core::extensions::ErrorFormatter for LajushErrorFormatter {
-    fn format_error(&self, error: &brush_core::Error, _shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>) -> String {
+    /// @param error: the error. @param shell: the shell, which knows the script and the line that it runs.
+    fn format_error(&self, error: &brush_core::Error, shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>) -> String {
+        let place = match error.kind() {
+            brush_core::ErrorKind::ParseError(..) => None,
+            _ => shell.call_stack().place_in_file(),
+        };
+        let place = place.map_or_else(|| "error".to_owned(), |(file, line)| format!("{file}: line {line}"));
         if !matches!(error.kind(), brush_core::ErrorKind::TaskError(_)) {
-            return format!("error: {error:#}\n");
+            return format!("{place}: {error:#}\n");
         }
         // The chain is error -> kind ("task error" again) -> cause; skip
         // the kind so the cause follows the headline once.
-        let mut message = format!("error: {error}");
+        let mut message = format!("{place}: {error}");
         let mut source = std::error::Error::source(error).and_then(std::error::Error::source);
         while let Some(cause) = source {
             message.push_str(&format!(": {cause}"));
@@ -181,6 +185,25 @@ async fn build_shell(
     builtins.register_if_absent("mkdir", program::<crate::mkdir::Mkdir>());
     builtins.register_if_absent("awk", program::<crate::awk::Awk>());
     builtins.register_if_absent("rev", program::<crate::rev::Rev>());
+    builtins.register_if_absent("comm", program::<crate::text::comm::Comm>());
+    builtins.register_if_absent("expand", program::<crate::text::tabs::Expand>());
+    builtins.register_if_absent("fold", program::<crate::text::fold::Fold>());
+    builtins.register_if_absent("join", program::<crate::text::join::Join>());
+    builtins.register_if_absent("nl", program::<crate::text::nl::Nl>());
+    builtins.register_if_absent("od", program::<crate::text::od::Od>());
+    builtins.register_if_absent("paste", program::<crate::text::paste::Paste>());
+    builtins.register_if_absent("shuf", program::<crate::text::shuf::Shuf>());
+    builtins.register_if_absent("base32", program::<crate::text::basenc::Base32>());
+    builtins.register_if_absent("base64", program::<crate::text::basenc::Base64>());
+    builtins.register_if_absent("basenc", program::<crate::text::basenc::Basenc>());
+    builtins.register_if_absent("fmt", program::<crate::text::fmt::Fmt>());
+    builtins.register_if_absent("split", program::<crate::text::split::Split>());
+    builtins.register_if_absent("sum", program::<crate::text::sum::Sum>());
+    builtins.register_if_absent("tac", program::<crate::text::tac::Tac>());
+    builtins.register_if_absent("tee", program::<crate::text::tee::Tee>());
+    builtins.register_if_absent("truncate", program::<crate::text::truncate::Truncate>());
+    builtins.register_if_absent("unexpand", program::<crate::text::tabs::Unexpand>());
+    builtins.register_if_absent("yes", program::<crate::text::yes::Yes>());
     builtins.register_if_absent("strings", program::<crate::strings::Strings>());
     builtins.register_if_absent("cygpath", program::<crate::cygpath::Cygpath>());
     builtins.register_if_absent("xxd", program::<crate::xxd::Xxd>());
@@ -190,6 +213,12 @@ async fn build_shell(
     builtins.register_if_absent("cmp", program::<crate::cmp::Cmp>());
     builtins.register_if_absent("which", program::<crate::which::Which>());
     builtins.register_if_absent("xargs", program::<crate::xargs::Xargs>());
+    builtins.register_if_absent("env", program::<crate::env::Env>().making_way(crate::env::successor));
+    builtins.register_if_absent("nohup", program::<crate::nohup::Nohup>().making_way(crate::nohup::successor));
+    builtins.register_if_absent("printenv", program::<crate::env::PrintEnv>());
+    builtins.register_if_absent("uname", program::<crate::uname::Uname>());
+    builtins.register_if_absent("arch", program::<crate::uname::Arch>());
+    builtins.register_if_absent("nproc", program::<crate::uname::Nproc>());
     builtins.register_if_absent("diff", program::<crate::diff::Diff>());
     builtins.register_if_absent("rg", program::<crate::rg::Rg>());
     #[cfg(windows)]

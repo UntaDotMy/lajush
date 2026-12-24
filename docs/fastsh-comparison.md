@@ -1,8 +1,42 @@
 # lajush vs fastsh — head-to-head comparison
 
-Status: historical measurement record for v0.0.8
+Status: current for v0.0.11; what follows the first section is the record of v0.0.8
 Owner role: Documentation
-Review date: 16 December 2026
+Review date: 24 December 2026
+
+## v0.0.11 against fastsh v2.0.3
+
+fastsh v2.0.3 came out on 23 December 2026. [The same run](https://github.com/UntaDotMy/lajush/actions/runs/51577488303) gave both the same work on GitHub's `windows-latest` runner, in milliseconds (median; the fastest is bold):
+
+| Work | lajush | fastsh 2.0.3 | Git Bash |
+|---|---:|---:|---:|
+| search a repository, few hits | 36 | **1.8** | 275 |
+| search a repository, count hits | 37 | **6.8** | 290 |
+| files that hold a word | 35 | **2.6** | 280 |
+| find files by name | 21 | **16** | 128 |
+| list a folder | **1.1** | 2.4 | 65 |
+| read part of a long file | **0.8** | 2.2 | 44 |
+| read the end of a log | **0.6** | 1.6 | 42 |
+| count errors in a log | **3.7** | 8.0 | 70 |
+| most frequent path in a log | **36** | 114 | 148 |
+| sum a column of a log | **35** | 143 | 135 |
+| sort and count a log | **46** | 294 | 424 |
+| compare two files | **0.9** | 2.0 | 64 |
+| a loop in the shell | 5.0 | **4.5** | 59 |
+| git status | **45** | 54 | 69 |
+| git log | **42** | 49 | 60 |
+| a job left in the background | **103** | 159 | 5,053 |
+| long output | **8.7** | 177 | 52 |
+| ten commands at once | **236** | 604 | 2,584 |
+| a new server's first search | **46** | 91 | 272 |
+
+19 pieces of work: 13 won, 1 ahead, 1 behind, 4 lost. Memory after the work: lajush 29.2 MB in 2 process(es), fastsh 23.3 MB in 1 process(es). Processes left 7 s after the servers were closed: lajush 0, fastsh 0. [Benchmark](benchmark.md) has every number and the method.
+
+**Why fastsh is faster at searches, and what it pays.** It keeps up to 64 MB of files in memory and searches those. lajush opens and reads every file each time, which costs it more the more files there are. A server that answers from memory has to notice every change: fastsh did in six of the seven ways that were tried, but where another program wrote to a log that it held open, it gave the old text 5 times of 5. An agent that waits for a line in a log would wait in vain. lajush and Git Bash were right in all seven.
+
+Its first search after the start, before anything is in memory, is slower than lajush's.
+
+## v0.0.8 against fastsh v1.4.3
 
 > **Scope of these numbers:** measured with lajush v0.0.8 on 12 Dec 2026
 > (Linux VM, heavily loaded) against the fastsh version named below.

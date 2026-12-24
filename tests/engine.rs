@@ -3166,7 +3166,7 @@ fn non_utf8_argument_bytes() {
             (r"[ -f $'no\x80.txt' ] && echo yes", "yes\n"),
             (r"echo $'no\x80'*.txt", if cfg!(windows) { "no\u{FFFD}*.txt\n" } else { "no\u{FFFD}.txt\n" }),
             (r"printf '%s' $'zz\x80'* | od -An -tx1", " 7a 7a 80 2a\n"),
-            (r"X=$'a\x80' printenv X | od -An -tx1", if cfg!(windows) { " 61 ef bf bd 0a\n" } else { " 61 80 0a\n" }),
+            (r"X=$'a\x80' printenv X | od -An -tx1", " 61 80 0a\n"),
             (r"./p.exe run 'echo hi'", "hi\n"),
             (r"./$'p\x80.exe' run 'echo hi'", "hi\n"),
         ],
@@ -4133,6 +4133,8 @@ fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
         "rm" | "unlink" => cmd.contains("\\n"),
         "mv" => cmd.contains("r mv . d"),
         "du" => cmd.contains("\\t"),
+        "env" => ["./f;", "kill ", "env -i A=1 printenv", "env -i A=1 env ", "B=2 env "].iter().any(|part| cmd.contains(part)),
+        "nohup" => cmd.contains("./f;") || cmd.contains("kill "),
         "df" => cmd.contains("/proc") || cmd.contains("\\t") || cmd.contains(" / ") || cmd.contains(" /; "),
         _ => false,
     }
@@ -4350,6 +4352,34 @@ fn space_on_linux() {
     );
 }
 
+/// Several threads search for one `grep`, and its results, messages and status are those of one that goes from file to file.
+#[test]
+fn grep_with_several_threads_keeps_the_order() {
+    // @param first: the first number. @param last: the last one.
+    let lines = |first: usize, last: usize| (first..=last).map(|i| format!("d/{i}:x{i}\n")).collect::<String>();
+    scripts_print(
+        "grep_threads",
+        &[
+            (
+                "mkdir d; for i in {1001..1300}; do echo x$i > d/$i; done; grep x d/*; grep -r x d/1[01]* none d/12*; echo $?",
+                &format!("{}{}grep: none: No such file or directory\n{}2\n", lines(1001, 1300), lines(1001, 1199), lines(1200, 1299)),
+            ),
+            (
+                "mkdir d; for i in {1001..1300}; do echo x$i > d/$i; done; grep -c x4 d/* | grep -c :0; grep -q x1200 d/* none; echo $?; grep -q y d/*; echo $?; grep -L x1 d/* | wc -l; grep -rh x d | sort | md5sum; cat d/* | md5sum",
+                "300\n0\n1\n0\n8a354428003b1d3763a767dc976ebd97  -\n8a354428003b1d3763a767dc976ebd97  -\n",
+            ),
+            (
+                "mkdir d; for i in {101..140}; do printf 'a\\nx\\nb\\n' > d/$i; done; grep -hC1 x d/* | uniq -c | sort | uniq -c; grep -hzC1 x d/* | tr '\\0' 0 | tail -c 9; echo hello | grep -c l d/1* - d/101 | tail -n 2; grep -P '(?<=a)x' d/*; echo $?",
+                "     39       1 --\n     40       1 a\n     40       1 b\n     40       1 x\n-\na\nx\nb\n0(standard input):1\nd/101:0\n1\n",
+            ),
+            (
+                "mkdir d; for i in {101..140}; do seq 100000 > d/$i; done; grep -r 1 d | head -n 1 | wc -l; echo ${PIPESTATUS[0]}",
+                "1\n141\n",
+            ),
+        ],
+    );
+}
+
 /// The names of open files reach what the shell has open, not what this process has, in tests, redirections and arguments.
 #[test]
 fn names_of_open_files() {
@@ -4502,6 +4532,200 @@ fn copies_on_windows() {
             ),
         ],
     );
+}
+
+/// What a path through a file is told of: Windows itself finds nothing there, as if the folder were missing.
+#[test]
+fn a_path_through_a_file_is_no_folder() {
+    let named = [
+        "cat f/x",
+        "grep a f/x",
+        "grep -r a f/x",
+        "wc -l f/x",
+        "sort f/x",
+        "uniq f/x",
+        "cut -c1 f/x",
+        "sed p f/x",
+        "sed -i p f/x",
+        "awk 1 f/x",
+        "cmp f f/x",
+        "diff f f/x",
+        "gzip f/x",
+        "gzip -d f/x",
+        "file f/x",
+        "tar cf o f/x",
+        "tar xf f/x",
+        "xargs -a f/x echo",
+        "jq . f/x",
+        "head f/x",
+        "tail f/x",
+        "ls f/x",
+        "stat f/x",
+        "find f/x",
+        "find f -newer f/x",
+        "du f/x",
+        "df f/x",
+        "rm f/x",
+        "mkdir f/x",
+        "cp f/x g",
+        "mv f/x g",
+        "cp f f/x",
+        "ln f/x g",
+        "ln -s f f/x",
+        "touch f/x",
+        "realpath f/x/y",
+        "sort -o f/x f",
+        "uniq f f/x",
+        "sed 'w f/x' f",
+        "awk '{ print > \"f/x\" }' f",
+        "tr a b < f/x",
+        "echo a > f/x",
+        "tee f/x < /dev/null",
+        "echo a >> f/x",
+        "cd f/x",
+        "cd f",
+        ". f/x",
+        "bash f/x",
+        "f/x",
+        "env f/x",
+        "nohup f/x",
+        "timeout 1 f/x",
+        "xargs f/x < f",
+        "find f -exec f/x \\;",
+        "env -C f/x pwd",
+        "date -r f/x",
+    ];
+    let dir = fresh_dir("below_a_file");
+    let mut others = Vec::new();
+    for cmd in named {
+        let o = lajush_in(&dir, &["run", &format!("exec 2>&1; echo b > f; {cmd}")]);
+        if !o.stdout.contains("Not a directory") || o.stdout.contains("No such file") {
+            others.push(format!("{cmd}: {:?} [{:?}]", o.stdout, o.code));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+}
+
+/// A folder given for a file is named as one: Windows itself only refuses to open it.
+#[test]
+fn a_folder_is_named_where_a_file_is_wanted() {
+    let named = [
+        "cat d",
+        "cat < d",
+        "env --env0-from=d true",
+        "find -files0-from d",
+        "find . -fprint d",
+        "sort d",
+        "sort -R --random-source=d f",
+        "sort -o d f",
+        "awk -f d f",
+        "awk -i d 1 f",
+        "patch -i d f",
+        "grep a d",
+        "grep -f d f",
+        "uniq d",
+        "uniq f d",
+        "wc d",
+        "cut -c1 d",
+        "sed p d",
+        "sed -f d f",
+        "sed 'w d' f",
+        "head d",
+        "tail d",
+        "tr a b < d",
+        "wc --files0-from=d",
+        "du --files0-from=d",
+        "date -f d",
+        "cmp d f",
+        "comm f d",
+        "join f d",
+        "paste f d",
+        "column d",
+        "rev d",
+        "strings d",
+        "echo a | tee d",
+        "echo a > d",
+        "echo a >> d",
+        "base64 d",
+        "base32 -d d",
+        "sum d",
+        "od d",
+        "bash d",
+        "dos2unix d",
+        "shuf d",
+        "shuf -o d f",
+        "nl d",
+        "tac d",
+        "fold d",
+        "fmt d",
+        "expand d",
+        "unexpand d",
+        "truncate -s 1 d",
+        "du -X d .",
+        "rg -f d f",
+        "yq . d",
+        "jq . d",
+        "iconv -f utf8 -t latin1 d",
+        "xxd d",
+    ];
+    let dir = fresh_dir("folder_for_file");
+    let mut others = Vec::new();
+    for cmd in named {
+        let o = lajush_in(&dir, &["run", &format!("exec 2>&1; mkdir -p d; echo b > f; {cmd}")]);
+        if !o.stdout.contains("Is a directory") || o.code == Some(0) {
+            others.push(format!("{cmd}: {:?} [{:?}]", o.stdout, o.code));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+}
+
+/// Programs that `env`, `command`, `nohup` and a subshell start with `&` have the number that `$!` gives, and are ended by it.
+#[cfg(unix)]
+#[test]
+fn the_number_of_a_job_is_that_of_its_program() {
+    scripts_print(
+        "job_numbers",
+        &[
+            (
+                "for by in '' env 'env A=1' command nohup 'nohup env'; do $by sh -c 'echo $$ > p' & wait; [ $! = $(cat p) ] && echo one; done",
+                "one\none\none\none\none\none\n",
+            ),
+            ("{ (cd / && exec sleep 9) & kill $!; wait $!; } 2> /dev/null; echo $?", "143\n"),
+            ("(sh -c 'echo $$ > p') & wait; [ $! = $(cat p) ] && echo one", "one\n"),
+        ],
+    );
+}
+
+/// What a command prints beside its program's own output does not depend on which of lajush's tools `env` runs.
+#[test]
+fn env_runs_the_tools_of_lajush() {
+    scripts_print(
+        "env_tools",
+        &[
+            (
+                "PATH=/nowhere; echo 'b a' > f; env du -b f; env LC_ALL=C sort f; env -i cat f; env wc -w < f; env nohup env cat f",
+                "4\tf\nb a\nb a\n2\nb a\n",
+            ),
+            (
+                "PATH=/nowhere; mkdir d; [[ $(env -C d pwd) = */d ]] && echo d; env nosuch; echo $?",
+                "d\nenv: 'nosuch': No such file or directory\n127\n",
+            ),
+            ("f() { echo no; }; export -f f; env f; echo $?", "env: 'f': No such file or directory\n127\n"),
+            ("[ $(uname -m) = $(arch) ] && echo same; [ $(nproc) -gt 0 ] && echo some", "same\nsome\n"),
+        ],
+    );
+}
+
+/// Scripts tell Windows by the answers of `uname`, which are those of Git's bash, as `umask` is, and by `$OSTYPE`, which is the `msys` that it has said up to Git 2.55; since then it says `cygwin`.
+#[cfg(windows)]
+#[test]
+fn the_system_is_named_as_in_git_bash() {
+    let script = "uname -s; uname -o; uname | cut -d- -f1; umask 077; umask; umask -S";
+    let git = Command::new(r"C:\Program Files\Git\bin\bash.exe").args(["-c", script]).output().expect("Git is there on the runners");
+    let own = lajush_in(&fresh_dir("system_name"), &["run", script]);
+    assert_eq!(own.stdout, String::from_utf8_lossy(&git.stdout), "{}", String::from_utf8_lossy(&git.stderr));
+    let own = lajush_in(&fresh_dir("system_type"), &["run", "echo $OSTYPE ${MACHTYPE#*-}"]);
+    assert_eq!(own.stdout, "msys pc-msys\n");
 }
 
 /// Windows tells files apart, whose they are and whether one changed since it was read, in ways of its own.
@@ -5058,6 +5282,7 @@ fn a_busy_command_ends_with_its_job() {
     // @param command: a command to give zeros without an end. On Windows only lajush's own commands know `/dev/zero`, so `cat` reads it there.
     let zeros = |command: &str| if cfg!(windows) { format!("cat /dev/zero | {command}") } else { format!("{command} < /dev/zero") };
     let [tr, rg] = ["tr a b", "rg -a x -"].map(zeros);
+    let braces = format!("echo {}", "{,}".repeat(60));
     let busy = [
         "while :; do :; done",
         "f() { until false; do test a = b; done; }; f",
@@ -5083,6 +5308,10 @@ fn a_busy_command_ends_with_its_job() {
         "awk 'BEGIN { while (1) print 1 }' | xargs -n1 echo",
         "while ((1)); do x=1; done",
         "for ((;;)); do x=1; done",
+        "for i in {1..1000000000000}; do :; done",
+        "echo {1..1000000000000}",
+        braces.as_str(),
+        "x=$(seq 3000000); for i in $x; do :; done; echo ${x//1/a b}; while :; do :; done",
     ];
     // @param command: a busy command.
     let ended = |command: &str| format!("{{ {command}; }} > {reader} & sleep 0.1; kill %1; {look}");
@@ -5093,6 +5322,26 @@ fn a_busy_command_ends_with_its_job() {
     rows.extend(left.iter().map(|script| (script.as_str(), "over\na\n", "", 0)));
     let bad = own_tools_differ(&d, &rows);
     assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
+
+/// `docs/commands.md` lists every command the shell has, and no other.
+#[test]
+fn the_documentation_names_every_command() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs").join("commands.md")).unwrap();
+    let section = text.split("## Every command, by name").nth(1).and_then(|rest| rest.split("\n## ").next()).unwrap();
+    let mut listed: Vec<&str> = Vec::new();
+    let other = if cfg!(windows) { "on Linux only" } else { "on Windows only" };
+    for line in section.lines().filter(|line| line.starts_with("- **") && !line.contains(other)) {
+        let names = line.rsplit_once(": ").unwrap().1.trim_end_matches('.');
+        listed.extend(names.split(", ").map(|name| name.trim_matches('`')));
+    }
+    let answer = lajush_in(&command_fixtures("documented"), &["run", "compgen -k; echo .; PATH=; compgen -c"]).stdout;
+    let (keywords, all) = answer.split_once("\n.").unwrap();
+    let mut has: Vec<&str> = all.lines().filter(|name| !name.is_empty() && !keywords.lines().any(|word| word == *name)).collect();
+    listed.sort_unstable();
+    has.sort_unstable();
+    has.dedup();
+    assert_eq!(listed, has);
 }
 
 /// `patch` applies unified and normal diffs as GNU patch 2.7 does: `-p`,

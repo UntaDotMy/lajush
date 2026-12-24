@@ -1,6 +1,6 @@
 # File tools, archives and small commands
 
-Status: unreleased, on `dev` after v0.0.10
+Status: current for v0.0.11
 Owner role: Documentation
 Review date: 23 December 2026
 
@@ -131,9 +131,35 @@ Both do what GNU's do, but for this:
 - On Linux `-Z` and `--context` go to the system's program where SELinux is on (those of `mkdir` too). Without it they warn or do nothing, as GNU's do.
 - Windows copies files itself, with the streams beside their content and in blocks shared where the drive can do it (ReFS). A folder of any depth and a path of any length will do. Of a mode only whether a file is read-only is kept (`-p`, and for new files), owners stay those of who copies, and `--sparse` has no effect. `mv foo Foo` changes the letters.
 
+### env, printenv, nohup, uname, arch and nproc
+
+`env COMMAND` and `nohup COMMAND` become the command, as natively: a program keeps the number that `$!` gives and its own signals, and a command of lajush's runs inside lajush, so that `env LC_ALL=C sort` needs no `sort` of the system's.
+
+- Variables print sorted by name, then those that the command line adds. A value prints as it is, as in every release before coreutils 9.11.
+- `env --ignore-signal`, `--block-signal`, `--default-signal` and `--list-signal-handling` go to the system's `env`. Windows has no signals; there they change nothing.
+- `env -a NAME` gives a program that name. A command of lajush's cannot tell it, so the system's program runs where there is one.
+- On Windows `env -i` leaves `SYSTEMROOT`, `SYSTEMDRIVE` and `WINDIR`, without which no program starts there; Cygwin does the same.
+- On Windows `uname`, `$OSTYPE` and `$MACHTYPE` give what Git's bash gives (`MINGW64_NT-10.0-26100`, with `-ARM64` on such a machine; `msys`; `x86_64-pc-msys`), which is what scripts ask for. The bash of Git 2.56 says `cygwin` where all before it said `msys`; lajush stays with `msys`, which scripts written for Git Bash look for.
+
+### Text and bytes
+
+`base32`, `base64`, `basenc`, `comm`, `expand`, `fmt`, `fold`, `join`, `nl`, `od`, `paste`, `shuf`, `split`, `sum`, `tac`, `tee`, `truncate`, `unexpand` and `yes` take every option of GNU coreutils 9.12 and give its output, messages and statuses. Differences:
+
+- `od -t fL` reads the 80-bit numbers of x86 on every machine.
+- `od` goes on with the next file after one that cannot be read, as its manual says. GNU's stops when the unreadable one is not the first.
+- `split -n l/N` makes N pieces of a file with fewer bytes than N. GNU's goes on until no name is left.
+- `unexpand` puts its tab before a blank of several bytes. GNU's 9.12 writes it over the first of them.
+- `shuf` draws its order from the system's random numbers. With `--random-source=FILE` the order is GNU's for the same file.
+- `split --filter=COMMAND` runs the command in a new lajush shell, which finds the name in `$FILE`.
+- On Windows `truncate -o` counts blocks of 4,096 bytes, as its file systems do.
+
+### Searching with several threads
+
+`grep` and `rg` read many files with several threads and write what they find in the order of the files: the output is the same as with one. What is read from a pipe is searched as it comes.
+
 ## Known gaps
 
-- The ID of a job (`$!`, `jobs -p`) is its program's where the job is one program or a pipeline of them. Anything else has a number of its own, above every process ID, that only lajush's `kill` and `wait` know, also in a later command of the same MCP session.
+- The ID of a job (`$!`, `jobs -p`) is its program's where the job is one program, a pipeline of them, or a program behind `env`, `nohup`, `command` or as the last command of `( … )`. Anything else has a number of its own, above every process ID, that only lajush's `kill` and `wait` know, also in a later command of the same MCP session.
 - A command that runs inside lajush (`awk`, `jq`, `grep`; a loop of built-ins) has no process to end. It looks for itself whether `kill %1`, a time limit or a cancelled call has ended it, each time it reads or writes and every so often in between, and stops there; a file it had not finished (`sed -i`, `gzip`, `zip`) goes with it.
 - On Linux a program that detaches itself (`setsid -f`, a daemon) goes on after its command, as under bash, and ends with the MCP server, but for a server that is killed with `KILL`. What has to outlive the server belongs to a service manager, such as `systemd-run --user`.
 - On Windows `/dev/zero`, `/dev/random` and `/dev/urandom` are known as operands of the commands that run inside lajush, but not after `<`: write `cat /dev/zero | …`.

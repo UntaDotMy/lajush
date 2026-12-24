@@ -1,5 +1,7 @@
 use crate::{error, trace_categories};
+use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use uzers::os::unix::UserExt;
 
@@ -65,21 +67,26 @@ pub(crate) fn get_user_group_ids() -> Result<Vec<u32>, error::Error> {
     Ok(groups.into_iter().map(|g| g.gid()).collect())
 }
 
-pub(crate) fn get_all_users() -> Result<Vec<String>, error::Error> {
-    // TODO(#475): uzers::all_users() is available but unsafe; for now we just return the current
-    // user. That's better than nothing.
-    let user = get_current_username()?;
-    Ok(vec![user])
+/// Held by who goes through the system's users or groups: there's one place in each list for
+/// the whole process.
+static LISTING: Mutex<()> = Mutex::new(());
+
+pub(crate) fn get_all_users() -> Vec<String> {
+    let _one = LISTING.lock().unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: nothing else in the process goes through the list meanwhile.
+    let users = unsafe { uzers::all_users() };
+    users.map(|user| text(user.name())).collect()
 }
 
-pub(crate) fn get_all_groups() -> Result<Vec<String>, error::Error> {
-    // TODO(#475): uzers::all_groups() is available but unsafe; for now we just return the current
-    // user's groups. That's better than nothing.
-    let groups = get_current_user_groups()?;
-    let group_names = groups
-        .into_iter()
-        .map(|g| g.name().to_string_lossy().to_string());
-    Ok(group_names.collect())
+pub(crate) fn get_all_groups() -> Vec<String> {
+    let _one = LISTING.lock().unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: nothing else in the process goes through the list meanwhile.
+    let groups = unsafe { uzers::all_groups() };
+    groups.map(|group| text(group.name())).collect()
+}
+
+fn text(name: &OsStr) -> String {
+    name.to_string_lossy().into_owned()
 }
 
 fn get_current_user_groups() -> Result<Vec<uzers::Group>, error::Error> {

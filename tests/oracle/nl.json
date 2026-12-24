@@ -1,0 +1,496 @@
+{
+  "oracle": {
+    "version": "nl (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/nl",
+    "locale": "C.UTF-8",
+    "commit": "01289362ea55bdaa08deb04c684dc8543332eceb"
+  },
+  "cases": [
+    {
+      "cmd": "nl words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     2\talpha beta\n     3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -ba words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n     4\t\n     5\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -ba list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     2\talpha beta\n     3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -bn words.txt",
+      "stdout": "       one two  three\n       \tfour\n       five six seven eight\n       \n         nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -bn list0e.txt nonl.txt",
+      "stdout": "       words.txt\u0000\u0000nonl.txt\u0000\n       alpha beta\n       gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -bt words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -bt list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     2\talpha beta\n     3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b p^f words.txt",
+      "stdout": "       one two  three\n       \tfour\n     1\tfive six seven eight\n       \n         nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b p^f list0e.txt nonl.txt",
+      "stdout": "       words.txt\u0000\u0000nonl.txt\u0000\n       alpha beta\n       gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -n ln words.txt",
+      "stdout": "1     \tone two  three\n2     \t\tfour\n3     \tfive six seven eight\n       \n4     \t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -n ln list0e.txt nonl.txt",
+      "stdout": "1     \twords.txt\u0000\u0000nonl.txt\u0000\n2     \talpha beta\n3     \tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -n rn words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -n rn list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     2\talpha beta\n     3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -n rz words.txt",
+      "stdout": "000001\tone two  three\n000002\t\tfour\n000003\tfive six seven eight\n       \n000004\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -n rz list0e.txt nonl.txt",
+      "stdout": "000001\twords.txt\u0000\u0000nonl.txt\u0000\n000002\talpha beta\n000003\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w 3 words.txt",
+      "stdout": "  1\tone two  three\n  2\t\tfour\n  3\tfive six seven eight\n    \n  4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w 3 list0e.txt nonl.txt",
+      "stdout": "  1\twords.txt\u0000\u0000nonl.txt\u0000\n  2\talpha beta\n  3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w 1 words.txt",
+      "stdout": "1\tone two  three\n2\t\tfour\n3\tfive six seven eight\n  \n4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w 1 list0e.txt nonl.txt",
+      "stdout": "1\twords.txt\u0000\u0000nonl.txt\u0000\n2\talpha beta\n3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v 5 words.txt",
+      "stdout": "     5\tone two  three\n     6\t\tfour\n     7\tfive six seven eight\n       \n     8\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v 5 list0e.txt nonl.txt",
+      "stdout": "     5\twords.txt\u0000\u0000nonl.txt\u0000\n     6\talpha beta\n     7\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v -3 words.txt",
+      "stdout": "    -3\tone two  three\n    -2\t\tfour\n    -1\tfive six seven eight\n       \n     0\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v -3 list0e.txt nonl.txt",
+      "stdout": "    -3\twords.txt\u0000\u0000nonl.txt\u0000\n    -2\talpha beta\n    -1\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -i 10 words.txt",
+      "stdout": "     1\tone two  three\n    11\t\tfour\n    21\tfive six seven eight\n       \n    31\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -i 10 list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n    11\talpha beta\n    21\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -i -1 words.txt",
+      "stdout": "     1\tone two  three\n     0\t\tfour\n    -1\tfive six seven eight\n       \n    -2\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -i -1 list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     0\talpha beta\n    -1\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -i 0 words.txt",
+      "stdout": "     1\tone two  three\n     1\t\tfour\n     1\tfive six seven eight\n       \n     1\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -i 0 list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     1\talpha beta\n     1\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -s : words.txt",
+      "stdout": "     1:one two  three\n     2:\tfour\n     3:five six seven eight\n       \n     4:  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -s : list0e.txt nonl.txt",
+      "stdout": "     1:words.txt\u0000\u0000nonl.txt\u0000\n     2:alpha beta\n     3:gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -s '' words.txt",
+      "stdout": "     1one two  three\n     2\tfour\n     3five six seven eight\n      \n     4  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -s '' list0e.txt nonl.txt",
+      "stdout": "     1words.txt\u0000\u0000nonl.txt\u0000\n     2alpha beta\n     3gamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -l 2 -ba words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -l 2 -ba list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     2\talpha beta\n     3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -ba -l 3 words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -ba -l 3 list0e.txt nonl.txt",
+      "stdout": "     1\twords.txt\u0000\u0000nonl.txt\u0000\n     2\talpha beta\n     3\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl --body-numbering=a --number-format=rz --number-width=4 words.txt",
+      "stdout": "0001\tone two  three\n0002\t\tfour\n0003\tfive six seven eight\n0004\t\n0005\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl --body-numbering=a --number-format=rz --number-width=4 list0e.txt nonl.txt",
+      "stdout": "0001\twords.txt\u0000\u0000nonl.txt\u0000\n0002\talpha beta\n0003\tgamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\\\:\\\\:\\\\:\\nh\\n\\\\:\\\\:\\nb\\nc\\n\\\\:\\nf\\n\\\\:\\\\:\\\\:\\nh2\\n\\\\:\\\\:\\nd\\n' | nl",
+      "stdout": "     1\ta\n\n       h\n\n     1\tb\n     2\tc\n\n       f\n\n       h2\n\n     1\td\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\\\:\\\\:\\\\:\\nh\\n\\\\:\\\\:\\nb\\nc\\n\\\\:\\nf\\n\\\\:\\\\:\\\\:\\nh2\\n\\\\:\\\\:\\nd\\n' | nl -ha -fa",
+      "stdout": "     1\ta\n\n     1\th\n\n     1\tb\n     2\tc\n\n     1\tf\n\n     1\th2\n\n     1\td\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\\\:\\\\:\\\\:\\nh\\n\\\\:\\\\:\\nb\\nc\\n\\\\:\\nf\\n\\\\:\\\\:\\\\:\\nh2\\n\\\\:\\\\:\\nd\\n' | nl -p -ha",
+      "stdout": "     1\ta\n\n     2\th\n\n     3\tb\n     4\tc\n\n       f\n\n     5\th2\n\n     6\td\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nxyxy\\nb\\nxy\\nc\\n' | nl -d xy -fa",
+      "stdout": "     1\ta\n\n     1\tb\n\n     1\tc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nx:x:\\nb\\nx:\\nc\\n' | nl -d x -fa",
+      "stdout": "     1\ta\n\n     1\tb\n\n     1\tc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n\\\\:\\\\:\\nb\\n' | nl -d ''",
+      "stdout": "     1\ta\n     2\t\\:\\:\n     3\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nabcabc\\nb\\n' | nl -d abc",
+      "stdout": "     1\ta\n\n     1\tb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid body numbering style: ‘x’\nTry 'nl --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b '' words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid body numbering style: ‘’\nTry 'nl --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b 'p[' words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: Invalid regular expression\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b 'p\\(' words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: Unmatched ( or \\(\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b 'pf.v' words.txt",
+      "stdout": "       one two  three\n       \tfour\n     1\tfive six seven eight\n       \n         nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b 'p\\(five\\|one\\)' words.txt",
+      "stdout": "     1\tone two  three\n       \tfour\n     2\tfive six seven eight\n       \n         nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -h x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid header numbering style: ‘x’\nTry 'nl --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -f x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid footer numbering style: ‘x’\nTry 'nl --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -n x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line numbering format: ‘x’\nTry 'nl --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w 0 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line number field width: ‘0’: Numerical result out of range\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line number field width: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w -1 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line number field width: ‘-1’: Numerical result out of range\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -l 0 words.txt; echo $?",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -l -1 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line number of blank lines: ‘-1’: Numerical result out of range\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -l 99999999999999999999 words.txt; echo $?",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w 99999999999999999999 s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line number field width: ‘99999999999999999999’: Value too large for defined data type\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v -99999999999999999999 s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid starting line number: ‘-99999999999999999999’: Value too large for defined data type\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -l x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line number of blank lines: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid starting line number: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -i x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid line number increment: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v 99999999999999999999 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid starting line number: ‘99999999999999999999’: Value too large for defined data type\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -b x -n y words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid body numbering style: ‘x’\nnl: invalid line numbering format: ‘y’\nTry 'nl --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -v 9223372036854775806 words.txt; echo $?",
+      "stdout": "9223372036854775806\tone two  three\n9223372036854775807\t\tfour\n1\n",
+      "stderr": "nl: line number overflow\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl -q words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: invalid option -- 'q'\nTry 'nl --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl nosuch words.txt; echo $?",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n1\n",
+      "stderr": "nl: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "nl: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "nl - < words.txt",
+      "stdout": "     1\tone two  three\n     2\t\tfour\n     3\tfive six seven eight\n       \n     4\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -ba empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -w 2 -v 98 -ba words.txt",
+      "stdout": "98\tone two  three\n99\t\tfour\n100\tfive six seven eight\n101\t\n102\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -nrz -w 3 -v -2 -ba words.txt",
+      "stdout": "-02\tone two  three\n-01\t\tfour\n000\tfive six seven eight\n001\t\n002\t  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nl -ba -s ' | ' utf8.txt",
+      "stdout": "     1 | héllo wörld\n     2 | 日本語 テキスト\n     3 | café\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\nc\\n' | nl | od -c",
+      "stdout": "0000000                       1  \\t   a  \\0   b  \\n                    \n0000020   2  \\t   c  \\n\n0000024\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\n\\n\\n\\n\\n' | nl -ba -l 2",
+      "stdout": "       \n     1\t\n       \n     2\t\n       \n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

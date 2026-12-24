@@ -1,0 +1,688 @@
+{
+  "oracle": {
+    "version": "split (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/split",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "split -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n\n== xac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n\n== xac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive six seven eight\n== xab\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 100 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -b 10 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  t== xab\nhree\n\tfour== xac\n\nfive six == xad\nseven eigh== xae\nt\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -b 100 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -C 12 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  thr== xab\nee\n\tfour\n== xac\nfive six sev== xad\nen eight\n\n== xae\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -C 5 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none t== xab\nwo  t== xac\nhree\n== xad\n\tfour== xae\n\n== xaf\nfive == xag\nsix s== xah\neven == xai\neight== xaj\n\n\n== xak\n  nin== xal\ne\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -C 30 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tf== xab\nour\nfive six seve== xac\nn eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 2/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "our\nfive six seve0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n l/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n== xac\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n l/2/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "five six seven eight\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n r/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\n== xab\n\tfour\n  nine\n== xac\nfive six seven eight\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n r/2/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "\tfour\n  nine\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 words.txt y; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== yaa\none two  three\n\tfour\n== yab\nfive six seven eight\n\n== yac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -d -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== x00\none two  three\n\tfour\n== x01\nfive six seven eight\n\n== x02\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -x -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== x00\none two  three\n\tfour\n== x01\nfive six seven eight\n\n== x02\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split --numeric-suffixes=5 -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== x05\none two  three\n\tfour\n== x06\nfive six seven eight\n\n== x07\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split --hex-suffixes=9 -l 1 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== x09\none two  three\n== x0a\n\tfour\n== x0b\nfive six seven eight\n== x0c\n\n== x0d\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -a 3 -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaaa\none two  three\n\tfour\n== xaab\nfive six seven eight\n\n== xaac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -a 1 -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xa\none two  three\n\tfour\n== xb\nfive six seven eight\n\n== xc\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -a 1 -b 1 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n== xa\no== xb\nn== xc\ne== xd\n == xe\nt== xf\nw== xg\no== xh\n == xi\n == xj\nt== xk\nh== xl\nr== xm\ne== xn\ne== xo\n\n== xp\n\t== xq\nf== xr\no== xs\nu== xt\nr== xu\n\n== xv\nf== xw\ni== xx\nv== xy\ne== xz\n ",
+      "stderr": "split: output file suffixes exhausted\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 --additional-suffix=.t words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa.t\none two  three\n\tfour\n== xab.t\nfive six seven eight\n\n== xac.t\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -e -n 9 u1.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\npe== xab\nar== xac\n\na== xad\npp== xae\nle== xaf\n\nz== xag\no== xah\no== xai\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 9 u1.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\npe== xab\nar== xac\n\na== xad\npp== xae\nle== xaf\n\nz== xag\no== xah\no== xai\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -e -n l/9 u1.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\npear\n== xab\napple\n== xac\nzoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n r/5 u1.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\npear\n== xab\napple\n== xac\nzoo\n== xad\n== xae\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -e -n r/5 u1.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\npear\n== xab\napple\n== xac\nzoo\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -t e -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  thre== xab\ne\n\tfour\nfive== xac\n six seve== xad\nn eight\n\n  nine== xae\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -t '\\0' -l 1 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split --verbose -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "creating file 'xaa'\ncreating file 'xab'\ncreating file 'xac'\n0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n\n== xac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split --verbose -n 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "creating file 'xaa'\ncreating file 'xab'\n0\n== xaa\none two  three\n\tfour\nfive== xab\n six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 1 empty.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 3 empty.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\n== xab\n== xac\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -e -n 3 empty.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 1 nonl.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\nalpha beta\n== xab\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -C 8 nonl.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\nalpha be== xab\nta\n== xac\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n l/2 nonl.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\nalpha beta\n== xab\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n r/2 nonl.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\nalpha beta\n== xab\ngamma",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 - < words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n\n== xac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 < words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n\n== xac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 2 - < words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive== xab\n six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 --filter='cat > $FILE.f' words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa.f\none two  three\n\tfour\n== xab.f\nfive six seven eight\n\n== xac.f\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 --filter='tr a-z A-Z' words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "ONE TWO  THREE\n\tFOUR\nFIVE SIX SEVEN EIGHT\n\n  NINE\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 --filter='exit 3' words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "3\n",
+      "stderr": "split: with FILE=xaa, exit 3 from command: exit 3\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n r/2 --filter='tr a-z A-Z > $FILE' words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\nONE TWO  THREE\nFIVE SIX SEVEN EIGHT\n  NINE\n== xab\n\tFOUR\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 2/3 --filter=cat words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: --filter does not process a chunk extracted to standard output\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 0 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of lines: ‘0’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l x words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of lines: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 1K words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of lines: ‘1K’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l -1 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of lines: ‘-1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -b 0 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of bytes: ‘0’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -b x words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of bytes: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -b 1x words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of bytes: ‘1x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -C 0 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of lines: ‘0’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 0 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of chunks: ‘0’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n x words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of chunks: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 4/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid chunk number: ‘4’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 0/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid chunk number: ‘0’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n l/x words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of chunks: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n r/ words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of chunks: ‘’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n q/3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of chunks: ‘q/3’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 -b 3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: cannot split in more than one way\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 -l 3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: cannot split in more than one way\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 2 -n 3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: cannot split in more than one way\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -2 -l 3 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: cannot split in more than one way\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -a x words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid suffix length: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -a -1 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid suffix length: ‘-1’: Value too large for defined data type\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -a 0 -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\n== xab\nfive six seven eight\n\n== xac\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -a 1 -n 27 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: the suffix length needs to be at least 2\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -d -a 1 -n 11 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: the suffix length needs to be at least 2\n",
+      "status": 0
+    },
+    {
+      "cmd": "split --numeric-suffixes=95 -a 2 -n 9 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n== x95\none tw== x96\no  thr== x97\nee\n\tfo== x98\nur\nfiv== x99\ne six ",
+      "stderr": "split: output file suffixes exhausted\n",
+      "status": 0
+    },
+    {
+      "cmd": "split --numeric-suffixes=100 -a 2 -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: numerical suffix start value is too large for the suffix length\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split --numeric-suffixes=x -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: ‘x’: invalid start value for numerical suffix\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split --hex-suffixes=xg -l 2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: ‘xg’: invalid start value for hexadecimal suffix\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split --additional-suffix=a/b words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid suffix ‘a/b’, contains directory separator\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -t ab words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: multi-character separator ‘ab’\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -t '' words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: empty record separator\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -t a -t b words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: multiple separator characters specified\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -t a -t a -l 1 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -q words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid option -- 'q'\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split nosuch; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: cannot open 'nosuch' for reading: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "split sub; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -n 2 sub; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: sub: cannot determine file size: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "split a b c; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: extra operand ‘c’\nTry 'split --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 1 words.txt nosuch/x; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: nosuch/xaa: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "split -u -n r/2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\nfive six seven eight\n  nine\n== xab\n\tfour\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 1 utf8.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\nhéllo wörld\n== xab\n日本語 テキスト\n== xac\ncafé\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -b 1K words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 010 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "0\n== xaa\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 0x2 words.txt; echo $?; for i in x* y*; do [ -f \"$i\" ] || continue; echo \"== $i\"; cat \"$i\"; rm \"$i\"; done",
+      "stdout": "1\n",
+      "stderr": "split: invalid number of lines: ‘0x2’\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -l 30; ls x* | tail -n 2; cat x* | cksum; rm x*",
+      "stdout": "xbg\nxbh\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -l 1; ls x* | wc -l; ls x* | tail -n 1; cat x* | cksum; rm x*",
+      "stdout": "1000\nxzanl\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -d -l 1; ls x* | wc -l; ls x* | tail -n 1; cat x* | cksum; rm x*",
+      "stdout": "1000\nx990009\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -x -l 3; ls x* | wc -l; ls x* | tail -n 1; cat x* | cksum; rm x*",
+      "stdout": "334\nxf05d\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -b 7; ls x* | wc -l; ls x* | tail -n 1; cat x* | cksum; rm x*",
+      "stdout": "557\nxvk\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -C 100; wc -c x* | sort | head -n 3; cat x* | cksum; rm x*",
+      "stdout": "  97 xbm\n  98 xac\n  99 xaa\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -n 7; wc -c x*; cat x* | cksum; rm x*",
+      "stdout": " 557 xaa\n 556 xab\n 556 xac\n 556 xad\n 556 xae\n 556 xaf\n 556 xag\n3893 total\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -n l/7; wc -c x*; cat x* | cksum; rm x*",
+      "stdout": " 560 xaa\n 556 xab\n 556 xac\n 556 xad\n 556 xae\n 556 xaf\n 553 xag\n3893 total\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -n r/7; wc -c x*; cksum xaa xag; rm x*",
+      "stdout": " 555 xaa\n 556 xab\n 557 xac\n 557 xad\n 557 xae\n 558 xaf\n 553 xag\n3893 total\n1488700732 555 xaa\n1583057082 553 xag\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -n 3/7 | cksum",
+      "stdout": "3191219385 556\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -n l/3/7 | cksum",
+      "stdout": "436963765 556\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -n r/3/7 | cksum",
+      "stdout": "2159500845 557\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 > n1; split -n 7 n1; wc -c x*; cat x* | cksum; rm x* n1",
+      "stdout": " 557 xaa\n 556 xab\n 556 xac\n 556 xad\n 556 xae\n 556 xaf\n 556 xag\n3893 total\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 > n1; split -n l/7 n1; wc -c x*; cat x* | cksum; rm x* n1",
+      "stdout": " 560 xaa\n 556 xab\n 556 xac\n 556 xad\n 556 xae\n 556 xaf\n 553 xag\n3893 total\n1830648734 3893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 > n1; split -n r/7 n1; wc -c x*; cksum xaa xag; rm x* n1",
+      "stdout": " 555 xaa\n 556 xab\n 557 xac\n 557 xad\n 557 xae\n 558 xaf\n 553 xag\n3893 total\n1488700732 555 xaa\n1583057082 553 xag\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 > n1; split -n 1/7 n1 | cksum; split -n 7/7 n1 | cksum; split -n l/7/7 n1 | cksum; rm n1",
+      "stdout": "3383431979 557\n1290442092 556\n1729284814 553\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 10 > xaa; split -l 3 xaa; echo $?; cat xaa | wc -l; rm xaa",
+      "stdout": "1\n10\n",
+      "stderr": "split: 'xaa' would overwrite input; aborting\n",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -l 400 --filter='cksum'",
+      "stdout": "183440999 1492\n3553198991 1600\n2066225418 801\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 4 words.txt sub/; echo $?; cat sub/ab; rm sub/aa sub/ab",
+      "stdout": "0\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "split -l 4 words.txt sub; echo $?; cat subab; rm subaa subab",
+      "stdout": "0\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 1000 | split -l 400 --filter='head -n 1; echo $FILE'",
+      "stdout": "1\nxaa\n401\nxab\n801\nxac\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

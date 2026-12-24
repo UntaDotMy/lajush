@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
 use crate::tool::{Io, broken_pipe, tool, unknown_option};
 
 tool!(File, "file", "determine file type", run);
@@ -88,7 +88,7 @@ fn width(name: &str) -> usize {
 /// @param path: where it is. @param name: as it was given. @param follow: whether to look through a link. @param mime: whether to give the MIME type.
 fn classify(path: &Path, name: &str, follow: bool, mime: bool) -> String {
     let meta = if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) };
-    let meta = match meta {
+    let meta = match meta.about(path) {
         Ok(m) => m,
         Err(e) => return format!("cannot open `{name}' ({})", os_error_text(&e)),
     };

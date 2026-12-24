@@ -1155,22 +1155,37 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
     async fn expand_word(&mut self, word: &str) -> Result<Expansion, error::Error> {
         let context = self.top_level_context();
 
-        let Some(brace_words) = self.brace_expand_if_needed(word) else {
+        let Some(braces) = self.brace_expand_if_needed(word) else {
             return self.expand_top_level_word(word, context).await;
         };
-
-        tracing::debug!(target: trace_categories::EXPANSION, "  => brace expanded to {brace_words:?}");
 
         // A single result (e.g. `{2..2}`) keeps the inner expansion's properties, such as
         // the `concatenate` flag of "${arr[@]}". With several results each one contributes
         // its fields and array semantics don't propagate.
-        if let [only] = brace_words.as_slice() {
-            return self.expand_top_level_word(only, context).await;
-        }
-
         let mut fields = vec![];
-        for brace_word in &brace_words {
-            let expansion = self.expand_top_level_word(brace_word, context).await?;
+        let mut are_several = false;
+        let mut last = None;
+        for brace_word in braces.words() {
+            // As in a loop: `{1..1000000000}` can only be ended where it lets others have a turn.
+            if stack::is_pause_due() {
+                tokio::task::consume_budget().await;
+            }
+            // An alternative that expands to nothing yields no word at all (like any other
+            // unquoted empty expansion); `{a,}` is just `a`.
+            if brace_word.is_empty() {
+                continue;
+            }
+            if let Some(before) = last.replace(brace_word) {
+                are_several = true;
+                let expansion = self.expand_top_level_word(&before, context).await?;
+                fields.extend(expansion.fields);
+            }
+        }
+        if let Some(last) = last {
+            let expansion = self.expand_top_level_word(&last, context).await?;
+            if !are_several {
+                return Ok(expansion);
+            }
             fields.extend(expansion.fields);
         }
 
@@ -1323,9 +1338,8 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         Ok(expansion)
     }
 
-    /// Performs brace expansion on the word, yielding the resulting words, or `None` if
-    /// the word contains no brace expression.
-    fn brace_expand_if_needed(&self, word: &str) -> Option<Vec<String>> {
+    /// Takes the braces of a word apart; `None` if the word contains no brace expression.
+    fn brace_expand_if_needed(&self, word: &str) -> Option<braceexpansion::Braces> {
         // We perform a non-authoritative check to see if the string *may* contain braces
         // to expand. There may be false positives, but must be no false negatives.
         if !self.kind.brace_expands()
@@ -1347,14 +1361,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
 
         tracing::debug!(target: trace_categories::EXPANSION, "Brace expansion pieces: {brace_expansion_pieces:?}");
 
-        // An alternative that expands to nothing yields no word at all (like any other
-        // unquoted empty expansion); `{a,}` is just `a`.
-        let words = braceexpansion::generate_and_combine_brace_expansions(brace_expansion_pieces)
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        Some(words)
+        Some(braceexpansion::Braces::new(brace_expansion_pieces))
     }
 
     /// The value of a word that is no more than a variable, such as `$x` or `"${x}"`, where that is
@@ -1410,16 +1417,27 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             return Ok(vec![value.to_owned()]);
         }
 
+        // What is left needs room that a simple command does without.
+        Box::pin(self.expand_and_split(word)).await
+    }
+
+    /// Expands a word that doesn't stand for itself, splits what comes of it, and takes the fields
+    /// for patterns.
+    async fn expand_and_split(&mut self, word: &str) -> Result<Vec<String>, error::Error> {
         // Perform basic expansion first.
-        let basic_expansion = Box::pin(self.expand_word(word)).await?;
+        let basic_expansion = self.expand_word(word).await?;
 
         // Then split.
-        let fields: Vec<WordField> = fieldsplit::split_fields(&self.shell.ifs(), basic_expansion);
+        let ifs = self.shell.ifs().into_owned();
+        let fields = fieldsplit::split_fields(&ifs, basic_expansion).await;
 
         // Now expand pathnames if necessary. This also unquotes as a side effect.
         // We also know a length that the vector may be at minimally.
         let mut result = Vec::with_capacity(fields.len());
         for field in fields {
+            if stack::is_pause_due() {
+                tokio::task::consume_budget().await;
+            }
             if self.disable_pathname_expansion || self.shell.options().disable_filename_globbing {
                 result.push(String::from(field));
             } else {
@@ -2339,10 +2357,12 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                     let is_global = matches!(match_kind, SubstringMatchKind::Anywhere);
                     match expanded_pattern.as_compared(&s) {
                         (Cow::Borrowed(_), s) => {
-                            expanded_replacement.replace_in(&s, &regex, is_global)
+                            expanded_replacement.replace_in(&s, &regex, is_global).await
                         }
                         (Cow::Owned(by_bytes), s) => {
-                            expanded_replacement.replace_in(&s, &to_regex(&by_bytes)?, is_global)
+                            expanded_replacement
+                                .replace_in(&s, &to_regex(&by_bytes)?, is_global)
+                                .await
                         }
                     }
                 })
@@ -3052,7 +3072,7 @@ impl Replacement {
     /// * `text` - The text.
     /// * `regex` - What to look for.
     /// * `is_global` - Whether to replace each match.
-    fn replace_in(
+    async fn replace_in(
         &self,
         text: &str,
         regex: &fancy_regex::Regex,
@@ -3062,6 +3082,9 @@ impl Replacement {
         let mut replaced = String::with_capacity(text.len());
         let mut at = 0;
         while let Some(found) = regex.find_from_pos(text, at)? {
+            if stack::is_pause_due() {
+                tokio::task::consume_budget().await;
+            }
             if is_global && found.start() == text.len() && !text.is_empty() {
                 break;
             }
@@ -3211,7 +3234,10 @@ mod tests {
         let params = shell.default_exec_params();
         let expander = WordExpander::new(&mut shell, &params, WordKind::Command);
 
-        let expand = |w| expander.brace_expand_if_needed(w);
+        let expand = |w| {
+            let braces = expander.brace_expand_if_needed(w)?;
+            Some(braces.words().collect::<Vec<_>>())
+        };
         assert_eq!(expand("abc"), None);
         assert_eq!(expand("a{,b}d"), Some(vec!["ad".into(), "abd".into()]));
         assert_eq!(expand("a{b,c}d"), Some(vec!["abd".into(), "acd".into()]));
@@ -3226,12 +3252,36 @@ mod tests {
             expand("{a,b{1,2}}"),
             Some(vec!["a".into(), "b1".into(), "b2".into()])
         );
+        assert_eq!(
+            expand("{b..a}{08..12..3}{x,,{y,z}}").map(|words| words.join(" ")),
+            Some(
+                "b08x b08 b08y b08z b11x b11 b11y b11z \
+                 a08x a08 a08y a08z a11x a11 a11y a11z"
+                    .into()
+            )
+        );
+
+        // More words than there is memory for, and more than can be counted.
+        for (word, first) in [
+            (
+                "{-9223372036854775808..9223372036854775807}",
+                "-9223372036854775808",
+            ),
+            (&"{a,b}".repeat(200), &"a".repeat(200)),
+        ] {
+            let braces = expander.brace_expand_if_needed(word);
+            let words = braces.as_ref().map(|braces| braces.words());
+            assert_eq!(
+                words.and_then(|mut words| words.next()).as_deref(),
+                Some(first)
+            );
+        }
 
         Ok(())
     }
 
-    #[test]
-    fn a_replacement_stands_for_itself_and_the_match() -> Result<()> {
+    #[tokio::test]
+    async fn a_replacement_stands_for_itself_and_the_match() -> Result<()> {
         // A capture group, as an extglob pattern like `@(b)` produces.
         let regex = fancy_regex::Regex::new("(b)")?;
         for (unquoted, quoted, first, every) in [
@@ -3244,14 +3294,14 @@ mod tests {
             let mut replacement = Replacement::default();
             replacement.push_unquoted(unquoted);
             replacement.push_text(quoted);
-            assert_eq!(replacement.replace_in("abcb", &regex, false)?, first);
-            assert_eq!(replacement.replace_in("abcb", &regex, true)?, every);
+            assert_eq!(replacement.replace_in("abcb", &regex, false).await?, first);
+            assert_eq!(replacement.replace_in("abcb", &regex, true).await?, every);
         }
         Ok(())
     }
 
-    #[test]
-    fn an_empty_match_passes_over_a_character() -> Result<()> {
+    #[tokio::test]
+    async fn an_empty_match_passes_over_a_character() -> Result<()> {
         let mut replacement = Replacement::default();
         replacement.push_unquoted("-");
         let regex = fancy_regex::Regex::new("z*")?;
@@ -3262,7 +3312,7 @@ mod tests {
             ("\u{e9}b", "-\u{e9}-b"),
             ("", "-"),
         ] {
-            assert_eq!(replacement.replace_in(text, &regex, true)?, expected);
+            assert_eq!(replacement.replace_in(text, &regex, true).await?, expected);
         }
         Ok(())
     }

@@ -108,9 +108,9 @@ async fn build<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Opti
     };
     let mut params = context.params.clone();
     let from = match &o.file {
-        Some(name) if name != "-" => match crate::builtin_io::input_device(context, name) {
+        Some(name) if name != "-" => match crate::builtin_io::named_stream(context, name) {
             Some(file) => Ok(file),
-            None => std::fs::File::open(context.absolute_path(name)).map(OpenFile::from),
+            None => crate::input::open(&context.absolute_path(name)).map(OpenFile::from),
         },
         _ => {
             if let Ok(null) = brush_core::openfiles::null() {

@@ -1066,7 +1066,8 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
                                 return Err(e);
                             }
 
-                            writeln!(params.stderr(&pipeline_context.shell), "error: {e}")?;
+                            let shell = &pipeline_context.shell;
+                            let _ = shell.display_error(&mut params.stderr(shell), &e);
                             return Ok(ExecutionSpawnResult::NotRun(
                                 ExecutionResult::general_error(),
                             ));
@@ -1357,7 +1358,7 @@ async fn set_loop_variable(
         places::assign(shell, params, name, None, ShellValueLiteral::Scalar(value)).await
     };
     if let Err(err) = &set {
-        writeln!(params.stderr(shell), "error: {err}")?;
+        let _ = shell.display_error(&mut params.stderr(shell), err);
     }
     Ok(set.is_ok())
 }
@@ -2017,7 +2018,7 @@ async fn redirect_all(
             if e.is_fatal() || e.is_in_expansion() {
                 return Err(e.abandoning_command());
             }
-            writeln!(params.stderr(shell), "error: {e}")?;
+            let _ = shell.display_error(&mut params.stderr(shell), &e);
             return Ok(false);
         }
     }
@@ -2483,13 +2484,8 @@ pub(crate) async fn setup_redirect(
                     }
 
                     let fd_num = specified_fd_num.unwrap_or(default_fd_if_unspecified);
-                    let is_input = matches!(
-                        kind,
-                        ast::IoFileRedirectKind::Read | ast::IoFileRedirectKind::ReadAndWrite
-                    );
-
                     let opened_file = shell
-                        .open_file(&options, &expanded_file_path, params, is_input)
+                        .open_file(&options, &expanded_file_path, params)
                         .map_err(|err| {
                             error::ErrorKind::RedirectionFailure(
                                 written_path,
@@ -2709,7 +2705,7 @@ fn setup_redirect_output_and_error_to(
         .append(append);
 
     let stdout_file = shell
-        .open_file(&file_options, &abs_file_path, params, false)
+        .open_file(&file_options, &abs_file_path, params)
         .map_err(|err| {
             error::ErrorKind::RedirectionFailure(
                 file_path.to_owned(),

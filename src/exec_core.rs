@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
 use crate::engine::Shell;
-use crate::pipe_reader::{Waker, available};
+use crate::pipe_reader::{Waker, available, is_closed};
 use crate::session::Stream;
 
 /// Where a command's output bytes go, as they come: the request id (the
@@ -72,20 +72,6 @@ pub struct Call<'a> {
     pub command: &'a str,
     pub others: Others<'a>,
 }
-
-/// How long a pipe reader that has finished reading gets to deliver its
-/// close signal after the drain wait has passed, before the core decides
-/// whether anything is still running. The grace applies whenever the pipes
-/// are still unclosed after the drain wait, at any drain value, not only
-/// when the drain is zero. A reader that only needs scheduling is not
-/// background work; real background work holds the pipe far longer than
-/// this, so the bound keeps the drain's design intent. The 50 ms bound is
-/// sized against Windows scheduling (timer granularity ~15.6 ms, thread
-/// quantum ~20 ms), so it covers a missed quantum. This mitigates the
-/// transient-sample race: the exact firing gate in the original failure
-/// was never proven from the log, so this is mitigation, not a proven
-/// root-cause fix.
-const READER_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// A shell and its standard streams, made before the command runs.
 pub struct Prepared {
@@ -149,7 +135,7 @@ fn others_running(others: &Others<'_>, spawner: &crate::spawner::ShellTaskSpawne
     }
 }
 
-/// Runs one command; setup failure is status 1, shell failure status 2 after the drain wait.
+/// Runs one command; setup failure is status 1, shell failure status 2 after the drain wait. A pipe still open then, with nothing else running that could hold it, only has a late reader, which is waited for; a handle held outside this process's job is not seen here, and the caller's deadline ends that wait.
 /// @param prepared: shell/streams. @param drain: drain wait. @param readers: readers. @param spawner: admission. @param call: command.
 pub async fn run_one(
     prepared: Result<Prepared, String>,
@@ -193,22 +179,6 @@ pub async fn run_one(
 
     let mut pipes = Pipes { told, closed: [false; 2], caught_up: [false; 2] };
     pipes.wait(Instant::now() + drain);
-    // The drain wait collects only close signals already delivered. A
-    // reader that has finished reading but has not yet been scheduled to
-    // send its signal looks, at this instant, like a pipe still held open —
-    // and a single instantaneous `others_running` sample taken in that same
-    // instant can then skip the late-reader wait for good, so a finished
-    // command is reported as background work. Give the readers a short
-    // bounded grace to deliver their signals, then re-sample: a reader that
-    // only needs scheduling is not background work, and real background
-    // work holds the pipe far longer than this grace.
-    if !pipes.all_closed() {
-        pipes.wait(Instant::now() + READER_GRACE);
-    }
-    // A pipe still open after the drain time with nothing else running that
-    // could hold it only has a late reader: wait for that reader. A handle
-    // held outside this process's job is not seen here; the caller's call
-    // deadline ends that wait.
     if !pipes.all_closed() {
         if others_running(&others, spawner) {
             pipes.catch_up(&lines);
@@ -424,7 +394,9 @@ fn read_to_end(mut job: Job, waker: &Arc<Waker>, sink: &Sink, buf: &mut [u8]) ->
                     }
                 }
             }
-            let _ = job.tell.send(Told::CaughtUp { stdout });
+            if !is_closed(&job.pipe) {
+                let _ = job.tell.send(Told::CaughtUp { stdout });
+            }
         }
         match waker.read(&mut job.pipe, buf) {
             Ok(None) => {}

@@ -126,7 +126,7 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
     #[cfg(feature = "builtin.command")]
     m.insert(
         "command".into(),
-        builtins::Registration::of::<command::CommandCommand>(),
+        builtins::Registration::of::<command::CommandCommand>().making_way(command::successor),
     );
     #[cfg(feature = "builtin.false")]
     m.insert(
@@ -190,7 +190,7 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
         "ulimit".into(),
         builtins::Registration::of::<ulimit::ULimitCommand>(),
     );
-    #[cfg(all(feature = "builtin.umask", unix))]
+    #[cfg(feature = "builtin.umask")]
     m.insert(
         "umask".into(),
         builtins::Registration::of::<umask::UmaskCommand>(),

@@ -14,6 +14,9 @@ permissions:
   actions: read
 
 env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
   CARGO_BUILD_WARNINGS: deny
 
 jobs:
@@ -113,7 +116,7 @@ jobs:
           set -euo pipefail
           python tools/test_pe_delay_check.py
           python tools/pe_delay_check.py target/release/lajush.exe \
-            --expect-delay winhttp.dll,ws2_32.dll,version.dll,userenv.dll \
+            --expect-delay-of build.rs \
             | tee pe-delay-check.json
           exe=./target/release/lajush.exe
           for i in 1 2; do
@@ -214,6 +217,7 @@ jobs:
         if: steps.attest2.outcome == 'failure'
         run: sleep 300
       - name: Attest build provenance (last try)
+        id: attest3
         if: steps.attest2.outcome == 'failure'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
@@ -225,6 +229,14 @@ jobs:
             dist/install.sh
             dist/install.ps1
             dist/SHA256SUMS
+      - name: The updater accepts what is published
+        working-directory: dist
+        env:
+          ATTESTATION: ${{ steps.attest1.outputs.bundle-path || steps.attest2.outputs.bundle-path || steps.attest3.outputs.bundle-path }}
+        run: |
+          cp "$ATTESTATION" lajush.sigstore.json
+          chmod +x lajush-linux-x86_64
+          ./lajush-linux-x86_64 verify lajush.sigstore.json lajush.exe lajush-windows-arm64.exe lajush-linux-x86_64 lajush-linux-aarch64 install.sh install.ps1 SHA256SUMS
       - name: Publish
         run: |
           set -euo pipefail
@@ -240,6 +252,6 @@ jobs:
           fi
           prerelease=--prerelease
           if [ "$LANE" = release ]; then prerelease=; fi
-          gh release create "$TAG" dist/lajush.exe dist/lajush-windows-arm64.exe dist/lajush-linux-x86_64 dist/lajush-linux-aarch64 dist/install.sh dist/install.ps1 dist/SHA256SUMS $prerelease \
+          gh release create "$TAG" dist/lajush.exe dist/lajush-windows-arm64.exe dist/lajush-linux-x86_64 dist/lajush-linux-aarch64 dist/install.sh dist/install.ps1 dist/SHA256SUMS dist/lajush.sigstore.json $prerelease \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "lajush $TAG" \
             --notes-file "$notes_file"

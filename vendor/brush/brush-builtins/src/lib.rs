@@ -86,6 +86,8 @@ mod pushd;
 mod pwd;
 #[cfg(feature = "builtin.read")]
 mod read;
+#[cfg(feature = "builtin.history")]
+mod references;
 
 #[cfg(all(test, any(feature = "builtin.read", feature = "builtin.mapfile")))]
 mod not_ready;
@@ -125,7 +127,7 @@ mod true_;
 mod type_;
 #[cfg(all(feature = "builtin.ulimit", unix))]
 mod ulimit;
-#[cfg(all(feature = "builtin.umask", unix))]
+#[cfg(feature = "builtin.umask")]
 mod umask;
 #[cfg(feature = "builtin.unalias")]
 mod unalias;

@@ -15,6 +15,11 @@ concurrency:
   group: code-comment-gate-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   code-comments:
     if: github.event.pull_request.base.ref == 'dev'

@@ -1,0 +1,196 @@
+{
+  "oracle": {
+    "version": "tee (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tee",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "echo hi | tee",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee n1; cat n1; rm n1",
+      "stdout": "hi\nhi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee n1 n2; cat n1 n2; rm n1 n2",
+      "stdout": "hi\nhi\nhi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee -; ls - 2>/dev/null; rm ./-",
+      "stdout": "hi\n-\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee n1 n1; cat n1; rm n1",
+      "stdout": "hi\nhi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'long text\\n' > n1; echo hi | tee n1; cat n1; rm n1",
+      "stdout": "hi\nhi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo a > n1; echo b | tee -a n1; cat n1; rm n1",
+      "stdout": "b\na\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo a > n1; echo b | tee --append n1 n2; cat n1 n2; rm n1 n2",
+      "stdout": "b\na\nb\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee sub; echo $?",
+      "stdout": "hi\n1\n",
+      "stderr": "tee: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee sub n1; echo $?; cat n1; rm n1",
+      "stdout": "hi\n1\nhi\n",
+      "stderr": "tee: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee nosuch/x; echo $?",
+      "stdout": "hi\n1\n",
+      "stderr": "tee: nosuch/x: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee nosuch/x n1; echo $?; cat n1; rm n1",
+      "stdout": "hi\n1\nhi\n",
+      "stderr": "tee: nosuch/x: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee s1.txt/x; echo $?",
+      "stdout": "hi\n1\n",
+      "stderr": "tee: s1.txt/x: Not a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee ''; echo $?",
+      "stdout": "hi\n1\n",
+      "stderr": "tee: '': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee -q; echo $?",
+      "stdout": "1\n",
+      "stderr": "tee: invalid option -- 'q'\nTry 'tee --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee -i n1; rm n1",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee -p n1; rm n1",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error n1; rm n1",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=warn n1; rm n1",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=warn-nopipe n1; rm n1",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=exit n1; rm n1",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=exit-nopipe n1; rm n1",
+      "stdout": "hi\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=x n1; echo $?",
+      "stdout": "1\n",
+      "stderr": "tee: invalid argument ‘x’ for ‘--output-error’\nValid arguments are:\n  - ‘warn’\n  - ‘warn-nopipe’\n  - ‘exit’\n  - ‘exit-nopipe’\nTry 'tee --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error= n1; echo $?",
+      "stdout": "1\n",
+      "stderr": "tee: ambiguous argument ‘’ for ‘--output-error’\nValid arguments are:\n  - ‘warn’\n  - ‘warn-nopipe’\n  - ‘exit’\n  - ‘exit-nopipe’\nTry 'tee --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=e n1; echo $?",
+      "stdout": "1\n",
+      "stderr": "tee: ambiguous argument ‘e’ for ‘--output-error’\nValid arguments are:\n  - ‘warn’\n  - ‘warn-nopipe’\n  - ‘exit’\n  - ‘exit-nopipe’\nTry 'tee --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=exit sub n1; echo $?; ls n1 2>/dev/null; echo done",
+      "stdout": "1\ndone\n",
+      "stderr": "tee: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee --output-error=warn sub n1; echo $?; cat n1; rm n1",
+      "stdout": "hi\n1\nhi\n",
+      "stderr": "tee: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "yes | head -c 300000 | tee n1 | cksum; cksum < n1; rm n1",
+      "stdout": "1578540598 300000\n1578540598 300000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b' | tee n1 | od -c; od -c n1; rm n1",
+      "stdout": "0000000   a  \\0   b\n0000003\n0000000   a  \\0   b\n0000003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tee n1 < /dev/null; wc -c n1; rm n1",
+      "stdout": "0 n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo hi | tee > n1 n2; cat n1 n2; rm n1 n2",
+      "stdout": "hi\nhi\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

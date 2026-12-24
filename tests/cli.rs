@@ -24,6 +24,23 @@ fn a_dev_build_does_not_update_itself() {
 }
 
 #[test]
+fn verify_says_whether_this_repository_built_a_file() {
+    let of_another_repository = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/codegraphV-v0.0.16.sigstore.json");
+    let rows: [(&[&str], i32, &str); 4] = [
+        (&["verify"], 2, "usage: lajush verify lajush.sigstore.json FILE..."),
+        (&["verify", of_another_repository], 2, "usage: lajush verify lajush.sigstore.json FILE..."),
+        (&["verify", "no-such-attestation", "Cargo.toml"], 1, "lajush: no-such-attestation: No such file or directory"),
+        (&["verify", of_another_repository, "Cargo.toml"], 1, "it was not made by this repository's release workflow"),
+    ];
+    for (args, status, said) in rows {
+        let out = run_with(args, None);
+        assert_eq!(out.status.code(), Some(status), "{args:?}");
+        assert!(text(&out.stderr).contains(said), "{args:?}: {}", text(&out.stderr));
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
 fn unknown_arguments_print_usage_and_exit_2() {
     let out = lajush().arg("--no-such-flag").output().expect("run lajush");
     assert_eq!(out.status.code(), Some(2));
