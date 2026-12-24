@@ -506,7 +506,7 @@ fn read_into<SE: ShellExtensions>(
     o: &Options,
 ) -> Result<(), Failure> {
     match input {
-        Input::Stdin => filter(&mut context.stdin(), out, o),
+        Input::Stdin => filter(&mut crate::stop::Watched(context.stdin()), out, o),
         Input::File(mut file) => filter(&mut file, out, o),
         Input::Device(mut file) => filter(&mut file, out, o),
         // GNU opens a directory, then fails to read it.

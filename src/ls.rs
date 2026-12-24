@@ -1,4 +1,4 @@
-//! In-process `ls`: GNU coreutils 9.12's `ls` as it behaves when its output is not a terminal (always so under lajush), in the `C.UTF-8` locale. Ported from `ls.c` and gnulib's `quotearg.c` and `human.c`: the formats (`-1` by default, `-C`, `-x`, `-m`, `-l` and its variants), sorting, the filters, `-R`, the indicators, `-s`, `-i`, every quoting style, block sizes and time styles. Windows has no POSIX modes or owners, so the long format shows what Cygwin shows: a mode made from the file's type, its read-only attribute and an executable extension; the owner and group of its security descriptor; its hard-link count, file index (`-i`) and allocated size (`-s`, `total`). Colours and hyperlinks are never printed (they need a terminal or `--color=always`, which prints plain names here); `--dired` marks nothing. On Linux the mode ends in `+` or `.` where a file has an access control list or a security context, which `-Z` shows.
+//! In-process `ls`: GNU coreutils 9.12's `ls` in the `C.UTF-8` locale. Ported from `ls.c` and gnulib's `quotearg.c` and `human.c`: the formats (`-1` by default, on a terminal `-C`, `-x`, `-m`, `-l` and its variants), sorting, the filters, `-R`, the indicators, `-s`, `-i`, every quoting style, block sizes and time styles. Windows has no POSIX modes or owners, so the long format shows what Cygwin shows: a mode made from the file's type, its read-only attribute and an executable extension; the owner and group of its security descriptor; its hard-link count, file index (`-i`) and allocated size (`-s`, `total`). `--dired` marks nothing. On Linux the mode ends in `+` or `.` where a file has an access control list or a security context, which `-Z` shows.
 
 use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
@@ -21,8 +21,10 @@ use crate::human::Unit;
 use crate::utf8::Chars;
 
 mod access;
+mod colors;
 
 use self::access::Access;
+use self::colors::{Colors, Part, Shown};
 
 /// `LS_FAILURE`: a serious trouble.
 const FAILURE: u8 = 2;
@@ -560,6 +562,20 @@ struct Options {
     dirname_too: [bool; 256],
     eol: u8,
     time_formats: [String; 2],
+    colors: Option<Colors>,
+    /// Whether where links lead decides something of the listing.
+    checks_links: bool,
+    /// The machine's name, where names are links to their files.
+    host: Option<Vec<u8>>,
+    /// What there is to say about the environment.
+    complaints: Vec<String>,
+}
+
+/// What standard output is.
+#[derive(Clone, Copy, Default)]
+struct Screen {
+    is_terminal: bool,
+    columns: Option<usize>,
 }
 
 enum Stop {
@@ -586,7 +602,8 @@ pub(crate) fn style_of_times<T: Copy + PartialEq>(style: &str, prefix: &str, sty
 }
 
 /// Reads the options and the names. @param args: the arguments; @param env: gives an exported variable; @param chars: what a character is.
-fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) -> Result<(Options, Vec<String>), Stop> {
+/// @param screen: what standard output is.
+fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars, screen: Screen) -> Result<(Options, Vec<String>), Stop> {
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut format_opt: Option<Format> = None;
     let mut sort_opt: Option<SortType> = None;
@@ -630,7 +647,17 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
         dirname_too: [false; 256],
         eol: b'\n',
         time_formats: [String::new(), String::new()],
+        colors: None,
+        checks_links: false,
+        host: None,
+        complaints: Vec::new(),
     };
+    // @param name: the option. @param when: its value. @returns whether it holds.
+    let holds = |name: &str, when: Option<String>| {
+        let when = when.map_or(Ok(When::Always), |when| argmatch(name, &when, WHENS).map_err(Stop::BadArgument))?;
+        Ok(when == When::Always || when == When::IfTty && screen.is_terminal)
+    };
+    let (mut has_colors, mut has_links) = (false, false);
     let mut files = Vec::new();
     for item in scan(&arg_refs, &SPEC) {
         let item = item.map_err(Stop::Usage)?;
@@ -692,11 +719,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             Item::Short('D', _) | Item::Long("dired", _) => format_opt = Some(Format::Long),
             Item::Short('F', _) => o.indicator = Indicator::Classify,
             Item::Long("classify", v) => {
-                let when = match v {
-                    Some(v) => argmatch("--classify", &v, WHENS).map_err(Stop::BadArgument)?,
-                    None => When::Always,
-                };
-                if when == When::Always {
+                if holds("--classify", v)? {
                     o.indicator = Indicator::Classify;
                 }
             }
@@ -733,10 +756,8 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
                 format_opt = Some(Format::Long);
                 time_style = Some("full-iso".into());
             }
-            Item::Long(name @ ("color" | "hyperlink"), Some(v)) => {
-                argmatch(&format!("--{name}"), &v, WHENS).map_err(Stop::BadArgument)?;
-            }
-            Item::Long("color" | "hyperlink", None) => {}
+            Item::Long("color", v) => has_colors = holds("--color", v)?,
+            Item::Long("hyperlink", v) => has_links = holds("--hyperlink", v)?,
             Item::Long("indicator-style", v) => {
                 o.indicator = argmatch("--indicator-style", &value(v), INDICATORS).map_err(Stop::BadArgument)?;
             }
@@ -753,6 +774,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             Item::Short('Z', _) | Item::Long("context", _) => o.print_scontext = true,
             Item::Long("zero", _) => {
                 o.eol = 0;
+                has_colors = false;
                 hide_control = Some(false);
                 if format_opt != Some(Format::Long) {
                     format_opt = Some(Format::OnePerLine);
@@ -775,10 +797,13 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             o.unit = Unit::blocks(1024);
         }
     }
-    o.format = format_opt.unwrap_or(Format::OnePerLine);
+    o.format = format_opt.unwrap_or(if screen.is_terminal { Format::ManyPerLine } else { Format::OnePerLine });
     let needs_width = matches!(o.format, Format::ManyPerLine | Format::Horizontal | Format::Commas);
     let mut linelen = width_opt;
-    if needs_width
+    if needs_width || has_colors {
+        linelen = linelen.or(screen.columns);
+    }
+    if (needs_width || has_colors)
         && linelen.is_none()
         && let Some(p) = env("COLUMNS").filter(|p| !p.is_empty())
     {
@@ -791,7 +816,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             None => env("TABSIZE").and_then(|p| plain_number(&p)).unwrap_or(8),
         };
     }
-    let hide = hide_control;
+    let hide = hide_control.or(screen.is_terminal.then_some(true));
     o.qmark_all = (hide == Some(true)).then_some(chars);
     o.qmark_newline = hide != Some(false)
         && o.eol == b'\n'
@@ -799,7 +824,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             || matches!(o.format, Format::OnePerLine | Format::Long));
     o.style = quoting_opt
         .or_else(|| env("QUOTING_STYLE").and_then(|s| STYLES.iter().find(|(n, _)| *n == s).map(|&(_, st)| st)))
-        .unwrap_or(Style::Literal);
+        .unwrap_or(if screen.is_terminal { Style::ShellEscape } else { Style::Literal });
     let qs = o.style;
     o.align_quotes = (o.format == Format::Long || (matches!(o.format, Format::ManyPerLine | Format::Horizontal) && o.line_length != 0))
         && matches!(qs, Style::Shell | Style::ShellEscape | Style::CMaybe);
@@ -850,6 +875,15 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars) ->
             };
         }
     }
+    if has_colors {
+        o.colors = Colors::read(env, &mut o.complaints);
+    }
+    if o.colors.is_some() {
+        // Some terminals do not take tabs and colours in one line.
+        o.tabsize = 0;
+    }
+    o.checks_links = o.dirs_first || o.colors.as_ref().is_some_and(|colors| colors.needs_link_target(o.format == Format::Long));
+    o.host = has_links.then(colors::host);
     // As GNU's `main` settles it.
     if o.deref == Deref::Undefined {
         o.deref = if o.immediate_dirs || o.indicator == Indicator::Classify || o.format == Format::Long {
@@ -988,6 +1022,9 @@ struct FileInfo {
     access: Access,
     context: Option<Box<str>>,
     link: Option<Box<Link>>,
+    has_capability: bool,
+    /// Where it is, where its name is a link to it.
+    place: Option<PathBuf>,
     quoted: i8,
     width: usize,
 }
@@ -1211,8 +1248,19 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     fn gobble_file(&mut self, name: String, odd: Option<Box<[u8]>>, mut ftype: FileType, folder: Option<Folder<'_>>) -> u64 {
         let o = self.o;
         let command_line_arg = folder.is_none();
-        let mut f =
-            FileInfo { name, odd, stat: None, filetype: ftype, access: Access::Mode, context: None, link: None, quoted: -1, width: 0 };
+        let mut f = FileInfo {
+            name,
+            odd,
+            stat: None,
+            filetype: ftype,
+            access: Access::Mode,
+            context: None,
+            link: None,
+            has_capability: false,
+            place: None,
+            quoted: -1,
+            width: 0,
+        };
         if !self.some_quoted && o.align_quotes {
             f.quoted = i8::from(needs_quoting(f.bytes(), o));
             if f.quoted != 0 {
@@ -1221,18 +1269,25 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         }
         let is_long = o.format == Format::Long;
         let format_needs_stat = matches!(o.sort, SortType::Time | SortType::Size) || is_long || o.print_block_size;
-        let format_needs_type = !format_needs_stat && (o.recursive || o.dirs_first || o.indicator != Indicator::None || o.print_scontext);
+        let colors = o.colors.as_ref();
+        let format_needs_type =
+            !format_needs_stat && (o.recursive || colors.is_some() || o.dirs_first || o.indicator != Indicator::None || o.print_scontext);
+        let follows_colored = colors.is_some_and(|colors| colors.follows);
         let check_stat = command_line_arg
             || format_needs_stat
+            || o.host.is_some()
+            || (ftype == FileType::Directory && colors.is_some_and(Colors::needs_folder_mode))
             || (format_needs_type && ftype == FileType::Unknown)
             || ((o.print_inode || format_needs_type)
                 && matches!(ftype, FileType::Symlink | FileType::Unknown)
-                && (o.deref == Deref::Always || o.dirs_first))
+                && (o.deref == Deref::Always || follows_colored || o.checks_links))
             || o.print_inode
-            || (matches!(ftype, FileType::Normal | FileType::Unknown) && o.indicator == Indicator::Classify);
-        let needs_link = is_long || o.dirs_first;
+            || (matches!(ftype, FileType::Normal | FileType::Unknown)
+                && (o.indicator == Indicator::Classify || colors.is_some_and(Colors::needs_file_mode)));
+        let needs_link = is_long || o.checks_links;
+        let needs_capability = colors.is_some_and(|colors| colors.has(Part::Capability));
         let path = match folder {
-            _ if !(check_stat || o.print_scontext || (needs_link && ftype == FileType::Symlink)) => PathBuf::new(),
+            _ if !(check_stat || o.print_scontext || needs_capability || (needs_link && ftype == FileType::Symlink)) => PathBuf::new(),
             Some(folder) => path_inside(folder.path, &f.name, f.odd.as_deref()),
             None => self.path(&f.name),
         };
@@ -1241,6 +1296,9 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             Some(folder) if !f.name.starts_with('/') => attach(folder.name, &f.name),
             _ => f.name.clone(),
         };
+        if o.host.is_some() {
+            f.place = Some(crate::realpath::unlinked(&path));
+        }
         let need_owner = is_long && (o.print_owner || o.print_group || o.print_author);
         let mut follows = o.deref == Deref::Always;
         if check_stat {
@@ -1283,6 +1341,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 }
             }
         }
+        f.has_capability = needs_capability && (ftype == FileType::Normal || is_long) && colors::has_capability(&path);
         if ftype == FileType::Directory && command_line_arg && !o.immediate_dirs {
             ftype = FileType::ArgDirectory;
             f.filetype = ftype;
@@ -1306,7 +1365,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     if f.quoted == 0 && needs_quoting(&text, o) {
                         f.quoted = -1;
                     }
-                    let needs_target = o.dirs_first || matches!(o.indicator, Indicator::FileType | Indicator::Classify);
+                    let needs_target = o.checks_links || matches!(o.indicator, Indicator::FileType | Indicator::Classify);
                     let target = if needs_target { win::stat(&path, true, false).ok() } else { None };
                     f.link = Some(Box::new(Link { text, target }));
                 }
@@ -1402,7 +1461,9 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             self.first_dir = false;
             let shown = realname.unwrap_or(name);
             let mut line = Vec::new();
-            self.add_name(&mut line, &rawbytes::encode(shown), &o.dirname_too, -1, true);
+            let place = o.host.as_ref().map(|_| crate::realpath::unlinked(&path));
+            let name = rawbytes::encode(shown);
+            self.add_name(&mut line, &name, &o.dirname_too, -1, place.as_deref(), true, |_| {});
             line.extend_from_slice(b":\n");
             self.out.write_all(&line)?;
         }
@@ -1557,13 +1618,75 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     }
 
     /// `quote_name`: adds a name to a line.
-    /// @param line: the line. @param name: the name. @param too: the bytes to escape too. @param needs_general_quoting: whether it may need quotes. @param allow_pad: whether a blank may stand before it.
-    fn add_name(&self, line: &mut Vec<u8>, name: &[u8], too: &ByteSet, needs_general_quoting: i8, allow_pad: bool) {
+    /// @param line: the line. @param name: the name. @param too: the bytes to escape too. @param needs_general_quoting: whether it may need quotes. @param place: the file, where the name is a link to it. @param may_pad: whether a blank may stand before it. @param begin: adds what stands before it, behind the blank that may stand there. @returns how many columns it takes.
+    fn add_name(
+        &self,
+        line: &mut Vec<u8>,
+        name: &[u8],
+        too: &ByteSet,
+        needs_general_quoting: i8,
+        place: Option<&Path>,
+        may_pad: bool,
+        begin: impl FnOnce(&mut Vec<u8>),
+    ) -> usize {
         let (shown, is_padded) = self.shown_name(name, too, needs_general_quoting);
-        if is_padded && allow_pad {
+        let is_bare = self.o.align_quotes && self.some_quoted && !is_padded && shown.len() > 1;
+        let is_padded = is_padded && may_pad;
+        if is_padded {
             line.push(b' ');
         }
-        line.extend_from_slice(&shown);
+        begin(line);
+        match place.zip(self.o.host.as_deref()) {
+            None => line.extend_from_slice(&shown),
+            Some((place, host)) => {
+                // Quotes stay out of the link, so that links stand below each other.
+                let ends = usize::from(is_bare);
+                let place = brush_core::rawbytes::os_text(place.as_os_str());
+                let place = if cfg!(windows) { place.replace('\\', "/").into() } else { place };
+                line.extend_from_slice(&shown[..ends]);
+                line.extend_from_slice(b"\x1b]8;;file://");
+                colors::add_address(line, host, false);
+                if !place.starts_with('/') {
+                    line.push(b'/');
+                }
+                colors::add_address(line, &rawbytes::encode(&place), true);
+                line.push(7);
+                line.extend_from_slice(&shown[ends..shown.len() - ends]);
+                line.extend_from_slice(b"\x1b]8;;\x07");
+                line.extend_from_slice(&shown[shown.len() - ends..]);
+            }
+        }
+        text_width(&shown) + usize::from(is_padded)
+    }
+
+    /// `print_name_with_quoting`: adds a file's name, or where a link leads, in its colour. @param line: the line. @param f: the file. @param link: the link, for where it leads. @param start: the column it begins in. @returns how many columns it takes.
+    fn add_file_name(&self, line: &mut Vec<u8>, f: &FileInfo, link: Option<&Link>, start: usize) -> usize {
+        let o = self.o;
+        let name = link.map_or_else(|| f.bytes(), |link| &link.text);
+        let Some(colors) = &o.colors else {
+            return self.add_name(line, name, &o.filename_too, f.quoted, f.place.as_deref(), link.is_none(), |_| {});
+        };
+        let names = f.stat.as_ref().map_or(0, |stat| stat.nlink);
+        let shown = match link {
+            Some(link) => colors::target(link, names, |stat| is_program(stat, &link.text)),
+            None => {
+                let target = f.link.as_ref().and_then(|link| link.target.as_ref());
+                let stat = target.filter(|_| colors.follows).or(f.stat.as_deref());
+                let mode = f.stat.as_ref().and(stat).map(|stat| (stat.mode_bits(is_program(stat, name)), names));
+                Shown { name, kind: f.filetype, mode, has_capability: f.has_capability, leads: Some(target.is_some()) }
+            }
+        };
+        let mut is_colored = false;
+        let width = self.add_name(line, name, &o.filename_too, f.quoted, f.place.as_deref(), link.is_none(), |line| {
+            is_colored = colors.begin(line, &shown)
+        });
+        if is_colored {
+            colors.end(line);
+            if o.line_length != 0 && start / o.line_length != (start + width).saturating_sub(1) / o.line_length {
+                colors.clear(line);
+            }
+        }
+        width
     }
 
     /// `print_current_files`.
@@ -1574,7 +1697,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             Format::OnePerLine => {
                 for f in &self.files {
                     line.clear();
-                    self.add_name_and_frills(&mut line, f);
+                    self.add_name_and_frills(&mut line, f, 0);
                     line.push(o.eol);
                     self.out.write_all(&line)?;
                 }
@@ -1606,15 +1729,18 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         Ok(())
     }
 
-    /// `print_file_name_and_frills`: adds a file's name to a line, with what is shown around it. @param line: the line. @param f: the file.
-    fn add_name_and_frills(&self, line: &mut Vec<u8>, f: &FileInfo) {
+    /// `print_file_name_and_frills`: adds a file's name to a line, with what is shown around it. @param line: the line. @param f: the file. @param start: the column it begins in.
+    fn add_name_and_frills(&self, line: &mut Vec<u8>, f: &FileInfo, start: usize) {
         let o = self.o;
+        if let Some(colors) = &o.colors {
+            colors.normal(line);
+        }
         self.add_frills(line, f, o.format != Format::Commas);
         if o.print_scontext {
             push_right(line, context(f), if o.format == Format::Commas { 0 } else { self.widths.scontext });
             line.push(b' ');
         }
-        self.add_name(line, f.bytes(), &o.filename_too, f.quoted, true);
+        self.add_file_name(line, f, None, start);
         line.extend(mark(f.filetype, f.is_program(), o.indicator));
     }
 
@@ -1668,10 +1794,10 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         Ok(())
     }
 
-    /// Prints a file's name with what is shown around it. @param i: the index of the file.
-    fn print_file(&mut self, i: usize) -> io::Result<()> {
+    /// Prints a file's name with what is shown around it. @param i: the index of the file. @param start: the column it begins in.
+    fn print_file(&mut self, i: usize, start: usize) -> io::Result<()> {
         let mut text = Vec::new();
-        self.add_name_and_frills(&mut text, &self.files[i]);
+        self.add_name_and_frills(&mut text, &self.files[i], start);
         self.out.write_all(&text)
     }
 
@@ -1687,7 +1813,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 let name_length = self.frills_length(&self.files[filesno]);
                 let max_name_length = col_arr[col];
                 col += 1;
-                self.print_file(filesno)?;
+                self.print_file(filesno, pos)?;
                 if n - rows <= filesno {
                     break;
                 }
@@ -1706,7 +1832,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         let mut pos = 0;
         let mut name_length = self.frills_length(&self.files[0]);
         let mut max_name_length = col_arr[0];
-        self.print_file(0)?;
+        self.print_file(0, 0)?;
         for filesno in 1..n {
             let col = filesno % cols;
             if col == 0 {
@@ -1716,7 +1842,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 self.indent(pos + name_length, pos + max_name_length)?;
                 pos += max_name_length;
             }
-            self.print_file(filesno)?;
+            self.print_file(filesno, pos)?;
             name_length = self.frills_length(&self.files[filesno]);
             max_name_length = col_arr[col];
         }
@@ -1744,7 +1870,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 };
                 self.out.write_all(&[sep, separator])?;
             }
-            self.print_file(filesno)?;
+            self.print_file(filesno, pos)?;
             pos += len;
         }
         self.out.write_all(&[eol])
@@ -1801,6 +1927,10 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     fn add_long(&self, line: &mut Vec<u8>, f: &FileInfo) {
         let o = self.o;
         let stat = f.stat.as_deref();
+        if let Some(colors) = &o.colors {
+            colors.normal(line);
+        }
+        let before = line.len();
         self.add_frills(line, f, true);
         line.extend_from_slice(&mode_letters(f));
         if self.widths.marks {
@@ -1845,11 +1975,12 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             None => push_right(line, "?", self.long_time_expected_width()),
         }
         line.push(b' ');
-        self.add_name(line, f.bytes(), &o.filename_too, f.quoted, true);
+        let start = line.len() - before;
+        let width = self.add_file_name(line, f, None, start);
         match &f.link {
             Some(link) => {
                 line.extend_from_slice(b" -> ");
-                self.add_name(line, &link.text, &o.filename_too, f.quoted, false);
+                self.add_file_name(line, f, Some(link), start + width + 4);
                 if let Some(target) = &link.target {
                     line.extend(mark(target.file_type(), is_program(target, &link.text), o.indicator));
                 }
@@ -2574,7 +2705,18 @@ fn run<W: Write, E: Write>(o: &Options, files: Vec<String>, out: W, err: E, plac
         #[cfg(target_os = "linux")]
         marks: access::Reader::default(),
     };
-    match list(&mut ls, files).and_then(|()| ls.out.flush()) {
+    for complaint in &o.complaints {
+        ls.warn(complaint);
+    }
+    let listed = list(&mut ls, files).and_then(|()| {
+        let mut end = Vec::new();
+        if let Some(colors) = &o.colors {
+            colors.finish(&mut end);
+        }
+        ls.out.write_all(&end)?;
+        ls.out.flush()
+    });
+    match listed {
         Ok(()) => ls.status,
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => BROKEN_PIPE_STATUS,
         Err(e) => {
@@ -2662,7 +2804,9 @@ impl<SE: ShellExtensions> Builtin<SE> for Ls {
         // @param name: the variable.
         let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
         let chars = Chars::of_input(context.shell.programs_count_bytes());
-        let status = match crate::builtin_io::scanned(&context, || parse(&args, &env, chars)) {
+        let out = context.try_fd(brush_core::openfiles::OpenFiles::STDOUT_FD).filter(brush_core::openfiles::OpenFile::is_terminal);
+        let screen = Screen { is_terminal: out.is_some(), columns: out.as_ref().and_then(brush_core::sys::terminal::get_columns) };
+        let status = match crate::builtin_io::scanned(&context, || parse(&args, &env, chars, screen)) {
             Ok((o, files)) => {
                 let tz = time_zone(env("TZ").as_deref());
                 let places = Places::of(&context, &files);

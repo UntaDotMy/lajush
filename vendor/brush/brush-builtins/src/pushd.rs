@@ -78,6 +78,9 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PushdCommand {
             if self.no_directory_change {
                 return Ok(ExecutionResult::success());
             }
+            if context.shell.options().restricted_shell {
+                return Err(brush_core::Error::from(brush_core::ErrorKind::Restricted).into());
+            }
             self.turn(&mut context, place)?;
         }
 

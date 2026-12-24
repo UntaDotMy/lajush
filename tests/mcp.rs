@@ -542,10 +542,10 @@ fn no_zombie_stays() {
     }
 }
 
-/// A core that dies cannot end what it started; the relay above it does.
+/// A core that dies cannot end what it started; the relay above it does, answers what the core left unanswered, and starts another.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_core_that_dies_leaves_no_program() {
+fn a_core_that_dies_leaves_no_program_and_is_replaced() {
     let dir = scratch("relay_dies");
     let program = dir.join("lajush.exe");
     std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &program).unwrap();
@@ -562,9 +562,20 @@ fn a_core_that_dies_leaves_no_program() {
     let cores = relay_core_pids(relay);
     let [core] = cores[..] else { panic!("no core of its own: {cores:?} {:?}", c.stderr.lock().unwrap()) };
     assert_eq!(processes_with(&time).len(), 2);
+    let open = c.start_call(json!({"command": format!("/bin/sleep {time}")}));
+    while processes_with(&time).len() < 3 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     kill_pid(core);
-    assert!(c.exited_within(Duration::from_secs(5)), "the relay is still up");
+    let (text, error) = result_of(&c.reply(open));
+    assert!(error && text.contains("killed or crashed while this ran"), "{text}");
+    let (text, error) = c.call(json!({"command": "echo again $((6 * 7))"}));
+    assert_eq!((mask(&text).as_str(), error), ("again 42\n[exit 0 · N ms]", false));
     assert_eq!(processes_with(&time), Vec::<String>::new(), "left behind");
+    let cores = relay_core_pids(relay);
+    assert!(!cores.contains(&core) && cores.len() == 1, "{core}: {cores:?}");
+    c.close_stdin();
+    assert!(c.exited_within(Duration::from_secs(5)), "the relay is still up");
 }
 
 /// The C library keeps freed memory, which makes every program the server then starts slower. The commands held 55 to 124 MiB before.

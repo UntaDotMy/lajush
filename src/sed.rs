@@ -108,7 +108,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Sed {
     /// Runs sed in the shell. @param context: the call.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
-        let stdin = || Box::new(context.stdin()) as Box<dyn Read>;
+        let stdin = || Box::new(crate::stop::Watched(context.stdin())) as Box<dyn Read>;
         // @param name: a file.
         let path = |name: &str| context.absolute_path(name);
         let device = |name: &str| device(&context, name);

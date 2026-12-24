@@ -186,7 +186,7 @@ fn main_as(relaying: bool) -> i32 {
     #[cfg(target_os = "linux")]
     crate::orphans::adopt(Duration::ZERO);
     if relaying && config.shared {
-        return i32::from(proxy(&config));
+        return i32::from(crate::relay::shared::main(&config));
     }
     if relaying && config.relay {
         return crate::relay::main(&config);
@@ -207,105 +207,6 @@ fn main_as(relaying: bool) -> i32 {
     drop((server, core));
     crate::orphans::end();
     0
-}
-
-/// Relays this client to the shared core, starting the core when none
-/// serves the pipe: stdin to the core, the core's replies to stdout. When
-/// stdin ends, so does the connection, as stdin's end ends a server.
-fn proxy(config: &Config) -> u8 {
-    let name = match config.pipe.clone().map_or_else(crate::pipe::default_name, Ok) {
-        Ok(n) => n,
-        Err(e) => {
-            eprintln!("lajush: cannot name the shared core's pipe: {e}");
-            return 1;
-        }
-    };
-    let connection = match connect_or_start(&name, config.ready) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("lajush: cannot reach the shared core at {name}: {e}");
-            return 1;
-        }
-    };
-    let (mut from_core, mut to_core) = match connection.split() {
-        Ok(halves) => halves,
-        Err(e) => {
-            eprintln!("lajush: {e}");
-            return 1;
-        }
-    };
-    let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
-    if writeln!(to_core, "{}", json!({"lajush": "hello", "cwd": cwd, "max_calls": config.max_calls})).is_err() {
-        eprintln!("lajush: the shared core at {name} closed the connection");
-        return 1;
-    }
-    std::thread::spawn(move || {
-        let _ = io::copy(&mut io::stdin().lock(), &mut to_core);
-        // Ending the process closes the pipe: the core cancels this client's calls.
-        std::process::exit(0);
-    });
-    match io::copy(&mut from_core, &mut io::stdout()) {
-        Ok(_) => eprintln!("lajush: the shared core at {name} ended"),
-        Err(e) => eprintln!("lajush: the shared core at {name}: {e}"),
-    }
-    1
-}
-
-/// A connection to the core at `name`, started if none serves it.
-fn connect_or_start(name: &str, ready: Duration) -> io::Result<crate::pipe::Connection> {
-    match crate::pipe::connect(name, ready) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        other => return other,
-    }
-    let (mut core, log) = start_core(name)?;
-    let until = Instant::now() + ready;
-    let result = loop {
-        match crate::pipe::connect(name, until.saturating_duration_since(Instant::now())) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < until && matches!(core.try_wait(), Ok(None)) => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            other => break other,
-        }
-    };
-    // What the core wrote before it served, or before it ended: only kept
-    // to explain a failure. Removed while the core still writes to it.
-    let said = std::fs::read_to_string(&log).unwrap_or_default();
-    let _ = std::fs::remove_file(&log);
-    result.map_err(|e| match core.try_wait() {
-        Ok(Some(status)) => io::Error::new(e.kind(), format!("{e}; the core ended ({status}): {}", said.trim())),
-        _ => e,
-    })
-}
-
-/// Starts `lajush core <name>`, detached: no stdin or stdout, its program's folder (so no client's folder is held open), and out of this client's process tree (Windows: a hidden console and out of the client's job where the job allows it; Unix: a session of its own), so it outlives the client.
-/// Its stderr goes to the file returned. @param name: the core's name.
-fn start_core(name: &str) -> io::Result<(std::process::Child, std::path::PathBuf)> {
-    use std::process::{Command, Stdio};
-    let exe = crate::self_exe::path()?;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let log = std::env::temp_dir().join(format!("lajush-core-{}-{nanos}.txt", std::process::id()));
-    let mut command = Command::new(&exe);
-    if let Some(folder) = exe.parent() {
-        command.current_dir(folder);
-    }
-    command.arg("core").arg(name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
-    #[cfg(windows)]
-    let child = {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-        let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-        // A job that does not allow breaking away refuses the flag.
-        match crate::orphans::spawn(command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)) {
-            Ok(child) => child,
-            Err(_) => crate::orphans::spawn(command.creation_flags(flags))?,
-        }
-    };
-    #[cfg(unix)]
-    let child = {
-        crate::job::prepare(&mut command);
-        crate::orphans::spawn(&mut command)?
-    };
-    Ok((child, log))
 }
 
 /// The shared core: serves every client that connects to `name` until none

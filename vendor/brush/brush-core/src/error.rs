@@ -87,6 +87,14 @@ pub enum ErrorKind {
     #[error("{0}: command not found")]
     CommandNotFound(String),
 
+    /// A restricted shell runs no program by its path.
+    #[error("{0}: restricted: cannot specify `/' in command names")]
+    RestrictedCommandName(String),
+
+    /// A restricted shell doesn't do this.
+    #[error("restricted")]
+    Restricted,
+
     /// Not a builtin.
     #[error("not a shell builtin: {0}")]
     BuiltinNotFound(String),
@@ -619,6 +627,9 @@ impl Error {
         shell: &Shell<impl extensions::ShellExtensions>,
     ) -> results::ExecutionControlFlow {
         if self.is_fatal() && !shell.options().interactive {
+            if shell.is_starting() && !shell.is_subshell() {
+                return results::ExecutionControlFlow::ReturnFromFunctionOrScript;
+            }
             results::ExecutionControlFlow::ExitShell
         } else {
             results::ExecutionControlFlow::Normal
@@ -643,6 +654,7 @@ impl Error {
         let exit_code = if is_about_value
             && self.is_fatal()
             && shell.runs_command_string()
+            && !shell.options().interactive
             && !shell.options().exit_on_nonzero_command_exit
         {
             // As in bash, where a script, a subshell, and a shell under `set -e` end with 1.

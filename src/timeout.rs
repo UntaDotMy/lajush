@@ -517,8 +517,9 @@ async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan
     };
     crate::background::timed(&job);
     // args[0] is dropped by the external-command path.
-    let args =
-        [String::new(), SUBCOMMAND.to_string(), name.clone(), plan.signal.to_string(), command_line(&plan.command)].map(CommandArg::String);
+    let own = [SUBCOMMAND.to_string(), name.clone(), plan.signal.to_string(), command_line(&plan.command)];
+    let before = std::iter::once("").chain(crate::self_exe::before_arguments(&exe).iter().copied()).map(str::to_owned);
+    let args = before.chain(own).map(CommandArg::String);
     let mut cmd = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,

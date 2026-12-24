@@ -1595,14 +1595,14 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     }
     let mut pattern_stdin = String::new();
     if o.stdin_first == Some(true) {
-        pattern_stdin = all_of(context.stdin()).unwrap_or_default();
+        pattern_stdin = all_of(crate::stop::Watched(context.stdin())).unwrap_or_default();
     }
     let mut exclude_texts: Vec<(usize, String)> = Vec::new();
     for (at, file) in &o.exclude_from {
         let read = if file == "-" && o.stdin_first == Some(true) {
             Ok(String::new())
         } else if file == "-" {
-            all_of(context.stdin())
+            all_of(crate::stop::Watched(context.stdin()))
         } else {
             read_text(&context.absolute_path(file))
         };
@@ -1623,7 +1623,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
                 let read = if name == "-" && o.stdin_first == Some(true) {
                     Ok(std::mem::take(&mut pattern_stdin))
                 } else if name == "-" {
-                    all_of(context.stdin())
+                    all_of(crate::stop::Watched(context.stdin()))
                 } else if let Some(file) = named_stream(context, name) {
                     all_of(file)
                 } else {
@@ -1708,7 +1708,11 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
 
 /// What an operand names that is open already: standard input, a device or a descriptor of the shell. @param context: the running command. @param file: the operand.
 fn open_input<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, file: &str) -> Option<Box<dyn Read>> {
-    if file == "-" { Some(Box::new(context.stdin())) } else { named_stream(context, file).map(|input| Box::new(input) as _) }
+    if file == "-" {
+        Some(Box::new(crate::stop::Watched(context.stdin())))
+    } else {
+        named_stream(context, file).map(|input| Box::new(input) as _)
+    }
 }
 
 /// The status for what ended `grep`. @param context: the running command. @param failure: what it was.

@@ -188,6 +188,10 @@ static SET_OPTIONS: LazyLock<HashMap<&'static str, ShellOptionDef>> = LazyLock::
             ),
         ),
         (
+            "r",
+            ShellOptionDef::new(|options| options.restricted_shell, |_, _| ()),
+        ),
+        (
             "t",
             ShellOptionDef::new(
                 |options| options.exit_after_one_command,
@@ -833,7 +837,8 @@ static SHOPT_OPTIONS: LazyLock<HashMap<&'static str, ShellOptionDef>> = LazyLock
             "restricted_shell",
             ShellOptionDef::new(
                 |options| options.restricted_shell,
-                |options, value| options.restricted_shell = value,
+                // As in bash, only `set -r` and the command line restrict a shell.
+                |_, _| (),
             ),
         ),
         (

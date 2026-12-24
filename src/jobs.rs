@@ -39,7 +39,7 @@ pub(crate) struct Row {
     parent_s: Option<usize>,
     id: usize,
     /// Its command line.
-    text: String,
+    text: Arc<str>,
     kind: Kind,
     /// Whether the shell knows that it is over: see [`Work::is_known`].
     is_over: bool,
@@ -128,6 +128,10 @@ fn trim(jobs: &mut JobManager) {
 /// Takes off the list what bash's shell has heard of by now: the jobs that were over when it last waited for a process. How they went stays known for their IDs. In a script from a file or from standard input, those that no signal ended stay until `jobs` or `wait` has told of them; in a command or process substitution, the one that `$!` names does.
 /// @param shell: the shell. @returns a line for each that `jobs` has not told of, as `jobs` shows it.
 pub(crate) fn clean(shell: &mut Shell) -> String {
+    if !has_news(shell) {
+        trim(shell.jobs_mut());
+        return String::new();
+    }
     let rows = all_rows(shell);
     let signals = Arc::clone(shell.signals());
     let marks = current(&rows);
@@ -169,6 +173,24 @@ pub(crate) fn clean(shell: &mut Shell) -> String {
     }
     trim(shell.jobs_mut());
     lines
+}
+
+/// Whether [`clean`] has anything to do for a job of the list. Asked each time a job begins, it takes no copy of anything, so that thousands can run. @param shell: the shell.
+fn has_news(shell: &mut Shell) -> bool {
+    let (tells_all, is_substitution) = (tells_all(shell), shell.jobs().is_substitution());
+    let (control, signals) = (shell.options().enable_job_control, Arc::clone(shell.signals()));
+    let last_wait = signals.last_wait();
+    shell.jobs_mut().jobs.iter_mut().any(|job| {
+        let told = job.told;
+        match background::look(job) {
+            Look::Work(work) if work.is_disowned() => false,
+            Look::Work(work) if control && tells_all && work.stopped_by().is_some() => true,
+            Look::Work(_) | Look::Over(_) if told.is_some() => last_wait.is_some_and(|wait| told.is_some_and(|told| wait.at > told)),
+            Look::Work(work) => work.is_old(&signals) && (tells_all || is_substitution || work.outcome().1.is_some()),
+            Look::Over(_) => true,
+            Look::Programs | Look::Gone => false,
+        }
+    })
 }
 
 /// Takes jobs off the list of which has been told that they are over. @param shell: the shell. @param is_meant: whether to take one off, by when that was.
@@ -768,7 +790,7 @@ impl Builtin<Extensions> for Jobs {
             let (state, text) = match row.stopped_by {
                 Some(signal) if options.has('l') => (stop_text(signal), text.clone()),
                 Some(_) => ("Stopped", text.clone()),
-                None => ("Running", format!("{text} &")),
+                None => ("Running", format!("{text} &").into()),
             };
             writeln!(out, "{}", line(row.id, mark(marks, at), &id, state, &text))?;
         }
@@ -1045,6 +1067,17 @@ fn go_on(shell: &mut Shell, row: &Row) -> Result<(), brush_core::Error> {
     shell.jobs_mut().jobs[row.place].move_to_background()
 }
 
+/// A job of this process that `fg` waits for: what interrupts the wait is for the job, for no terminal sends it any signal.
+struct Waited(Option<Arc<Work>>);
+
+impl Drop for Waited {
+    fn drop(&mut self) {
+        if let Some(work) = &self.0 {
+            let _ = work.signal(INT, true, crate::kill::deliver);
+        }
+    }
+}
+
 impl Builtin<Extensions> for Fg {
     type Error = brush_core::Error;
 
@@ -1067,7 +1100,13 @@ impl Builtin<Extensions> for Fg {
             return Ok(ExecutionResult::new(1));
         }
         writeln!(context.stdout(), "{}", row.text)?;
-        go_on(context.shell, &row)?;
+        let mut waited = Waited(None);
+        if let Kind::Work(work) = &row.kind {
+            waited = Waited(Some(Arc::clone(work)));
+            go_on(context.shell, &row)?;
+        } else {
+            context.shell.jobs_mut().jobs[row.place].move_to_foreground()?;
+        }
         let (id, text) = (row.id, row.text.clone());
         let stopped_by = if let Kind::Work(work) = &row.kind { work.finished_or_stopped().await } else { None };
         context.shell.signals().has_waited_for_children();
@@ -1075,6 +1114,7 @@ impl Builtin<Extensions> for Fg {
             Some(signal) => (line(id, '+', "", "Stopped", &text), status_of(signal), None),
             None => report(&mut context, row, mark, "", Then::Goes).await,
         };
+        waited.0.take();
         let is_stopped = stopped_by.is_some() || self::rows(context.shell).iter().any(|row| row.id == id && row.is_stopped());
         if is_stopped {
             if tells_all(context.shell) {
@@ -1084,11 +1124,12 @@ impl Builtin<Extensions> for Fg {
             writeln!(context.stderr(), "{}", signal_text(TERM))?;
         }
         let mut result = ExecutionResult::new(status);
-        if signal == Some(INT)
-            && !context.shell.options().interactive
-            && !context.shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
-        {
-            result.next_control_flow = ExecutionControlFlow::ExitShell;
+        if signal == Some(INT) && !context.shell.signals().handles(TrapSignal::Signal(Signal::SIGINT)) {
+            if context.shell.options().interactive {
+                context.shell.signals().interrupt_command();
+            } else {
+                result.next_control_flow = ExecutionControlFlow::ExitShell;
+            }
         }
         Ok(result)
     }
@@ -1197,9 +1238,8 @@ impl Builtin<Extensions> for Logout {
             return Ok(ExecutionResult::new(1));
         }
         let asked = self.args.first().and_then(|status| status.to_string().parse::<i64>().ok());
-        let mut result = ExecutionResult::new(asked.map_or_else(|| context.shell.last_exit_status(), |status| (status & 0xff) as u8));
-        result.next_control_flow = ExecutionControlFlow::ExitShell;
-        Ok(result)
+        let status = asked.map_or_else(|| context.shell.last_exit_status(), |status| (status & 0xff) as u8);
+        Ok(context.shell.leave(status.into(), &context.params).await)
     }
 }
 

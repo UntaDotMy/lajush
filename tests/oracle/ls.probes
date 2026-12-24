@@ -78,6 +78,33 @@ ls -R --quoting-style=shell-escape 'q d'
 ls -m --quoting-style=shell-escape 'q d'
 ls -Q 'q d' sub
 ls -R h sub
+# Colours and links. TERM and LS_COLORS say which; without a terminal --color=auto has none.
+mkdir -p c/d c/e && cd c && touch a.txt b.tar B.TAR c.gz README x~ 'a b' "it's" && TERM=xterm ls --color
+cd c; ls --color
+cd c; TERM=dumb ls --color
+cd c; TERM=dumb COLORTERM=1 ls --color
+cd c; TERM=dumb COLORTERM= ls --color
+cd c; TERM=xterm ls --color=auto; TERM=xterm ls --color=tty --color=never; TERM=xterm ls --color=bogus
+cd c; TERM=xterm ls --color=always -C -w 40; TERM=xterm ls --color -x -w 40; TERM=xterm ls --color -m -w 30; TERM=xterm ls --color -C -w 0
+cd c; TERM=xterm ls --color -C -w 40 -T 4; TERM=xterm ls --color -F; TERM=xterm ls --color -p; TERM=xterm ls --color -Q -d d e
+cd c; TERM=xterm ls --color -R; TERM=xterm ls --color .. | head -n 3; TERM=xterm ls --color d nosuch e
+cd c; TERM=xterm ls --color --zero; TERM=xterm ls --zero --color d; TERM=xterm ls -f --color d; TERM=xterm ls --color -f d
+cd c; TERM=xterm ls --color --group-directories-first; TERM=xterm ls --color -C -w 12; TERM=xterm ls --color -m -w 9
+cd c; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -C -w 40; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -m -w 30
+cd c; LS_COLORS='no=35:di=\e[1:ec=\033[m:*b=^A\x41;^?:lc=<:rc=>' ls --color; LS_COLORS='no=35:lc=<:rc=>:rs=9' ls --color -C -w 40
+cd c; LS_COLORS='rs=:*.txt=36' ls --color; LS_COLORS='*.tar=31:*.TAR=31' ls --color; LS_COLORS='*.tar=31:*.TAR=32:*.tar=33' ls --color
+cd c; LS_COLORS='*.tar=31:*.Tar=31:*.TAR=32' ls --color; LS_COLORS='*r=31:*.tar=32:*R=33' ls --color; LS_COLORS='*=36' ls --color
+cd c; LS_COLORS='xx=1' ls --color d; LS_COLORS='di' ls --color d; LS_COLORS='*.a=\' ls --color d; LS_COLORS='di=^' ls --color d; LS_COLORS=':::di=^[' ls --color
+cd c; LS_COLORS='di=\a\b\e\f\n\r\t\v\?\_\q\101\x4A' ls --color -d d | cat -v; LS_COLORS='di=^A^?^@' ls --color -d d | cat -v; LS_COLORS='di=0' ls --color; LS_COLORS='di=00:cl=C' ls --color -C -w 12
+cd c; ls --hyperlink | sed "s,//[^/]*$(pwd),//H,g"; ls --hyperlink=always -m | sed "s,//[^/]*$(pwd),//H,g"; ls --hyperlink=auto; ls --hyperlink=never
+cd c; ls --hyperlink --quoting-style=shell-escape -C -w 60 | sed "s,//[^/]*$(pwd),//H,g"; TERM=xterm ls --hyperlink --color -R . | sed "s,//[^/]*$(pwd),//H,g"; ls --hyperlink=x
+# Colours by mode, kind and link, which Windows has not.
+mkdir -p k/ow k/tw k/st k/d && cd k && touch f.txt exe su sg n && chmod 777 ow tw && chmod +t tw st && chmod 755 exe && chmod 4755 su && chmod 2755 sg && ln -s f.txt lf && ln -s nowhere bad && ln -s d ld && ln -s exe lx && ln -s 'a b' 'l s' && ln -s /dev/null nul && mkfifo ff && ln n hard && TERM=xterm ls --color # chmod
+cd k; TERM=xterm ls --color -gGo --time-style=+x | cut -d' ' -f1,5- # chmod
+cd k; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -L; LS_COLORS='or=31;1:mi=05:ln=target:no=1:mh=44:*.tar=1:*.TAR=2:*README=4:*.gz=3:*~=9:fi=7' ls --color -gG --time-style=+x | cut -c1-10,21- # chmod
+cd k; LS_COLORS='ex=0:ow=:tw=0:st=00:su=:or=0:mi=33' ls --color; LS_COLORS='or=:mi=33:ln=target' ls --color -gG --time-style=+x | cut -c1-10,21- # chmod
+cd k; TERM=xterm ls --color -H lf ld bad; TERM=xterm ls --color -d lf ld bad; TERM=xterm ls --color ld lx; LS_COLORS='or=31' ls --color -F # chmod
+cd k; ls --hyperlink | sed "s,//[^/]*$(pwd),//H,g"; ls --hyperlink -gG --time-style=+x | cut -c1-10,21- | sed "s,//[^/]*$(pwd),//H,g"; ls --hyperlink --quoting-style=shell-escape -gG --time-style=+x | cut -c1-10,21- | sed "s,//[^/]*$(pwd),//H,g" # chmod
 # POSIXLY_CORRECT, and variables that are not exported
 mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls p -l; echo "[$?]"; rm -r p
 mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls -1 p; echo "[$?]"; rm -r p

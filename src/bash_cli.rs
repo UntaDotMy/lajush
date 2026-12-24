@@ -1,7 +1,8 @@
 //! bash's command line, for `lajush.exe` copied or linked as `bash.exe` or `sh.exe`: tools that run Git Bash (`bash -c '<command>' [name [args]]`, `bash -lc …`, `bash script args`, a script on standard input) run lajush instead. The command runs as written: Windows paths are not rewritten as in `lajush run` (see [`crate::winpath`]), and MSYS paths (`/c/dir`) name drives.
-//! Differences from bash: no profile and no `~/.bashrc` is read; `-i` and `-r` are refused, since an agent has no terminal and a shell with `sh` built in keeps nobody in; a program's arguments are passed as written, with no MSYS path conversion but that of `//c` for Windows' own programs. `bash.exe seq 2` runs the bundled `seq` (lajush starts itself that way) unless a script named `seq` exists.
+//! A login shell (`-l`) reads the profiles, and an interactive one (`-i`) `~/.bashrc`, as in bash. Differences from it: `-i` says nothing of a terminal that isn't there; a program's arguments are passed as written, with no MSYS path conversion but that of `//c` for Windows' own programs. `bash.exe seq 2` runs the bundled `seq` (lajush starts itself that way) unless a script named `seq` exists.
 
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::path::Path;
 
 /// The shells the `bash` and `sh` built-ins run: lajush itself, started
@@ -53,6 +54,18 @@ struct Invocation {
     /// Lists that `-o`, `+o`, `-O` and `+O` with no name ask for: the command that prints each.
     lists: Vec<&'static str>,
     is_login: bool,
+    is_interactive: bool,
+    is_restricted: bool,
+    /// Whether `-s` says that the script is on standard input.
+    says_stdin: bool,
+    /// Whether the debugger is asked for, which is a script of its own that bash comes without.
+    wants_debugger: bool,
+    /// Whether the profiles are left out.
+    skips_profile: bool,
+    /// Whether `~/.bashrc` is left out.
+    skips_rc: bool,
+    /// The file that is read in its place.
+    rc_file: Option<String>,
 }
 
 /// What the command line asks for instead of running something.
@@ -77,7 +90,7 @@ impl Other {
 }
 
 const USAGE: &str = "Usage:\tbash [option] ...\n\tbash [option] script-file ...\n\
-                     bash options: -c command, -s, -l (no profile is read), -e, -u, -x, -o option, -O shopt_option, --posix, ...";
+                     bash options: -c command, -s, -l (login shell), -i (interactive shell), -r (restricted shell), -e, -u, -x, -o option, -O shopt_option, --posix, ...";
 
 /// The `set` options bash takes as single letters on its command line.
 const SET_LETTERS: &str = "abefhkmnptuvxBCEHPT";
@@ -88,6 +101,9 @@ fn parse(args: &[String]) -> Result<Invocation, Other> {
     let mut shopt = Vec::new();
     let mut lists = Vec::new();
     let (mut command, mut stdin, mut is_login) = (false, false, false);
+    let (mut is_interactive, mut is_restricted, mut skips_profile, mut skips_rc) = (false, false, false, false);
+    let mut wants_debugger = false;
+    let mut rc_file = None;
     let (mut version, mut help) = (false, false);
     let mut i = 0;
     while let Some(arg) = args.get(i).filter(|a| a.starts_with('-') && a.len() > 1 && *a != "--") {
@@ -98,15 +114,16 @@ fn parse(args: &[String]) -> Result<Invocation, Other> {
             "verbose" => set.push("-v".to_owned()),
             "version" => version = true,
             "help" => help = true,
-            "noprofile" | "norc" | "noediting" | "debug" => {}
+            "noprofile" => skips_profile = true,
+            "norc" => skips_rc = true,
+            "restricted" => is_restricted = true,
+            "noediting" | "debug" => {}
             "rcfile" | "init-file" => {
                 i += 1;
-                if args.get(i).is_none() {
-                    return Err(Other::lacks_argument(name));
-                }
+                rc_file = Some(args.get(i).ok_or_else(|| Other::lacks_argument(name))?.clone());
             }
-            "restricted" => return Err(Other::Usage("--restricted: restricted shells are not supported".to_owned(), true)),
-            "debugger" | "dump-strings" | "dump-po-strings" | "pretty-print" => {
+            "debugger" => wants_debugger = true,
+            "dump-strings" | "dump-po-strings" | "pretty-print" => {
                 return Err(Other::Usage(format!("--{name}: not supported"), true));
             }
             _ if arg.starts_with("--") => return Err(Other::invalid(arg)),
@@ -137,8 +154,8 @@ fn parse(args: &[String]) -> Result<Invocation, Other> {
                 'c' if on => command = true,
                 's' if on => stdin = true,
                 'l' => is_login = true,
-                'i' => return Err(Other::Usage("-i: interactive shells are not supported".to_owned(), true)),
-                'r' => return Err(Other::Usage("-r: restricted shells are not supported".to_owned(), true)),
+                'i' if on => is_interactive = true,
+                'r' if on => is_restricted = true,
                 'o' | 'O' => {
                     let Some(name) = args.get(i) else {
                         lists.push(match (letter, on) {
@@ -176,7 +193,23 @@ fn parse(args: &[String]) -> Result<Invocation, Other> {
     } else {
         (Script::File(operands[0].clone()), Some(operands[0].clone()), &operands[1..])
     };
-    Ok(Invocation { script, name, args: rest.to_vec(), set, shopt, lists, is_login })
+    let args = rest.to_vec();
+    Ok(Invocation {
+        script,
+        name,
+        args,
+        set,
+        shopt,
+        lists,
+        is_login,
+        is_interactive,
+        is_restricted,
+        says_stdin: stdin,
+        wants_debugger,
+        skips_profile,
+        skips_rc,
+        rc_file,
+    })
 }
 
 /// Arguments as the shell's text; none where one is no text and may not be so.
@@ -227,7 +260,7 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
     let code = runtime.block_on(async {
         let name = invocation.name.clone().or_else(|| Some(shell_name.to_owned()));
         let spawner = crate::spawner::ShellTaskSpawner::new(cap);
-        let mut shell = match crate::engine::new_process_shell(name, invocation.args.clone(), spawner).await {
+        let mut shell = match crate::engine::new_process_shell(name, invocation.args.clone(), invocation.is_interactive, spawner).await {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("bash: cannot create shell: {e}");
@@ -242,12 +275,9 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
         let options = shell.options_mut();
         options.login_shell = invocation.is_login;
         options.reads_env_file = shell_name != "sh";
-        if shell_name == "sh"
-            && let Err(e) = shell.set_posix_mode(true)
-        {
-            eprintln!("bash: {e}");
-            return 2;
-        }
+        options.enable_job_control = invocation.is_interactive && std::io::stdin().is_terminal();
+        options.read_commands_from_stdin = invocation.says_stdin;
+        options.command_string_mode = matches!(invocation.script, Script::Command(_));
         for command in invocation.commands() {
             match shell.run_string(command, &source, &params).await {
                 Ok(result) if result.is_success() => {}
@@ -261,7 +291,20 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
         if !invocation.lists.is_empty() {
             return 0;
         }
+        let _terminal = if shell.options().enable_job_control { brush_core::terminal::TerminalControl::acquire().ok() } else { None };
+        if invocation.is_interactive && matches!(invocation.script, Script::Stdin) {
+            shell.begin_session();
+            crate::os_signals::begin_session();
+        }
+        let ended = match start_up(&mut shell, shell_name, &invocation).await {
+            Ok(ended) => ended,
+            Err(e) => {
+                eprintln!("bash: {e}");
+                return 2;
+            }
+        };
         let result = match &invocation.script {
+            _ if ended.is_some() => Ok(ended.unwrap_or_default()),
             Script::Command(text) => shell.run_dash_c_command(text.as_str()).await,
             Script::File(path) => shell.run_script(Path::new(path), invocation.args.iter().cloned()).await,
             Script::Stdin => shell.run_standard_input().await,
@@ -277,6 +320,36 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
     });
     crate::spawner::leave_runtime(runtime);
     code
+}
+
+/// Has a shell read the files it starts with, and become what only then it is: `sh`, or restricted. @returns the result of a file that ended it.
+/// @param shell: the shell; @param shell_name: the name it was started under; @param invocation: its command line.
+async fn start_up(
+    shell: &mut crate::engine::Shell,
+    shell_name: &str,
+    invocation: &Invocation,
+) -> Result<Option<brush_core::ExecutionResult>, brush_core::Error> {
+    use brush_core::{ProfileLoadBehavior, RcLoadBehavior};
+    let profile = if invocation.skips_profile { ProfileLoadBehavior::Skip } else { ProfileLoadBehavior::LoadDefault };
+    let rc = match &invocation.rc_file {
+        _ if invocation.skips_rc => RcLoadBehavior::Skip,
+        Some(path) => RcLoadBehavior::LoadCustom(path.into()),
+        None => RcLoadBehavior::LoadDefault,
+    };
+    if invocation.is_restricted || shell.options().real_effective_uid_mismatch {
+        shell.funcs_mut().clear();
+    }
+    if invocation.wants_debugger {
+        eprintln!("bash: warning: cannot start debugger; debugging mode disabled");
+    }
+    let ended = Box::pin(shell.load_config(&profile, &rc)).await?;
+    if shell_name == "sh" {
+        shell.set_posix_mode(true)?;
+    }
+    if invocation.is_restricted {
+        shell.restrict()?;
+    }
+    Ok(ended)
 }
 
 /// The files above the standard three that this process was given open, which its shell has under the same numbers. To be asked before anything here opens files of its own.

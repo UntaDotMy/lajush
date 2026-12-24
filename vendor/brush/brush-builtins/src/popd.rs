@@ -54,6 +54,9 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PopdCommand {
 
         // Without the first entry, the next one is the working directory.
         if place == 0 && !self.no_directory_change {
+            if context.shell.options().restricted_shell {
+                return Err(brush_core::Error::from(brush_core::ErrorKind::Restricted).into());
+            }
             let top = top.clone();
             context.shell.set_working_dir(&top)?;
         }

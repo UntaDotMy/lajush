@@ -1,6 +1,9 @@
 //! Init script support for shells.
 
-use std::path::PathBuf;
+use std::{
+    ops::ControlFlow,
+    path::{Path, PathBuf},
+};
 
 use crate::{ExecutionResult, Shell, error, extensions, interp};
 
@@ -41,9 +44,12 @@ impl RcLoadBehavior {
 }
 
 impl<SE: extensions::ShellExtensions> Shell<SE> {
-    /// Loads and executes standard shell configuration files (i.e., rc and profile), and then
-    /// loads the history file (if command history is enabled). History is loaded last since
-    /// the configuration files may change `HISTFILE`.
+    /// Runs the files that a shell reads when it starts, as bash does: a login shell the system's
+    /// profile and the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that can be
+    /// read (`sh` the last one alone), any other interactive shell the system's rc file and
+    /// `~/.bashrc`, one that is `sh` or in POSIX mode the file that `ENV` names, and a shell that
+    /// isn't interactive the one that `BASH_ENV` names, which it then doesn't read again. Returns
+    /// a result only if one of them ended the shell.
     ///
     /// # Arguments
     ///
@@ -53,95 +59,150 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         &mut self,
         profile_behavior: &ProfileLoadBehavior,
         rc_behavior: &RcLoadBehavior,
-    ) -> Result<(), error::Error> {
-        self.load_config_files(profile_behavior, rc_behavior)
-            .await?;
-
-        // As bash does, skip the file if startup files already added entries (e.g. via
-        // `history -s`). Do NOT fail if we can't load history.
-        if self.options.enable_command_history
-            && self.history.is_empty()
-            && let Ok(Some(history)) = self.load_history()
-        {
-            self.history = history;
+    ) -> Result<Option<ExecutionResult>, error::Error> {
+        let signals = std::sync::Arc::clone(self.signals());
+        self.is_starting = true;
+        let files = async {
+            let files = self.load_config_files(profile_behavior, rc_behavior);
+            Ok(match files.await? {
+                ControlFlow::Break(result) => result,
+                ControlFlow::Continue(()) => ExecutionResult::success(),
+            })
+        };
+        let result = signals.run(files).await;
+        self.is_starting = false;
+        let result = result?;
+        if self.take_interrupt() {
+            return Ok(None);
         }
-
-        Ok(())
+        Ok((result.is_exit() || signals.ending().is_some()).then_some(result))
     }
 
     async fn load_config_files(
         &mut self,
         profile_behavior: &ProfileLoadBehavior,
         rc_behavior: &RcLoadBehavior,
-    ) -> Result<(), error::Error> {
+    ) -> Result<ControlFlow<ExecutionResult>, error::Error> {
         let mut params = self.default_exec_params();
         params.stay_in_process_group();
+        let options = &self.options;
+        let is_sh = options.sh_mode || !options.reads_env_file;
+        let is_posix = options.posix_mode;
+        let is_login = options.login_shell;
 
-        if self.options.login_shell {
-            // --noprofile means skip this.
-            if matches!(profile_behavior, ProfileLoadBehavior::Skip) {
-                return Ok(());
-            }
-
-            //
-            // Source the system profile if it exists.
-            //
-            // Next source the first of these that exists and is readable (if any):
-            //     * ~/.bash_profile
-            //     * ~/.bash_login
-            //     * ~/.profile
-            //
+        if is_login && !is_posix && !profile_behavior.skip() {
             if let Some(system_profile) = crate::sys::fs::get_system_profile_path() {
-                self.source_if_exists(system_profile, &params).await?;
-            }
-            if let Some(home_path) = self.home_dir() {
-                if self.options.sh_mode {
-                    self.source_if_exists(home_path.join(".profile").as_path(), &params)
-                        .await?;
-                } else {
-                    if !self
-                        .source_if_exists(home_path.join(".bash_profile").as_path(), &params)
-                        .await?
-                    {
-                        if !self
-                            .source_if_exists(home_path.join(".bash_login").as_path(), &params)
-                            .await?
-                        {
-                            self.source_if_exists(home_path.join(".profile").as_path(), &params)
-                                .await?;
-                        }
-                    }
+                let ran = self.source_if_readable(system_profile, &params).await;
+                if let ControlFlow::Break(result) = ran {
+                    return Ok(ControlFlow::Break(result));
                 }
             }
-        } else if self.options.interactive {
-            match rc_behavior {
-                _ if self.options.sh_mode => (),
-                RcLoadBehavior::Skip => (),
-                RcLoadBehavior::LoadCustom(rc_file) => {
-                    // If an explicit rc file is provided, source it.
-                    self.source_if_exists(rc_file, &params).await?;
-                }
-                RcLoadBehavior::LoadDefault => {
-                    //
-                    // Otherwise, for non-login interactive shells, load in this order:
-                    //
-                    //     system rc file (e.g. /etc/bash.bashrc on Unix)
-                    //     ~/.bashrc
-                    //
-                    if let Some(system_rc) = crate::sys::fs::get_system_rc_path() {
-                        self.source_if_exists(system_rc, &params).await?;
-                    }
-                    if let Some(home_path) = self.home_dir() {
-                        self.source_if_exists(home_path.join(".bashrc").as_path(), &params)
-                            .await?;
-                        self.source_if_exists(home_path.join(".brushrc").as_path(), &params)
-                            .await?;
-                    }
+            let names: &[&str] = if is_sh {
+                &[".profile"]
+            } else {
+                &[".bash_profile", ".bash_login", ".profile"]
+            };
+            for name in names {
+                match self.source_from_home(name, &params).await {
+                    ControlFlow::Break(result) => return Ok(ControlFlow::Break(result)),
+                    ControlFlow::Continue(true) => break,
+                    ControlFlow::Continue(false) => (),
                 }
             }
         }
 
-        Ok(())
+        if !self.options.interactive {
+            let ended = self.run_env_file(&params).await?;
+            self.options.reads_env_file = false;
+            return Ok(ended.map_or(ControlFlow::Continue(()), ControlFlow::Break));
+        }
+        if is_sh || is_posix {
+            if !self.options.real_effective_uid_mismatch
+                && let Some(result) = self.run_file_named_by("ENV", &params).await?
+            {
+                return Ok(ControlFlow::Break(result));
+            }
+            return Ok(ControlFlow::Continue(()));
+        }
+        if is_login {
+            return Ok(ControlFlow::Continue(()));
+        }
+        let ran = match rc_behavior {
+            RcLoadBehavior::Skip => return Ok(ControlFlow::Continue(())),
+            RcLoadBehavior::LoadCustom(rc_file) => self.source_if_readable(rc_file, &params).await,
+            RcLoadBehavior::LoadDefault => {
+                if let Some(system_rc) = crate::sys::fs::get_system_rc_path() {
+                    let ran = self.source_if_readable(system_rc, &params).await;
+                    if let ControlFlow::Break(result) = ran {
+                        return Ok(ControlFlow::Break(result));
+                    }
+                }
+                self.source_from_home(".bashrc", &params).await
+            }
+        };
+        Ok(ran.map_continue(|_| ()))
+    }
+
+    /// Returns whether the shell runs the files it reads when it starts.
+    pub(crate) const fn is_starting(&self) -> bool {
+        self.is_starting
+    }
+
+    /// Runs the file `~/.bash_logout` for a login shell that is left, once.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - Execution parameters.
+    pub(super) async fn run_logout_file(&mut self, params: &interp::ExecutionParameters) {
+        if self.options.login_shell && !self.is_subshell() && !self.has_logged_out {
+            self.has_logged_out = true;
+            let _ = self.source_from_home(".bash_logout", params).await;
+        }
+    }
+
+    /// Does what [`Self::source_if_readable`] does with a file of the home directory.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The file's name.
+    /// * `params` - Execution parameters.
+    async fn source_from_home(
+        &mut self,
+        name: &str,
+        params: &interp::ExecutionParameters,
+    ) -> ControlFlow<ExecutionResult, bool> {
+        let Some(home) = self.home_dir() else {
+            return ControlFlow::Continue(false);
+        };
+        self.source_if_readable(&home.join(name), params).await
+    }
+
+    /// Runs a file that a shell reads when it starts or ends, if it can be read; an error in it is
+    /// reported. Returns the result if the file ended the shell, and otherwise whether it was
+    /// there.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The file.
+    /// * `params` - Execution parameters.
+    async fn source_if_readable(
+        &mut self,
+        path: &Path,
+        params: &interp::ExecutionParameters,
+    ) -> ControlFlow<ExecutionResult, bool> {
+        let path = self.absolute_path(path);
+        if !path.is_file() || std::fs::File::open(&path).is_err() {
+            return ControlFlow::Continue(false);
+        }
+        let result = self.source_script(path, std::iter::empty::<String>(), params);
+        match result.await {
+            Ok(result) if result.is_exit() => ControlFlow::Break(result),
+            Ok(_) => ControlFlow::Continue(true),
+            Err(err) => {
+                let _ = self.display_error(&mut params.stderr(self), &err);
+                ControlFlow::Continue(true)
+            }
+        }
     }
 
     /// Runs the file that `BASH_ENV` names, which a program follows in a shell that isn't
@@ -155,10 +216,28 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         params: &interp::ExecutionParameters,
     ) -> Result<Option<ExecutionResult>, error::Error> {
         let options = &self.options;
-        if !options.reads_env_file || options.interactive || options.posix_mode {
+        let is_read = options.reads_env_file
+            && !options.interactive
+            && !options.posix_mode
+            && !options.real_effective_uid_mismatch;
+        if !is_read {
             return Ok(None);
         }
-        let named = self.env_str("BASH_ENV").unwrap_or_default().into_owned();
+        self.run_file_named_by("BASH_ENV", params).await
+    }
+
+    /// Runs the file that a variable names. Returns a result only if the file ended the shell.
+    ///
+    /// # Arguments
+    ///
+    /// * `variable` - The variable.
+    /// * `params` - Execution parameters.
+    async fn run_file_named_by(
+        &mut self,
+        variable: &str,
+        params: &interp::ExecutionParameters,
+    ) -> Result<Option<ExecutionResult>, error::Error> {
+        let named = self.env_str(variable).unwrap_or_default().into_owned();
         if named.is_empty() {
             return Ok(None);
         }

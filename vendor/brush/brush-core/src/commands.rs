@@ -375,6 +375,10 @@ pub struct SimpleCommand<'a, SE: extensions::ShellExtensions> {
     /// Optional override for the `argv[0]` value presented to an externally
     /// spawned process. When `None`, `command_name` is used.
     pub argv0: Option<String>,
+
+    /// Whether the command is one that someone gave the shell, to whom a restricted shell gives no
+    /// program by its path.
+    pub is_given: bool,
 }
 
 impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
@@ -404,6 +408,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             path_dirs: None,
             process_group_id: None,
             argv0: None,
+            is_given: false,
         }
     }
 
@@ -463,6 +468,12 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         // If we were given path directories to search, look through them for a match.
         // Otherwise, use our default search logic.
         let name = self.command_name.clone();
+        if self.is_given
+            && self.shell.options().restricted_shell
+            && sys::fs::contains_path_separator(&name)
+        {
+            return Err(ErrorKind::RestrictedCommandName(name).into());
+        }
         let path = match &self.path_dirs {
             Some(path_dirs) if !sys::fs::contains_path_separator(&name) => {
                 let name = crate::rawbytes::to_os(&name);
@@ -534,9 +545,8 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         let subshell = match self.shell {
             ShellForCommand::OwnedShell { target, .. } => target,
             ShellForCommand::ParentShell(shell) => {
-                let mut subshell = shell.to_subshell();
+                let mut subshell = shell.to_subshell_without_jobs();
                 subshell.leave_loops();
-                subshell.jobs_mut().forget_inherited();
                 subshell
             }
         };

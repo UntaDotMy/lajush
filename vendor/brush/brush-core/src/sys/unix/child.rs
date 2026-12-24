@@ -159,8 +159,12 @@ impl Plan<'_> {
         for signal in 1..=libc::SIGRTMAX() {
             let action = if self.ignored_signals.contains(&signal) {
                 libc::SIG_IGN
-            } else if signal == libc::SIGPIPE || is_caught(signal) {
-                // Rust's runtime ignores `PIPE` for the shell's process.
+            } else if signal == libc::SIGPIPE
+                || sys::signal::STOPS.contains(&signal)
+                || is_caught(signal)
+            {
+                // Rust's runtime ignores `PIPE` for the shell's process, and a shell with a
+                // terminal what would stop it.
                 libc::SIG_DFL
             } else {
                 continue;

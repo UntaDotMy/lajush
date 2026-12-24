@@ -236,9 +236,52 @@ impl From<std::io::PipeWriter> for OpenFile {
     }
 }
 
+impl OpenFile {
+    /// Waits until there is something to read, or an interrupt ends the work of this thread, to
+    /// which that's an error.
+    #[cfg(unix)]
+    fn wait_for_input(&self) -> std::io::Result<()> {
+        /// How long it waits at most before it looks for an interrupt, whose signal may reach
+        /// another thread.
+        const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+
+        loop {
+            if crate::signals::is_told_to_stop() {
+                return Err(std::io::Error::other("interrupted"));
+            }
+            if sys::poll::poll_for_input(self, LOOKS_EVERY)? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Waits for nothing: a console's reads aren't to be waited for from outside.
+    #[cfg(not(unix))]
+    #[expect(clippy::unnecessary_wraps, clippy::unused_self)]
+    const fn wait_for_input(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    /// Reads from standard input without looking for interrupts.
+    ///
+    /// # Arguments
+    ///
+    /// * `buf` - Gets what is read.
+    fn read_at_once(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Stdin(f) => sys::fs::read_stdin(f, buf),
+            _ => Ok(0),
+        }
+    }
+}
+
 impl std::io::Read for OpenFile {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
+            Self::Stdin(_) if crate::signals::has_session() => {
+                self.wait_for_input()?;
+                self.read_at_once(buf)
+            }
             Self::Stdin(f) => sys::fs::read_stdin(f, buf),
             Self::Stdout(_) => Err(std::io::Error::other(
                 error::ErrorKind::OpenFileNotReadable("stdout"),

@@ -330,7 +330,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
                 status = 1;
                 continue;
             }
-            print(&mut context.stdin(), &mut out, lines.as_mut())
+            print(&mut crate::stop::Watched(context.stdin()), &mut out, lines.as_mut())
         } else if let Some(mut file) = named_stream(context, name) {
             print(&mut file, &mut out, lines.as_mut())
         } else {

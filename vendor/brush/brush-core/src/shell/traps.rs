@@ -30,7 +30,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ///
     /// The shell's last traps run at once, where the shell is: they see the variables and the
     /// arguments of the function that is left, and write where it writes, as in bash. There, what
-    /// `-c` gives the shell is left first if it is not in a function.
+    /// `-c` gives the shell is left first if it is not in a function. A login shell follows
+    /// `~/.bash_logout` before them.
     ///
     /// # Arguments
     ///
@@ -41,6 +42,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         status: ExecutionExitCode,
         params: &ExecutionParameters,
     ) -> ExecutionResult {
+        Box::pin(self.run_logout_file(params)).await;
         let is_left_first = self.runs_command_string() && !self.call_stack.in_function();
         let exit_code = if is_left_first {
             status

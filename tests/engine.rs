@@ -4124,6 +4124,7 @@ fn ascii_quotes(gnu: &str) -> String {
 /// @param tool: the program. @param cmd: the command line.
 fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
     match tool {
+        "ls" => cmd.ends_with(" # chmod"),
         "fd" => ["cd t; fd '^\\.hid'; echo $?", "cd t; fd -g '.hid*'; echo $?"].contains(&cmd),
         "rg" => cmd.starts_with("cd t; rg foo src/*.ts "),
         "patch" => [". ./t.sh; m ", ". ./t.sh; l "].iter().any(|modes_or_links| cmd.starts_with(modes_or_links)),

@@ -3,6 +3,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
+use super::session::Prompts;
 use crate::{
     ExecutionControlFlow, ExecutionParameters, ExecutionResult, ProcessGroupPolicy, SourceInfo,
     arithmetic::Evaluatable as _, callstack, error, interp::Execute as _, openfiles::OpenFile,
@@ -17,6 +18,17 @@ enum Script<'a> {
     Parsed(&'a brush_parser::ast::Program),
     /// The text of a file, whose commands are read as they're run.
     Text(Box<brush_parser::ProgramReader<Box<dyn std::io::BufRead + Send>>>),
+}
+
+/// What a program that is read command by command is to the shell.
+#[derive(Clone, Copy)]
+pub(super) enum Origin<'a> {
+    /// Text that the shell's own program has it run.
+    Text,
+    /// The shell's own program, which the history is of.
+    Program,
+    /// The shell's own program as someone gives it, who is prompted for each command.
+    Typed(&'a Prompts),
 }
 
 impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
@@ -50,27 +62,6 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             ProcessGroupPolicy::NewProcessGroup
         } else {
             ProcessGroupPolicy::SameProcessGroup
-        }
-    }
-
-    pub(super) async fn source_if_exists(
-        &mut self,
-        path: impl AsRef<Path>,
-        params: &ExecutionParameters,
-    ) -> Result<bool, error::Error> {
-        let path = path.as_ref();
-        if path.exists() {
-            // TODO(startup): an `exit` in a startup file should end the shell, but
-            // `load_config` has no way to tell its caller to stop; until it does, the
-            // file's result is dropped. Tracked by the compat case "exit in an rc file
-            // ends the shell".
-            let _ = self
-                .source_script(path, std::iter::empty::<String>(), params)
-                .await?;
-            Ok(true)
-        } else {
-            tracing::debug!("skipping non-existent file: {}", path.display());
-            Ok(false)
         }
     }
 
@@ -227,13 +218,14 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             }
             Script::Text(mut commands) if is_sourced => {
                 shell
-                    .run_commands(&mut commands, source_info, params, false)
+                    .run_commands(&mut commands, source_info, params, Origin::Text)
                     .await?
             }
             Script::Text(mut commands) => {
                 // What a signal ends is the commands: the shell's last traps still run then.
                 let signals = std::sync::Arc::clone(shell.signals());
-                let commands = shell.run_commands(&mut commands, source_info, params, true);
+                let commands =
+                    shell.run_commands(&mut commands, source_info, params, Origin::Program);
                 signals.run(commands).await?
             }
         };
@@ -317,7 +309,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         for _ in 0..count {
             let _ = commands.next_command(&options, None);
         }
-        self.run_commands(&mut commands, source_info, params, false)
+        self.run_commands(&mut commands, source_info, params, Origin::Text)
             .await
     }
 
@@ -360,7 +352,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let source_info = SourceInfo::from("(history)");
         let result = self
             .enter_text(false)
-            .run_commands(&mut commands, &source_info, params, true)
+            .run_commands(&mut commands, &source_info, params, Origin::Program)
             .await;
         self.command_number = number;
         self.options.print_shell_input_lines = are_written;
@@ -376,18 +368,32 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `commands` - Reads the commands.
     /// * `source_info` - Where the program comes from.
     /// * `params` - Execution parameters.
-    /// * `is_recorded` - Whether it's what the history is of: the shell's own program.
-    async fn run_commands<R: std::io::BufRead + Send>(
+    /// * `origin` - What the program is to the shell.
+    pub(super) async fn run_commands<R: std::io::BufRead + Send>(
         &mut self,
         commands: &mut brush_parser::ProgramReader<R>,
         source_info: &crate::SourceInfo,
         params: &ExecutionParameters,
-        is_recorded: bool,
+        origin: Origin<'_>,
     ) -> Result<ExecutionResult, error::Error> {
+        let is_recorded = !matches!(origin, Origin::Text);
+        let is_typed = matches!(origin, Origin::Typed(_));
         let mut result = ExecutionResult::success();
-        while let Some(command) =
-            commands.next_command(&self.parser_options(), self.substituted_aliases())
-        {
+        loop {
+            if let Origin::Typed(prompts) = origin
+                && let Some(left) = Box::pin(self.renew_prompts(prompts, params)).await
+            {
+                return Ok(left);
+            }
+            let options = self.parser_options();
+            let command = commands.next_command(&options, self.substituted_aliases());
+            if is_typed && self.take_interrupt() {
+                commands.start_over();
+                continue;
+            }
+            let Some(command) = command else {
+                break;
+            };
             if is_recorded {
                 self.count_command();
             }
@@ -406,7 +412,20 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             if command.is_err() {
                 self.report_unended_here_docs(&commands.take_unended_here_docs(), params);
             }
-            result = self.run_parsed_result(command, source_info, params).await?;
+            let is_error = command.is_err();
+            if is_typed {
+                let signals = std::sync::Arc::clone(self.signals());
+                let run = Box::pin(self.run_parsed_result(command, source_info, params));
+                result = signals.run(run).await?;
+                if self.take_interrupt() {
+                    result = ExecutionResult::new(130);
+                    commands.start_over();
+                } else if is_error {
+                    commands.go_on();
+                }
+            } else {
+                result = self.run_parsed_result(command, source_info, params).await?;
+            }
             if !result.is_normal_flow() {
                 break;
             }
@@ -513,13 +532,16 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.call_stack.push_interactive_session();
         if let Some(input) = params.try_fd(self, crate::openfiles::OpenFiles::STDIN_FD) {
             let text = std::io::BufReader::with_capacity(1, crate::rawbytes::Decoder::new(input));
+            if self.options.interactive {
+                return self.run_session(text, &params).await;
+            }
             let mut commands = brush_parser::ProgramReader::new(text);
             let source_info = SourceInfo::from("stdin");
             let program = async {
                 if let Some(result) = Box::pin(self.run_env_file(&params)).await? {
                     return Ok(result);
                 }
-                self.run_commands(&mut commands, &source_info, &params, true)
+                self.run_commands(&mut commands, &source_info, &params, Origin::Program)
                     .await
             };
             result = signals.run(program).await?;

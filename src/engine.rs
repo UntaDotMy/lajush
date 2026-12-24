@@ -73,7 +73,7 @@ pub(crate) async fn new_core_shell(
     spawner: crate::spawner::ShellTaskSpawner,
     launcher: crate::psub::Launcher,
 ) -> Result<Shell, brush_core::Error> {
-    let mut shell = build_shell(None, Vec::new(), spawner, launcher).await?;
+    let mut shell = build_shell(None, Vec::new(), false, spawner, launcher).await?;
     let _ = shell.env_mut().unset(crate::worker::STDIN_VAR);
     Ok(shell)
 }
@@ -85,13 +85,14 @@ pub async fn new_named_shell(name: Option<String>, args: Vec<String>) -> Result<
 }
 
 /// The shell a process is there for: `exec` puts a program in the process's place, and the shell takes the signals the process is sent.
-/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param spawner: admits its tasks.
+/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param is_interactive: whether it is one that `bash -i` starts; @param spawner: admits its tasks.
 pub(crate) async fn new_process_shell(
     name: Option<String>,
     args: Vec<String>,
+    is_interactive: bool,
     spawner: crate::spawner::ShellTaskSpawner,
 ) -> Result<Shell, brush_core::Error> {
-    let shell = build_shell(name, args, spawner, crate::psub::Launcher::whole_process()).await?;
+    let shell = build_shell(name, args, is_interactive, spawner, crate::psub::Launcher::whole_process()).await?;
     #[cfg(unix)]
     let shell = {
         let mut shell = shell;
@@ -124,7 +125,7 @@ pub async fn new_named_shell_with_spawner(
     args: Vec<String>,
     spawner: crate::spawner::ShellTaskSpawner,
 ) -> Result<Shell, brush_core::Error> {
-    build_shell(name, args, spawner, crate::psub::Launcher::default()).await
+    build_shell(name, args, false, spawner, crate::psub::Launcher::default()).await
 }
 
 /// A command that bash runs as a program.
@@ -133,10 +134,11 @@ fn program<B: Builtin<Extensions> + Send>() -> Registration<Extensions> {
 }
 
 /// Builds a shell with every built-in command registered: those that run in this process first, for the bundled ones only fill the names still free.
-/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param spawner: admits its tasks; @param launcher: starts its programs.
+/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param is_interactive: whether it is one that `bash -i` starts; @param spawner: admits its tasks; @param launcher: starts its programs.
 async fn build_shell(
     name: Option<String>,
     args: Vec<String>,
+    is_interactive: bool,
     spawner: crate::spawner::ShellTaskSpawner,
     launcher: crate::psub::Launcher,
 ) -> Result<Shell, brush_core::Error> {
@@ -144,6 +146,9 @@ async fn build_shell(
         .default_builtins(brush_builtins::BuiltinSet::BashMode)
         .shell_name(name.unwrap_or_else(|| "bash".to_owned()))
         .shell_args(args)
+        .interactive(is_interactive)
+        .profile(brush_core::ProfileLoadBehavior::Skip)
+        .rc(brush_core::RcLoadBehavior::Skip)
         .task_spawner(spawner)
         .process_launcher(launcher)
         .build()
@@ -293,7 +298,7 @@ pub fn run(command: &str) -> u8 {
             }
         };
     let code = runtime.block_on(async {
-        let mut shell = match new_process_shell(None, Vec::new(), crate::spawner::ShellTaskSpawner::new(cap)).await {
+        let mut shell = match new_process_shell(None, Vec::new(), false, crate::spawner::ShellTaskSpawner::new(cap)).await {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("lajush: cannot create shell: {e}");

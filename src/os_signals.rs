@@ -137,6 +137,11 @@ pub(crate) fn takes(signal: i32) -> bool {
     (1..=64).contains(&signal) && TAKEN.load(Ordering::Acquire) & (1 << (signal - 1)) != 0
 }
 
+/// Takes what a session of a shell outlives: an interrupt ends no more than its command, and the others nothing.
+pub(crate) fn begin_session() {
+    [libc::SIGINT, libc::SIGTERM, libc::SIGQUIT].into_iter().for_each(take);
+}
+
 /// Whether the programs that this process started end with it.
 static ENDS_PROGRAMS: AtomicBool = AtomicBool::new(false);
 
