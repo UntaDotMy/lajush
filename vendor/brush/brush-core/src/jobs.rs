@@ -32,6 +32,10 @@ pub struct JobManager {
 
     /// Whether the shell is a command or process substitution, or part of one.
     is_substitution: bool,
+
+    /// How many jobs of the list were looked at for news, and when the shell had last waited by
+    /// then. For the host to keep.
+    pub looked_at: (usize, Option<Instant>),
 }
 
 /// A job of the shell that a subshell comes from. A forked bash still lists its
@@ -189,6 +193,7 @@ impl JobManager {
             inherited: Vec::new(),
             last_background: self.last_background.clone(),
             is_substitution: self.is_substitution,
+            looked_at: (0, None),
         }
     }
 

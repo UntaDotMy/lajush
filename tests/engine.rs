@@ -4124,8 +4124,8 @@ fn ascii_quotes(gnu: &str) -> String {
 /// @param tool: the program. @param cmd: the command line.
 fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
     match tool {
-        "ls" => cmd.ends_with(" # chmod"),
-        "fd" => ["cd t; fd '^\\.hid'; echo $?", "cd t; fd -g '.hid*'; echo $?"].contains(&cmd),
+        "ls" => cmd.ends_with(" # chmod") || cmd.contains("--hyperlink"),
+        "fd" => ["cd t; fd '^\\.hid'; echo $?", "cd t; fd -g '.hid*'; echo $?"].contains(&cmd) || cmd.ends_with(" # chmod"),
         "rg" => cmd.starts_with("cd t; rg foo src/*.ts "),
         "patch" => [". ./t.sh; m ", ". ./t.sh; l "].iter().any(|modes_or_links| cmd.starts_with(modes_or_links)),
         "diff" | "cmp" => ["; l ", "mkfifo ", "/proc/", "'q\"", "'tab\t", "'y/m:n'", " < h1;"].iter().any(|part| cmd.contains(part)),
@@ -4218,6 +4218,15 @@ fn oracle_goldens_match() {
     }
     assert!(goldens > 0, "no goldens in {}", root.display());
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Thousands of jobs run beside each other in one shell, and starting one takes no longer for those that are there: 3,000 took over 30 seconds when each start read the whole list, and each that waited looked around as often as one does.
+#[cfg(target_os = "linux")]
+#[test]
+fn thousands_of_jobs_run_at_once() {
+    let script = "mkfifo p; exec 3<> p; for ((i = 0; i < 3000; i++)); do { read -u 3 x; } & done; jobs -r | wc -l; for ((i = 0; i < 3000; i++)); do echo; done >&3; wait; jobs -r | wc -l";
+    let o = lajush_in(&fresh_dir("thousands"), &["run", script]);
+    assert_eq!((o.code, &*o.stdout, &*o.stderr), (Some(0), "3000\n0\n", ""));
 }
 
 /// Runs each script in a new folder; every one that fails is told of. @param name: names the folder. @param rows: scripts, and what they print.

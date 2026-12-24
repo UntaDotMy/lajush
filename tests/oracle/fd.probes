@@ -214,3 +214,17 @@ cd t; fd -p '^src'; echo $?
 cd t; fd -p -F '/d1/sub' | sort
 cd t; fd ts --and '^a' --and 's$' | sort
 cd t; fd --and -x ts; echo $?
+# Colours and links. Without a terminal there are none unless they are asked for.
+cd t; fd --color=always | sort
+cd t; fd -c always -g '*.ts' | sort; fd -c auto md | sort; fd -c never md | sort; fd --color md; echo $?
+cd t; fd --color=always . d1 ./src | sort; fd --color=always -0 md | tr '\0' '\n' | sort; fd --color=always --strip-cwd-prefix=never md | sort
+cd t; fd --color=always --path-separator=: . d1 | sort; fd --color=always --format 'x{/}' md | sort; NO_COLOR=1 fd --color=always md | sort
+cd t; LS_COLORS='no=0;35:di=1;4;33:ex=:ln=36:or=31;1:*.ts=38;2;1;2;3:*.md=48;5;9;96:*.MD=0;32:*none=0:fi=2' fd --color=always | sort
+cd t; LS_COLORS='no=0;35:di=1;4;33:ex=:ln=36:or=31;1:*.ts=38;2;1;2;3:*.md=48;5;9;96:*.MD=0;32:*none=0:fi=2:fi=0' fd --color=always -HI | sort; LS_COLORS= fd --color=always | sort; LS_COLORS='x:di:*=36:di=x' fd --color=always | sort
+cd t; fd --hyperlink md | sort; fd --hyperlink=never md | sort; fd --hyperlink=bogus 2>&1 | sed '/^$/,$d'; fd --hyperlink=always --format '{/}' none | sed 's,file://.*/t/,F/,'
+cd t; fd --hyperlink=always | sed 's,file://.*/t/,F/,' | sort; fd --hyper --color always -a -g '*.ts' d1 | sed 's,file://.*/t/,F/,;s,/.*/t/,/T/,' | sort; fd --hyperlink=always 'ace' | sed 's,.*/t/,F/,'
+# Colours by mode, kind and link, which Windows has not.
+mkdir -p t2/ow t2/tw t2/st t2/d; cd t2; touch f.txt exe su sg n; chmod 777 ow tw; chmod +t tw st; chmod 755 exe; chmod 4755 su; chmod 2755 sg; ln -s f.txt lf; ln -s nowhere bad; ln -s d ld; ln -s exe lx; mkfifo ff; ln n hard; fd --color=always | sort # chmod
+cd t2; LS_COLORS= fd --color=always | sort; LS_COLORS= fd -L --color=always | sort # chmod
+cd t2; LS_COLORS='ex=0:mh=35:or=0:st=0:tw=0' fd --color=always | sort; LS_COLORS='di=0:fi=33:su=0:ow=0' fd --color=always | sort # chmod
+cd t2; LS_COLORS= fd --hyperlink=always --color=always . d ld | sed 's,file://.*/t2/,F/,' | sort # chmod

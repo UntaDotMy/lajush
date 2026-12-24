@@ -23,6 +23,8 @@ use crate::utf8::Chars;
 mod access;
 mod colors;
 
+pub(crate) use self::colors::host;
+
 use self::access::Access;
 use self::colors::{Colors, Part, Shown};
 
@@ -1650,9 +1652,9 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     line.push(b'/');
                 }
                 colors::add_address(line, &rawbytes::encode(&place), true);
-                line.push(7);
+                line.extend_from_slice(b"\x1b\\");
                 line.extend_from_slice(&shown[ends..shown.len() - ends]);
-                line.extend_from_slice(b"\x1b]8;;\x07");
+                line.extend_from_slice(b"\x1b]8;;\x1b\\");
                 line.extend_from_slice(&shown[shown.len() - ends..]);
             }
         }

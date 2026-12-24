@@ -1,5 +1,5 @@
 //! bash's command line, for `lajush.exe` copied or linked as `bash.exe` or `sh.exe`: tools that run Git Bash (`bash -c '<command>' [name [args]]`, `bash -lc …`, `bash script args`, a script on standard input) run lajush instead. The command runs as written: Windows paths are not rewritten as in `lajush run` (see [`crate::winpath`]), and MSYS paths (`/c/dir`) name drives.
-//! A login shell (`-l`) reads the profiles, and an interactive one (`-i`) `~/.bashrc`, as in bash. Differences from it: `-i` says nothing of a terminal that isn't there; a program's arguments are passed as written, with no MSYS path conversion but that of `//c` for Windows' own programs. `bash.exe seq 2` runs the bundled `seq` (lajush starts itself that way) unless a script named `seq` exists.
+//! A login shell (`-l`) reads the profiles, and an interactive one (`-i`) `~/.bashrc`, as in bash. Differences from it: `-i` says nothing of a terminal that isn't there; a program's arguments are passed as written, with no MSYS path conversion but that of `//c` for Windows' own programs.
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -9,14 +9,9 @@ use std::path::Path;
 /// again with the name first (`lajush sh -c ...`).
 pub const SHELL_NAMES: &[&str] = &["bash", "sh"];
 
-/// Whether this binary was started under bash's name (`bash.exe`, `sh`, any case).
-pub fn invoked_as_bash(argv0: &Path) -> bool {
-    argv0.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("bash") || s.eq_ignore_ascii_case("sh"))
-}
-
 /// The shell name `argv0` was invoked under, lowercased (`bash` or
-/// `sh`), whatever its case: `BASH.EXE` and `Sh` count, as they do in
-/// [`invoked_as_bash`]. The shim passes this name on, so the current
+/// `sh`), whatever its case: `BASH.EXE` and `Sh` count, as on
+/// Windows. The shim passes this name on, so the current
 /// version still runs as that shell.
 pub fn shell_name(argv0: &Path) -> Option<&'static str> {
     let stem = argv0.file_stem().and_then(|s| s.to_str())?;
@@ -414,21 +409,14 @@ mod tests {
     }
 
     #[test]
-    fn bash_names_start_bash_mode() {
-        let windows_path = cfg!(windows).then_some(r"C:\Git\bin\BASH.EXE");
-        for name in ["bash.exe", "/usr/bin/bash", "sh.exe", "sh"].into_iter().chain(windows_path) {
-            assert!(invoked_as_bash(Path::new(name)), "{name}");
-        }
-        for name in ["lajush.exe", "bashful.exe", "zsh"] {
-            assert!(!invoked_as_bash(Path::new(name)), "{name}");
-        }
-    }
-
-    #[test]
     fn shell_names_match_whatever_their_case() {
         assert_eq!(shell_name(Path::new("BASH.EXE")), Some("bash"));
         assert_eq!(shell_name(Path::new("/usr/bin/Sh")), Some("sh"));
         assert_eq!(shell_name(Path::new("bash")), Some("bash"));
+        assert_eq!(shell_name(Path::new("sh.exe")), Some("sh"));
+        #[cfg(windows)]
+        assert_eq!(shell_name(Path::new(r"C:\Git\bin\BASH.EXE")), Some("bash"));
+        assert_eq!(shell_name(Path::new("zsh")), None);
         assert_eq!(shell_name(Path::new("lajush.exe")), None);
         assert_eq!(shell_name(Path::new("bashful.exe")), None);
     }
@@ -464,6 +452,15 @@ mod tests {
     }
 
     #[test]
+    fn kinds_of_shells() {
+        let got = parse(&args(&["--norc", "--rcfile", "f", "-ir", "-c", ":"])).unwrap();
+        assert!(got.is_interactive && got.is_restricted && got.skips_rc && !got.is_login);
+        assert_eq!(got.rc_file.as_deref(), Some("f"));
+        let got = parse(&args(&["--restricted", "--debugger", "--noediting", "-s"])).unwrap();
+        assert!(got.is_restricted && got.wants_debugger && got.says_stdin && !got.is_interactive);
+    }
+
+    #[test]
     fn scripts_come_from_files_or_stdin() {
         let got = parse(&args(&["s.sh", "x"])).unwrap();
         assert_eq!((got.script, got.name.as_deref(), got.args), (Script::File("s.sh".into()), Some("s.sh"), args(&["x"])));
@@ -485,8 +482,7 @@ mod tests {
         assert_eq!(usage(&["-Z"]), "-Z: invalid option");
         assert_eq!(usage(&["--bogus"]), "--bogus: invalid option");
         assert_eq!(usage(&["--rcfile"]), "rcfile: option requires an argument");
-        assert!(usage(&["-r"]).starts_with("-r:"));
-        assert!(usage(&["-i"]).starts_with("-i:"));
+        assert_eq!(usage(&["--pretty-print"]), "--pretty-print: not supported");
         assert_eq!(parse(&args(&["--version"])), Err(Other::Version));
         assert_eq!(parse(&args(&["--version", "--help"])), Err(Other::Help));
         assert_eq!(usage(&["--version", "--bogus"]), "--bogus: invalid option");

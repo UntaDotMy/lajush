@@ -1,6 +1,7 @@
 //! `fd`: finds files and folders by name with the rules and words of fd 10 (MIT, see `docs/licenses/fd.txt`). Unlike fd it writes `/` between names on Windows too,
-//! always writes in path order, and never writes colors or links for a terminal.
+//! and always writes in path order.
 
+mod colors;
 mod filter;
 mod flags;
 mod run;
@@ -11,11 +12,13 @@ use std::path::{Path, PathBuf};
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::OpenFiles;
 use brush_core::rawbytes::{self, path_text};
 use brush_core::{ExecutionResult, Shell};
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::{DirEntry, Error, WalkBuilder};
 
+use self::colors::Colors;
 use self::filter::{Filter, Seen};
 use self::flags::{Asked, Options, Strip};
 use crate::builtin_io::slashed;
@@ -48,7 +51,9 @@ impl<SE: ShellExtensions> Builtin<SE> for Fd {
     /// Runs `fd`.
     /// @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        let o = match flags::parse(crate::builtin_io::arg_texts(&self.args)) {
+        let on_terminal = context.try_fd(OpenFiles::STDOUT_FD).is_some_and(|out| out.is_terminal());
+        let has_colors = on_terminal && context.shell.exported_str("NO_COLOR").is_none_or(|value| value.is_empty());
+        let o = match flags::parse(crate::builtin_io::arg_texts(&self.args), has_colors) {
             Ok(Asked::Search(o)) => *o,
             Ok(Asked::Text(text)) => {
                 let _ = context.stdout().write_all(text.as_bytes());
@@ -63,7 +68,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Fd {
             }
         };
         let status = match elsewhere(&context, &o) {
-            Ok(shell) => search(&context, shell.as_ref().unwrap_or(context.shell), &o).await,
+            Ok(shell) => search(&context, shell.as_ref().unwrap_or(context.shell), &o, on_terminal).await,
             Err(message) => Err(message),
         };
         Ok(ExecutionResult::new(status.unwrap_or_else(|message| {
@@ -74,14 +79,21 @@ impl<SE: ShellExtensions> Builtin<SE> for Fd {
 }
 
 /// Finds what is asked for, and shows it or runs commands on it. @param context: the running command. @param shell: where it looks. @param o: what is asked for.
-/// @returns the status.
-async fn search<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, shell: &Shell<SE>, o: &Options) -> Result<u8, String> {
-    let found = find(context, shell, o)?;
+/// @param on_terminal: whether a terminal shows it. @returns the status.
+async fn search<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    shell: &Shell<SE>,
+    o: &Options,
+    on_terminal: bool,
+) -> Result<u8, String> {
+    let prints = !o.quiet && o.commands.is_empty();
+    let colors = (o.is_colored && prints).then(|| Colors::new(shell.exported_str("LS_COLORS").as_deref()));
+    let found = find(context, shell, o, colors.as_ref())?;
     if o.quiet {
         return Ok(u8::from(found.is_empty()));
     }
     if o.commands.is_empty() {
-        return Ok(print(context, o, &found));
+        return Ok(print(context, o, &found, colors.as_ref(), on_terminal));
     }
     let paths: Vec<PathBuf> = found.into_iter().map(|found| found.path).collect();
     Ok(if o.batch { run::all(context, shell, o, &paths).await } else { run::each(context, shell, o, &paths).await })
@@ -108,10 +120,19 @@ fn elsewhere<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Option
 struct Found {
     path: PathBuf,
     is_dir: bool,
+    /// The colour of its name.
+    codes: Option<String>,
+    /// Where it links to.
+    address: Option<String>,
 }
 
-/// Finds what is asked for, in path order. @param context: the running command. @param shell: where it looks. @param o: what is asked for.
-fn find<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, shell: &Shell<SE>, o: &Options) -> Result<Vec<Found>, String> {
+/// Finds what is asked for, in path order. @param context: the running command. @param shell: where it looks. @param o: what is asked for. @param colors: those of names, if they get any.
+fn find<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    shell: &Shell<SE>,
+    o: &Options,
+    colors: Option<&Colors>,
+) -> Result<Vec<Found>, String> {
     let roots = roots(shell, o, |message| complain(context, message));
     if roots.is_empty() {
         return Err("No valid search paths given.".to_owned());
@@ -178,8 +199,12 @@ fn find<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, shell: &Shell<S
         all.extend(paths.into_iter().map(|(path, is_dir)| {
             let shown = root.shown(&path);
             let short = clean(&shown);
+            // Of a link that is followed, what it leads to counts, if there is anything.
+            let data = || path.metadata().ok().filter(|_| o.follow).or_else(|| path.symlink_metadata().ok());
+            let codes = colors.and_then(|colors| colors.of(&path, data().as_ref())).map(str::to_owned);
+            let address = o.is_linked.then(|| colors::address(&rawbytes::encode(&path_text(Path::new(&whole(&path))))));
             let path = if strip && !short.as_os_str().as_encoded_bytes().starts_with(b"-") { short.to_owned() } else { shown };
-            Found { path, is_dir }
+            Found { path, is_dir, codes, address }
         }));
     }
     if let Want::First(most) = plan.want {
@@ -301,23 +326,66 @@ fn global_rules<SE: ShellExtensions>(shell: &Shell<SE>) -> Option<PathBuf> {
     Some(settings?.join("fd/ignore"))
 }
 
-/// Writes the names. @param context: the running command. @param o: how. @param found: the names. @returns the status.
-fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options, found: &[Found]) -> u8 {
+/// A path in colours: what is before its last name has that of folders. @param found: the path. @param separator: what is between names, if not `/`. @param colors: those of names. @param on_terminal: whether a terminal shows it.
+fn colored(found: &Found, separator: Option<&str>, colors: &Colors, on_terminal: bool) -> String {
+    // @param text: part of a path.
+    let shown = |text: &str| if on_terminal { colors::harmless(text) } else { text.to_owned() };
+    let path = found.path.to_string_lossy();
+    // @param c: a letter of a path.
+    let is_separator = |c: char| std::path::is_separator(c);
+    let name = path.trim_end_matches(is_separator).rfind(is_separator).map_or(0, |at| at + 1);
+    let (before, name) = path.split_at(name);
+    let mut out = String::new();
+    if !before.is_empty() {
+        let before = separator.map_or_else(|| before.to_owned(), |separator| before.replace(is_separator, separator));
+        colors::paint(&mut out, &shown(&before), colors.folder());
+    }
+    colors::paint(&mut out, &shown(name), found.codes.as_deref());
+    if found.is_dir {
+        colors::paint(&mut out, separator.unwrap_or("/"), colors.folder());
+    }
+    out
+}
+
+/// Writes the names. @param context: the running command. @param o: how. @param found: the names. @param colors: those of names, if they get any. @param on_terminal: whether a terminal shows it. @returns the status.
+fn print<SE: ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    o: &Options,
+    found: &[Found],
+    colors: Option<&Colors>,
+    on_terminal: bool,
+) -> u8 {
     let mut out = TextOut::with_capacity(64 * 1024, context.stdout());
     let separator = o.separator.as_deref();
     let format = o.format.as_deref().map(run::Template::new);
     let end = if o.print0 { "\0" } else { "\n" };
     let mut write = || {
-        for Found { path, is_dir } in found {
+        for one @ Found { path, is_dir, address, .. } in found {
+            if let Some(address) = address {
+                out.write_all(format!("\x1b]8;;{address}\x1b\\").as_bytes())?;
+            }
+            let colors = colors.filter(|_| format.is_none());
             if let Some(format) = &format {
-                out.write_all(&rawbytes::encode(&format.fill(path, separator)))?;
+                let text = format.fill(path, separator);
+                if on_terminal {
+                    out.write_all(colors::harmless(&text).as_bytes())?;
+                } else {
+                    out.write_all(&rawbytes::encode(&text))?;
+                }
+            } else if let Some(colors) = colors {
+                out.write_all(colored(one, separator, colors, on_terminal).as_bytes())?;
+            } else if on_terminal {
+                out.write_all(colors::harmless(&run::shown(path, separator)).as_bytes())?;
             } else if separator.is_none() && cfg!(unix) {
                 out.write_all(path.as_os_str().as_encoded_bytes())?;
             } else {
                 out.write_all(&rawbytes::encode(&run::shown(path, separator)))?;
             }
-            if *is_dir && format.is_none() {
+            if *is_dir && format.is_none() && colors.is_none() {
                 out.write_all(separator.unwrap_or("/").as_bytes())?;
+            }
+            if address.is_some() {
+                out.write_all(b"\x1b]8;;\x1b\\")?;
             }
             out.write_all(end.as_bytes())?;
         }

@@ -175,12 +175,16 @@ pub(crate) fn clean(shell: &mut Shell) -> String {
     lines
 }
 
-/// Whether [`clean`] has anything to do for a job of the list. Asked each time a job begins, it takes no copy of anything, so that thousands can run. @param shell: the shell.
+/// Whether [`clean`] has anything to do for a job of the list. Asked each time a job begins, it takes no copy of anything and, while the shell has waited for nothing, looks at new jobs alone, so that thousands can run. @param shell: the shell.
 fn has_news(shell: &mut Shell) -> bool {
     let (tells_all, is_substitution) = (tells_all(shell), shell.jobs().is_substitution());
     let (control, signals) = (shell.options().enable_job_control, Arc::clone(shell.signals()));
     let last_wait = signals.last_wait();
-    shell.jobs_mut().jobs.iter_mut().any(|job| {
+    let waited = last_wait.map(|wait| wait.at);
+    let jobs = shell.jobs_mut();
+    let is_new = control || jobs.looked_at.1 != waited || jobs.looked_at.0 > jobs.jobs.len();
+    let first = if is_new { 0 } else { jobs.looked_at.0 };
+    let has_news = jobs.jobs[first..].iter_mut().any(|job| {
         let told = job.told;
         match background::look(job) {
             Look::Work(work) if work.is_disowned() => false,
@@ -190,7 +194,9 @@ fn has_news(shell: &mut Shell) -> bool {
             Look::Over(_) => true,
             Look::Programs | Look::Gone => false,
         }
-    })
+    });
+    jobs.looked_at = if has_news { (0, None) } else { (jobs.jobs.len(), waited) };
+    has_news
 }
 
 /// Takes jobs off the list of which has been told that they are over. @param shell: the shell. @param is_meant: whether to take one off, by when that was.

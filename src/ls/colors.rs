@@ -422,7 +422,7 @@ pub(super) fn has_capability(_path: &Path) -> bool {
 }
 
 /// The name of this machine, for the addresses of files.
-pub(super) fn host() -> Vec<u8> {
+pub(crate) fn host() -> Vec<u8> {
     #[cfg(unix)]
     {
         let mut name = vec![0_u8; 256];

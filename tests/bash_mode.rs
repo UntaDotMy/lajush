@@ -159,8 +159,6 @@ fn bad_invocations_fail_with_status_2() {
     let o = bash(&d, &["-Z", "-c", "true"], None);
     assert_eq!(o.code, Some(2), "stdout: {} stderr: {}", o.stdout, o.stderr);
     assert!(o.stderr.contains("-Z: invalid option"), "{}", o.stderr);
-    let o = bash(&d, &["-i", "-c", "true"], None);
-    assert_eq!(o.code, Some(2), "stdout: {} stderr: {}", o.stdout, o.stderr);
 }
 
 #[test]
@@ -226,6 +224,162 @@ fn commands_lajush_starts_itself_for_still_run() {
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), format!("{hi}6: 2 3\n").as_str()), "stderr: {}", o.stderr);
     let o = bash(&d, &["-c", "bash -c 'echo $0 $1' x y; sh -c 'echo $0'"], None);
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "x y\nsh\n"), "stderr: {}", o.stderr);
+}
+
+/// A script is one whatever its name: `worker` and `factor` are also what lajush calls work of its own, which it starts itself for.
+#[test]
+fn names_of_its_own_work_are_free_for_scripts() {
+    let d = fresh_dir("names");
+    for name in ["worker", "core", "factor", "bash", "timeout-run"] {
+        std::fs::write(d.join(name), "echo script $1\n").unwrap();
+        let o = bash(&d, &[name, "x"], None);
+        assert_eq!((o.code, o.stdout.as_str()), (Some(0), "script x\n"), "{name}: {}", o.stderr);
+    }
+    let o = bash(&d, &["-c", "factor 6; timeout 9 factor 9; bash -c 'echo inner'; bash factor y"], None);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "6: 2 3\n9: 3 3\ninner\nscript y\n"), "{}", o.stderr);
+}
+
+/// An interactive shell reads its startup file, goes on after an error, keeps aliases and says what it is.
+#[test]
+fn an_interactive_shell() {
+    let d = fresh_dir("interactive");
+    std::fs::write(d.join("rc"), "alias hi='echo hello'\nPS1=; PS2=\nx=from-rc\n").unwrap();
+    let o = bash(&d, &["--rcfile", "rc", "-i", "-c", "case $- in *i*) echo $x;; esac"], None);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "from-rc\n"), "{}", o.stderr);
+    let o = bash(&d, &["--rcfile", "rc", "-i"], Some("hi\n: ${none?gone}\nhi again\nfor i in 1 2\ndo echo $i\ndone\nexit 3\n"));
+    assert_eq!((o.code, o.stdout.as_str()), (Some(3), "hello\nhello again\n1\n2\n"), "{}", o.stderr);
+    assert!(o.stderr.contains("none: gone"), "{}", o.stderr);
+    let o = bash(&d, &["--rcfile", "rc"], Some("echo ${x-none}\nread y\ndata\necho $y\n"));
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "none\ndata\n"), "{}", o.stderr);
+}
+
+/// A restricted shell refuses what bash's refuses, and goes on.
+#[test]
+fn a_restricted_shell() {
+    let d = fresh_dir("restricted");
+    std::fs::write(d.join("f"), "echo sourced\n").unwrap();
+    for command in ["cd /", "PATH=/x", "unset PATH", "./f", "echo x > new", "exec ls", ". ./f", "command -p ls", "hash -p /x y"] {
+        let o = bash(&d, &["-r", "-c", &format!("{command}\necho $?")], None);
+        assert!(o.stderr.contains("restricted") || o.stderr.contains("readonly"), "{command}: {:?} {:?}", o.stdout, o.stderr);
+        assert_ne!(o.stdout, "0\n", "{command}");
+    }
+    assert!(!d.join("new").exists());
+    let o = bash(&d, &["-r", "-c", "echo a | tr a b; x=$(echo c); echo $x; cat < f"], None);
+    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "b\nc\necho sourced\n"), "{}", o.stderr);
+}
+
+/// A shell on a terminal of its own.
+#[cfg(target_os = "linux")]
+struct Terminal {
+    screen: std::fs::File,
+    shell: std::process::Child,
+    seen: String,
+}
+
+#[cfg(target_os = "linux")]
+impl Terminal {
+    /// Starts it, its prompt `P> `. @param dir: the folder it runs in.
+    fn start(dir: &Path) -> Self {
+        use std::os::fd::FromRawFd;
+        use std::os::unix::process::CommandExt;
+        let (mut screen, mut keys) = (0, 0);
+        let none = std::ptr::null_mut::<libc::c_char>();
+        // SAFETY: both numbers are written before they are read, and nothing else is asked for.
+        assert_eq!(unsafe { libc::openpty(&raw mut screen, &raw mut keys, none.cast(), none.cast(), none.cast()) }, 0);
+        // SAFETY: the call above opened both, and nothing else has them.
+        let (screen, keys) = unsafe { (std::fs::File::from_raw_fd(screen), std::fs::File::from_raw_fd(keys)) };
+        let mut command = Command::new(bash_exe());
+        command.args(["--norc", "--noediting", "-i"]).current_dir(dir).env_clear();
+        command.envs([("PATH", "/usr/bin:/bin"), ("PS1", "P> "), ("TERM", "dumb"), ("LC_ALL", "C.UTF-8")]).env("HOME", dir);
+        command.stdin(keys.try_clone().unwrap()).stdout(keys.try_clone().unwrap()).stderr(keys);
+        // SAFETY: both calls are safe between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let shell = command.spawn().unwrap();
+        // SAFETY: the descriptor is open; reads of it give up when there is nothing to read.
+        unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&screen), libc::F_SETFL, libc::O_NONBLOCK) };
+        let mut terminal = Self { screen, shell, seen: String::new() };
+        terminal.wait_for("P> ");
+        terminal
+    }
+
+    /// Waits until the screen has shown a text since the last wait. @param text: the text. @returns what it showed up to the end of that.
+    fn wait_for(&mut self, text: &str) -> String {
+        let start = Instant::now();
+        loop {
+            if let Some(at) = self.seen.find(text) {
+                let rest = self.seen.split_off(at + text.len());
+                return std::mem::replace(&mut self.seen, rest);
+            }
+            assert!(start.elapsed() < DEADLINE, "no {text:?} in {:?}", self.seen);
+            let mut bytes = [0; 4096];
+            match self.screen.read(&mut bytes) {
+                Ok(read) if read > 0 => self.seen.push_str(&String::from_utf8_lossy(&bytes[..read]).replace('\r', "")),
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    }
+
+    /// Types keys. @param keys: the keys.
+    fn press(&mut self, keys: &str) {
+        self.screen.write_all(keys.as_bytes()).unwrap();
+    }
+
+    /// Runs a command. @param line: the command. @returns what it printed, before the next prompt.
+    fn run(&mut self, line: &str) -> String {
+        self.press(&format!("{line}\n"));
+        let said = self.wait_for("\nP> ");
+        let said = said.strip_suffix("P> ").unwrap();
+        said.split_once('\n').map(|(_, said)| said.to_owned()).unwrap()
+    }
+}
+
+/// On a terminal ^C ends what runs and not the shell, ^Z stops a program, and `fg` goes on with it.
+#[cfg(target_os = "linux")]
+#[test]
+fn keys_on_a_terminal() {
+    let d = fresh_dir("terminal");
+    let mut t = Terminal::start(&d);
+    assert_eq!(t.run("echo one; echo two"), "one\ntwo\n");
+    for busy in [
+        "/bin/sleep 60",
+        "sleep 60",
+        "while :; do :; done",
+        "for i in 1 2; do /bin/sleep 60; done",
+        "(/bin/sleep 60; echo no); echo no",
+        "cat",
+    ] {
+        t.press(&format!("{busy}\n"));
+        t.wait_for("\n");
+        std::thread::sleep(Duration::from_millis(300));
+        t.press("\x03");
+        let said = t.wait_for("P> ");
+        assert!(!said.contains("no\n"), "{busy}: {said:?}");
+        assert_eq!(t.run("echo status $?"), "status 130\n", "{busy}");
+    }
+    t.press("half a line\x03");
+    t.wait_for("P> ");
+    t.press("/bin/sleep 61\n");
+    t.wait_for("\n");
+    std::thread::sleep(Duration::from_millis(300));
+    t.press("\x1a");
+    t.wait_for("Stopped");
+    t.wait_for("P> ");
+    assert!(t.run("jobs").contains("/bin/sleep 61"));
+    t.press("fg\n");
+    t.wait_for("/bin/sleep 61\n");
+    std::thread::sleep(Duration::from_millis(300));
+    t.press("\x03");
+    t.wait_for("P> ");
+    assert_eq!(t.run("jobs; echo none"), "none\n");
+    t.press("exit 5\n");
+    assert_eq!(t.shell.wait().unwrap().code(), Some(5));
 }
 
 /// A hook: `bash -c "<program>"` with JSON on standard input, read by the program.

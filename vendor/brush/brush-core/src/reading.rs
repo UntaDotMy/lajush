@@ -2,6 +2,7 @@
 
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{openfiles::OpenFile, signals::Signals, sys};
@@ -12,6 +13,27 @@ const BLOCK: usize = 4096;
 /// How long to wait for input before looking around: whether a signal came, and whether whoever
 /// runs the command has given it up.
 const PATIENCE: Duration = Duration::from_millis(20);
+
+/// How much longer each waits for every one that waits: thousands that looked around as often as
+/// one does would have the processor to themselves.
+const PATIENCE_EACH: Duration = Duration::from_micros(50);
+
+/// How many wait for input now.
+static WAITING: AtomicU32 = AtomicU32::new(0);
+
+/// Waits for input as long as those that wait have patience for, and returns whether it came.
+///
+/// # Arguments
+///
+/// * `file` - What the input comes from.
+/// * `left` - The time there is, if it's limited.
+fn wait_a_while(file: &OpenFile, left: Option<Duration>) -> std::io::Result<bool> {
+    let others = WAITING.fetch_add(1, Ordering::Relaxed);
+    let patience = PATIENCE.max(PATIENCE_EACH.saturating_mul(others));
+    let came = sys::poll::poll_for_input(file, left.map_or(patience, |left| left.min(patience)));
+    WAITING.fetch_sub(1, Ordering::Relaxed);
+    Ok(came?)
+}
 
 /// What comes next in some input.
 pub enum Next {
@@ -120,10 +142,10 @@ impl Input {
                         *ready = sys::poll::bytes_ready(&self.file);
                     }
                     if *ready == 0 {
-                        let left = self.deadline.map_or(PATIENCE, |deadline| {
-                            deadline.saturating_duration_since(Instant::now())
-                        });
-                        if !sys::poll::poll_for_input(&self.file, left.min(PATIENCE))? {
+                        let left = self
+                            .deadline
+                            .map(|deadline| deadline.saturating_duration_since(Instant::now()));
+                        if !wait_a_while(&self.file, left)? {
                             tokio::task::yield_now().await;
                             continue;
                         }

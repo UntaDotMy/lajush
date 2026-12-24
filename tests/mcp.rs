@@ -1551,6 +1551,39 @@ fn shared_clients_reach_one_core() {
     assert!(free, "the core still serves {pipe}");
 }
 
+/// A shared core that dies takes no client along: each is told what became of its calls, and its next one starts a new core for all.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shared_core_that_dies_is_replaced() {
+    let dir = scratch("shared_dies");
+    let pipe = dir.join("core.sock").to_string_lossy().into_owned();
+    let vars = [("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe.as_str()), ("LAJUSH_CORE_IDLE_MS", "1000")];
+    let cwd = dir.to_str().unwrap();
+    let mut a = Client::start_env_in(0, &vars, Some(&dir));
+    let mut b = Client::start_env(0, &vars);
+    for c in [&mut a, &mut b] {
+        let (text, _) = c.call(json!({"command": "echo first"}));
+        assert_eq!(mask(&text), "first\n[exit 0 · N ms]");
+    }
+    let open = a.start_call(json!({"command": "echo > started; sleep 60", "cwd": cwd}));
+    while !dir.join("started").exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let folders = std::fs::read_dir("/proc").unwrap().flatten();
+    let cores: Vec<u32> = folders
+        .filter(|f| std::fs::read_to_string(f.path().join("cmdline")).is_ok_and(|line| line.split('\0').skip(1).eq(["core", &pipe, ""])))
+        .map(|f| f.file_name().to_string_lossy().parse().unwrap())
+        .collect();
+    let [core] = cores[..] else { panic!("not one core: {cores:?}") };
+    kill_pid(core);
+    let (text, error) = result_of(&a.reply(open));
+    assert!(error && text.contains("killed or crashed while this ran"), "{text}");
+    for (c, folder) in [(&mut a, cwd), (&mut b, "")] {
+        let (text, error) = c.call(json!({"command": "echo again; pwd"}));
+        assert!(!error && text.starts_with(&format!("again\n{folder}")), "{text}");
+    }
+}
+
 /// Each client of a shared core runs as many commands at once as its own
 /// `LAJUSH_MAX_CALLS` allows, not the core's.
 #[test]
