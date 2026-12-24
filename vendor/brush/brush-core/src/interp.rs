@@ -301,10 +301,10 @@ impl Execute for ast::CompoundList {
                 result = ExecutionResult::success();
             } else {
                 result = stack::roomy(ao_list.execute(shell, params)).await?;
-
-                // Update status
-                shell.set_last_exit_status(result.exit_code.into());
             }
+
+            // Update status
+            shell.set_last_exit_status(result.exit_code.into());
 
             if !result.is_normal_flow() {
                 break;
@@ -686,8 +686,8 @@ impl Execute for ast::Pipeline {
         }
 
         // Apply errexit if not suppressed (and not negated)
-        if checks_failure {
-            shell.apply_errexit_if_enabled(&mut result);
+        if checks_failure && shell.apply_errexit_if_enabled(&mut result) {
+            Box::pin(shell.leave_for_failure(&mut result, &params)).await;
         }
 
         // Run the traps of the signals that arrived meanwhile.
@@ -807,6 +807,14 @@ async fn spawn_pipeline_processes(
             cmd_params.open_files.set_fd(OpenFiles::STDOUT_FD, writer);
         }
 
+        // A stage in a shell of its own is where this one is too, unless it's a compound command
+        // that others are in.
+        if matches!(
+            command,
+            ast::Command::Simple(_) | ast::Command::Compound(ast::CompoundCommand::Subshell(_), _)
+        ) {
+            shell.set_current_cmd(command);
+        }
         if let ast::Command::Simple(simple) = command
             && !shell.options().do_not_execute_commands
         {
@@ -1035,8 +1043,11 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
         }
 
         pipeline_context.shell.follow_posix_variable();
-        // Updates the shell with information about the currently executing command.
-        pipeline_context.shell.set_current_cmd(self);
+        // Updates the shell with information about the currently executing command, which has that
+        // of a simple one from the pipeline.
+        if !matches!(self, Self::Simple(_)) {
+            pipeline_context.shell.set_current_cmd(self);
+        }
 
         match self {
             Self::Simple(simple) => simple.execute_in_pipeline(pipeline_context, params).await,
@@ -1047,7 +1058,10 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
                         if let Err(e) =
                             setup_redirect(&mut pipeline_context.shell, &mut params, redirect).await
                         {
-                            if e.is_fatal() {
+                            // Those of a subshell are expanded in it.
+                            let is_in_subshell =
+                                matches!(compound, ast::CompoundCommand::Subshell(_));
+                            if e.is_fatal() && !is_in_subshell {
                                 return Err(e);
                             }
 
@@ -1266,6 +1280,7 @@ impl Execute for ast::ForClauseCommand {
         let mut shell = shell.enter_loop();
         let shell = &mut *shell;
         for value in expanded_values {
+            shell.set_current_cmd(self);
             shell.note_command(self.header());
             let skipped = shell.run_debug_trap(params).await?;
             result = if let Some(skipped) = skipped {
@@ -1664,6 +1679,7 @@ impl Execute for ast::ArithmeticForClauseCommand {
         let shell = &mut *shell;
         loop {
             if let Some(condition) = &self.condition {
+                shell.set_current_cmd(self);
                 shell.note_command(format_args!("(({condition}))"));
                 if let Some(skipped) = shell.run_debug_trap(params).await? {
                     result = skipped;
@@ -1698,6 +1714,7 @@ impl Execute for ast::ArithmeticForClauseCommand {
             }
 
             if let Some(updater) = &self.updater {
+                shell.set_current_cmd(self);
                 shell.note_command(format_args!("(({updater}))"));
                 if let Some(skipped) = shell.run_debug_trap(params).await? {
                     if skipped.is_normal_flow() {
@@ -2008,7 +2025,9 @@ async fn redirect_all(
 /// * `shell` - The shell.
 /// * `name` - The command's name.
 fn runs_in_shell(shell: &Shell<impl extensions::ShellExtensions>, name: &str) -> bool {
-    shell.funcs().get(name).is_some() || shell.builtins().get(name).is_some_and(|b| b.is_enabled())
+    let is_own =
+        |builtin: &builtins::Registration<_>| builtin.is_enabled() && !builtin.is_program();
+    shell.funcs().get(name).is_some() || shell.builtins().get(name).is_some_and(is_own)
 }
 
 /// Returns whether a command is a special builtin of a shell in POSIX mode.
@@ -2097,18 +2116,21 @@ async fn execute_command(
         let scope = shell.env_mut().take_command_scope();
         let mut is_redirected = redirect_all(&mut shell, &mut params, redirects).await;
         // A program's words are expanded in its own process.
-        if let Err(err) = &is_redirected
-            && !err.is_fatal()
-            && !runs_in_shell(&shell, &cmd_name)
-        {
-            let _ = shell.display_error(&mut params.stderr(&shell), err);
-            is_redirected = Ok(false);
+        let mut status = ExecutionExitCode::GeneralError;
+        if let Err(err) = is_redirected {
+            is_redirected = if runs_in_shell(&shell, &cmd_name) {
+                Err(err)
+            } else {
+                let _ = shell.display_error(&mut params.stderr(&shell), &err);
+                status = err.into_result(&shell).exit_code;
+                Ok(false)
+            };
         }
         if let Some(scope) = scope {
             shell.env_mut().put_back(scope);
         }
         if !is_redirected? {
-            let mut result = ExecutionResult::general_error();
+            let mut result = ExecutionResult::from(status);
             if ends_posix_shell(&shell, &cmd_name) {
                 result.next_control_flow = crate::ExecutionControlFlow::ExitShell;
             }

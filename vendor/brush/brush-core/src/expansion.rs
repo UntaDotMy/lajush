@@ -2574,13 +2574,12 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         if allow_unset_vars || !self.shell.options().treat_unset_variables_as_error {
             Ok(Expansion::undefined())
         } else {
-            let err: error::Error = error::ErrorKind::ExpandingUnsetVariable(match parameter {
+            let kind = error::ErrorKind::ExpandingUnsetVariable(match parameter {
                 brush_parser::word::Parameter::Positional(_)
                 | brush_parser::word::Parameter::Special(_) => parameter.to_string(),
                 _ => plain_name(parameter),
-            })
-            .into();
-            Err(err.into_fatal())
+            });
+            Err(kind.into())
         }
     }
 

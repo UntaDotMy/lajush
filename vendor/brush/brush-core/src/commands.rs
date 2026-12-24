@@ -892,6 +892,9 @@ pub(crate) async fn invoke_shell_function(
         .enter_function(context.command_name.as_str(), &function, args)?;
 
     // Where it's traced, the function's call is one more command to its `DEBUG` trap.
+    if shell.traps().handles(crate::traps::TrapSignal::Debug) {
+        shell.set_current_cmd(body);
+    }
     if let Some(mut result) = shell.run_debug_trap(&context.params).await? {
         if !result.is_exit() {
             result.next_control_flow = ExecutionControlFlow::Normal;
@@ -904,7 +907,10 @@ pub(crate) async fn invoke_shell_function(
     // direct mutation of the caller's `ExecutionParameters` open-file table, though the function
     // may still change the shell's persistent open files via builtins (e.g. `exec`).
     let result = match body.execute(&mut shell, &context.params).await {
-        Ok(result) => shell.run_return_trap(result, &context.params).await,
+        Ok(result) => {
+            let trap = shell.run_return_trap(&result, Some(body), &context.params);
+            trap.await.map(|leaves| leaves.unwrap_or(result))
+        }
         // It reported what only failed one of its commands: the rest isn't run.
         Err(error) => {
             let error = shell.reported_to(&context.params, error);
@@ -1025,7 +1031,7 @@ pub(crate) async fn run_substitution_command(
     params.is_whole_shell = parse_result.as_ref().is_ok_and(is_one_pipeline);
 
     let source_info = shell.call_stack().current_pos_as_source_info();
-    let mut shell = shell.enter_text();
+    let mut shell = shell.enter_text(true);
 
     // Handle the parse result using default shell behavior.
     let signals = std::sync::Arc::clone(shell.signals());

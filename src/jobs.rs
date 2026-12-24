@@ -744,13 +744,16 @@ async fn run_with_ids(
 impl Builtin<Extensions> for Wait {
     type Error = brush_core::Error;
 
-    /// A signal the shell has a `trap` for ends the wait: its status is 128 and the signal's number, and the trap runs next. @param context: the running command.
+    /// A signal the shell has a `trap` for ends the wait: its status is 128 and the signal's number, and the trap runs next. One that ends the shell leaves `$?` as it was. @param context: the running command.
     async fn execute(self, mut context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         let signals = std::sync::Arc::clone(context.shell.signals());
         tokio::select! {
             biased;
             done = self.wait(&mut context) => done,
             signal = signals.arrived() => {
+                if signals.ending().is_some() {
+                    return Ok(ExecutionResult::new(context.shell.last_exit_status()));
+                }
                 let number = i32::try_from(signal).ok().and_then(|number| u8::try_from(number).ok()).unwrap_or(0);
                 Ok(ExecutionResult::new(128 + number))
             }

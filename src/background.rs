@@ -180,12 +180,12 @@ impl Work {
         is_there || state.over || state.ended_by.is_some()
     }
 
-    /// Whether bash's shell knew at some time that it was over. One that its own `kill` has just ended still runs to that shell: `kill %1; x=$(…); wait %1` has the job's status. @param at: that time. @param paused: when the shell had last waited for something by then.
+    /// Whether bash's shell knew at some time that it was over. One that has just begun, or that its own `kill` has just ended, still runs to that shell, for a process takes a moment to start and to end: `kill %1; x=$(…); wait %1` has the job's status, and `(exit 3) & wait` waits. @param at: that time. @param paused: when the shell had last waited for something by then.
     fn is_known_at(&self, at: Instant, paused: Option<Instant>) -> bool {
         let state = self.state();
         state.end.is_some_and(|end| {
-            let signalled = state.signalled.filter(|&signalled| end < signalled + LEARNS);
-            end <= at && signalled.is_none_or(|signalled| at >= signalled + LEARNS || paused.is_some_and(|paused| paused > signalled))
+            let since = state.signalled.filter(|&signalled| end < signalled + LEARNS).unwrap_or(self.began);
+            end <= at && (at >= since + LEARNS || paused.is_some_and(|paused| paused > since))
         })
     }
 
@@ -472,12 +472,11 @@ async fn all_beside(works: &[Arc<Work>], grace: Duration) {
     }
 }
 
-/// One of these that is not over, and whether it can go on; one that can, if there is one. @param works: them.
+/// One of these that is not over, and whether it can go on; one that can, if there is one. All that run are found first: one that ends while the others are asked is what those could not go on for. @param works: them.
 fn one_running(works: &[Arc<Work>]) -> Option<(&Arc<Work>, bool)> {
-    let mut running = works.iter().filter(|work| !work.is_over()).peekable();
-    let first = *running.peek()?;
-    let moving = running.find(|work| work.can_go_on());
-    Some((moving.unwrap_or(first), moving.is_some()))
+    let running: Vec<_> = works.iter().filter(|work| !work.is_over()).collect();
+    let moving = running.iter().find(|work| work.can_go_on());
+    Some((moving.or(running.first())?, moving.is_some()))
 }
 
 /// Waits for the process substitutions of a shell, as its `wait` does. @param works: them.

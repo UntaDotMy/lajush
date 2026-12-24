@@ -87,9 +87,22 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     command_text: String,
 
+    /// The text of the command that gave the shell the commands it's running, as `eval` does: the
+    /// outermost one. `$BASH_COMMAND` is that again once the shell is done with them.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    outer_command_text: Option<String>,
+
+    /// Where the command was, in functions, that had the shell end because it failed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    failed_at: Option<crate::callstack::CallStack>,
+
     /// `$?` before the last `return`, which a `RETURN` trap sees.
     #[cfg_attr(feature = "serde", serde(skip))]
     status_before_return: u8,
+
+    /// `$?` when a signal ended the shell, which its `EXIT` trap sees, as in bash.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    status_when_ended: Option<u8>,
 
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
@@ -201,7 +214,10 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             traps: self.traps.for_subshell(&self.options),
             loop_depth: self.loop_depth,
             command_text: self.command_text.clone(),
+            outer_command_text: None,
+            failed_at: None,
             status_before_return: self.status_before_return,
+            status_when_ended: None,
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
@@ -367,7 +383,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     /// Updates the currently executing command in the shell.
     pub fn set_current_cmd(&mut self, cmd: &impl brush_parser::ast::Node) {
         self.call_stack
-            .set_current_pos(cmd.location().map(|span| span.start));
+            .set_current_pos(cmd.location().map(|span| span.start), cmd.line());
     }
 
     /// Updates the `$_` shell variable (last-argument of the previous simple
@@ -433,19 +449,20 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         }
     }
 
-    /// Applies errexit semantics to a result if enabled and appropriate.
+    /// Applies errexit semantics to a result if enabled and appropriate. Returns whether it did.
     /// This should be called at "statement boundaries" where errexit should be checked.
     ///
     /// # Arguments
     ///
     /// * `result` - The execution result to potentially modify.
-    pub const fn apply_errexit_if_enabled(&self, result: &mut ExecutionResult) {
-        if self.options.exit_on_nonzero_command_exit
+    pub const fn apply_errexit_if_enabled(&self, result: &mut ExecutionResult) -> bool {
+        let applies = self.options.exit_on_nonzero_command_exit
             && !result.is_success()
-            && result.is_normal_flow()
-        {
+            && result.is_normal_flow();
+        if applies {
             result.next_control_flow = ExecutionControlFlow::ExitShell;
         }
+        applies
     }
 
     /// Returns the keywords that are reserved by the shell, in the order bash lists them.

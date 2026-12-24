@@ -499,6 +499,11 @@ published version.
 - Loops and functions of the shell cost less: 20,000 rounds of
   `while [ $i -lt 20000 ]; do i=$((i+1)); done` take 76 ms instead of 149
   (bash: 42).
+- On Linux the shell starts a program in 1.3 ms instead of 1.8 (bash: 1.2), and
+  40 programs with `&` in 7 ms instead of 45 (bash: 5). It copied its whole
+  memory table for each, which cost more the more jobs there were; now it
+  shares the memory with the new process until that has begun, as
+  `posix_spawn` does.
 - On Linux the MCP server gives memory back once a command has freed it. After
   a few heavy commands (`sort` or `jq` over some megabytes) it held 90 to
   240 MB that it did not use; it holds under 10 now. Starting a program takes
@@ -740,9 +745,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,315
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,029
-  are answered as by bash, the other 286 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,626
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,349
+  are answered as by bash, the other 277 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -802,6 +807,17 @@ published version.
     ended it in a loop or in `read`. As in bash, the shell now leaves Ctrl-C to
     a program in the foreground, and ends if that ended the program.
     `$BASH_COMMAND` was empty, and `wait -n` failed with 99.
+  - **`EXIT` traps where `exit` was called.** In a script such as
+    `build() { local tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; exit 1; }`
+    the trap ran once the function was left: `$tmp`, `$1`, `$#` and `FUNCNAME`
+    were empty, and what the function was redirected to was closed. It sees
+    them now, also in subshells and from `set -e`, as far as bash has it so.
+  - **Line numbers.** In `ERR`, `DEBUG` and `RETURN` traps `$LINENO` was the
+    line of the `trap` command, not of the command that failed. `FUNCNAME`,
+    `BASH_LINENO` and `caller` had no `main`, and gave other lines than bash
+    for commands of several lines.
+  - **`$?`.** `false; sleep 1 & echo $?` printed 1. When a signal ends a
+    script, its `EXIT` trap sees the `$?` from before then.
   - **Loops.** `while :; do echo y; done | head -1` never ended. `for x in; do`
     went over the positional parameters. `select` was missing. A read-only loop variable
     ended the shell.
@@ -813,7 +829,8 @@ published version.
     `declare -g` changed the local variable and `local -g` made one. Setting
     `SECONDS`, `RANDOM`, `BASH_ALIASES`, `BASH_CMDS` or `DIRSTACK` had no effect
     or failed with 99. `${x y}` and other expansions that are none were printed
-    as text, with status 0. `set -u` and `${x:?}` had the wrong status.
+    as text, with status 0. `set -u` and `${x:?}` had the wrong status,
+    and `set -u` let `((n))`, `[[ n -eq 0 ]]` and `let` go on with an unset `n`.
   - **Patterns.** `[$x]`, `@($x)` and `@(a|"b")` as file patterns were printed
     as text. A quoted `-` or `!` in brackets kept its meaning. `[\d]` matched
     digits, not `d`. An invalid regular expression gave 1 without a message.

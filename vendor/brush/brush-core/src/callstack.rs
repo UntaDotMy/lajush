@@ -168,6 +168,9 @@ pub struct Frame {
     /// younger frame. May be `None` if the current location is not known. When present,
     /// it is relative to the frame of reference of `source_info`.
     pub current: Option<Arc<crate::SourcePosition>>,
+    /// The line that the shell says the currently executing command is on, which need not be the
+    /// one it starts on; see [`brush_parser::ast::SourceLocation::line`].
+    pub line: Option<usize>,
     /// Positional arguments (not including $0). May not be present for all frames.
     pub args: Vec<String>,
     /// Optionally, indicates an additional line offset within the current source context.
@@ -248,18 +251,28 @@ impl Frame {
     /// Returns the current line number.
     pub fn current_line(&self) -> Option<usize> {
         let start_line = self.source_info.start.as_ref().map_or(1, |pos| pos.line);
-        let current_line = self.current.as_ref().map(|pos| pos.line)?;
 
-        Some(start_line.saturating_sub(1) + current_line + self.current_line_offset)
+        Some(start_line.saturating_sub(1) + self.line? + self.current_line_offset)
     }
 
-    /// Returns the current line number, relative to the frame's entry.
-    pub fn current_frame_relative_line(&self) -> Option<usize> {
-        let current_line = self.current.as_ref().map(|pos| pos.line)?;
-        let entry_line = self.entry.as_ref().map_or(1, |pos| pos.line);
-
-        Some(current_line.saturating_sub(entry_line) + self.current_line_offset + 1)
+    /// Returns whether the frame is for the handler of an `ERR` trap.
+    const fn is_for_failure(&self) -> bool {
+        matches!(
+            self.frame_type,
+            FrameType::TrapHandler(traps::TrapSignal::Err)
+        )
     }
+}
+
+/// A function or script being run, as `FUNCNAME`, `BASH_LINENO`, `BASH_SOURCE` and `caller` show it.
+#[derive(Debug)]
+pub struct Call<'a> {
+    /// The function's name; `source` or `main` for a script.
+    pub name: Cow<'a, str>,
+    /// Where what runs comes from.
+    pub source: &'a str,
+    /// The line it was called on.
+    pub line: usize,
 }
 
 /// Options for formatting a call stack.
@@ -302,6 +315,7 @@ impl std::fmt::Display for FormatCallStack<'_> {
 #[derive(Debug)]
 pub(crate) struct OuterText {
     current: Option<Arc<crate::SourcePosition>>,
+    line: Option<usize>,
     line_offset: usize,
 }
 
@@ -474,14 +488,21 @@ impl CallStack {
 
     /// Has the positions in the current frame be those in a text (e.g., what `eval` is given) that
     /// starts at its current one, and returns what [`Self::leave_text`] needs to undo that.
-    pub(crate) fn enter_text(&mut self) -> Option<OuterText> {
+    ///
+    /// # Arguments
+    ///
+    /// * `is_part` - Whether the text is a part of the current command, as a substitution is: it
+    ///   starts where the command does then, not where the shell says that it is.
+    pub(crate) fn enter_text(&mut self, is_part: bool) -> Option<OuterText> {
         self.text_depth += 1;
         let frame = self.current_frame_mut()?;
         let outer = OuterText {
             current: frame.current.clone(),
+            line: frame.line,
             line_offset: frame.current_line_offset,
         };
-        let line = frame.current.as_ref().map_or(1, |position| position.line);
+        let start = frame.current.as_ref().map(|position| position.line);
+        let line = start.filter(|_| is_part).or(frame.line).unwrap_or(1);
         frame.current_line_offset += line.saturating_sub(1);
         Some(outer)
     }
@@ -497,6 +518,7 @@ impl CallStack {
             && let Some(outer) = outer
         {
             frame.current = outer.current;
+            frame.line = outer.line;
             frame.current_line_offset = outer.line_offset;
         }
     }
@@ -514,10 +536,51 @@ impl CallStack {
     }
 
     /// Updates the currently executing position in the top stack frame.
-    pub fn set_current_pos(&mut self, position: Option<Arc<crate::SourcePosition>>) {
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - Where what runs now starts, if that's known.
+    /// * `line` - The line it's said to be on.
+    pub fn set_current_pos(
+        &mut self,
+        position: Option<Arc<crate::SourcePosition>>,
+        line: Option<usize>,
+    ) {
         if let Some(frame) = self.current_frame_mut() {
             frame.current = position;
+            frame.line = line;
         }
+    }
+
+    /// Iterates through the functions and scripts being run, the innermost first. What a command
+    /// line or the standard input gives isn't one. What the handler of an `ERR` trap calls is said
+    /// to be called where the command is that failed, and so is what that calls, as in bash.
+    pub fn calls(&self) -> impl Iterator<Item = Call<'_>> {
+        let handler = self.iter().position(Frame::is_for_failure);
+        let failure = handler.map(|at| self.frames[at].current_line_offset + 1);
+        self.iter().enumerate().filter_map(move |(at, frame)| {
+            let outer = self.frames.get(at + 1);
+            let line = failure
+                .filter(|_| handler.is_some_and(|handler| at < handler))
+                .or_else(|| outer?.current_line())
+                .unwrap_or(1);
+            match &frame.frame_type {
+                FrameType::Function(call) => Some(Call {
+                    name: call.name(),
+                    source: &call.function.source().source,
+                    line,
+                }),
+                FrameType::Script(call) => {
+                    let is_sourced = matches!(call.call_type, ScriptCallType::Source);
+                    Some(Call {
+                        name: if is_sourced { "source" } else { "main" }.into(),
+                        source: &call.source_info.source,
+                        line: if is_sourced { line } else { 0 },
+                    })
+                }
+                _ => None,
+            }
+        })
     }
 
     /// Increments the current line offset in the top stack frame by the given delta.
@@ -565,7 +628,8 @@ impl CallStack {
                 Parameters::Outer
             },
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
+            line: None,
+            entry: None, // TODO(source-info): fill this out
         }));
 
         if matches!(call_type, ScriptCallType::Source) {
@@ -584,18 +648,30 @@ impl CallStack {
         signal: traps::TrapSignal,
         handler: Option<&traps::TrapHandler>,
     ) {
-        let source_info =
-            handler.map_or_else(crate::SourceInfo::default, |h| h.source_info.clone());
+        let source = handler.map_or_else(String::new, |h| h.source_info.source.clone());
+
+        // The handler's lines count from the one of the command that the shell runs it for, if it
+        // does that at once.
+        let is_for_command = matches!(
+            signal,
+            traps::TrapSignal::Err | traps::TrapSignal::Debug | traps::TrapSignal::Return
+        );
+        let line = self
+            .current_frame()
+            .filter(|_| is_for_command)
+            .and_then(Frame::current_line)
+            .unwrap_or(1);
 
         self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::TrapHandler(signal),
             args: vec![],
-            source_info,
-            current_line_offset: 0,
+            source_info: crate::SourceInfo::from(source.as_str()),
+            current_line_offset: line.saturating_sub(1),
             outer_options: None,
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
+            line: None,
+            entry: None, // TODO(source-info): fill this out
         }));
 
         self.active_trap_signals.insert(signal);
@@ -611,7 +687,8 @@ impl CallStack {
             outer_options: None,
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
+            line: None,
+            entry: None, // TODO(source-info): fill this out
         }));
     }
 
@@ -625,7 +702,8 @@ impl CallStack {
             outer_options: None,
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
+            line: None,
+            entry: None, // TODO(source-info): fill this out
         }));
     }
 
@@ -639,7 +717,8 @@ impl CallStack {
             parameters: Parameters::Outer,
             source_info: crate::SourceInfo::from("main"),
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
+            line: None,
+            entry: None, // TODO(source-info): fill this out
         }));
     }
 
@@ -671,6 +750,7 @@ impl CallStack {
             source_info: function.source().clone(),
             entry: function.definition().location().map(|span| span.start),
             current: None, // TODO(source-info): fill this out
+            line: None,
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Own,
@@ -760,8 +840,17 @@ impl CallStack {
     }
 
     /// Returns whether or not the shell is actively executing in a shell function.
-    pub fn in_function(&self) -> bool {
-        self.iter_function_calls().next().is_some()
+    pub const fn in_function(&self) -> bool {
+        self.func_call_depth > 0
+    }
+
+    /// Returns the stack as an `EXIT` trap has it that runs once the functions on it are left: they
+    /// are still shown, but nothing is in them any more.
+    pub(crate) fn left(&self) -> Self {
+        Self {
+            func_call_depth: 0,
+            ..self.clone()
+        }
     }
 
     /// Returns the current depth of the call stack.

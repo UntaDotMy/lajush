@@ -218,26 +218,43 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let is_sourced = matches!(call_type, callstack::ScriptCallType::Source);
-        let mut result = {
-            let mut shell = self.enter_script(call_type, source_info, args.map(Into::into));
-            let result = match script {
-                Script::Parsed(program) => {
-                    shell
-                        .run_parsed_result(Ok(program), source_info, params)
-                        .await?
-                }
-                Script::Text(mut commands) => {
-                    shell
-                        .run_commands(&mut commands, source_info, params, !is_sourced)
-                        .await?
-                }
-            };
-            if is_sourced {
-                shell.run_return_trap(result, params).await?
-            } else {
-                result
+        let mut shell = self.enter_script(call_type, source_info, args.map(Into::into));
+        let mut result = match script {
+            Script::Parsed(program) => {
+                shell
+                    .run_parsed_result(Ok(program), source_info, params)
+                    .await?
+            }
+            Script::Text(mut commands) if is_sourced => {
+                shell
+                    .run_commands(&mut commands, source_info, params, false)
+                    .await?
+            }
+            Script::Text(mut commands) => {
+                // What a signal ends is the commands: the shell's last traps still run then.
+                let signals = std::sync::Arc::clone(shell.signals());
+                let commands = shell.run_commands(&mut commands, source_info, params, true);
+                signals.run(commands).await?
             }
         };
+
+        if is_sourced {
+            // The trap is one of those who sourced the script.
+            shell.leave_script_frame();
+            if let Some(leaves) = shell.run_return_trap(&result, None, params).await? {
+                return Ok(leaves);
+            }
+        } else {
+            // The shell ends with the script: its last traps are still the script's.
+            let status = if result.is_exit() {
+                result.exit_code
+            } else {
+                shell.last_exit_status().into()
+            };
+            result.exit_code = shell.run_last_traps_once(status, params).await;
+            shell.set_last_exit_status(result.exit_code.into());
+        }
+        drop(shell);
 
         // A `return` that ended the script has been used up at the script's boundary. All
         // other control flow is preserved.
@@ -320,7 +337,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ) -> Result<ExecutionResult, error::Error> {
         self.check_text_nesting()?;
         let source_info = self.call_stack.current_pos_as_source_info();
-        let mut shell = self.enter_text();
+        let mut shell = self.enter_text(false);
         shell.run_string(commands, &source_info, params).await
     }
 
@@ -343,7 +360,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let mut commands = brush_parser::ProgramReader::new(commands.as_bytes());
         let source_info = SourceInfo::from("(history)");
         let result = self
-            .enter_text()
+            .enter_text(false)
             .run_commands(&mut commands, &source_info, params, true)
             .await;
         self.options.print_shell_input_lines = are_written;
@@ -513,22 +530,25 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let signals = std::sync::Arc::clone(self.signals());
         self.name = Some(script_path.to_string_lossy().into_owned());
         self.args = args.map(Into::into).collect();
-        let program = async {
-            if let Some(result) = Box::pin(self.run_env_file(&params)).await? {
-                return Ok(result);
-            }
+        let env_file = async {
+            let left = Box::pin(self.run_env_file(&params)).await?;
+            Ok(left.unwrap_or_else(ExecutionResult::success))
+        };
+        let mut result = signals.run(env_file).await?;
+        if !result.is_exit() && signals.ending().is_none() {
             let args = self.args.clone().into_iter();
-            let path = match crate::scripts::to_run(self, &script_path) {
-                Ok(path) => path,
+            result = match crate::scripts::to_run(self, &script_path) {
+                Ok(path) => {
+                    let call_type = callstack::ScriptCallType::Run;
+                    self.parse_and_execute_script_file(path, args, &params, call_type)
+                        .await?
+                }
                 Err(err) => {
                     let _ = self.display_error(&mut params.stderr(self), &err);
-                    return Ok(err.into_result(self));
+                    err.into_result(self)
                 }
             };
-            self.parse_and_execute_script_file(path, args, &params, callstack::ScriptCallType::Run)
-                .await
-        };
-        let mut result = signals.run(program).await?;
+        }
 
         // Give the shell a chance to run on-exit tasks. An `exit` there sets the shell's
         // status; a failure there doesn't change the script's outcome.

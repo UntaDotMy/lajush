@@ -26,6 +26,82 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         Ok(())
     }
 
+    /// Leaves the shell with a status, as `exit` does. Returns the result that has it end.
+    ///
+    /// The shell's last traps run at once, where the shell is: they see the variables and the
+    /// arguments of the function that is left, and write where it writes, as in bash. There, what
+    /// `-c` gives the shell is left first if it is not in a function.
+    ///
+    /// # Arguments
+    ///
+    /// * `status` - The status.
+    /// * `params` - Execution parameters to use for the handlers.
+    pub async fn leave(
+        &mut self,
+        status: ExecutionExitCode,
+        params: &ExecutionParameters,
+    ) -> ExecutionResult {
+        let is_left_first = self.runs_command_string() && !self.call_stack.in_function();
+        let exit_code = if is_left_first {
+            status
+        } else {
+            self.run_last_traps_once(status, params).await
+        };
+        ExecutionResult {
+            exit_code,
+            next_control_flow: ExecutionControlFlow::ExitShell,
+            ended_by: None,
+        }
+    }
+
+    /// Does for a shell that ends because a command failed (`set -e`) what [`Self::leave`] does. If
+    /// it isn't a subshell, it leaves its functions first, but its `EXIT` trap still sees which
+    /// they were, and has the arguments of the last one, as in bash.
+    ///
+    /// # Arguments
+    ///
+    /// * `result` - The result of the command, which gets the status the shell ends with.
+    /// * `params` - Execution parameters to use for the handlers.
+    pub(crate) async fn leave_for_failure(
+        &mut self,
+        result: &mut ExecutionResult,
+        params: &ExecutionParameters,
+    ) {
+        if !self.traps.handles(TrapSignal::Exit) {
+            return;
+        }
+        if self.is_subshell() {
+            result.exit_code = self.run_last_traps_once(result.exit_code, params).await;
+        } else if self.call_stack.in_function() {
+            self.failed_at = Some(self.call_stack.left());
+        }
+    }
+
+    /// Runs what [`Self::run_last_traps`] does, if there's an `EXIT` trap that isn't running yet,
+    /// so that it won't run again when the shell is done.
+    ///
+    /// # Arguments
+    ///
+    /// * `status` - The status the shell is done with.
+    /// * `params` - Execution parameters to use for the handlers.
+    pub(crate) async fn run_last_traps_once(
+        &mut self,
+        status: ExecutionExitCode,
+        params: &ExecutionParameters,
+    ) -> ExecutionExitCode {
+        if !self.traps.handles(TrapSignal::Exit)
+            || self.call_stack.is_trap_signal_active(TrapSignal::Exit)
+        {
+            return status;
+        }
+        if let Some(text) = self.outer_command_text.take() {
+            self.command_text = text;
+        }
+        let status = self.run_last_traps(status, params).await;
+        self.traps.remove_handlers(TrapSignal::Exit);
+        status
+    }
+
     /// Runs what's left to run when the shell is done with a status: the traps of signals
     /// that arrived last, and its `EXIT` trap. Returns the status the shell ends with.
     ///
@@ -40,27 +116,37 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ) -> BoxFuture<'a, ExecutionExitCode> {
         // Boxed, since a handler may run subshells that come through here in turn.
         Box::pin(async move {
-            self.set_last_exit_status(exit_code.into());
-            drop(self.signals().take_reports());
+            let signals = Arc::clone(self.signals());
+            if signals.ending().is_none() {
+                self.set_last_exit_status(exit_code.into());
+            }
+            drop(signals.take_reports());
 
             // Only a handler that leaves the shell changes its status.
-            if self.signals().has_pending()
+            if signals.has_pending()
                 && let Ok(Some(result)) = self.run_pending_traps(params).await
             {
                 exit_code = result.exit_code;
                 self.set_last_exit_status(exit_code.into());
             }
+            if let Some(status) = self.status_when_ended {
+                self.set_last_exit_status(status);
+            }
 
-            let signals = Arc::clone(self.signals());
             let is_killed = signals.ended_by() == Some(TrapSignal::Signal(Signal::SIGKILL));
             if !is_killed && self.traps.handles(TrapSignal::Exit) {
                 // From here on, a signal ends the shell for good.
                 signals.set_handler(TrapSignal::Exit, None);
+                let failed_at = self.failed_at.take();
+                let outer = failed_at.map(|stack| std::mem::replace(&mut self.call_stack, stack));
                 let result = signals
                     .run(self.invoke_trap_handler(TrapSignal::Exit, params))
                     .await;
+                if let Some(outer) = outer {
+                    self.call_stack = outer;
+                }
                 if let Ok(result) = result
-                    && result.is_exit()
+                    && result.is_return_or_exit()
                 {
                     exit_code = result.exit_code;
                 }
@@ -100,7 +186,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             let mut leaves_children = self.call_stack().is_trap_signal_active(CHLD);
             while let Some(taken) = self.signals().take(leaves_children) {
                 match taken {
-                    Taken::Ends(signal) => return Ok(Some(signals::ended(signal))),
+                    Taken::Ends(signal) => {
+                        self.status_when_ended = Some(self.last_exit_status);
+                        return Ok(Some(signals::ended(signal)));
+                    }
                     Taken::Runs(signal, times) => {
                         leaves_children |= signal == CHLD;
                         for _ in 0..times {
@@ -173,20 +262,23 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     }
 
     /// Runs the `RETURN` trap, if any, at the end of a function or sourced script. Returns the
-    /// result of that function or script, which the handler replaces if it exits the shell or
-    /// returns a status of its own.
+    /// result that takes the place of the function's or script's, where the handler exits the
+    /// shell or returns a status of its own.
     ///
     /// # Arguments
     ///
     /// * `result` - The result of the function or script.
+    /// * `body` - The body of the function: the handler runs where that starts, unless a `return`
+    ///   ended the function.
     /// * `params` - Execution parameters to use for the handler.
     pub(crate) async fn run_return_trap(
         &mut self,
-        result: ExecutionResult,
+        result: &ExecutionResult,
+        body: Option<&brush_parser::ast::CompoundCommand>,
         params: &ExecutionParameters,
-    ) -> Result<ExecutionResult, error::Error> {
+    ) -> Result<Option<ExecutionResult>, error::Error> {
         if result.is_exit() || !self.traps.handles(TrapSignal::Return) {
-            return Ok(result);
+            return Ok(None);
         }
 
         // The handler sees the status before the `return`, as in bash.
@@ -196,16 +288,14 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             ExecutionControlFlow::ReturnFromFunctionOrScript
         ) {
             self.last_exit_status = self.status_before_return;
+        } else if let Some(body) = body {
+            self.set_current_cmd(body);
         }
         let trap_result = self.invoke_trap_handler(TrapSignal::Return, params).await;
         self.last_exit_status = status;
 
         let trap_result = trap_result?;
-        Ok(if trap_result.is_return_or_exit() {
-            trap_result
-        } else {
-            result
-        })
+        Ok(trap_result.is_return_or_exit().then_some(trap_result))
     }
 
     /// Invokes the handler registered for `signal`, if any.
