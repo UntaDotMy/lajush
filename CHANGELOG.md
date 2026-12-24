@@ -779,6 +779,9 @@ published version.
   moment, as virus scanners read every new program. They gave up at once with
   "being used by another process", and an installation could be left without its
   `bash.exe`.
+- On Windows, `mv folder new/` works also while Windows Defender puts a new version
+  of itself in place. For those ten seconds Windows refused a folder's new name
+  with a `/` at its end, and `mv` said "Invalid argument".
 - Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
   the times of a zone that no program would have been told of.
 - `timeout` ends a command also where what started lajush ignores the signal, as
