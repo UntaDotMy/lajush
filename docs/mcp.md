@@ -46,8 +46,8 @@ through `after`: for each command in turn, the numbers, as in its `[n]`
 line, of earlier commands it waits for; when one of them did not exit 0 it
 is not run, and only the order changes. At most `LAJUSH_MAX_CALLS` commands
 run at once (by default four per logical processor, and no fewer than 16);
-the rest wait their turn. The MCP request's own thread drives one slot and only its extra places
-need helper threads. Each command still runs through its usual fresh shell.
+the rest wait their turn. More of them than there are processors run at once
+only where those that run take longer than 10 ms. Each command still runs through its usual fresh shell.
 Results retain input order, each part headed `[n] command` with its
 output and status, and end with a `[batch: ...]` summary. Unreleased:
 secret-shaped values in the echoed command header are redacted by

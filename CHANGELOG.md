@@ -517,9 +517,13 @@ published version.
   `'let [a-z]*_1 = '` 56, 16 and 39. Under `-z` the `--` between two groups ends
   with a line end, as GNU's does, and not with a NUL byte.
 - A command that leaves a program behind in the background answers 100 ms after
-  its own end instead of 200 (`LAJUSH_DRAIN_MS`), and four commands per
+  its own end instead of 200 (`LAJUSH_DRAIN_MS`), and up to four commands per
   processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
-  16: what an agent starts mostly waits for something.
+  16: what an agent starts mostly waits for something. More than one per
+  processor run only while those that run take longer than 10 ms, so short
+  commands still share the shells there are. On four processors ten commands
+  that each wait 200 ms take 220 ms instead of 617, and 20 times `echo` as long
+  as before.
 - What `grep -c` and `grep -l` say about a file they cannot read comes after what
   they found in the files before it. `column` goes on with the files after a
   missing one. `head` ends without a word when its reader goes, as the native one

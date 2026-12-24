@@ -96,6 +96,7 @@ pub mod pipe;
 #[path = "pipe_unix.rs"]
 pub mod pipe;
 pub(crate) mod pipe_reader;
+pub(crate) mod pool;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
 pub(crate) mod program;

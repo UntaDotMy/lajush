@@ -128,7 +128,7 @@ jobs:
           set -euo pipefail
           python tools/test_pe_delay_check.py
           python tools/pe_delay_check.py target/release/lajush.exe \
-            --expect-delay winhttp.dll,ws2_32.dll,version.dll,userenv.dll \
+            --expect-delay-of build.rs \
             | tee pe-delay-check.json
           exe=./target/release/lajush.exe
           for i in 1 2; do
