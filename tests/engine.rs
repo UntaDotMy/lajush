@@ -4216,12 +4216,16 @@ fn oracle_goldens_match() {
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// What `cp` and `mv` do that depends on the system, or takes time. @param name: names the folder; @param rows: scripts, and what they print.
+/// What `cp` and `mv` do that depends on the system, or takes time; every script that fails is told of. @param name: names the folder; @param rows: scripts, and what they print.
 fn copies(name: &str, rows: &[(&str, &str)]) {
+    let mut failures = Vec::new();
     for (script, printed) in rows {
         let o = lajush_in(&fresh_dir(name), &["run", &format!("{{ {script}; }} 2>&1")]);
-        assert_eq!((o.code, &*o.stdout, &*o.stderr), (Some(0), *printed, ""), "{script}");
+        if (o.code, &*o.stdout, &*o.stderr) != (Some(0), *printed, "") {
+            failures.push(format!("{script}\n  want {printed:?}\n  got  {:?} {:?} [{:?}]", o.stdout, o.stderr, o.code));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A copy keeps holes and attributes, goes on to another file system by `mv`, and ends where it is told to.
@@ -4271,7 +4275,7 @@ fn copies_on_windows() {
                 "echo 1 > foo; mv foo FOO; ls; mkdir bar; mv bar Bar; ls; cp FOO foo; echo $?",
                 "FOO\nBar\nFOO\ncp: 'FOO' and 'foo' are the same file\n1\n",
             ),
-            ("echo 1 > f; echo more > f:side; cp f g; cat g:side; mv g h; cat h:side", "more\nmore\n"),
+            ("echo 1 > one; echo more > one:side; cp one two; cat two:side; mv two six; cat six:side", "more\nmore\n"),
             (
                 "echo 1 > f; chmod 444 f; cp f g; [ -w g ] || echo kept; cp f g; cp -f f g; cat g; mv -f f g; ls",
                 "kept\ncp: cannot create regular file 'g': Permission denied\n1\ng\n",
