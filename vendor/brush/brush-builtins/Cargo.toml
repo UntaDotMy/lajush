@@ -140,10 +140,10 @@ tracing = "0.1.44"
 winnow-args = { version = "0.6.0", default-features = false, features = ["derive", "help-text"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-tokio = { version = "1.52.3", features = ["io-util", "macros", "rt"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt"] }
 
 [target.'cfg(any(unix, windows))'.dependencies]
-tokio = { version = "1.52.3", features = [
+tokio = { version = "1.54.1", features = [
     "io-util",
     "macros",
     "process",
