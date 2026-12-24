@@ -20,6 +20,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_WARNINGS: deny
+
 jobs:
   bench:
     runs-on: windows-latest

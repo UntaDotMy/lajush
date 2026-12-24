@@ -7,7 +7,7 @@ fn main() {
     if target_os.as_deref() != Ok("windows") || target_env.as_deref() != Ok("msvc") {
         return;
     }
-    for dll in ["winhttp.dll", "ws2_32.dll", "version.dll", "mpr.dll", "userenv.dll"] {
+    for dll in ["winhttp.dll", "ws2_32.dll", "version.dll", "userenv.dll"] {
         println!("cargo::rustc-link-arg-bin=lajush=/DELAYLOAD:{dll}");
     }
     println!("cargo::rustc-link-arg-bin=lajush=delayimp.lib");
