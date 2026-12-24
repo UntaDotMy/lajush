@@ -83,6 +83,30 @@ source SHA, start/finish UTC, versions, platform, method, raw samples
 and summary. The source SHA is read from the checked-out Git `HEAD`, so a
 PR run can correctly identify the tested merge commit instead of its head branch.
 
+## Whole pieces of work
+
+The same workflow then runs `tools/bench_rivals.py`: what agents give a shell
+in practice, not what a small call costs. On a made-up repository of 2,000
+files, a log of 200,000 lines and two long source files it searches, lists,
+reads a part, counts and sums, compares files, asks git, leaves a job in the
+background, prints a long output, sends ten commands at once and takes the
+first answer of a new server.
+
+- **Lanes:** lajush with its answer cache off, so that every call does the
+  work; fastsh's MCP server as it comes, with the cache it keeps in memory;
+  Git Bash, a process a call. lajush with its cache on is shown beside them
+  and counts for nothing.
+- **Right answers only.** The script knows each answer, for it made the
+  files. A lane that answers wrongly is marked so and cannot win the row.
+- **won** means that lajush's slowest round beats every rival's fastest,
+  **lost** that its fastest round is slower than some rival's slowest;
+  **ahead** and **behind** go by the median where the rounds overlap.
+- The memory in use after the work and the processes left after the servers
+  were closed are written below the table.
+
+It also runs on Linux, without fastsh, which has no Linux build:
+`python3 tools/bench_rivals.py --lajush target/release/lajush`.
+
 ## The built-in jq
 
 `tools/bench_jq.py` times the built-in `jq` against native builds of jq on
