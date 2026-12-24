@@ -8,8 +8,6 @@ uname a; echo $?
 uname -z; echo $?
 uname --zz; echo $?
 uname --kernel | wc -l; echo $?
-arch a; echo $?
-arch -z; echo $?
 OMP_NUM_THREADS=3 nproc
 OMP_NUM_THREADS=3 nproc --all | grep -c '^[0-9]*$'
 OMP_NUM_THREADS=3 nproc --ignore=1

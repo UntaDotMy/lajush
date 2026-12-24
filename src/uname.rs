@@ -78,7 +78,7 @@ fn facts() -> std::io::Result<[String; 8]> {
     };
     // @param field: a name, ended by a NUL.
     let text = |field: &[libc::c_char]| {
-        let bytes: Vec<u8> = field.iter().map(|c| c.cast_unsigned()).take_while(|b| *b != 0).collect();
+        let bytes: Vec<u8> = field.iter().flat_map(|c| c.to_ne_bytes()).take_while(|b| *b != 0).collect();
         brush_core::rawbytes::decode(&bytes)
     };
     let unknown = || UNKNOWN.to_owned();

@@ -1,7 +1,7 @@
 //! In-process `env` and `printenv`, after GNU coreutils 9.12.
 //! `env` becomes the command it runs, as it does natively: a program is the shell's own child, with its process number, signals and status, and a command of lajush's runs inside lajush. `-S` splits its string by GNU's rules (quotes, backslashes, `${NAME}`, `#`). Variables print sorted by name, then those that the command line adds, in its order. A value prints as it is, as every release before coreutils 9.11 has it; `QUOTING_STYLE` does not quote it. The options about signals go to the system's `env`; Windows has no signals, and there they change nothing. Windows programs need `SYSTEMROOT`, `SYSTEMDRIVE` and `WINDIR` to start, so `-i` leaves them these, as Cygwin does.
 
-use std::io::Write;
+use std::io::{self, Read, Write};
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Successor, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext, ShellForCommand, SimpleCommand, environment};
@@ -9,7 +9,7 @@ use brush_core::env::ShellEnvironment;
 use brush_core::extensions::ShellExtensions;
 use brush_core::{ExecutionResult, Shell, ShellVariable};
 
-use crate::builtin_io::{About, BROKEN_PIPE_STATUS, gnu_quote, os_error_text};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, gnu_quote, input_device, maybe_quote, os_error_text};
 use crate::getopt::{Item, Spec, scan_to, scan_to_operand};
 use crate::ls::quoteaf;
 use crate::program::{NOT_FOUND, findable};
@@ -174,22 +174,35 @@ impl Plan {
         Err(Stop::Misuse(misuse.to_owned()))
     }
 
-    /// The variables that the command gets. @param given: those there are. @param shell: the shell, which knows where the file is that adds some.
-    fn variables<SE: ShellExtensions>(&mut self, given: Variables, shell: &Shell<SE>) -> Result<Variables, Stop> {
+    /// The variables that the command gets. @param given: those there are. @param read: gives what the file holds that adds some.
+    fn variables(&mut self, given: Variables, read: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> Result<Variables, Stop> {
         let mut variables = given;
         if self.clears {
             self.tell(|| "clearing environment".to_owned());
             variables.clear();
         }
         if let Some(file) = &self.from {
-            let bytes = {
-                let path = shell.absolute_path(file);
-                std::fs::read(&path).about(&path).map_err(|e| Stop::Fault(format!("{}: {}", quoteaf(file), os_error_text(&e))))?
-            };
+            let bytes = read(file).map_err(|e| Stop::Fault(format!("cannot read {}: {}", quoteaf(file), os_error_text(&e))))?;
+            if bytes.last().is_some_and(|last| *last != 0) {
+                return Err(Stop::Fault(format!("{}: file must end with a NUL byte", maybe_quote(file))));
+            }
+            let mut steps = Vec::new();
             for entry in bytes.split(|b| *b == 0).filter(|entry| !entry.is_empty()) {
                 let entry = brush_core::rawbytes::decode(entry);
-                let (name, value) = entry.split_once('=').unwrap_or((&entry, ""));
-                put(&mut variables, name, value);
+                match entry.split_once('=') {
+                    Some((name, value)) => put(&mut variables, name, value),
+                    None if cfg!(windows) => {
+                        return Err(Stop::Fault(format!("invalid variable specification {} in {}", quoteaf(&entry), quoteaf(file))));
+                    }
+                    None => {}
+                }
+                if self.steps.is_some() && !self.clears {
+                    let step = if entry.contains('=') { "setting:  " } else { "adding:   " };
+                    steps.push(format!("{step} {}", gnu_quote(&*entry)));
+                }
+            }
+            for step in steps {
+                self.tell(|| step);
             }
         }
         for name in std::mem::take(&mut self.unset) {
@@ -330,10 +343,11 @@ fn split(text: &str, given: &Variables) -> Result<Vec<String>, String> {
 pub(crate) fn successor<SE: ShellExtensions>(shell: &mut Shell<SE>, args: &[CommandArg]) -> Option<Successor<SE>> {
     let given = given(shell, shell.find_first_executable_in_path("env").as_deref());
     let mut plan = Plan::read(args.iter().skip(1).map(ToString::to_string).collect(), &given).ok()?;
-    if plan.command.is_empty() || plan.steps.is_some() {
+    if plan.command.is_empty() || plan.steps.is_some() || plan.from.as_deref().is_some_and(|file| file == "-" || file.starts_with("/dev/"))
+    {
         return None;
     }
-    let variables = plan.variables(given, shell).ok()?;
+    let variables = plan.variables(given, |file| read(shell, file)).ok()?;
     let mut own = plan.shell(shell, variables).ok()?;
     yield_to_program(&mut own, &plan);
     if refusal(&mut own, &plan.command[0]).is_some() {
@@ -397,7 +411,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Env {
     /// @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let mut err = context.stderr();
-        let status = match prepare(context.shell, &context.command_name, &self.args, &mut err) {
+        let status = match prepare(&context, &self.args, &mut err) {
             Ok(Ready::Print(text)) => return Ok(ExecutionResult::new(print("env", &context, &text))),
             Ok(Ready::Run(mut own, plan)) => match refusal(&mut own, &plan.command[0]) {
                 Some((status, message)) => {
@@ -456,11 +470,28 @@ enum Ready<SE: ShellExtensions> {
     Run(Box<Shell<SE>>, Plan),
 }
 
-/// Reads a command line of `env` and does what comes before the command. @param shell: the shell. @param name: the name it runs by. @param args: the arguments. @param err: where the steps are told.
-fn prepare<SE: ShellExtensions>(shell: &Shell<SE>, name: &str, args: &[CommandArg], err: &mut impl Write) -> Result<Ready<SE>, Stop> {
-    let given = given(shell, shell.find_first_executable_in_path(name).as_deref());
+/// What an ordinary file holds. @param shell: the shell, which knows where it is. @param file: its name.
+fn read<SE: ShellExtensions>(shell: &Shell<SE>, file: &str) -> io::Result<Vec<u8>> {
+    let path = shell.absolute_path(file);
+    std::fs::read(&path).about(&path)
+}
+
+/// Reads a command line of `env` and does what comes before the command. @param context: the running command. @param args: the arguments. @param err: where the steps are told.
+fn prepare<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[CommandArg], err: &mut impl Write) -> Result<Ready<SE>, Stop> {
+    let shell = &*context.shell;
+    let given = given(shell, shell.find_first_executable_in_path(&context.command_name).as_deref());
     let mut plan = Plan::read(args.iter().map(ToString::to_string).collect(), &given)?;
-    let variables = plan.variables(given, shell);
+    let variables = plan.variables(given, |file| {
+        let mut all = Vec::new();
+        if file == "-" {
+            context.stdin().read_to_end(&mut all)?;
+        } else if let Some(mut open) = input_device(context, file) {
+            open.read_to_end(&mut all)?;
+        } else {
+            all = read(shell, file)?;
+        }
+        Ok(all)
+    });
     let ready = match variables {
         Ok(variables) if plan.command.is_empty() => {
             let end = if plan.is_nul { '\0' } else { '\n' };
