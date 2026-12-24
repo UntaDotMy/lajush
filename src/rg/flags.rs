@@ -1,7 +1,7 @@
 //! The options of `rg`: those of ripgrep 16, with its names, its rules for which of two wins, and its words for a wrong one.
 
+use brush_core::rawbytes::{into_os, os_text};
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 
 use grep_printer::UserColorSpec;
 use grep_searcher::Encoding;
@@ -367,11 +367,11 @@ fn read(args: Vec<String>) -> Result<Options, String> {
     let mut options = Options::default();
     // @param e: what is wrong with a word.
     let wrong = |e: lexopt::Error| format!("invalid CLI arguments: {e}");
-    let mut parser = lexopt::Parser::from_args(args.into_iter().map(OsString::from));
+    let mut parser = lexopt::Parser::from_args(args.into_iter().map(into_os));
     while let Some(arg) = parser.next().map_err(wrong)? {
         let (shown, found) = match arg {
             Arg::Value(path) => {
-                options.inputs.push(Input::Path(path.to_string_lossy().into_owned()));
+                options.inputs.push(Input::Path(os_text(&path).into_owned()));
                 continue;
             }
             Arg::Short(letter) => {
@@ -390,7 +390,7 @@ fn read(args: Vec<String>) -> Result<Options, String> {
         let mut value = None;
         if on && !flag.3.is_empty() {
             let given = parser.value().map_err(|e| format!("missing value for flag {shown}: {e}"))?;
-            value = Some(given.to_string_lossy().into_owned());
+            value = Some(os_text(&given).into_owned());
         }
         set(&mut options, flag.0, value, on).map_err(|e| format!("error parsing flag {shown}: {e}"))?;
     }

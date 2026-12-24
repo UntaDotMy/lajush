@@ -1,7 +1,13 @@
 //! Shell patterns
 
-use crate::{error, regex, sys, trace_categories};
-use std::{borrow::Cow, collections::VecDeque, path::Path};
+mod names;
+mod plain;
+
+pub(crate) use self::names::split_list;
+use self::plain::Plain;
+use crate::rawbytes;
+use crate::{error, regex, trace_categories};
+use std::{borrow::Cow, path::Path};
 
 /// Represents a piece of a shell pattern.
 #[derive(Clone, Debug)]
@@ -35,7 +41,16 @@ type PatternWord = Vec<PatternPiece>;
 /// Options for filename expansion.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FilenameExpansionOptions {
-    pub require_dot_in_pattern_to_match_dot_files: bool,
+    /// Whether hidden names are meant by a pattern that doesn't start with a dot.
+    pub takes_hidden: bool,
+    /// Whether every byte of a name is a character.
+    pub counts_bytes: bool,
+    /// Whether `**` stands for everything in a folder, however deep.
+    pub goes_deep: bool,
+    /// Whether `.` and `..` are names that a pattern can stand for.
+    pub shows_dots: bool,
+    /// Patterns of names to leave out.
+    pub ignored: Vec<String>,
 }
 
 /// Result of a pattern expansion, distinguishing "no glob metacharacters" from
@@ -154,6 +169,44 @@ impl Pattern {
         self
     }
 
+    /// Changes the texts that the pattern is made of.
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - Makes the new text of the old one.
+    #[must_use]
+    pub(crate) fn map_texts(mut self, change: impl Fn(&str) -> String) -> Self {
+        for piece in &mut self.pieces {
+            let (PatternPiece::Pattern(text) | PatternPiece::Literal(text)) = piece;
+            if !text.is_ascii() {
+                *text = change(text);
+            }
+        }
+        self
+    }
+
+    /// Whether a byte that belongs to no character is in the pattern.
+    fn holds_bytes(&self) -> bool {
+        self.pieces
+            .iter()
+            .any(|piece| rawbytes::holds_stand_in(piece.as_str()))
+    }
+
+    /// The pattern, and a text to hold against it, in what is compared: characters, or bytes
+    /// where one of the two isn't valid UTF-8, as in bash.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    pub(crate) fn as_compared<'a>(&'a self, text: &'a str) -> (Cow<'a, Self>, Cow<'a, str>) {
+        if rawbytes::holds_stand_in(text) || self.holds_bytes() {
+            let by_bytes = self.clone().map_texts(rawbytes::split);
+            (Cow::Owned(by_bytes), Cow::Owned(rawbytes::split(text)))
+        } else {
+            (Cow::Borrowed(self), Cow::Borrowed(text))
+        }
+    }
+
     /// Returns whether or not the pattern is empty.
     pub fn is_empty(&self) -> bool {
         self.pieces.iter().all(|p| p.as_str().is_empty())
@@ -167,38 +220,35 @@ impl Pattern {
             .all(|p| matches!(p, PatternPiece::Pattern(text) if text.is_empty()))
     }
 
-    /// Placeholder function that always returns true.
-    pub(crate) const fn accept_all_expand_filter(_path: &Path) -> bool {
-        true
-    }
-
     /// Expands the pattern into a list of matching file paths.
     ///
     /// # Arguments
     ///
     /// * `working_dir` - The current working directory, used for relative paths.
     /// * `path_filter` - Optionally provides a function that filters paths after expansion.
-    #[expect(clippy::too_many_lines)]
-    pub(crate) fn expand<PF>(
+    /// * `options` - What decides which names are meant.
+    pub(crate) fn expand(
         &self,
         working_dir: &Path,
-        path_filter: Option<&PF>,
+        path_filter: Option<&dyn Fn(&Path) -> bool>,
         options: &FilenameExpansionOptions,
-    ) -> Result<PatternExpansionResult, error::Error>
-    where
-        PF: Fn(&Path) -> bool,
-    {
+    ) -> PatternExpansionResult {
         // If the pattern has no pieces at all, short-circuit; there's nothing to expand.
         // Note: we intentionally do NOT short-circuit when pieces are present but empty
         // (e.g. from a quoted empty string ""); those fall through to the literal branch
         // below which correctly returns Expanded([""]) instead of NoGlob, preserving
         // the argument even when nullglob is enabled.
         if self.pieces.is_empty() {
-            return Ok(PatternExpansionResult::NoGlob);
+            return PatternExpansionResult::NoGlob;
+        }
 
         // Similarly, if we're *confident* the pattern doesn't require expansion, then we
-        // know there's a single expansion (before filtering).
-        } else if !requires_expansion(&self.pieces, self.enable_extended_globbing) {
+        // know there's a single expansion (before filtering). That goes for one like `[a/b]`
+        // too: what's between slashes has nothing special in it.
+        let is_special =
+            |part: &PatternWord| requires_expansion(part, self.enable_extended_globbing);
+        let parts = names::parts_of(self);
+        if !is_special(&self.pieces) || !parts.iter().any(is_special) {
             let concatenated: String = self.pieces.iter().map(|piece| piece.as_str()).collect();
 
             if let Some(filter) = path_filter
@@ -207,197 +257,20 @@ impl Pattern {
                 // No globs, but the literal was filtered out. Return NoGlob
                 // (not Expanded) so that callers don't mistake this for a
                 // failed glob match (which would trigger failglob).
-                return Ok(PatternExpansionResult::NoGlob);
+                return PatternExpansionResult::NoGlob;
             }
 
-            return Ok(PatternExpansionResult::Expanded(vec![concatenated]));
+            return PatternExpansionResult::Expanded(vec![concatenated]);
         }
 
-        tracing::debug!(target: trace_categories::PATTERN, "expanding pattern: {self:?}");
-
-        // File names are text to the system, not the shell's stand-ins: see
-        // `rawbytes::lossy`.
-        let mut components: Vec<PatternWord> = vec![];
-        for piece in &self.pieces {
-            let mut split_result: VecDeque<_> = sys::fs::split_path_for_pattern(piece.as_str())
-                .map(|s| crate::rawbytes::lossy(s).into_owned())
-                .map(|s| match piece {
-                    PatternPiece::Pattern(_) => PatternPiece::Pattern(s),
-                    PatternPiece::Literal(_) => PatternPiece::Literal(s),
-                })
-                .collect();
-
-            if let Some(first_piece) = split_result.pop_front() {
-                if let Some(last_component) = components.last_mut() {
-                    last_component.push(first_piece);
-                } else {
-                    components.push(vec![first_piece]);
-                }
-            }
-
-            while let Some(piece) = split_result.pop_front() {
-                components.push(vec![piece]);
-            }
+        let mut found = names::names(self, &parts, working_dir, options);
+        if let Some(filter) = path_filter {
+            found.retain(|name| filter(Path::new(name)));
         }
 
-        // Check if the path appears to be absolute by inspecting the first component.
-        // On Unix, a leading `/` produces an empty first component. On Windows, a
-        // drive-letter prefix like `c:` is also recognized. The platform-specific
-        // logic lives in `sys::fs::pattern_path_root`.
-        let absolute_root = components.first().and_then(|first_component| {
-            let flattened: String = first_component.iter().map(|p| p.as_str()).collect();
-            sys::fs::pattern_path_root(&flattened)
-        });
+        tracing::debug!(target: trace_categories::PATTERN, "expanding pattern: {self:?} => {found:?}");
 
-        // A root followed by a lone drive letter, as in `/c/dir/*`, is that drive where
-        // MSYS-style drive paths mean one (see `sys::fs::msys_drive_path`); the matches are
-        // shown as written, from `/c/`.
-        let mut drive_shown_as = None;
-        let absolute_root = match (absolute_root, components.get(1)) {
-            (Some(root), Some(second)) if components.len() > 2 && root.as_os_str() == "/" => {
-                let letter: String = second.iter().map(PatternPiece::to_unescaped_str).collect();
-                let is_literal = !requires_expansion(second, self.enable_extended_globbing);
-                match sys::fs::msys_drive_path(Path::new(&format!("/{letter}"))) {
-                    Some(drive) if is_literal => {
-                        components.remove(1);
-                        drive_shown_as = Some((
-                            sys::fs::normalize_path_separators(&drive.to_string_lossy())
-                                .into_owned(),
-                            format!("/{letter}/"),
-                        ));
-                        Some(drive)
-                    }
-                    _ => Some(root),
-                }
-            }
-            (root, _) => root,
-        };
-
-        let prefix_to_remove;
-        let mut paths_so_far = if let Some(root) = absolute_root {
-            prefix_to_remove = None;
-            // Skip the first component; it was consumed to determine the root.
-            components.remove(0);
-            vec![root]
-        } else {
-            // Build a prefix to remove after glob expansion so results are
-            // returned relative to the working directory. The prefix is
-            // normalized to use `/` separators because `push_path_for_pattern`
-            // also uses `/` on Windows (to avoid `PathBuf::push` drive-letter
-            // semantics) — if we left `\` here, the strip_prefix below would
-            // miss on Windows and leave results as absolute paths.
-            let working_dir_str = working_dir.to_string_lossy();
-            let mut working_dir_str =
-                sys::fs::normalize_path_separators(&working_dir_str).into_owned();
-            if !working_dir_str.ends_with('/') {
-                working_dir_str.push('/');
-            }
-
-            prefix_to_remove = Some(working_dir_str);
-            vec![working_dir.to_path_buf()]
-        };
-
-        for component in components {
-            if !requires_expansion(&component, self.enable_extended_globbing) {
-                let flattened = component
-                    .iter()
-                    .map(PatternPiece::to_unescaped_str)
-                    .collect::<String>();
-                paths_so_far.retain_mut(|p| {
-                    sys::fs::push_path_for_pattern(p, &flattened);
-
-                    // Drop candidates that don't name an existing directory entry.
-                    // We use `symlink_metadata` (lstat) rather than `exists` (stat) so
-                    // that we match on directory-entry existence -- consistent with the
-                    // `read_dir`-based matching used for glob components below, and with
-                    // bash. In particular this keeps dangling symlinks (which bash
-                    // includes) while still rejecting a literal like `file/` whose
-                    // trailing slash makes lstat fail with ENOTDIR for a regular file.
-                    p.symlink_metadata().is_ok()
-                });
-                continue;
-            }
-
-            let current_paths = std::mem::take(&mut paths_so_far);
-            for current_path in current_paths {
-                let subpattern = Self::from(&component)
-                    .set_extended_globbing(self.enable_extended_globbing)
-                    .set_case_insensitive(self.case_insensitive);
-
-                // Skip empty pieces (e.g. from `"".*`) so that a dot right after
-                // them still counts as the leading dot.
-                let subpattern_starts_with_dot = subpattern
-                    .pieces
-                    .iter()
-                    .find(|piece| !piece.as_str().is_empty())
-                    .is_some_and(|piece| piece.as_str().starts_with('.'));
-
-                let allow_dot_files = !options.require_dot_in_pattern_to_match_dot_files
-                    || subpattern_starts_with_dot;
-
-                let matches_dotfile_policy = |dir_entry: &std::fs::DirEntry| {
-                    !dir_entry.file_name().to_string_lossy().starts_with('.') || allow_dot_files
-                };
-
-                let regex = subpattern.to_regex(true, true)?;
-                let matches_regex = |dir_entry: &std::fs::DirEntry| {
-                    regex
-                        .is_match(dir_entry.file_name().to_string_lossy().as_ref())
-                        .unwrap_or(false)
-                };
-
-                let mut matching_paths_in_dir: Vec<_> = current_path
-                    .read_dir()
-                    .map_or_else(|_| vec![], |dir| dir.into_iter().collect())
-                    .into_iter()
-                    .filter_map(|result| result.ok())
-                    .filter(matches_regex)
-                    .filter(matches_dotfile_policy)
-                    .map(|entry| entry.path())
-                    .collect();
-
-                matching_paths_in_dir.sort();
-
-                paths_so_far.append(&mut matching_paths_in_dir);
-            }
-        }
-
-        let results: Vec<_> = paths_so_far
-            .into_iter()
-            .filter_map(|path| {
-                if let Some(filter) = path_filter
-                    && !filter(path.as_path())
-                {
-                    return None;
-                }
-
-                // Normalize separators *before* stripping the working-dir
-                // prefix so that `prefix_to_remove` (already normalized to
-                // use `/`) matches paths that may contain a mix of `\` and
-                // `/` on Windows.
-                let path_str = path.to_string_lossy();
-                let normalized = sys::fs::normalize_path_separators(&path_str);
-                let mut path_ref: &str = normalized.as_ref();
-
-                if let Some(prefix_to_remove) = &prefix_to_remove
-                    && let Some(stripped) = path_ref.strip_prefix(prefix_to_remove.as_str())
-                {
-                    path_ref = stripped;
-                }
-
-                if let Some((drive, shown_as)) = &drive_shown_as
-                    && let Some(rest) = path_ref.strip_prefix(drive.as_str())
-                {
-                    return Some(format!("{shown_as}{rest}"));
-                }
-
-                Some(path_ref.to_string())
-            })
-            .collect();
-
-        tracing::debug!(target: trace_categories::PATTERN, "  => results: {results:?}");
-
-        Ok(PatternExpansionResult::Expanded(results))
+        PatternExpansionResult::Expanded(found)
     }
 
     /// Converts the pattern to a regular expression string.
@@ -459,8 +332,12 @@ impl Pattern {
     ///
     /// * `value` - The string to check for a match.
     pub fn exactly_matches(&self, value: &str) -> Result<bool, error::Error> {
-        let re = self.to_regex(true, true)?;
-        Ok(re.is_match(value)?)
+        let (pattern, value) = self.as_compared(value);
+        if let Some(plain) = Plain::of(&pattern, &value) {
+            return Ok(plain.matches(&value));
+        }
+        let re = pattern.to_regex(true, true)?;
+        Ok(re.is_match(&*value)?)
     }
 }
 
@@ -514,8 +391,13 @@ fn joined(pieces: &[PatternPiece]) -> String {
 /// * `pieces` - The pattern.
 /// * `enable_extended_globbing` - Whether extended patterns count.
 fn requires_expansion(pieces: &[PatternPiece], enable_extended_globbing: bool) -> bool {
-    let starts_one = |piece: &PatternPiece| matches!(piece, PatternPiece::Pattern(s) if s.contains(['*', '?', '[', '(']));
-    pieces.iter().any(starts_one)
+    let has = |wanted: &[char]| {
+        let mut patterns = pieces
+            .iter()
+            .filter(|p| matches!(p, PatternPiece::Pattern(_)));
+        patterns.any(|p| p.as_str().contains(wanted))
+    };
+    (has(&['*', '?', '(']) || (has(&['[']) && has(&[']'])))
         && brush_parser::pattern::pattern_has_glob_metacharacters(
             &joined(pieces),
             enable_extended_globbing,
@@ -532,6 +414,28 @@ fn pattern_to_regex_str(
     )?)
 }
 
+/// How a part that a pattern matches is taken off a text.
+type Remove = for<'a> fn(&'a str, Option<&Pattern>) -> Result<&'a str, error::Error>;
+
+/// A text without the part that a pattern matches.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+/// * `pattern` - The pattern; without one nothing is taken off.
+/// * `remove` - Which part is taken off, such as [`remove_largest_matching_prefix`].
+pub(crate) fn without(
+    text: &str,
+    pattern: Option<&Pattern>,
+    remove: Remove,
+) -> Result<String, error::Error> {
+    let Some(pattern) = pattern else {
+        return Ok(text.to_owned());
+    };
+    let (pattern, text) = pattern.as_compared(text);
+    remove(&text, Some(&pattern)).map(str::to_owned)
+}
+
 /// Removes the largest matching prefix from a string that matches the given pattern.
 ///
 /// # Arguments
@@ -543,6 +447,9 @@ pub(crate) fn remove_largest_matching_prefix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.behind_longest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
         let indices = s.char_indices().rev();
         let mut last_idx = s.len();
@@ -574,6 +481,9 @@ pub(crate) fn remove_smallest_matching_prefix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.behind_shortest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
 
         // The smallest match may be the empty string (e.g., for `*`).
@@ -609,6 +519,9 @@ pub(crate) fn remove_largest_matching_suffix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.before_longest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
         #[allow(
             clippy::string_slice,
@@ -635,6 +548,9 @@ pub(crate) fn remove_smallest_matching_suffix<'a>(
     pattern: Option<&Pattern>,
 ) -> Result<&'a str, error::Error> {
     if let Some(pattern) = pattern {
+        if let Some(plain) = Plain::of(pattern, s) {
+            return Ok(plain.before_shortest(s).unwrap_or(s));
+        }
         let re = pattern.to_regex(true, true)?;
 
         // The smallest match may be the empty string (e.g., for `*`).
@@ -1085,11 +1001,7 @@ mod tests {
         std::fs::write(sub.join("b.txt"), "")?;
 
         let pattern = Pattern::from("sub/*.txt").set_extended_globbing(false);
-        let result = pattern.expand::<fn(&Path) -> bool>(
-            scratch.path(),
-            None,
-            &FilenameExpansionOptions::default(),
-        )?;
+        let result = pattern.expand(scratch.path(), None, &FilenameExpansionOptions::default());
 
         let paths = expect_expanded(result)?;
 
@@ -1126,11 +1038,7 @@ mod tests {
         let abs_pattern = abs_pattern.replace('\\', "/");
 
         let pattern = Pattern::from(abs_pattern.as_str()).set_extended_globbing(false);
-        let result = pattern.expand::<fn(&Path) -> bool>(
-            Path::new("/"),
-            None,
-            &FilenameExpansionOptions::default(),
-        )?;
+        let result = pattern.expand(Path::new("/"), None, &FilenameExpansionOptions::default());
 
         let paths = expect_expanded(result)?;
 
@@ -1148,6 +1056,89 @@ mod tests {
             );
         }
 
+        Ok(())
+    }
+
+    /// Expands patterns in a folder of a test's own.
+    fn names_of(options: &FilenameExpansionOptions, patterns: &[&str]) -> Result<Vec<String>> {
+        let scratch = tempfile::tempdir()?;
+        for folder in ["a/b", "a-b", ".h"] {
+            std::fs::create_dir_all(scratch.path().join(folder))?;
+        }
+        for file in ["x", "a/x", "a/b/x", "a-b/x", ".h/x", "a/.x"] {
+            std::fs::write(scratch.path().join(file), "")?;
+        }
+        patterns
+            .iter()
+            .map(|pattern| {
+                let pattern = Pattern::from(*pattern);
+                let names = pattern.expand(scratch.path(), None, options);
+                Ok(expect_expanded(names)?.join(" "))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn names_are_sorted_as_a_whole() -> Result<()> {
+        let options = FilenameExpansionOptions::default();
+        let names = names_of(
+            &options,
+            &["*/x", "*/", "*", ".*", "a/**", "a//*", "*//x", "a/*/x/"],
+        )?;
+        assert_eq!(
+            names,
+            [
+                "a-b/x a/x",
+                "a-b/ a/",
+                "a a-b x",
+                ".h",
+                "a/b a/x",
+                "a//b a//x",
+                "a-b/x a/x",
+                ""
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn two_stars_go_as_deep_as_the_folders() -> Result<()> {
+        let mut options = FilenameExpansionOptions {
+            goes_deep: true,
+            ..Default::default()
+        };
+        let names = names_of(
+            &options,
+            &["**", "**/x", "a/**", "**/", "a/**/x", "**/b/**", "x/**"],
+        )?;
+        assert_eq!(
+            names,
+            [
+                "a a-b a-b/x a/b a/b/x a/x x",
+                "a-b/x a/b/x a/x x",
+                "a/ a/b a/b/x a/x",
+                "a-b/ a/ a/b/",
+                "a/b/x a/x",
+                "a/b a/b/x",
+                "",
+            ]
+        );
+        options.takes_hidden = true;
+        assert_eq!(names_of(&options, &["**/x"])?, [".h/x a-b/x a/b/x a/x x"]);
+        Ok(())
+    }
+
+    #[test]
+    fn ignored_names_are_left_out() -> Result<()> {
+        let options = FilenameExpansionOptions {
+            goes_deep: true,
+            takes_hidden: true,
+            shows_dots: true,
+            ignored: split_list("a/x:.h:*-*/x"),
+            ..Default::default()
+        };
+        let names = names_of(&options, &["*", "*/x", ".*", "**/x"])?;
+        assert_eq!(names, ["a a-b x", ".h/x", "", ".h/x a/b/x x"]);
         Ok(())
     }
 }

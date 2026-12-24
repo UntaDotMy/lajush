@@ -145,6 +145,13 @@ fn run(name: &str, cmd: &str) -> Out {
     lajush_in(&fresh_dir(name), &["run", cmd])
 }
 
+/// Runs a script that is longer than Windows lets a command line be. @param name: names its folder; @param script: the script.
+fn run_long(name: &str, script: &str) -> Out {
+    let dir = fresh_dir(name);
+    std::fs::write(dir.join("long.sh"), script).unwrap();
+    lajush_in(&dir, &["run", ". ./long.sh"])
+}
+
 /// `C:\dir\f` as Git Bash writes it: `/c/dir/f`.
 #[cfg(windows)]
 fn msys(p: &Path) -> String {
@@ -3129,19 +3136,15 @@ fn started_programs_read_process_substitutions() {
     assert!(bad.is_empty() && left.is_empty(), "{} of 9 differ:\n{}\nleft in the temporary folder: {left:?}", bad.len(), bad.join("\n"));
 }
 
-/// Bytes that are not UTF-8 stay those bytes inside the shell, as in bash:
-/// from `$'...'` and `echo -e` to what `echo` and `printf` print. A program
-/// run as a process (`basename` here) gets U+FFFD in their place, as today,
-/// since a Windows command line is UTF-16 text; so do lajush's own builtins
-/// other than `cut` and `tr` (the six others, named on one line here; `cut`
-/// takes the bytes for `-d` and `-O`, and `tr` for its sets, checked by their
-/// oracle rows), paths, globs, a command run by path and
-/// the environment, as today.
+/// Bytes that are not UTF-8 stay those bytes, as in bash: in what `$'...'`, `echo -e` and `printf` make, in the arguments of the built-in tools and in names.
+/// Names, the environment and a program's arguments are UTF-16 on Windows, so there U+FFFD stands for such a byte; a pattern that holds one matches no name.
 #[test]
 fn non_utf8_argument_bytes() {
     let d = fresh_dir("non_utf8_args");
-    std::fs::write(d.join("no\u{FFFD}.txt"), b"hi\n").unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join("p\u{FFFD}.exe")).unwrap();
+    // @param bytes: the name.
+    let name = |bytes: &[u8]| brush_core::rawbytes::into_os(brush_core::rawbytes::decode(bytes));
+    std::fs::write(d.join(name(b"no\x80.txt")), b"hi\n").unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join(name(b"p\x80.exe"))).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_lajush"), d.join("p.exe")).unwrap();
     let f = r"$'no\x80.txt'";
     let builtins = format!("cat {f}; head -1 {f}; tail -1 {f}; grep h {f}; uniq {f}; wc -c {f}");
@@ -3156,14 +3159,14 @@ fn non_utf8_argument_bytes() {
             (r#"printf -v x '\x80'; printf '%s' "$x" | od -An -tx1"#, " 80\n"),
             (r#"y=$'\x80'; printf -v x '%s' "$y"; printf '%s' "$x" | od -An -tx1"#, " 80\n"),
             (r#"y=$'\x80'; printf '%s' "${y@E}" | od -An -tx1"#, " 80\n"),
-            (r"basename $'a\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
-            (r"basename $'a\xe3\x80' | od -An -tx1", " 61 ef bf bd 0a\n"),
+            (r"basename $'a\x80' | od -An -tx1", " 61 80 0a\n"),
+            (r"basename $'a\xe3\x80' | od -An -tx1", " 61 e3 80 0a\n"),
             (builtins.as_str(), "hi\nhi\nhi\nhi\nhi\n3 no\u{FFFD}.txt\n"),
             (r"echo hi > $'o\x80.txt'; cat $'o\x80.txt'", "hi\n"),
             (r"[ -f $'no\x80.txt' ] && echo yes", "yes\n"),
-            (r"echo $'no\x80'*.txt", "no\u{FFFD}.txt\n"),
+            (r"echo $'no\x80'*.txt", if cfg!(windows) { "no\u{FFFD}*.txt\n" } else { "no\u{FFFD}.txt\n" }),
             (r"printf '%s' $'zz\x80'* | od -An -tx1", " 7a 7a 80 2a\n"),
-            (r"X=$'a\x80' printenv X | od -An -tx1", " 61 ef bf bd 0a\n"),
+            (r"X=$'a\x80' printenv X | od -An -tx1", " 61 80 0a\n"),
             (r"./p.exe run 'echo hi'", "hi\n"),
             (r"./$'p\x80.exe' run 'echo hi'", "hi\n"),
         ],
@@ -3528,15 +3531,14 @@ fn head_stops_its_writer_early() {
     }
 }
 
+/// The native one is ended by a signal then, without a word.
 #[test]
-fn head_reports_a_closed_reader_like_the_bundled_head() {
+fn head_ends_quietly_when_its_reader_goes() {
     let d = fresh_dir("head_closed");
     let line = format!("{}\n", "a".repeat(99));
     std::fs::write(d.join("big.txt"), line.repeat(10 * 1024 * 1024 / line.len())).unwrap();
     let o = lajush_in(&d, &["run", "head -c 100000000 big.txt | true; echo \"st=${PIPESTATUS[0]}\""]);
-    assert_eq!((o.code, o.stdout.as_str()), (Some(0), "st=1\n"), "stderr: {}", o.stderr);
-    assert!(o.stderr.starts_with("head: error writing 'standard output': "), "{:?}", o.stderr);
-    assert_eq!(o.stderr.lines().count(), 1, "{:?}", o.stderr);
+    assert_eq!((o.code, &*o.stdout, &*o.stderr), (Some(0), "st=141\n", ""));
 }
 
 /// stdin that is a regular file is left just after what `head` printed, as
@@ -4010,14 +4012,18 @@ fn sort_stops_when_its_reader_goes() {
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "line 1\n141\n", ""), "{script}");
 }
 
-/// cut's messages show U+FFFD for a byte that is not UTF-8, in a file name
-/// and in a list (not compared with GNU).
+/// Messages show a byte that is not UTF-8 in octal, in a name and in a value, and quote a name that the shell would read otherwise, as GNU's do.
 #[test]
-fn cut_messages_show_bad_bytes_as_replacement_characters() {
+fn messages_quote_names_and_bad_bytes_as_gnu_does() {
     let d = fresh_dir("cut_bad_bytes");
     let cases = [
-        ("cut -f1 $'no\\x80' 2>&1; echo $?", "cut: no\u{FFFD}: No such file or directory\n1\n"),
-        ("cut -f $'1\\x80' 2>&1; echo $?", "cut: invalid field value '\u{FFFD}'\nTry 'cut --help' for more information.\n1\n"),
+        ("cut -f1 $'no\\x80' 2>&1; echo $?", "cut: 'no'$'\\200': No such file or directory\n1\n"),
+        ("cut -f $'1\\x80' 2>&1; echo $?", "cut: invalid field value '\\200'\nTry 'cut --help' for more information.\n1\n"),
+        (
+            "wc $'no\\x80' 'a b' \"it's\" 2>&1; echo $?",
+            "wc: 'no'$'\\200': No such file or directory\nwc: 'a b': No such file or directory\nwc: \"it's\": No such file or directory\n0 0 0 total\n1\n",
+        ),
+        ("mkdir -p d; wc --files0-from=d 2>&1; echo $?", "wc: d: read error: Is a directory\n1\n"),
     ];
     let bad = mismatches(&d, &cases);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -4125,13 +4131,18 @@ fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
         "mktemp" | "mkdir" => cmd.contains("umask "),
         "readlink" | "realpath" => cmd.contains(" / /no-such; "),
         "rm" | "unlink" => cmd.contains("\\n"),
+        "mv" => cmd.contains("r mv . d"),
+        "du" => cmd.contains("\\t"),
+        "env" => ["./f;", "kill ", "env -i A=1 printenv", "env -i A=1 env ", "B=2 env "].iter().any(|part| cmd.contains(part)),
+        "nohup" => cmd.contains("./f;") || cmd.contains("kill "),
+        "df" => cmd.contains("/proc") || cmd.contains("\\t") || cmd.contains(" / ") || cmd.contains(" /; "),
         _ => false,
     }
 }
 
 /// Whether a recorded question is about what a mode forbids: nothing is forbidden to root, and Windows has no modes. @param tool: the command; @param cmd: the question.
 fn is_about_modes(tool: &str, cmd: &str) -> bool {
-    ["rm", "rmdir", "mkdir"].contains(&tool) && cmd.contains("chmod ")
+    ["rm", "rmdir", "mkdir", "cp", "mv"].contains(&tool) && cmd.contains("chmod ")
 }
 
 /// Whether a mode forbids this process anything.
@@ -4206,6 +4217,538 @@ fn oracle_goldens_match() {
     }
     assert!(goldens > 0, "no goldens in {}", root.display());
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Runs each script in a new folder; every one that fails is told of. @param name: names the folder. @param rows: scripts, and what they print.
+fn scripts_print(name: &str, rows: &[(&str, &str)]) {
+    let mut failures = Vec::new();
+    for (script, printed) in rows {
+        let o = lajush_in(&fresh_dir(name), &["run", &format!("{{ {script}; }} 2>&1")]);
+        if (o.code, &*o.stdout, &*o.stderr) != (Some(0), *printed, "") {
+            failures.push(format!("{script}\n  want {printed:?}\n  got  {:?} {:?} [{:?}]", o.stdout, o.stderr, o.code));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A copy keeps holes and attributes, goes on to another file system by `mv`, and ends where it is told to.
+#[cfg(target_os = "linux")]
+#[test]
+fn copies_on_linux() {
+    scripts_print(
+        "copies",
+        &[
+            (
+                "umask 022; mkfifo -m 640 p; echo 1 > f; chmod 644 f; cp -r p q; stat -c '%a %F' q; cp -a p f; stat -c '%a %F' f; mkdir d; cp -r p d; ls d; mv p g; mv q f; ls",
+                "640 fifo\n640 fifo\np\nd\nf\ng\n",
+            ),
+            ("truncate -s 20M h; cp h c; cmp h c; [ $(stat -c %b c) -lt 100 ] && echo holes", "holes\n"),
+            (
+                "{ echo a; head -c 5000000 /dev/zero; echo b; } > z; cp --sparse=always z c; cmp z c; [ $(stat -c %b c) -lt 100 ] && echo holes",
+                "holes\n",
+            ),
+            ("truncate -s 1M h; cp --sparse=never h c; cmp h c; [ $(stat -c %b c) -ge 2048 ] && echo whole", "whole\n"),
+            (
+                "d=$(mktemp -d -p /dev/shm); mkdir -p t/e; echo 1 > t/e/f; ln t/e/f t/g; ln -s e t/l; touch -d 2001-02-03 t/e/f t/e; mv t $d/n; echo $?; ls; ls $d/n; \
+              [ $d/n/g -ef $d/n/e/f ] && echo one; readlink $d/n/l; date -u -r $d/n/e/f +%F; date -u -r $d/n/e +%F; echo 2 > f; mv -v f $d/n/g | wc -l; mv $d/n/g .; cat g; \
+              rm -r $d",
+                "0\ne\ng\nl\none\ne\n2001-02-03\n2001-02-03\n2\n2\n",
+            ),
+            ("timeout 0.3 cp /dev/zero /dev/null; echo $?; mkfifo p; timeout 0.3 cp p x; echo $?; ls", "124\n124\np\n"),
+            ("cp /proc/self/status s; [ -s s ] && echo full; cp -r /proc/version v; [ -s v ] && echo full", "full\nfull\n"),
+        ],
+    );
+}
+
+/// Files are opened once, so nothing that comes through a named pipe is lost; a pipe met in a folder is not waited for; and what comes slowly is passed on at once.
+#[cfg(target_os = "linux")]
+#[test]
+fn pipes_with_names() {
+    scripts_print(
+        "named_pipes",
+        &[
+            ("mkfifo p; printf 'b\\na\\n' > p & sort p; printf '1\\n3\\n' > p & echo 2 | sort -m p -", "a\nb\n1\n2\n3\n"),
+            ("mkfifo p q; echo a > p & echo b > q & cat p q; echo c > p & wc -l p; echo d > p & head -n 1 p", "a\nb\n1 p\nd\n"),
+            (
+                "mkdir d; mkfifo d/p; echo x > d/f; timeout 5 grep -r x d; echo $?; timeout 5 grep -D skip x d/p; echo $?; echo xy > d/p & grep x d/p",
+                "d/f:x\n0\n1\nxy\n",
+            ),
+            ("rg x <(echo ax) | sed 's/[0-9][0-9]*/N/'; echo bx | rg x /dev/stdin; echo x > f; rg x f", "/dev/fd/N:ax\n/dev/stdin:bx\nx\n"),
+            ("{ echo 1; sleep 1; echo 2; } | head -n 2 | { read a; echo $a; read -t 0.1 b || echo later; }", "1\nlater\n"),
+            ("{ echo 1; sleep 1; echo 2; } | tail -n +1 | { read a; echo $a; read -t 0.1 b || echo later; }", "1\nlater\n"),
+        ],
+    );
+}
+
+/// Commands read many small files, name each that can't be read, and go on.
+#[test]
+fn many_files_of_which_some_cannot_be_read() {
+    scripts_print(
+        "many_files",
+        &[
+            (
+                "mkdir d; for i in {101..140}; do echo $i > d/$i; done; mkdir d/115x; wc -l d/* | tail -n 1; head -qn 1 d/1[13]* 2> /dev/null | wc -l; cat d/11[4-6]*; echo $?",
+                "wc: d/115x: Is a directory\n     40 total\n20\n114\n115\ncat: d/115x: Is a directory\n116\n1\n",
+            ),
+            (
+                "echo a > f; echo b > g; grep -h . f none g; sed -n '$p' f none g; awk 'FNR == 1' f g; sort -m g f; cut -c1 f none; uniq -c f; tr a b < f",
+                "a\ngrep: none: No such file or directory\nb\nsed: can't read none: No such file or directory\nb\na\nb\na\nb\na\ncut: none: No such file or directory\n      1 a\nb\n",
+            ),
+            (
+                "echo a > f; echo b > g; { grep -c . f none g; wc -l f none g; head -qn 1 f none g; tail -qn 1 f none g; } 2>&1 | cat",
+                "f:1\ngrep: none: No such file or directory\ng:1\n1 f\nwc: none: No such file or directory\n1 g\n2 total\na\nhead: cannot open 'none' for reading: No such file or directory\nb\na\ntail: cannot open 'none' for reading: No such file or directory\nb\n",
+            ),
+            (
+                "echo a > f; echo b > g; column f none g; echo $?; seq 100000 | head -n 90000 | head -n 1; echo ${PIPESTATUS[1]}",
+                "column: none: No such file or directory\na\tb\n1\n1\n141\n",
+            ),
+            (
+                "for i in {1..30}; do echo $i > s$i; done; sort -nm s* | tr '\\n' ' '",
+                &(1..=30).map(|i| format!("{i} ")).collect::<String>(),
+            ),
+        ],
+    );
+}
+
+/// `du` counts blocks, holes, folders that can be read only one at a time and more files than one reader takes; `df` and `find` know what is mounted.
+#[cfg(target_os = "linux")]
+#[test]
+fn space_on_linux() {
+    scripts_print(
+        "space",
+        &[
+            (
+                "mkdir d; head -c 100000 /dev/urandom > d/a; truncate -s 20M d/h; [ $(du -B512 d/a | cut -f1) = $(stat -c %b d/a) ] && echo blocks; \
+              [ $(du d/h | cut -f1) -lt 100 ] && echo holes; du -b d/h | cut -f1",
+                "blocks\nholes\n20971520\n",
+            ),
+            (
+                "for i in 1 2 3; do mkdir -p m/$i/s; (cd m/$i/s; seq 5000 | xargs touch); done; du --inodes -S m | sort -k2; ln m/1/s/1 m/2/one; du --inodes -s m; [ $(du -s m | cut -f1) = $(du m | tail -n 1 | cut -f1) ] && echo same",
+                "1\tm\n1\tm/1\n5001\tm/1/s\n1\tm/2\n5001\tm/2/s\n1\tm/3\n5001\tm/3/s\n15007\tm\nsame\n",
+            ),
+            (
+                "a=$(printf 'x%.0s' {1..200}); (for i in {1..18}; do mkdir $a; cd $a; done; echo 12345 > f); du -b $a | tail -n 1 | cut -f1; du $a | wc -l; find $a | wc -l",
+                "6\n18\n19\n",
+            ),
+            ("mkdir -p w/{1..30}/{1..5}; (ulimit -n 14; du --inodes -s w; echo $?)", "181\tw\n0\n"),
+            (
+                "timeout 0.01 du / > /dev/null 2>&1; echo $?; du -a /usr 2> /dev/null | head -n 1 > /dev/null; echo ${PIPESTATUS[0]}",
+                "124\n141\n",
+            ),
+            ("df --output=fstype,target /proc | tail -n 1; df -t proc /proc | wc -l; df -a | grep -c ' /proc$'", "proc /proc\n2\n1\n"),
+            (
+                "[ $(df --output=size -B1 . | tail -n 1) -gt 0 ] && echo size; [ $(df --output=itotal . | tail -n 1) != x ] && echo files; df /dev/null | wc -l",
+                "size\nfiles\n2\n",
+            ),
+            (
+                "find /proc -maxdepth 0 -fstype proc; find /proc -maxdepth 0 -printf '%F\\n'; find . -maxdepth 0 -fstype proc; [ $(find . -maxdepth 0 -printf %F) = $(df --output=fstype . | tail -n 1) ] && echo same",
+                "/proc\nproc\nsame\n",
+            ),
+            (
+                "printf hi > f; du -bL /dev/stdin < f; du -bD /dev/fd/3 3< f; du /dev/stdin < f; [ \"$(df --output=target /dev/stdin < f)\" = \"$(df --output=target f)\" ] && echo same; echo a | du -bL /dev/stdin",
+                "2\t/dev/stdin\n2\t/dev/fd/3\n0\t/dev/stdin\nsame\n0\t/dev/stdin\n",
+            ),
+        ],
+    );
+}
+
+/// Several threads search for one `grep`, and its results, messages and status are those of one that goes from file to file.
+#[test]
+fn grep_with_several_threads_keeps_the_order() {
+    // @param first: the first number. @param last: the last one.
+    let lines = |first: usize, last: usize| (first..=last).map(|i| format!("d/{i}:x{i}\n")).collect::<String>();
+    scripts_print(
+        "grep_threads",
+        &[
+            (
+                "mkdir d; for i in {1001..1300}; do echo x$i > d/$i; done; grep x d/*; grep -r x d/1[01]* none d/12*; echo $?",
+                &format!("{}{}grep: none: No such file or directory\n{}2\n", lines(1001, 1300), lines(1001, 1199), lines(1200, 1299)),
+            ),
+            (
+                "mkdir d; for i in {1001..1300}; do echo x$i > d/$i; done; grep -c x4 d/* | grep -c :0; grep -q x1200 d/* none; echo $?; grep -q y d/*; echo $?; grep -L x1 d/* | wc -l; grep -rh x d | sort | md5sum; cat d/* | md5sum",
+                "300\n0\n1\n0\n8a354428003b1d3763a767dc976ebd97  -\n8a354428003b1d3763a767dc976ebd97  -\n",
+            ),
+            (
+                "mkdir d; for i in {101..140}; do printf 'a\\nx\\nb\\n' > d/$i; done; grep -hC1 x d/* | uniq -c | sort | uniq -c; grep -hzC1 x d/* | tr '\\0' 0 | tail -c 9; echo hello | grep -c l d/1* - d/101 | tail -n 2; grep -P '(?<=a)x' d/*; echo $?",
+                "     39       1 --\n     40       1 a\n     40       1 b\n     40       1 x\n-\na\nx\nb\n0(standard input):1\nd/101:0\n1\n",
+            ),
+            (
+                "mkdir d; for i in {101..140}; do seq 100000 > d/$i; done; grep -r 1 d | head -n 1 | wc -l; echo ${PIPESTATUS[0]}",
+                "1\n141\n",
+            ),
+        ],
+    );
+}
+
+/// The names of open files reach what the shell has open, not what this process has, in tests, redirections and arguments.
+#[test]
+fn names_of_open_files() {
+    scripts_print(
+        "open_files",
+        &[
+            (
+                "echo err > /dev/stderr; echo out > /dev/stdout; echo two | cat /dev/stdin; echo a > f; cat /dev/fd/3 3< f",
+                "err\nout\ntwo\na\n",
+            ),
+            (
+                "echo x | [ -p /dev/stdin ]; echo $?; [ -p /dev/stdin ] < /dev/null; echo $?; echo a > f; [ -f /dev/stdin ] < f; echo $?; [ -e /dev/fd/7 ]; echo $?; [[ -e /dev/null ]]; echo $?",
+                "0\n1\n0\n1\n0\n",
+            ),
+            ("printf 'a\\nb\\nc\\n' > f; { read x; cat /dev/stdin; } < f; cat f | { read x; cat /dev/stdin; }", "a\nb\nc\nb\nc\n"),
+            ("echo 'echo $1' | bash /dev/stdin one; echo b | grep -f /dev/stdin /dev/fd/4 4<<< abc", "one\nabc\n"),
+        ],
+    );
+}
+
+/// The commands of `<(…)` and `>(…)` run beside the one whose words they are in, which gets names it can open.
+#[test]
+fn process_substitutions() {
+    scripts_print(
+        "beside",
+        &[
+            ("diff <(printf 'a\\nb\\n') <(printf 'a\\nc\\n'); cat <(echo a) <(echo b)", "2c2\n< b\n---\n> c\na\nb\n"),
+            (
+                "while read -r x; do n=$((n + x)); done < <(seq 4); echo $n; echo abc > f; grep -f <(echo b) f; grep --file=<(echo c) f",
+                "10\nabc\nabc\n",
+            ),
+            (
+                "echo a > >(cat > f); wait; cat f; seq 3 | tee >(wc -l > n) > /dev/null; until [ -s n ]; do sleep 0.01; done; cat n",
+                "a\n3\n",
+            ),
+            ("head -n 1 <(yes); echo $((1<(2))); echo \"<(a)\" '<(b)'", "y\n1\n<(a) <(b)\n"),
+            (
+                "f() { cat \"$1\" \"$2\"; }; f <(echo 1) <(cat <(echo 2)); { echo out; echo err >&2; } 2> >(sed 's/^/2: /') | cat",
+                "1\n2\nout\n2: err\n",
+            ),
+        ],
+    );
+}
+
+/// `du` counts a file of several names once and goes into no junction, `df` shows the drives, and paths may have any length.
+#[cfg(windows)]
+#[test]
+fn space_on_windows() {
+    let deep = format!("d/{}", ["a".repeat(100), "b".repeat(100), "c".repeat(100)].join("/"));
+    scripts_print(
+        "space",
+        &[
+            (
+                &format!("mkdir -p {deep}; printf 12345 > {deep}/f; du -b d | tail -n 1; du -ab d | wc -l; du -b {deep}/f | cut -f1"),
+                "5\td\n5\n5\n",
+            ),
+            (
+                "mkdir a b; printf 12345 > a/f; ln a/f a/g; ln a/f b/h; du -bs a b; du -bsl a b; du --inodes -s a",
+                "5\ta\n0\tb\n10\ta\n5\tb\n2\ta\n",
+            ),
+            (
+                "mkdir a; printf 123 > a/f; cmd //c 'mklink /J j a' > /dev/null; mkdir k; mv j k; du -ab k | wc -l; du -abL k | grep -c '^3'; rm k/j; cat a/f",
+                "2\n3\n123",
+            ),
+            (
+                "head -c 1000000 /dev/urandom > f; [ $(du -k f | cut -f1) -ge 976 ] && echo blocks; for i in 1 2 3; do mkdir -p m/$i; (cd m/$i; seq 2000 | xargs touch); done; du --inodes -s m",
+                "blocks\n6004\tm\n",
+            ),
+            (
+                "df . | tail -n 1 | grep -c ' [A-Za-z]:/$'; [ \"$(df --output=target . | tail -n 1)\" = \"$(df --output=source . | tail -n 1)/\" ] && echo drive; df | tail -n +2 | grep -c \"^$(df --output=source . | tail -n 1) \"",
+                "1\ndrive\n1\n",
+            ),
+            (
+                "[ $(find . -maxdepth 0 -printf %F) = $(df --output=fstype . | tail -n 1) ] && echo same; df --total . | wc -l; df -i . > /dev/null; echo $?; df no; echo $?",
+                "same\n3\n0\ndf: no: No such file or directory\n1\n",
+            ),
+            (
+                "mkdir d; echo 1 > d/f; ln -s d/f l; stat -c %s l; du -b l; ls -l l | cut -d' ' -f5; find l -printf '%s\\n'; stat d/f/x; du d/f/x; ls d/f/x; echo $?",
+                "3\n3\tl\n3\n3\nstat: cannot stat 'd/f/x': Not a directory\ndu: cannot access 'd/f/x': Not a directory\nls: cannot access 'd/f/x': Not a directory\n2\n",
+            ),
+        ],
+    );
+}
+
+/// A program of Windows, which cannot open the name of a pipe, gets that of a file.
+#[cfg(windows)]
+#[test]
+fn process_substitutions_for_windows_programs() {
+    scripts_print(
+        "beside_programs",
+        &[
+            ("findstr.exe b <(printf 'abc\\r\\nx\\r\\n') | tr -d '\\r'", "abc\n"),
+            ("cmd.exe //c type <(echo typed) 2> /dev/null", "typed\n"),
+            ("cmd /c echo one | tr -d '\\r'; cmd //c echo two | tr -d '\\r'", "one\ntwo\n"),
+            ("echo 1 > f; find /dev/stdin -type f < f; cp -r /dev/stdin g < f; cat g", "/dev/stdin\n1\n"),
+        ],
+    );
+}
+
+/// Under job control a script hears of a job's end once it waited for a program, and a signal to a job is for its whole group.
+#[cfg(target_os = "linux")]
+#[test]
+fn job_control_in_scripts() {
+    scripts_print(
+        "job_control",
+        &[
+            ("set -m; (exit 3) & /bin/sleep 0.2; echo a; jobs; wait $!; echo $?", "[1]+  Exit 3                  ( exit 3 )\na\n3\n"),
+            (
+                "set -m; { /bin/sleep 9; echo no; } & /bin/sleep 0.2; kill -INT %1; wait $!; echo $?",
+                "[1]+  Interrupt               { /bin/sleep 9; echo no; }\n130\n",
+            ),
+            (
+                "set -m; { sleep 9; echo no; } & /bin/sleep 0.2; kill -TERM -$!; wait $!; echo $?",
+                "[1]+  Terminated              { sleep 9; echo no; }\n143\n",
+            ),
+        ],
+    );
+}
+
+/// Names of any length, by other letters too, and with what a file has beside its content.
+#[cfg(windows)]
+#[test]
+fn copies_on_windows() {
+    let deep = format!("d/{}", ["a".repeat(100), "b".repeat(100), "c".repeat(100)].join("/"));
+    scripts_print(
+        "copies",
+        &[
+            (
+                &format!(
+                    "mkdir -p {deep}; echo 1 > f; cp f {deep}/g; cat {deep}/g; ls -l {deep} | wc -l; stat -c %s {deep}/g; cp -r d e; mv e/a* x; find x -type f | wc -l"
+                ),
+                "1\n2\n2\n1\n",
+            ),
+            (
+                "echo 1 > foo; mv foo FOO; ls; mkdir bar; mv bar Bar; ls; cp FOO foo; echo $?",
+                "FOO\nBar\nFOO\ncp: 'FOO' and 'foo' are the same file\n1\n",
+            ),
+            ("echo 1 > one; echo more > one:side; cp one two; cat two:side; mv two six; cat six:side", "more\nmore\n"),
+            (
+                "echo 1 > f; chmod 444 f; cp f g; [ -w g ] || echo kept; cp f g; cp -f f g; cat g; mv -f f g; ls",
+                "kept\ncp: cannot create regular file 'g': Permission denied\n1\ng\n",
+            ),
+            (
+                "mkdir -p d/e; echo 1 > d/f; mv d D/; ls; cp -r D d; find D | sort; echo hi | cp /dev/stdin /dev/stdout | cat",
+                "D\ncp: cannot copy a directory, 'D', into itself, 'd/D'\nD\nD/D\nD/D/e\nD/D/f\nD/e\nD/f\nhi\n",
+            ),
+            (
+                "echo 1 > f; cp f new/; mv f new/; cp f/ x; mkdir d; mv d new/; ls",
+                "cp: cannot create regular file 'new/': Not a directory\nmv: cannot move 'f' to 'new/': Not a directory\ncp: cannot stat 'f/': Not a directory\nf\nnew\n",
+            ),
+        ],
+    );
+}
+
+/// What a path through a file is told of: Windows itself finds nothing there, as if the folder were missing.
+#[test]
+fn a_path_through_a_file_is_no_folder() {
+    let named = [
+        "cat f/x",
+        "grep a f/x",
+        "grep -r a f/x",
+        "wc -l f/x",
+        "sort f/x",
+        "uniq f/x",
+        "cut -c1 f/x",
+        "sed p f/x",
+        "sed -i p f/x",
+        "awk 1 f/x",
+        "cmp f f/x",
+        "diff f f/x",
+        "gzip f/x",
+        "gzip -d f/x",
+        "file f/x",
+        "tar cf o f/x",
+        "tar xf f/x",
+        "xargs -a f/x echo",
+        "jq . f/x",
+        "head f/x",
+        "tail f/x",
+        "ls f/x",
+        "stat f/x",
+        "find f/x",
+        "find f -newer f/x",
+        "du f/x",
+        "df f/x",
+        "rm f/x",
+        "mkdir f/x",
+        "cp f/x g",
+        "mv f/x g",
+        "cp f f/x",
+        "ln f/x g",
+        "ln -s f f/x",
+        "touch f/x",
+        "realpath f/x/y",
+        "sort -o f/x f",
+        "uniq f f/x",
+        "sed 'w f/x' f",
+        "awk '{ print > \"f/x\" }' f",
+        "tr a b < f/x",
+        "echo a > f/x",
+        "tee f/x < /dev/null",
+        "echo a >> f/x",
+        "cd f/x",
+        "cd f",
+        ". f/x",
+        "bash f/x",
+        "f/x",
+        "env f/x",
+        "nohup f/x",
+        "timeout 1 f/x",
+        "xargs f/x < f",
+        "find f -exec f/x \\;",
+        "env -C f/x pwd",
+        "date -r f/x",
+    ];
+    let dir = fresh_dir("below_a_file");
+    let mut others = Vec::new();
+    for cmd in named {
+        let o = lajush_in(&dir, &["run", &format!("exec 2>&1; echo b > f; {cmd}")]);
+        if !o.stdout.contains("Not a directory") || o.stdout.contains("No such file") {
+            others.push(format!("{cmd}: {:?} [{:?}]", o.stdout, o.code));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+}
+
+/// A folder given for a file is named as one: Windows itself only refuses to open it.
+#[test]
+fn a_folder_is_named_where_a_file_is_wanted() {
+    let named = [
+        "cat d",
+        "cat < d",
+        "env --env0-from=d true",
+        "find -files0-from d",
+        "find . -fprint d",
+        "sort d",
+        "sort -R --random-source=d f",
+        "sort -o d f",
+        "awk -f d f",
+        "awk -i d 1 f",
+        "patch -i d f",
+        "grep a d",
+        "grep -f d f",
+        "uniq d",
+        "uniq f d",
+        "wc d",
+        "cut -c1 d",
+        "sed p d",
+        "sed -f d f",
+        "sed 'w d' f",
+        "head d",
+        "tail d",
+        "tr a b < d",
+        "wc --files0-from=d",
+        "du --files0-from=d",
+        "date -f d",
+        "cmp d f",
+        "comm f d",
+        "join f d",
+        "paste f d",
+        "column d",
+        "rev d",
+        "strings d",
+        "echo a | tee d",
+        "echo a > d",
+        "echo a >> d",
+        "base64 d",
+        "base32 -d d",
+        "sum d",
+        "od d",
+        "bash d",
+        "dos2unix d",
+        "shuf d",
+        "shuf -o d f",
+        "nl d",
+        "tac d",
+        "fold d",
+        "fmt d",
+        "expand d",
+        "unexpand d",
+        "truncate -s 1 d",
+        "du -X d .",
+        "rg -f d f",
+        "yq . d",
+        "jq . d",
+        "iconv -f utf8 -t latin1 d",
+        "xxd d",
+    ];
+    let dir = fresh_dir("folder_for_file");
+    let mut others = Vec::new();
+    for cmd in named {
+        let o = lajush_in(&dir, &["run", &format!("exec 2>&1; mkdir -p d; echo b > f; {cmd}")]);
+        if !o.stdout.contains("Is a directory") || o.code == Some(0) {
+            others.push(format!("{cmd}: {:?} [{:?}]", o.stdout, o.code));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+}
+
+/// Programs that `env`, `command`, `nohup` and a subshell start with `&` have the number that `$!` gives, and are ended by it.
+#[cfg(unix)]
+#[test]
+fn the_number_of_a_job_is_that_of_its_program() {
+    scripts_print(
+        "job_numbers",
+        &[
+            (
+                "for by in '' env 'env A=1' command nohup 'nohup env'; do $by sh -c 'echo $$ > p' & wait; [ $! = $(cat p) ] && echo one; done",
+                "one\none\none\none\none\none\n",
+            ),
+            ("{ (cd / && exec sleep 9) & kill $!; wait $!; } 2> /dev/null; echo $?", "143\n"),
+            ("(sh -c 'echo $$ > p') & wait; [ $! = $(cat p) ] && echo one", "one\n"),
+        ],
+    );
+}
+
+/// What a command prints beside its program's own output does not depend on which of lajush's tools `env` runs.
+#[test]
+fn env_runs_the_tools_of_lajush() {
+    scripts_print(
+        "env_tools",
+        &[
+            (
+                "PATH=/nowhere; echo 'b a' > f; env du -b f; env LC_ALL=C sort f; env -i cat f; env wc -w < f; env nohup env cat f",
+                "4\tf\nb a\nb a\n2\nb a\n",
+            ),
+            (
+                "PATH=/nowhere; mkdir d; [[ $(env -C d pwd) = */d ]] && echo d; env nosuch; echo $?",
+                "d\nenv: 'nosuch': No such file or directory\n127\n",
+            ),
+            ("f() { echo no; }; export -f f; env f; echo $?", "env: 'f': No such file or directory\n127\n"),
+            ("[ $(uname -m) = $(arch) ] && echo same; [ $(nproc) -gt 0 ] && echo some", "same\nsome\n"),
+        ],
+    );
+}
+
+/// Scripts tell Windows by the answers of `uname`, which are those of Git's bash, and by `$OSTYPE`, which is the `msys` that it has said up to Git 2.55; since then it says `cygwin`.
+#[cfg(windows)]
+#[test]
+fn the_system_is_named_as_in_git_bash() {
+    let script = "uname -s; uname -o; uname | cut -d- -f1";
+    let git = Command::new(r"C:\Program Files\Git\bin\bash.exe").args(["-c", script]).output().expect("Git is there on the runners");
+    let own = lajush_in(&fresh_dir("system_name"), &["run", script]);
+    assert_eq!(own.stdout, String::from_utf8_lossy(&git.stdout), "{}", String::from_utf8_lossy(&git.stderr));
+    let own = lajush_in(&fresh_dir("system_type"), &["run", "echo $OSTYPE ${MACHTYPE#*-}"]);
+    assert_eq!(own.stdout, "msys pc-msys\n");
+}
+
+/// Windows tells files apart, whose they are and whether one changed since it was read, in ways of its own.
+#[cfg(windows)]
+#[test]
+fn file_tests_on_windows() {
+    scripts_print(
+        "file_tests",
+        &[
+            (
+                "echo 1 > f; cp f g; ln f h; mkdir d; for x in f F ./f h g d none; do [ f -ef $x ]; echo $?; done; [[ d -ef d/. ]]; echo $?; [ none -ef none ]; echo $?",
+                "0\n0\n0\n0\n1\n1\n1\n0\n1\n",
+            ),
+            (
+                "echo 1 > f; mkdir d; for x in f d none; do [ -O $x ]; echo $?; [ -G $x ]; echo $?; done; [ -O /c/Windows/System32/ntdll.dll ]; echo $?",
+                "0\n0\n0\n0\n1\n1\n1\n",
+            ),
+            (
+                "echo 1 > f; touch -a -d 2001-01-01 f; [ -N f ]; echo $?; touch -m -d 2000-01-01 f; [ -N f ]; echo $?; [[ -N none ]]; echo $?",
+                "0\n1\n1\n",
+            ),
+        ],
+    );
 }
 
 /// Windows finds a file by other letters too; `realpath` and `readlink -f` say how its folder writes it.
@@ -4588,18 +5131,13 @@ fn kill_sends_the_signal_asked_for() {
     let bad = outcomes_differ(
         &d,
         &[
-            ("sh -c 'kill $$'; echo $?", "143\n", "Terminated: sh -c 'kill $$'\n", 0),
+            ("sh -c 'kill $$'; echo $?", "143\n", "Terminated\n", 0),
             ("sh -c 'kill -HUP $$'; echo $?", "129\n", "Hangup: sh -c 'kill -HUP $$'\n", 0),
             ("sh -c 'kill -n 9 $$'; echo $?", "137\n", "Killed: sh -c 'kill -n 9 $$'\n", 0),
             ("trap 'echo got $?' TERM; false; kill $$; echo after $?", "got 0\nafter 0\n", "", 0),
             ("trap 'echo bye; exit 3' USR1; kill -USR1 $$; echo after", "bye\n", "", 3),
             ("trap '' TERM; kill $$; echo after", "after\n", "", 0),
-            (
-                "sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'; echo $?",
-                "out\n143\n",
-                "Terminated: sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'\n",
-                0,
-            ),
+            ("sh -c 'trap \"trap - TERM; echo out; kill \\$\\$\" TERM; kill $$; echo after'; echo $?", "out\n143\n", "Terminated\n", 0),
             ("kill -CHLD $$; echo alive", "alive\n", "", 0),
             ("kill -l RTMIN 36 63 65; echo $?", "34\nRTMIN+2\nRTMAX-1\n1\n", "kill: 65: invalid signal specification\n", 0),
         ],
@@ -4658,15 +5196,15 @@ fn job_commands_answer_as_bash_does() {
         ),
         (format!("{two}jobs -n; jobs -n; echo $?"), format!("{first}{second}0\n"), String::new()),
         ("sleep 0.1 & sleep 5 & wait %1; jobs".into(), "[2]+  Running                 sleep 5 &\n".into(), String::new()),
-        ("sleep 0.1 & sleep 0.6; jobs; sleep 5 & jobs".into(), "[2]+  Running                 sleep 5 &\n".into(), String::new()),
+        ("sleep 0.1 & sleep 0.6; jobs; sleep 5 & jobs".into(), "[1]+  Running                 sleep 5 &\n".into(), String::new()),
         ("sleep 0.1 & wait; sleep 5 & jobs".into(), "[1]+  Running                 sleep 5 &\n".into(), String::new()),
         ("jobs %4; echo $?; jobs -q; echo $?".into(), "1\n2\n".into(), format!("jobs: %4: no such job\njobs: -q: invalid option\n{usage}")),
         (format!("{two}jobs %sl; echo $?"), "1\n".into(), "jobs: sl: ambiguous job spec\njobs: %sl: no such job\n".into()),
-        ("set -m; (exit 3) & sleep 0.4; jobs; jobs".into(), "[1]+  Exit 3                  ( exit 3 )\n".into(), String::new()),
+        ("set -m; (exit 3) & sleep 0.4; jobs; jobs".into(), String::new(), "[1]+  Exit 3                  ( exit 3 )\n".into()),
         ("set -m; sleep 0.1 & wait; echo $?".into(), "0\n".into(), "[1]+  Done                    sleep 0.1\n".into()),
         (format!("{spin}(exit 3) & spin; jobs -r; jobs; echo -; jobs %1; echo $?"), format!("{three}-\n1\n"), "jobs: %1: no such job\n".into()),
         (format!("{spin}(exit 3) & spin; jobs -p > ids; read p < ids; jobs; wait $p; echo $?"), format!("{three}3\n"), String::new()),
-        (format!("{spin}(exit 3) & spin; (:); jobs; jobs -p; (exit 3) & spin; cat < /dev/null; jobs; wait %1; echo $?"), "3\n".into(), String::new()),
+        (format!("{spin}(exit 3) & spin; (:); jobs; jobs -p; (exit 3) & spin; cat < /dev/null; jobs; wait %1; echo $?"), "127\n".into(), "wait: %1: no such job\n".into()),
         (
             format!("{spin}(exit 3) & spin; sleep 5 & jobs; echo -; jobs"),
             "[1]   Exit 3                  ( exit 3 )\n[2]+  Running                 sleep 5 &\n-\n[2]+  Running                 sleep 5 &\n".into(),
@@ -4684,7 +5222,7 @@ fn job_commands_answer_as_bash_does() {
         ),
         ("(exit 3) & wait %1; echo $?; wait %1; echo $?".into(), "3\n127\n".into(), "wait: %1: no such job\n".into()),
         ("(exit 3) & jobs -p > ids; read p < ids; wait $p; echo $?; wait $p; echo $?".into(), "3\n3\n".into(), String::new()),
-        ("(exit 3) & jobs -p > ids; read p < ids; wait; wait $p 2> /dev/null; echo $?".into(), "127\n".into(), String::new()),
+        ("(exit 3) & p=$!; wait; wait $p 2> /dev/null; echo $?".into(), "127\n".into(), String::new()),
         ("(exit 3) & wait %1 %2; echo $?; wait; echo $?".into(), "127\n0\n".into(), "wait: %2: no such job\n".into()),
         (
             "wait 999999999; echo $?; wait abc; echo $?; wait -x; echo $?".into(),
@@ -4779,6 +5317,25 @@ fn a_busy_command_ends_with_its_job() {
     rows.extend(left.iter().map(|script| (script.as_str(), "over\na\n", "", 0)));
     let bad = own_tools_differ(&d, &rows);
     assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
+
+/// `docs/commands.md` lists every command the shell has, and no other.
+#[test]
+fn the_documentation_names_every_command() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs").join("commands.md")).unwrap();
+    let section = text.split("## Every command, by name").nth(1).and_then(|rest| rest.split("\n## ").next()).unwrap();
+    let mut listed: Vec<&str> = Vec::new();
+    for line in section.lines().filter(|line| line.starts_with("- **") && (cfg!(windows) || !line.contains("on Windows only"))) {
+        let names = line.rsplit_once(": ").unwrap().1.trim_end_matches('.');
+        listed.extend(names.split(", ").map(|name| name.trim_matches('`')));
+    }
+    let answer = lajush_in(&command_fixtures("documented"), &["run", "compgen -k; echo .; PATH=; compgen -c"]).stdout;
+    let (keywords, all) = answer.split_once("\n.").unwrap();
+    let mut has: Vec<&str> = all.lines().filter(|name| !name.is_empty() && !keywords.lines().any(|word| word == *name)).collect();
+    listed.sort_unstable();
+    has.sort_unstable();
+    has.dedup();
+    assert_eq!(listed, has);
 }
 
 /// `patch` applies unified and normal diffs as GNU patch 2.7 does: `-p`,
@@ -6440,4 +6997,115 @@ fn a_closed_reader_gives_the_sigpipe_status() {
         "set -o pipefail; seq 1 1000000 | head -1; echo $?; yes | head -c 2 >/dev/null; seq 1 1000000 | head -1 >/dev/null; echo ${PIPESTATUS[0]}",
     );
     assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "1\n141\n141\n", ""));
+}
+
+/// Text with the same opening and closing around it many times. @param n: how many times. @param open: what opens. @param middle: what stands inside. @param close: what closes.
+fn nest(n: usize, open: &str, middle: &str, close: &str) -> String {
+    format!("{}{middle}{}", open.repeat(n), close.repeat(n))
+}
+
+/// Functions, `eval`, brackets and long sums go as deep as bash lets them, and further.
+#[test]
+fn what_nests_goes_as_deep_as_in_bash() {
+    for (command, printed) in [
+        ("f() { ((n--)) && f; }; n=5000; f; echo $n".to_owned(), "-1"),
+        ("f() { if [ $1 -gt 0 ]; then f $(($1-1)); else echo ${#FUNCNAME[@]}; fi; }; f 4000".into(), "4002"),
+        ("x='((n--)) && eval \"$x\"'; n=3000; eval \"$x\"; echo $n".into(), "-1"),
+        (format!("echo $(({}0))", "1+".repeat(50_000)), "50000"),
+        (nest(1000, "{ ", "echo in", "; }"), "in"),
+        (nest(1000, "if true; then ", "echo in", "; fi"), "in"),
+        (nest(500, "case a in a) ", "echo in", ";; esac"), "in"),
+        (format!("echo $(({}))", nest(3000, "(", "7", ")")), "7"),
+        (format!("[[ {} ]]; echo $?", nest(3000, "( ", "a", " )")), "0"),
+        (format!("echo ${{{}y{}}}", "x:-${".repeat(200), "}".repeat(200)), ""),
+    ] {
+        let o = run_long("nests", &command);
+        let shown: String = command.chars().take(80).collect();
+        assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{shown}");
+    }
+}
+
+/// What never comes to its end is told so, and the shell goes on.
+#[test]
+fn endless_nesting_is_an_error() {
+    for (command, error, printed) in [
+        ("f() { f; }; f; echo no", "f: maximum function nesting level exceeded (7000)", ""),
+        ("FUNCNEST=20; f() { f; }; f; echo no", "f: maximum function nesting level exceeded (20)", ""),
+        ("x='eval \"$x\"'; eval \"$x\"; echo on", "eval: maximum eval nesting level exceeded (7000)", "on\n"),
+        ("echo '. ./self.sh' > self.sh; . ./self.sh; echo on", "./self.sh: maximum source nesting level exceeded (7000)", "on\n"),
+        ("f() { (f); }; f; echo on", "commands nested too deeply", "on\n"),
+    ] {
+        let o = run("endless", command);
+        assert!(o.stderr.contains(error), "{command}: {}", o.stderr);
+        assert_eq!(o.stdout, printed, "{command}");
+    }
+}
+
+/// A built-in's own language nests as deep, or says that it does not; it never ends the shell.
+#[test]
+fn nested_programs_of_the_tools() {
+    for (command, printed) in [
+        (format!("awk 'BEGIN {{ print {} }}'", nest(10_000, "(", "7", ")")), "7"),
+        (format!("awk 'BEGIN {{ {} }}'", nest(10_000, "{", "print 7", "}")), "7"),
+        (format!("awk 'BEGIN {{ {} print 7 }}'", "if (1) ".repeat(5000)), "7"),
+        (format!("awk 'BEGIN {{ print 7{} }}'", "+0".repeat(20_000)), "7"),
+        (format!("awk 'BEGIN {{ print length({}) }}'", "a ".repeat(20_000) + "7"), "1"),
+        (format!("echo 1 | awk '{{ print {} }}'", nest(10_000, "$(", "1", ")")), "1"),
+        ("awk 'function f(n) { return n ? 1 + f(n - 1) : 0 } BEGIN { print f(50000) }'".into(), "50000"),
+        (format!("jq -n '{}'", nest(5000, "(", "7", ")")), "7"),
+        (format!("jq -n '7{}'", "+0".repeat(20_000)), "7"),
+        (format!("echo 7 | sed -n '{}'", nest(10_000, "{", "p", "}")), "7"),
+        (format!("echo 7 | grep -E '{}'", nest(1000, "(", "7", ")")), "7"),
+        (format!("echo 6 | sed -E 's/{}/7/'", nest(1000, "(", "6", ")")), "7"),
+        (format!("echo 66 | sed -E 's/{}\\1/7/'", nest(1000, "(", "6", ")")), "7"),
+        (format!("echo 767 | grep -oE '{}'", nest(1000, "(", "6", ")?") + "6"), "6"),
+        (format!("echo 7 | awk '/{}/'", nest(1000, "(", "7", ")+")), "7"),
+        (format!("find . -maxdepth 0 -regextype posix-extended -regex '{}'", nest(1000, "(", "[.]", ")*")), "."),
+        (format!("find . -maxdepth 0 {}", nest(5000, "\\( ", "-true", " \\)")), "."),
+        (format!("find . -maxdepth 0 {}-true", "! ".repeat(10_000)), "."),
+        (format!("find . -maxdepth 0 -false{}", " -o -true".repeat(10_000)), "."),
+        (format!("expr {}", nest(5000, "\\( ", "7", " \\)")), "7"),
+    ] {
+        let o = run_long("programs_nest", &command);
+        let shown: String = command.chars().take(80).collect();
+        assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{shown}");
+    }
+    for (command, code, error) in [
+        (format!("echo a | grep -E '{}'", nest(20_000, "(", "a", ")")), 2, "grep: Regular expression too big\n"),
+        ("awk 'function f() { return f() } BEGIN { f() }'".into(), 2, "awk: cmd. line:1: fatal: function `f': calls nested too deeply\n"),
+    ] {
+        let o = run_long("programs_nest", &command);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(code), "", error));
+    }
+}
+
+/// A command that goes through folders goes as deep as a path can lead, also on the short stack of a thread.
+#[cfg(unix)]
+#[test]
+fn folders_as_deep_as_a_path_can_lead() {
+    const DEEP: usize = 1500;
+    let dir = fresh_dir("deep_folders");
+    let mut path = dir.join("t");
+    std::fs::create_dir(&path).unwrap();
+    for _ in 0..DEEP {
+        path.push("a");
+        std::fs::create_dir(&path).unwrap();
+    }
+    std::fs::write(path.join("f"), "x\n").unwrap();
+    for (command, printed) in [
+        ("grep -rc x t | grep -c /f:1", "1"),
+        ("find t | wc -l", "1502"),
+        ("ls -R t | grep -c ^t", "1501"),
+        ("tree t | tail -n 1", "1501 directories, 1 file"),
+        ("tar cf - t | tar tf - | wc -l", "1502"),
+        ("zip -qr t.zip t; unzip -l t.zip | tail -n 1 | tr -s ' '", " 2 1502 files"),
+        ("diff -r t t; echo $?", "0"),
+        ("chmod -R u+w t; echo $?", "0"),
+        ("rg --files t | grep -c /f", "1"),
+        ("cp -a t u; echo $?; find u | wc -l; mv u v; rm -r v; echo $?", "0\n1502\n0"),
+        ("rm -r t; echo $?; ls", "0\nt.zip"),
+    ] {
+        let o = lajush_in(&dir, &["run", &format!("echo \"$({command})\"")]);
+        assert_eq!((o.code, o.stdout.trim_end(), o.stderr.as_str()), (Some(0), printed, ""), "{command}");
+    }
 }

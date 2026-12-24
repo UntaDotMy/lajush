@@ -1,0 +1,20 @@
+nohup echo a b
+nohup -- echo x
+nohup sh -c 'exit 7'; echo $?
+nohup false; echo $?
+nohup nosuch; echo $?
+nohup ./nosuch; echo $?
+echo x > f; nohup ./f; echo $?; nohup f/x; echo $?; rm f
+nohup /; echo $?
+nohup; echo $?
+nohup --; echo $?
+nohup -x; echo $?
+nohup --nosuch; echo $?
+nohup nohup echo b
+x=5 nohup sh -c 'echo $x'
+echo in | nohup cat
+nohup sh -c 'echo e >&2' 2>&1
+nohup sh -c 'kill -HUP $$; echo alive'; echo $?
+{ nohup sh -c 'kill -TERM $$; echo alive'; } 2>/dev/null; echo $?
+POSIXLY_CORRECT=1 nohup; echo $?
+nohup seq 3 > o; cat o; rm o

@@ -172,10 +172,17 @@ impl OpenFile {
 
     pub(crate) fn is_dir(&self) -> bool {
         match self {
-            Self::Stdin(_) | Self::Stdout(_) | Self::Stderr(_) => false,
+            Self::Stdin(_) | Self::Stdout(_) | Self::Stderr(_) => {
+                sys::fs::path_of_open_file(self).is_some_and(|path| path.is_dir())
+            }
             Self::File(file) => file.metadata().is_ok_and(|m| m.is_dir()),
             Self::PipeReader(_) | Self::PipeWriter(_) | Self::Stream(_) => false,
         }
+    }
+
+    /// Returns whether it's a file with a content of its own, not a pipe or a device.
+    pub fn is_regular_file(&self) -> bool {
+        sys::fs::path_of_open_file(self).is_some_and(|path| path.is_file())
     }
 
     /// Checks if the open file is associated with a terminal.
@@ -268,6 +275,13 @@ impl std::io::Write for OpenFile {
             Self::PipeWriter(writer) => writer.as_ref().write(buf),
             Self::Stream(s) => s.write(buf),
         }
+    }
+
+    /// Writes the shell's text, in one go: each of its stand-ins as the byte it stands for
+    /// (see [`rawbytes`](crate::rawbytes)).
+    fn write_fmt(&mut self, text: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+        let text = text.to_string();
+        self.write_all(&crate::rawbytes::encode(&text))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

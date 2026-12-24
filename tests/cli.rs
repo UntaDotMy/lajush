@@ -49,15 +49,24 @@ fn unknown_arguments_print_usage_and_exit_2() {
     assert!(err.contains("lajush run [option]... <command>"), "{err}");
 }
 
+/// A lone UTF-16 surrogate, which only Windows can pass, is no text: a usage error, not an empty command.
+#[cfg(windows)]
 #[test]
-fn non_utf8_command_is_a_usage_error_not_an_empty_command() {
-    // A lone UTF-16 surrogate (Windows) or a stray byte (Unix) cannot be
-    // converted to UTF-8.
-    #[cfg(windows)]
+fn a_command_that_is_no_text_is_a_usage_error() {
     let bad = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xD800]);
-    #[cfg(unix)]
-    let bad = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![0xff]);
     let out = lajush().arg("run").arg(bad).output().expect("run lajush");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("usage: lajush"));
+}
+
+/// A byte that is not UTF-8 in a command stays that byte, as in bash; in place of a subcommand it is a usage error.
+#[cfg(unix)]
+#[test]
+fn a_command_keeps_its_bytes() {
+    let of = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec;
+    let out = lajush().arg("run").arg(of(b"printf %s 'a\xffb'".to_vec())).output().expect("run lajush");
+    assert_eq!((out.status.code(), out.stdout.as_slice()), (Some(0), b"a\xffb".as_slice()));
+    let out = lajush().arg(of(vec![0xff])).output().expect("run lajush");
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage: lajush"));
 }

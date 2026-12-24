@@ -1,6 +1,6 @@
 # File tools, archives and small commands
 
-Status: unreleased, on `dev` after v0.0.10
+Status: current for v0.0.11
 Owner role: Documentation
 Review date: 23 December 2026
 
@@ -93,9 +93,12 @@ Differences from GNU 3.12: names and values in messages stand between `'`, not c
 | `cmp` | Every option of GNU diffutils 3.12: see [`diff` and `cmp`](#diff-and-cmp). |
 | `column` | `-t` with `-s` and `-o`, `-c N`, `-x`, as util-linux. |
 | `cygpath` | Between `/c/dir/f`, `C:\dir\f` (`-w`) and `C:/dir/f` (`-m`), `-a`, `-p`, as MSYS2 for drive paths. |
+| `cp`, `mv` | Every option of GNU coreutils 9.12, its questions, messages and statuses; CI replays its recorded answers. A copy shares the file's blocks where the file system can (`--reflink=auto`), is made by the system otherwise, and keeps holes; `mv` to another file system copies and then removes. See [`cp` and `mv`](#cp-and-mv). |
 | `date` | Every option of GNU coreutils 9.12, texts for `-d`, `-f` and `-s` as GNU reads them (`next friday 10:00`, `3 days ago`, `@1700000000`, `TZ="Asia/Tokyo" 09:00`), and every conversion, flag and width of a format, in English whatever the locale. CI replays its recorded answers. `--debug` is left to the system's own `date`. Setting the clock (`-s`, `MMDDhhmm`) takes the same rights as it does there. |
+| `df` | Every option of GNU coreutils 9.12; CI replays its recorded answers. Without operands `devtmpfs` and `squashfs` are left out besides what GNU leaves out, as Ubuntu's does: `-a` shows them. On Windows each drive is a file system (`C:`, mounted on `C:/`), and so is a volume that is mounted on a folder; its type is in small letters (`ntfs`), a drive of the network counts as remote for `-l`, and there are no numbers of files (`-i` prints `-`). |
 | `diff` | Every option of GNU diffutils 3.12 but `-l`: see [`diff` and `cmp`](#diff-and-cmp). |
 | `dos2unix`, `unix2dos` | Files in place, or a filter without files; `-q`. A file with a NUL byte is skipped. |
+| `du` | Every option of GNU coreutils 9.12, folders in the order GNU lists them, however deep they are; CI replays its recorded answers. Several folders are read at a time, which changes nothing but the time it takes. On Windows a file's size on disk is what the drive says (compressed and sparse files take less), a file of several names counts once, and a junction is a link: it is counted and not entered. The sizes are those in the folder's entry, which Windows brings up to date when a file that is open for writing is closed. |
 | `fd` | Every option of fd 10.5.2, with its statuses and messages (not the usage line below them); CI replays its recorded answers. Results come in path order, and `-x` runs commands at the same time but writes what they say in that order. `--color=always` writes no colors, and `--hyperlink` goes to the system's `fd`. |
 | `file` | The kinds agents meet: text and its line ends, scripts, common images, archives and programs, devices, pipes and sockets; anything else is `data`. `-b`, `-i`, `-L`, `-h`. |
 | `iconv` | `-f`, `-t`, `-c`, `-l`, `//IGNORE`, `//TRANSLIT`, the WHATWG encodings and UTF-16/32. `latin1` reads as windows-1252. |
@@ -117,11 +120,47 @@ Differences from GNU 3.12: names and values in messages stand between `'`, not c
 | `logout`, `suspend` | As bash's in a shell that is not a login shell or has no job control: they say so, status 1. `suspend -f` too, for it would stop lajush, and with it every other command of an MCP session. |
 | `ps`, `pgrep`, `pkill`, `killall` | Windows only: processes by id or name. Signals as for `kill` there. |
 
+## `cp` and `mv`
+
+Both do what GNU's do, but for this:
+
+- `cp -r` stops where a folder would be copied into itself through a link (`cp -rl t/ld ld`, where both lead to one folder). GNU's goes on until no name is long enough.
+- `cp --parents` looks at the place of every file; GNU's takes each for new once it has made a folder, and then fails with `File exists`.
+- `mv --strip-trailing-slashes link/ new` moves the link, as the option says. GNU's tries it with the `/` first and keeps that error.
+- `mv --exchange` says why it could not (`No such file or directory`), and so does `mv f ''`. GNU's say `Unknown error -1`, and that `''` is a folder.
+- On Linux `-Z` and `--context` go to the system's program where SELinux is on (those of `mkdir` too). Without it they warn or do nothing, as GNU's do.
+- Windows copies files itself, with the streams beside their content and in blocks shared where the drive can do it (ReFS). A folder of any depth and a path of any length will do. Of a mode only whether a file is read-only is kept (`-p`, and for new files), owners stay those of who copies, and `--sparse` has no effect. `mv foo Foo` changes the letters.
+
+### env, printenv, nohup, uname, arch and nproc
+
+`env COMMAND` and `nohup COMMAND` become the command, as natively: a program keeps the number that `$!` gives and its own signals, and a command of lajush's runs inside lajush, so that `env LC_ALL=C sort` needs no `sort` of the system's.
+
+- Variables print sorted by name, then those that the command line adds. A value prints as it is, as in every release before coreutils 9.11.
+- `env --ignore-signal`, `--block-signal`, `--default-signal` and `--list-signal-handling` go to the system's `env`. Windows has no signals; there they change nothing.
+- `env -a NAME` gives a program that name. A command of lajush's cannot tell it, so the system's program runs where there is one.
+- On Windows `env -i` leaves `SYSTEMROOT`, `SYSTEMDRIVE` and `WINDIR`, without which no program starts there; Cygwin does the same.
+- On Windows `uname`, `$OSTYPE` and `$MACHTYPE` give what Git's bash gives (`MINGW64_NT-10.0-26100`, with `-ARM64` on such a machine; `msys`; `x86_64-pc-msys`), which is what scripts ask for. The bash of Git 2.56 says `cygwin` where all before it said `msys`; lajush stays with `msys`, which scripts written for Git Bash look for.
+
+### Text and bytes
+
+`base32`, `base64`, `basenc`, `comm`, `expand`, `fmt`, `fold`, `join`, `nl`, `od`, `paste`, `shuf`, `split`, `sum`, `tac`, `tee`, `truncate`, `unexpand` and `yes` take every option of GNU coreutils 9.12 and give its output, messages and statuses. Differences:
+
+- `od -t fL` reads the 80-bit numbers of x86 on every machine.
+- `od` goes on with the next file after one that cannot be read, as its manual says. GNU's stops when the unreadable one is not the first.
+- `split -n l/N` makes N pieces of a file with fewer bytes than N. GNU's goes on until no name is left.
+- `unexpand` puts its tab before a blank of several bytes. GNU's 9.12 writes it over the first of them.
+- `shuf` draws its order from the system's random numbers. With `--random-source=FILE` the order is GNU's for the same file.
+- `split --filter=COMMAND` runs the command in a new lajush shell, which finds the name in `$FILE`.
+- On Windows `truncate -o` counts blocks of 4,096 bytes, as its file systems do.
+
+### Searching with several threads
+
+`grep` and `rg` read many files with several threads and write what they find in the order of the files: the output is the same as with one. What is read from a pipe is searched as it comes.
+
 ## Known gaps
 
-- The ID of a job (`$!`, `jobs -p`) is its program's where the job is one program or a pipeline of them. Anything else has a number of its own, above every process ID, that only lajush's `kill` and `wait` know, also in a later command of the same MCP session.
+- The ID of a job (`$!`, `jobs -p`) is its program's where the job is one program, a pipeline of them, or a program behind `env`, `nohup`, `command` or as the last command of `( … )`. Anything else has a number of its own, above every process ID, that only lajush's `kill` and `wait` know, also in a later command of the same MCP session.
 - A command that runs inside lajush (`awk`, `jq`, `grep`; a loop of built-ins) has no process to end. It looks for itself whether `kill %1`, a time limit or a cancelled call has ended it, each time it reads or writes and every so often in between, and stops there; a file it had not finished (`sed -i`, `gzip`, `zip`) goes with it.
 - On Linux a program that detaches itself (`setsid -f`, a daemon) goes on after its command, as under bash, and ends with the MCP server, but for a server that is killed with `KILL`. What has to outlive the server belongs to a service manager, such as `systemd-run --user`.
 - On Windows `/dev/zero`, `/dev/random` and `/dev/urandom` are known as operands of the commands that run inside lajush, but not after `<`: write `cat /dev/zero | …`.
-- `cp -f` onto a file its owner may not write, run by the administrator, gives the copy the mode a new file gets: uutils 0.12.0, the coreutils copy lajush carries, does so.
 - `grep` prints a line that is not UTF-8 as it is, as GNU does in the C locale; in a UTF-8 locale GNU says `binary file matches` for it. A NUL byte makes a file binary in both.

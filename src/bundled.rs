@@ -89,20 +89,17 @@ pub fn dispatch(args: &[OsString]) -> Option<i32> {
     let func = registry().get(name)?;
     // Must run before the command first asks uucore for its name (it is cached).
     uucore::set_utility_is_second_arg();
-    if name == "cp" && args.iter().any(|a| a.eq_ignore_ascii_case("NUL")) {
-        return Some(quiet_broken_pipe(name, || cp_with_null(*func, args)));
-    }
     Some(quiet_broken_pipe(name, || func(args.to_vec())))
 }
 
-/// Runs a bundled command as a GNU program runs when its reader goes away
-/// (`seq 9 | od | head -1`): `SIGPIPE` ends it, with status 141 and no
-/// message. Unix: `SIGPIPE` is put back to its default, which Rust's runtime
-/// changed to ignored.
+/// Runs a bundled command as a GNU program runs when its reader goes away (`seq 9 | od | head -1`): `SIGPIPE` ends it, with status 141 and no message. `SIGPIPE` is put back to its default, which Rust's runtime changed to ignored, unless the shell ignores it (`trap '' PIPE`).
+/// @param _name: the command, which only Windows needs. @param run: the command's work. @returns its status.
 #[cfg(unix)]
 fn quiet_broken_pipe(_name: &str, run: impl FnOnce() -> i32) -> i32 {
-    // SAFETY: setting a signal's disposition to its default.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    if !crate::os_signals::ignored_at_start().contains(&libc::SIGPIPE) {
+        // SAFETY: setting a signal's disposition to its default.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     run()
 }
 
@@ -155,66 +152,25 @@ fn quiet_broken_pipe(name: &str, run: impl FnOnce() -> i32) -> i32 {
     if dropped && code != 0 { i32::from(crate::builtin_io::BROKEN_PIPE_STATUS) } else { code }
 }
 
-/// Whether `line` is a command's (`prefix`) or its runtime's message that
-/// its stdout's reader went away.
+/// Whether a line is a command's message that the reader of its standard output went away.
+/// @param line: the line. @param prefix: what the command's messages begin with.
 #[cfg(any(windows, test))]
 fn is_broken_pipe_message(line: &[u8], prefix: &str) -> bool {
     let text = String::from_utf8_lossy(line);
     let text = text.trim_end();
-    (text.starts_with(prefix) || text.starts_with("brush: error flushing stdout: "))
+    text.starts_with(prefix)
         && (text.ends_with(": Broken pipe") || text.contains("The pipe is being closed") || text.ends_with("(os error 232)"))
-}
-
-/// Runs `cp` with each `NUL` source operand (what `/dev/null` reaches a
-/// started program as) taken by an empty file named `null` in a temporary
-/// folder of its own, removed afterwards: Windows cannot copy from its null
-/// device. A `NUL` destination is left alone: copying into it works.
-fn cp_with_null(func: BundledFn, args: &[OsString]) -> i32 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("lajush-null-{}-{n}", std::process::id()));
-    let empty = dir.join("null");
-    if let Err(e) = std::fs::create_dir(&dir).and_then(|()| std::fs::File::create(&empty)) {
-        eprintln!("cp: cannot stand in for the null device: {e}");
-        return 1;
-    }
-    // With a target-directory option every operand is a source; else the last is the destination.
-    let targeted = args.iter().map(|a| a.to_string_lossy()).any(|a| a.starts_with("-t") || a.starts_with("--target-directory"));
-    let last = args.len() - 1;
-    let args = args
-        .iter()
-        .enumerate()
-        .map(|(i, a)| if a.eq_ignore_ascii_case("NUL") && (targeted || i != last) { empty.clone().into_os_string() } else { a.clone() })
-        .collect();
-    let code = func(args);
-    let _ = std::fs::remove_dir_all(&dir);
-    code
 }
 
 /// Bundled commands whose operands name files. Run as programs of their own, they would read an MSYS drive path (`/c/dir/f`) as `\c\dir\f` on the current drive, so [`relaunch`] gives them the path the shell reads (`C:/dir/f`, by [`file_arg`]).
 /// Commands whose arguments are text, not files (`echo`, `printf`, `expr`, `basename`, …), get theirs as written.
 const FILE_NAMES: &[&str] = &[
     "b2sum",
-    "base32",
-    "base64",
-    "basenc",
     "cksum",
-    "comm",
-    "cp",
     "csplit",
     "dd",
-    "df",
     "dir",
-    "du",
-    "expand",
-    "fmt",
-    "fold",
-    "join",
     "md5sum",
-    "mv",
-    "nl",
-    "od",
-    "paste",
     "pr",
     "ptx",
     "sha1sum",
@@ -223,14 +179,7 @@ const FILE_NAMES: &[&str] = &[
     "sha384sum",
     "sha512sum",
     "shred",
-    "shuf",
-    "split",
-    "sum",
-    "tac",
-    "tee",
-    "truncate",
     "tsort",
-    "unexpand",
     "vdir",
 ];
 
@@ -301,7 +250,7 @@ async fn relaunch<SE: ShellExtensions>(
     let mut cmd = commands::SimpleCommand::new(
         commands::ShellForCommand::ParentShell(context.shell),
         context.params,
-        exe.to_string_lossy().into_owned(),
+        brush_core::rawbytes::path_text(&exe).into_owned(),
         child_args,
     );
     cmd.use_functions = false;
@@ -346,7 +295,7 @@ mod tests {
         let p = "od: ";
         assert!(is_broken_pipe_message(b"od: Broken pipe\n", p));
         assert!(is_broken_pipe_message(b"od: error writing 'standard output': The pipe is being closed.\r\n", p));
-        assert!(is_broken_pipe_message(b"brush: error flushing stdout: The pipe is being closed. (os error 232)\n", p));
+        assert!(is_broken_pipe_message(b"od: write error: The pipe is being closed. (os error 232)\n", p));
         assert!(!is_broken_pipe_message(b"base64: Broken pipe\n", p), "another command's message");
         assert!(!is_broken_pipe_message(b"od: x: No such file or directory\n", p));
         assert!(!is_broken_pipe_message(b"Broken pipe\n", p));

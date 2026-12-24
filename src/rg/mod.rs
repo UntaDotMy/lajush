@@ -1,7 +1,6 @@
 //! `rg`: ripgrep's search, on ripgrep's own libraries (MIT, see `docs/licenses/ripgrep.txt`), with its options, its rules for the files left out and
 //! its words. Unlike ripgrep it names files with `/` on Windows too, and always writes results in path order.
 
-mod desk;
 mod flags;
 mod search;
 
@@ -20,7 +19,7 @@ use ignore::types::{Types, TypesBuilder};
 use ignore::{DirEntry, Error, WalkBuilder};
 
 use self::flags::{Asked, By, Input, Mode, Options, Source, Type};
-use crate::builtin_io::{device, regular_file};
+use crate::builtin_io::{About, named_stream, regular_file};
 use crate::stop::Watched;
 use crate::walk::{Plan, Root, Want, error_text};
 
@@ -98,7 +97,7 @@ fn config<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> Vec<String
     if path.is_empty() {
         return Vec::new();
     }
-    match std::fs::read(context.shell.absolute_path(&path)) {
+    match std::fs::read(context.absolute_path(&path)) {
         Ok(text) => {
             let text = String::from_utf8_lossy(&text).into_owned();
             text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_owned).collect()
@@ -142,7 +141,7 @@ impl<SE: ShellExtensions> Place<'_, '_, SE> {
     /// Reads what an option names. @param name: a file, or `-`. @param option: that option.
     fn read(&mut self, name: &str, option: &str) -> Result<Vec<u8>, String> {
         if name != "-" {
-            return crate::stop::read(&self.context.shell.absolute_path(name)).map_err(|e| format!("{name}: {}", error_text(&e)));
+            return crate::stop::read(&self.context.absolute_path(name)).map_err(|e| format!("{name}: {}", error_text(&e)));
         }
         if std::mem::replace(&mut self.consumed, true) {
             return Err(format!("error reading {option} from stdin: stdin has already been consumed"));
@@ -255,7 +254,7 @@ fn paths<SE: ShellExtensions>(o: &mut Options, place: &mut Place<'_, '_, SE>) ->
         }
         let bytes = bytes.strip_suffix(&[end]).unwrap_or(&bytes);
         let lines = bytes.split(|byte| *byte == end).map(|line| if end == 0 { line } else { line.strip_suffix(b"\r").unwrap_or(line) });
-        paths.extend(lines.filter(|_| !bytes.is_empty()).map(|line| String::from_utf8_lossy(line).into_owned()));
+        paths.extend(lines.filter(|_| !bytes.is_empty()).map(brush_core::rawbytes::decode));
     }
     if only_lists && paths.is_empty() {
         return Err("when --in or --in0 are used, ripgrep requires at least one path".to_owned());
@@ -352,7 +351,7 @@ fn find<SE: ShellExtensions>(
     let output = regular_file(place.context.try_fd(OpenFiles::STDOUT_FD)).and_then(|file| same_file::Handle::from_file(file).ok());
     let mut extra = Vec::new();
     for name in o.ignore_files.iter().filter(|_| !o.unheeded.files) {
-        extra.push(Root { shown: Some(name.clone()), path: shell.absolute_path(name) });
+        extra.push(Root { shown: Some(name.clone()), path: place.context.absolute_path(name) });
     }
     found.single = paths.len() == 1;
     for (number, shown) in paths.into_iter().enumerate() {
@@ -361,14 +360,16 @@ fn find<SE: ShellExtensions>(
             found.items.push(Item::Open("<stdin>".to_owned(), Mutex::new(place.context.try_fd(OpenFiles::STDIN_FD))));
             continue;
         }
-        if let Some(file) = device(place.context, given) {
+        if let Some(file) = named_stream(place.context, given) {
+            found.single = false;
             found.items.push(Item::Open(given.to_owned(), Mutex::new(Some(file))));
             continue;
         }
-        let root = Root { path: shell.absolute_path(given).components().collect(), shown };
-        match std::fs::metadata(&root.path) {
+        let root = Root { path: place.context.absolute_path(given).components().collect(), shown };
+        match std::fs::metadata(&root.path).about(&root.path) {
             Ok(data) if data.is_dir() => {}
-            Ok(_) => {
+            Ok(data) => {
+                found.single &= data.is_file();
                 found.items.push(Item::Named(root.shown.unwrap_or_default(), root.path));
                 continue;
             }

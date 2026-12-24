@@ -1,0 +1,94 @@
+{
+  "oracle": {
+    "version": "df (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/df",
+    "locale": "C.UTF-8",
+    "commit": "4f266c416d19d9574c951a9ffb53c79923b77021"
+  },
+  "cases": [
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df --output=fstype,target /proc; r df --output=target /; r df --output=file,target / /proc; r df --output=target,file,fstype /proc; r df --out=target /; r df --output=source /proc; r df --output=file .; cd ../..; rm -rf t",
+      "stdout": "Type Mounted on\nproc /proc\n[0]\nMounted on\n/\n[0]\nFile  Mounted on\n/     /\n/proc /proc\n[0]\nMounted on File  Type\n/proc      /proc proc\n[0]\nMounted on\n/\n[0]\nFilesystem\nproc\n[0]\nFile\n.\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df -i --output .; r df --output -i .; r df -P --output .; r df --output -P .; r df -T --output .; r df --output -T .; r df -P -i --output .; r df -iP --output=x .; cd ../..; rm -rf t",
+      "stdout": "df: options -i and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\ndf: options -i and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\ndf: options -P and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\ndf: options -P and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\ndf: options -T and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\ndf: options -T and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\ndf: options -i and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\ndf: options -i and --output are mutually exclusive\nTry 'df --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df --output=no .; r df --output= .; r df --output=source,,target .; r df --output=target,source,target .; r df --output=target --output=target .; r df --output=TARGET .; r df --output=target --output=file /; cd ../..; rm -rf t",
+      "stdout": "df: option --output: field ‘no’ unknown\nTry 'df --help' for more information.\n[1]\ndf: option --output: field ‘’ unknown\nTry 'df --help' for more information.\n[1]\ndf: option --output: field ‘’ unknown\nTry 'df --help' for more information.\n[1]\ndf: option --output: field ‘target’ used more than once\nTry 'df --help' for more information.\n[1]\ndf: option --output: field ‘target’ used more than once\nTry 'df --help' for more information.\n[1]\ndf: option --output: field ‘TARGET’ unknown\nTry 'df --help' for more information.\n[1]\nMounted on File\n/          /\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; for o in '' -h -H -i -T -P -PT -Pi -iT -k -m -hT -Ph; do df $o / | head -n 1 | tr -s ' '; done; cd ../..; rm -rf t",
+      "stdout": "Filesystem 1K-blocks Used Available Use% Mounted on\nFilesystem Size Used Avail Use% Mounted on\nFilesystem Size Used Avail Use% Mounted on\nFilesystem Inodes IUsed IFree IUse% Mounted on\nFilesystem Type 1K-blocks Used Available Use% Mounted on\nFilesystem 1024-blocks Used Available Capacity Mounted on\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\nFilesystem Inodes IUsed IFree IUse% Mounted on\nFilesystem Type Inodes IUsed IFree IUse% Mounted on\nFilesystem 1K-blocks Used Available Use% Mounted on\nFilesystem 1M-blocks Used Available Use% Mounted on\nFilesystem Type Size Used Avail Use% Mounted on\nFilesystem Size Used Avail Use% Mounted on\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; for b in 1 512 1K 1000 1024 1M 1000000 1024000 3000 10240 K KB KiB M MB si human 1G \"'1\" \"'1K\"; do df -B $b --output=size / | head -n 1 | tr -d ' '; df -P -B \"$b\" / | head -n 1 | tr -s ' '; done; cd ../..; rm -rf t",
+      "stdout": "1B-blocks\nFilesystem 1-blocks Used Available Capacity Mounted on\n512B-blocks\nFilesystem 512-blocks Used Available Capacity Mounted on\n1K-blocks\nFilesystem 1024-blocks Used Available Capacity Mounted on\n1kB-blocks\nFilesystem 1000-blocks Used Available Capacity Mounted on\n1K-blocks\nFilesystem 1024-blocks Used Available Capacity Mounted on\n1M-blocks\nFilesystem 1048576-blocks Used Available Capacity Mounted on\n1MB-blocks\nFilesystem 1000000-blocks Used Available Capacity Mounted on\n1.1MB-blocks\nFilesystem 1024000-blocks Used Available Capacity Mounted on\n3kB-blocks\nFilesystem 3000-blocks Used Available Capacity Mounted on\n10K-blocks\nFilesystem 10240-blocks Used Available Capacity Mounted on\n1K-blocks\nFilesystem 1024-blocks Used Available Capacity Mounted on\n1kB-blocks\nFilesystem 1000-blocks Used Available Capacity Mounted on\n1KiB-blocks\nFilesystem 1024-blocks Used Available Capacity Mounted on\n1M-blocks\nFilesystem 1048576-blocks Used Available Capacity Mounted on\n1MB-blocks\nFilesystem 1000000-blocks Used Available Capacity Mounted on\nSize\nFilesystem Size Used Avail Use% Mounted on\nSize\nFilesystem Size Used Avail Use% Mounted on\n1G-blocks\nFilesystem 1073741824-blocks Used Available Capacity Mounted on\n1B-blocks\nFilesystem 1-blocks Used Available Capacity Mounted on\n1K-blocks\nFilesystem 1024-blocks Used Available Capacity Mounted on\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; DF_BLOCK_SIZE=1M df / | head -n 1 | tr -s ' '; BLOCK_SIZE=human df / | head -n 1 | tr -s ' '; BLOCKSIZE=512 df / | head -n 1 | tr -s ' '; DF_BLOCK_SIZE=x df / | head -n 1 | tr -s ' '; DF_BLOCK_SIZE=human df -P / | head -n 1 | tr -s ' '; POSIXLY_CORRECT=1 df / | head -n 1 | tr -s ' '; POSIXLY_CORRECT=1 df -P / | head -n 1 | tr -s ' '; DF_BLOCK_SIZE=human df --output=size / | tr -d ' ' | head -n 1; cd ../..; rm -rf t",
+      "stdout": "Filesystem 1M-blocks Used Available Use% Mounted on\nFilesystem Size Used Avail Use% Mounted on\nFilesystem 512B-blocks Used Available Use% Mounted on\nFilesystem 1K-blocks Used Available Use% Mounted on\nFilesystem 1024-blocks Used Available Capacity Mounted on\nFilesystem 512B-blocks Used Available Use% Mounted on\nFilesystem 512-blocks Used Available Capacity Mounted on\nSize\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df -t no; r df -t no .; r df --total -t no .; r df -t proc -x proc; r df -t a -t b -x b -x a /; r df -x proc /proc; r df -t proc --output=target /proc / ; r df -F proc --output=target /proc; r df -T -t proc /proc; cd ../..; rm -rf t",
+      "stdout": "df: no file systems processed\n[1]\ndf: no file systems processed\n[1]\ndf: no file systems processed\n[1]\ndf: file system type ‘proc’ both selected and excluded\n[1]\ndf: file system type ‘b’ both selected and excluded\ndf: file system type ‘a’ both selected and excluded\n[1]\ndf: no file systems processed\n[1]\nMounted on\n/proc\n[0]\nMounted on\n/proc\n[0]\nFilesystem     Type 1K-blocks  Used Available Use% Mounted on\nproc           proc         0     0         0    - /proc\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df --total --output=source,target /proc; r df --total --output=target /proc; r df --total --output=target,fstype,file /proc /proc; r df -h --total /proc; r df -i --total /proc; r df --total -P /proc; cd ../..; rm -rf t",
+      "stdout": "Filesystem     Mounted on\nproc           /proc\ntotal          -\n[0]\nMounted on\n/proc\ntotal\n[0]\nMounted on Type File\n/proc      proc /proc\n/proc      proc /proc\ntotal      -    -\n[0]\nFilesystem      Size  Used Avail Use% Mounted on\nproc               0     0     0    - /proc\ntotal              0     0     0    - -\n[0]\nFilesystem     Inodes IUsed IFree IUse% Mounted on\nproc                0     0     0     - /proc\ntotal               0     0     0     - -\n[0]\nFilesystem     1024-blocks  Used Available Capacity Mounted on\nproc                     0     0         0        - /proc\ntotal                    0     0         0        - -\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df /proc; r df -T /proc; r df -i /proc; r df -h /proc; r df -P /proc; r df -a /proc; r df --sync /proc; r df --no-sync /proc; r df -v /proc; r df -B1K /proc /proc/self/status; r df --output /proc; cd ../..; rm -rf t",
+      "stdout": "Filesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[0]\nFilesystem     Type 1K-blocks  Used Available Use% Mounted on\nproc           proc         0     0         0    - /proc\n[0]\nFilesystem     Inodes IUsed IFree IUse% Mounted on\nproc                0     0     0     - /proc\n[0]\nFilesystem      Size  Used Avail Use% Mounted on\nproc               0     0     0    - /proc\n[0]\nFilesystem     1024-blocks  Used Available Capacity Mounted on\nproc                     0     0         0        - /proc\n[0]\nFilesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[0]\nFilesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[0]\nFilesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[0]\nFilesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[0]\nFilesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\nproc                   0     0         0    - /proc\n[0]\nFilesystem     Type Inodes IUsed IFree IUse% 1K-blocks  Used Avail Use% File  Mounted on\nproc           proc      0     0     0     -         0     0     0    - /proc /proc\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df no; r df --total no; r df ''; : > f; r df f/x; r df 'a b' \"it's\"; ln -s no l; r df l; cd ../..; rm -rf t",
+      "stdout": "df: no: No such file or directory\n[1]\ndf: no: No such file or directory\n[1]\ndf: '': No such file or directory\n[1]\ndf: f/x: Not a directory\n[1]\ndf: 'a b': No such file or directory\ndf: \"it's\": No such file or directory\n[1]\ndf: l: No such file or directory\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df no /proc; ln -s /proc p; r df --output=file,target p; r df --output=file p/ p/self 2>&1; cd ../..; rm -rf t",
+      "stdout": "df: no: No such file or directory\nFilesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[1]\nFile Mounted on\np    /proc\n[0]\nFile\np/\np/self\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; : > 'a b'; : > $'c\\td'; : > $'e\\nf'; r df --output=file 'a b' $'c\\td' $'e\\nf'; cd ../..; rm -rf t",
+      "stdout": "File\na b\nc?d\ne?f\n[0]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df --no /proc; r df --a /proc; r df --s /proc; r df --p /proc; cd ../..; rm -rf t",
+      "stdout": "Filesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[0]\nFilesystem     1K-blocks  Used Available Use% Mounted on\nproc                   0     0         0    - /proc\n[0]\ndf: option '--s' is ambiguous; possibilities: '--si' '--sync'\nTry 'df --help' for more information.\n[1]\ndf: option '--p' is ambiguous; possibilities: '--portability' '--print-type'\nTry 'df --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; r df -Z .; r df --t .; r df -B; r df -B0 .; r df -Bx .; r df -B1x .; r df --block-size=1x; r df -B 99999999999999999999; r df --total=1; r df -t; r df --type; cd ../..; rm -rf t",
+      "stdout": "df: invalid option -- 'Z'\nTry 'df --help' for more information.\n[1]\ndf: option '--t' is ambiguous; possibilities: '--total' '--type'\nTry 'df --help' for more information.\n[1]\ndf: option requires an argument -- 'B'\nTry 'df --help' for more information.\n[1]\ndf: invalid -B argument ‘0’\n[1]\ndf: invalid -B argument ‘x’\n[1]\ndf: invalid suffix in -B argument ‘1x’\n[1]\ndf: invalid suffix in --block-size argument ‘1x’\n[1]\ndf: -B argument ‘99999999999999999999’ too large\n[1]\ndf: option '--total' doesn't allow an argument\nTry 'df --help' for more information.\n[1]\ndf: option requires an argument -- 't'\nTry 'df --help' for more information.\n[1]\ndf: option '--type' requires an argument\nTry 'df --help' for more information.\n[1]\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

@@ -16,12 +16,15 @@ use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Par
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use crate::builtin_io::{CHUNK, Failure, describe, device, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file};
+use crate::builtin_io::{
+    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote, read_some, regular_file,
+};
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
+use crate::input::{Room, Source};
+use crate::text_out::{AtOnce, TextOut};
 
 /// What to print of each input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +87,7 @@ fn usage<T>(message: String) -> Result<T, ParseError> {
 }
 
 /// Reads `head`'s arguments.
+/// @param args: them.
 pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     let mut quiet = false;
     let mut verbose = false;
@@ -127,8 +131,8 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         None => Mode::FirstLines(10),
         Some((kind, text)) => {
             let what = if kind == 'c' { "bytes" } else { "lines" };
-            let (value, all_but_last) = signed_count(&text)
-                .map_err(|shown| ParseError::Count(format!("invalid number of {what}: {}", gnu_quote(shown.as_bytes()))))?;
+            let (value, all_but_last) =
+                signed_count(&text).map_err(|shown| ParseError::Count(format!("invalid number of {what}: {}", gnu_quote(shown))))?;
             match (kind, all_but_last) {
                 ('c', false) => Mode::FirstBytes(value),
                 ('c', true) => Mode::AllButLastBytes(value),
@@ -209,14 +213,14 @@ pub(crate) fn copy_part(from: &mut impl Read, to: &mut impl Write, mode: Mode, s
     }
 }
 
-/// The first `n` lines (with `sep`) or bytes; reads no further than needed.
+/// The first `n` lines (with `sep`) or bytes; reads no further than needed. @param from: where they come from; @param to: where they go; @param n: how many; @param sep: what ends a line, if lines are meant.
 fn copy_first(from: &mut impl Read, to: &mut impl Write, n: u64, sep: Option<u8>) -> Result<u64, Failure> {
     let mut left = n;
     let mut used = 0;
     if left == 0 {
         return Ok(0);
     }
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = Room::new();
     loop {
         let want = match sep {
             Some(_) => buf.len(),
@@ -247,13 +251,12 @@ fn copy_first(from: &mut impl Read, to: &mut impl Write, n: u64, sep: Option<u8>
     }
 }
 
-/// All but the last `n` lines (with `sep`) or bytes: holds back only what
-/// could still be among the last `n`.
+/// All but the last `n` lines (with `sep`) or bytes: holds back only what could still be among the last `n`. @param from: where they come from; @param to: where they go; @param n: how many; @param sep: what ends a line, if lines are meant.
 fn copy_all_but_last(from: &mut impl Read, to: &mut impl Write, n: u64, sep: Option<u8>) -> Result<u64, Failure> {
     let mut held: Vec<u8> = Vec::new();
     let mut held_seps: u64 = 0;
     let mut used = 0;
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = Room::new();
     loop {
         let got = read_some(from, &mut buf)?;
         let at_end = got == 0;
@@ -361,12 +364,12 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
     }
 }
 
-/// Prints every operand; returns the status.
+/// Prints every operand; returns the status. @param context: the running command. @param options: what to print.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Options) -> u8 {
     let headers = options.verbose || (options.files.len() > 1 && !options.quiet);
     let sep = if options.zero { 0 } else { b'\n' };
     let zero_output = matches!(options.mode, Mode::FirstLines(0) | Mode::FirstBytes(0));
-    let mut out = context.stdout();
+    let mut out = TextOut::with_capacity(CHUNK, context.stdout());
     let mut status = 0;
     let mut first = true;
     for name in &options.files {
@@ -392,37 +395,42 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
                         .and_then(|used| file.seek(SeekFrom::Start(start + used)).map(drop).map_err(Failure::Read)),
                     Err(_) => copy_part(&mut file, &mut out, options.mode, sep).map(drop),
                 },
-                None => copy_part(&mut context.stdin(), &mut out, options.mode, sep).map(drop),
+                None => copy_part(&mut context.stdin(), &mut AtOnce(&mut out), options.mode, sep).map(drop),
             }
-        } else if let Some(mut file) = device(context, name) {
+        } else if let Some(mut file) = named_stream(context, name) {
             if let Err(e) = header(&mut out, &mut first) {
                 return write_failed(context, &e).exit_code.into();
             }
-            copy_part(&mut file, &mut out, options.mode, sep).map(drop)
+            copy_part(&mut file, &mut AtOnce(&mut out), options.mode, sep).map(drop)
         } else {
-            let path = context.shell.absolute_path(name);
-            let opened = File::open(&path).and_then(|f| f.metadata().map(|m| (f, m.is_dir())));
-            match opened {
-                Ok((_, true)) | Err(_) if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) => {
+            match Source::open(&context.absolute_path(name)) {
+                Err(e) if e.kind() == io::ErrorKind::IsADirectory => {
                     if let Err(e) = header(&mut out, &mut first) {
                         return write_failed(context, &e).exit_code.into();
                     }
                     if !zero_output {
-                        let _ = writeln!(context.stderr(), "head: error reading {}: Is a directory", quote(name));
+                        let _ = out.flush();
+                        let _ = writeln!(context.stderr(), "head: error reading {}: {}", quote(name), os_error_text(&e));
                         status = 1;
                     }
                     continue;
                 }
                 Err(e) => {
+                    let _ = out.flush();
                     let _ = writeln!(context.stderr(), "head: cannot open {} for reading: {}", quote(name), os_error_text(&e));
                     status = 1;
                     continue;
                 }
-                Ok((mut file, _)) => {
+                Ok(mut source) => {
                     if let Err(e) = header(&mut out, &mut first) {
                         return write_failed(context, &e).exit_code.into();
                     }
-                    copy_part(&mut file, &mut out, options.mode, sep).map(drop)
+                    let copied = if source.is_regular() {
+                        copy_part(&mut source, &mut out, options.mode, sep)
+                    } else {
+                        copy_part(&mut source, &mut AtOnce(&mut out), options.mode, sep)
+                    };
+                    copied.map(drop)
                 }
             }
         };
@@ -430,6 +438,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
             Ok(()) => {}
             Err(Failure::Write(e)) => return write_failed(context, &e).exit_code.into(),
             Err(Failure::Read(e)) => {
+                let _ = out.flush();
                 let _ = writeln!(context.stderr(), "head: error reading {}: {}", quote(shown), os_error_text(&e));
                 status = 1;
             }
@@ -441,9 +450,11 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
     }
 }
 
-/// A failed write, reported as GNU `head` reports it, whatever the cause:
-/// the reader going away is an error for `head`, unlike for `cat`.
+/// The outcome of a failed write: quiet when the reader went away, which ends GNU's by a signal, otherwise reported. @param context: the running command; @param e: what the write failed with.
 fn write_failed<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, e: &io::Error) -> ExecutionResult {
+    if e.kind() == io::ErrorKind::BrokenPipe {
+        return ExecutionResult::new(BROKEN_PIPE_STATUS);
+    }
     let _ = writeln!(context.stderr(), "head: error writing 'standard output': {}", describe(e));
     ExecutionResult::new(1)
 }

@@ -1,0 +1,376 @@
+{
+  "oracle": {
+    "version": "join (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/join",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nc 3 z C\nc 3 z D\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -a 1 j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nb 2 y\nc 3 z C\nc 3 z D\ne 5\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -a 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nc 3 z C\nc 3 z D\nd E\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -a 1 -a 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nb 2 y\nc 3 z C\nc 3 z D\nd E\ne 5\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -v 1 j1 j2; echo $?; rm j1 j2",
+      "stdout": "b 2 y\ne 5\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -v 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "d E\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -v 1 -v 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "b 2 y\nd E\ne 5\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -e X -o auto -a 1 -a 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nb 2 y X\nc 3 z C\nc 3 z D\nd X X E\ne 5 X X\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -o 1.1,2.2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "a A\nc C\nc D\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -o '0 1.2 2.2' -a 1 j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 A\nb 2 \nc 3 C\nc 3 D\ne 5 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -t : j1 j2; echo $?; rm j1 j2",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -i j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nc 3 z C\nc 3 z D\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -1 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -2 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join -j 2 j1 j2; echo $?; rm j1 j2",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join --header j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nc 3 z C\nc 3 z D\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join --check-order j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nc 3 z C\nc 3 z D\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1 x\\nb 2 y\\nc 3 z\\ne 5\\n' > j1; printf 'a A\\nc C\\nc D\\nd E\\n' > j2; join --nocheck-order j1 j2; echo $?; rm j1 j2",
+      "stdout": "a 1 x A\nc 3 z C\nc 3 z D\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join s1.txt s2.txt; echo $?",
+      "stdout": "cherry\ncherry\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join s1.txt s1.txt; echo $?",
+      "stdout": "apple\ncherry\ncherry\ncherry\ncherry\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join u1.txt u2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: u2.txt:3: is not sorted: apple\njoin: u1.txt:2: is not sorted: apple\njoin: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "join --nocheck-order u1.txt u2.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join --check-order u1.txt u2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: u2.txt:2: is not sorted: banana\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -v 1 u1.txt u2.txt; echo $?",
+      "stdout": "pear\napple\nzoo\n1\n",
+      "stderr": "join: u2.txt:3: is not sorted: apple\njoin: u1.txt:2: is not sorted: apple\njoin: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "join s1.txt empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join -a 1 s1.txt empty.txt; echo $?",
+      "stdout": "apple\ncherry\ncherry\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join -a 2 empty.txt s2.txt; echo $?",
+      "stdout": "banana\ncherry\ndate\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join - s2.txt < s1.txt",
+      "stdout": "cherry\ncherry\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join s1.txt - < s2.txt",
+      "stdout": "cherry\ncherry\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join s1.txt nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "join nosuch s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "join s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: missing operand after ‘s1.txt’\nTry 'join --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "join; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: missing operand\nTry 'join --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "join a b c; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: extra operand 'c'\nTry 'join --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -a 3 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid file number: ‘3’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -v x s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid file number: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -1 0 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid field number: ‘0’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -1 x s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid field number: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -1 1 -1 2 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: incompatible join fields 0, 1\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -j 1 -1 2 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: incompatible join fields 0, 1\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -o 3.1 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid file number in field spec: ‘3.1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -o 1.x s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid field number: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -o 1 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid field specifier: ‘1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -o x s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid file number in field spec: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -o 1.0 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid field number: ‘0’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -o 0,1.1 s1.txt s2.txt; echo $?",
+      "stdout": "cherry cherry\ncherry cherry\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join -t ab s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: multi-character tab ‘ab’\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -t '' s1.txt s2.txt; echo $?",
+      "stdout": "cherry\ncherry\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join -t '\\0' s1.txt s2.txt; echo $?",
+      "stdout": "cherry\ncherry\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join -t a -t b s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: incompatible tabs\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -e a -e b s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: conflicting empty-field replacement strings\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -q s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: invalid option -- 'q'\nTry 'join --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "join -z s1.txt s2.txt | od -c; echo $?",
+      "stdout": "0000000\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "join sub s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "join: read error: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'k:1:x\\nl::y\\n' > n1; printf 'k:A\\nl:B\\n' > n2; join -t : n1 n2; join -t : -o 1.2,2.2,1.9 -e NONE n1 n2; join -t : -o auto -e NONE n1 n2; rm n1 n2",
+      "stdout": "k:1:x:A\nl::y:B\n1:A:NONE\nNONE:B:NONE\nk:1:x:A\nl:NONE:y:B\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '  a   1\\n\\tb\\t2\\n' > n1; printf 'a x\\nb y\\n' > n2; join n1 n2; join -t ' ' n1 n2; echo $?; rm n1 n2",
+      "stdout": "a 1 x\nb 2 y\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'A 1\\nb 2\\n' > n1; printf 'a x\\nB y\\n' > n2; join -i n1 n2; echo $?; join n1 n2; echo $?; rm n1 n2",
+      "stdout": "A 1 x\nb 2 y\n0\n1\n",
+      "stderr": "join: n2:2: is not sorted: B y\njoin: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'k 1\\nk 2\\n' > n1; printf 'k a\\nk b\\n' > n2; join n1 n2; join -1 2 -2 2 n1 n2; rm n1 n2",
+      "stdout": "k 1 a\nk 1 b\nk 2 a\nk 2 b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'id name\\n1 x\\n2 y\\n' > n1; printf 'id age\\n1 9\\n3 8\\n' > n2; join --header n1 n2; join --header -a 1 -a 2 -e - -o auto n1 n2; rm n1 n2",
+      "stdout": "id name age\n1 x 9\nid name age\n1 x 9\n2 y -\n3 - 8\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b 1\\na 2\\n' > n1; printf 'a x\\nb y\\n' > n2; join n1 n2; echo $?; join n2 n1; echo $?; rm n1 n2",
+      "stdout": "b 1 y\n1\nb y 1\n1\n",
+      "stderr": "join: n1:2: is not sorted: a 2\njoin: input is not in sorted order\njoin: n1:2: is not sorted: a 2\njoin: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a 1\\nb 2' > n1; printf 'b x\\nc y' > n2; join n1 n2; join -a 1 -a 2 n1 n2; rm n1 n2",
+      "stdout": "b 2 x\na 1\nb 2 x\nc y\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

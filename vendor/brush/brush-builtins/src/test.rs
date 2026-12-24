@@ -17,7 +17,22 @@ pub(crate) struct TestCommand {
     args: Vec<String>,
 }
 
-brush_winnow_args_adapter::impl_parse_args!(TestCommand, keep_double_dash = args);
+brush_winnow_args_adapter::impl_parse_args!(
+    TestCommand,
+    parse = |invocation| Ok(operands(invocation))
+);
+
+/// Takes every word as an operand: `test` has no options.
+///
+/// # Arguments
+///
+/// * `invocation` - The command.
+fn operands(invocation: builtins::Invocation<'_>) -> TestCommand {
+    let args = invocation.into_args();
+    TestCommand {
+        args: args.into_iter().map(String::from).collect(),
+    }
+}
 
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for TestCommand {
     type Error = brush_core::Error;

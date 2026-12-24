@@ -6,6 +6,27 @@ published version.
 
 ## Unreleased
 
+## 0.0.11 — 2026-12-24
+
+In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
+the numbers.
+
+- **Right answers.** The shell is held against 6,849 recorded answers of bash, and
+  61 tools against 6,247 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
+  `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
+  bytes are lajush's own now, in place of bundled copies.
+- **Whole answers.** An output of up to 30,000 bytes comes back whole, not cut at
+  4096, so an agent need not ask again. What repeats is counted or said once.
+- **Speed.** Searches use several threads. `sort`, `jq`, `awk`, `find`, `du` and
+  commands over many files take a half or less of the time.
+- **A steady server.** Busy commands stop at their time limit, deep recursion no
+  longer ends the server, memory goes back once a command has freed it, and no
+  processes are left.
+- **Safer.** Secrets in output are redacted, `lajush update` checks where a release
+  was built, and archives and patches cannot write outside their folder.
+- **More places.** 22 agent clients, 11 of them new, and programs for arm64.
+  Installing and updating need no account and no GitHub CLI.
+
 ### Added
 
 - `CONTRIBUTORS.md`, linked from the README, lists everyone whose pull
@@ -56,8 +77,7 @@ published version.
   type, spec type, style, colour name, ansi256 number or RGB triple)
   as ripgrep does, instead of one format message for all of them. The
   GNU differential test in CI now uses ripgrep 14.1.0, so its `rg` cases
-  are compared there and no longer skipped. Unreleased and absent from
-  v0.0.10.
+  are compared there and no longer skipped.
 
 - The built-in `jq --seq` now follows jq inside strings: a lone low
   surrogate escape and a byte sequence that is not UTF-8 are read as
@@ -65,7 +85,7 @@ published version.
   complete but invalid sequence, and a sequence cut short by the end
   of the string replaced whole). Previously both were kept as read.
   The GNU differential test compares these cases against native
-  `jq`. Unreleased and absent from v0.0.10.
+  `jq`.
 
 - The built-in `jq` (and `yq`) now follows jq for
   `-C`/`--color-output` and `-M`/`--monochrome-output`: JSON output
@@ -458,18 +478,14 @@ published version.
   measurement of 12 Dec 2026 without the stale replacement
   wording, an unlabelled bundled-process timing figure is replaced
   by a sentence without a number, and the known-limitations opener
-  now states that it describes v0.0.10 rather than the status of
-  unreleased `dev` changes. Historical figures are stated not to
-  describe unreleased changes. No existing benchmark number was
+  now states which version it describes. No existing benchmark number was
   changed and no new performance claim was added. Documentation
   only; no behaviour change.
 
 - Documentation completeness audit corrections: `docs/releases.md`
   now states the current download bound (100 attempts with resume
-  while progress continues, replacing the stale 20-attempt figure)
-  and its unreleased status against the published v0.0.10 assets;
-  `docs/configuration.md` now lists `LAJUSH_BOOTSTRAP_BASE_URL` and
-  marks the `LAJUSH_VERSION` grammar refusal as unreleased;
+  while progress continues, replacing the stale 20-attempt figure);
+  `docs/configuration.md` now lists `LAJUSH_BOOTSTRAP_BASE_URL`;
   `docs/commands.md` carries its correct title; `SECURITY.md` names
   the supported release; troubleshooting covers a refused
   `LAJUSH_VERSION` value and bounded, resuming downloads; the README
@@ -489,6 +505,47 @@ published version.
 
 ### Changed
 
+- `awk` reads its input and keeps its values another way. Of 37 programs over a
+  10 MB file on Linux, 30 take less time than with `mawk`; with v0.0.10 it was 5.
+  In milliseconds, v0.0.10, now and `mawk`: `/word1/` 69, 18 and 27,
+  `{c[$2]++}` 101, 40 and 48, `{sub(/ .*/,"")} 1` 384, 46 and 37,
+  `{a[NR]=$0}` printed backwards 629, 98 and 123, a loop that counts to
+  2,000,000 426, 70 and 55.
+- `find` asks for a file's status only where a test or an action needs it: over
+  `/usr/share`, `find -name '*.txt'` takes 27 ms where v0.0.10 took 66 and GNU's
+  `find` takes 33. `ls -la /usr/bin` takes 8 ms instead of 12 (GNU: 7).
+- Loops and functions of the shell cost less: 20,000 rounds of
+  `while [ $i -lt 20000 ]; do i=$((i+1)); done` take 76 ms instead of 149
+  (bash: 42).
+- On Linux the shell starts a program in 1.3 ms instead of 1.8 (bash: 1.2), and
+  40 programs with `&` in 7 ms instead of 45 (bash: 5). It copied its whole
+  memory table for each, which cost more the more jobs there were; now it
+  shares the memory with the new process until that has begun, as
+  `posix_spawn` does.
+- Commands that read thousands of small files ask the system less: each file is
+  opened once, its end is known from its size, and the room to read it in is
+  used again. Over 2,000 files, against v0.0.10: `wc -l` takes 21 ms instead of
+  50, `wc` 23 instead of 52, `awk 'FNR == 1'` 32 instead of 54, `tail -n 1` 16
+  instead of 24, `grep -c` 16 instead of 20, and `sort -m` 0.11 s instead of
+  4.8.
+- `grep` searches many files with several threads and still writes what it finds
+  in the order of the files, as `rg` does. Over 2,000 files, in milliseconds,
+  v0.0.10, now and GNU's: `grep -rn needle` 20, 10 and 32, `grep -rn TODO` with
+  3,463 hits 37, 12 and 19, `grep -rl TODO` 24, 11 and 14, `grep -rn` with
+  `'let [a-z]*_1 = '` 56, 16 and 39. Under `-z` the `--` between two groups ends
+  with a line end, as GNU's does, and not with a NUL byte.
+- A command that leaves a program behind in the background answers 100 ms after
+  its own end instead of 200 (`LAJUSH_DRAIN_MS`), and up to four commands per
+  processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
+  16: what an agent starts mostly waits for something. More than one per
+  processor run only while those that run take longer than 10 ms, so short
+  commands still share the shells there are. On four processors ten commands
+  that each wait 200 ms take 220 ms instead of 617, and 20 times `echo` as long
+  as before.
+- What `grep -c` and `grep -l` say about a file they cannot read comes after what
+  they found in the files before it. `column` goes on with the files after a
+  missing one. `head` ends without a word when its reader goes, as the native one
+  does.
 - On Linux the MCP server gives memory back once a command has freed it. After
   a few heavy commands (`sort` or `jq` over some megabytes) it held 90 to
   240 MB that it did not use; it holds under 10 now. Starting a program takes
@@ -550,8 +607,7 @@ published version.
   previous bounded passes, the same pass cap and the same fail-closed
   doubt. The children walk also reuses one path and read buffer
   across a process's threads instead of allocating both per thread.
-  Containment semantics are unchanged; cold-path change only,
-  unreleased and absent from v0.0.10.
+  Containment semantics are unchanged; cold-path change only.
 
 - A worker now reads only the settings it uses
   (`LAJUSH_FRAME_LIMIT`, `LAJUSH_DRAIN_MS` and
@@ -562,7 +618,7 @@ published version.
   still validate the whole configuration before a request runs, so a
   bad value elsewhere is still the same error; containment, request
   isolation and the warm worker paths are unchanged. Cold-path
-  change only, unreleased and absent from v0.0.10.
+  change only.
 
 - The binary no longer carries two datetime stacks: the direct `jiff`
   dependency matches the version already in the tree through
@@ -614,6 +670,41 @@ published version.
 
 ### Fixed
 
+- Bytes that are not UTF-8, and the `C` locale (`docs/commands.md`):
+  - names with such bytes, as an old archive leaves them, can be listed,
+    globbed, copied, searched and removed. The shell gave programs another name
+    (`no\ufffd` for `$'no\x80'`), and most built-in commands did not find the file;
+  - a variable in the environment that is not UTF-8 ended lajush at its start
+    with a panic;
+  - `sed`, `grep`, `awk`, `find -name` and the shell match such bytes, also from
+    `-f FILE`, as GNU's do and as bash does;
+  - `LC_ALL=C` counts: `${#x}`, `${x:i:1}` and patterns in the shell, `sed`,
+    `grep`, `awk`, `wc -m`, `cut -c`, `uniq` and `diff` go by bytes there. A loop
+    that encodes a URL byte by byte gave `%E9` for `é`; it gives `%C3%A9`;
+  - halves of a character that come together again (`printf` of one byte after
+    another, `x+=…`) are that character;
+  - `$'\x41{b}'` lost the text between the braces.
+- On Linux `\` is a character like any other in a name. `basename`, `dirname`,
+  `find`, `patch`, `file`, `zip`, `unzip`, `gzip`, `which`, `fd` and `tar` took it
+  for a `/`, and `tar` dropped `a:` from the name `a:b`.
+- `awk`:
+  - `"cmd" | getline` reads the command while it writes: with a command that does
+    not end (`yes`) it never came back;
+  - `system()` and `"cmd" | getline` give the command awk's standard input, and
+    `sed`'s `e` gives it sed's; it was empty;
+  - `length(NF)` was 0;
+  - `\x1b` and `\033` in a pattern are the character, so
+    `gsub(/\x1b\[[0-9;]*m/, "")` takes colours out. As in gawk, a special
+    character written so stays special: `/a\x2eb/` is `/a.b/`.
+- `ls` on Linux: `+` for an access control list, link targets with `\`, the mark
+  behind a link under `-lF`, pipes and sockets under `--file-type`; `-q` shows
+  every character that cannot be printed as `?`.
+- `find -L` reports a link that leads to itself and a folder that holds itself,
+  and goes on; `-printf %Y` gives `L` and `?`, `-xtype l` finds such links.
+- `shopt -s xpg_echo` works.
+- Commands name a file with a blank, a quote or a control character in it in
+  quotes, as GNU's do: `wc`, `stat`, `xargs -a`. `wc` also quotes a name that
+  holds a line feed in its counts, which made two lines of one.
 - Commands that write now do on Windows what they do in Git Bash (#166):
   - `pwd`, `$PWD`, `$OLDPWD`, `$HOME`, `$TMPDIR`, `~`, `command -v`, `type`
     and `hash` give paths with `/`. With `\`, `x=$(pwd); echo ${x##*/}`
@@ -651,6 +742,63 @@ published version.
   run in process, where each call of the bundled copies started a program
   (about 10 ms). On Windows `rm -rf` failed on a link to a folder, and
   `ln -s d/e x` made a link that Windows cannot follow.
+- `cp` and `mv` too: every option of GNU coreutils 9.12, checked against its
+  recorded answers and with some 9,000 random command lines beside the native
+  programs. They start no process now. What was wrong before: `cp -f` onto a
+  file that is read-only gave it a new file's mode, and the answers to
+  `-i`, `-b` and `-u` and most messages were not GNU's. Six crates left the
+  program with the copy.
+- Programs behind `env` and `nohup` are lajush's own commands where it has them.
+  `env LC_ALL=C sort` started the system's `sort`, and on Windows without Git's
+  tools it failed: `env: 'sort': No such file or directory`. `env`, `printenv`, `nohup`,
+  `uname`, `arch` and `nproc` are written for lajush now, and CI replays answers
+  recorded from GNU's. On Windows `nohup` was missing.
+- `$!` was a made-up number for `env PROGRAM &`, `nohup PROGRAM &`, `command PROGRAM &`
+  and `(cd app && PROGRAM) &`, so that only lajush's own `kill` could end the program.
+  It is the program's now.
+- On Windows `uname` said `Windows_NT` and `$OSTYPE` `windows`, which no script
+  asks for. `uname` answers as in Git's bash, and `$OSTYPE` is `msys`, the name that
+  scripts know (the bash of Git 2.56 says `cygwin`).
+- On Windows a path that leads through a file (`cat file/x`) is told of as elsewhere:
+  `Not a directory`, not `No such file or directory`. So is a folder given for a file
+  (`awk -f folder`, `patch -i folder`, `sort --random-source=folder`):
+  `Is a directory`, not `Permission denied`.
+- 19 tools for text and bytes too: `base32`, `base64`, `basenc`, `comm`,
+  `expand`, `fmt`, `fold`, `join`, `nl`, `od`, `paste`, `shuf`, `split`, `sum`,
+  `tac`, `tee`, `truncate`, `unexpand` and `yes`. CI replays 1,513 answers that
+  GNU's 9.12 gave; the bundled copies gave another one to 344 of them, and to 149
+  of those another result or status. `fmt` and `paste` lost the files after one
+  that is missing, `fold`, `split`, `tac` and `join` refused an option given
+  twice, `fmt` often broke lines elsewhere, `base64 -d` of a text cut short
+  gave nothing of it, and `od -tfL` printed 0 for what is no number. Each call
+  started a process.
+- `du` and `df` as well. The bundled `du` ended in a crash in folders some
+  thousand levels deep, took twice as long as the native one, and answered 109
+  of 396 random command lines otherwise than it; now none, and `du -sh /usr`
+  takes less than half of the native time.
+- On a full disk `xargs` and `find -exec` wrote `error: echo: i/o error: …`
+  for a command that could not write, `sed` spoke of "0 items", and some
+  bundled tools said why twice, the second time as `brush: error flushing
+  stdout: …`. They say what the native ones do: `echo: write error: No space
+  left on device`.
+- `find -fstype` never matched on Linux, and `-printf %F` wrote `unknown` for
+  every file: `find` knows what is mounted now.
+- On Windows `ls`, `stat` and `find` could not look at a file whose path is
+  longer than 260 characters.
+- On Windows a link's size was 0 in `ls -l`, `stat`, `find -size` and
+  `find -printf %s`; it is that of the path the link holds, as elsewhere. `stat`
+  and `ls` say "Not a directory" of a path that goes through a file.
+- `[ -N file ]`, whether a file changed since it was read, was "not yet
+  implemented". On Windows `[ a -ef b ]` was refused too, and `[ -O file ]` and
+  `[ -G file ]` did not look whose the file is.
+- On Windows the installer, `lajush install`, updates, `mv`, `rm`, `ln -b`,
+  `sed -i`, `patch` and `zip` wait for a file that another program reads for a
+  moment, as virus scanners read every new program. They gave up at once with
+  "being used by another process", and an installation could be left without its
+  `bash.exe`.
+- On Windows, `mv folder new/` works also while Windows Defender puts a new version
+  of itself in place. For those ten seconds Windows refused a folder's new name
+  with a `/` at its end, and `mv` said "Invalid argument".
 - Commands see only the variables that the shell exports: `TZ=x; ls -l` showed
   the times of a zone that no program would have been told of.
 - `timeout` ends a command also where what started lajush ignores the signal, as
@@ -679,9 +827,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 4,825
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 4,529
-  are answered as by bash, the other 296 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,849
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,593
+  are answered as by bash, the other 256 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -690,7 +838,8 @@ published version.
     143 and 137. A script's `kill 0`, as in `trap 'kill 0' EXIT`, ended the
     server and the agent's client with it; it reaches the programs of its own
     command. More than 48 background jobs were refused;
-    the limit is 1,024. With `BASH_ENV` set, as some CI services do, lajush
+    the limit is 1,024, and the shell says so at once where it is reached,
+    not only to a `wait`. With `BASH_ENV` set, as some CI services do, lajush
     could not run anything.
   - **Programs that stay behind.** On Linux a program went on for good when its
     parent had ended, when it had detached itself (`setsid`, a daemon), or when
@@ -698,6 +847,20 @@ published version.
     whose parent is gone leaves no zombie. A program that detached itself but
     kept the output open (`setsid -f PROGRAM`) held the reply back until the
     time limit; the reply comes at once and says that it is still running.
+  - **How deep a script can go.** A function that called itself some 230 times, 145
+    `eval`s in one another, or 40 levels in a pipeline or in the server ended lajush with
+    "stack overflow", and the MCP server with every session in it. So did a sum of
+    50,000 numbers, deeply nested programs for `awk`, `jq` and `find`, and
+    deeply nested patterns. The stack grows as it is needed now: 7,000 levels,
+    where bash gets to between 3,000 and 6,400, and what never ends is
+    an error with bash's words. `FUNCNEST` is honoured. Nested `case`, subscripts
+    and brackets that are not closed took twice the time with every level.
+    On Windows, some 500 `$( … )` at the same time, one in another or in background
+    jobs, waited for each other for ever: each took two of the shell's threads.
+  - **Reading nested text.** `(case a in a) echo x;; esac)` was refused, so were
+    `$((++1))` and expansions more than 32 deep; `case esac in esac) …` was taken, which
+    bash refuses; `[ A -o B -a C ]` was worked out from left to right, where
+    `-a` binds closer.
   - **Jobs.** `kill %1` did not reach a job written as `( … )` or `{ …; }`, nor
     run its trap. A program that stopped (`kill -STOP`) counted as ended, also
     without job control; with it, `jobs` lists it as stopped, and `fg` and `bg`
@@ -718,7 +881,18 @@ published version.
     bytes that are not UTF-8 stopped a script. A here-document cut short by the
     end of input was refused. `shopt -s extglob` and aliases had no effect on
     the lines after them.
-  - **Signals and traps.** DEBUG traps never ran, EXIT traps did not in
+  - **Here-documents without an end.** Where the closing tag has a blank before it or is
+    missing, the shell says so as bash does, with the file and the line where the text begins,
+    and goes on. `x=$(cat <<EOF … EOF)`, the tag right before the bracket, was
+    refused; bash takes it.
+  - **Messages.** An error in a script file names the file and the line, as in bash:
+    `build.sh: line 12: nosuch: command not found`. It was `error: command not found: nosuch`.
+  - **Completion, history and prompts.** `compgen` and `complete` know every kind of word
+    that bash's do. `history -p` and `fc` understand `!!:1`, `!$`, `!!:s/a/b/`. `${x@P}`
+    counts for `\#` and knows `\l`. A script does not set `HISTFILE`.
+  - **Signals and traps.** `trap` takes the real-time signals (`RTMIN+1`). Under `trap '' PIPE`
+    a built-in tool whose reader has gone says so and fails, as the program does.
+    DEBUG traps never ran, EXIT traps did not in
     subshells and when set in a function, and no trap did during `wait` and
     `read`. On Windows `trap` refused the names of signals. Background jobs did
     not ignore INT. A program that a signal ended was not reported.
@@ -726,6 +900,17 @@ published version.
     ended it in a loop or in `read`. As in bash, the shell now leaves Ctrl-C to
     a program in the foreground, and ends if that ended the program.
     `$BASH_COMMAND` was empty, and `wait -n` failed with 99.
+  - **`EXIT` traps where `exit` was called.** In a script such as
+    `build() { local tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; exit 1; }`
+    the trap ran once the function was left: `$tmp`, `$1`, `$#` and `FUNCNAME`
+    were empty, and what the function was redirected to was closed. It sees
+    them now, also in subshells and from `set -e`, as far as bash has it so.
+  - **Line numbers.** In `ERR`, `DEBUG` and `RETURN` traps `$LINENO` was the
+    line of the `trap` command, not of the command that failed. `FUNCNAME`,
+    `BASH_LINENO` and `caller` had no `main`, and gave other lines than bash
+    for commands of several lines.
+  - **`$?`.** `false; sleep 1 & echo $?` printed 1. When a signal ends a
+    script, its `EXIT` trap sees the `$?` from before then.
   - **Loops.** `while :; do echo y; done | head -1` never ended. `for x in; do`
     went over the positional parameters. `select` was missing. A read-only loop variable
     ended the shell.
@@ -737,7 +922,8 @@ published version.
     `declare -g` changed the local variable and `local -g` made one. Setting
     `SECONDS`, `RANDOM`, `BASH_ALIASES`, `BASH_CMDS` or `DIRSTACK` had no effect
     or failed with 99. `${x y}` and other expansions that are none were printed
-    as text, with status 0. `set -u` and `${x:?}` had the wrong status.
+    as text, with status 0. `set -u` and `${x:?}` had the wrong status,
+    and `set -u` let `((n))`, `[[ n -eq 0 ]]` and `let` go on with an unset `n`.
   - **Patterns.** `[$x]`, `@($x)` and `@(a|"b")` as file patterns were printed
     as text. A quoted `-` or `!` in brackets kept its meaning. `[\d]` matched
     digits, not `d`. An invalid regular expression gave 1 without a message.
@@ -760,6 +946,51 @@ published version.
     error of a special built-in did not end the shell.
     `shift` and `set --` in a sourced file brought the caller's parameters
     back wrong.
+  - **Commands beside a command: `<(…)` and `>(…)`.** They stand anywhere in a
+    word now. `--file=<(…)` was split in two, and `a=(<(…))` and `&> >(…)` were
+    syntax errors. The shell waited for `>(…)` neither at its end, when what the
+    command had still to write was lost, nor in `wait`, and `$!` did not name it.
+    On Windows a program can be given `>(…)` and `--option=<(…)` too.
+  - **`cmd //c` on Windows.** Git Bash needs `cmd //c dir` and `taskkill //F`, for
+    it takes `/c` for a drive. Windows' own programs get such switches with one
+    slash now; `cmd //c` used to start an interactive `cmd`.
+  - **Names of open files.** `/dev/stdin`, `/dev/stdout`, `/dev/stderr`,
+    `/dev/fd/N` and `/proc/self/fd/N` in redirections, tests, `source` and
+    the operands of built-in commands name what the command has open. Some meant
+    what lajush itself has open: `[ -p /dev/stdin ]` in a pipeline was false,
+    `[ -e /dev/fd/9 ]` true, `read x < /dev/fd/5` took lajush's own output, and
+    `fetch -o /dev/stdout` wrote past the command's. They work on Windows too.
+    A regular file behind such a name is opened anew, as on Linux: `> /dev/stdout`
+    or `tee /dev/stdout` cuts it off, where the output used to be added to it.
+  - **`fc`, `history` and `enable`.** `fc` can edit and run commands again (`-e`,
+    `-s`), and `history` reads files, takes ranges and expands `!!`, `!N` and
+    `!text` (`-r`, `-n`, `-p`, `-d 2-5`). In a script both failed, also after
+    `set -o history`, which records the script's lines now.
+    `enable` lists the 61 built-ins of bash, not every command that runs in process.
+  - **Job control in scripts.** With `set -m`, `kill -INT %1` was ignored,
+    `kill -- -$!` did not find the group, and a script did not hear of a job that had
+    ended while it waited for a program. A program that Ctrl-C ends under `set -m` ends
+    the script as well.
+  - **What the shell knows of its jobs.** `jobs` and `wait %1` know a job that is over for
+    just as long as in bash, which differs between `-c` and a script, and in `$(…)`.
+    `wait` says that a stopped job is stopped, and jobs get their `+` and `-` anew when the
+    current one leaves the list.
+  - **What signals end.** A program that one ended is named as in bash: `Terminated`, or
+    `Killed: sleep 5`; the shell said nothing. `kill -SEGV $$` had no effect.
+  - **Names of files.** `shopt -s globstar` was accepted, but `**` looked only one
+    folder deep, so `ls **/*.ts` left files out without a word. `GLOBIGNORE` was
+    ignored. Names from several folders came in another order than bash's
+    (`a/x a-b/x`, not `a-b/x a/x`), and `d//*` lost a slash.
+  - **Options that did nothing.** `localvar_inherit`, `localvar_unset`,
+    `assoc_expand_once` and `globskipdots` of `shopt` and `set -k` were accepted
+    without effect; `shopt` listed two options of bash 5.3.
+  - **`let` with a variable as the subscript.** `let 'a[$k]+=1'` and `let 'b[$i]=1'`
+    were errors.
+  - **Small things.** `command_not_found_handle` is called. `BASH_ARGV0` sets
+    `$0`, `BASH_EXECUTION_STRING` holds the text of `-c`. `bash -c 'x & PROGRAM &'`
+    could end before the last program had started.
+- `grep -r` no longer waits for ever for a named pipe that it meets in a folder.
+  `grep` knows `-D` and `-d`, and `rg x <(cmd)` names the pipe as ripgrep does.
 - On Windows 11 24H2 and later, programs start as fast when lajush has no
   console as when it has one: it asks for one hidden console, once, that they
   share. Windows made a new console for each, and `git rev-parse HEAD` took
@@ -928,7 +1159,11 @@ published version.
   could run the `rm` after the reply said "timed out". Measured on
   Linux with a 150 ms timeout: 79 of 100 calls before, none of 200
   now. `lajush run` was not affected; the single-process runner that
-  tests force off Windows had the same fault and is fixed too.
+  tests force off Windows had the same fault and is fixed too. The shell
+  also looks before each of its commands, ahead of the redirections: a
+  call cancelled in the moment a program started could still make the
+  file of the next command, `sleep 2; echo > late` (seen once on Windows
+  in CI).
 
 - Continuous integration no longer runs the same commit twice for a
   pull-request branch push: `ci` and `seamless-repeat` push triggers

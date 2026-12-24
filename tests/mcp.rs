@@ -506,6 +506,27 @@ fn a_daemon_does_not_hold_the_reply() {
     assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
 }
 
+/// A stack that is used up cannot be caught: it would end the server and every call beside this one.
+#[test]
+fn endless_nesting_does_not_end_the_server() {
+    let mut c = Client::start();
+    let sum = format!("echo $(({}0))", "1+".repeat(50_000));
+    let brackets = format!("awk 'BEGIN {{ print {}1{} }}'", "(".repeat(20_000), ")".repeat(20_000));
+    for (command, said) in [
+        ("f() { f; }; f", "maximum function nesting level exceeded"),
+        ("f() { x=$(f); }; f", "commands nested too deeply"),
+        ("f() { g; }; g() { (f); }; f", "commands nested too deeply"),
+        ("f() { f; }; x=$(f) || echo caught", "caught"),
+        (&sum, "50000"),
+        (&brackets, "1\n"),
+    ] {
+        let (text, _) = c.call(json!({"command": command}));
+        assert!(text.contains(said), "{}: {text}", &command[..command.len().min(60)]);
+    }
+    let (text, error) = c.call(json!({"command": "echo next"}));
+    assert_eq!((mask(&text).as_str(), error), ("next\n[exit 0 · N ms]", false));
+}
+
 /// Programs whose parent ends first come to the server, which leaves none of them a zombie.
 #[cfg(target_os = "linux")]
 #[test]

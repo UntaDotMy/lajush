@@ -470,7 +470,8 @@ def check_pinned_route():
           found == set(expected_permissions), str(sorted(found)))
     expected_job_permissions["pages.yml"] = {
         "build": {"contents": "read"},
-        "deploy": {"pages": "write", "id-token": "write"}}
+        "deploy": {"actions": "read", "pages": "write",
+                   "id-token": "write"}}
     for name, want in expected_permissions.items():
         text = (ROOT / ".github" / "workflows" / name).read_text()
         got = workflow_permissions(text)
@@ -534,8 +535,6 @@ def check_pinned_route():
             "45bfe0192ca1faeb007ade9deae92b16b8254a0d",
         "actions/upload-pages-artifact":
             "184611a949513b20f61dfa428290541c8711cfdf",
-        "actions/deploy-pages":
-            "368f82528645a54fb793d4d04e342629a3f51346",
         "actions/attest-build-provenance":
             "4d101475d8b20a2381f78447822ac1eab6504dd8"}
     for name in expected_permissions:

@@ -2,13 +2,10 @@ use crate::{
     ExecutionParameters, error, expansion, extensions,
     shell::Shell,
     sys::{self, users},
+    wellknownvars::{BASH_MAJOR, BASH_MINOR, BASH_PATCH},
 };
 use brush_parser::prompt::PromptPiece;
 use std::path::Path;
-
-const VERSION_MAJOR: &str = env!("CARGO_PKG_VERSION_MAJOR");
-const VERSION_MINOR: &str = env!("CARGO_PKG_VERSION_MINOR");
-const VERSION_PATCH: &str = env!("CARGO_PKG_VERSION_PATCH");
 
 pub(crate) async fn expand_prompt(
     shell: &mut Shell<impl extensions::ShellExtensions>,
@@ -85,7 +82,8 @@ fn format_prompt_piece(
             shell.command_number().to_string()
         }
         brush_parser::prompt::PromptPiece::CurrentHistoryNumber => {
-            return error::unimp("prompt: current history number");
+            // It's of the command that is yet to come.
+            (shell.history().count() + 1).to_string()
         }
         brush_parser::prompt::PromptPiece::CurrentUser => users::get_current_username()?,
         brush_parser::prompt::PromptPiece::CurrentWorkingDirectory {
@@ -144,10 +142,10 @@ fn format_prompt_piece(
             }
         }
         brush_parser::prompt::PromptPiece::ShellRelease => {
-            std::format!("{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_PATCH}")
+            std::format!("{BASH_MAJOR}.{BASH_MINOR}.{BASH_PATCH}")
         }
         brush_parser::prompt::PromptPiece::ShellVersion => {
-            std::format!("{VERSION_MAJOR}.{VERSION_MINOR}")
+            std::format!("{BASH_MAJOR}.{BASH_MINOR}")
         }
         // NOTE: See above note for EndNonPrintingSequence
         brush_parser::prompt::PromptPiece::StartNonPrintingSequence => {
@@ -160,7 +158,7 @@ fn format_prompt_piece(
         brush_parser::prompt::PromptPiece::TerminalDeviceBaseName => {
             sys::terminal::try_get_terminal_device_path()
                 .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
-                .unwrap_or_default()
+                .unwrap_or_else(|| "tty".to_owned())
         }
         brush_parser::prompt::PromptPiece::Time(time_fmt) => format_time(
             jiff::Timestamp::now().as_second(),
@@ -177,7 +175,7 @@ fn format_current_working_directory(
     tilde_replaced: bool,
     basename: bool,
 ) -> String {
-    let mut working_dir_str = shell.working_dir().to_string_lossy().to_string();
+    let mut working_dir_str = crate::rawbytes::path_text(shell.working_dir()).into_owned();
 
     if tilde_replaced {
         working_dir_str = shell.tilde_shorten(working_dir_str);
@@ -231,6 +229,7 @@ fn format_date(
 ) -> String {
     let fmt = match format {
         brush_parser::prompt::PromptDateFormat::WeekdayMonthDate => "%a %b %d",
+        brush_parser::prompt::PromptDateFormat::Custom(fmt) if fmt.is_empty() => "%X",
         brush_parser::prompt::PromptDateFormat::Custom(fmt) => fmt.as_str(),
     };
 

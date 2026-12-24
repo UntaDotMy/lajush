@@ -1,0 +1,310 @@
+{
+  "oracle": {
+    "version": "shuf (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/shuf",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "shuf empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 5-5",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -e a",
+      "stdout": "a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -e",
+      "stdout": "",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -n 0 s1.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -n 0 nosuch; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-10 | sort -n | tr '\\n' ' '",
+      "stdout": "1 2 3 4 5 6 7 8 9 10 ",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-10 -n 3 | wc -l",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-10 -n 20 | wc -l",
+      "stdout": "10\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-3 -r -n 7 | wc -l",
+      "stdout": "7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -e a b c | sort",
+      "stdout": "a\nb\nc\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -e a b c -n 2 | wc -l",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -e -n 2 a b c | wc -l",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf s1.txt | sort",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf - < s1.txt | sort",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf < s1.txt | sort",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -n 2 s1.txt | wc -l",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -n 2 -n 3 -i 1-10 | wc -l",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -z -e a b | tr '\\0' '\\n' | sort",
+      "stdout": "a\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -z s1.txt | od -c",
+      "stdout": "0000000   a   p   p   l   e  \\n   c   h   e   r   r   y  \\n   c   h   e\n0000020   r   r   y  \\n   f   i   g  \\n  \\0\n0000031\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf nonl.txt | sort",
+      "stdout": "alpha beta\ngamma\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -r -n 5 empty.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: no lines to repeat\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -r -n 0 empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 3-1; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid input range: ‘3-1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 2-1; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i x-3; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid input range: ‘x-3’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid input range: ‘1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-x; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid input range: ‘1-x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-3x; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid input range: ‘1-3x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i -1-3; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid input range: ‘-1-3’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-2 -i 3-4; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: multiple -i options specified\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-2 -e a; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: cannot combine -e and -i options\nTry 'shuf --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -i 1-2 s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: extra operand ‘s1.txt’\nTry 'shuf --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -n x s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid line count: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -n -1 s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid line count: ‘-1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -q; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: invalid option -- 'q'\nTry 'shuf --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: extra operand ‘s2.txt’\nTry 'shuf --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: read error: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -o n1 s1.txt; sort n1; rm n1",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -o n1 -o n2 s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: multiple output files specified\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -o n1/x s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: n1/x: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf -o s0 -e x; cat s0; rm s0",
+      "stdout": "x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf --random-source=nosuch -e a b; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf --random-source=empty.txt -e a b; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: ‘empty.txt’: end of file\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf --random-source=a --random-source=b -e a b; echo $?",
+      "stdout": "1\n",
+      "stderr": "shuf: multiple random sources specified\n",
+      "status": 0
+    },
+    {
+      "cmd": "shuf --repeat -n 2 -e a",
+      "stdout": "a\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf --head-count=1 --echo b",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "shuf --input-range=7-7",
+      "stdout": "7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp s1.txt n1; shuf n1 -o n1; sort n1; rm n1",
+      "stdout": "apple\ncherry\ncherry\nfig\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

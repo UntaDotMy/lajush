@@ -15,8 +15,9 @@ use brush_core::openfiles::OpenFiles;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, maybe_quote, os_error_text, read_some, regular_file};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, named_stream, os_error_text, read_some, regular_file};
 use crate::getopt::{Item, Spec, scan};
+use crate::input::{Room, Source};
 
 /// Which lines get numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,7 +311,7 @@ fn is_own_output(input: &File, output: &Output) -> bool {
     same && out_file.metadata().is_ok_and(|m| m.len() > 0)
 }
 
-/// Prints every operand; returns the status.
+/// Prints every operand; returns the status. @param context: the running command. @param show: how to print. @param files: the operands.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, files: &[String]) -> u8 {
     let output: Output =
         regular_file(context.try_fd(OpenFiles::STDOUT_FD)).and_then(|f| Some((same_file::Handle::from_file(f.try_clone().ok()?).ok()?, f)));
@@ -330,24 +331,19 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
                 continue;
             }
             print(&mut context.stdin(), &mut out, lines.as_mut())
-        } else if let Some(mut file) = device(context, name) {
+        } else if let Some(mut file) = named_stream(context, name) {
             print(&mut file, &mut out, lines.as_mut())
         } else {
-            let path = context.shell.absolute_path(name);
-            let opened = match std::fs::metadata(&path) {
-                Ok(m) if m.is_dir() => Err("Is a directory".to_string()),
-                Ok(_) => File::open(&path).map_err(|e| os_error_text(&e)),
-                Err(e) => Err(os_error_text(&e)),
-            };
-            match opened {
-                Ok(f) if is_own_output(&f, &output) => {
+            let path = context.absolute_path(name);
+            match Source::open(&path) {
+                Ok(source) if is_own_output(source.file(), &output) => {
                     complain(name, "input file is output file");
                     status = 1;
                     continue;
                 }
-                Ok(mut file) => print(&mut file, &mut out, lines.as_mut()),
-                Err(what) => {
-                    complain(name, &what);
+                Ok(mut source) => print(&mut source, &mut out, lines.as_mut()),
+                Err(e) => {
+                    complain(name, &os_error_text(&e));
                     status = 1;
                     continue;
                 }
@@ -374,7 +370,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, show: Show, file
 
 /// Copies the input. @param from: read. @param to: written. @param lines: what it goes through when anything is shown.
 fn print(from: &mut impl Read, to: &mut impl Write, lines: Option<&mut Lines>) -> Result<(), Failure> {
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = Room::new();
     let Some(lines) = lines else {
         return copy(from, to, &mut buf);
     };

@@ -192,6 +192,7 @@ fn listen(params: &mut ExecutionParameters, fd: ShellFd) -> std::io::Result<Ear>
 fn fault(name: &str, ended: &Ended) -> Option<String> {
     let why = match ended {
         Ended::Exited(_) | Ended::Killed(_) => return None,
+        Ended::Failed(why) => return Some(format!("{why}\n")),
         Ended::NotRun(NOT_FOUND, _) => return Some(format!("[fd error]: Command not found: {name:?}\n")),
         Ended::NotRun(_, why) | Ended::Busy(why) => why,
         Ended::TooLong => "Argument list too long",

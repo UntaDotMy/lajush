@@ -1,8 +1,50 @@
 # Benchmark
 
-Status: historical measurement record for v0.0.1
+Status: current for v0.0.11; the first table of small calls is the record of v0.0.1
 Owner role: Documentation
-Review date: 22 December 2026
+Review date: 24 December 2026
+
+## v0.0.11: whole pieces of work on Windows
+
+[The run](https://github.com/UntaDotMy/lajush/actions/runs/51577488303) of `tools/bench_rivals.py` on 24 December 2026, on GitHub's `windows-latest` runner. The method is [below](#whole-pieces-of-work). Median (fastest–slowest) of 5 rounds in milliseconds, and the bytes of the answer.
+
+| work | command | lajush | fastsh | bash | lajush, cache on | verdict |
+|---|---|---:|---:|---:|---:|---|
+| search a repository, few hits | `grep -rn needle_in_the_haystack src` | 35.89 (35.20–39.64), 1,113 B | 1.83 (1.74–2.13), 1,115 B | 274.59 (263.99–305.94), 1,094 B | 36.33 (35.54–41.35), 1,113 B | lost |
+| search a repository, count hits | `grep -rn TODO src \| wc -l` | 36.69 (35.47–37.94), 24 B | 6.77 (6.54–6.99), 24 B | 290.17 (278.96–308.04), 5 B | 37.26 (36.98–37.84), 24 B | lost |
+| files that hold a word | `grep -rl needle_in_the_haystack src \| sort` | 34.99 (34.58–37.69), 471 B | 2.61 (2.56–2.69), 471 B | 279.80 (275.93–304.30), 452 B | 35.38 (34.31–36.10), 471 B | lost |
+| find files by name | `find . -name '*.rs' -path './src/*' \| wc -l` | 21.37 (21.13–29.93), 23 B | 16.05 (14.19–16.84), 24 B | 127.57 (125.85–136.72), 4 B | 21.51 (21.32–22.56), 23 B | lost |
+| list a folder | `ls src \| wc -l` | 1.12 (0.76–1.24), 21 B | 2.44 (2.24–2.58), 22 B | 65.09 (64.61–70.86), 3 B | 1.09 (0.80–1.14), 21 B | won |
+| read part of a long file | `sed -n '2490,2520p' long2.rs` | 0.75 (0.63–0.77), 1,329 B | 2.17 (2.15–2.20), 1,330 B | 43.52 (42.92–47.96), 1,311 B | 0.48 (0.44–0.58), 1,329 B | won |
+| read the end of a log | `tail -n 20 access.log` | 0.56 (0.48–0.60), 1,665 B | 1.64 (1.56–1.66), 1,666 B | 42.01 (41.94–42.10), 1,647 B | 0.50 (0.43–0.56), 1,665 B | won |
+| count errors in a log | `grep -c '" 500 ' access.log` | 3.74 (3.62–3.88), 23 B | 7.97 (6.28–9.09), 24 B | 70.37 (69.86–71.54), 5 B | 0.50 (0.42–0.56), 23 B | won |
+| most frequent path in a log | `awk '{c[$7]++} END {for (k in c) print c[k], k}' access.log \| sort -rn \| head -n 1` | 36.38 (35.72–36.68), 37 B | 113.68 (113.13–115.89), 136 B | 147.92 (144.63–148.42), 18 B | 36.71 (35.57–39.78), 37 B | won |
+| sum a column of a log | `awk '{s += $10} END {print s}' access.log` | 35.05 (34.89–35.09), 30 B | 143.39 (142.30–151.60), 32 B | 134.78 (133.90–137.50), 11 B | 35.82 (35.10–39.83), 30 B | won |
+| sort and count a log | `cut -d' ' -f7 access.log \| sort \| uniq -c \| sort -rn \| head -n 1` | 46.12 (44.15–51.84), 40 B | 294.48 (286.02–306.99), 42 B | 423.90 (416.32–437.57), 21 B | 0.53 (0.52–0.66), 40 B | won |
+| compare two files | `diff long2.rs long.rs && echo same` | 0.87 (0.80–0.93), 23 B | 2.03 (1.85–2.46), 24 B | 64.23 (63.03–70.19), 5 B | 0.94 (0.78–1.00), 23 B | won |
+| a loop in the shell | `s=0; for i in $(seq 1 1000); do s=$((s + i)); done; echo $s` | 5.04 (4.74–7.06), 25 B | 4.47 (4.03–5.19), 26 B | 59.42 (56.29–66.74), 7 B | 5.32 (4.87–7.94), 25 B | behind |
+| git status | `git status --short` | 44.96 (44.18–45.39), 30 B | 53.70 (53.62–54.87), 31 B | 69.45 (68.31–74.90), 11 B | 44.96 (44.07–47.63), 30 B | won |
+| git log | `git log --oneline -n 5` | 42.05 (36.54–49.85), 40 B | 49.22 (45.61–56.30), 41 B | 60.44 (59.81–66.53), 21 B | 37.01 (36.63–44.79), 40 B | ahead |
+| a job left in the background | `sleep 5 & echo done` | 103.01 (101.27–108.87), 60 B | 158.62 (154.24–165.57), 114 B | 5052.53 (5051.28–5066.99), 5 B | 104.85 (102.67–109.08), 60 B | won |
+| long output | `seq 1 200000` | 8.65 (8.10–9.40), 8,170 B | 176.95 (172.39–178.41), 6,667 B | 52.11 (51.42–54.34), 1,288,895 B | 9.92 (8.79–13.67), 8,169 B | won |
+| ten commands at once | `run_batch of 10 × `sleep 0.2`` | 235.93 (235.39–245.41), 526 B | 603.89 (603.80–604.13), 738 B | 2583.87 (2563.80–2589.05), 50 B | 244.67 (235.41–246.35), 526 B | won |
+| a new server's first search | `grep -rn needle_in_the_haystack src` | 46.03 (45.43–48.66), 1,113 B | 90.75 (85.90–91.78), 1,114 B | 271.57 (264.09–282.46), 1,094 B | 47.00 (46.52–50.01), 1,113 B | won |
+
+19 pieces of work: 13 won, 1 ahead, 1 behind, 4 lost. Memory after the work: lajush 29.2 MB in 2 process(es), fastsh 23.3 MB in 1 process(es). Processes left 7 s after the servers were closed: lajush 0, fastsh 0.
+
+| change | lajush | fastsh | bash | lajush, cache on |
+|---|---:|---:|---:|---:|
+| a file is written anew | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| a line is added to a file | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| a file is written anew and keeps its size and time | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| a new file | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| a file is deleted | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| a file is renamed and another takes its name | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| a program writes to the log that it has open | 5 of 5 | 0 of 5 | 5 of 5 | 5 of 5 |
+
+The rows that are lost are searches over many files: fastsh keeps the files in memory, up to 64 MB of them, and lajush reads them each time. The last table shows what that costs in right answers.
+
+## v0.0.1: small calls
 
 [Run 48611577046](https://github.com/UntaDotMy/lajush/actions/runs/48611577046) of [`bench.yml`](../.github/workflows/bench.yml) on 2026-12-10.
 - **Machine:** GitHub-hosted `windows-latest` runner (image windows-2025-vs2026 20261207.335.1), commit 4ac3b86.
@@ -58,7 +100,7 @@ Review date: 22 December 2026
 ## Windows four-shell comparison method
 
 The `bench` workflow builds lajush from the checked-out source, downloads
-pinned fastsh v1.5.0 and verifies its SHA-256, and measures native Git
+pinned fastsh v2.0.3 and verifies its SHA-256, and measures native Git
 Bash and PowerShell 7 on the same GitHub Windows runner. Pull requests
 touching the harness, workflow, landing page or product source run
 warm/process-cold at n=100 per lane and command, batch at n=50 and
@@ -82,6 +124,35 @@ token-size proxy, not a provider tokenizer count. The artifact records
 source SHA, start/finish UTC, versions, platform, method, raw samples
 and summary. The source SHA is read from the checked-out Git `HEAD`, so a
 PR run can correctly identify the tested merge commit instead of its head branch.
+
+## Whole pieces of work
+
+The same workflow then runs `tools/bench_rivals.py`: what agents give a shell
+in practice, not what a small call costs. On a made-up repository of 2,000
+files, a log of 200,000 lines and two long source files it searches, lists,
+reads a part, counts and sums, compares files, asks git, leaves a job in the
+background, prints a long output, sends ten commands at once and takes the
+first answer of a new server.
+
+- **Lanes:** lajush with its answer cache off, so that every call does the
+  work; fastsh's MCP server as it comes, with the cache it keeps in memory;
+  Git Bash, a process a call. lajush with its cache on is shown beside them
+  and counts for nothing.
+- **Right answers only.** The script knows each answer, for it made the
+  files. A lane that answers wrongly is marked so and cannot win the row.
+- **won** means that lajush's slowest round beats every rival's fastest,
+  **lost** that its fastest round is slower than some rival's slowest;
+  **ahead** and **behind** go by the median where the rounds overlap.
+- **Right after a change.** Another program writes a file anew, adds a line to
+  it, replaces it and keeps its size and time, makes, deletes or renames one,
+  or writes to a log that it has open; the search made at once after must see
+  it. A server that answers from memory without looking gives the old text. The
+  table says how many answers of each lane were right.
+- The memory in use after the work and the processes left after the servers
+  were closed are written below the table.
+
+It also runs on Linux, without fastsh, which has no Linux build:
+`python3 tools/bench_rivals.py --lajush target/release/lajush`.
 
 ## The built-in jq
 

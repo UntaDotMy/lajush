@@ -2,23 +2,46 @@
 //! functions take arguments and an [`Io`] and return the exit status.
 
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use brush_core::ExecutionResult;
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::openfiles::OpenFiles;
+use brush_core::openfiles::{OpenFile, OpenFiles};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, named_stream, os_error_text, system_file};
+use crate::input::Source;
 use crate::stop::Watched;
+use crate::text_out::TextOut;
+
+/// What opens but cannot be read: the reason, told once.
+struct Refuses(Option<io::Error>);
+
+impl Read for Refuses {
+    /// @param _room: stays as it is.
+    fn read(&mut self, _room: &mut [u8]) -> io::Result<usize> {
+        self.0.take().map_or(Ok(0), Err)
+    }
+}
+
+/// Lets a folder open as on Unix, where only reading it fails; Windows opens none. @param opened: what came of the opening.
+pub(crate) fn folder_opens(opened: io::Result<Box<dyn Read>>) -> io::Result<Box<dyn Read>> {
+    match opened {
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory => Ok(Box::new(Refuses(Some(e)))),
+        other => other,
+    }
+}
 
 /// Opens an input operand when it is called.
 pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 
+/// Starts a command for its input to be written; it is given the variables beside those of the shell.
+type StartWriter<'a> = dyn Fn(&str, &[(&str, &str)]) -> Result<(io::PipeWriter, crate::popen::Running), String> + 'a;
+
 /// What a command reads and writes.
 pub(crate) struct Io<'a> {
-    pub out: BufWriter<Box<dyn Write>>,
+    pub out: TextOut<Box<dyn Write>>,
     /// Whether standard output is a terminal, for colour defaults.
     pub out_is_tty: bool,
     /// Whether standard input is a terminal.
@@ -27,21 +50,45 @@ pub(crate) struct Io<'a> {
     stdin: Box<dyn Read>,
     stdin_file: &'a dyn Fn() -> Option<File>,
     stdout_file: &'a dyn Fn() -> io::Result<Option<File>>,
-    open_device: &'a dyn Fn(&str) -> Option<Box<dyn Read>>,
-    /// Makes a name absolute against the shell's folder.
-    pub absolute: &'a dyn Fn(&str) -> PathBuf,
+    open_device: &'a dyn Fn(&str) -> Option<OpenFile>,
+    /// Makes a name absolute against the shell's folder, as [`Io::path`] does.
+    absolute: &'a dyn Fn(&str) -> PathBuf,
+    /// Does it as [`Io::followed`] does.
+    pub followed: &'a dyn Fn(&str) -> PathBuf,
     env: &'a dyn Fn(&str) -> Option<String>,
     system: &'a dyn Fn() -> Option<PathBuf>,
     /// The system's program the command line was left to.
     left_to: Option<PathBuf>,
+    /// The status when standard output cannot be written to.
+    pub write_failed: u8,
+    /// Whether every byte is a character, as in the `C` locale.
+    pub counts_bytes: bool,
     /// The variables a command started here would get.
     pub environment: &'a dyn Fn() -> Vec<(String, String)>,
+    /// Starts a shell command to write to, with more variables: see [`crate::popen::write_to`].
+    pub write_to: &'a StartWriter<'a>,
 }
 
 impl Io<'_> {
-    /// `name` made absolute against the shell's folder.
+    /// A name made absolute against the shell's folder, for what is about the name itself: `/dev/stdin` is the link. @param name: the name.
     pub fn path(&self, name: &str) -> PathBuf {
         (self.absolute)(name)
+    }
+
+    /// The absolute path of a file that is read, written or asked about: `/dev/stdin` is what the command has open there. @param name: its name.
+    pub fn followed(&self, name: &str) -> PathBuf {
+        (self.followed)(name)
+    }
+
+    /// Opens a file to be written from its start, or the pipe or device that the command has open under the name. @param name: the file.
+    pub fn create(&self, name: &str) -> io::Result<Box<dyn Write>> {
+        match self.shell_file(name) {
+            Some(file) => Ok(Box::new(file)),
+            None => {
+                let path = self.followed(name);
+                Ok(Box::new(File::create(&path).about_file(&path)?))
+            }
+        }
     }
 
     /// The shell variable `name` (the environment it was started with
@@ -81,21 +128,23 @@ impl Io<'_> {
 
     /// @param name: an input operand other than `-`. @returns what opens it, once it is called.
     pub fn opener(&self, name: &str) -> Opener {
-        if let Some(dev) = (self.open_device)(name) {
+        if let Some(dev) = self.device(name) {
             return Box::new(move || Ok(dev));
         }
-        let path = self.path(name);
+        let path = self.followed(name);
         Box::new(move || {
-            if path.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::IsADirectory, "Is a directory"));
-            }
-            let file = std::fs::File::open(&path).map_err(|e| unix_error(&path, e))?;
-            Ok(Box::new(Watched(file)))
+            let source = Source::open(&path)?;
+            Ok(Box::new(Watched(source)))
         })
     }
 
     /// What reads a name that stands for a device or a descriptor of the shell, if it is one. @param name: an input operand.
     pub fn device(&self, name: &str) -> Option<Box<dyn Read>> {
+        self.shell_file(name).map(|file| Box::new(Watched(file)) as Box<dyn Read>)
+    }
+
+    /// The open file that a name stands for, if it names a device or a descriptor of the shell; no regular file, which is opened by its path. @param name: an operand.
+    pub fn shell_file(&self, name: &str) -> Option<OpenFile> {
         (self.open_device)(name)
     }
 
@@ -114,15 +163,15 @@ impl Io<'_> {
         std::mem::replace(&mut self.stdin, Box::new(io::empty()))
     }
 
-    /// An input operand opened as [`Io::open`] does, and standard output to copy it to.
+    /// An input operand opened as [`Io::open`] does, and standard output to copy it to. A folder opens on every system, as on Unix, and refuses to be read.
     /// @param name: the file, or `-`.
     pub fn open_beside_out(&mut self, name: &str) -> io::Result<(Box<dyn Read + '_>, &mut dyn Write)> {
         let from: Box<dyn Read + '_> = if name == "-" {
             Box::new(&mut self.stdin)
-        } else if let Some(device) = (self.open_device)(name) {
+        } else if let Some(device) = self.device(name) {
             device
         } else {
-            Box::new(Watched(std::fs::File::open((self.absolute)(name))?))
+            folder_opens(crate::input::open(&self.followed(name)).map(|file| Box::new(Watched(file)) as Box<dyn Read>))?
         };
         Ok((from, &mut self.out))
     }
@@ -145,11 +194,21 @@ impl Io<'_> {
         let _ = writeln!(self.err, "{tool}: {message}");
     }
 
+    /// Writes `tool: message` and a newline to stderr at once, as the tools of util-linux do. @param tool: the command; @param message: what is wrong.
+    pub fn warn(&mut self, tool: &str, message: &str) {
+        let _ = writeln!(self.err, "{tool}: {message}");
+    }
+
     /// Says that standard output cannot be written to, and lets go of what it did not take, so that it is said once.
     /// @param tool: the name the command runs by; @param e: the error.
     pub fn complain_out(&mut self, tool: &str, e: &io::Error) {
+        self.let_go();
         self.complain_io(tool, "standard output", e);
-        drop(std::mem::replace(&mut self.out, BufWriter::new(Box::new(io::sink()))).into_parts());
+    }
+
+    /// Writes no more to standard output, not even what it has not taken yet.
+    pub fn let_go(&mut self) {
+        std::mem::replace(&mut self.out, TextOut::with_capacity(0, Box::new(io::sink()))).discard();
     }
 
     /// Refuses a command line as GNU's tools do; returns the status. @param tool: the command; @param message: what is wrong.
@@ -194,25 +253,29 @@ fn run_tool<SE: ShellExtensions>(
     run: fn(&mut Io, &[&str]) -> u8,
 ) -> Result<u8, PathBuf> {
     // @param name: the device.
-    let open_device = |name: &str| -> Option<Box<dyn Read>> { device(context, name).map(|f| Box::new(Watched(f)) as Box<dyn Read>) };
+    let open_device = |name: &str| named_stream(context, name);
     // @param name: a file.
-    let absolute = |name: &str| context.shell.absolute_path(name);
+    let absolute = |name: &str| crate::builtin_io::own_path(context, name);
+    // @param name: a file.
+    let followed = |name: &str| context.absolute_path(name);
     // @param name: the variable.
     let env = |name: &str| context.shell.exported_str(name).map(std::borrow::Cow::into_owned);
     let system = || crate::system::program(context);
     let stdin_file = || context.try_fd(OpenFiles::STDIN_FD).and_then(system_file);
     let stdout_file = || context.try_fd(OpenFiles::STDOUT_FD).map(system_file).ok_or_else(|| io::Error::other("Bad file descriptor"));
     let environment = || {
-        let exported = context.shell.env().iter_exported();
-        exported.map(|(name, variable)| (name.clone(), variable.value().to_cow_str(context.shell).into_owned())).collect()
+        let itself = context.shell.find_first_executable_in_path(&context.command_name);
+        brush_core::commands::environment(context.shell, itself.as_deref())
     };
+    // @param command: the command. @param more: the variables.
+    let write_to = |command: &str, more: &[(&str, &str)]| crate::popen::write_to(context, command, more);
     let mut terminals = [false; 2];
     for (terminal, fd) in terminals.iter_mut().zip([OpenFiles::STDIN_FD, OpenFiles::STDOUT_FD]) {
         *terminal = context.try_fd(fd).is_some_and(|file| file.is_terminal());
     }
     let [in_is_tty, out_is_tty] = terminals;
     let mut io = Io {
-        out: BufWriter::with_capacity(64 * 1024, Box::new(Watched(context.stdout()))),
+        out: TextOut::with_capacity(64 * 1024, Box::new(Watched(context.stdout()))),
         out_is_tty,
         in_is_tty,
         err: Box::new(context.stderr()),
@@ -221,10 +284,14 @@ fn run_tool<SE: ShellExtensions>(
         stdout_file: &stdout_file,
         open_device: &open_device,
         absolute: &absolute,
+        followed: &followed,
         env: &env,
         system: &system,
         left_to: None,
+        write_failed: 1,
+        counts_bytes: context.shell.programs_count_bytes(),
         environment: &environment,
+        write_to: &write_to,
     };
     let is_strict = io.env("POSIXLY_CORRECT").is_some();
     let status = crate::getopt::in_order(is_strict, || run(&mut io, args));
@@ -236,7 +303,7 @@ fn run_tool<SE: ShellExtensions>(
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => BROKEN_PIPE_STATUS,
         Err(e) => {
             io.complain(&context.command_name, &format!("write error: {}", os_error_text(&e)));
-            1
+            io.write_failed
         }
     })
 }

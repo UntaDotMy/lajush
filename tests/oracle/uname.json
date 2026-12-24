@@ -1,0 +1,166 @@
+{
+  "oracle": {
+    "version": "uname (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/uname",
+    "locale": "C.UTF-8",
+    "commit": "4aac1ae10b8d30ff6de0ba189c5292f352a36c8c"
+  },
+  "cases": [
+    {
+      "cmd": "[ \"$(uname)\" = \"$(uname -s)\" ] && echo same",
+      "stdout": "same\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "[ \"$(uname -m)\" = \"$(arch)\" ] && echo same",
+      "stdout": "same\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "[ \"$(uname -sm)\" = \"$(uname -s) $(uname -m)\" ] && echo same",
+      "stdout": "same\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "[ \"$(uname -a)\" = \"$(uname -snrvmo)\" ] && echo same",
+      "stdout": "same\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "[ \"$(uname -o)\" = \"$(uname --operating-system)\" ] && echo same",
+      "stdout": "same\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uname -s -s | wc -w",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "uname a; echo $?",
+      "stdout": "1\n",
+      "stderr": "uname: extra operand ‘a’\nTry 'uname --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "uname -z; echo $?",
+      "stdout": "1\n",
+      "stderr": "uname: invalid option -- 'z'\nTry 'uname --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "uname --zz; echo $?",
+      "stdout": "1\n",
+      "stderr": "uname: unrecognized option '--zz'\nTry 'uname --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "uname --kernel | wc -l; echo $?",
+      "stdout": "0\n0\n",
+      "stderr": "uname: option '--kernel' is ambiguous; possibilities: '--kernel-name' '--kernel-release' '--kernel-version'\nTry 'uname --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=3 nproc",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=3 nproc --all | grep -c '^[0-9]*$'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=3 nproc --ignore=1",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=3 nproc --ignore=9",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=3 OMP_THREAD_LIMIT=2 nproc",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_THREAD_LIMIT=1 nproc",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=3,2 nproc",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=x OMP_THREAD_LIMIT=1 nproc",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=0 OMP_THREAD_LIMIT=1 nproc",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=' 5 ' nproc",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "OMP_NUM_THREADS=5x OMP_THREAD_LIMIT=1 nproc",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nproc --ignore=x; echo $?",
+      "stdout": "1\n",
+      "stderr": "nproc: invalid number: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "nproc --ignore=-1; echo $?",
+      "stdout": "1\n",
+      "stderr": "nproc: invalid number: ‘-1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "nproc --ignore; echo $?",
+      "stdout": "1\n",
+      "stderr": "nproc: option '--ignore' requires an argument\nTry 'nproc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nproc a; echo $?",
+      "stdout": "1\n",
+      "stderr": "nproc: extra operand ‘a’\nTry 'nproc --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nproc -z; echo $?",
+      "stdout": "1\n",
+      "stderr": "nproc: invalid option -- 'z'\nTry 'nproc --help' for more information.\n",
+      "status": 0
+    }
+  ]
+}

@@ -4,10 +4,11 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::builtin_io::{hard_link, is_separator, last_name, move_over, remove, symbolic_link, unix_error};
-use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::backup::{Asked, Backup, Kind};
+use crate::builtin_io::{hard_link, is_separator, join, last_name, make_over, move_over, same_name, symbolic_link, unix_error};
+use crate::getopt::{Item, Spec, scan};
 use crate::layout::same_file;
-use crate::ls::{quoteaf, quotef};
+use crate::ls::{Quoted, quoteaf, quotef};
 use crate::rm::asks;
 use crate::tool::{Io, tool};
 
@@ -72,27 +73,6 @@ Make FILE2 a hard link to FILE1.
       --version  show the version
 ";
 
-/// How what is there is kept.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Backup {
-    None,
-    Simple,
-    /// Numbered where there are numbered copies.
-    Existing,
-    Numbered,
-}
-
-const BACKUPS: [(&str, Backup); 8] = [
-    ("none", Backup::None),
-    ("off", Backup::None),
-    ("simple", Backup::Simple),
-    ("never", Backup::Simple),
-    ("existing", Backup::Existing),
-    ("nil", Backup::Existing),
-    ("numbered", Backup::Numbered),
-    ("t", Backup::Numbered),
-];
-
 /// What was asked for.
 struct Options {
     is_symbolic: bool,
@@ -103,7 +83,6 @@ struct Options {
     links_folders: bool,
     is_verbose: bool,
     backup: Backup,
-    suffix: String,
 }
 
 /// Runs `ln`; returns its status.
@@ -117,20 +96,16 @@ fn ln(io: &mut Io, args: &[&str]) -> u8 {
         follows: false,
         links_folders: false,
         is_verbose: false,
-        backup: Backup::None,
-        suffix: String::new(),
+        backup: Backup::default(),
     };
     let (mut enters_links, mut is_name, mut folder) = (true, false, None);
-    let (mut keeps, mut control, mut suffix) = (false, None, None);
+    let mut asked = Asked::default();
     let mut files = Vec::new();
     for item in scan(args, &LN) {
         match item {
             Err(message) => return io.misused("ln", &message),
-            Ok(Item::Short('b', _)) => keeps = true,
-            Ok(Item::Long("backup", value)) => {
-                keeps = true;
-                control = value.or(control);
-            }
+            Ok(Item::Short('b', _)) => asked.keep(None),
+            Ok(Item::Long("backup", control)) => asked.keep(control),
             Ok(Item::Short('d' | 'F', _) | Item::Long("directory", _)) => o.links_folders = true,
             Ok(Item::Short('f', _) | Item::Long("force", _)) => (o.is_forced, o.asks) = (true, false),
             Ok(Item::Short('i', _) | Item::Long("interactive", _)) => (o.is_forced, o.asks) = (false, true),
@@ -141,7 +116,7 @@ fn ln(io: &mut Io, args: &[&str]) -> u8 {
             Ok(Item::Short('L', _) | Item::Long("logical", _)) => o.follows = true,
             Ok(Item::Short('P', _) | Item::Long("physical", _)) => o.follows = false,
             Ok(Item::Short('T', _) | Item::Long("no-target-directory", _)) => is_name = true,
-            Ok(Item::Short('S', value) | Item::Long("suffix", value)) => (keeps, suffix) = (true, value),
+            Ok(Item::Short('S', suffix) | Item::Long("suffix", suffix)) => asked.end_with(suffix),
             Ok(Item::Short('t', value) | Item::Long("target-directory", value)) => {
                 let name = value.unwrap_or_default();
                 if let Err(why) = is_target(io, &name, folder.is_some()) {
@@ -170,8 +145,8 @@ fn ln(io: &mut Io, args: &[&str]) -> u8 {
     let mut name = None;
     match (&files[..], is_name) {
         (_, false) if folder.is_some() => {}
-        ([file], true) => return io.misused("ln", &format!("missing destination file operand after {}", quoteaf(file.as_bytes()))),
-        ([_, _, extra, ..], true) => return io.misused("ln", &format!("extra operand {}", quoteaf(extra.as_bytes()))),
+        ([file], true) => return io.misused("ln", &format!("missing destination file operand after {}", quoteaf(file))),
+        ([_, _, extra, ..], true) => return io.misused("ln", &format!("extra operand {}", quoteaf(extra))),
         ([_], false) => folder = Some(".".to_owned()),
         _ => {
             let last = files.pop().unwrap_or_default();
@@ -181,33 +156,24 @@ fn ln(io: &mut Io, args: &[&str]) -> u8 {
                 Ok(meta) if meta.is_dir() && !is_name && !last.is_empty() => folder = Some(last),
                 found if files.len() > 1 => {
                     let e = found.err().unwrap_or_else(|| io::ErrorKind::NotADirectory.into());
-                    io.complain_io("ln", &format!("target {}", quoteaf(last.as_bytes())), &e);
+                    io.complain_io("ln", &format!("target {}", quoteaf(&last)), &e);
                     return 1;
                 }
                 _ => name = Some(last),
             }
         }
     }
-    if keeps {
-        let (context, control) = match control.filter(|control| !control.is_empty()) {
-            Some(control) => ("backup type", Some(control)),
-            None => ("$VERSION_CONTROL", io.env("VERSION_CONTROL").filter(|control| !control.is_empty())),
-        };
-        o.backup = match control.map_or(Ok(Backup::Existing), |control| argmatch(context, &control, &BACKUPS)) {
-            Ok(backup) => backup,
-            Err(message) => return io.misused("ln", &message),
-        };
-        let suffix = suffix.or_else(|| io.env("SIMPLE_BACKUP_SUFFIX"));
-        o.suffix = suffix.filter(|suffix| !suffix.is_empty() && !suffix.contains(is_separator)).unwrap_or_else(|| "~".to_owned());
-    }
+    o.backup = match asked.settle(io) {
+        Ok(backup) => backup,
+        Err(message) => return io.misused("ln", &message),
+    };
     let mut links = Links { io, o, made: HashSet::new(), is_nameless: false };
     let mut is_done = true;
     for file in &files {
         is_done &= match (&name, &folder) {
             (None, Some(folder)) => {
-                let slash = if folder.ends_with(is_separator) { "" } else { "/" };
                 links.is_nameless = last_name(file).is_empty();
-                links.make(file, &format!("{folder}{slash}{}", last_name(file)))
+                links.make(file, &join(folder, last_name(file)))
             }
             (name, _) => links.make(file, name.as_deref().unwrap_or_default()),
         };
@@ -221,7 +187,7 @@ fn is_target(io: &Io, name: &str, is_second: bool) -> Result<(), String> {
         return Err("multiple target directories specified".to_owned());
     }
     let path = io.path(name);
-    let quoted = quoteaf(name.as_bytes());
+    let quoted = quoteaf(name);
     match if name.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { path.metadata() } {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(format!("target {quoted} is not a directory")),
@@ -263,16 +229,16 @@ impl Links<'_, '_> {
             made => made,
         };
         let (made, kept) = match made {
-            Err(e) if self.o.is_forced || self.o.asks || self.o.backup != Backup::None => match self.replace(file, name, &path, e) {
+            Err(e) if self.o.is_forced || self.o.asks || self.o.backup.is_on() => match self.replace(file, name, &path, e) {
                 Ok(replaced) => replaced,
                 Err(message) => return message.is_some_and(|(message, e)| self.fail(&message, e.as_ref())),
             },
             made => (made, None),
         };
-        let (to, from) = (quoteaf(name.as_bytes()), quoteaf(file.as_bytes()));
+        let (to, from) = (Quoted(name), Quoted(file));
         let Err(e) = made else {
             if self.o.is_verbose {
-                let kept = kept.map_or_else(String::new, |kept| format!("{} ~ ", quoteaf(kept.as_bytes())));
+                let kept = kept.map_or_else(String::new, |kept| format!("{} ~ ", quoteaf(&kept)));
                 let _ = writeln!(self.io.out, "{kept}{to} {}> {from}", if self.o.is_symbolic { '-' } else { '=' });
             }
             if !self.o.is_symbolic {
@@ -306,7 +272,7 @@ impl Links<'_, '_> {
             None => ".",
         };
         let way = if file.is_empty() { None } else { crate::realpath::way(self.io, file, folder).ok() };
-        way.map_or_else(|| file.to_owned(), |way| brush_core::sys::fs::shell_path(way).to_string_lossy().into_owned())
+        way.map_or_else(|| file.to_owned(), |way| brush_core::rawbytes::path_text(&brush_core::sys::fs::shell_path(way)).into_owned())
     }
 
     /// Makes a link where nothing is yet. @param file: what it leads to; @param name: its name; @param path: where that is.
@@ -336,9 +302,9 @@ impl Links<'_, '_> {
             _ => path.symlink_metadata(),
         };
         match meta {
-            Err(e) => Some((format!("failed to access {}", quoteaf(file.as_bytes())), Some(unix_error(&path, e)))),
+            Err(e) => Some((format!("failed to access {}", quoteaf(file)), Some(unix_error(&path, e)))),
             Ok(meta) if meta.is_dir() && !self.o.links_folders => {
-                Some((format!("{}: hard link not allowed for directory", quotef(file.as_bytes())), None))
+                Some((format!("{}: hard link not allowed for directory", quotef(file)), None))
             }
             Ok(_) => None,
         }
@@ -354,20 +320,20 @@ impl Links<'_, '_> {
         path: &Path,
         first: io::Error,
     ) -> Result<(io::Result<()>, Option<String>), Option<(String, Option<io::Error>)>> {
-        let (to, from) = (quoteaf(name.as_bytes()), quoteaf(file.as_bytes()));
+        let (to, from) = (Quoted(name), Quoted(file));
         let there = match if name.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { path.symlink_metadata() } {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Err(first), None)),
             Err(e) => return Err(Some((format!("failed to access {to}"), Some(unix_error(path, e))))),
             Ok(there) => there,
         };
         if there.is_dir() {
-            return Err(Some((format!("{}: cannot overwrite directory", quotef(name.as_bytes())), None)));
+            return Err(Some((format!("{}: cannot overwrite directory", quotef(name)), None)));
         }
-        if self.o.backup != Backup::Numbered && self.made.contains(path) {
+        if self.o.backup.kind != Kind::Numbered && self.made.contains(path) {
             return Err(Some((format!("will not overwrite just-created {to} with {from}"), None)));
         }
-        let loses_file = if self.o.backup == Backup::None { self.o.is_forced } else { !self.o.is_symbolic };
-        if loses_file && self.is_same_name(file, name, path) {
+        let loses_file = if self.o.backup.is_on() { !self.o.is_symbolic } else { self.o.is_forced };
+        if loses_file && self.is_same_name(file, path) {
             return Err(Some((format!("{from} and {to} are the same file"), None)));
         }
         if first.kind() != io::ErrorKind::AlreadyExists {
@@ -377,64 +343,21 @@ impl Links<'_, '_> {
             return Err(None);
         }
         let mut kept = None;
-        if self.o.backup != Backup::None {
-            let backup = self.backup_name(name);
-            match std::fs::rename(path, self.io.path(&backup)) {
+        if self.o.backup.is_on() {
+            let backup = self.o.backup.name(self.io, name);
+            match crate::busy::rename(path, &self.io.path(&backup)) {
                 Ok(()) => kept = Some(backup),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(Some((format!("cannot backup {to}"), Some(e)))),
             }
         }
-        Ok((self.put(file, name, path), kept))
+        Ok((make_over(path, |beside| self.link(file, name, beside)), kept))
     }
 
-    /// Makes a link beside its place, and then moves it there, so that there is always one of the two. @param file: what it leads to; @param name: its name; @param path: where that is.
-    fn put(&self, file: &str, name: &str, path: &Path) -> io::Result<()> {
-        let mut turn = 0;
-        loop {
-            let beside = path.with_file_name(format!(".ln{}.{turn}", std::process::id()));
-            match self.link(file, name, &beside) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => turn += 1,
-                Err(e) => return Err(e),
-                Ok(()) => {
-                    let moved = move_over(&beside, path);
-                    let _ = remove(&beside);
-                    return moved;
-                }
-            }
-        }
-    }
-
-    /// Whether what is there is the file itself, not only another name of it. @param file: the file; @param name: what is there; @param path: where that is.
-    fn is_same_name(&self, file: &str, name: &str, path: &Path) -> bool {
+    /// Whether what is there is the file itself, not only another name of it. @param file: the file; @param path: where that is.
+    fn is_same_name(&self, file: &str, path: &Path) -> bool {
         let source = self.io.path(file);
-        if file.is_empty() || path.is_symlink() != source.is_symlink() || !same_file(&source, path) {
-            return false;
-        }
-        // @param path: a file.
-        let folder = |path: &Path| path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let is_one_name =
-            if cfg!(windows) { last_name(file).eq_ignore_ascii_case(last_name(name)) } else { last_name(file) == last_name(name) };
-        is_one_name && same_file(&folder(&source), &folder(path))
-    }
-
-    /// The name under which what is there is kept. @param name: its name.
-    fn backup_name(&self, name: &str) -> String {
-        let name = name.trim_end_matches(is_separator);
-        if self.o.backup == Backup::Simple {
-            return format!("{name}{}", self.o.suffix);
-        }
-        let bare = last_name(name);
-        let folder = &name[..name.len() - bare.len()];
-        let entries = self.io.path(if folder.is_empty() { "." } else { folder }).read_dir();
-        let numbers = entries.into_iter().flatten().flatten().filter_map(|entry| {
-            let entry = entry.file_name();
-            entry.to_str()?.strip_prefix(bare)?.strip_prefix(".~")?.strip_suffix('~')?.parse::<u64>().ok()
-        });
-        match numbers.max() {
-            None if self.o.backup == Backup::Existing => format!("{name}{}", self.o.suffix),
-            highest => format!("{name}.~{}~", highest.unwrap_or_default() + 1),
-        }
+        !file.is_empty() && path.is_symlink() == source.is_symlink() && same_file(&source, path) && same_name(&source, path)
     }
 }
 
@@ -453,15 +376,15 @@ fn link(io: &mut Io, args: &[&str]) -> u8 {
     }
     let (from, to) = match &names[..] {
         [] => return io.misused("link", "missing operand"),
-        [name] => return io.misused("link", &format!("missing operand after {}", quoteaf(name.as_bytes()))),
+        [name] => return io.misused("link", &format!("missing operand after {}", quoteaf(name))),
         [from, to] => (from, to),
-        [_, _, extra, ..] => return io.misused("link", &format!("extra operand {}", quoteaf(extra.as_bytes()))),
+        [_, _, extra, ..] => return io.misused("link", &format!("extra operand {}", quoteaf(extra))),
     };
     let path = io.path(to);
     match if from.is_empty() || to.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { hard_link(&io.path(from), &path) } {
         Ok(()) => 0,
         Err(e) => {
-            let (from, to) = (quoteaf(from.as_bytes()), quoteaf(to.as_bytes()));
+            let (from, to) = (quoteaf(from), quoteaf(to));
             io.complain_io("link", &format!("cannot create link {to} to {from}"), &e);
             1
         }

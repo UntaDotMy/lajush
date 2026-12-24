@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use crate::builtin_io::{gnu_quote, is_separator, last_name, unix_error};
+use crate::copy::has_marks;
 use crate::getopt::{Item, Spec, scan};
 use crate::ls::quoteaf;
 use crate::mode::{self, Change};
@@ -24,7 +25,7 @@ Make folders.
   -p, --parents        make the folders above it too; one that is there is no error
   -m, --mode=MODE      the mode, as chmod reads it; not for the folders above
   -v, --verbose        name each folder that is made
-  -Z, --context[=CTX]  accepted; the mark for SELinux is the system's own
+  -Z, --context[=CTX]  set the SELinux mark, where the system has any
       --help           show this help
       --version        show the version
 ";
@@ -48,6 +49,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             Ok(Item::Short('p', _) | Item::Long("parents", _)) => o.has_parents = true,
             Ok(Item::Short('v', _) | Item::Long("verbose", _)) => o.is_verbose = true,
             Ok(Item::Short('m', text) | Item::Long("mode", text)) => mode = text,
+            Ok(Item::Short('Z', _) | Item::Long("context", _)) if has_marks() && io.leave_to_system() => return 0,
             Ok(Item::Long("context", Some(_))) => {
                 io.complain("mkdir", "warning: ignoring --context; it requires an SELinux/SMACK-enabled kernel");
             }
@@ -63,14 +65,14 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     if let Some(text) = mode {
         o.mode = mode::read(&text);
         if o.mode.is_none() {
-            io.complain("mkdir", &format!("invalid mode {}", gnu_quote(text.as_bytes())));
+            io.complain("mkdir", &format!("invalid mode {}", gnu_quote(&text)));
             return 1;
         }
     }
     let mut status = 0;
     for name in &names {
         if let Err((name, e)) = make(io, name, &o) {
-            io.complain_io("mkdir", &format!("cannot create directory {}", gnu_quote(name.as_bytes())), &e);
+            io.complain_io("mkdir", &format!("cannot create directory {}", gnu_quote(name)), &e);
             status = 1;
         }
     }
@@ -140,7 +142,7 @@ fn make_above<'n>(io: &mut Io, name: &'n str, o: &Options) -> Result<(), (&'n st
 /// Names a folder that was made, if that was asked for. @param io: the command's streams; @param name: the folder; @param o: what was asked for.
 fn tell(io: &mut Io, name: &str, o: &Options) {
     if o.is_verbose {
-        let _ = writeln!(io.out, "mkdir: created directory {}", quoteaf(name.as_bytes()));
+        let _ = writeln!(io.out, "mkdir: created directory {}", quoteaf(name));
     }
 }
 

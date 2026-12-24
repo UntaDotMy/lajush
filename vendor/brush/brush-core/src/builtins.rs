@@ -191,7 +191,26 @@ pub struct Registration<SE: extensions::ShellExtensions> {
 
     /// Whether the command is a program in bash; see [`Registration::program`].
     is_program: bool,
+
+    /// Finds what runs in the command's place; see [`Registration::making_way`].
+    successor: Option<SuccessorFunc<SE>>,
 }
+
+/// A command line that takes the place of a builtin's own, as `env` becomes the program that it
+/// runs: what is waited for, stopped and told of as a job is that program.
+pub struct Successor<SE: extensions::ShellExtensions> {
+    /// The shell that it runs in, unless that is the builtin's.
+    pub shell: Option<Box<crate::Shell<SE>>>,
+    /// Its words, the command's name first.
+    pub args: Vec<commands::CommandArg>,
+    /// The name that a program is told it has, unless that is the command's.
+    pub argv0: Option<String>,
+}
+
+/// Finds the command line that takes a builtin's place, given the shell and the builtin's
+/// arguments, its name first. There is none where the builtin has work of its own to do.
+pub type SuccessorFunc<SE> =
+    fn(&mut crate::Shell<SE>, &[commands::CommandArg]) -> Option<Successor<SE>>;
 
 impl<SE: extensions::ShellExtensions> Registration<SE> {
     /// Returns an enabled registration for the [`Builtin`] `B`.
@@ -204,7 +223,26 @@ impl<SE: extensions::ShellExtensions> Registration<SE> {
             special_builtin: false,
             declaration_role: B::DECLARATION_ROLE,
             is_program: false,
+            successor: None,
         }
+    }
+
+    /// Updates the given registration to mark it for a command that becomes the one it runs.
+    ///
+    /// # Arguments
+    ///
+    /// * `successor` - Finds that one.
+    #[must_use]
+    pub const fn making_way(self, successor: SuccessorFunc<SE>) -> Self {
+        Self {
+            successor: Some(successor),
+            ..self
+        }
+    }
+
+    /// Returns the function that finds what runs in the command's place, if it makes way for it.
+    pub(crate) const fn successor(&self) -> Option<SuccessorFunc<SE>> {
+        self.successor
     }
 
     /// Updates the given registration to mark it for a command that is a program in bash:
@@ -218,7 +256,7 @@ impl<SE: extensions::ShellExtensions> Registration<SE> {
     }
 
     /// Returns whether the command is a program in bash.
-    pub(crate) const fn is_program(&self) -> bool {
+    pub const fn is_program(&self) -> bool {
         self.is_program
     }
 

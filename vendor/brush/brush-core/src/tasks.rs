@@ -1,5 +1,7 @@
 //! Tasks the shell runs concurrently with itself.
 
+#[cfg(not(target_family = "wasm"))]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     any::Any,
     pin::Pin,
@@ -72,5 +74,90 @@ impl<T> Future for TaskHandle<T> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         self.future.as_mut().poll(cx)
+    }
+}
+
+/// How many of the runtime's threads for blocking work may wait for tasks at once.
+#[cfg(not(target_family = "wasm"))]
+const MOST_POOLED: usize = 8;
+
+/// How many of them do.
+#[cfg(not(target_family = "wasm"))]
+static POOLED: AtomicUsize = AtomicUsize::new(0);
+
+/// A place among the [`MOST_POOLED`].
+#[cfg(not(target_family = "wasm"))]
+struct Place;
+
+#[cfg(not(target_family = "wasm"))]
+impl Place {
+    /// Takes a place, if one is free.
+    fn take() -> Option<Self> {
+        let place = Self;
+        // A place that's one too many is given back at once.
+        (POOLED.fetch_add(1, Ordering::Relaxed) < MOST_POOLED).then_some(place)
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for Place {
+    fn drop(&mut self) {
+        POOLED.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Does work that blocks until a task of the shell is done, such as reading what the task writes.
+///
+/// The runtime has only so many threads for blocking work, and tasks run on them. If all of them
+/// waited for tasks that still need one, none would ever go on. So only a few do such work, and
+/// what comes beyond that gets a thread of its own.
+///
+/// # Arguments
+///
+/// * `work` - The work.
+#[cfg(not(target_family = "wasm"))]
+pub async fn wait_for_task<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<T> {
+    if let Some(place) = Place::take() {
+        return tokio::task::spawn_blocking(move || {
+            let _place = place;
+            work()
+        })
+        .await
+        .map_err(std::io::Error::other);
+    }
+    let (tell, told) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("shell-wait".to_owned())
+        .stack_size(256 * 1024)
+        .spawn(move || drop(tell.send(work())))?;
+    told.await.map_err(std::io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Work that waits for work that waits, far more of it than the runtime has threads.
+    #[test]
+    fn waiting_never_takes_the_last_thread() {
+        const DEEP: usize = 100;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(MOST_POOLED + 1)
+            .build()
+            .unwrap();
+        let (last, first) = std::sync::mpsc::channel();
+        let (mut waiting, mut above) = (vec![], first);
+        for _ in 0..DEEP {
+            let (tell, next) = std::sync::mpsc::channel();
+            waiting.push(runtime.spawn(wait_for_task(move || {
+                above.recv().map(|turns: usize| tell.send(turns + 1))
+            })));
+            above = next;
+        }
+        runtime.spawn_blocking(move || last.send(0));
+        assert_eq!(above.recv(), Ok(DEEP));
     }
 }

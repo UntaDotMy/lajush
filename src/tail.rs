@@ -30,6 +30,7 @@ use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Par
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
+use brush_core::rawbytes::encode;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -37,10 +38,13 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, device, gnu_quote, maybe_quote, os_error_text, quote, read_some, regular_file,
+    About, BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote, read_some,
+    regular_file,
 };
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::input::{Room, Source};
+use crate::text_out::{AtOnce, TextOut};
 
 /// `tail`'s options.
 const SPEC: Spec = Spec {
@@ -129,6 +133,7 @@ pub(crate) enum ParseError {
 }
 
 /// Reads `tail`'s arguments.
+/// @param args: them.
 pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
     let mut o = Options {
         part: Part::Last(10),
@@ -169,13 +174,13 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                 Item::Long("follow", how) => o.follow = Some(how.as_deref().map_or(Ok(Follow::Descriptor), follow_how)?),
                 Item::Short('s', Some(v)) | Item::Long("sleep-interval", Some(v)) => {
                     let Some(seconds) = v.trim().parse::<f64>().ok().filter(|s| *s >= 0.0) else {
-                        return Err(ParseError::Plain(format!("invalid number of seconds: {}", gnu_quote(v.as_bytes()))));
+                        return Err(ParseError::Plain(format!("invalid number of seconds: {}", gnu_quote(&v))));
                     };
                     o.sleep = Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX);
                 }
                 Item::Long("pid", Some(v)) => {
                     let Ok(pid) = v.trim().parse::<u64>() else {
-                        return Err(ParseError::Plain(format!("invalid PID: {}", gnu_quote(v.as_bytes()))));
+                        return Err(ParseError::Plain(format!("invalid PID: {}", gnu_quote(&v))));
                     };
                     // 0 names no process; one too large for a Windows id
                     // names none that runs.
@@ -188,7 +193,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                     let Ok(n) = v.trim_start().parse::<u64>() else {
                         return Err(ParseError::Plain(format!(
                             "invalid maximum number of unchanged stats between opens: {}",
-                            gnu_quote(v.as_bytes())
+                            gnu_quote(&v)
                         )));
                     };
                     o.max_unchanged = n;
@@ -210,7 +215,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         if let Some((lines, text)) = count {
             o.lines = lines;
             o.part = signed_count(&text).ok_or_else(|| {
-                ParseError::Plain(format!("invalid number of {}: {}", if lines { "lines" } else { "bytes" }, gnu_quote(text.as_bytes())))
+                ParseError::Plain(format!("invalid number of {}: {}", if lines { "lines" } else { "bytes" }, gnu_quote(&text)))
             })?;
         }
     }
@@ -304,9 +309,9 @@ fn last_lines_start(data: &[u8], n: u64, sep: u8) -> Option<usize> {
     None
 }
 
-/// Copies `from` to `to` in large reads, at most `limit` bytes.
+/// Copies in large reads. @param from: the source; @param to: where it goes; @param limit: the most bytes to copy.
 fn copy(from: &mut impl Read, to: &mut impl Write, mut limit: u64) -> Result<(), Failure> {
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = Room::new();
     while limit > 0 {
         let want = buf.len().min(usize::try_from(limit).unwrap_or(usize::MAX));
         let got = read_some(from, &mut buf[..want])?;
@@ -319,8 +324,8 @@ fn copy(from: &mut impl Read, to: &mut impl Write, mut limit: u64) -> Result<(),
     Ok(())
 }
 
-/// Prints the selected part of a regular file, from `start` (where it
-/// stands) to its present end: the last part found by reading backwards.
+/// Prints the selected part of a regular file up to its present end: the last part found by reading backwards.
+/// @param file: the file; @param start: where it stands; @param o: the options; @param sep: what ends a line; @param to: where the part goes.
 fn file_part(file: &mut File, start: u64, o: &Options, sep: u8, to: &mut impl Write) -> Result<(), Failure> {
     let end = file.seek(SeekFrom::End(0)).map_err(Failure::Read)?;
     if end <= start {
@@ -329,7 +334,10 @@ fn file_part(file: &mut File, start: u64, o: &Options, sep: u8, to: &mut impl Wr
     let from = match (o.part, o.lines) {
         (Part::Last(0), _) => return Ok(()),
         (Part::Last(n), false) => end.saturating_sub(n).max(start),
-        (Part::Last(n), true) => last_lines_in_file(file, start, end, n, sep)?,
+        (Part::Last(n), true) => match last_lines_in_file(file, start, end, n, sep, to)? {
+            Some(from) => from,
+            None => return Ok(()),
+        },
         (Part::From(n), false) => start.saturating_add(n.saturating_sub(1)).min(end),
         (Part::From(n), true) => {
             file.seek(SeekFrom::Start(start)).map_err(Failure::Read)?;
@@ -341,42 +349,39 @@ fn file_part(file: &mut File, start: u64, o: &Options, sep: u8, to: &mut impl Wr
     copy(file, to, end - from)
 }
 
-/// Where the last `n` lines of `file[start..end]` start, reading backwards
-/// one chunk at a time.
-fn last_lines_in_file(file: &mut File, start: u64, end: u64, n: u64, sep: u8) -> Result<u64, Failure> {
-    let mut buf = vec![0u8; CHUNK];
+/// Prints the last lines of a file if the last chunk holds them all, else finds them, reading backwards one chunk at a time. A separator that ends the file starts no line.
+/// @param file: the file. @param start: where to stop looking. @param end: its end. @param n: how many lines. @param sep: what ends a line. @param to: where they go. @returns where they start, unless they are printed.
+fn last_lines_in_file(file: &mut File, start: u64, end: u64, n: u64, sep: u8, to: &mut impl Write) -> Result<Option<u64>, Failure> {
+    let mut buf = Room::new();
     let mut need = n;
     let mut pos = end;
-    let mut first = true;
     while pos > start {
         let len = usize::try_from((pos - start).min(CHUNK as u64)).unwrap_or(CHUNK);
         let at = pos - len as u64;
         file.seek(SeekFrom::Start(at)).map_err(Failure::Read)?;
         file.read_exact(&mut buf[..len]).map_err(Failure::Read)?;
-        let mut body = &buf[..len];
-        if first {
-            first = false;
-            // A separator ending the file ends the last line; it starts none.
-            if body.last() == Some(&sep) {
-                body = &body[..len - 1];
-            }
-        }
-        for i in memchr::memrchr_iter(sep, body) {
+        let body = buf[..len].strip_suffix(&[sep]).filter(|_| pos == end).unwrap_or(&buf[..len]);
+        let passed = memchr::memrchr_iter(sep, body).find(|_| {
             need -= 1;
-            if need == 0 {
-                return Ok(at + i as u64 + 1);
+            need == 0
+        });
+        if passed.is_some() || at == start {
+            let from = passed.map_or(0, |i| i + 1);
+            if pos < end {
+                return Ok(Some(at + from as u64));
             }
+            to.write_all(&buf[from..len]).map_err(Failure::Write)?;
+            return Ok(None);
         }
         pos = at;
     }
-    Ok(start)
+    Ok(Some(start))
 }
 
-/// `+N` lines: skips the first `n - 1` lines, then copies the rest as it
-/// comes.
+/// `+N` lines: skips the first `n - 1` lines, then copies the rest as it comes. @param from: the source; @param to: where the rest goes; @param n: the first line meant; @param sep: what ends a line.
 fn skip_lines_then_copy(from: &mut impl Read, to: &mut impl Write, n: u64, sep: u8) -> Result<(), Failure> {
     let mut skip = n.saturating_sub(1);
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = Room::new();
     loop {
         let got = read_some(from, &mut buf)?;
         if got == 0 {
@@ -399,14 +404,14 @@ fn skip_lines_then_copy(from: &mut impl Read, to: &mut impl Write, n: u64, sep: 
     }
 }
 
-/// Prints the selected part of a stream (a pipe or terminal).
+/// Prints the selected part of a stream (a pipe or terminal). @param from: the stream; @param o: the options; @param sep: what ends a line; @param to: where the part goes.
 fn stream_part(from: &mut impl Read, o: &Options, sep: u8, to: &mut impl Write) -> Result<(), Failure> {
     match (o.part, o.lines) {
         (Part::Last(0), _) => Ok(()),
         (Part::From(n), true) => skip_lines_then_copy(from, to, n, sep),
         (Part::From(n), false) => {
             let mut skip = n.saturating_sub(1);
-            let mut buf = vec![0u8; CHUNK];
+            let mut buf = Room::new();
             loop {
                 let got = read_some(from, &mut buf)?;
                 if got == 0 {
@@ -424,7 +429,7 @@ fn stream_part(from: &mut impl Read, o: &Options, sep: u8, to: &mut impl Write) 
             // once the rest certainly holds the last part.
             let mut kept: VecDeque<(Vec<u8>, u64)> = VecDeque::new();
             let (mut seps, mut bytes) = (0u64, 0u64);
-            let mut buf = vec![0u8; CHUNK];
+            let mut buf = Room::new();
             loop {
                 let got = read_some(from, &mut buf)?;
                 if got == 0 {
@@ -543,9 +548,8 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
     }
 }
 
-/// Prints every operand; returns the status, or as an error the status of
-/// a failed write that ends `tail`. When following, each operand to follow
-/// is added to `followed`; `first` says whether no header was printed yet.
+/// Prints every operand; returns the status, or as an error the status of a failed write that ends `tail`.
+/// @param context: the running command. @param o: the options. @param first: whether no header was printed yet. @param followed: gets each operand to follow.
 fn run<SE: ShellExtensions>(
     context: &ExecutionContext<'_, SE>,
     o: &Options,
@@ -557,9 +561,11 @@ fn run<SE: ShellExtensions>(
     }
     let headers = o.headers.unwrap_or(o.files.len() > 1);
     let sep = if o.zero { 0 } else { b'\n' };
-    let mut out = context.stdout();
+    let mut out = TextOut::with_capacity(CHUNK, context.stdout());
     let mut status = 0;
-    let complain = |message: &str| {
+    // @param out: what was printed so far, which comes first; @param message: what went wrong.
+    let complain = |out: &mut dyn Write, message: &str| {
+        let _ = out.flush();
         let _ = writeln!(context.stderr(), "tail: {message}");
     };
     for (index, name) in o.files.iter().enumerate() {
@@ -575,7 +581,7 @@ fn run<SE: ShellExtensions>(
             Ok(())
         };
         // What to follow: an open regular file, or a name to try again.
-        let mut follow = Followed::new(index, shown, context.shell.absolute_path(name));
+        let mut follow = Followed::new(index, shown, context.absolute_path(name));
         let result = if name == "-" {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
             match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
@@ -589,50 +595,41 @@ fn run<SE: ShellExtensions>(
                     }
                     Err(_) => stream_part(&mut file, o, sep, &mut out),
                 },
-                None => stream_part(&mut context.stdin(), o, sep, &mut out),
+                None => stream_part(&mut context.stdin(), o, sep, &mut AtOnce(&mut out)),
             }
-        } else if let Some(mut file) = device(context, name) {
+        } else if let Some(mut file) = named_stream(context, name) {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
-            stream_part(&mut file, o, sep, &mut out)
+            stream_part(&mut file, o, sep, &mut AtOnce(&mut out))
         } else {
-            match std::fs::metadata(&follow.path) {
-                Ok(m) if m.is_dir() => {
+            match Source::open(&follow.path) {
+                Err(e) if e.kind() == io::ErrorKind::IsADirectory => {
                     header(&mut out).map_err(|e| write_failed(context, &e))?;
-                    complain(&format!("error reading {}: Is a directory", quote(name)));
+                    complain(&mut out, &format!("error reading {}: {}", quote(name), os_error_text(&e)));
                     status = 1;
                     if o.follow.is_some() {
                         // GNU tail_file: the message, then only --retry
                         // keeps the name.
                         let giving_up = follow.give_up_type(o);
-                        complain(&format!("{}: cannot follow end of this type of file{giving_up}", maybe_quote(shown)));
+                        complain(&mut out, &format!("{}: cannot follow end of this type of file{giving_up}", maybe_quote(shown)));
                         follow.ignore = !o.retry;
                         followed.push(follow);
                     }
                     continue;
                 }
-                Ok(m) => match File::open(&follow.path) {
-                    Ok(mut file) => {
-                        header(&mut out).map_err(|e| write_failed(context, &e))?;
-                        if m.is_file() {
-                            let printed = file_part(&mut file, 0, o, sep, &mut out);
-                            if o.follow.is_some() {
-                                follow.opened(file, identity(o, &follow.path));
-                            }
-                            printed
-                        } else {
-                            stream_part(&mut file, o, sep, &mut out)
+                Ok(mut source) => {
+                    header(&mut out).map_err(|e| write_failed(context, &e))?;
+                    if source.is_regular() {
+                        let printed = file_part(source.file_mut(), 0, o, sep, &mut out);
+                        if o.follow.is_some() {
+                            follow.opened(source.into_file(), identity(o, &follow.path));
                         }
+                        printed
+                    } else {
+                        stream_part(&mut source, o, sep, &mut AtOnce(&mut out))
                     }
-                    Err(e) => {
-                        complain(&format!("cannot open {} for reading: {}", quote(name), os_error_text(&e)));
-                        status = 1;
-                        follow.missing(o, &e);
-                        followed.push(follow);
-                        continue;
-                    }
-                },
+                }
                 Err(e) => {
-                    complain(&format!("cannot open {} for reading: {}", quote(name), os_error_text(&e)));
+                    complain(&mut out, &format!("cannot open {} for reading: {}", quote(name), os_error_text(&e)));
                     status = 1;
                     follow.missing(o, &e);
                     followed.push(follow);
@@ -650,7 +647,7 @@ fn run<SE: ShellExtensions>(
             }
             Err(Failure::Write(e)) => return Err(write_failed(context, &e)),
             Err(Failure::Read(e)) => {
-                complain(&format!("error reading {}: {}", quote(shown), os_error_text(&e)));
+                complain(&mut out, &format!("error reading {}: {}", quote(shown), os_error_text(&e)));
                 status = 1;
                 if o.follow.is_some() && name != "-" {
                     follow.file = None;
@@ -743,10 +740,10 @@ impl Followed {
         if self.ignore { "; giving up on this name" } else { "" }
     }
 
-    /// Opens the name again and sees what it gives now (GNU `recheck`).
+    /// Opens the name again and sees what it gives now (GNU `recheck`). @param o: the options. @param complain: tells of an error.
     fn recheck(&mut self, o: &Options, complain: &dyn Fn(&str)) {
         let (was_tailable, before) = (self.tailable, self.error);
-        let opened = File::open(&self.path).and_then(|f| Ok((f.metadata()?, f)));
+        let opened = File::open(&self.path).about_file(&self.path).and_then(|f| Ok((f.metadata()?, f)));
         self.tailable = !(o.retry && opened.is_err());
         let (meta, file) = match opened {
             Ok(found) => found,
@@ -900,7 +897,7 @@ async fn follow<SE: ShellExtensions>(
             if f.index != last {
                 if headers {
                     let shown = format!("{}==> {} <==\n", if first { "" } else { "\n" }, maybe_quote(&f.shown));
-                    if let Err(e) = out.write_all(shown.as_bytes()) {
+                    if let Err(e) = out.write_all(&encode(&shown)) {
                         return write_failed(context, &e);
                     }
                     first = false;

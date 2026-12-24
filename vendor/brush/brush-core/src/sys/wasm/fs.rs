@@ -48,6 +48,14 @@ impl crate::sys::fs::PathExt for std::path::Path {
         false
     }
 
+    fn exists_and_is_users(&self) -> bool {
+        self.exists()
+    }
+
+    fn exists_and_is_groups(&self) -> bool {
+        self.exists()
+    }
+
     fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {
         Ok((0, 0))
     }

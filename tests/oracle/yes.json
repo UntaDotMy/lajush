@@ -1,0 +1,88 @@
+{
+  "oracle": {
+    "version": "yes (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/yes",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "yes | head -n 3",
+      "stdout": "y\ny\ny\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes a | head -n 2",
+      "stdout": "a\na\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes a b c | head -n 2",
+      "stdout": "a b c\na b c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes '' | head -n 2 | od -c",
+      "stdout": "0000000  \\n  \\n\n0000002\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes -- -x | head -n 2",
+      "stdout": "-x\n-x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes -x; echo $?",
+      "stdout": "1\n",
+      "stderr": "yes: invalid option -- 'x'\nTry 'yes --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "yes --zz; echo $?",
+      "stdout": "1\n",
+      "stderr": "yes: unrecognized option '--zz'\nTry 'yes --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "yes a -b | head -n 1",
+      "stdout": "",
+      "stderr": "yes: invalid option -- 'b'\nTry 'yes --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "yes a -- b | head -n 1",
+      "stdout": "a b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes 'é ü' | head -n 1",
+      "stdout": "é ü\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes \"$(seq 100 | tr '\\n' ' ')\" | head -n 2 | cksum",
+      "stdout": "3066217471 586\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes | head -c 100000 | cksum",
+      "stdout": "2937202772 100000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes 12345678 | head -c 100000 | cksum",
+      "stdout": "4027094585 100000\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

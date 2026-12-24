@@ -160,7 +160,7 @@ impl UnsetCommand {
             if self.name_interpretation.name_references && !shell.env().is_reference(name) {
                 return Ok(true);
             }
-            return Ok(shell.env_mut().unset(name)?.is_some());
+            return shell.unset_variable(name);
         }
 
         let (target, subscript) = match shell.env().follow(name) {
@@ -171,7 +171,7 @@ impl UnsetCommand {
             }
         };
         match subscript.as_deref() {
-            None => Ok(shell.env_mut().unset(&target)?.is_some()),
+            None => shell.unset_variable(&target),
             Some(all @ ("@" | "*")) => unset_all(shell, &target, all),
             Some(subscript) => unset_element(shell, params, &target, subscript).await,
         }
@@ -243,7 +243,7 @@ async fn unset_element(
         return Err(brush_core::ErrorKind::ReadonlyVariable(name).into());
     }
 
-    let key = places::find_key(shell, params, &name, subscript).await?;
+    let key = places::find_given_key(shell, params, &name, subscript).await?;
     if let Some((_, var)) = shell.env().get(&name)
         && !var.value().is_array()
     {
@@ -251,7 +251,7 @@ async fn unset_element(
         if key != "0" {
             return Err(not_an_array(&name));
         }
-        return Ok(shell.env_mut().unset(&name)?.is_some());
+        return shell.unset_variable(&name);
     }
     shell
         .env_mut()

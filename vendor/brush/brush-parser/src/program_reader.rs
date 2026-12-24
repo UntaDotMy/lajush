@@ -99,6 +99,12 @@ impl<R: BufRead> ProgramReader<R> {
         command
     }
 
+    /// Returns the here-documents that the end of the text cut short and that no command had, for
+    /// an error that the end of the text brought.
+    pub fn take_unended_here_docs(&mut self) -> Vec<ast::UnendedHereDocument> {
+        std::mem::take(&mut self.unended_here_docs)
+    }
+
     /// Returns where the text goes on after the line that a token is in, or that ends before it.
     ///
     /// # Arguments
@@ -151,15 +157,23 @@ impl<R: BufRead> ProgramReader<R> {
                 tokens: &self.tokens[self.next..],
             };
             let count = tokens.tokens.len();
-            match peg::token_parser::first_complete_command(&tokens, &self.options) {
+            let grammar = || peg::token_parser::first_complete_command(&tokens, &self.options);
+            let command = match Tokens::read(grammar) {
+                Ok(command) => command,
+                Err(error) => return Some(self.fail(error, self.source.end_of_line())),
+            };
+            match command {
                 Ok((command, end)) if end < count || matches!(self.end, Some(Ok(()))) => {
                     self.next += end;
                     let is_last = self.tokens[self.next..].iter().all(is_newline);
-                    let unended_here_docs = if is_last {
-                        std::mem::take(&mut self.unended_here_docs)
-                    } else {
-                        vec![]
+                    let last_line = match self.tokens[..self.next].last() {
+                        Some(token) if !is_last => token.location().end.line,
+                        _ => usize::MAX,
                     };
+                    let unended_here_docs = self
+                        .unended_here_docs
+                        .extract_if(.., |doc| doc.last_line <= last_line)
+                        .collect();
                     return Some(Ok(ast::Program {
                         complete_commands: vec![command],
                         unended_here_docs,
@@ -167,6 +181,8 @@ impl<R: BufRead> ProgramReader<R> {
                 }
                 Err(error) if error.location < count => {
                     let end = self.end_of_line(self.next + error.location + 1);
+                    // Bash reads no further than the error.
+                    self.unended_here_docs.clear();
                     let error = crate::error::convert_peg_parse_error(&error, tokens.tokens);
                     return Some(self.fail(error, end));
                 }
@@ -257,7 +273,10 @@ impl<R: BufRead> ProgramReader<R> {
         let wanted = self.tokens.len() + count;
 
         loop {
-            let (token, is_last) = match next_token(&mut tokenizer, &self.aliases, &self.names) {
+            let read = next_token(&mut tokenizer, &self.aliases, &self.names);
+            self.unended_here_docs
+                .extend(tokenizer.take_unended_here_docs());
+            let (token, is_last) = match read {
                 Ok(read) => read,
                 Err(inner) => {
                     self.end = Some(Err(ParseError::Tokenizing {
@@ -280,7 +299,6 @@ impl<R: BufRead> ProgramReader<R> {
 
             if is_last {
                 self.end = Some(Ok(()));
-                self.unended_here_docs = tokenizer.take_unended_here_docs();
                 return;
             }
             if ends_line {

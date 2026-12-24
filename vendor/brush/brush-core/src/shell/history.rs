@@ -47,22 +47,20 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             .map(|s| PathBuf::from(s.into_owned()))
     }
 
-    /// Returns the path to the history file used by the shell, if one is set.
+    /// Returns the format of the times that `history` shows, if one is set.
     pub fn history_time_format(&self) -> Option<String> {
         self.env_str("HISTTIMEFORMAT").map(|s| s.into_owned())
     }
 
     /// Saves history back to any backing storage.
     pub fn save_history(&mut self) -> Result<(), error::Error> {
-        if let Some(history_file_path) = self.history_file_path()
-            && let Some(history) = &mut self.history
-        {
+        if let Some(history_file_path) = self.history_file_path() {
             // See if there's *any* time format configured. That triggers writing out
             // timestamps.
             let write_timestamps = self.env.is_set("HISTTIMEFORMAT");
 
             // TODO(history): Observe options.append_to_history_file
-            history.flush(
+            self.history.flush(
                 history_file_path,
                 true, /* append? */
                 true, /* unsaved items only? */
@@ -89,10 +87,6 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             BTreeSet::new()
         };
 
-        let Some(history) = &mut self.history else {
-            return Ok(());
-        };
-
         if controls.contains(&HistoryControl::IgnoreSpace) && command.starts_with(' ') {
             return Ok(());
         }
@@ -104,17 +98,18 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
 
         if controls.contains(&HistoryControl::IgnoreDups)
-            && history
+            && self
+                .history
                 .last()
                 .is_some_and(|last| last.command_line == command)
         {
             return Ok(());
         }
         if controls.contains(&HistoryControl::EraseDups) {
-            history.retain(|item| item.command_line != command);
+            self.history.retain(|item| item.command_line != command);
         }
 
-        history.add(crate::history::Item {
+        self.history.add(crate::history::Item {
             id: 0,
             command_line: command.to_owned(),
             timestamp: Some(crate::history::ItemTimestamp::now()),

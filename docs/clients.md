@@ -1,8 +1,8 @@
 # In agent clients
 
-Status: current for v0.0.10; rows and text marked † are unreleased
+Status: current for v0.0.11; † marks what is new in it
 Owner role: Documentation
-Review date: 21 December 2026
+Review date: 22 December 2026
 
 `lajush install` sets up every agent client installed on this computer, or only the ones you name (`lajush install codex gemini`). Each client gets up to three things in its settings for every project:
 

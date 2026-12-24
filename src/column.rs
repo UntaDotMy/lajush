@@ -71,21 +71,22 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         files.push("-");
     }
     let mut lines = Vec::new();
+    let mut status = 0;
     for name in files {
         match io.read_all(name) {
             Ok(bytes) => {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let text = brush_core::rawbytes::decode(&bytes);
                 lines.extend(text.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned));
             }
             Err(e) => {
-                io.complain("column", &format!("{name}: {}", os_error_text(&e)));
-                return 1;
+                io.warn("column", &format!("{name}: {}", os_error_text(&e)));
+                status = 1;
             }
         }
     }
     let result = if o.table { table(&mut io.out, &lines, &o) } else { fill(&mut io.out, &lines, &o) };
     match result {
-        Ok(()) => 0,
+        Ok(()) => status,
         Err(e) if broken_pipe(&e) => BROKEN_PIPE_STATUS,
         Err(_) => 1,
     }

@@ -2,6 +2,8 @@
 
 use crate::SourceSpan;
 use crate::ast::{self, SeparatorOperator, SourceLocation, maybe_location};
+use crate::error::ParseError;
+use crate::stack::{self, Branch};
 use crate::tokenizer::Token;
 use crate::word;
 
@@ -116,34 +118,46 @@ peg::parser! {
             expected!("compound command")
 
         pub(crate) rule arithmetic_command() -> ast::ArithmeticCommand =
-            start:specific_operator("(") open:specific_operator("(") expr:arithmetic_expression() close:specific_operator(")") end:specific_operator(")") {?
-                // As in bash, `((` and `))` only form an arithmetic command when each pair of
-                // parentheses touch. Otherwise (e.g., `( (cmd) )`) we decline, and the text is
-                // read as nested subshells instead.
-                if !locations_are_contiguous(start.location(), open.location())
-                    || !locations_are_contiguous(close.location(), end.location())
-                {
-                    return Err("arithmetic command");
-                }
-
+            start:touching_operators("(", "(") expr:arithmetic_expression() end:touching_operators(")", ")") {
                 let loc = SourceSpan::within(
-                    start.location(),
-                    end.location()
+                    start.0.location(),
+                    end.1.location()
                 );
-                Ok(ast::ArithmeticCommand { expr, loc })
+                ast::ArithmeticCommand { expr, loc }
+            }
+
+        // As in bash, `((` and `))` only form an arithmetic command when each pair of
+        // parentheses touch. Otherwise (e.g., `( (cmd) )`) we decline before reading any further,
+        // and the text is read as nested subshells instead.
+        rule touching_operators(first: &str, second: &str) -> (&'input Token, &'input Token) =
+            a:specific_operator(first) b:specific_operator(second) {?
+                if locations_are_contiguous(a.location(), b.location()) {
+                    Ok((a, b))
+                } else {
+                    Err("touching operators")
+                }
             }
 
         pub(crate) rule arithmetic_expression() -> ast::UnexpandedArithmeticExpr =
             raw_expr:$(arithmetic_expression_piece()*) { ast::UnexpandedArithmeticExpr { value: raw_expr } }
 
+        /// Goes down one more level; see `stack::reading`.
+        rule level() = #{|_input, pos| {
+            if stack::may_nest() {
+                peg::RuleResult::Matched(pos, ())
+            } else {
+                peg::RuleResult::Failed
+            }
+        }}
+
         rule arithmetic_expression_piece() =
             // Allow a parenthesized expression (with matching opening and closing parens).
-            specific_operator("(") (!specific_operator(")") arithmetic_expression_piece())* specific_operator(")") {} /
+            specific_operator("(") level() (!specific_operator(")") arithmetic_expression_piece())* specific_operator(")") {} /
             // Otherwise consume any token that's neither the normal end of the entire arithmetic expression, nor an
-            // unexpected mismatched closing parenthesis. In the latter case, it may be that this really was never an
+            // unexpected mismatched parenthesis. In the latter case, it may be that this really was never an
             // arithmetic expression in the first place and we need to backtrack and instead try parsing as a subshell
             // command instead.
-            !arithmetic_end() !specific_operator(")") [_] {}
+            !arithmetic_end() !specific_operator(")") !specific_operator("(") [_] {}
 
         // The tokenizer reads `;;` as a single operator, so in the header of an arithmetic for
         // loop, an expression must also stop in front of `;;`.
@@ -162,7 +176,7 @@ peg::parser! {
             }
 
         rule compound_list() -> ast::CompoundList =
-            linebreak() first:and_or() remainder:(s:separator() l:and_or() { (s, l) })* last_sep:separator()? {
+            level() linebreak() first:and_or() remainder:(s:separator() l:and_or() { (s, l) })* last_sep:separator()? {
                 let mut and_ors = vec![first];
                 let mut seps = Vec::with_capacity(remainder.len());
 
@@ -240,20 +254,19 @@ peg::parser! {
         // binary test, unary-predicate test, or parenthesized expression -- but never
         // after a bare-word string test (e.g. `[[ x \n ]]` is a syntax error in bash).
         rule extended_test_expression() -> ast::ExtendedTestExpr = precedence! {
-            left:(@) specific_operator("||") linebreak() right:@ { ast::ExtendedTestExpr::Or(Box::from(left), Box::from(right)) }
+            left:(@) specific_operator("||") linebreak() right:@ { ast::ExtendedTestExpr::Or(Branch::new(left), Branch::new(right)) }
             --
-            left:(@) specific_operator("&&") linebreak() right:@ { ast::ExtendedTestExpr::And(Box::from(left), Box::from(right)) }
+            left:(@) specific_operator("&&") linebreak() right:@ { ast::ExtendedTestExpr::And(Branch::new(left), Branch::new(right)) }
             --
-            specific_word("!") linebreak() e:@ { ast::ExtendedTestExpr::Not(Box::from(e)) }
-            --
-            specific_operator("(") linebreak() e:extended_test_expression() specific_operator(")") linebreak() { ast::ExtendedTestExpr::Parenthesized(Box::from(e)) }
-            --
-            !extended_unary_predicate() e:extended_test_binary_predicate() linebreak() { e }
-            --
-            p:extended_unary_predicate() f:extended_unary_operand() linebreak() { ast::ExtendedTestExpr::UnaryTest(p, ast::Word::from(f)) }
-            --
-            !extended_unary_predicate() w:word() { ast::ExtendedTestExpr::UnaryTest(ast::UnaryPredicate::StringHasNonZeroLength, ast::Word::from(w)) }
+            e:extended_test_term() { e }
         }
+
+        rule extended_test_term() -> ast::ExtendedTestExpr =
+            specific_word("!") level() linebreak() e:extended_test_term() { ast::ExtendedTestExpr::Not(Branch::new(e)) } /
+            specific_operator("(") level() linebreak() e:extended_test_expression() specific_operator(")") linebreak() { ast::ExtendedTestExpr::Parenthesized(Branch::new(e)) } /
+            !extended_unary_predicate() e:extended_test_binary_predicate() linebreak() { e } /
+            p:extended_unary_predicate() f:extended_unary_operand() linebreak() { ast::ExtendedTestExpr::UnaryTest(p, ast::Word::from(f)) } /
+            !extended_unary_predicate() w:word() { ast::ExtendedTestExpr::UnaryTest(ast::UnaryPredicate::StringHasNonZeroLength, ast::Word::from(w)) }
 
         // An unquoted unary operator (e.g. `-z`) at the start of a test is always read as that
         // operator, never as the left side of a binary test or as a bare string; this is why the
@@ -327,7 +340,7 @@ peg::parser! {
         rule regex_word_piece() =
             word() {} /
             specific_operator("|") {} /
-            specific_operator("(") parenthesized_regex_word()* specific_operator(")") {}
+            specific_operator("(") level() parenthesized_regex_word()* specific_operator(")") {}
 
         rule parenthesized_regex_word() =
             regex_word_piece() /
@@ -343,47 +356,33 @@ peg::parser! {
             (w:word() { ast::Word::from(w) })+
 
         pub(crate) rule case_clause() -> ast::CaseClauseCommand =
-            start:specific_word("case") w:word() linebreak() _in() linebreak() first_items:case_item()* last_item:case_item_ns()? end:specific_word("esac") {
-                let mut cases = first_items;
-
-                if let Some(last_item) = last_item {
-                    cases.push(last_item);
-                }
-
+            start:specific_word("case") w:word() linebreak() _in() linebreak() cases:case_item()* end:specific_word("esac") {
                 let loc = SourceSpan::within(start.location(), end.location());
                 ast::CaseClauseCommand { value: ast::Word::from(w), cases, loc }
             }
 
-        pub(crate) rule case_item_ns() -> ast::CaseItem =
-            s:specific_operator("(")? p:pattern() specific_operator(")") c:compound_list() {
-                let start = s.map(Token::location).or_else(|| p.first().and_then(|w| w.loc.as_ref()));
-                let end = c.location();
-
-                let loc = maybe_location(start, end.as_ref());
-
-                ast::CaseItem { patterns: p, cmd: Some(c), post_action: ast::CaseItemPostAction::ExitCase, loc }
-            } /
-            s:specific_operator("(")? p:pattern() e:specific_operator(")") linebreak() {
-                let start = s.map(Token::location).or_else(|| p.first().and_then(|w| w.loc.as_ref()));
-                let end = Some(e.location());
-
-                let loc = maybe_location(start, end);
-                ast::CaseItem { patterns: p, cmd: None, post_action: ast::CaseItemPostAction::ExitCase, loc }
+        // What ends an item is looked at once its commands are read, which are read once:
+        // reading them for an item with `;;` and again for one without would take twice the time
+        // at each level of `case` within `case`.
+        rule case_item() -> ast::CaseItem =
+            open:case_item_opening() patterns:pattern() close:specific_operator(")") linebreak() cmd:compound_list()? end:case_item_end() {
+                let start = open.map(Token::location).or_else(|| patterns.first().and_then(|w| w.loc.as_ref()));
+                let (post_action, end) = end;
+                let of_commands = cmd.as_ref().and_then(SourceLocation::location);
+                let end = end.or(of_commands.as_ref()).unwrap_or_else(|| close.location());
+                let loc = maybe_location(start, Some(end));
+                ast::CaseItem { patterns, cmd, post_action, loc }
             }
 
-        pub(crate) rule case_item() -> ast::CaseItem =
-            s:specific_operator("(")? p:pattern() specific_operator(")") linebreak() post_action:case_item_post_action() linebreak() {
-                let start = s.map(Token::location).or_else(|| p.first().and_then(|w| w.loc.as_ref()));
-                let end = Some(post_action.1);
-                let loc = maybe_location(start, end);
-                ast::CaseItem { patterns: p, cmd: None, post_action: post_action.0, loc }
-            } /
-            s:specific_operator("(")? p:pattern() specific_operator(")") c:compound_list() post_action:case_item_post_action() linebreak() {
-                let start = s.map(Token::location).or_else(|| p.first().and_then(|w| w.loc.as_ref()));
-                let end = Some(post_action.1);
-                let loc = maybe_location(start, end);
-                ast::CaseItem { patterns: p, cmd: Some(c), post_action: post_action.0, loc }
-            }
+        // As in bash, `esac` is only a pattern behind a `(`; it otherwise ends the command, so
+        // the `)` in `(case a in a) ;; esac)` is the subshell's.
+        rule case_item_opening() -> Option<&'input Token> =
+            open:specific_operator("(") { Some(open) } /
+            !specific_word("esac") { None }
+
+        rule case_item_end() -> (ast::CaseItemPostAction, Option<&'input SourceSpan>) =
+            end:case_item_post_action() linebreak() { (end.0, Some(end.1)) } /
+            &specific_word("esac") { (ast::CaseItemPostAction::ExitCase, None) }
 
         rule case_item_post_action() -> (ast::CaseItemPostAction, &'input SourceSpan)  =
             s:specific_operator(";;") {
@@ -456,7 +455,7 @@ peg::parser! {
 
         // N.B. Coproc is a bash extension.
         rule coproc_clause() -> ast::CoprocessCommand =
-            s:specific_word("coproc") linebreak() name:coproc_name()? body:command() {
+            s:specific_word("coproc") level() linebreak() name:coproc_name()? body:command() {
                 let start = s.location();
                 let loc = body.location().unwrap_or_else(|| start.clone());
 
@@ -545,10 +544,6 @@ peg::parser! {
 
         rule cmd_suffix() -> ast::CommandSuffix =
             s:(
-                non_posix_extensions_enabled() sub:process_substitution() {
-                    let (kind, subshell) = sub;
-                    ast::CommandPrefixOrSuffixItem::ProcessSubstitution(kind, subshell)
-                } /
                 i:io_redirect() {
                     ast::CommandPrefixOrSuffixItem::IoRedirect(i)
                 } /
@@ -584,7 +579,6 @@ peg::parser! {
             n:io_number()? h:io_here() { ast::IoRedirect::HereDocument(n, h) } /
             expected!("I/O redirect")
 
-        // N.B. Process substitution forms are extensions to the POSIX standard.
         rule io_file() -> (ast::IoFileRedirectKind, ast::IoFileRedirectTarget) =
             specific_operator("<")  f:io_filename() { (ast::IoFileRedirectKind::Read, f) } /
             specific_operator("<&") f:io_fd_duplication_source() { (ast::IoFileRedirectKind::DuplicateInput, f) } /
@@ -601,10 +595,6 @@ peg::parser! {
             w:[Token::Word(_, _)] {? w.to_str().parse().or(Err("io_fd u32")) }
 
         rule io_filename() -> ast::IoFileRedirectTarget =
-            non_posix_extensions_enabled() sub:process_substitution() {
-                let (kind, subshell) = sub;
-                ast::IoFileRedirectTarget::ProcessSubstitution(kind, subshell)
-            } /
             f:filename() { ast::IoFileRedirectTarget::Filename(ast::Word::from(f)) }
 
         rule filename() -> &'input Token =
@@ -632,10 +622,6 @@ peg::parser! {
 
         rule here_tag() -> &'input Token =
             word()
-
-        rule process_substitution() -> (ast::ProcessSubstitutionKind, ast::SubshellCommand) =
-            specific_operator("<") s:subshell() { (ast::ProcessSubstitutionKind::Read, s) } /
-            specific_operator(">") s:subshell() { (ast::ProcessSubstitutionKind::Write, s) }
 
         rule newline_list() -> () =
             newline()+ {}
@@ -835,6 +821,15 @@ impl peg::Parse for Tokens<'_> {
 }
 
 impl Tokens<'_> {
+    /// Reads the tokens with the grammar, which has room on the stack for all that nests in them.
+    ///
+    /// # Arguments
+    ///
+    /// * `grammar` - Reads them.
+    pub(crate) fn read<T>(grammar: impl Fn() -> T) -> Result<T, ParseError> {
+        stack::reading(grammar).ok_or(ParseError::TooDeep)
+    }
+
     /// Matches all the tokens there are.
     const fn to_end(&self) -> peg::RuleResult<()> {
         peg::RuleResult::Matched(self.tokens.len(), ())

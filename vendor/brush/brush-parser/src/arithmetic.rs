@@ -2,6 +2,10 @@
 
 use crate::ast;
 use crate::error;
+use crate::stack::{self, Branch};
+
+use peg::error::ParseError;
+use peg::str::LineCol;
 
 /// Parses a shell arithmetic expression.
 ///
@@ -9,13 +13,38 @@ use crate::error;
 ///
 /// * `input` - The arithmetic expression to parse, in string form.
 pub fn parse(input: &str) -> Result<ast::ArithmeticExpr, error::WordParseError> {
-    cacheable_parse(input)
+    plain_number(input).map_or_else(
+        || cacheable_parse(input),
+        |n| Ok(ast::ArithmeticExpr::Literal(n)),
+    )
+}
+
+/// Reads an expression that is no more than a decimal number, as most values of variables are.
+///
+/// # Arguments
+///
+/// * `input` - The expression.
+fn plain_number(input: &str) -> Option<i64> {
+    let is_decimal = matches!(input.as_bytes(), [b'0'] | [b'1'..=b'9', ..])
+        && input.bytes().all(|b| b.is_ascii_digit());
+    is_decimal.then(|| input.parse().ok()).flatten()
 }
 
 #[cached::macros::cached(max_size = 64, key = "String", convert = r#"{ input.to_owned() }"#)]
 fn cacheable_parse(input: &str) -> Result<ast::ArithmeticExpr, error::WordParseError> {
     tracing::debug!(target: "arithmetic", "parsing arithmetic expression: '{input}'");
-    full_expression(input).map_err(|e| error::WordParseError::ArithmeticExpression(e.into()))
+    read(input)?.map_err(|e| error::WordParseError::ArithmeticExpression(e.into()))
+}
+
+/// Reads an expression with the grammar, which has room on the stack for all that nests in it.
+///
+/// # Arguments
+///
+/// * `input` - The expression.
+fn read(
+    input: &str,
+) -> Result<Result<ast::ArithmeticExpr, ParseError<LineCol>>, error::WordParseError> {
+    stack::reading(|| full_expression(input)).ok_or(error::WordParseError::TooDeep)
 }
 
 /// Writes text that is to stand within a subscript, so that nothing in it ends the subscript.
@@ -52,6 +81,27 @@ fn unescape(text: &str) -> String {
     unescaped
 }
 
+/// The text of a variable or an array's element. What is in its subscript is read only once it's
+/// known what stands there: each way to read an element would otherwise read it again, and what
+/// is in the subscripts within it that much oftener.
+struct LValue<'a> {
+    name: &'a str,
+    subscript: Option<&'a str>,
+}
+
+impl LValue<'_> {
+    /// Reads the subscript, if there is one.
+    fn target(self) -> ast::ArithmeticTarget {
+        let name = self.name.to_owned();
+        let Some(text) = self.subscript else {
+            return ast::ArithmeticTarget::Variable(name);
+        };
+        let key = unescape(text);
+        let index = read(&key).ok().and_then(Result::ok).map(Branch::new);
+        ast::ArithmeticTarget::ArrayElement(name, ast::ArithmeticSubscript { key, index })
+    }
+}
+
 use arithmetic::full_expression;
 
 peg::parser! {
@@ -62,8 +112,17 @@ peg::parser! {
             _ ![_] { ast::ArithmeticExpr::Literal(0) } /
             _ e:expression() _ { e }
 
+        // Goes down one more level; see `stack::reading`.
+        rule level() = #{|_input, pos| {
+            if stack::may_nest() {
+                peg::RuleResult::Matched(pos, ())
+            } else {
+                peg::RuleResult::Failed
+            }
+        }}
+
         pub(crate) rule expression() -> ast::ArithmeticExpr = precedence!{
-            x:(@) _ "," _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Comma, Box::new(x), Box::new(y)) }
+            x:(@) _ "," _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Comma, Branch::new(x), Branch::new(y)) }
             --
             x:assignment() { x }
         }
@@ -72,10 +131,10 @@ peg::parser! {
         // or array element can be assigned to, so something like `-x = 1` or `(x) = 1` is
         // an error instead of an assignment nested inside a unary or binary operator.
         rule assignment() -> ast::ArithmeticExpr =
-            x:lvalue() _ op:assignment_operator() _ y:assignment() {
+            x:lvalue() _ op:assignment_operator() level() _ y:assignment() {
                 match op {
-                    Some(op) => ast::ArithmeticExpr::BinaryAssignment(op, x, Box::new(y)),
-                    None => ast::ArithmeticExpr::Assignment(x, Box::new(y)),
+                    Some(op) => ast::ArithmeticExpr::BinaryAssignment(op, x.target(), Branch::new(y)),
+                    None => ast::ArithmeticExpr::Assignment(x.target(), Branch::new(y)),
                 }
             } /
             conditional()
@@ -93,76 +152,88 @@ peg::parser! {
             "^=" { Some(ast::BinaryOperator::BitwiseXor) } /
             "=" !"=" { None }
 
-        rule conditional() -> ast::ArithmeticExpr = precedence!{
-            x:@ _ "?" _ y:expression() _ ":" _ z:(@) { ast::ArithmeticExpr::Conditional(Box::new(x), Box::new(y), Box::new(z)) }
+        rule conditional() -> ast::ArithmeticExpr =
+            x:binary() choice:(_ "?" level() _ y:expression() _ ":" _ z:conditional() { (y, z) })? {
+                match choice {
+                    Some((y, z)) => ast::ArithmeticExpr::Conditional(Branch::new(x), Branch::new(y), Branch::new(z)),
+                    None => x,
+                }
+            }
+
+        rule binary() -> ast::ArithmeticExpr = precedence!{
+            x:(@) _ "||" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LogicalOr, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "||" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LogicalOr, Box::new(x), Box::new(y)) }
+            x:(@) _ "&&" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LogicalAnd, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "&&" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LogicalAnd, Box::new(x), Box::new(y)) }
+            x:(@) _ "|" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::BitwiseOr, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "|" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::BitwiseOr, Box::new(x), Box::new(y)) }
+            x:(@) _ "^" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::BitwiseXor, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "^" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::BitwiseXor, Box::new(x), Box::new(y)) }
+            x:(@) _ "&" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::BitwiseAnd, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "&" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::BitwiseAnd, Box::new(x), Box::new(y)) }
+            x:(@) _ "==" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Equals, Branch::new(x), Branch::new(y)) }
+            x:(@) _ "!=" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::NotEquals, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "==" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Equals, Box::new(x), Box::new(y)) }
-            x:(@) _ "!=" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::NotEquals, Box::new(x), Box::new(y)) }
+            x:(@) _ "<" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LessThan, Branch::new(x), Branch::new(y)) }
+            x:(@) _ ">" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::GreaterThan, Branch::new(x), Branch::new(y)) }
+            x:(@) _ "<=" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LessThanOrEqualTo, Branch::new(x), Branch::new(y)) }
+            x:(@) _ ">=" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::GreaterThanOrEqualTo, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "<" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LessThan, Box::new(x), Box::new(y)) }
-            x:(@) _ ">" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::GreaterThan, Box::new(x), Box::new(y)) }
-            x:(@) _ "<=" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::LessThanOrEqualTo, Box::new(x), Box::new(y)) }
-            x:(@) _ ">=" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::GreaterThanOrEqualTo, Box::new(x), Box::new(y)) }
+            x:(@) _ "<<" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::ShiftLeft, Branch::new(x), Branch::new(y)) }
+            x:(@) _ ">>" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::ShiftRight, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "<<" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::ShiftLeft, Box::new(x), Box::new(y)) }
-            x:(@) _ ">>" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::ShiftRight, Box::new(x), Box::new(y)) }
+            x:(@) _ "+" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Add, Branch::new(x), Branch::new(y)) }
+            x:(@) _ "-" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Subtract, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "+" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Add, Box::new(x), Box::new(y)) }
-            x:(@) _ "-" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Subtract, Box::new(x), Box::new(y)) }
+            x:(@) _ "*" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Multiply, Branch::new(x), Branch::new(y)) }
+            x:(@) _ "%" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Modulo, Branch::new(x), Branch::new(y)) }
+            x:(@) _ "/" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Divide, Branch::new(x), Branch::new(y)) }
             --
-            x:(@) _ "*" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Multiply, Box::new(x), Box::new(y)) }
-            x:(@) _ "%" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Modulo, Box::new(x), Box::new(y)) }
-            x:(@) _ "/" _ y:@ { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Divide, Box::new(x), Box::new(y)) }
-            --
-            x:@ _ "**" _ y:(@) { ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Power, Box::new(x), Box::new(y)) }
-            --
-            "!" _ x:(@) { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::LogicalNot, Box::new(x)) }
-            "~" _ x:(@) { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::BitwiseNot, Box::new(x)) }
-            --
-            // NOTE: We add negative lookahead to avoid ambiguity with the pre-increment/pre-decrement operators.
-            "+" !['+'] _ x:(@) { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::UnaryPlus, Box::new(x)) }
-            "-" !['-'] _ x:(@) { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::UnaryMinus, Box::new(x)) }
-            --
-            "++" _ x:lvalue() { ast::ArithmeticExpr::UnaryAssignment(ast::UnaryAssignmentOperator::PrefixIncrement, x) }
-            "--" _ x:lvalue() { ast::ArithmeticExpr::UnaryAssignment(ast::UnaryAssignmentOperator::PrefixDecrement, x) }
-            --
-            x:lvalue() _ "++" { ast::ArithmeticExpr::UnaryAssignment(ast::UnaryAssignmentOperator::PostfixIncrement, x) }
-            x:lvalue() _ "--" { ast::ArithmeticExpr::UnaryAssignment(ast::UnaryAssignmentOperator::PostfixDecrement, x) }
-            --
-            n:literal_number() { ast::ArithmeticExpr::Literal(n) }
-            l:lvalue() { ast::ArithmeticExpr::Reference(l) }
-            "(" _ expr:expression() _ ")" { expr }
+            x:power() { x }
         }
 
-        rule lvalue() -> ast::ArithmeticTarget =
-            name:variable_name() "[" subscript:subscript() "]" {
-                ast::ArithmeticTarget::ArrayElement(name.to_owned(), subscript)
+        rule power() -> ast::ArithmeticExpr =
+            x:unary() exponent:(_ "**" level() _ y:power() { y })? {
+                match exponent {
+                    Some(y) => ast::ArithmeticExpr::BinaryOp(ast::BinaryOperator::Power, Branch::new(x), Branch::new(y)),
+                    None => x,
+                }
+            }
+
+        // As in bash, two signs together are one operator only in front of a variable: `++1` is
+        // `+(+1)`.
+        rule unary() -> ast::ArithmeticExpr =
+            "!" level() _ x:unary() { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::LogicalNot, Branch::new(x)) } /
+            "~" level() _ x:unary() { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::BitwiseNot, Branch::new(x)) } /
+            "++" _ x:lvalue() { ast::ArithmeticExpr::UnaryAssignment(ast::UnaryAssignmentOperator::PrefixIncrement, x.target()) } /
+            "--" _ x:lvalue() { ast::ArithmeticExpr::UnaryAssignment(ast::UnaryAssignmentOperator::PrefixDecrement, x.target()) } /
+            "+" level() _ x:unary() { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::UnaryPlus, Branch::new(x)) } /
+            "-" level() _ x:unary() { ast::ArithmeticExpr::UnaryOp(ast::UnaryOperator::UnaryMinus, Branch::new(x)) } /
+            n:literal_number() { ast::ArithmeticExpr::Literal(n) } /
+            x:lvalue() step:(_ op:postfix_operator() { op })? {
+                match step {
+                    Some(op) => ast::ArithmeticExpr::UnaryAssignment(op, x.target()),
+                    None => ast::ArithmeticExpr::Reference(x.target()),
+                }
+            } /
+            "(" level() _ x:expression() _ ")" { x }
+
+        rule postfix_operator() -> ast::UnaryAssignmentOperator =
+            "++" { ast::UnaryAssignmentOperator::PostfixIncrement } /
+            "--" { ast::UnaryAssignmentOperator::PostfixDecrement }
+
+        rule lvalue() -> LValue<'input> =
+            name:variable_name() "[" subscript:$(subscript_piece()+) "]" {
+                LValue { name, subscript: Some(subscript) }
             } /
             name:variable_name() {
-                ast::ArithmeticTarget::Variable(name.to_owned())
+                LValue { name, subscript: None }
             }
 
         // A backslash keeps the next character from ending the subscript: what expands within
         // one is written so.
-        rule subscript() -> ast::ArithmeticSubscript =
-            text:$(subscript_piece()+) {
-                let key = unescape(text);
-                let index = full_expression(&key).ok().map(Box::new);
-                ast::ArithmeticSubscript { key, index }
-            }
-
         rule subscript_piece() =
-            "\\" [_] / "[" subscript_piece()* "]" / [^ '[' | ']' | '\\']
+            "\\" [_] {} / "[" level() subscript_piece()* "]" {} / [^ '[' | ']' | '\\'] {}
 
         rule variable_name() -> &'input str =
             $(['a'..='z' | 'A'..='Z' | '_'](['a'..='z' | 'A'..='Z' | '_' | '0'..='9']*))
@@ -239,6 +310,7 @@ fn parse_shell_literal_number(s: &str, radix: u64) -> Result<i64, &'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pretty_assertions::{assert_eq, assert_matches};
 
     #[test]
     fn parse_blank_expression_yields_zero() {
@@ -253,5 +325,41 @@ mod tests {
     #[test]
     fn parse_rejects_an_incomplete_expression() {
         assert!(parse("1 +").is_err());
+    }
+
+    #[test]
+    fn two_signs_are_one_operator_only_in_front_of_a_variable() {
+        for (input, expected) in [
+            (
+                "++1",
+                "UnaryOp(UnaryPlus, Branch(UnaryOp(UnaryPlus, Branch(Literal(1)))))",
+            ),
+            (
+                "--1",
+                "UnaryOp(UnaryMinus, Branch(UnaryOp(UnaryMinus, Branch(Literal(1)))))",
+            ),
+            ("++x", "UnaryAssignment(PrefixIncrement, Variable(\"x\"))"),
+            (
+                "- --x",
+                "UnaryOp(UnaryMinus, Branch(UnaryAssignment(PrefixDecrement, Variable(\"x\"))))",
+            ),
+        ] {
+            let read = std::format!("{:?}", parse(input).unwrap());
+            assert_eq!(read, expected, "for {input:?}");
+        }
+    }
+
+    #[test]
+    fn parse_a_long_or_deeply_nested_expression() {
+        let nested = |depth| parse(&std::format!("{}1{}", "(".repeat(depth), ")".repeat(depth)));
+        assert_matches!(nested(5_000), Ok(ast::ArithmeticExpr::Literal(1)));
+        assert_matches!(nested(200_000), Err(error::WordParseError::TooDeep));
+
+        let subscripts = std::format!("{}0{}", "a[".repeat(1_000), "]".repeat(1_000));
+        assert_matches!(parse(&subscripts), Ok(ast::ArithmeticExpr::Reference(_)));
+        for repeated in ["1+", "- ", "a=", "1?1:", "1**", "!"] {
+            let sum = parse(&std::format!("{}1", repeated.repeat(50_000))).unwrap();
+            drop(sum.clone());
+        }
     }
 }

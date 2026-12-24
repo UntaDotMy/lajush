@@ -195,14 +195,15 @@ where
 /// * `working_dir` - What relative paths start from.
 /// * `paths` - An iterator over the paths to search.
 /// * `name` - The file's name.
-pub(crate) fn find_readable<P, PI>(working_dir: &Path, paths: P, name: &str) -> Option<PathBuf>
+pub(crate) fn find_readable<P, PI, N>(working_dir: &Path, paths: P, name: N) -> Option<PathBuf>
 where
     P: IntoIterator<Item = PI>,
     PI: AsRef<Path>,
+    N: AsRef<Path>,
 {
     paths
         .into_iter()
-        .map(|folder| directory(folder.as_ref()).join(name))
+        .map(|folder| directory(folder.as_ref()).join(name.as_ref()))
         .find(|path| {
             let path = working_dir.join(path);
             path.readable() && !path.is_dir()

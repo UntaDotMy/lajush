@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use brush_core::{ExecutionResult, builtins, commands, sys};
+use brush_core::{CommandArg, ExecutionResult, Shell, builtins, commands, sys};
 
 use crate::lookup::{self, Resolved};
 use crate::write_alias_definition;
@@ -77,7 +77,11 @@ impl CommandCommand {
                         writeln!(context.stdout(), "{name}")?;
                     }
                     Resolved::File { path, .. } => {
-                        writeln!(context.stdout(), "{}", path.to_string_lossy())?;
+                        writeln!(
+                            context.stdout(),
+                            "{}",
+                            brush_core::rawbytes::path_text(path)
+                        )?;
                     }
                 }
             } else {
@@ -132,6 +136,25 @@ impl CommandCommand {
 
         Ok(wait_result.into())
     }
+}
+
+/// Finds the program that `command` becomes, given its name and arguments: what else it does, it
+/// does itself.
+pub(crate) fn successor<SE: brush_core::ShellExtensions>(
+    shell: &mut Shell<SE>,
+    args: &[CommandArg],
+) -> Option<builtins::Successor<SE>> {
+    let rest = args.get(1..)?;
+    let name = rest.first()?.to_string();
+    let is_own = shell.builtins().get(&name).is_some_and(|b| b.is_enabled());
+    if name.starts_with('-') || is_own || shell.resolve_external_command(&name).is_none() {
+        return None;
+    }
+    Some(builtins::Successor {
+        shell: None,
+        args: rest.to_vec(),
+        argv0: None,
+    })
 }
 
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CommandCommand {

@@ -3,7 +3,7 @@
     "version": "date (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/date",
     "locale": "C.UTF-8",
-    "commit": "29e85f0796efc135903c4c8de2ffbf9392e55546"
+    "commit": "54769513aaa1045b59e75d341dd6f36c5bf91d70"
   },
   "cases": [
     {
@@ -3109,9 +3109,15 @@
       "status": 0
     },
     {
-      "cmd": "printf '@0\\n@1\\nbad\\n\\n  \\n@2' | date -u -f - +%s | head -3",
-      "stdout": "0\n1\n1797984000\n",
+      "cmd": "printf '@0\\n@1\\nbad\\n@2' | date -u -f - +%s",
+      "stdout": "0\n1\n2\n",
       "stderr": "date: invalid date ‘bad’\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf '\\n  \\n' | date -u -f - +%s | while read -r t; do echo $((t % 86400)); done",
+      "stdout": "0\n0\n",
+      "stderr": "",
       "status": 0
     },
     {

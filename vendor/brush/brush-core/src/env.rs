@@ -10,7 +10,7 @@ use crate::extensions;
 use crate::variables::{self, ShellValue, ShellValueUnsetType, ShellVariable};
 
 /// Represents the policy for looking up variables in a shell environment.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvironmentLookup {
     /// Look anywhere.
     Anywhere,
@@ -21,24 +21,6 @@ pub enum EnvironmentLookup {
     OnlyInCurrent(EnvironmentScope),
     /// Look only in local scopes.
     OnlyInLocal,
-}
-
-impl EnvironmentLookup {
-    /// Returns a filter that, given the environment's scopes' types from the innermost
-    /// out, says whether this policy looks in each.
-    fn scope_filter(self) -> impl FnMut(EnvironmentScope) -> bool {
-        let mut found_current = false;
-        move |scope_type| match self {
-            Self::Anywhere => true,
-            Self::OnlyInGlobal => scope_type == EnvironmentScope::Global,
-            Self::OnlyInLocal => scope_type == EnvironmentScope::Local,
-            Self::OnlyInCurrent(current) => {
-                let is_current = !found_current && scope_type == current;
-                found_current |= is_current;
-                is_current
-            }
-        }
-    }
 }
 
 /// Represents a shell environment scope.
@@ -109,16 +91,32 @@ pub(crate) struct TakenScope((EnvironmentScope, ShellVariableMap));
 pub struct ShellEnvironment {
     /// Stack of scopes, with the top of the stack being the current scope.
     scopes: Vec<(EnvironmentScope, ShellVariableMap)>,
+    /// Which of them ever had a variable, from the bottom of the stack up. Only these are looked
+    /// through: each call of a function has scopes of its own, and most stay empty.
+    filled: Vec<usize>,
     /// Whether or not to auto-export variables on creation or modification.
     export_variables_on_modification: bool,
     /// Count of total entries (may include duplicates with shadowed variables).
     entry_count: usize,
     /// Whether [`POSIX_VARIABLE`] was ever here, and so is worth looking for.
     had_posix_variable: bool,
+    /// Whether [`NESTING_VARIABLE`] was ever here, and so is worth looking for.
+    had_nesting_variable: bool,
+    /// Whether [`IGNORED_FILES_VARIABLE`] was ever here, and so is worth looking for.
+    had_ignored_files_variable: bool,
+    /// Whether this is what a program such as `env` hands on; see
+    /// [`ShellEnvironment::of_program`].
+    is_of_program: bool,
 }
 
 /// The variable a shell is in POSIX mode while it's set.
 const POSIX_VARIABLE: &str = "POSIXLY_CORRECT";
+
+/// The variable that says how deeply functions may call each other.
+const NESTING_VARIABLE: &str = "FUNCNEST";
+
+/// The variable that names the files that no pattern stands for.
+pub(crate) const IGNORED_FILES_VARIABLE: &str = "GLOBIGNORE";
 
 impl Default for ShellEnvironment {
     fn default() -> Self {
@@ -131,10 +129,28 @@ impl ShellEnvironment {
     pub fn new() -> Self {
         Self {
             scopes: vec![(EnvironmentScope::Global, ShellVariableMap::default())],
+            filled: vec![0],
             export_variables_on_modification: false,
             entry_count: 0,
             had_posix_variable: false,
+            had_nesting_variable: false,
+            had_ignored_files_variable: false,
+            is_of_program: false,
         }
+    }
+
+    /// Returns a new shell environment that stands for what a program hands on to those that it
+    /// starts: `_` is a variable like the others, for only a shell sets it to a program's path.
+    pub fn of_program() -> Self {
+        Self {
+            is_of_program: true,
+            ..Self::new()
+        }
+    }
+
+    /// Whether it's from [`ShellEnvironment::of_program`].
+    pub(crate) const fn is_of_program(&self) -> bool {
+        self.is_of_program
     }
 
     /// Returns how many scopes deep the environment is.
@@ -145,6 +161,23 @@ impl ShellEnvironment {
     /// Whether the variable that asks for POSIX mode is set.
     pub(crate) fn asks_for_posix(&self) -> bool {
         self.had_posix_variable && self.is_set(POSIX_VARIABLE)
+    }
+
+    /// Whether the variable that names files to leave out was ever set.
+    pub(crate) const fn may_ignore_files(&self) -> bool {
+        self.had_ignored_files_variable
+    }
+
+    /// Returns how deeply functions may call each other, if the variable for that says so.
+    pub(crate) fn most_nested_functions(&self) -> Option<usize> {
+        if !self.had_nesting_variable {
+            return None;
+        }
+        let (_, var) = self.get(NESTING_VARIABLE)?;
+        let ShellValue::String(value) = var.value() else {
+            return None;
+        };
+        value.trim().parse().ok().filter(|most| *most > 0)
     }
 
     /// Sets the variable that asks for POSIX mode, or takes it away, after the option.
@@ -177,6 +210,7 @@ impl ShellEnvironment {
         match self.scopes.last() {
             Some((actual_scope_type, _)) if *actual_scope_type == expected_scope_type => {
                 self.scopes.pop();
+                self.filled.pop_if(|index| *index == self.scopes.len());
                 Ok(())
             }
             Some((actual_scope_type, _)) => Err(error::ErrorKind::UnexpectedScopeType {
@@ -191,9 +225,11 @@ impl ShellEnvironment {
     /// Takes off the scope of a command's own variables, if it's the top-most, to look at the
     /// environment without them; [`Self::put_back`] returns it.
     pub(crate) fn take_command_scope(&mut self) -> Option<TakenScope> {
-        self.scopes
-            .pop_if(|(scope, _)| *scope == EnvironmentScope::Command)
-            .map(TakenScope)
+        let taken = self
+            .scopes
+            .pop_if(|(scope, _)| *scope == EnvironmentScope::Command)?;
+        self.filled.pop_if(|index| *index == self.scopes.len());
+        Some(TakenScope(taken))
     }
 
     /// Has the variables set for a command be the shell's own, exported: those of a special
@@ -227,12 +263,62 @@ impl ShellEnvironment {
     ///
     /// * `scope` - The scope, from [`Self::take_command_scope`].
     pub(crate) fn put_back(&mut self, scope: TakenScope) {
+        self.filled.push(self.scopes.len());
         self.scopes.push(scope.0);
     }
 
     //
     // Iterators/Getters
     //
+
+    /// Returns the index of the innermost scope of the given type.
+    ///
+    /// # Arguments
+    ///
+    /// * `scope` - The type of scope.
+    fn innermost(&self, scope: EnvironmentScope) -> Option<usize> {
+        if scope == EnvironmentScope::Global {
+            // There's only one, at the bottom, and may be many others above it.
+            return self.scopes.iter().position(|(t, _)| *t == scope);
+        }
+        self.scopes.iter().rposition(|(t, _)| *t == scope)
+    }
+
+    /// Returns the indices of the scopes with variables that a lookup policy looks in, from the
+    /// innermost out.
+    ///
+    /// # Arguments
+    ///
+    /// * `lookup_policy` - The policy.
+    fn filled_using_policy(
+        &self,
+        lookup_policy: EnvironmentLookup,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let only = match lookup_policy {
+            EnvironmentLookup::Anywhere | EnvironmentLookup::OnlyInLocal => None,
+            EnvironmentLookup::OnlyInGlobal => Some(self.innermost(EnvironmentScope::Global)),
+            EnvironmentLookup::OnlyInCurrent(scope) => Some(self.innermost(scope)),
+        };
+        let filled = if only.is_none() { &*self.filled } else { &[] };
+        let locals_only = lookup_policy == EnvironmentLookup::OnlyInLocal;
+        let in_all = filled.iter().rev().copied();
+        only.flatten().into_iter().chain(
+            in_all.filter(move |index| {
+                !locals_only || self.scopes[*index].0 == EnvironmentScope::Local
+            }),
+        )
+    }
+
+    /// Returns the index of the scope in which a lookup policy finds a variable.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name.
+    /// * `lookup_policy` - The policy.
+    fn index_of(&self, name: &str, lookup_policy: EnvironmentLookup) -> Option<usize> {
+        self.filled_using_policy(lookup_policy)
+            .find(|index| self.scopes[*index].1.contains(name))
+    }
 
     /// Returns an iterator over all exported variables defined in the variable.
     pub fn iter_exported(&self) -> impl Iterator<Item = (&String, &ShellVariable)> {
@@ -241,7 +327,8 @@ impl ShellEnvironment {
         let mut visible_vars: HashMap<&String, &ShellVariable> =
             HashMap::with_capacity(self.entry_count);
 
-        for (_, var_map) in self.scopes.iter().rev() {
+        for index in self.filled.iter().rev() {
+            let var_map = &self.scopes[*index].1;
             for (name, var) in var_map.iter().filter(|(_, v)| v.is_exported()) {
                 // Only insert the variable if it hasn't been seen yet.
                 if let hash_map::Entry::Vacant(entry) = visible_vars.entry(name) {
@@ -273,8 +360,8 @@ impl ShellEnvironment {
         let mut visible_vars: HashMap<&String, &ShellVariable> =
             HashMap::with_capacity(self.entry_count);
 
-        let mut looks_in = lookup_policy.scope_filter();
-        for (_, var_map) in self.scopes.iter().rev().filter(|(t, _)| looks_in(*t)) {
+        for index in self.filled_using_policy(lookup_policy) {
+            let var_map = &self.scopes[index].1;
             for (name, var) in var_map.iter() {
                 // Only insert the variable if it hasn't been seen yet.
                 if let hash_map::Entry::Vacant(entry) = visible_vars.entry(name) {
@@ -316,13 +403,10 @@ impl ShellEnvironment {
     /// * `name` - The name of the variable to retrieve.
     pub fn get_own(&self, name: &str) -> Option<(EnvironmentScope, &ShellVariable)> {
         // Look through scopes, from the top of the stack on down.
-        for (scope_type, map) in self.scopes.iter().rev() {
-            if let Some(var) = map.get(name) {
-                return Some((*scope_type, var));
-            }
-        }
-
-        None
+        self.filled.iter().rev().find_map(|index| {
+            let (scope_type, map) = &self.scopes[*index];
+            map.get(name).map(|var| (*scope_type, var))
+        })
     }
 
     /// Tries to retrieve the global variable with the given name, unless it's a name reference.
@@ -436,14 +520,9 @@ impl ShellEnvironment {
     ///
     /// * `name` - The name of the variable to retrieve.
     pub fn get_own_mut(&mut self, name: &str) -> Option<(EnvironmentScope, &mut ShellVariable)> {
-        // Look through scopes, from the top of the stack on down.
-        for (scope_type, map) in self.scopes.iter_mut().rev() {
-            if let Some(var) = map.get_mut(name) {
-                return Some((*scope_type, var));
-            }
-        }
-
-        None
+        let index = self.index_of(name, EnvironmentLookup::Anywhere)?;
+        let (scope_type, map) = &mut self.scopes[index];
+        map.get_mut(name).map(|var| (*scope_type, var))
     }
 
     /// Tries to retrieve the string value of the variable with the given name in the
@@ -486,32 +565,42 @@ impl ShellEnvironment {
     ///
     /// * `name` - The name of the variable to unset.
     pub fn unset(&mut self, name: &str) -> Result<Option<ShellVariable>, error::Error> {
-        let mut local_count = 0;
-        for (scope_type, map) in self.scopes.iter_mut().rev() {
-            if matches!(scope_type, EnvironmentScope::Local) {
-                local_count += 1;
-            }
+        self.unset_as(name, false)
+    }
 
-            let unset_result = Self::try_unset_in_map(map, name)?;
+    /// Tries to unset a variable. One of the function that runs leaves its place taken, so that
+    /// the name still doesn't stand for a variable outside of it.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name of the variable to unset.
+    /// * `keeps_places` - Whether that goes for the variables of its callers too.
+    pub(crate) fn unset_as(
+        &mut self,
+        name: &str,
+        keeps_places: bool,
+    ) -> Result<Option<ShellVariable>, error::Error> {
+        let Some(index) = self.index_of(name, EnvironmentLookup::Anywhere) else {
+            return Ok(None);
+        };
+        let keeps_place = self.innermost(EnvironmentScope::Local) == Some(index)
+            || (keeps_places && matches!(self.scopes[index].0, EnvironmentScope::Local));
+        let map = &mut self.scopes[index].1;
+        let unset_result = Self::try_unset_in_map(map, name)?;
 
-            if unset_result.is_some() {
-                // If we end up finding a local in the top-most local frame, then we replace
-                // it with a placeholder.
-                if matches!(scope_type, EnvironmentScope::Local) && local_count == 1 {
-                    map.set(
-                        name,
-                        ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped)),
-                    );
-                } else if self.entry_count > 0 {
-                    // Entry count should never be 0 here, but we're being defensive.
-                    self.entry_count -= 1;
-                }
-
-                return Ok(unset_result);
-            }
+        // If we end up finding a local in the top-most local frame, then we replace
+        // it with a placeholder.
+        if keeps_place {
+            map.set(
+                name,
+                ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped)),
+            );
+        } else if self.entry_count > 0 {
+            // Entry count should never be 0 here, but we're being defensive.
+            self.entry_count -= 1;
         }
 
-        Ok(None)
+        Ok(unset_result)
     }
 
     /// Tries to unset an array element from the environment, using the given name and
@@ -552,12 +641,8 @@ impl ShellEnvironment {
         name: N,
         lookup_policy: EnvironmentLookup,
     ) -> Option<&ShellVariable> {
-        let mut looks_in = lookup_policy.scope_filter();
-        self.scopes
-            .iter()
-            .rev()
-            .filter(|(t, _)| looks_in(*t))
-            .find_map(|(_, var_map)| var_map.get(name.as_ref()))
+        self.filled_using_policy(lookup_policy)
+            .find_map(|index| self.scopes[index].1.get(name.as_ref()))
     }
 
     /// Tries to retrieve a mutable reference to a variable from the environment,
@@ -572,12 +657,8 @@ impl ShellEnvironment {
         name: N,
         lookup_policy: EnvironmentLookup,
     ) -> Option<&mut ShellVariable> {
-        let mut looks_in = lookup_policy.scope_filter();
-        self.scopes
-            .iter_mut()
-            .rev()
-            .filter(|(t, _)| looks_in(*t))
-            .find_map(|(_, var_map)| var_map.get_mut(name.as_ref()))
+        let index = self.index_of(name.as_ref(), lookup_policy)?;
+        self.scopes[index].1.get_mut(name.as_ref())
     }
 
     /// Update a variable in the environment, or add it if it doesn't already exist. Name
@@ -714,18 +795,19 @@ impl ShellEnvironment {
 
         let name = name.into();
         self.had_posix_variable |= name == POSIX_VARIABLE;
-        for (scope_type, map) in self.scopes.iter_mut().rev() {
-            if *scope_type == target_scope {
-                let prev_var = map.set(name, var);
-                if prev_var.is_none() {
-                    self.entry_count += 1;
-                }
-
-                return Ok(());
-            }
+        self.had_nesting_variable |= name == NESTING_VARIABLE;
+        self.had_ignored_files_variable |= name == IGNORED_FILES_VARIABLE;
+        let index = self
+            .innermost(target_scope)
+            .ok_or(error::ErrorKind::MissingScopeForNewVariable)?;
+        if self.scopes[index].1.set(name, var).is_none() {
+            self.entry_count += 1;
+        }
+        if let Err(place) = self.filled.binary_search(&index) {
+            self.filled.insert(place, index);
         }
 
-        Err(error::ErrorKind::MissingScopeForNewVariable.into())
+        Ok(())
     }
 
     /// Sets a global variable in the environment.
@@ -743,11 +825,14 @@ impl ShellEnvironment {
     }
 }
 
+/// What is kept by name and looked up for every command run, so with a quick hash.
+pub(crate) type NameMap<V> = HashMap<String, V, foldhash::fast::RandomState>;
+
 /// Represents a map from names to shell variables.
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ShellVariableMap {
-    variables: HashMap<String, ShellVariable>,
+    variables: NameMap<ShellVariable>,
 }
 
 impl ShellVariableMap {
@@ -758,6 +843,15 @@ impl ShellVariableMap {
     /// Returns an iterator over all the variables in the map.
     pub fn iter(&self) -> impl Iterator<Item = (&String, &ShellVariable)> {
         self.variables.iter()
+    }
+
+    /// Returns whether there is a variable with the given name.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    pub fn contains(&self, name: &str) -> bool {
+        self.variables.contains_key(name)
     }
 
     /// Tries to retrieve an immutable reference to the variable with the given name.

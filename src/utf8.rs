@@ -3,6 +3,53 @@
 //! sequence breaks off) is one encoding error, one byte long. [`step`] takes
 //! any byte; [`decode`] reads only bytes of 0x80 or more.
 
+use brush_core::rawbytes;
+
+/// What a character is, in a pattern and in what is searched. A byte of a pattern that is not UTF-8 is a stand-in there (see [`rawbytes`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Chars {
+    /// Text is UTF-8, and a byte that is not is no character: only a pattern that names it finds it.
+    #[default]
+    Utf8,
+    /// Every byte is a character, as in the `C` locale.
+    Bytes,
+    /// As `Utf8`, for a text that holds such bytes as stand-ins, which are characters like any other.
+    Text,
+    /// As `Bytes`, for a text that holds every byte past ASCII as a stand-in.
+    TextOfBytes,
+}
+
+impl Chars {
+    /// Whether every byte is a character.
+    pub(crate) fn are_bytes(self) -> bool {
+        matches!(self, Chars::Bytes | Chars::TextOfBytes)
+    }
+
+    /// The characters of what a tool of the shell reads. @param are_bytes: whether every byte is one.
+    pub(crate) fn of_input(are_bytes: bool) -> Self {
+        if are_bytes { Chars::Bytes } else { Chars::Utf8 }
+    }
+
+    /// Bytes as the shell's text holds them. @param bytes: them.
+    pub(crate) fn text(self, bytes: &[u8]) -> String {
+        if self.are_bytes() && !bytes.is_ascii() {
+            bytes.iter().map(|&byte| rawbytes::char_for(byte)).collect()
+        } else {
+            rawbytes::decode(bytes)
+        }
+    }
+
+    /// The first character of a text and its length; no character for a byte past ASCII that is none by itself. @param text: the text, not empty.
+    pub(crate) fn step(self, text: &[u8]) -> (usize, Option<char>) {
+        if self.are_bytes() { (1, text[0].is_ascii().then(|| char::from(text[0]))) } else { step(text) }
+    }
+
+    /// Whether the text searched holds stand-ins.
+    pub(crate) fn stand_in(self) -> bool {
+        matches!(self, Chars::Text | Chars::TextOfBytes)
+    }
+}
+
 /// The length of a UTF-8 sequence starting with `lead`, and the range its
 /// second byte must fall in (which rules out overlong forms, surrogates and
 /// code points past U+10FFFF); `None` if `lead` cannot start one.

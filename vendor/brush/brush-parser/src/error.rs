@@ -20,6 +20,10 @@ pub enum ParseError {
         /// Optionally provides the position of the error.
         position: Option<crate::SourcePosition>,
     },
+
+    /// More nests in the input than there can be room for.
+    #[error("syntax error: nested too deeply")]
+    TooDeep,
 }
 
 #[cfg(feature = "diagnostics")]
@@ -40,7 +44,7 @@ pub mod miette {
                 Self::Tokenizing { ref position, .. } => position
                     .as_ref()
                     .map(|p| SourceOffset::from_location(&input, p.line, p.column)),
-                Self::ParsingAtEndOfInput => {
+                Self::ParsingAtEndOfInput | Self::TooDeep => {
                     Some(SourceOffset::from_location(&input, usize::MAX, usize::MAX))
                 }
             };
@@ -100,12 +104,24 @@ pub enum WordParseError {
     /// An error occurred while parsing a word.
     #[error("failed to parse word '{0}'")]
     Word(String, ParseErrorLocation),
+
+    /// More nests in the text than there can be room for.
+    #[error("nested too deeply")]
+    TooDeep,
 }
 
 /// Represents an error that occurred while parsing a (non-extended) test command.
 #[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub struct TestCommandParseError(#[from] peg::error::ParseError<usize>);
+#[non_exhaustive]
+pub enum TestCommandParseError {
+    /// It's no test.
+    #[error(transparent)]
+    Syntax(#[from] peg::error::ParseError<usize>),
+
+    /// More nests in it than there can be room for.
+    #[error("nested too deeply")]
+    TooDeep,
+}
 
 /// Represents an error that occurred while parsing a key-binding specification.
 #[derive(Debug, thiserror::Error)]

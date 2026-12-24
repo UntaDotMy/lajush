@@ -8,12 +8,15 @@ use crate::{
     arithmetic::Evaluatable as _, callstack, error, interp::Execute as _, openfiles::OpenFile,
 };
 
+/// How much of a script file is read at once.
+const SCRIPT_BUFFER: usize = 8 * 1024;
+
 /// A script to run.
 enum Script<'a> {
     /// A program parsed already.
     Parsed(&'a brush_parser::ast::Program),
     /// The text of a file, whose commands are read as they're run.
-    Text(Box<brush_parser::ProgramReader<std::io::BufReader<crate::rawbytes::Decoder<OpenFile>>>>),
+    Text(Box<brush_parser::ProgramReader<Box<dyn std::io::BufRead + Send>>>),
 }
 
 impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
@@ -147,6 +150,11 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let path = path.as_ref();
         tracing::debug!("sourcing: {}", path.display());
 
+        let is_sourced = matches!(call_type, callstack::ScriptCallType::Source);
+        if is_sourced {
+            self.check_script_nesting(path)?;
+        }
+
         let mut options = std::fs::File::options();
         options.read(true);
 
@@ -165,8 +173,24 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             return Err(error::ErrorKind::ScriptIsADirectory(name).into());
         }
 
+        // What a script gets through a pipe is read no further than its commands go: the rest
+        // may be for them to read, as with `bash /dev/stdin`.
+        let buffer = if opened_file.is_regular_file() {
+            SCRIPT_BUFFER
+        } else {
+            1
+        };
         let source_info = crate::SourceInfo::from(path.to_owned());
-        let text = std::io::BufReader::new(crate::rawbytes::Decoder::new(opened_file));
+        let mut decoder = crate::rawbytes::Decoder::new(opened_file);
+        let text: Box<dyn std::io::BufRead + Send> = if is_sourced {
+            // Read whole, as by bash: the file can change while it runs, and scripts that source
+            // each other deeply don't keep one open each.
+            let mut text = vec![];
+            std::io::Read::read_to_end(&mut decoder, &mut text)?;
+            Box::new(std::io::Cursor::new(text))
+        } else {
+            Box::new(std::io::BufReader::with_capacity(buffer, decoder))
+        };
         let script = Script::Text(Box::new(brush_parser::ProgramReader::new(text)));
 
         self.run_in_script_frame(call_type, &source_info, args, script, params)
@@ -194,26 +218,43 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let is_sourced = matches!(call_type, callstack::ScriptCallType::Source);
-        let mut result = {
-            let mut shell = self.enter_script(call_type, source_info, args.map(Into::into));
-            let result = match script {
-                Script::Parsed(program) => {
-                    shell
-                        .run_parsed_result(Ok(program), source_info, params)
-                        .await?
-                }
-                Script::Text(mut commands) => {
-                    shell
-                        .run_commands(&mut commands, source_info, params)
-                        .await?
-                }
-            };
-            if is_sourced {
-                shell.run_return_trap(result, params).await?
-            } else {
-                result
+        let mut shell = self.enter_script(call_type, source_info, args.map(Into::into));
+        let mut result = match script {
+            Script::Parsed(program) => {
+                shell
+                    .run_parsed_result(Ok(program), source_info, params)
+                    .await?
+            }
+            Script::Text(mut commands) if is_sourced => {
+                shell
+                    .run_commands(&mut commands, source_info, params, false)
+                    .await?
+            }
+            Script::Text(mut commands) => {
+                // What a signal ends is the commands: the shell's last traps still run then.
+                let signals = std::sync::Arc::clone(shell.signals());
+                let commands = shell.run_commands(&mut commands, source_info, params, true);
+                signals.run(commands).await?
             }
         };
+
+        if is_sourced {
+            // The trap is one of those who sourced the script.
+            shell.leave_script_frame();
+            if let Some(leaves) = shell.run_return_trap(&result, None, params).await? {
+                return Ok(leaves);
+            }
+        } else {
+            // The shell ends with the script: its last traps are still the script's.
+            let status = if result.is_exit() {
+                result.exit_code
+            } else {
+                shell.last_exit_status().into()
+            };
+            result.exit_code = shell.run_last_traps_once(status, params).await;
+            shell.set_last_exit_status(result.exit_code.into());
+        }
+        drop(shell);
 
         // A `return` that ended the script has been used up at the script's boundary. All
         // other control flow is preserved.
@@ -248,12 +289,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         if self.substituted_aliases().is_none()
             && !self.options.print_shell_input_lines
             && let Ok(program) = self.parse_string(command.as_str())
+            && program.unended_here_docs.is_empty()
         {
             let mut result = ExecutionResult::success();
             loop {
-                if count + 1 == program.complete_commands.len() {
-                    self.report_unended_here_docs(&program, params);
-                }
                 let Some(command) = program.complete_commands.get(count) else {
                     return Ok(result);
                 };
@@ -278,7 +317,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         for _ in 0..count {
             let _ = commands.next_command(&options, None);
         }
-        self.run_commands(&mut commands, source_info, params).await
+        self.run_commands(&mut commands, source_info, params, false)
+            .await
     }
 
     /// Runs commands given as a text by one that is running, as `eval` does. Their lines are counted
@@ -293,9 +333,39 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         commands: S,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
+        self.check_text_nesting()?;
         let source_info = self.call_stack.current_pos_as_source_info();
-        let mut shell = self.enter_text();
+        let mut shell = self.enter_text(false);
         shell.run_string(commands, &source_info, params).await
+    }
+
+    /// Runs commands of the history that `fc` changed: each is written to the standard error, and
+    /// becomes the history's last, before it's run.
+    ///
+    /// # Arguments
+    ///
+    /// * `commands` - The commands.
+    /// * `params` - Execution parameters.
+    pub async fn run_edited(
+        &mut self,
+        commands: &str,
+        params: &ExecutionParameters,
+    ) -> Result<ExecutionResult, error::Error> {
+        self.check_text_nesting()?;
+        let options = &mut self.options;
+        let are_written = std::mem::replace(&mut options.print_shell_input_lines, true);
+        let are_recorded = std::mem::replace(&mut options.enable_command_history, true);
+        let number = self.command_number;
+        let mut commands = brush_parser::ProgramReader::new(commands.as_bytes());
+        let source_info = SourceInfo::from("(history)");
+        let result = self
+            .enter_text(false)
+            .run_commands(&mut commands, &source_info, params, true)
+            .await;
+        self.command_number = number;
+        self.options.print_shell_input_lines = are_written;
+        self.options.enable_command_history = are_recorded;
+        result
     }
 
     /// Runs the commands of a program as they're read, up to one that ends it, and returns the
@@ -306,16 +376,25 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `commands` - Reads the commands.
     /// * `source_info` - Where the program comes from.
     /// * `params` - Execution parameters.
+    /// * `is_recorded` - Whether it's what the history is of: the shell's own program.
     async fn run_commands<R: std::io::BufRead + Send>(
         &mut self,
         commands: &mut brush_parser::ProgramReader<R>,
         source_info: &crate::SourceInfo,
         params: &ExecutionParameters,
+        is_recorded: bool,
     ) -> Result<ExecutionResult, error::Error> {
         let mut result = ExecutionResult::success();
         while let Some(command) =
             commands.next_command(&self.parser_options(), self.substituted_aliases())
         {
+            if is_recorded {
+                self.count_command();
+            }
+            if is_recorded && self.options.enable_command_history {
+                let lines = String::from_utf8_lossy(commands.lines()).into_owned();
+                self.add_to_history(lines.trim_end_matches('\n'))?;
+            }
             if self.options.print_shell_input_lines {
                 let lines = commands.lines();
                 let mut stderr = params.stderr(self);
@@ -323,6 +402,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 if !lines.is_empty() && !lines.ends_with(b"\n") {
                     let _ = stderr.write_all(b"\n");
                 }
+            }
+            if command.is_err() {
+                self.report_unended_here_docs(&commands.take_unended_here_docs(), params);
             }
             result = self.run_parsed_result(command, source_info, params).await?;
             if !result.is_normal_flow() {
@@ -337,14 +419,30 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         (self.options.expand_aliases && !self.aliases.is_empty()).then_some(&self.aliases)
     }
 
-    /// Warns of the here-documents of a program that the end of its text cut short.
+    /// Warns of the here-documents that the end of a program's text cut short.
+    ///
+    /// # Arguments
+    ///
+    /// * `docs` - The here-documents.
+    /// * `params` - The execution parameters of what runs the program.
     fn report_unended_here_docs(
         &self,
-        program: &brush_parser::ast::Program,
+        docs: &[brush_parser::ast::UnendedHereDocument],
         params: &ExecutionParameters,
     ) {
-        for doc in &program.unended_here_docs {
-            let _ = writeln!(params.stderr(self), "warning: {doc}");
+        for doc in docs {
+            let Some((file, last_line)) = self.call_stack.place_of_line(doc.last_line) else {
+                let _ = writeln!(params.stderr(self), "warning: {doc}");
+                continue;
+            };
+            let doc = brush_parser::ast::UnendedHereDocument {
+                line: doc.line + last_line - doc.last_line,
+                ..doc.clone()
+            };
+            let _ = writeln!(
+                params.stderr(self),
+                "{file}: line {last_line}: warning: {doc}"
+            );
         }
     }
 
@@ -388,6 +486,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         command: String,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
+        let text = crate::ShellVariable::new(command.clone());
+        self.env.set_global("BASH_EXECUTION_STRING", text)?;
         if let Some(result) = Box::pin(self.run_env_file(params)).await? {
             return Ok(result);
         }
@@ -419,7 +519,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 if let Some(result) = Box::pin(self.run_env_file(&params)).await? {
                     return Ok(result);
                 }
-                self.run_commands(&mut commands, &source_info, &params)
+                self.run_commands(&mut commands, &source_info, &params, true)
                     .await
             };
             result = signals.run(program).await?;
@@ -452,22 +552,25 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let signals = std::sync::Arc::clone(self.signals());
         self.name = Some(script_path.to_string_lossy().into_owned());
         self.args = args.map(Into::into).collect();
-        let program = async {
-            if let Some(result) = Box::pin(self.run_env_file(&params)).await? {
-                return Ok(result);
-            }
+        let env_file = async {
+            let left = Box::pin(self.run_env_file(&params)).await?;
+            Ok(left.unwrap_or_else(ExecutionResult::success))
+        };
+        let mut result = signals.run(env_file).await?;
+        if !result.is_exit() && signals.ending().is_none() {
             let args = self.args.clone().into_iter();
-            let path = match crate::scripts::to_run(self, &script_path) {
-                Ok(path) => path,
+            result = match crate::scripts::to_run(self, &script_path) {
+                Ok(path) => {
+                    let call_type = callstack::ScriptCallType::Run;
+                    self.parse_and_execute_script_file(path, args, &params, call_type)
+                        .await?
+                }
                 Err(err) => {
                     let _ = self.display_error(&mut params.stderr(self), &err);
-                    return Ok(err.into_result(self));
+                    err.into_result(self)
                 }
             };
-            self.parse_and_execute_script_file(path, args, &params, callstack::ScriptCallType::Run)
-                .await
-        };
-        let mut result = signals.run(program).await?;
+        }
 
         // Give the shell a chance to run on-exit tasks. An `exit` there sets the shell's
         // status; a failure there doesn't change the script's outcome.
@@ -515,7 +618,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let result = match parse_result {
             Ok(prog) => {
                 let prog = prog.borrow();
-                self.report_unended_here_docs(prog, params);
+                self.report_unended_here_docs(&prog.unended_here_docs, params);
                 prog.execute(self, params).await
             }
             Err(parse_err) => {

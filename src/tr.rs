@@ -15,6 +15,7 @@ use std::io::{self, BufWriter, Read, Write};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, os_error_text, read_some};
 use crate::getopt::{Item, Spec, scan};
+use crate::input::Room;
 
 const SPEC: Spec = Spec {
     flags: "AcCdst",
@@ -706,9 +707,9 @@ fn compact(buf: &mut [u8], mut keep: impl FnMut(u8) -> bool) -> usize {
     kept
 }
 
-/// Copies `from` to `to` as `plan` says, in large reads.
+/// Copies as a plan says, in large reads. @param from: the source; @param plan: what becomes of each byte; @param to: where they go.
 fn filter(from: &mut impl Read, plan: &Plan, to: &mut impl Write) -> Result<(), Failure> {
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = Room::new();
     let mut last: Option<u8> = None;
     loop {
         let mut len = read_some(from, &mut buf)?;

@@ -5,8 +5,9 @@ use std::fs::Metadata;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::builtin_io::{move_over, os_error_text, remove};
+use crate::builtin_io::{move_over, os_error_text, remove, unix_error};
 use crate::tool::{Io, tool};
+use brush_core::rawbytes::{self, path_text};
 
 mod parse;
 
@@ -213,7 +214,7 @@ struct Run<'a, 'b> {
 /// `name` for a message, quoted when a shell would need it so.
 /// @param name: a file name.
 fn shown(name: &str) -> String {
-    crate::ls::quotef(&brush_core::rawbytes::encode(name))
+    crate::ls::quotef(name)
 }
 
 /// Splits into lines that keep their ends.
@@ -341,7 +342,7 @@ impl Run<'_, '_> {
         let mut data = Vec::new();
         match &from {
             Some(name) => {
-                let read = std::fs::File::open(self.path(name)).and_then(|mut f| f.read_to_end(&mut data));
+                let read = crate::input::open(&self.path(name)).and_then(|mut f| f.read_to_end(&mut data));
                 read.map_err(|e| Fatal(format!("Can't open patch file {name} : {}", os_error_text(&e))))?;
             }
             None => {
@@ -477,9 +478,8 @@ impl Run<'_, '_> {
         }
         if best.is_none() && p.missing[OLD] > 0 {
             let folders = names.each_ref().map(|n| {
-                n.as_ref().map(|n| {
-                    Path::new(n).ancestors().skip(1).filter(|a| *a != Path::new("") && !self.path(&a.to_string_lossy()).is_dir()).count()
-                })
+                n.as_ref()
+                    .map(|n| Path::new(n).ancestors().skip(1).filter(|a| *a != Path::new("") && !self.path(&path_text(a)).is_dir()).count())
             });
             let fewest = folders.iter().flatten().min().copied();
             best = parse::best(&names, p.turned, |i| names[i].is_some() && folders[i] == fewest);
@@ -606,7 +606,7 @@ impl Run<'_, '_> {
         let data = match &meta {
             None => Vec::new(),
             Some(_) if link => {
-                let read = std::fs::read_link(self.path(&from)).map(|to| to.to_string_lossy().replace('\\', "/").into_bytes());
+                let read = crate::builtin_io::link_text(&self.path(&from)).map(|to| rawbytes::encode(&to).into_owned());
                 read.map_err(|e| Fatal(format!("Can't read symbolic link {} : {}", shown(&from), os_error_text(&e))))?
             }
             Some(_) => {
@@ -856,8 +856,8 @@ impl Run<'_, '_> {
                 if std::fs::symlink_metadata(&path).is_ok() {
                     remove(&path).map_err(trouble)?;
                 }
-                for folder in Path::new(&w.name).ancestors().skip(1).filter(|a| *a != Path::new("")).map(Path::to_string_lossy) {
-                    if std::fs::remove_dir(self.path(&folder)).is_err() {
+                for folder in Path::new(&w.name).ancestors().skip(1).filter(|a| *a != Path::new("")).map(path_text) {
+                    if crate::busy::remove_folder(&self.path(&folder)).is_err() {
                         break;
                     }
                     said.push_str(&format!("Removed empty directory {}\n", shown(&folder)));
@@ -869,7 +869,7 @@ impl Run<'_, '_> {
         path.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(trouble)?;
         let part = part_of(&path);
         let made = if w.link {
-            crate::tar::symlink(&String::from_utf8_lossy(data), &part)
+            crate::tar::symlink(&rawbytes::decode(data), &part)
         } else {
             std::fs::File::create_new(&part).and_then(|mut file| file.write_all(data)).and_then(|()| set_rights(&part, w))
         };
@@ -932,7 +932,7 @@ fn part_of(path: &Path) -> PathBuf {
 /// Says that a folder is in the way where Windows only says that access is denied.
 /// @param path: what could not be written. @param e: the system's answer.
 fn folder_named(path: &Path, e: io::Error) -> io::Error {
-    if e.kind() == io::ErrorKind::PermissionDenied && path.is_dir() { io::Error::other("Is a directory") } else { e }
+    if e.kind() == io::ErrorKind::PermissionDenied && path.is_dir() { io::Error::other("Is a directory") } else { unix_error(path, e) }
 }
 
 /// Writes a new file in place of what stands there, in folders made for it.

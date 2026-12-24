@@ -9,6 +9,11 @@ use std::{
 
 use brush_parser::ast::SourceLocation;
 
+/// What the commands of a command line are said to come from.
+const COMMAND_LINE: &str = "environment";
+/// What those of an interactive session or of the standard input are said to come from.
+const STANDARD_INPUT: &str = "main";
+
 /// Encapsulates info regarding a script call.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -168,6 +173,9 @@ pub struct Frame {
     /// younger frame. May be `None` if the current location is not known. When present,
     /// it is relative to the frame of reference of `source_info`.
     pub current: Option<Arc<crate::SourcePosition>>,
+    /// The line that the shell says the currently executing command is on, which need not be the
+    /// one it starts on; see [`brush_parser::ast::SourceLocation::line`].
+    pub line: Option<usize>,
     /// Positional arguments (not including $0). May not be present for all frames.
     pub args: Vec<String>,
     /// Optionally, indicates an additional line offset within the current source context.
@@ -247,19 +255,37 @@ impl Frame {
 
     /// Returns the current line number.
     pub fn current_line(&self) -> Option<usize> {
+        self.line.map(|line| self.line_in_source(line))
+    }
+
+    /// Returns the number that a line of what the frame runs has in its source.
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line's number in what the frame runs.
+    fn line_in_source(&self, line: usize) -> usize {
         let start_line = self.source_info.start.as_ref().map_or(1, |pos| pos.line);
-        let current_line = self.current.as_ref().map(|pos| pos.line)?;
-
-        Some(start_line.saturating_sub(1) + current_line + self.current_line_offset)
+        start_line.saturating_sub(1) + line + self.current_line_offset
     }
 
-    /// Returns the current line number, relative to the frame's entry.
-    pub fn current_frame_relative_line(&self) -> Option<usize> {
-        let current_line = self.current.as_ref().map(|pos| pos.line)?;
-        let entry_line = self.entry.as_ref().map_or(1, |pos| pos.line);
-
-        Some(current_line.saturating_sub(entry_line) + self.current_line_offset + 1)
+    /// Returns whether the frame is for the handler of an `ERR` trap.
+    const fn is_for_failure(&self) -> bool {
+        matches!(
+            self.frame_type,
+            FrameType::TrapHandler(traps::TrapSignal::Err)
+        )
     }
+}
+
+/// A function or script being run, as `FUNCNAME`, `BASH_LINENO`, `BASH_SOURCE` and `caller` show it.
+#[derive(Debug)]
+pub struct Call<'a> {
+    /// The function's name; `source` or `main` for a script.
+    pub name: Cow<'a, str>,
+    /// Where what runs comes from.
+    pub source: &'a str,
+    /// The line it was called on.
+    pub line: usize,
 }
 
 /// Options for formatting a call stack.
@@ -302,6 +328,7 @@ impl std::fmt::Display for FormatCallStack<'_> {
 #[derive(Debug)]
 pub(crate) struct OuterText {
     current: Option<Arc<crate::SourcePosition>>,
+    line: Option<usize>,
     line_offset: usize,
 }
 
@@ -309,9 +336,12 @@ pub(crate) struct OuterText {
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CallStack {
-    frames: VecDeque<Frame>,
+    /// The frames, the current one first. A subshell shares them with the shell it's a copy of.
+    frames: VecDeque<Arc<Frame>>,
     func_call_depth: usize,
     script_source_depth: usize,
+    /// How many texts of commands (e.g., what `eval` is given) are being run in one another.
+    text_depth: usize,
     active_trap_signals: HashSet<traps::TrapSignal>,
     trap_delivery_suppress_count: usize,
 }
@@ -427,13 +457,30 @@ impl CallStack {
             self.active_trap_signals.remove(signal);
         }
 
-        Some(frame)
+        Some(Arc::unwrap_or_clone(frame))
     }
 
     /// Returns a reference to the current (topmost) call frame in the stack.
     /// Returns `None` if the stack is empty.
     pub fn current_frame(&self) -> Option<&Frame> {
-        self.frames.front()
+        self.iter().next()
+    }
+
+    /// Returns the current call frame, to be changed, if there is one.
+    pub fn current_frame_mut(&mut self) -> Option<&mut Frame> {
+        self.frames.front_mut().map(Arc::make_mut)
+    }
+
+    /// Returns the innermost frame that is as asked for, to be changed.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_it` - Whether a frame is.
+    fn innermost_mut(&mut self, is_it: impl Fn(&Frame) -> bool) -> Option<&mut Frame> {
+        self.frames
+            .iter_mut()
+            .find(|frame| is_it(frame))
+            .map(Arc::make_mut)
     }
 
     /// Returns the frame whose own arguments are the positional parameters now, if any.
@@ -444,26 +491,31 @@ impl CallStack {
 
     /// Returns the frame whose own arguments are the positional parameters now, if any.
     pub(crate) fn parameters_mut(&mut self) -> Option<&mut Frame> {
-        self.iter_mut()
-            .find(|frame| frame.parameters != Parameters::Outer)
+        self.innermost_mut(|frame| frame.parameters != Parameters::Outer)
     }
 
     /// Returns the frame of the function being run, if any.
     pub(crate) fn current_function_mut(&mut self) -> Option<&mut Frame> {
-        self.frames
-            .iter_mut()
-            .find(|frame| frame.frame_type.is_function())
+        self.innermost_mut(|frame| frame.frame_type.is_function())
     }
 
     /// Has the positions in the current frame be those in a text (e.g., what `eval` is given) that
     /// starts at its current one, and returns what [`Self::leave_text`] needs to undo that.
-    pub(crate) fn enter_text(&mut self) -> Option<OuterText> {
-        let frame = self.frames.front_mut()?;
+    ///
+    /// # Arguments
+    ///
+    /// * `is_part` - Whether the text is a part of the current command, as a substitution is: it
+    ///   starts where the command does then, not where the shell says that it is.
+    pub(crate) fn enter_text(&mut self, is_part: bool) -> Option<OuterText> {
+        self.text_depth += 1;
+        let frame = self.current_frame_mut()?;
         let outer = OuterText {
             current: frame.current.clone(),
+            line: frame.line,
             line_offset: frame.current_line_offset,
         };
-        let line = frame.current.as_ref().map_or(1, |position| position.line);
+        let start = frame.current.as_ref().map(|position| position.line);
+        let line = start.filter(|_| is_part).or(frame.line).unwrap_or(1);
         frame.current_line_offset += line.saturating_sub(1);
         Some(outer)
     }
@@ -474,10 +526,12 @@ impl CallStack {
     ///
     /// * `outer` - What it returned.
     pub(crate) fn leave_text(&mut self, outer: Option<OuterText>) {
-        if let Some(frame) = self.frames.front_mut()
+        self.text_depth = self.text_depth.saturating_sub(1);
+        if let Some(frame) = self.current_frame_mut()
             && let Some(outer) = outer
         {
             frame.current = outer.current;
+            frame.line = outer.line;
             frame.current_line_offset = outer.line_offset;
         }
     }
@@ -495,23 +549,75 @@ impl CallStack {
     }
 
     /// Updates the currently executing position in the top stack frame.
-    pub fn set_current_pos(&mut self, position: Option<Arc<crate::SourcePosition>>) {
-        if let Some(frame) = self.frames.front_mut() {
-            frame.current = position;
-        }
-    }
-
-    /// Increments the current line offset in the top stack frame by the given delta.
     ///
     /// # Arguments
     ///
-    /// * `delta` - The number of lines to increment the current line offset by.
-    pub(crate) fn increment_current_line_offset(&mut self, delta: usize) {
-        let Some(frame) = self.frames.front_mut() else {
-            return;
-        };
+    /// * `position` - Where what runs now starts, if that's known.
+    /// * `line` - The line it's said to be on.
+    pub fn set_current_pos(
+        &mut self,
+        position: Option<Arc<crate::SourcePosition>>,
+        line: Option<usize>,
+    ) {
+        if let Some(frame) = self.current_frame_mut() {
+            frame.current = position;
+            frame.line = line;
+        }
+    }
 
-        frame.current_line_offset += delta;
+    /// Iterates through the functions and scripts being run, the innermost first. What a command
+    /// line or the standard input gives isn't one. What the handler of an `ERR` trap calls is said
+    /// to be called where the command is that failed, and so is what that calls, as in bash.
+    pub fn calls(&self) -> impl Iterator<Item = Call<'_>> {
+        let handler = self.iter().position(Frame::is_for_failure);
+        let failure = handler.map(|at| self.frames[at].current_line_offset + 1);
+        self.iter().enumerate().filter_map(move |(at, frame)| {
+            let outer = self.frames.get(at + 1);
+            let line = failure
+                .filter(|_| handler.is_some_and(|handler| at < handler))
+                .or_else(|| outer?.current_line())
+                .unwrap_or(1);
+            match &frame.frame_type {
+                FrameType::Function(call) => Some(Call {
+                    name: call.name(),
+                    source: &call.function.source().source,
+                    line,
+                }),
+                FrameType::Script(call) => {
+                    let is_sourced = matches!(call.call_type, ScriptCallType::Source);
+                    Some(Call {
+                        name: if is_sourced { "source" } else { "main" }.into(),
+                        source: &call.source_info.source,
+                        line: if is_sourced { line } else { 0 },
+                    })
+                }
+                _ => None,
+            }
+        })
+    }
+
+    /// Returns the script file whose text runs, which may be that of a function, and the line in
+    /// it. Without one, what runs comes from a command line or the standard input.
+    pub fn place_in_file(&self) -> Option<(&str, usize)> {
+        self.place_of_line(self.current_frame()?.line?)
+    }
+
+    /// Returns the script file whose text runs, as [`Self::place_in_file`] does, and the number
+    /// that a line of what runs has in it.
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line's number in what runs.
+    pub(crate) fn place_of_line(&self, line: usize) -> Option<(&str, usize)> {
+        let line = self.current_frame()?.line_in_source(line);
+        let source = self.iter().find_map(|frame| match &frame.frame_type {
+            FrameType::Function(call) => Some(&*call.function.source().source)
+                .filter(|source| ![COMMAND_LINE, STANDARD_INPUT].contains(source))
+                .map_or(Some(None), |source| Some(Some(source))),
+            FrameType::Script(call) => Some(Some(&*call.source_info.source)),
+            _ => None,
+        });
+        Some((source??, line))
     }
 
     /// Pushes a new script call frame onto the stack.
@@ -531,7 +637,7 @@ impl CallStack {
         // A sourced script has parameters of its own only if it was given some, and one that the
         // shell runs has the shell's.
         let has_own = matches!(call_type, ScriptCallType::Source) && !args.is_empty();
-        self.frames.push_front(Frame {
+        self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::Script(ScriptCall {
                 call_type,
                 source_info: source_info.to_owned(),
@@ -546,8 +652,9 @@ impl CallStack {
                 Parameters::Outer
             },
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
-        });
+            line: None,
+            entry: None, // TODO(source-info): fill this out
+        }));
 
         if matches!(call_type, ScriptCallType::Source) {
             self.script_source_depth += 1;
@@ -565,26 +672,38 @@ impl CallStack {
         signal: traps::TrapSignal,
         handler: Option<&traps::TrapHandler>,
     ) {
-        let source_info =
-            handler.map_or_else(crate::SourceInfo::default, |h| h.source_info.clone());
+        let source = handler.map_or_else(String::new, |h| h.source_info.source.clone());
 
-        self.frames.push_front(Frame {
+        // The handler's lines count from the one of the command that the shell runs it for, if it
+        // does that at once.
+        let is_for_command = matches!(
+            signal,
+            traps::TrapSignal::Err | traps::TrapSignal::Debug | traps::TrapSignal::Return
+        );
+        let line = self
+            .current_frame()
+            .filter(|_| is_for_command)
+            .and_then(Frame::current_line)
+            .unwrap_or(1);
+
+        self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::TrapHandler(signal),
             args: vec![],
-            source_info,
-            current_line_offset: 0,
+            source_info: crate::SourceInfo::from(source.as_str()),
+            current_line_offset: line.saturating_sub(1),
             outer_options: None,
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
-        });
+            line: None,
+            entry: None, // TODO(source-info): fill this out
+        }));
 
         self.active_trap_signals.insert(signal);
     }
 
     /// Pushes a new eval frame onto the stack.
     pub fn push_eval(&mut self) {
-        self.frames.push_front(Frame {
+        self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::Eval,
             args: vec![],
             source_info: crate::SourceInfo::from("eval"), // TODO(source-info): fill this out
@@ -592,36 +711,39 @@ impl CallStack {
             outer_options: None,
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
-        });
+            line: None,
+            entry: None, // TODO(source-info): fill this out
+        }));
     }
 
     /// Pushes a new command string frame onto the stack.
     pub fn push_command_string(&mut self) {
-        self.frames.push_front(Frame {
+        self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::CommandString,
             args: vec![],
-            source_info: crate::SourceInfo::from("environment"),
+            source_info: crate::SourceInfo::from(COMMAND_LINE),
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
-        });
+            line: None,
+            entry: None, // TODO(source-info): fill this out
+        }));
     }
 
     /// Pushes a new interactive session frame onto the stack.
     pub fn push_interactive_session(&mut self) {
-        self.frames.push_front(Frame {
+        self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::InteractiveSession,
             args: vec![],
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Outer,
-            source_info: crate::SourceInfo::from("main"),
+            source_info: crate::SourceInfo::from(STANDARD_INPUT),
             current: None, // TODO(source-info): fill this out
-            entry: None,   // TODO(source-info): fill this out
-        });
+            line: None,
+            entry: None, // TODO(source-info): fill this out
+        }));
     }
 
     /// Pushes a new function call frame onto the stack.
@@ -637,19 +759,26 @@ impl CallStack {
         function: &functions::Registration,
         args: impl IntoIterator<Item = String>,
     ) {
-        self.frames.push_front(Frame {
+        // Not collected, which would keep them where the words of the command were, in several
+        // times the memory.
+        let args = args.into_iter();
+        let mut own = Vec::with_capacity(args.size_hint().0);
+        own.extend(args);
+
+        self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::Function(FunctionCall {
                 function_name: name.into(),
                 function: function.to_owned(),
             }),
-            args: args.into_iter().collect(),
+            args: own,
             source_info: function.source().clone(),
             entry: function.definition().location().map(|span| span.start),
             current: None, // TODO(source-info): fill this out
+            line: None,
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Own,
-        });
+        }));
 
         self.func_call_depth += 1;
     }
@@ -693,6 +822,11 @@ impl CallStack {
         self.script_source_depth
     }
 
+    /// Returns how many texts of commands are being run in one another.
+    pub(crate) const fn text_depth(&self) -> usize {
+        self.text_depth
+    }
+
     /// Returns whether the given trap signal is currently being handled
     /// (i.e., there is an active frame on the stack for this signal).
     pub fn is_trap_signal_active(&self, signal: traps::TrapSignal) -> bool {
@@ -730,8 +864,17 @@ impl CallStack {
     }
 
     /// Returns whether or not the shell is actively executing in a shell function.
-    pub fn in_function(&self) -> bool {
-        self.iter_function_calls().next().is_some()
+    pub const fn in_function(&self) -> bool {
+        self.func_call_depth > 0
+    }
+
+    /// Returns the stack as an `EXIT` trap has it that runs once the functions on it are left: they
+    /// are still shown, but nothing is in them any more.
+    pub(crate) fn left(&self) -> Self {
+        Self {
+            func_call_depth: 0,
+            ..self.clone()
+        }
     }
 
     /// Returns the current depth of the call stack.
@@ -747,13 +890,7 @@ impl CallStack {
     /// Returns an iterator over the call frames, starting from the most
     /// recent.
     pub fn iter(&self) -> impl Iterator<Item = &Frame> {
-        self.frames.iter()
-    }
-
-    /// Returns a mutable iterator over the call frames, starting from the most
-    /// recent.
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Frame> {
-        self.frames.iter_mut()
+        self.frames.iter().map(|frame| &**frame)
     }
 }
 

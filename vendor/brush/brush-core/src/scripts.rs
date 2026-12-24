@@ -70,11 +70,10 @@ pub fn run_as_script(
 ) -> Result<LaunchRequest, Refusal> {
     let interpreter = interpreter(shell, path, error)?;
     request.program = interpreter.program;
-    request.argv0 = request.program.to_string_lossy().into_owned();
-    let script = path.to_string_lossy().into_owned();
-    request
-        .args
-        .splice(0..0, interpreter.args.into_iter().chain([script]));
+    request.argv0 = request.program.clone().into_os_string();
+    let script = path.as_os_str().to_owned();
+    let words = interpreter.args.into_iter().map(crate::rawbytes::into_os);
+    request.args.splice(0..0, words.chain([script]));
     Ok(request)
 }
 
@@ -99,9 +98,21 @@ pub(crate) fn to_run(
         path = found;
     }
 
-    let file = shell.absolute_path(&path);
+    let params = shell.default_exec_params();
+    let open = params.named(shell, &path);
+    if open.is_some_and(|open| !open.is_regular_file() && !open.is_dir()) {
+        return Ok(path);
+    }
+    let file = shell.absolute_path_for(&path, &params);
     let cannot = |error| error::ErrorKind::FailedToExecuteCommand(name.clone(), error);
-    if name.is_empty() || !file.exists() {
+    let looked = file.metadata().map_err(|e| unix_error(&file, e));
+    if let Some(e) = looked.err().filter(|_| !name.is_empty()) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(cannot(e).into());
+        }
+        return Err(error::ErrorKind::ProgramNotFound(name, system_text(&e)).into());
+    }
+    if name.is_empty() {
         let missing = system_text(&std::io::ErrorKind::NotFound.into());
         return Err(error::ErrorKind::ProgramNotFound(name, missing).into());
     }
@@ -132,6 +143,7 @@ fn interpreter(
     error: std::io::Error,
 ) -> Result<Interpreter, Refusal> {
     let file = shell.absolute_path(path);
+    let error = unix_error(&file, error);
     if error.kind() == std::io::ErrorKind::NotFound {
         // What is missing may be what the file names to run it.
         return Err(if file.exists() {
@@ -236,6 +248,46 @@ fn is_binary(sample: &[u8]) -> bool {
         sample.iter().position(|b| *b == b'\n')
     };
     sample[..end.unwrap_or(sample.len())].contains(&0)
+}
+
+/// Returns the error that Unix has for a path: below a file Windows finds nothing, or takes the
+/// name to be wrong, where Unix says that this is no folder.
+///
+/// # Arguments
+///
+/// * `path` - What was looked for.
+/// * `error` - What the system said.
+pub fn unix_error(path: &Path, error: std::io::Error) -> std::io::Error {
+    let is_below_file = cfg!(windows)
+        && matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+        )
+        && path
+            .ancestors()
+            .skip(1)
+            .find_map(|above| above.metadata().ok())
+            .is_some_and(|above| !above.is_dir());
+    if is_below_file {
+        std::io::ErrorKind::NotADirectory.into()
+    } else {
+        error
+    }
+}
+
+/// Returns the error that Unix has for a file that cannot be opened: as [`unix_error`], and
+/// Windows refuses to open a folder where Unix says that it is one.
+///
+/// # Arguments
+///
+/// * `path` - The file.
+/// * `error` - What the system said.
+pub fn open_error(path: &Path, error: std::io::Error) -> std::io::Error {
+    if cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied && path.is_dir() {
+        std::io::ErrorKind::IsADirectory.into()
+    } else {
+        unix_error(path, error)
+    }
 }
 
 /// Returns an error of the system's as programs say it, without its number; the usual ones in

@@ -1,4 +1,6 @@
 pub mod async_pipe;
+#[cfg(target_os = "linux")]
+pub(crate) mod child;
 pub(crate) mod commands;
 pub(crate) mod env;
 pub mod fd;

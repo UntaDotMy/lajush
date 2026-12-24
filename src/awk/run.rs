@@ -1,6 +1,7 @@
 //! Runs a parsed awk program as gawk does.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -10,14 +11,21 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use brush_core::openfiles::OpenFile;
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 use super::Builtin;
-use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, Source, Stmt, StmtKind, Var};
-use super::value::{self, Value, compare, num_to_str};
-use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
+use super::array::{Array, Key, KeyRef};
+use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, SPECIALS, Source, Stmt, StmtKind, Var};
+use super::text::Text;
+use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
 use crate::gnu_regex::{self, Syntax};
+use crate::input;
 use crate::posix_match::Regex;
+use crate::utf8::Chars;
+
+/// How deep functions may call each other.
+const MOST_CALLS: usize = 100_000;
 
 // Slots of the special variables (see `parse::SPECIALS`).
 const NF: usize = 0;
@@ -43,26 +51,32 @@ const FPAT: usize = 19;
 const PROCINFO: usize = 20;
 const ERRNO: usize = 21;
 
-/// How a command runs: its text, what it reads, and whether its output
-/// comes back; gives its status and that output.
-pub(super) type Exec<'h> = dyn Fn(&str, Option<Vec<u8>>, bool) -> Result<(u8, Vec<u8>), String> + 'h;
+/// How `system` runs a command: its text; gives its status.
+pub(super) type Exec<'h> = dyn Fn(&str) -> Result<u8, String> + 'h;
 
-/// A command an output pipe started, still running: what the pipe
-/// writes to it, and the one wait for its status, to run once the
-/// writer is dropped (its EOF). The write error and the status are
-/// separate channels, as gawk keeps them.
+/// The one wait for a command's status, to run once awk's end of the pipe to it is dropped.
+type Wait = Box<dyn FnOnce() -> Result<u8, String>>;
+
+/// A command that `print` writes to, still running. The write error and the status are separate channels, as gawk keeps them.
 pub(super) struct PipeChild {
     pub(super) writer: Box<dyn Write>,
-    pub(super) wait: Box<dyn FnOnce() -> Result<u8, String>>,
+    pub(super) wait: Wait,
 }
 
-/// How an output pipe's command starts: its text, giving the running
-/// command to stream to. Only making the pipe can fail here; a
-/// command the shell cannot run is the child's own status.
-pub(super) type Spawn<'h> = dyn Fn(&str) -> Result<PipeChild, String> + 'h;
+/// A command that `getline` reads from, still running.
+pub(super) struct PipeSource {
+    pub(super) reader: Box<dyn Read>,
+    pub(super) wait: Wait,
+}
+
+/// How a command to write to starts, given its text. Only making the pipe can fail here; a command the shell cannot run is the child's own status.
+pub(super) type WriteTo<'h> = dyn Fn(&str) -> Result<PipeChild, String> + 'h;
+
+/// [`WriteTo`] for a command to read from.
+pub(super) type ReadFrom<'h> = dyn Fn(&str) -> Result<PipeSource, String> + 'h;
 
 /// Pieces of a split text and the separators between them.
-type Pieces = (Vec<Rc<str>>, Vec<Rc<str>>);
+type Pieces = (Vec<Text>, Vec<Text>);
 
 /// A match's groups: where each matched, if it did.
 type Groups = Vec<Option<(usize, usize)>>;
@@ -77,105 +91,70 @@ pub(super) struct Host<'h> {
     pub(super) device: &'h dyn Fn(&str) -> Option<OpenFile>,
     /// The exported variables, for `ENVIRON`.
     pub(super) env: Vec<(String, String)>,
-    /// Runs a command in a new shell: what it reads (nothing when `None`),
-    /// and whether its output comes back (else it goes to standard output).
-    /// Returns its status and output.
+    /// Runs a command in a new shell that has awk's own standard input and output.
     pub(super) exec: &'h Exec<'h>,
-    /// Starts a command in a new shell for an output pipe to stream
-    /// to, its output going to standard output as `exec`'s does when
-    /// it does not come back.
-    pub(super) spawn: &'h Spawn<'h>,
+    /// Starts a command in a new shell to stream to; its output goes to awk's standard output.
+    pub(super) write_to: &'h WriteTo<'h>,
+    /// Starts a command in a new shell to read from as it writes; its input is awk's standard input.
+    pub(super) read_from: &'h ReadFrom<'h>,
     /// `cmd. line:1` or `prog.awk:3` for a place in the program text.
     pub(super) place: &'h dyn Fn(usize) -> String,
     /// The `TZ` the shell has, for `strftime` and `mktime`.
     pub(super) tz: Option<String>,
+    /// What a character is.
+    pub(super) chars: Chars,
 }
 
-/// What stops the normal flow.
-#[derive(Debug)]
-pub(super) enum Jump {
+/// Where a statement leads: on to the one after it, or away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flow {
+    On,
     Next,
     NextFile,
     Exit,
-    Return(Value),
+    /// What the function gives is in [`Interp::returned`].
+    Return,
     Break,
     Continue,
+}
+
+/// What stops an expression.
+#[derive(Debug)]
+pub(super) enum Jump {
+    /// A function it called ran `next`, `nextfile` or `exit`, or standard output broke.
+    Away(Flow),
     Fatal(String),
 }
 
-type R<T> = Result<T, Jump>;
+/// A result small enough to be handed back in registers; only what stops the program costs an allocation.
+type R<T> = Result<T, Box<Jump>>;
 
+/// What a statement came to, with a jump out of a function it called told as its own. @param outcome: what was returned.
+fn settled(outcome: R<Flow>) -> R<Flow> {
+    outcome.or_else(|jump| match *jump {
+        Jump::Away(flow) => Ok(flow),
+        Jump::Fatal(_) => Err(jump),
+    })
+}
+
+/// What a statement came to, as [`settled`] tells it, or the message the program failed with. @param outcome: what was returned.
+fn failure(outcome: R<Flow>) -> Result<Flow, String> {
+    outcome.or_else(|jump| match *jump {
+        Jump::Away(flow) => Ok(flow),
+        Jump::Fatal(message) => Err(message),
+    })
+}
+
+/// Fails the program. @param message: what is said.
+#[cold]
 fn fatal<T>(message: impl Into<String>) -> R<T> {
-    Err(Jump::Fatal(message.into()))
-}
-
-/// An array: keys in the order they were added.
-#[derive(Default, Debug)]
-pub(super) struct Array {
-    index: HashMap<Rc<str>, usize>,
-    slots: Vec<Option<(Rc<str>, Value)>>,
-}
-
-impl Array {
-    fn len(&self) -> usize {
-        self.index.len()
-    }
-
-    fn get(&self, key: &str) -> Option<&Value> {
-        self.index.get(key).and_then(|&i| self.slots[i].as_ref().map(|(_, v)| v))
-    }
-
-    fn contains(&self, key: &str) -> bool {
-        self.index.contains_key(key)
-    }
-
-    /// The element, made (untyped) if it is not there: a reference makes it.
-    fn get_or_insert(&mut self, key: &Rc<str>) -> Value {
-        if let Some(v) = self.get(key) {
-            return v.clone();
-        }
-        self.set(key.clone(), Value::Uninit);
-        Value::Uninit
-    }
-
-    fn set(&mut self, key: Rc<str>, value: Value) {
-        match self.index.get(&key) {
-            Some(&i) => self.slots[i] = Some((key, value)),
-            None => {
-                self.index.insert(key.clone(), self.slots.len());
-                self.slots.push(Some((key, value)));
-            }
-        }
-    }
-
-    fn remove(&mut self, key: &str) {
-        if let Some(i) = self.index.remove(key) {
-            self.slots[i] = None;
-            if self.slots.len() > 32 && self.slots.len() > 2 * self.index.len() {
-                let live: Vec<(Rc<str>, Value)> = self.slots.drain(..).flatten().collect();
-                self.index.clear();
-                for (k, v) in live {
-                    self.set(k, v);
-                }
-            }
-        }
-    }
-
-    fn clear(&mut self) {
-        self.index.clear();
-        self.slots.clear();
-    }
-
-    fn keys(&self) -> Vec<Rc<str>> {
-        self.slots.iter().flatten().map(|(k, _)| k.clone()).collect()
-    }
-
-    fn values(&self) -> Vec<Value> {
-        self.slots.iter().flatten().map(|(_, v)| v.clone()).collect()
-    }
+    Err(Box::new(Jump::Fatal(message.into())))
 }
 
 type ArrayRef = Rc<RefCell<Array>>;
+
+/// A compiled regular expression, shared by all that use it.
+type RegexRef = Rc<RefCell<Regex>>;
 
 /// A variable's contents.
 #[derive(Clone, Debug)]
@@ -189,7 +168,32 @@ enum Cell {
 enum Place {
     Var(Var),
     Field(usize),
-    Elem(ArrayRef, Rc<str>),
+    Elem(ArrayRef, Key),
+}
+
+/// An expression whose value lies somewhere already, so that it need not be copied out to be read ([`Interp::look`]).
+#[derive(Clone, Copy)]
+enum Seen<'e> {
+    Num(f64),
+    Str(&'e str),
+    Var(Var),
+    Field(usize),
+}
+
+/// Whether evaluating `e` changes no variable and no record, and takes no element out of an array: what was seen before it still stands.
+/// @param e: the expression.
+fn is_still(e: &Expr) -> bool {
+    match e {
+        Expr::Num(_) | Expr::Str(_) | Expr::Var(_) | Expr::Regex(_) => true,
+        Expr::Field(x) | Expr::Group(x) | Expr::Neg(x) | Expr::Plus(x) => is_still(x),
+        Expr::Deep(inner) => stack::with_room(|| is_still(inner)),
+        Expr::Bin(_, x, y) | Expr::Concat(x, y) => is_still(x) && is_still(y),
+        Expr::Index(_, keys) => keys.iter().all(is_still),
+        Expr::Builtin(Builtin::Length | Builtin::Substr | Builtin::Index | Builtin::Tolower | Builtin::Toupper | Builtin::Int, args) => {
+            args.iter().all(is_still)
+        }
+        _ => false,
+    }
 }
 
 /// How records split into fields.
@@ -200,9 +204,9 @@ enum Split {
     Char(char),
     /// `FS = ""`: each character.
     Each,
-    Regex(Rc<str>),
+    Regex(Text),
     Widths(Vec<usize>),
-    Fpat(Rc<str>),
+    Fpat(Text),
     Csv,
 }
 
@@ -216,62 +220,91 @@ enum FieldMode {
 
 /// How records end.
 enum Rs {
+    /// `RS = "\n"`.
+    Line,
     Text(Vec<u8>),
     Paragraph,
-    Regex(Rc<RefCell<Regex>>),
+    Regex(RegexRef),
 }
-
-/// `RS` and `IGNORECASE` as last read, and how they end records.
-type RsCache = ((Rc<str>, bool), Rc<Rs>);
 
 /// Buffered input, read record by record.
 struct Reader {
     src: Box<dyn Read>,
+    /// What was read, up to `end`; what lies after it is room for the next read.
     buf: Vec<u8>,
     pos: usize,
+    end: usize,
     eof: bool,
-    /// The last record terminator's bytes and its text, kept so the usual
-    /// unchanging terminator is not decoded again for every record.
-    last_rt: (Vec<u8>, Rc<str>),
+    /// Whether all that is buffered is known to be ASCII, so that no record of it need be looked at for it.
+    ascii: bool,
+    chars: Chars,
 }
 
-/// Text from input bytes, as [`rawbytes::decode`] gives it, with no
-/// intermediate copy for ASCII.
-fn decode_rc(bytes: &[u8]) -> Rc<str> {
-    if bytes.is_ascii() {
-        // SAFETY: ASCII is valid UTF-8; checking it again cost 8% of a
-        // record's time.
-        return Rc::from(unsafe { std::str::from_utf8_unchecked(bytes) });
-    }
-    Rc::from(rawbytes::decode(bytes).as_str())
+/// What ended a record (`RT`).
+enum Ended {
+    Newline,
+    By(Text),
 }
+
+/// Adds input bytes to a text, as [`Chars::text`] reads them.
+/// @param out: the text so far. @param bytes: the input. @param ascii: whether they are known to be ASCII. @param chars: what a character is.
+fn decode_into(out: &mut String, bytes: &[u8], ascii: bool, chars: Chars) {
+    if ascii || bytes.is_ascii() {
+        // SAFETY: ASCII is valid UTF-8; checking it again cost 8% of a record's time.
+        out.push_str(unsafe { std::str::from_utf8_unchecked(bytes) });
+    } else {
+        out.push_str(&chars.text(bytes));
+    }
+}
+
+/// The most one read of the input asks for.
+const READ: usize = 64 * 1024;
 
 impl Reader {
-    /// @param src: the input.
-    fn new(src: impl Read + 'static) -> Reader {
+    /// @param src: the input. @param chars: what a character is.
+    fn new(src: impl Read + 'static, chars: Chars) -> Reader {
         let src = Box::new(crate::stop::Watched(src));
-        Reader { src, buf: Vec::new(), pos: 0, eof: false, last_rt: (Vec::new(), Rc::from("")) }
+        Reader { src, buf: Vec::new(), pos: 0, end: 0, eof: false, ascii: true, chars }
     }
 
     /// Closes the stream: what is buffered is discarded and every
     /// later record is EOF. Only the shared standard-input reader
     /// is closed this way, by `close` of a standard-input entry.
     fn close(&mut self) {
-        self.pos = self.buf.len();
+        self.pos = self.end;
         self.eof = true;
     }
 
-    /// The next record and what ended it (`RT`), as text.
-    fn record(&mut self, rs: &Rs) -> io::Result<Option<(Rc<str>, Rc<str>)>> {
+    /// Where the next line ends, if that was read. @returns the place of its newline.
+    #[inline]
+    fn line_end(&self) -> Option<usize> {
+        memchr::memchr(b'\n', &self.buf[self.pos..self.end]).map(|i| self.pos + i)
+    }
+
+    /// Reads the next line if it lies whole in what was read. @param into: the line, in place of what it held.
+    #[inline]
+    fn line(&mut self, into: &mut String) -> bool {
+        let Some(end) = self.line_end() else { return false };
+        into.clear();
+        decode_into(into, &self.buf[self.pos..end], self.ascii, self.chars);
+        self.pos = end + 1;
+        true
+    }
+
+    /// Reads the next record. @param rs: how records end. @param into: the record's text, in place of what it held; as it was at the end of the input.
+    /// Gives what ended it, or nothing at that end.
+    fn record(&mut self, rs: &Rs, into: &mut String) -> io::Result<Option<Ended>> {
         let Some((rec, rt)) = self.next_ranges(rs)? else {
             return Ok(None);
         };
-        let text = decode_rc(&self.buf[rec]);
-        let rt = &self.buf[rt];
-        if rt != self.last_rt.0.as_slice() {
-            self.last_rt = (rt.to_vec(), decode_rc(rt));
+        into.clear();
+        decode_into(into, &self.buf[rec], self.ascii, self.chars);
+        if self.buf[rt.clone()] == *b"\n" {
+            return Ok(Some(Ended::Newline));
         }
-        Ok(Some((text, self.last_rt.1.clone())))
+        let mut end = String::new();
+        decode_into(&mut end, &self.buf[rt], self.ascii, self.chars);
+        Ok(Some(Ended::By(Text::from(end))))
     }
 
     /// Reads more; false at the end.
@@ -279,36 +312,46 @@ impl Reader {
         if self.eof {
             return Ok(false);
         }
-        if self.pos > 0 && self.pos * 2 >= self.buf.len() {
-            self.buf.drain(..self.pos);
+        if self.pos > 0 && self.pos * 2 >= self.end {
+            self.buf.copy_within(self.pos..self.end, 0);
+            self.end -= self.pos;
             self.pos = 0;
         }
-        let old = self.buf.len();
-        self.buf.resize(old + 65536, 0);
+        let old = self.end;
+        if self.buf.len() < old + READ {
+            self.buf.resize(old + READ, 0);
+        }
         let n = loop {
-            match self.src.read(&mut self.buf[old..]) {
+            match self.src.read(&mut self.buf[old..old + READ]) {
                 Ok(n) => break n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => {
-                    self.buf.truncate(old);
-                    return Err(e);
-                }
+                Err(e) => return Err(e),
             }
         };
-        self.buf.truncate(old + n);
+        self.end = old + n;
+        self.ascii = (self.ascii || old == 0) && self.buf[old..self.end].is_ascii();
         if n == 0 {
             self.eof = true;
         }
         Ok(n > 0)
     }
 
-    /// Where the next record and what ended it are in `buf`, valid until
-    /// the next read.
+    /// Where the next record and what ended it are in `buf`, valid until the next read. An end of one byte is looked for without a searcher, which would be built for each record.
+    /// @param rs: what ends a record.
     fn next_ranges(&mut self, rs: &Rs) -> io::Result<Option<(Range<usize>, Range<usize>)>> {
         match rs {
+            Rs::Line => {
+                while self.line_end().is_none() {
+                    if !self.fill()? {
+                        return Ok(self.rest());
+                    }
+                }
+                let (start, end) = (self.pos, self.line_end().expect("found above"));
+                self.pos = end + 1;
+                Ok(Some((start..end, end..end + 1)))
+            }
             Rs::Text(sep) => loop {
-                let rest = &self.buf[self.pos..];
-                // One byte, as RS usually is: memchr, with no searcher built per record.
+                let rest = &self.buf[self.pos..self.end];
                 let found = if let [byte] = sep.as_slice() { memchr::memchr(*byte, rest) } else { memchr::memmem::find(rest, sep) };
                 if let Some(i) = found {
                     let start = self.pos;
@@ -321,15 +364,15 @@ impl Reader {
             },
             Rs::Paragraph => {
                 loop {
-                    while self.pos < self.buf.len() && self.buf[self.pos] == b'\n' {
+                    while self.pos < self.end && self.buf[self.pos] == b'\n' {
                         self.pos += 1;
                     }
-                    if self.pos < self.buf.len() || !self.fill()? {
+                    if self.pos < self.end || !self.fill()? {
                         break;
                     }
                 }
                 loop {
-                    let rest = &self.buf[self.pos..];
+                    let rest = &self.buf[self.pos..self.end];
                     if let Some(i) = memchr::memmem::find(rest, b"\n\n") {
                         let mut end = i;
                         while end < rest.len() && rest[end] == b'\n' {
@@ -344,7 +387,7 @@ impl Reader {
                         return Ok(Some((start..start + i, start + i..self.pos)));
                     }
                     if !self.fill()? {
-                        let rest = &self.buf[self.pos..];
+                        let rest = &self.buf[self.pos..self.end];
                         if rest.is_empty() {
                             return Ok(None);
                         }
@@ -353,7 +396,7 @@ impl Reader {
                             end -= 1;
                         }
                         let start = self.pos;
-                        self.pos = self.buf.len();
+                        self.pos = self.end;
                         return Ok(Some((start..start + end, start + end..self.pos)));
                     }
                 }
@@ -361,7 +404,7 @@ impl Reader {
             Rs::Regex(re) => loop {
                 let mut regs = Vec::new();
                 let found = {
-                    let hay = &self.buf[self.pos..];
+                    let hay = &self.buf[self.pos..self.end];
                     let mut re = re.borrow_mut();
                     let mut from = 0;
                     loop {
@@ -376,7 +419,7 @@ impl Reader {
                         break Some((s, e));
                     }
                 };
-                let len = self.buf.len() - self.pos;
+                let len = self.end - self.pos;
                 match found {
                     Some((s, e)) if e < len || self.eof => {
                         let start = self.pos;
@@ -395,11 +438,11 @@ impl Reader {
 
     /// The text after the last separator, at the end.
     fn rest(&mut self) -> Option<(Range<usize>, Range<usize>)> {
-        if self.pos >= self.buf.len() {
+        if self.pos >= self.end {
             return None;
         }
         let start = self.pos;
-        self.pos = self.buf.len();
+        self.pos = self.end;
         Some((start..self.pos, self.pos..self.pos))
     }
 }
@@ -618,7 +661,7 @@ struct PipeOut {
     writer: OutBuf,
     pending: Pending,
     unflushed: Option<io::Error>,
-    wait: Box<dyn FnOnce() -> Result<u8, String>>,
+    wait: Wait,
 }
 
 impl PipeOut {
@@ -770,15 +813,26 @@ fn is_stdin_name(name: &str) -> bool {
 /// as gawk has it.
 struct Input {
     reader: Option<Reader>,
-    /// A command's status.
-    status: u8,
-    /// A command's output, not a file's: `fflush` words it a pipe.
-    command: bool,
+    /// For a command's output, not a file's (`fflush` words it a pipe): the wait for its status.
+    command: Option<Wait>,
     /// A read error was reported for this entry: the next
     /// `getline` of the same name is EOF 0 with `ERRNO` standing,
     /// as gawk's stream error indicator has it (#36). Another
     /// name over the same stream still meets the error itself.
     failed: bool,
+}
+
+impl Input {
+    /// An open file or device. @param src: what is read. @param chars: what a character is.
+    fn of(src: impl Read + 'static, chars: Chars) -> Self {
+        Input { reader: Some(Reader::new(src, chars)), command: None, failed: false }
+    }
+
+    /// Closes it and gives a command's status, once that has ended: it meets a broken pipe if it still writes.
+    fn close(self) -> f64 {
+        drop(self.reader);
+        self.command.map_or(0.0, |wait| wait().map_or(-1.0, f64::from))
+    }
 }
 
 /// Where the main input is.
@@ -795,7 +849,7 @@ enum Main {
 /// How asking for the next main record went, short of a fatal in
 /// `BEGINFILE`/`ENDFILE` or a cannot-open operand.
 enum MainNext {
-    Record(Rc<str>),
+    Record,
     /// No operand is left.
     Eof,
     /// Reading the current file failed; `ERRNO` is already set
@@ -914,12 +968,26 @@ pub(super) struct Interp<'p> {
     prog: &'p Program,
     host: &'p Host<'p>,
     globals: Vec<Cell>,
-    frames: Vec<Vec<Cell>>,
+    /// The parameters of the functions that run, one after the other.
+    locals: Vec<Cell>,
+    /// Where those of the innermost one start.
+    base: usize,
     /// The function each frame belongs to.
     calls: Vec<usize>,
     /// Which parameters of each function are arrays.
     array_params: Vec<Vec<bool>>,
-    record: Rc<str>,
+    /// The current record's text, in a buffer the next one uses again.
+    record: String,
+    /// `$0` as the program had it, while the record stays as it is: a long one is copied out once.
+    whole: Option<Text>,
+    /// What `getline` reads a record into that is not to be `$0`.
+    incoming: String,
+    /// Whether `RT` still holds the newline that ended a record.
+    is_rt_newline: bool,
+    /// Buffers to use again, all empty.
+    rooms: Vec<String>,
+    /// As [`Self::rooms`], for the values `printf` writes.
+    value_rooms: Vec<Vec<Value>>,
     fields: Vec<Field>,
     split_done: bool,
     /// Where a stopped split resumes: the byte after the last field it
@@ -931,15 +999,24 @@ pub(super) struct Interp<'p> {
     dirty: bool,
     nf: usize,
     record_split: Split,
+    /// A variable `record_split` and `paragraph` are made from was assigned since.
+    split_stale: bool,
     field_mode: FieldMode,
     csv: bool,
     paragraph: bool,
     nr: f64,
     fnr: f64,
-    regexes: HashMap<(Rc<str>, bool), Rc<RefCell<Regex>>>,
-    rs_cache: Option<RsCache>,
-    /// The split last made from `FS`, and the `FS` it was made from.
-    fs_cache: Option<(Rc<str>, Split)>,
+    /// Whether `IGNORECASE` holds.
+    icase: bool,
+    /// The program's constant expressions by their numbers, each with the `IGNORECASE` it was compiled for.
+    constants: Vec<Option<(bool, RegexRef)>>,
+    regexes: HashMap<(Text, bool), RegexRef>,
+    /// The expression last made from a value, as in `regexes`.
+    last_regex: Option<(Text, bool, RegexRef)>,
+    /// The formats `printf` and `sprintf` used last.
+    formats: Vec<(Text, Rc<Format>)>,
+    /// How `RS` ends records; nothing when it must be read again.
+    record_end: Option<Rs>,
     outputs: Vec<OutEntry>,
     inputs: Vec<InEntry>,
     /// The next global opening sequence for a redirection entry
@@ -970,6 +1047,9 @@ pub(super) struct Interp<'p> {
     /// fault met through one entry name stands for the other
     /// until a write whose policy stands clears it.
     err_fault: bool,
+    finder: RefCell<LastFinder>,
+    /// What the function that ran `return` last gives.
+    returned: Value,
     pub(super) exit_code: i32,
     /// An `exit` with a code ran: a failed final flush of standard
     /// output warns but does not replace that code.
@@ -990,13 +1070,11 @@ pub(super) struct Interp<'p> {
     /// statement or `END` rule runs and finalisation flushes
     /// no file, but pipes already open still run there.
     dead_broken: bool,
-    /// One scratch line for `print`, kept between prints instead of a
-    /// fresh `String` per record (F23: the allocation was most of the
-    /// print workload's time).
-    print_buf: String,
 }
 
 impl<'p> Interp<'p> {
+    /// An interpreter that has read nothing yet.
+    /// @param prog: the program; @param host: what it reaches outside itself; @param out: standard output; @param err: standard error; @param csv: whether `--csv` was given.
     pub(super) fn new(prog: &'p Program, host: &'p Host<'p>, out: Box<dyn Write>, err: Box<dyn Write>, csv: bool) -> Interp<'p> {
         let mut globals = vec![Cell::Uninit; prog.globals.len()];
         let s = |t: &str| Cell::Val(Value::str(t));
@@ -1017,12 +1095,12 @@ impl<'p> Interp<'p> {
         globals[ERRNO] = s("");
         let mut env = Array::default();
         for (k, v) in &host.env {
-            env.set(Rc::from(k.as_str()), Value::input(Rc::from(v.as_str())));
+            env.set(k.as_str(), Value::input(v));
         }
         globals[ENVIRON] = Cell::Arr(Rc::new(RefCell::new(env)));
         let mut info = Array::default();
-        info.set(Rc::from("version"), Value::str("5.4.2"));
-        info.set(Rc::from("FS"), Value::str("FS"));
+        info.set("version", Value::str("5.4.2"));
+        info.set("FS", Value::str("FS"));
         globals[PROCINFO] = Cell::Arr(Rc::new(RefCell::new(info)));
         globals[ARGV] = Cell::Arr(Rc::new(RefCell::new(Array::default())));
         globals[ARGC] = Cell::Val(Value::Num(0.0));
@@ -1030,24 +1108,34 @@ impl<'p> Interp<'p> {
             prog,
             host,
             globals,
-            frames: Vec::new(),
+            locals: Vec::new(),
+            base: 0,
             calls: Vec::new(),
             array_params: array_params(prog),
-            record: Rc::from(""),
+            record: String::new(),
+            whole: None,
+            incoming: String::new(),
+            is_rt_newline: false,
+            rooms: Vec::new(),
+            value_rooms: Vec::new(),
             fields: Vec::new(),
             split_done: true,
             split_pos: 0,
             dirty: false,
             nf: 0,
             record_split: Split::Default,
+            split_stale: true,
             field_mode: FieldMode::Fs,
             csv,
             paragraph: false,
             nr: 0.0,
             fnr: 0.0,
+            icase: false,
+            constants: vec![None; prog.regexes.len()],
             regexes: HashMap::new(),
-            rs_cache: None,
-            fs_cache: None,
+            last_regex: None,
+            formats: Vec::new(),
+            record_end: None,
             outputs: Vec::new(),
             inputs: Vec::new(),
             redirect_seq: 0,
@@ -1063,6 +1151,8 @@ impl<'p> Interp<'p> {
             out_fault: false,
             err,
             err_fault: false,
+            finder: RefCell::default(),
+            returned: Value::Uninit,
             exit_code: 0,
             exit_explicit: false,
             finished: false,
@@ -1070,16 +1160,16 @@ impl<'p> Interp<'p> {
             at: None,
             broken: false,
             dead_broken: false,
-            print_buf: String::new(),
         }
     }
 
     /// Sets `ARGV` and `ARGC`.
+    /// @param args: the name of the program and its operands.
     pub(super) fn set_args(&mut self, args: &[String]) {
         let argv = self.array_of(ARGV);
         let mut argv = argv.borrow_mut();
         for (i, a) in args.iter().enumerate() {
-            argv.set(Rc::from(i.to_string()), Value::input(Rc::from(a.as_str())));
+            argv.set(Key::Int(i as i64), Value::input(a));
         }
         self.globals[ARGC] = Cell::Val(Value::Num(args.len() as f64));
     }
@@ -1091,33 +1181,61 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// A `-v` or command-line assignment.
+    /// A `-v` or command-line assignment. @param name: the variable. @param value: its text as written.
     pub(super) fn assign_text(&mut self, name: &str, value: &str) -> R<()> {
         let Some(slot) = self.prog.globals.iter().position(|g| g == name) else {
             return Ok(());
         };
-        let text = super::lex::Lexer::unescape(value);
-        self.set_var(Var::Global(slot), Value::input(Rc::from(text.as_str())))
+        self.set_var(Var::Global(slot), Value::input(super::lex::Lexer::unescape(value)))
     }
 
-    fn gstr(&self, slot: usize) -> Rc<str> {
+    /// A global variable's text. @param slot: which.
+    fn gstr(&self, slot: usize) -> Text {
         match &self.globals[slot] {
             Cell::Val(v) => v.text("%.6g"),
-            _ => Rc::from(""),
+            _ => Text::default(),
         }
     }
 
-    fn convfmt(&self) -> Rc<str> {
-        self.gstr(CONVFMT)
+    /// Adds a global variable's text to a text. @param slot: which. @param out: the text so far.
+    #[inline]
+    fn push_global(&self, slot: usize, out: &mut String) {
+        if let Cell::Val(Value::Str(text) | Value::Input(text)) = &self.globals[slot] {
+            out.push_str(text);
+        } else {
+            out.push_str(&self.gstr(slot));
+        }
     }
 
-    /// Whether the variable `slot` still holds the very string `text` (the
-    /// same allocation): a check per record that copies nothing, for the
-    /// caches of what `RS` and `FS` were last made from. Sound because the
-    /// cache keeps its `Rc` alive, so no other string can take its address;
-    /// a false answer only means the slower comparison by value.
-    fn holds(&self, slot: usize, text: &Rc<str>) -> bool {
-        matches!(&self.globals[slot], Cell::Val(Value::Str(s) | Value::Input(s)) if Rc::ptr_eq(s, text))
+    /// Adds a value to a text. @param value: it. @param fmt: the variable that says how a number that is not whole is written. @param out: the text so far.
+    #[inline]
+    fn push(&self, value: Look<'_>, fmt: usize, out: &mut String) {
+        match value {
+            Look::Uninit => {}
+            Look::Num(n) => {
+                if !push_if_whole(out, n) {
+                    push_num(out, n, &self.gstr(fmt));
+                }
+            }
+            Look::Str(text) | Look::Input(text) => out.push_str(text),
+        }
+    }
+
+    /// A value as text that is only read. @param value: it. @param room: where a number is written.
+    #[inline]
+    fn read<'a>(&self, value: Look<'a>, room: &'a mut String) -> &'a str {
+        match value {
+            Look::Str(text) | Look::Input(text) => text,
+            Look::Uninit => "",
+            Look::Num(_) => {
+                self.push(value, CONVFMT, room);
+                room
+            }
+        }
+    }
+
+    fn convfmt(&self) -> Text {
+        self.gstr(CONVFMT)
     }
 
     /// Whether the variable `slot` is the empty string, as [`Self::gstr`]
@@ -1130,23 +1248,23 @@ impl<'p> Interp<'p> {
         }
     }
 
-    fn icase(&self) -> bool {
-        matches!(&self.globals[IGNORECASE], Cell::Val(v) if v.truthy())
-    }
-
-    fn text(&self, v: &Value) -> Rc<str> {
+    /// A value's text, a number's through `CONVFMT`. @param v: the value.
+    fn text(&self, v: &Value) -> Text {
         match v {
             Value::Num(_) => v.text(&self.convfmt()),
             _ => v.text(""),
         }
     }
 
-    /// A value as `print` writes it: numbers through `OFMT`.
-    fn out_text(&self, v: &Value) -> Rc<str> {
-        match v {
-            Value::Num(n) => Rc::from(num_to_str(*n, &self.gstr(OFMT))),
-            _ => v.text(""),
-        }
+    /// An empty buffer, to be given back with [`Self::give`].
+    fn room(&mut self) -> String {
+        self.rooms.pop().unwrap_or_default()
+    }
+
+    /// Takes back a buffer from [`Self::room`]. @param room: the buffer.
+    fn give(&mut self, mut room: String) {
+        room.clear();
+        self.rooms.push(room);
     }
 
     fn var_name(&self, v: Var) -> String {
@@ -1159,54 +1277,150 @@ impl<'p> Interp<'p> {
         }
     }
 
+    /// Where a variable is kept. @param v: the variable.
+    #[inline]
     fn cell(&mut self, v: Var) -> &mut Cell {
         match v {
             Var::Global(i) => &mut self.globals[i],
-            Var::Local(i) => {
-                let frame = self.frames.last_mut().expect("a local runs in a function");
-                &mut frame[i]
-            }
+            Var::Local(i) => &mut self.locals[self.base + i],
         }
     }
 
+    /// As [`Self::cell`], to be read. @param v: the variable.
+    #[inline]
+    fn cell_ref(&self, v: Var) -> &Cell {
+        match v {
+            Var::Global(i) => &self.globals[i],
+            Var::Local(i) => &self.locals[self.base + i],
+        }
+    }
+
+    /// The fatal error of a variable that is an array where a value is wanted. @param v: the variable.
+    #[cold]
+    fn is_array<T>(&self, v: Var) -> R<T> {
+        fatal(format!("attempt to use array `{}' in a scalar context", self.var_name(v)))
+    }
+
+    /// Makes ready the value of a variable that [`Self::look`] is to see. @param v: the variable.
+    #[inline]
+    fn see_var(&mut self, v: Var) -> R<()> {
+        if v == Var::Global(NF) {
+            return self.ensure_split();
+        }
+        if matches!(self.cell_ref(v), Cell::Arr(_)) { self.is_array(v) } else { Ok(()) }
+    }
+
+    /// The expression as something [`Self::look`] can see, made ready for it: its field is split off, `$0` put together.
+    /// Nothing for an expression that has to be worked out. @param e: the expression.
+    fn see<'e>(&mut self, e: &'e Expr) -> R<Option<Seen<'e>>> {
+        Ok(Some(match e {
+            Expr::Num(n) => Seen::Num(*n),
+            Expr::Str(s) => Seen::Str(s),
+            Expr::Var(v) => {
+                self.see_var(*v)?;
+                Seen::Var(*v)
+            }
+            Expr::Field(index) => {
+                let n = match &**index {
+                    Expr::Num(n) if *n >= 0.0 => *n as usize,
+                    Expr::Var(_) => self.field_index(index)?,
+                    _ => return Ok(None),
+                };
+                self.see_field(n)?;
+                Seen::Field(n)
+            }
+            Expr::Group(inner) => return self.see(inner),
+            Expr::Deep(inner) => return stack::with_room(|| self.see(inner)),
+            _ => return Ok(None),
+        }))
+    }
+
+    /// Makes field `n` ready for [`Self::look`]. @param n: which, 0 for the record.
+    #[inline]
+    fn see_field(&mut self, n: usize) -> R<()> {
+        if n == 0 {
+            self.rebuild();
+            return Ok(());
+        }
+        self.ensure_split_upto(n)
+    }
+
+    /// The value of what [`Self::see`] just gave, where it lies. @param seen: what it gave.
+    #[inline]
+    fn look<'a>(&'a self, seen: Seen<'a>) -> Look<'a> {
+        match seen {
+            Seen::Num(n) => Look::Num(n),
+            Seen::Str(s) => Look::Str(s),
+            Seen::Var(Var::Global(NF)) => Look::Num(self.nf as f64),
+            Seen::Var(Var::Global(NR)) => Look::Num(self.nr),
+            Seen::Var(Var::Global(FNR)) => Look::Num(self.fnr),
+            Seen::Var(v) => match self.cell_ref(v) {
+                Cell::Val(value) => value.look(),
+                _ => Look::Uninit,
+            },
+            Seen::Field(0) => Look::Input(&self.record),
+            Seen::Field(n) => match self.fields.get(n - 1) {
+                Some(Field::At(start, end)) => Look::Input(&self.record[*start..*end]),
+                Some(Field::Val(value)) => value.look(),
+                None => Look::Uninit,
+            },
+        }
+    }
+
+    /// A variable's value. @param v: the variable.
     fn get_var(&mut self, v: Var) -> R<Value> {
-        match v {
-            Var::Global(NF) => {
-                self.ensure_split()?;
-                return Ok(Value::Num(self.nf as f64));
-            }
-            Var::Global(NR) => return Ok(Value::Num(self.nr)),
-            Var::Global(FNR) => return Ok(Value::Num(self.fnr)),
-            _ => {}
-        }
-        match self.cell(v).clone() {
-            Cell::Uninit => Ok(Value::Uninit),
-            Cell::Val(x) => Ok(x),
-            Cell::Arr(_) => fatal(format!("attempt to use array `{}' in a scalar context", self.var_name(v))),
-        }
+        self.see_var(v)?;
+        Ok(match v {
+            Var::Global(NF) => Value::Num(self.nf as f64),
+            Var::Global(NR) => Value::Num(self.nr),
+            Var::Global(FNR) => Value::Num(self.fnr),
+            _ => match self.cell_ref(v) {
+                Cell::Val(value) => value.clone(),
+                _ => Value::Uninit,
+            },
+        })
     }
 
+    /// Assigns a variable. One that says how input is read marks what was made from it as stale.
+    /// @param v: the variable. @param value: its new value.
     fn set_var(&mut self, v: Var, value: Value) -> R<()> {
-        match v {
-            Var::Global(NF) => return self.set_nf(value.num()),
-            Var::Global(NR) => {
-                self.nr = value.num().trunc();
-                return Ok(());
+        if let Var::Global(slot) = v
+            && slot < SPECIALS.len()
+        {
+            match slot {
+                NF => return self.set_nf(value.num()),
+                NR => {
+                    self.nr = value.num().trunc();
+                    return Ok(());
+                }
+                FNR => {
+                    self.fnr = value.num().trunc();
+                    return Ok(());
+                }
+                FS => (self.field_mode, self.split_stale) = (FieldMode::Fs, true),
+                FIELDWIDTHS => (self.field_mode, self.split_stale) = (FieldMode::Widths, true),
+                FPAT => (self.field_mode, self.split_stale) = (FieldMode::Fpat, true),
+                RS => (self.record_end, self.split_stale) = (None, true),
+                RT => self.is_rt_newline = false,
+                IGNORECASE => (self.icase, self.record_end) = (value.truthy(), None),
+                _ => {}
             }
-            Var::Global(FNR) => {
-                self.fnr = value.num().trunc();
-                return Ok(());
-            }
-            Var::Global(FS) => self.field_mode = FieldMode::Fs,
-            Var::Global(FIELDWIDTHS) => self.field_mode = FieldMode::Widths,
-            Var::Global(FPAT) => self.field_mode = FieldMode::Fpat,
-            _ => {}
         }
-        if matches!(self.cell(v), Cell::Arr(_)) {
-            return fatal(format!("attempt to use array `{}' in a scalar context", self.var_name(v)));
+        if matches!(self.cell_ref(v), Cell::Arr(_)) {
+            return self.is_array(v);
         }
         *self.cell(v) = Cell::Val(value);
         Ok(())
+    }
+
+    /// Assigns a number to a variable. @param v: the variable. @param n: the number.
+    #[inline]
+    fn set_num(&mut self, v: Var, n: f64) -> R<()> {
+        if let Some(held) = self.held(v) {
+            *held = n;
+            return Ok(());
+        }
+        self.set_var(v, Value::Num(n))
     }
 
     fn array(&mut self, v: Var) -> R<ArrayRef> {
@@ -1231,7 +1445,8 @@ impl<'p> Interp<'p> {
 
     // Records and fields.
 
-    fn split_mode(&mut self) -> R<Split> {
+    /// How records split now, from the variables that say so.
+    fn split_mode(&self) -> R<Split> {
         if self.csv && self.field_mode == FieldMode::Fs {
             return Ok(Split::Csv);
         }
@@ -1250,176 +1465,365 @@ impl<'p> Interp<'p> {
                 Split::Widths(widths)
             }
             FieldMode::Fpat => Split::Fpat(self.gstr(FPAT)),
-            FieldMode::Fs => {
-                // Asked for every record: made again only when FS changes.
-                if let Some((made_from, split)) = &self.fs_cache
-                    && self.holds(FS, made_from)
-                {
-                    return Ok(split.clone());
-                }
-                let fs = self.gstr(FS);
-                match &self.fs_cache {
-                    Some((made_from, split)) if *made_from == fs => split.clone(),
-                    _ => {
-                        let split = fs_split(&fs);
-                        self.fs_cache = Some((fs, split.clone()));
-                        split
-                    }
-                }
-            }
+            FieldMode::Fs => fs_split(&self.gstr(FS)),
         })
     }
 
-    fn set_record(&mut self, text: Rc<str>) -> R<()> {
-        self.record = text;
-        self.split_done = false;
-        self.split_pos = 0;
-        self.dirty = false;
-        // A new record: the old fields name places in the old text, so
-        // they go now, not when the split runs — a stopped split resumes
-        // into this same vector, and must not find the old fields in it.
-        self.fields.clear();
-        self.record_split = self.split_mode()?;
-        self.paragraph = self.is_empty_text(RS);
+    /// Makes `text` the record. @param text: the new `$0`.
+    fn set_record(&mut self, text: Text) -> R<()> {
+        self.record.clear();
+        self.record.push_str(&text);
+        self.start_record()?;
+        self.whole = text.is_shared().then_some(text);
         Ok(())
     }
 
+    /// Assigns `RT`, unless it is the newline it was. @param ended: what ended the record.
+    #[inline]
+    fn note_end(&mut self, ended: Ended) {
+        let text = match ended {
+            Ended::Newline if self.is_rt_newline => return,
+            Ended::Newline => Text::from("\n"),
+            Ended::By(text) => text,
+        };
+        self.is_rt_newline = *text == *"\n";
+        self.globals[RT] = Cell::Val(Value::Str(text));
+    }
+
+    /// Forgets the old record's fields. They name places in the old text, so they go now, not when the split runs: a stopped split
+    /// resumes into this same vector, and must not find the old fields in it.
+    #[inline]
+    fn start_record(&mut self) -> R<()> {
+        self.whole = None;
+        self.split_done = false;
+        self.split_pos = 0;
+        self.dirty = false;
+        self.fields.clear();
+        if self.split_stale {
+            self.record_split = self.split_mode()?;
+            self.paragraph = self.is_empty_text(RS);
+            self.split_stale = false;
+        }
+        Ok(())
+    }
+
+    /// Splits the record whole, so that `NF` is known.
+    #[inline]
     fn ensure_split(&mut self) -> R<()> {
-        if self.split_done {
+        if self.split_done { Ok(()) } else { self.split_to(usize::MAX) }
+    }
+
+    /// Splits the record's fields up to `n` (from 1) and no further: a sum over `$11` does not pay for fields 12 and 13. `NF` stays unknown until a full split ([`Self::ensure_split`]), so nothing here reads `self.nf`; a field past the end is 0 only once `fields.len()` shows that the split reached the end of the record.
+    /// @param n: the last field wanted.
+    #[inline]
+    fn ensure_split_upto(&mut self, n: usize) -> R<()> {
+        if self.split_done || self.fields.len() >= n { Ok(()) } else { self.split_to(n) }
+    }
+
+    /// Splits off fields until there are `n`, or all of them where the split is not one that can stop part-way.
+    /// @param n: how many fields are wanted.
+    fn split_to(&mut self, n: usize) -> R<()> {
+        let fields = &mut self.fields;
+        let done = split_spans(&self.record, self.split_pos, &self.record_split, self.paragraph, |start, end| {
+            fields.push(Field::At(start, end));
+            fields.len() < n
+        });
+        if let Some((false, next)) = done {
+            self.split_pos = next;
             return Ok(());
         }
-        // The span split borrows the record, its split and the fields
-        // where they live: cloning the record and the split and taking
-        // the fields out and putting them back was paid on every field
-        // read that resumed a split (F23).
-        let (handled, _, _) = split_spans(&mut self.fields, &self.record, self.split_pos, usize::MAX, &self.record_split, self.paragraph);
-        if handled {
-            self.nf = self.fields.len();
-            self.split_done = true;
-            self.split_pos = 0;
-            return Ok(());
+        if done.is_none() {
+            let record = std::mem::take(&mut self.record);
+            let mode = self.record_split.clone();
+            let split = self.split_text(&record, &mode, self.paragraph, false);
+            self.record = record;
+            self.fields.extend(split?.0.into_iter().map(|t| Field::Val(Value::Input(t))));
         }
-        // Not a span split: `split_text` makes all the fields at
-        // once. A stopped split never reaches here — only a span split
-        // stops — so `fields` is empty, as before.
-        let record = self.record.clone();
-        let mode = self.record_split.clone();
-        let (texts, _) = self.split_text(&record, &mode, self.paragraph, false)?;
-        self.fields.extend(texts.into_iter().map(|t| Field::Val(Value::input(t))));
         self.nf = self.fields.len();
         self.split_done = true;
         self.split_pos = 0;
         Ok(())
     }
 
-    /// Fields up to `n` (from 1), split only that far: a sum over `$11`
-    /// does not pay for scanning fields 12 and 13, and a `$1` does not pay
-    /// for the rest of the record. `NF` stays unknown until a full split
-    /// (see [`Self::ensure_split`]), so nothing here reads `self.nf`: a
-    /// field past the end is 0 only once the split is complete, which
-    /// `fields.len()` shows — `ensure_split_upto(n)` either finds `n`
-    /// fields or reaches the end of the record.
-    fn ensure_split_upto(&mut self, n: usize) -> R<()> {
-        if self.split_done || self.fields.len() >= n {
-            return Ok(());
-        }
-        let (handled, complete, next) = split_spans(&mut self.fields, &self.record, self.split_pos, n, &self.record_split, self.paragraph);
-        if handled {
-            self.split_pos = next;
-            if complete {
-                self.nf = self.fields.len();
-                self.split_done = true;
-                self.split_pos = 0;
-            }
-            Ok(())
-        } else {
-            // Not a span split: make all the fields at once, as
-            // `ensure_split` does.
-            let record = self.record.clone();
-            let mode = self.record_split.clone();
-            let (texts, _) = self.split_text(&record, &mode, self.paragraph, false)?;
-            self.fields.extend(texts.into_iter().map(|t| Field::Val(Value::input(t))));
-            self.nf = self.fields.len();
-            self.split_done = true;
-            self.split_pos = 0;
-            Ok(())
-        }
-    }
-
-    /// Field `i` (from 0) as a value, made from its place in the record the
-    /// first time it is asked for.
+    /// Field `i` (from 0) as a value; one long enough to be shared is made from its place in the record once.
+    /// @param i: which field.
     fn field(&mut self, i: usize) -> Value {
-        let value = match &self.fields[i] {
-            Field::At(start, end) => Value::input(Rc::from(&self.record[*start..*end])),
+        let text = match &self.fields[i] {
+            Field::At(start, end) => Text::from(&self.record[*start..*end]),
             Field::Val(v) => return v.clone(),
         };
-        self.fields[i] = Field::Val(value.clone());
-        value
+        if text.is_shared() {
+            self.fields[i] = Field::Val(Value::Input(text.clone()));
+        }
+        Value::Input(text)
     }
 
-    /// Field `n` (from 1; 0 is the record) as a number, read straight from
-    /// the record's text: a sum over a field parses without making a value
-    /// for it (F23: the value's allocation was ~10 ms of the sum workload
-    /// on the 0.0.8 release build). It is the same number `get_field`
-    /// would give: a place in the record is parsed as input, a set field
-    /// is its value's number, and a field past `NF` is 0.
-    fn field_num(&mut self, n: usize) -> R<f64> {
-        if n == 0 {
-            self.rebuild();
-            let record = &self.record;
-            return Ok(value::looks_numeric(record).unwrap_or_else(|| value::str_to_num(record)));
+    /// The number an expression is, where that takes no work: a constant, or a variable that holds one. The cells of `NR`, `FNR` and `NF`
+    /// hold none: see [`Self::set_var`]. @param e: the expression.
+    #[inline]
+    fn plain_num(&self, e: &Expr) -> Option<f64> {
+        match e {
+            Expr::Num(n) => Some(*n),
+            Expr::Var(v) if let Cell::Val(Value::Num(n)) = self.cell_ref(*v) => Some(*n),
+            Expr::Var(Var::Global(NR)) => Some(self.nr),
+            _ => None,
         }
-        self.ensure_split_upto(n)?;
-        if n > self.fields.len() {
-            return Ok(0.0);
+    }
+
+    /// The number a variable holds, to be changed where it is. Nothing for any other variable, nor for one that says how input is read.
+    /// @param v: the variable.
+    #[inline]
+    fn held(&mut self, v: Var) -> Option<&mut f64> {
+        match self.cell(v) {
+            Cell::Val(Value::Num(held)) if !matches!(v, Var::Global(slot) if slot < SPECIALS.len()) => Some(held),
+            _ => None,
         }
-        Ok(match &self.fields[n - 1] {
-            Field::At(start, end) => {
-                let (start, end) = (*start, *end);
-                let text = &self.record[start..end];
-                value::looks_numeric(text).unwrap_or_else(|| value::str_to_num(text))
+    }
+
+    /// An expression as a number, worked out as numbers all the way down: no value is made for a part of it.
+    /// @param e: the expression.
+    #[inline]
+    fn num(&mut self, e: &Expr) -> R<f64> {
+        if let Some(n) = self.plain_num(e) { Ok(n) } else { self.work_num(e) }
+    }
+
+    /// Does the work of [`Self::num`]. @param e: the expression.
+    fn work_num(&mut self, e: &Expr) -> R<f64> {
+        Ok(match e {
+            Expr::Group(inner) | Expr::Plus(inner) => self.num(inner)?,
+            Expr::Deep(inner) => stack::with_room(|| self.num(inner))?,
+            Expr::Neg(inner) => -self.num(inner)?,
+            Expr::Bin(op, x, y) => {
+                let a = self.num(x)?;
+                let c = self.num(y)?;
+                arith(*op, a, c, false)?
             }
-            Field::Val(v) => v.num(),
+            Expr::Incr { pre, delta, target } => {
+                let (old, new) = if let Expr::Var(v) = &**target
+                    && let Some(held) = self.held(*v)
+                {
+                    let old = *held;
+                    *held += delta;
+                    (old, *held)
+                } else {
+                    self.change(target, BinOp::Add, &Expr::Num(*delta))?
+                };
+                if *pre { new } else { old }
+            }
+            Expr::Builtin(b, args) if b.counts() => self.count(*b, args)?,
+            Expr::Assign(Some(op), target, value) => {
+                if let Expr::Var(v) = &**target
+                    && is_still(value)
+                {
+                    let by = self.num(value)?;
+                    if let Some(held) = self.held(*v) {
+                        *held = arith(*op, *held, by, true)?;
+                        return Ok(*held);
+                    }
+                }
+                self.change(target, *op, value)?.1
+            }
+            Expr::Cond(c, yes, no) => {
+                let chosen = if self.truth(c)? { yes } else { no };
+                self.num(chosen)?
+            }
+            Expr::Call(f, args) => self.call(*f, args)?.num(),
+            Expr::Getline { source, target } => self.getline(source, target.as_deref())?,
+            Expr::Regex(_) | Expr::Match(..) | Expr::Cmp(..) | Expr::In(..) | Expr::Not(_) | Expr::And(..) | Expr::Or(..) => {
+                f64::from(u8::from(self.truth(e)?))
+            }
+            Expr::Index(v, keys) => {
+                let (array, at) = self.element(*v, keys)?;
+                array.borrow().at(at).num()
+            }
+            _ => match self.see(e)? {
+                Some(seen) => self.look(seen).num(),
+                None => self.eval(e)?.num(),
+            },
         })
     }
 
-    /// An expression as a number, reading a field straight from the record
-    /// instead of making a value for it first (see [`Self::field_num`]).
-    fn num(&mut self, e: &Expr) -> R<f64> {
-        match e {
-            Expr::Field(i) => {
-                let n = self.field_index(i)?;
-                self.field_num(n)
+    /// An expression as a condition. @param e: the expression.
+    fn truth(&mut self, e: &Expr) -> R<bool> {
+        Ok(match e {
+            Expr::Group(inner) => self.truth(inner)?,
+            Expr::Deep(inner) => stack::with_room(|| self.truth(inner))?,
+            Expr::Not(x) => !self.truth(x)?,
+            Expr::And(x, y) => self.truth(x)? && self.truth(y)?,
+            Expr::Or(x, y) => self.truth(x)? || self.truth(y)?,
+            Expr::Cmp(op, x, y) => self.compare(*op, x, y)?,
+            Expr::Match(negated, x, y) => self.matches(x, y)? != *negated,
+            Expr::Regex(id) => {
+                let re = self.constant(*id)?;
+                self.rebuild();
+                re.borrow_mut().fits(self.record.as_bytes())
             }
-            _ => Ok(self.eval(e)?.num()),
+            Expr::In(keys, v) => {
+                let key = self.key(keys)?;
+                let array = self.array(*v)?;
+                array.borrow().contains(key.as_ref())
+            }
+            _ if makes_number(e) => self.num(e)? != 0.0,
+            _ => match self.see(e)? {
+                Some(seen) => self.look(seen).truthy(),
+                None => self.eval(e)?.truthy(),
+            },
+        })
+    }
+
+    /// Writes an expression as text, a number through `CONVFMT`; the parts of a concatenation one after the other.
+    /// @param e: the expression. @param out: the text so far.
+    fn append(&mut self, e: &Expr, out: &mut String) -> R<()> {
+        match e {
+            Expr::Concat(x, y) => {
+                self.append(x, out)?;
+                self.append(y, out)
+            }
+            Expr::Group(inner) => self.append(inner, out),
+            Expr::Deep(inner) => stack::with_room(|| self.append(inner, out)),
+            _ => self.append_value(e, CONVFMT, out),
         }
     }
 
+    /// Writes an expression's value as text. @param e: the expression. @param fmt: the variable a number goes through. @param out: the text so far.
+    fn append_value(&mut self, e: &Expr, fmt: usize, out: &mut String) -> R<()> {
+        if let Some(seen) = self.see(e)? {
+            self.push(self.look(seen), fmt, out);
+            return Ok(());
+        }
+        match e {
+            Expr::Index(v, keys) => {
+                let (array, at) = self.element(*v, keys)?;
+                self.push(array.borrow().at(at).look(), fmt, out);
+            }
+            Expr::Builtin(Builtin::Substr, args) => {
+                let part = self.part(args)?;
+                let mut room = String::new();
+                out.push_str(self.read_part(&part, &mut room));
+            }
+            _ if makes_number(e) => {
+                let n = self.num(e)?;
+                self.push(Look::Num(n), fmt, out);
+            }
+            _ => {
+                let value = self.eval(e)?;
+                self.push(value.look(), fmt, out);
+            }
+        }
+        Ok(())
+    }
+
+    /// Changes a target by a number: `+=` and its like, `++` and `--`. Gives what it was and what it is.
+    /// @param target: what is changed. @param op: how. @param by: the number.
+    fn change(&mut self, target: &Expr, op: BinOp, by: &Expr) -> R<(f64, f64)> {
+        match target {
+            Expr::Group(inner) => self.change(inner, op, by),
+            Expr::Deep(inner) => stack::with_room(|| self.change(inner, op, by)),
+            Expr::Var(v) => {
+                let old = self.num(target)?;
+                let new = arith(op, old, self.num(by)?, true)?;
+                self.set_num(*v, new)?;
+                Ok((old, new))
+            }
+            Expr::Index(v, keys) => {
+                let (array, at) = self.element(*v, keys)?;
+                let old = array.borrow().at(at).num();
+                if is_still(by) {
+                    let new = arith(op, old, self.num(by)?, true)?;
+                    *array.borrow_mut().at_mut(at) = Value::Num(new);
+                    return Ok((old, new));
+                }
+                let key = array.borrow().key(at).clone();
+                let new = arith(op, old, self.num(by)?, true)?;
+                array.borrow_mut().set(key, Value::Num(new));
+                Ok((old, new))
+            }
+            _ => {
+                let place = self.place(target)?;
+                let old = self.get_place(&place)?.num();
+                let new = arith(op, old, self.num(by)?, true)?;
+                self.set_place(place, Value::Num(new))?;
+                Ok((old, new))
+            }
+        }
+    }
+
+    /// Assigns to a target. @param target: what is assigned. @param value: its new value.
+    fn assign(&mut self, target: &Expr, value: &Expr) -> R<()> {
+        if let Expr::Var(v) = target {
+            if makes_number(value) {
+                let n = self.num(value)?;
+                return self.set_num(*v, n);
+            }
+            let value = self.eval(value)?;
+            return self.set_var(*v, value);
+        }
+        let place = self.place(target)?;
+        let value = self.eval(value)?;
+        self.set_place(place, value)
+    }
+
+    /// The element an expression names, made if it is not there; the place stands until an element is taken out.
+    /// @param v: the array. @param keys: its subscripts.
+    fn element(&mut self, v: Var, keys: &[Expr]) -> R<(ArrayRef, usize)> {
+        if let [only] = keys
+            && let Some(seen) = self.see(only)?
+        {
+            let array = self.array(v)?;
+            if let Some(key) = KeyRef::seen(self.look(seen)) {
+                let at = array.borrow_mut().slot(key);
+                return Ok((array, at));
+            }
+        }
+        let key = self.key(keys)?;
+        let array = self.array(v)?;
+        let at = array.borrow_mut().slot(key.as_ref());
+        Ok((array, at))
+    }
+
+    /// Puts `$0` together again from its fields, where one was changed. A record with a changed field was split whole
+    /// ([`Self::set_field`] and [`Self::set_nf`] see to it), so `nf` is exact here.
+    #[inline]
     fn rebuild(&mut self) {
-        if !self.dirty {
-            return;
+        if self.dirty {
+            self.join_fields();
         }
-        // A dirty record was fully split: only `set_field` and `set_nf`
-        // set `dirty`, and both split the whole record first, so `nf`
-        // is exact here even though a read may have split only part-way.
-        let ofs = self.gstr(OFS);
-        // Every field becomes a value first: a place would name the old record.
-        let mut parts: Vec<Rc<str>> = Vec::with_capacity(self.nf);
-        for i in 0..self.nf {
-            let value = self.field(i);
-            parts.push(self.text(&value));
+    }
+
+    /// Does the work of [`Self::rebuild`]; a field that lies in the old record lies in the new one from then on.
+    fn join_fields(&mut self) {
+        let (ofs, convfmt) = (self.gstr(OFS), self.convfmt());
+        let mut made = self.room();
+        for (i, field) in self.fields.iter_mut().enumerate() {
+            if i > 0 {
+                made.push_str(&ofs);
+            }
+            let from = made.len();
+            match field {
+                Field::Val(value) => value.look().push(&mut made, &convfmt),
+                Field::At(start, end) => {
+                    made.push_str(&self.record[*start..*end]);
+                    *field = Field::At(from, made.len());
+                }
+            }
         }
-        self.record = Rc::from(parts.join(&*ofs));
+        std::mem::swap(&mut self.record, &mut made);
+        self.give(made);
+        self.whole = None;
         self.dirty = false;
     }
 
+    /// A field's value. @param n: which, 0 for the record.
     fn get_field(&mut self, n: usize) -> R<Value> {
-        if n == 0 {
-            self.rebuild();
-            return Ok(Value::input(self.record.clone()));
+        self.see_field(n)?;
+        if n > 0 {
+            return Ok(if n <= self.fields.len() { self.field(n - 1) } else { Value::Uninit });
         }
-        self.ensure_split_upto(n)?;
-        Ok(if n <= self.fields.len() { self.field(n - 1) } else { Value::Uninit })
+        let text = self.whole.clone().unwrap_or_else(|| Text::from(&self.record));
+        if text.is_shared() && self.whole.is_none() {
+            self.whole = Some(text.clone());
+        }
+        Ok(Value::Input(text))
     }
 
     fn set_field(&mut self, n: usize, value: Value) -> R<()> {
@@ -1450,9 +1854,10 @@ impl<'p> Interp<'p> {
     }
 
     /// `text` split as `mode` says; with `seps`, the separators too.
+    /// @param text: what is split. @param mode: how. @param paragraph: whether a newline separates too. @param seps: whether they are asked for.
     fn split_text(&mut self, text: &str, mode: &Split, paragraph: bool, seps: bool) -> R<Pieces> {
-        let mut fields: Vec<Rc<str>> = Vec::new();
-        let mut separators: Vec<Rc<str>> = Vec::new();
+        let mut fields: Vec<Text> = Vec::new();
+        let mut separators: Vec<Text> = Vec::new();
         if text.is_empty() {
             return Ok((fields, separators));
         }
@@ -1465,12 +1870,12 @@ impl<'p> Interp<'p> {
                     match (blank(c), start) {
                         (false, None) => {
                             if seps {
-                                separators.push(Rc::from(&text[sep_start..i]));
+                                separators.push(Text::from(&text[sep_start..i]));
                             }
                             start = Some(i);
                         }
                         (true, Some(s)) => {
-                            fields.push(Rc::from(&text[s..i]));
+                            fields.push(Text::from(&text[s..i]));
                             start = None;
                             sep_start = i;
                         }
@@ -1479,12 +1884,12 @@ impl<'p> Interp<'p> {
                 }
                 match start {
                     Some(s) => {
-                        fields.push(Rc::from(&text[s..]));
+                        fields.push(Text::from(&text[s..]));
                         if seps {
-                            separators.push(Rc::from(""));
+                            separators.push(Text::from(""));
                         }
                     }
-                    None if seps => separators.push(Rc::from(&text[sep_start..])),
+                    None if seps => separators.push(Text::from(&text[sep_start..])),
                     None => {}
                 }
             }
@@ -1502,23 +1907,23 @@ impl<'p> Interp<'p> {
                 // to the one-ASCII-character case (#19): a multibyte
                 // separator splits only where it matches, leaving
                 // newlines inside fields, as gawk 5.2.1 does.
-                let icase = self.icase() && c.is_alphabetic() && (!c.is_ascii() || paragraph);
+                let icase = self.icase && c.is_alphabetic() && (!c.is_ascii() || paragraph);
                 let newline = paragraph && c.is_ascii();
                 let mut start = 0;
                 for (i, ch) in text.char_indices() {
                     let hit = ch == *c || (icase && ch.to_lowercase().eq(c.to_lowercase())) || (newline && ch == '\n');
                     if hit {
-                        fields.push(Rc::from(&text[start..i]));
-                        separators.push(Rc::from(&text[i..i + ch.len_utf8()]));
+                        fields.push(Text::from(&text[start..i]));
+                        separators.push(Text::from(&text[i..i + ch.len_utf8()]));
                         start = i + ch.len_utf8();
                     }
                 }
-                fields.push(Rc::from(&text[start..]));
+                fields.push(Text::from(&text[start..]));
             }
             Split::Each => {
                 for (i, c) in text.char_indices() {
-                    fields.push(Rc::from(&text[i..i + c.len_utf8()]));
-                    separators.push(Rc::from(""));
+                    fields.push(Text::from(&text[i..i + c.len_utf8()]));
+                    separators.push(Text::from(""));
                 }
             }
             Split::Regex(fs) => {
@@ -1530,7 +1935,7 @@ impl<'p> Interp<'p> {
                 let mut start = 0;
                 let mut from = 0;
                 while from <= text.len() {
-                    let Some((s, e)) = self.find(&re, text, from)? else { break };
+                    let Some((s, e)) = find(&re, text, from)? else { break };
                     if s == e {
                         if s >= text.len() {
                             break;
@@ -1538,12 +1943,12 @@ impl<'p> Interp<'p> {
                         from = s + char_len(text, s);
                         continue;
                     }
-                    fields.push(Rc::from(&text[start..s]));
-                    separators.push(Rc::from(&text[s..e]));
+                    fields.push(Text::from(&text[start..s]));
+                    separators.push(Text::from(&text[s..e]));
                     start = e;
                     from = e;
                 }
-                fields.push(Rc::from(&text[start..]));
+                fields.push(Text::from(&text[start..]));
             }
             Split::Widths(widths) => {
                 let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -1555,13 +1960,13 @@ impl<'p> Interp<'p> {
                     let end = at.saturating_add(w).min(chars.len());
                     let s = chars[at].0;
                     let e = if end == chars.len() { text.len() } else { chars[end].0 };
-                    fields.push(Rc::from(&text[s..e]));
+                    fields.push(Text::from(&text[s..e]));
                     at = end;
                 }
             }
             Split::Fpat(pattern) => {
                 let re = self.regex(pattern)?;
-                let (f, s) = self.pattern_split(&re, text)?;
+                let (f, s) = Self::pattern_split(&re, text)?;
                 fields = f;
                 separators = s;
             }
@@ -1590,11 +1995,11 @@ impl<'p> Interp<'p> {
                         field.push(chars[i]);
                         i += 1;
                     }
-                    fields.push(Rc::from(field.as_str()));
+                    fields.push(Text::from(field));
                     if i >= chars.len() {
                         break;
                     }
-                    separators.push(Rc::from(","));
+                    separators.push(Text::from(","));
                     i += 1;
                 }
             }
@@ -1602,15 +2007,15 @@ impl<'p> Interp<'p> {
         Ok((fields, separators))
     }
 
-    /// `patsplit` and `FPAT`: the matches, and the text around them.
-    fn pattern_split(&mut self, re: &Rc<RefCell<Regex>>, text: &str) -> R<Pieces> {
+    /// `patsplit` and `FPAT`: the matches, and the text around them. @param re: the expression. @param text: what is split.
+    fn pattern_split(re: &RegexRef, text: &str) -> R<Pieces> {
         let mut fields = Vec::new();
         let mut seps = Vec::new();
         let mut pos = 0;
         let mut last = 0;
         let mut after_nonempty: Option<usize> = None;
         while pos <= text.len() {
-            let Some((s, e)) = self.find(re, text, pos)? else { break };
+            let Some((s, e)) = find(re, text, pos)? else { break };
             if s == e && after_nonempty == Some(s) {
                 if s >= text.len() {
                     break;
@@ -1618,8 +2023,8 @@ impl<'p> Interp<'p> {
                 pos = s + char_len(text, s);
                 continue;
             }
-            seps.push(Rc::from(&text[last..s]));
-            fields.push(Rc::from(&text[s..e]));
+            seps.push(Text::from(&text[last..s]));
+            fields.push(Text::from(&text[s..e]));
             last = e;
             if s == e {
                 if s >= text.len() {
@@ -1631,41 +2036,65 @@ impl<'p> Interp<'p> {
                 after_nonempty = Some(e);
             }
         }
-        seps.push(Rc::from(&text[last..]));
+        seps.push(Text::from(&text[last..]));
         Ok((fields, seps))
     }
 
     // Regular expressions.
 
-    fn regex(&mut self, text: &str) -> R<Rc<RefCell<Regex>>> {
-        let icase = self.icase();
-        let key = (Rc::from(text), icase);
-        if let Some(re) = self.regexes.get(&key) {
+    /// A regular expression compiled, once for each `IGNORECASE`. @param text: it as written.
+    fn regex(&mut self, text: &str) -> R<RegexRef> {
+        let icase = self.icase;
+        if let Some((made_from, with, re)) = &self.last_regex
+            && *with == icase
+            && **made_from == *text
+        {
             return Ok(re.clone());
         }
-        let gnu = gnu_text(text);
-        let parsed = match gnu_regex::parse_sed(&gnu, Syntax::Extended, icase, false) {
-            Ok(p) => p,
-            Err(e) => return fatal(format!("{e}: /{text}/")),
+        let key = (Text::from(text), icase);
+        let re = match self.regexes.get(&key) {
+            Some(re) => re.clone(),
+            None => {
+                let gnu = gnu_text(text);
+                let parsed = match gnu_regex::parse_sed(&gnu, Syntax::Extended, icase, false, self.host.chars) {
+                    Ok(p) => p,
+                    Err(e) => return fatal(format!("{e}: /{text}/")),
+                };
+                let re = match Regex::new(parsed, gnu.into_bytes(), icase, false) {
+                    Ok(r) => Rc::new(RefCell::new(r)),
+                    Err(e) => return fatal(format!("{e}: /{text}/")),
+                };
+                if self.regexes.len() > 1000 {
+                    self.regexes.clear();
+                }
+                self.regexes.insert(key.clone(), re.clone());
+                re
+            }
         };
-        let re = match Regex::new(parsed, gnu.into_bytes(), icase, false) {
-            Ok(r) => Rc::new(RefCell::new(r)),
-            Err(e) => return fatal(format!("{e}: /{text}/")),
-        };
-        if self.regexes.len() > 1000 {
-            self.regexes.clear();
+        self.last_regex = Some((key.0, icase, re.clone()));
+        Ok(re)
+    }
+
+    /// A constant regular expression of the program. @param id: its number.
+    fn constant(&mut self, id: usize) -> R<RegexRef> {
+        if let Some((icase, re)) = &self.constants[id]
+            && *icase == self.icase
+        {
+            return Ok(re.clone());
         }
-        self.regexes.insert(key, re.clone());
+        let prog = self.prog;
+        let re = self.regex(&prog.regexes[id])?;
+        self.constants[id] = Some((self.icase, re.clone()));
         Ok(re)
     }
 
     /// The regular expression an argument stands for: a constant, or a
-    /// value's text.
-    fn regex_arg(&mut self, e: &Expr) -> R<Rc<RefCell<Regex>>> {
-        let prog = self.prog;
+    /// value's text. @param e: the argument.
+    fn regex_arg(&mut self, e: &Expr) -> R<RegexRef> {
         match e {
-            Expr::Regex(id) => self.regex(&prog.regexes[*id]),
+            Expr::Regex(id) => self.constant(*id),
             Expr::Group(inner) => self.regex_arg(inner),
+            Expr::Deep(inner) => stack::with_room(|| self.regex_arg(inner)),
             _ => {
                 let v = self.eval(e)?;
                 let t = self.text(&v);
@@ -1674,59 +2103,56 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// The first match at or after byte `from`.
-    fn find(&mut self, re: &Rc<RefCell<Regex>>, text: &str, from: usize) -> R<Option<(usize, usize)>> {
-        let mut regs = Vec::new();
-        match re.borrow_mut().search(text.as_bytes(), from, false, &mut regs) {
-            Ok(true) => Ok(regs.first().copied().flatten()),
-            Ok(false) => Ok(None),
-            Err(e) => fatal(e),
+    /// Whether a text matches an expression (`~`). @param text: the text. @param pattern: the regular expression.
+    fn matches(&mut self, text: &Expr, pattern: &Expr) -> R<bool> {
+        let mut room = String::new();
+        if is_still(pattern)
+            && let Some(seen) = self.see(text)?
+        {
+            let re = self.regex_arg(pattern)?;
+            let hit = re.borrow_mut().fits(self.read(self.look(seen), &mut room).as_bytes());
+            return Ok(hit);
         }
-    }
-
-    /// The first match with its groups.
-    fn find_groups(&mut self, re: &Rc<RefCell<Regex>>, text: &str, from: usize) -> R<Option<Groups>> {
-        let mut regs = Vec::new();
-        match re.borrow_mut().search(text.as_bytes(), from, true, &mut regs) {
-            Ok(true) => Ok(Some(regs)),
-            Ok(false) => Ok(None),
-            Err(e) => fatal(e),
-        }
-    }
-
-    fn matches(&mut self, re: &Rc<RefCell<Regex>>, text: &str) -> R<bool> {
-        Ok(self.find(re, text, 0)?.is_some())
+        let text = self.eval(text)?;
+        let re = self.regex_arg(pattern)?;
+        let hit = re.borrow_mut().fits(self.read(text.look(), &mut room).as_bytes());
+        Ok(hit)
     }
 
     // Evaluation.
 
-    fn key(&mut self, keys: &[Expr]) -> R<Rc<str>> {
-        if keys.len() == 1 {
-            let v = self.eval(&keys[0])?;
-            return Ok(self.text(&v));
+    /// The key that subscripts name. @param keys: the subscripts.
+    fn key(&mut self, keys: &[Expr]) -> R<Key> {
+        if let [only] = keys {
+            if let Some(seen) = self.see(only)? {
+                return Ok(Key::of(self.look(seen), &self.convfmt()));
+            }
+            let value = self.eval(only)?;
+            return Ok(Key::of(value.look(), &self.convfmt()));
         }
         let subsep = self.gstr(SUBSEP);
-        let mut parts = Vec::with_capacity(keys.len());
-        for k in keys {
-            let v = self.eval(k)?;
-            parts.push(self.text(&v));
+        let mut text = self.room();
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                text.push_str(&subsep);
+            }
+            self.append(key, &mut text)?;
         }
-        Ok(Rc::from(parts.join(&*subsep)))
+        let key = Key::from(text.as_str());
+        self.give(text);
+        Ok(key)
     }
 
+    /// Which field an index names. @param e: the index.
     fn field_index(&mut self, e: &Expr) -> R<usize> {
-        // A constant index, as most are, needs no evaluation: the general
-        // `eval` costs more than the field (GoAWK compiles it to FieldInt).
-        let n = match e {
-            Expr::Num(n) => n.trunc(),
-            _ => self.eval(e)?.num().trunc(),
-        };
+        let n = self.num(e)?.trunc();
         if n < 0.0 {
             return fatal(format!("attempt to access field {n}"));
         }
         Ok(n as usize)
     }
 
+    /// Where an expression that can be assigned to keeps its value. @param e: it.
     fn place(&mut self, e: &Expr) -> R<Place> {
         match e {
             Expr::Var(v) => Ok(Place::Var(*v)),
@@ -1737,168 +2163,117 @@ impl<'p> Interp<'p> {
                 Ok(Place::Elem(a, key))
             }
             Expr::Group(inner) => self.place(inner),
+            Expr::Deep(inner) => stack::with_room(|| self.place(inner)),
             _ => fatal("attempt to assign to a value that is not a variable"),
         }
     }
 
+    /// What a place holds; an element is made by it. @param p: the place.
     fn get_place(&mut self, p: &Place) -> R<Value> {
         match p {
             Place::Var(v) => self.get_var(*v),
             Place::Field(n) => self.get_field(*n),
-            Place::Elem(a, k) => Ok(a.borrow_mut().get_or_insert(k)),
+            Place::Elem(a, k) => {
+                let mut a = a.borrow_mut();
+                let at = a.slot(k.as_ref());
+                Ok(a.at(at).clone())
+            }
         }
     }
 
-    fn set_place(&mut self, p: &Place, v: Value) -> R<()> {
+    /// Assigns to a place. @param p: the place. @param v: its new value.
+    fn set_place(&mut self, p: Place, v: Value) -> R<()> {
         match p {
-            Place::Var(var) => self.set_var(*var, v),
-            Place::Field(n) => self.set_field(*n, v),
+            Place::Var(var) => self.set_var(var, v),
+            Place::Field(n) => self.set_field(n, v),
             Place::Elem(a, k) => {
-                a.borrow_mut().set(k.clone(), v);
+                a.borrow_mut().set(k, v);
                 Ok(())
             }
         }
     }
 
-    fn arith(&self, op: BinOp, a: f64, b: f64, assign: bool) -> R<f64> {
-        Ok(match op {
-            BinOp::Add => a + b,
-            BinOp::Sub => a - b,
-            BinOp::Mul => a * b,
-            BinOp::Div => {
-                if b == 0.0 {
-                    return fatal(if assign { "division by zero attempted in `/='" } else { "division by zero attempted" });
-                }
-                a / b
-            }
-            BinOp::Mod => {
-                if b == 0.0 {
-                    return fatal(if assign { "division by zero attempted in `%='" } else { "division by zero attempted in `%'" });
-                }
-                a % b
-            }
-            BinOp::Pow => {
-                if b == b.trunc() && b.abs() < 1e9 {
-                    a.powi(b as i32)
-                } else {
-                    a.powf(b)
-                }
-            }
-        })
-    }
-
-    fn compare_values(&self, op: CmpOp, a: &Value, b: &Value) -> bool {
-        let convfmt = self.convfmt();
-        let numeric = a.number().is_some() && b.number().is_some();
-        let ord = if !numeric && self.icase() {
-            let x = a.text(&convfmt).to_lowercase();
-            let y = b.text(&convfmt).to_lowercase();
-            Some(x.as_bytes().cmp(y.as_bytes()))
-        } else {
-            compare(a, b, &convfmt)
-        };
-        let Some(ord) = ord else { return op == CmpOp::Ne };
-        match op {
-            CmpOp::Lt => ord.is_lt(),
-            CmpOp::Le => ord.is_le(),
-            CmpOp::Gt => ord.is_gt(),
-            CmpOp::Ge => ord.is_ge(),
-            CmpOp::Eq => ord.is_eq(),
-            CmpOp::Ne => ord.is_ne(),
+    /// Compares two expressions, as numbers when both are, else as strings. @param op: how. @param x: the first. @param y: the second.
+    fn compare(&mut self, op: CmpOp, x: &Expr, y: &Expr) -> R<bool> {
+        if let Some(a) = self.plain_num(x)
+            && let Some(b) = self.plain_num(y)
+        {
+            return Ok(holds(op, a.partial_cmp(&b)));
         }
+        let first = if makes_number(x) { Some(Seen::Num(self.num(x)?)) } else { self.see(x)? };
+        let Some(a) = first else {
+            let a = self.eval(x)?;
+            let b = self.eval(y)?;
+            return Ok(self.is_so(op, a.look(), b.look()));
+        };
+        if makes_number(y) && (is_still(y) || matches!(a, Seen::Num(_))) {
+            let b = self.num(y)?;
+            return Ok(self.is_so(op, self.look(a), Look::Num(b)));
+        }
+        if let Some(b) = self.see(y)? {
+            return Ok(self.is_so(op, self.look(a), self.look(b)));
+        }
+        let a = self.look(a).to_value();
+        let b = self.eval(y)?;
+        Ok(self.is_so(op, a.look(), b.look()))
     }
 
+    /// Whether a comparison holds. @param op: which. @param a: the first value. @param b: the second.
+    fn is_so(&self, op: CmpOp, a: Look<'_>, b: Look<'_>) -> bool {
+        if !matches!(a, Look::Str(_))
+            && !matches!(b, Look::Str(_))
+            && let Some(x) = a.number()
+            && let Some(y) = b.number()
+        {
+            return holds(op, x.partial_cmp(&y));
+        }
+        let (mut left, mut right) = (String::new(), String::new());
+        let (a, b) = (self.read(a, &mut left), self.read(b, &mut right));
+        holds(
+            op,
+            Some(if self.icase { a.to_lowercase().as_bytes().cmp(b.to_lowercase().as_bytes()) } else { a.as_bytes().cmp(b.as_bytes()) }),
+        )
+    }
+
+    /// An expression's value. @param e: the expression.
     pub(super) fn eval(&mut self, e: &Expr) -> R<Value> {
-        let b = |x: bool| Value::Num(if x { 1.0 } else { 0.0 });
         Ok(match e {
             Expr::Num(n) => Value::Num(*n),
             Expr::Str(s) => Value::Str(s.clone()),
-            Expr::Regex(_) => {
-                let re = self.regex_arg(e)?;
-                self.rebuild();
-                let record = self.record.clone();
-                b(self.matches(&re, &record)?)
-            }
             Expr::Var(v) => self.get_var(*v)?,
             Expr::Field(i) => {
                 let n = self.field_index(i)?;
                 self.get_field(n)?
             }
             Expr::Index(v, keys) => {
-                let key = self.key(keys)?;
-                let a = self.array(*v)?;
-                a.borrow_mut().get_or_insert(&key)
+                let (array, at) = self.element(*v, keys)?;
+                array.borrow().at(at).clone()
             }
             Expr::Group(inner) => self.eval(inner)?,
+            Expr::Deep(inner) => stack::with_room(|| self.eval(inner))?,
             Expr::List(_) => return fatal("syntax error: a list is only allowed before `in'"),
-            Expr::Assign(op, target, value) => {
+            Expr::Assign(None, target, value) => {
                 let place = self.place(target)?;
-                let v = match op {
-                    None => self.eval(value)?,
-                    Some(op) => {
-                        let old = match &place {
-                            Place::Field(n) => self.field_num(*n)?,
-                            _ => self.get_place(&place)?.num(),
-                        };
-                        let rhs = self.num(value)?;
-                        Value::Num(self.arith(*op, old, rhs, true)?)
-                    }
-                };
-                self.set_place(&place, v.clone())?;
-                v
+                let value = self.eval(value)?;
+                self.set_place(place, value.clone())?;
+                value
             }
             Expr::Cond(c, yes, no) => {
-                if self.eval(c)?.truthy() {
-                    self.eval(yes)?
-                } else {
-                    self.eval(no)?
-                }
+                let chosen = if self.truth(c)? { yes } else { no };
+                self.eval(chosen)?
             }
-            Expr::And(x, y) => b(self.eval(x)?.truthy() && self.eval(y)?.truthy()),
-            Expr::Or(x, y) => b(self.eval(x)?.truthy() || self.eval(y)?.truthy()),
-            Expr::Not(x) => b(!self.eval(x)?.truthy()),
-            Expr::Neg(x) => Value::Num(-self.eval(x)?.num()),
-            Expr::Plus(x) => Value::Num(self.eval(x)?.num()),
-            Expr::Bin(op, x, y) => {
-                let a = self.num(x)?;
-                let c = self.num(y)?;
-                Value::Num(self.arith(*op, a, c, false)?)
+            Expr::Regex(_) | Expr::Match(..) | Expr::Cmp(..) | Expr::In(..) | Expr::Not(_) | Expr::And(..) | Expr::Or(..) => {
+                Value::Num(f64::from(u8::from(self.truth(e)?)))
             }
-            Expr::Cmp(op, x, y) => {
-                let a = self.eval(x)?;
-                let c = self.eval(y)?;
-                b(self.compare_values(*op, &a, &c))
+            Expr::Neg(_) | Expr::Plus(_) | Expr::Bin(..) | Expr::Assign(Some(_), ..) | Expr::Incr { .. } | Expr::Getline { .. } => {
+                Value::Num(self.num(e)?)
             }
-            Expr::Match(negated, x, y) => {
-                let v = self.eval(x)?;
-                let t = self.text(&v);
-                let re = self.regex_arg(y)?;
-                b(self.matches(&re, &t)? != *negated)
-            }
-            Expr::In(keys, v) => {
-                let key = self.key(keys)?;
-                let a = self.array(*v)?;
-                b(a.borrow().contains(&key))
-            }
-            Expr::Concat(x, y) => {
-                let a = self.eval(x)?;
-                let a = self.text(&a);
-                let c = self.eval(y)?;
-                let c = self.text(&c);
-                let mut s = String::with_capacity(a.len() + c.len());
-                s.push_str(&a);
-                s.push_str(&c);
-                Value::Str(Rc::from(s))
-            }
-            Expr::Incr { pre, delta, target } => {
-                let place = self.place(target)?;
-                let old = match &place {
-                    Place::Field(n) => self.field_num(*n)?,
-                    _ => self.get_place(&place)?.num(),
-                };
-                let new = old + delta;
-                self.set_place(&place, Value::Num(new))?;
-                Value::Num(if *pre { new } else { old })
+            Expr::Concat(..) => {
+                let mut text = self.room();
+                self.append(e, &mut text)?;
+                let value = Value::str(&text);
+                self.give(text);
+                value
             }
             Expr::Call(f, args) => self.call(*f, args)?,
             Expr::Indirect(v, args) => {
@@ -1913,21 +2288,43 @@ impl<'p> Interp<'p> {
                 }
             }
             Expr::Builtin(builtin, args) => self.builtin(*builtin, args)?,
-            Expr::Getline { source, target } => self.getline(source, target.as_deref())?,
         })
     }
 
+    /// Calls a function of the program. @param f: which. @param args: its arguments.
     fn call(&mut self, f: usize, args: &[Expr]) -> R<Value> {
-        let prog = self.prog;
-        let func = &prog.funcs[f];
+        let func = &self.prog.funcs[f];
         if args.len() > func.params.len() {
             return fatal(format!("function `{}' called with more arguments than declared", func.name));
         }
-        let mut frame = Vec::with_capacity(func.params.len());
+        if self.calls.len() >= MOST_CALLS {
+            return fatal(format!("function `{}': calls nested too deeply", func.name));
+        }
+        let base = self.locals.len();
+        let result = self.bind(f, args).and_then(|()| {
+            self.locals.resize_with(base + func.params.len(), || Cell::Uninit);
+            let outer = std::mem::replace(&mut self.base, base);
+            self.calls.push(f);
+            let result = stack::with_room(|| self.block(&func.body));
+            self.calls.pop();
+            self.base = outer;
+            result
+        });
+        self.locals.truncate(base);
+        match result? {
+            Flow::On | Flow::Break | Flow::Continue => Ok(Value::Uninit),
+            Flow::Return => Ok(std::mem::take(&mut self.returned)),
+            away => Err(Box::new(Jump::Away(away))),
+        }
+    }
+
+    /// Puts a call's arguments where its function has them; one that is not set yet is made an array if the function needs one.
+    /// @param f: the function. @param args: the arguments.
+    fn bind(&mut self, f: usize, args: &[Expr]) -> R<()> {
         for (j, a) in args.iter().enumerate() {
             let cell = match a {
-                Expr::Var(v) => match self.cell(*v).clone() {
-                    Cell::Arr(rc) => Cell::Arr(rc),
+                Expr::Var(v) => match self.cell_ref(*v) {
+                    Cell::Arr(rc) => Cell::Arr(rc.clone()),
                     Cell::Uninit if self.array_params[f][j] => Cell::Arr(self.array(*v)?),
                     Cell::Uninit => Cell::Uninit,
                     Cell::Val(_) => Cell::Val(self.get_var(*v)?),
@@ -1937,65 +2334,70 @@ impl<'p> Interp<'p> {
                     v => Cell::Val(v),
                 },
             };
-            frame.push(cell);
-        }
-        frame.resize(func.params.len(), Cell::Uninit);
-        if self.frames.len() > 20_000 {
-            return fatal("function call nesting too deep");
-        }
-        self.frames.push(frame);
-        self.calls.push(f);
-        let result = self.block(&func.body);
-        self.frames.pop();
-        self.calls.pop();
-        match result {
-            Ok(()) => Ok(Value::Uninit),
-            Err(Jump::Return(v)) => Ok(v),
-            Err(other) => Err(other),
-        }
-    }
-
-    // Statements.
-
-    fn block(&mut self, stmts: &[Stmt]) -> R<()> {
-        for s in stmts {
-            self.exec(s)?;
+            self.locals.push(cell);
         }
         Ok(())
     }
 
-    /// @param s: the statement.
-    fn exec(&mut self, s: &Stmt) -> R<()> {
+    // Statements.
+
+    /// Runs statements up to one that leads away. @param stmts: the statements.
+    fn block(&mut self, stmts: &[Stmt]) -> R<Flow> {
+        for s in stmts {
+            let flow = self.exec(s)?;
+            if flow != Flow::On {
+                return Ok(flow);
+            }
+        }
+        Ok(Flow::On)
+    }
+
+    /// Runs a loop's body once: whether the loop goes on, or where it leads instead. @param body: the body.
+    #[inline]
+    fn turn(&mut self, body: &Stmt) -> R<Result<(), Flow>> {
+        Ok(match self.exec(body)? {
+            Flow::On | Flow::Continue => Ok(()),
+            Flow::Break => Err(Flow::On),
+            away => Err(away),
+        })
+    }
+
+    /// Runs a statement. @param s: the statement.
+    #[inline]
+    fn exec(&mut self, s: &Stmt) -> R<Flow> {
         crate::stop::turn();
         self.at = Some(s.at);
         match &s.kind {
-            StmtKind::Expr(e) => {
-                self.eval(e)?;
-            }
+            StmtKind::Expr(Expr::Assign(None, target, value)) => self.assign(target, value)?,
+            StmtKind::Expr(e) if makes_number(e) => drop(self.work_num(e)?),
+            _ => return self.run_statement(s),
+        }
+        Ok(Flow::On)
+    }
+
+    /// Does the work of [`Self::exec`] for the others. @param s: the statement.
+    fn run_statement(&mut self, s: &Stmt) -> R<Flow> {
+        match &s.kind {
+            StmtKind::Expr(e) => drop(self.eval(e)?),
             StmtKind::Print { args, printf, redirect } => self.print(args, *printf, redirect.as_ref())?,
             StmtKind::If(c, yes, no) => {
-                if self.eval(c)?.truthy() {
-                    self.exec(yes)?;
-                } else if let Some(no) = no {
-                    self.exec(no)?;
+                if self.truth(c)? {
+                    return self.exec(yes);
                 }
+                return no.as_ref().map_or(Ok(Flow::On), |no| self.exec(no));
             }
             StmtKind::While(c, body) => {
-                while self.eval(c)?.truthy() {
-                    match self.exec(body) {
-                        Err(Jump::Break) => break,
-                        Err(Jump::Continue) | Ok(()) => {}
-                        Err(e) => return Err(e),
+                while self.truth(c)? {
+                    if let Err(flow) = self.turn(body)? {
+                        return Ok(flow);
                     }
                 }
             }
             StmtKind::Do(body, c) => loop {
-                match self.exec(body) {
-                    Err(Jump::Break) => break,
-                    Err(Jump::Continue) | Ok(()) => {}
-                    Err(e) => return Err(e),
+                if let Err(flow) = self.turn(body)? {
+                    return Ok(flow);
                 }
-                if !self.eval(c)?.truthy() {
+                if !self.truth(c)? {
                     break;
                 }
             },
@@ -2005,14 +2407,12 @@ impl<'p> Interp<'p> {
                 }
                 loop {
                     if let Some(c) = cond
-                        && !self.eval(c)?.truthy()
+                        && !self.truth(c)?
                     {
                         break;
                     }
-                    match self.exec(body) {
-                        Err(Jump::Break) => break,
-                        Err(Jump::Continue) | Ok(()) => {}
-                        Err(e) => return Err(e),
+                    if let Err(flow) = self.turn(body)? {
+                        return Ok(flow);
                     }
                     if let Some(step) = step {
                         self.exec(step)?;
@@ -2023,174 +2423,146 @@ impl<'p> Interp<'p> {
                 let a = self.array(*array)?;
                 let keys = self.ordered_keys(&a);
                 for k in keys {
-                    if !a.borrow().contains(&k) {
+                    if !a.borrow().contains(k.as_ref()) {
                         continue;
                     }
-                    self.set_var(*var, Value::input(k))?;
-                    match self.exec(body) {
-                        Err(Jump::Break) => break,
-                        Err(Jump::Continue) | Ok(()) => {}
-                        Err(e) => return Err(e),
+                    self.set_var(*var, Value::Input(k.text()))?;
+                    if let Err(flow) = self.turn(body)? {
+                        return Ok(flow);
                     }
                 }
             }
-            StmtKind::Block(stmts) => self.block(stmts)?,
-            StmtKind::Next => return Err(Jump::Next),
-            StmtKind::NextFile => return Err(Jump::NextFile),
+            StmtKind::Block(stmts) => return self.block(stmts),
+            StmtKind::Deep(inner) => return stack::with_room(|| self.exec(inner)),
+            StmtKind::Next => return Ok(Flow::Next),
+            StmtKind::NextFile => return Ok(Flow::NextFile),
             StmtKind::Exit(code) => {
                 if let Some(code) = code {
-                    self.exit_code = self.eval(code)?.num() as i32;
+                    self.exit_code = self.num(code)? as i32;
                     self.exit_explicit = true;
                 }
-                return Err(Jump::Exit);
+                return Ok(Flow::Exit);
             }
             StmtKind::Return(v) => {
-                let v = match v {
+                self.returned = match v {
                     Some(e) => self.eval(e)?,
                     None => Value::Uninit,
                 };
-                return Err(Jump::Return(v));
+                return Ok(Flow::Return);
             }
-            StmtKind::Break => return Err(Jump::Break),
-            StmtKind::Continue => return Err(Jump::Continue),
+            StmtKind::Break => return Ok(Flow::Break),
+            StmtKind::Continue => return Ok(Flow::Continue),
             StmtKind::Delete(v, keys) => {
                 let a = self.array(*v)?;
                 match keys {
                     None => a.borrow_mut().clear(),
                     Some(keys) => {
                         let k = self.key(keys)?;
-                        a.borrow_mut().remove(&k);
+                        a.borrow_mut().remove(k.as_ref());
                     }
                 }
             }
-            StmtKind::Switch(subject, cases) => {
-                let v = self.eval(subject)?;
-                let text = self.text(&v);
-                let mut start = None;
-                for (i, (label, _)) in cases.iter().enumerate() {
-                    let hit = match label {
-                        None => false,
-                        Some(Label::Num(n)) => match v.number() {
-                            Some(x) if !matches!(v, Value::Uninit) => x == *n,
-                            _ => *text == *num_to_str(*n, "%.6g"),
-                        },
-                        Some(Label::Str(s)) => *text == **s,
-                        Some(Label::Regex(id)) => {
-                            let prog = self.prog;
-                            let re = self.regex(&prog.regexes[*id])?;
-                            self.matches(&re, &text)?
-                        }
-                    };
-                    if hit {
-                        start = Some(i);
-                        break;
-                    }
-                }
-                let start = start.or_else(|| cases.iter().position(|(l, _)| l.is_none()));
-                if let Some(start) = start {
-                    for (_, body) in &cases[start..] {
-                        match self.block(body) {
-                            Err(Jump::Break) => return Ok(()),
-                            Ok(()) => {}
-                            Err(e) => return Err(e),
-                        }
-                    }
-                }
-            }
+            StmtKind::Switch(subject, cases) => return self.switch(subject, cases),
             StmtKind::Nop => {}
         }
-        Ok(())
+        Ok(Flow::On)
     }
 
-    /// An array's keys in `PROCINFO["sorted_in"]` order.
-    fn ordered_keys(&self, a: &ArrayRef) -> Vec<Rc<str>> {
+    /// `switch`: runs the statements from the case that fits on, up to a `break`. @param subject: what is compared. @param cases: the cases.
+    fn switch(&mut self, subject: &Expr, cases: &[(Option<Label>, Vec<Stmt>)]) -> R<Flow> {
+        let v = self.eval(subject)?;
+        let text = self.text(&v);
+        let mut start = None;
+        for (i, (label, _)) in cases.iter().enumerate() {
+            let hit = match label {
+                None => false,
+                Some(Label::Num(n)) => match v.number() {
+                    Some(x) if !matches!(v, Value::Uninit) => x == *n,
+                    _ => *text == num_to_str(*n, "%.6g"),
+                },
+                Some(Label::Str(s)) => *text == **s,
+                Some(Label::Regex(id)) => {
+                    let re = self.constant(*id)?;
+                    re.borrow_mut().fits(text.as_bytes())
+                }
+            };
+            if hit {
+                start = Some(i);
+                break;
+            }
+        }
+        let start = start.or_else(|| cases.iter().position(|(label, _)| label.is_none()));
+        for (_, body) in start.map_or(&[][..], |start| &cases[start..]) {
+            match self.block(body)? {
+                Flow::On => {}
+                Flow::Break => break,
+                away => return Ok(away),
+            }
+        }
+        Ok(Flow::On)
+    }
+
+    /// An array's keys in `PROCINFO["sorted_in"]` order. @param a: the array.
+    fn ordered_keys(&self, a: &ArrayRef) -> Vec<Key> {
         let how = match &self.globals[PROCINFO] {
             Cell::Arr(info) => info.borrow().get("sorted_in").map(|v| v.text("%.6g")),
             _ => None,
         };
         let a = a.borrow();
-        let mut keys = a.keys();
-        let Some(how) = how else { return keys };
+        let Some(how) = how else { return a.keys().cloned().collect() };
+        let mut keys: Vec<(Text, &Key, &Value)> = a.keys().zip(a.values()).map(|(key, value)| (key.text(), key, value)).collect();
         let num = |k: &str| value::str_to_num(k);
-        let val = |k: &str| a.get(k).cloned().unwrap_or(Value::Uninit);
-        let by_value = |x: &Value, y: &Value| sort_order(x, y);
         match &*how {
-            "@ind_str_asc" => keys.sort_by(|x, y| x.as_bytes().cmp(y.as_bytes())),
-            "@ind_str_desc" => keys.sort_by(|x, y| y.as_bytes().cmp(x.as_bytes())),
-            "@ind_num_asc" => keys.sort_by(|x, y| num(x).total_cmp(&num(y)).then_with(|| x.cmp(y))),
-            "@ind_num_desc" => keys.sort_by(|x, y| num(y).total_cmp(&num(x)).then_with(|| y.cmp(x))),
+            "@ind_str_asc" => keys.sort_by(|x, y| x.0.as_bytes().cmp(y.0.as_bytes())),
+            "@ind_str_desc" => keys.sort_by(|x, y| y.0.as_bytes().cmp(x.0.as_bytes())),
+            "@ind_num_asc" => keys.sort_by(|x, y| num(&x.0).total_cmp(&num(&y.0)).then_with(|| (*x.0).cmp(&*y.0))),
+            "@ind_num_desc" => keys.sort_by(|x, y| num(&y.0).total_cmp(&num(&x.0)).then_with(|| (*y.0).cmp(&*x.0))),
             "@val_type_asc" | "@val_str_asc" | "@val_num_asc" => {
-                keys.sort_by(|x, y| by_value(&val(x), &val(y)).then_with(|| x.cmp(y)));
+                keys.sort_by(|x, y| sort_order(x.2, y.2).then_with(|| (*x.0).cmp(&*y.0)));
             }
             "@val_type_desc" | "@val_str_desc" | "@val_num_desc" => {
-                keys.sort_by(|x, y| by_value(&val(y), &val(x)).then_with(|| y.cmp(x)));
+                keys.sort_by(|x, y| sort_order(y.2, x.2).then_with(|| (*y.0).cmp(&*x.0)));
             }
             _ => {}
         }
-        keys
+        keys.into_iter().map(|(_, key, _)| key.clone()).collect()
     }
 
-    // Output.
-
+    /// `print` and `printf`. The line is put together in a buffer that is used again (F23: a fresh one for each was most of a print's time); a print inside an argument's function call takes another.
+    /// @param args: what is printed. @param printf: which of the two. @param redirect: where to.
     fn print(&mut self, args: &[Expr], printf: bool, redirect: Option<&Redirect>) -> R<()> {
-        // One scratch line, kept between prints: a print a record builds
-        // a fresh `String` per record otherwise, and the allocation was
-        // most of the print workload's time (F23: standalone micro-bench,
-        // 200k records: a fresh `String` per line 27.4 ms, a reused one
-        // 2.8 ms). Taken out here so `print_field` can still borrow it
-        // while `self` is borrowed; put back on every exit, so a print
-        // inside an argument's function call takes the empty buffer, not
-        // this line.
-        let mut text = std::mem::take(&mut self.print_buf);
-        text.clear();
+        let mut text = self.room();
         let result = self.print_into(&mut text, args, printf, redirect);
-        self.print_buf = text;
+        self.give(text);
         result
     }
 
+    /// Puts the line together and writes it. Where every argument is a field of fixed index, the record is split once, up to the largest.
+    /// @param text: an empty buffer. @param args: what is printed. @param printf: as [`Self::print`] has it. @param redirect: where to.
     fn print_into(&mut self, text: &mut String, args: &[Expr], printf: bool, redirect: Option<&Redirect>) -> R<()> {
         if printf {
-            let mut values = Vec::with_capacity(args.len());
-            for a in args {
-                values.push(self.eval(a)?);
-            }
-            let fmt = self.text(&values[0]);
-            match value::format(&fmt, &values[1..], &self.convfmt()) {
-                Ok(s) => *text = s,
-                Err(e) => return fatal(e.0),
-            }
+            self.format(text, args)?;
         } else {
             if args.is_empty() {
                 self.rebuild();
                 text.push_str(&self.record);
-            } else {
-                let ofs = self.gstr(OFS);
-                // Fields of fixed index only: split once, up to the
-                // largest of them, instead of resuming the split at
-                // every argument (F23). No argument can then change
-                // the record, `OFS` or anything else between fields,
-                // so the output order and the `ORS` and redirect
-                // evaluation after the arguments are as they were;
-                // anything else keeps the argument-by-argument path.
-                if let Some(max) = Self::fixed_field_max(args)
-                    && max > 0
-                {
-                    self.ensure_split_upto(max)?;
+            }
+            if let Some(max) = Self::fixed_field_max(args)
+                && max > 0
+            {
+                self.ensure_split_upto(max)?;
+            }
+            for (i, arg) in args.iter().enumerate() {
+                if i > 0 {
+                    self.push_global(OFS, text);
                 }
-                for (i, a) in args.iter().enumerate() {
-                    if i > 0 {
-                        text.push_str(&ofs);
-                    }
-                    match a {
-                        Expr::Field(fi) => self.print_field(&mut *text, fi)?,
-                        _ => {
-                            let v = self.eval(a)?;
-                            text.push_str(&self.out_text(&v));
-                        }
-                    }
+                if matches!(arg, Expr::Concat(..)) {
+                    self.append(arg, text)?;
+                } else {
+                    self.append_value(arg, OFMT, text)?;
                 }
             }
-            text.push_str(&self.gstr(ORS));
+            self.push_global(ORS, text);
         }
         if text.is_ascii() {
             // No stand-ins to restore: the line's bytes are its text.
@@ -2203,6 +2575,30 @@ impl<'p> Interp<'p> {
         }
         let bytes = rawbytes::encode(text);
         self.write(redirect, &bytes, printf)
+    }
+
+    /// Writes `args` as `printf` does: the first is the format, read once while it is among the last used.
+    /// @param out: the text so far. @param args: the format and what fills it.
+    fn format(&mut self, out: &mut String, args: &[Expr]) -> R<()> {
+        const KEPT: usize = 16;
+        let mut values = self.value_rooms.pop().unwrap_or_default();
+        for arg in args {
+            values.push(self.eval(arg)?);
+        }
+        let source = self.text(&values[0]);
+        let known = self.formats.iter().find(|(made_from, _)| *made_from == source).map(|(_, format)| format.clone());
+        let format = known.unwrap_or_else(|| {
+            let format = Rc::new(Format::new(&source));
+            if self.formats.len() == KEPT {
+                self.formats.remove(0);
+            }
+            self.formats.push((source.clone(), format.clone()));
+            format
+        });
+        let written = format.write(out, &values[1..], &source, &self.convfmt());
+        values.clear();
+        self.value_rooms.push(values);
+        written.or_else(|e| fatal(e.0))
     }
 
     /// The largest field index a `print` asks for, when every argument
@@ -2229,42 +2625,10 @@ impl<'p> Interp<'p> {
         Some(max)
     }
 
-    /// A field as `print` writes it, straight from the record when it
-    /// still lives there: no value is made for it (F23: the value's
-    /// allocation was ~9 ms per printed field on the print workload).
-    /// A set field is its value's text, and a field past `NF` is empty,
-    /// as `get_field` gives them.
-    fn print_field(&mut self, text: &mut String, fi: &Expr) -> R<()> {
-        let n = self.field_index(fi)?;
-        if n == 0 {
-            self.rebuild();
-            text.push_str(&self.record);
-            return Ok(());
-        }
-        self.ensure_split_upto(n)?;
-        if n > self.fields.len() {
-            return Ok(());
-        }
-        match &self.fields[n - 1] {
-            Field::At(start, end) => {
-                let (start, end) = (*start, *end);
-                text.push_str(&self.record[start..end]);
-            }
-            Field::Val(v) => {
-                let t = self.out_text(v);
-                text.push_str(&t);
-            }
-        }
-        Ok(())
-    }
-
-    /// The opening sequence for a redirection entry being opened
-    /// now. Only a successful new entry takes one; reuse, a failed
-    /// open and a failed `fflush` take none and move nothing.
+    /// The next place in the opening sequence; the first is 1.
     fn next_redirect_seq(&mut self) -> u64 {
-        let seq = self.redirect_seq;
         self.redirect_seq += 1;
-        seq
+        self.redirect_seq
     }
 
     /// The entry a bare `close(name)` or `fflush(name)` takes: the
@@ -2282,6 +2646,8 @@ impl<'p> Interp<'p> {
         }
     }
 
+    /// Writes what `print` or `printf` made.
+    /// @param redirect: where to; @param bytes: what; @param printf: whether `printf` made it.
     fn write(&mut self, redirect: Option<&Redirect>, bytes: &[u8], printf: bool) -> R<()> {
         let (target, append, pipe) = match redirect {
             None => return self.write_shared(None, bytes, printf),
@@ -2305,8 +2671,7 @@ impl<'p> Interp<'p> {
         // print finds only the pipe entry of that name, a file or
         // append print only the file side (a standard entry
         // included), so the two coexist (#17).
-        let i = match self.outputs.iter().position(|entry| entry.name.as_str() == &*name && matches!(entry.output, Output::Pipe(_)) == pipe)
-        {
+        let i = match self.outputs.iter().position(|entry| *entry.name == *name && matches!(entry.output, Output::Pipe(_)) == pipe) {
             Some(i) => {
                 // A file's or pipe's unresolved nonfatal indicator whose
                 // policy has been deleted since: this print is
@@ -2349,7 +2714,7 @@ impl<'p> Interp<'p> {
                     // set, and the next print tries again. A
                     // command the shell cannot run is no failure
                     // here; its status comes from `close`.
-                    let child = match (self.host.spawn)(&name) {
+                    let child = match (self.host.write_to)(&name) {
                         Ok(child) => child,
                         Err(message) if self.nonfatal(&name) => {
                             self.set_errno(&message, None);
@@ -2393,7 +2758,7 @@ impl<'p> Interp<'p> {
                         } else {
                             let path = (self.host.path)(&name);
                             let file = if append { File::options().append(true).create(true).open(&path) } else { File::create(&path) };
-                            file.map(OpenFile::from)
+                            file.about_file(&path).map(OpenFile::from)
                         };
                         let file = match opened {
                             Ok(file) => file,
@@ -2511,17 +2876,14 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// Whether errors on `name` are nonfatal, as `PROCINFO` stands
-    /// now: the existence of `PROCINFO["NONFATAL"]` or of
-    /// `PROCINFO[name, "NONFATAL"]` (joined with the current
-    /// `SUBSEP`), whatever value either holds. Called only when an
-    /// error has happened, never on a successful print.
+    /// Whether errors on a name are nonfatal as `PROCINFO` stands now: the existence of `PROCINFO["NONFATAL"]` or of `PROCINFO[name, "NONFATAL"]`, joined with the current `SUBSEP`, whatever value either holds. Asked only when an error has happened, never on a successful print.
+    /// @param name: the file's or the command's.
     fn nonfatal(&self, name: &str) -> bool {
         let Cell::Arr(info) = &self.globals[PROCINFO] else {
             return false;
         };
         let info = info.borrow();
-        info.contains("NONFATAL") || info.contains(&format!("{name}{}NONFATAL", self.gstr(SUBSEP)))
+        info.get("NONFATAL").is_some() || info.get(&format!("{name}{}NONFATAL", self.gstr(SUBSEP))).is_some()
     }
 
     /// Whether plain standard output's errors are nonfatal: the
@@ -2536,7 +2898,9 @@ impl<'p> Interp<'p> {
         };
         let info = info.borrow();
         let subsep = self.gstr(SUBSEP);
-        info.contains("NONFATAL") || info.contains(&format!("-{subsep}NONFATAL")) || info.contains(&format!("/dev/stdout{subsep}NONFATAL"))
+        info.get("NONFATAL").is_some()
+            || info.get(&format!("-{subsep}NONFATAL")).is_some()
+            || info.get(&format!("/dev/stdout{subsep}NONFATAL")).is_some()
     }
 
     /// Whether one side of standard output is covered by
@@ -2550,14 +2914,12 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// `ERRNO` and `PROCINFO["errno"]` for an error: its text and its
-    /// raw OS code, 0 when it has none. An ordinary successful
-    /// operation leaves them standing; only the places gawk clears
-    /// them call [`Interp::clear_errno`].
+    /// Sets `ERRNO` and `PROCINFO["errno"]` for an error, the code 0 when it has none. A successful operation leaves them standing; only the places where gawk clears them call [`Interp::clear_errno`].
+    /// @param text: what went wrong; @param raw: the system's code, if it has one.
     fn set_errno(&mut self, text: &str, raw: Option<i32>) {
         self.globals[ERRNO] = Cell::Val(Value::str(text));
         if let Cell::Arr(info) = &self.globals[PROCINFO] {
-            info.borrow_mut().set(Rc::from("errno"), Value::Num(f64::from(raw.unwrap_or(0))));
+            info.borrow_mut().set("errno", Value::Num(f64::from(raw.unwrap_or(0))));
         }
     }
 
@@ -2699,11 +3061,11 @@ impl<'p> Interp<'p> {
     /// `END` rule runs and finalisation flushes no file, but
     /// pipes already open still run there, as gawk's do when
     /// it dies on the pipe.
-    fn broken_pipe(&mut self) -> Jump {
+    fn broken_pipe(&mut self) -> Box<Jump> {
         self.broken = true;
         self.dead_broken = true;
         self.exit_code = i32::from(BROKEN_PIPE_STATUS);
-        Jump::Exit
+        Box::new(Jump::Away(Flow::Exit))
     }
 
     /// Flushes the redirected file or pipe at `i`, discarding its
@@ -2826,30 +3188,8 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// `close(name)`: its status, or -1 if nothing has that name,
-    /// which includes a redirection that could not be opened.
-    /// The entry closed is the most recently opened of that name
-    /// (see [`Interp::latest_redirect`]); it is removed whatever
-    /// its close returns, so the next `close` takes the next
-    /// older entry of the name.
-    /// Closing a standard-output entry flushes the shared
-    /// buffer: a failure, or a fault already standing, is fatal
-    /// `reason unknown`, or 0 with `ERRNO` cleared under the
-    /// entry's policy, and the fault itself stands either way
-    /// for the next write to resolve. Closing anything else that
-    /// is open flushes standard output silently first, then
-    /// closes it: a file whose flush fails is fatal, or 0 with
-    /// `ERRNO` set under `NONFATAL`, an indicator already
-    /// standing resolving by the policy of this moment; a pipe
-    /// flushes what is buffered, gives its command EOF and waits
-    /// for it whatever the flush did, and returns its status, a
-    /// flush failure fatal or, under `NONFATAL`, `ERRNO` set with
-    /// the status still returned, and an indicator already
-    /// standing resolving as a file's does once the command is
-    /// reaped. A successful file or input
-    /// close otherwise leaves `ERRNO` standing; a pipe or input
-    /// command that ends with a nonzero status clears it, and
-    /// with 0 leaves it.
+    /// `close(name)`: its status, or -1 if nothing has that name, which includes a redirection that could not be opened. Of several entries of one name the one opened last is closed ([`Interp::latest_redirect`]) and removed, whatever its close returns. Closing a standard-output entry flushes the shared buffer: a failure, or a fault already standing, is fatal, or 0 with `ERRNO` cleared under the entry's nonfatal policy, and the fault stands for the next write. Closing anything else flushes standard output silently first. A file whose flush fails is fatal, or 0 with `ERRNO` set under `NONFATAL`; a pipe flushes what is buffered, gives its command the end of its input, waits for it whatever the flush did, and returns its status, a failed flush being fatal or, under `NONFATAL`, setting `ERRNO` beside that status. A successful close leaves `ERRNO` standing, but a command that ends with a nonzero status clears it.
+    /// @param name: the file's or the command's.
     fn close(&mut self, name: &str) -> R<f64> {
         match self.latest_redirect(name) {
             Some(RedirectRef::Input(i)) => {
@@ -2863,12 +3203,13 @@ impl<'p> Interp<'p> {
                     // are EOF with `ERRNO` standing, as gawk has
                     // it. The close itself succeeds even when the
                     // entry's read failed (#36).
-                    self.stdin_reader().close();
+                    self.stdin.get_or_insert_with(|| Reader::new((self.host.stdin)(), self.host.chars)).close();
                 }
-                if entry.input.status != 0 {
+                let status = entry.input.close();
+                if status != 0.0 {
                     self.clear_errno();
                 }
-                Ok(f64::from(entry.input.status))
+                Ok(status)
             }
             Some(RedirectRef::Output(i)) => {
                 let entry = self.outputs.remove(i);
@@ -2973,21 +3314,8 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// `fflush(name)`, or `fflush()`/`fflush("")` for everything:
-    /// 0, or -1 when the flush failed nonfatally or there is
-    /// nothing of that name to flush. The entry flushed is the
-    /// most recently opened of that name (see
-    /// [`Interp::latest_redirect`]); a failed `fflush` neither
-    /// removes it nor falls back to an older entry. An indicator
-    /// already standing returns 0 and leaves `ERRNO` and the
-    /// indicator for later. A named standard-output entry flushes the
-    /// shared buffer as that file, fatal on a broken pipe
-    /// included, or -1 under its policy; plain standard output
-    /// under its own name warns and returns 1 under its policy
-    /// and dies on a broken pipe without it; under `fflush()` it
-    /// warns and the result is -1. `-` and the `/dev/fd` names
-    /// with no entry are not open at all, and `/dev/stderr` with
-    /// no entry is unbuffered and always 0.
+    /// `fflush(name)`, or `fflush()` and `fflush("")` for everything: 0, or -1 when the flush failed nonfatally or nothing of that name can be flushed. Of several entries of one name the one opened last is flushed ([`Interp::latest_redirect`]); a failure neither removes it nor falls back to an older one, and a fault already standing returns 0 and stays for later. A named standard-output entry flushes the shared buffer as that file, fatal on a broken pipe included, or -1 under its policy; plain standard output under its own name warns and returns 1 under its policy and dies on a broken pipe without it; under `fflush()` it warns and the result is -1. `-` and the `/dev/fd` names with no entry are not open at all, and `/dev/stderr` with no entry is unbuffered and always 0.
+    /// @param name: the file's or the command's; none for all.
     fn fflush(&mut self, name: Option<&str>) -> R<f64> {
         let Some(name) = name.filter(|n| !n.is_empty()) else {
             let outcome = self.flush_all(FlushCtx::FflushAll)?;
@@ -2995,7 +3323,7 @@ impl<'p> Interp<'p> {
         };
         let latest = self.latest_redirect(name);
         if let Some(RedirectRef::Input(i)) = latest {
-            if self.inputs[i].input.command {
+            if self.inputs[i].input.command.is_some() {
                 self.warn(&format!("fflush: cannot flush: pipe `{name}' opened for reading, not writing"));
             } else {
                 self.warn(&format!("fflush: cannot flush: file `{name}' opened for reading, not writing"));
@@ -3107,22 +3435,22 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// Closes every pipe still open after standard output died
-    /// on a broken pipe, in opening order: each is flushed as
-    /// far as it goes, given EOF and waited for, its failure and
-    /// status unreported, as gawk's pipe commands still run when
-    /// it dies on the pipe. `collected` are the pipes
-    /// finalisation had already taken off `outputs` (opened
-    /// after everything still there, held in reverse opening
-    /// order), and the rest are still in `outputs`. Files and
-    /// standard entries still open are dropped unflushed and
-    /// unresolved, as gawk leaves them.
+    /// Closes the `getline` files and commands opened after `seq`, the last one first, and waits for the commands. @param seq: a place in the opening sequence.
+    fn close_inputs(&mut self, seq: u64) {
+        while let Some(entry) = self.inputs.pop_if(|entry| entry.seq > seq) {
+            entry.input.close();
+        }
+    }
+
+    /// A broken standard output ends the program: every open pipe is still flushed as far as it goes, given the end of its input and waited for, its failure and status unreported, as gawk's pipe commands still run when it dies on the pipe. Files and standard entries still open are dropped unflushed and unresolved, as gawk leaves them.
+    /// @param collected: the pipes finalisation had already taken off `outputs` (opened after everything still there, held in reverse opening order); the rest are still in `outputs`.
     fn run_pipes_after_broken(&mut self, collected: Vec<OutEntry>) {
         for entry in self.outputs.drain(..).chain(collected.into_iter().rev()) {
             if let Output::Pipe(p) = entry.output {
                 let _ = p.close();
             }
         }
+        self.close_inputs(0);
     }
 
     /// Finalisation's close of one pipe: flush what is buffered,
@@ -3155,43 +3483,8 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// At the end, and in cleanup after a fatal error: files
-    /// and standard entries closed in reverse opening order, all
-    /// of them tried whatever fails, then pipes run in opening
-    /// order whatever a file's flush did. The shared
-    /// standard-output buffer is flushed where the first
-    /// standard-output entry opened after every pipe closes,
-    /// whatever side wrote the bytes and even when that entry
-    /// itself printed nothing; when every such entry was opened
-    /// before or between pipes, or only plain output stands in
-    /// the buffer, it is flushed after the pipes instead, with
-    /// any deferred entries then resolving it in reverse
-    /// opening order. In cleanup after a fatal error that
-    /// deferred buffer is flushed silently before the pipes
-    /// instead, as gawk puts pending standard output before a
-    /// pipe on a fatal in the program; when finalisation
-    /// itself meets the fatal, it does so only when the entry
-    /// that failed opened after every pipe, so the fatal is
-    /// met before any pipe is collected in the order above,
-    /// while a fatal entry opened before or between pipes
-    /// leaves the pipes first, as gawk leaves them. The files
-    /// above have already flushed by then, so a pipe reading
-    /// one reads its pending bytes too. A fault already
-    /// standing is resolved by every standard-output and
-    /// standard-error entry as it closes, under that entry's
-    /// exact policy. The first fatal
-    /// met in that order stands, worded for the end, and
-    /// replaces any `exit` code; a broken pipe met flushing the
-    /// shared buffer ends the program with status 141 where it
-    /// stands. What has not been closed yet then stays
-    /// unclosed and unflushed, except the pipes: every pipe
-    /// already open still runs, in opening order, whether the
-    /// broken pipe was met here or in a statement, as gawk's
-    /// pipe commands run when it dies on the pipe. A file
-    /// closed before that point keeps its output; one still
-    /// open loses whatever its buffer held. In cleanup after a
-    /// fatal error the original message stands and nothing is
-    /// reported again.
+    /// Ends the output. Files and standard entries are closed in reverse opening order, all of them tried whatever fails; then pipes run in opening order. The shared standard-output buffer is flushed where the first standard-output entry opened after every pipe closes; when every such entry was opened before or between pipes, or only plain output stands in the buffer, it is flushed after the pipes, and the entries deferred until then resolve it in reverse opening order. After a fatal error it is flushed silently before the pipes instead, as gawk puts pending output before a pipe; when the fatal error is met here, only if the entry that failed was opened after every pipe. Each standard entry resolves a fault already standing as it closes, under its own policy. The first fatal error met here stands, worded for the end, and replaces any `exit` code. A broken pipe met flushing the shared buffer ends the program with status 141: what is not closed yet stays unflushed, but every pipe already open still runs, as gawk's commands do when it dies on the pipe. After a fatal error in the program its message stands and nothing is reported again.
+    /// @param cleanup_after_fatal: whether a fatal error in the program came before.
     fn finish_inner(&mut self, cleanup_after_fatal: bool) -> FinishOutcome {
         if self.finished {
             return FinishOutcome::default();
@@ -3213,6 +3506,7 @@ impl<'p> Interp<'p> {
         let mut deferred_stdout: Vec<String> = Vec::new();
         let mut pipes: Vec<OutEntry> = Vec::new();
         while let Some(entry) = self.outputs.pop() {
+            self.close_inputs(entry.seq);
             match entry.output {
                 Output::Stdout => {
                     if self.out_fault {
@@ -3279,6 +3573,7 @@ impl<'p> Interp<'p> {
         while let Some(entry) = pipes.pop() {
             self.finish_pipe(entry, &mut outcome, cleanup_after_fatal);
         }
+        self.close_inputs(0);
         if !stdout_done {
             if deferred_stdout.is_empty() {
                 self.finish_stdout(entry_name.as_deref(), &mut outcome, cleanup_after_fatal);
@@ -3302,51 +3597,30 @@ impl<'p> Interp<'p> {
             return fatal(message);
         }
         if self.broken {
-            return Err(Jump::Exit);
+            return Err(Box::new(Jump::Away(Flow::Exit)));
         }
         Ok(())
     }
 
-    // Input.
-
-    /// How `RS` ends records, worked out again only when `RS` or
-    /// `IGNORECASE` changed.
-    fn rs(&mut self) -> R<Rc<Rs>> {
-        if let Some(((made_from, icase), rs)) = &self.rs_cache
-            && *icase == self.icase()
-            && self.holds(RS, made_from)
-        {
-            return Ok(rs.clone());
+    /// How `RS` ends records, kept in `record_end` until `RS` or `IGNORECASE` is assigned.
+    fn read_rs(&mut self) -> R<()> {
+        if self.record_end.is_some() {
+            return Ok(());
         }
-        let key = (self.gstr(RS), self.icase());
-        if let Some((k, rs)) = &self.rs_cache
-            && *k == key
-        {
-            return Ok(rs.clone());
-        }
-        let rs = &key.0;
-        let made = Rc::new(if rs.is_empty() {
-            Rs::Paragraph
-        } else if rs.chars().count() == 1 {
-            Rs::Text(rawbytes::encode(rs).into_owned())
-        } else {
-            Rs::Regex(self.regex(rs)?)
+        let rs = self.gstr(RS);
+        let mut chars = rs.chars();
+        self.record_end = Some(match (chars.next(), chars.next()) {
+            (None, _) => Rs::Paragraph,
+            (Some('\n'), None) => Rs::Line,
+            (Some(_), None) => Rs::Text(rawbytes::encode(&rs).into_owned()),
+            _ => Rs::Regex(self.regex(&rs)?),
         });
-        self.rs_cache = Some((key, made.clone()));
-        Ok(made)
+        Ok(())
     }
 
-    fn stdin_reader(&mut self) -> &mut Reader {
-        let host = self.host;
-        self.stdin.get_or_insert_with(|| Reader::new((host.stdin)()))
-    }
-
-    /// The next record of the main input, through the files
-    /// `ARGV` names. A file a read error ended stands
-    /// [`Main::Ended`] until this is asked again: its `ENDFILE`
-    /// rules run then, with the error's `ERRNO` still standing,
-    /// before the next operand's `BEGINFILE` clears it.
-    fn next_main(&mut self) -> R<MainNext> {
+    /// Reads the main input's next record, through the files `ARGV` names. A file that a read error ended stands [`Main::Ended`] until this is asked again: its `ENDFILE` rules run then, with the error's `ERRNO` still standing, before the next operand's `BEGINFILE` clears it.
+    /// @param is_record: whether it is to be `$0`; else it is left in `incoming`.
+    fn next_main(&mut self, is_record: bool) -> R<MainNext> {
         loop {
             if matches!(self.main, Some(Main::Ended)) {
                 self.end_file()?;
@@ -3354,17 +3628,21 @@ impl<'p> Interp<'p> {
             if self.main.is_none() && !self.open_next()? {
                 return Ok(MainNext::Eof);
             }
-            let rs = self.rs()?;
-            let read = match self.main.as_mut() {
-                Some(Main::File(r)) => r.record(&rs),
-                _ => self.stdin_reader().record(&rs),
+            self.read_rs()?;
+            let rs = self.record_end.as_ref().expect("read above");
+            let reader = match self.main.as_mut() {
+                Some(Main::File(reader)) => reader,
+                _ => self.stdin.get_or_insert_with(|| Reader::new((self.host.stdin)(), self.host.chars)),
             };
-            match read {
-                Ok(Some((rec, rt))) => {
-                    self.globals[RT] = Cell::Val(Value::Str(rt));
+            match reader.record(rs, if is_record { &mut self.record } else { &mut self.incoming }) {
+                Ok(Some(ended)) => {
+                    self.note_end(ended);
                     self.nr += 1.0;
                     self.fnr += 1.0;
-                    return Ok(MainNext::Record(rec));
+                    if is_record {
+                        self.start_record()?;
+                    }
+                    return Ok(MainNext::Record);
                 }
                 Ok(None) => self.end_file()?,
                 Err(e) => {
@@ -3384,10 +3662,10 @@ impl<'p> Interp<'p> {
         if self.main.take().is_some() {
             let prog = self.prog;
             for s in &prog.end_file {
-                match self.exec(s) {
-                    Ok(()) => {}
-                    Err(Jump::NextFile) => return fatal("`nextfile' cannot be called from a `ENDFILE' rule"),
-                    Err(e) => return Err(e),
+                match settled(self.exec(s))? {
+                    Flow::On => {}
+                    Flow::NextFile => return fatal("`nextfile' cannot be called from a `ENDFILE' rule"),
+                    away => return Err(Box::new(Jump::Away(away))),
                 }
             }
         }
@@ -3436,20 +3714,16 @@ impl<'p> Interp<'p> {
                 self.main = Some(Main::Stdin);
                 Opened::Yes
             } else if let Some(file) = (self.host.device)(&arg) {
-                self.main = Some(Main::File(Reader::new(file)));
+                self.main = Some(Main::File(Reader::new(file, self.host.chars)));
                 Opened::Yes
             } else {
-                let path = (self.host.path)(&arg);
-                if path.is_dir() {
-                    Opened::Directory
-                } else {
-                    match File::open(&path) {
-                        Ok(f) => {
-                            self.main = Some(Main::File(Reader::new(f)));
-                            Opened::Yes
-                        }
-                        Err(e) => Opened::Failed(e),
+                match input::Source::open(&(self.host.path)(&arg)) {
+                    Ok(source) => {
+                        self.main = Some(Main::File(Reader::new(source, self.host.chars)));
+                        Opened::Yes
                     }
+                    Err(e) if e.kind() == io::ErrorKind::IsADirectory => Opened::Directory,
+                    Err(e) => Opened::Failed(e),
                 }
             };
             if self.begin_file(&arg, opened)? {
@@ -3458,18 +3732,11 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// Runs `BEGINFILE` for the main input file `arg`, whose open
-    /// went as `opened` says; true when its records are to be read,
-    /// false when it is skipped and the next argument is to be tried.
-    /// `ERRNO` and `PROCINFO["errno"]` follow the open result before
-    /// the rule runs, cleared on success whether or not a rule
-    /// exists, and `$0` and the fields are cleared, as gawk does
-    /// (#20). `nextfile` in the rule skips the file: `ENDFILE` runs
-    /// only for a file that opened. Without it, a directory is
-    /// warned about and skipped and any other failure is the usual
-    /// cannot-open fatal, both after the rule.
+    /// Runs `BEGINFILE` for a file of the main input; true when its records are to be read, false when it is skipped and the next argument is to be tried. `ERRNO` and `PROCINFO["errno"]` follow the open result before the rule runs, cleared on success whether or not a rule exists, and `$0` and the fields are cleared, as gawk does (#20). `nextfile` in the rule skips the file: `ENDFILE` runs only for a file that opened. Without it a directory is warned about and skipped, and any other failure is the usual cannot-open fatal, both after the rule.
+    /// @param arg: the file's name; @param opened: how its open went.
     fn begin_file(&mut self, arg: &str, opened: Opened) -> R<bool> {
-        self.record = Rc::from("");
+        self.record.clear();
+        self.whole = None;
         self.fields.clear();
         self.split_done = true;
         self.split_pos = 0;
@@ -3482,15 +3749,15 @@ impl<'p> Interp<'p> {
         }
         let prog = self.prog;
         for s in &prog.begin_file {
-            match self.exec(s) {
-                Ok(()) => {}
-                Err(Jump::NextFile) => {
+            match settled(self.exec(s))? {
+                Flow::On => {}
+                Flow::NextFile => {
                     if matches!(opened, Opened::Yes) {
                         self.end_file()?;
                     }
                     return Ok(false);
                 }
-                Err(e) => return Err(e),
+                away => return Err(Box::new(Jump::Away(away))),
             }
         }
         match opened {
@@ -3511,115 +3778,96 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// `getline`: 1, 0 at the end, or -1. @param source: what it reads. @param target: gets the record; `$0` where there is none.
-    fn getline(&mut self, source: &Source, target: Option<&Expr>) -> R<Value> {
+    /// `getline`: 1, 0 at the end, or -1. Where an error of a name was already reported, the next `getline` finds its end and leaves `ERRNO` standing.
+    /// @param source: what it reads. @param target: gets the record; `$0` where there is none.
+    fn getline(&mut self, source: &Source, target: Option<&Expr>) -> R<f64> {
         let place = match target {
             Some(t) => Some(self.place(t)?),
             None => None,
         };
-        let record = match source {
-            Source::Main => match self.next_main()? {
-                MainNext::Record(r) => r,
-                MainNext::Eof => return Ok(Value::Num(0.0)),
+        match source {
+            Source::Main => match self.next_main(target.is_none())? {
+                MainNext::Record => {}
+                MainNext::Eof => return Ok(0.0),
                 // A read error is -1 with `ERRNO` already set,
                 // never fatal, and `NONFATAL` changes nothing;
                 // the file stands ended for the next main read.
-                MainNext::ReadError(..) => return Ok(Value::Num(-1.0)),
+                MainNext::ReadError(..) => return Ok(-1.0),
             },
             Source::File(e) | Source::Command(e) => {
                 let command = matches!(source, Source::Command(_));
                 let name = self.eval(e)?;
-                let name = self.text(&name).to_string();
-                let rs = self.rs()?;
-                // Identity is (name, command-or-file) on this
-                // side, as (name, pipe-or-file) is for output, so
-                // an input file and an input pipe of one name
-                // coexist (#17). Standard input is a logical
-                // file entry of its literal name over the shared
-                // stdin reader.
-                let (i, read) = {
-                    let i = match self.inputs.iter().position(|entry| entry.name == name && entry.input.command == command) {
-                        Some(i) => i,
-                        None => {
-                            // Nothing is flushed before a `getline`
-                            // command: not plain output, not a
-                            // redirection, not a standard-error
-                            // entry (which needs none, being
-                            // write-through). Buffered output
-                            // printed before the command therefore
-                            // comes after the command's own. An
-                            // open failure is -1 with `ERRNO` and
-                            // `PROCINFO["errno"]` set, and nothing
-                            // is kept open, so the next `getline`
-                            // tries again and no phantom entry
-                            // shadows an older entry of the name.
-                            let input = if !command && is_stdin_name(&name) {
-                                Input { reader: None, status: 0, command: false, failed: false }
-                            } else if command {
-                                match (self.host.exec)(&name, None, true) {
-                                    Ok((status, out)) => {
-                                        Input { reader: Some(Reader::new(io::Cursor::new(out))), status, command: true, failed: false }
-                                    }
-                                    Err(message) => {
-                                        self.set_errno(&message, None);
-                                        return Ok(Value::Num(-1.0));
-                                    }
-                                }
-                            } else if let Some(file) = (self.host.device)(&name) {
-                                Input { reader: Some(Reader::new(file)), status: 0, command: false, failed: false }
-                            } else {
-                                let path = (self.host.path)(&name);
-                                if path.is_dir() {
-                                    self.set_errno("Is a directory", if cfg!(unix) { Some(21) } else { None });
-                                    return Ok(Value::Num(-1.0));
-                                }
-                                match File::open(&path) {
-                                    Ok(f) => Input { reader: Some(Reader::new(f)), status: 0, command: false, failed: false },
-                                    Err(e) => {
-                                        self.set_errno_error(&e);
-                                        return Ok(Value::Num(-1.0));
-                                    }
-                                }
-                            };
-                            let seq = self.next_redirect_seq();
-                            self.inputs.push(InEntry { name, seq, input });
-                            self.inputs.len() - 1
-                        }
-                    };
-                    if self.inputs[i].input.failed {
-                        // The error was already reported for this
-                        // name: EOF now, `ERRNO` standing.
-                        return Ok(Value::Num(0.0));
-                    }
-                    let read = if self.inputs[i].input.reader.is_none() {
-                        self.stdin_reader().record(&rs)
-                    } else {
-                        self.inputs[i].input.reader.as_mut().expect("checked above").record(&rs)
-                    };
-                    (i, read)
+                self.read_rs()?;
+                let Some(i) = self.input(&name, command) else { return Ok(-1.0) };
+                if self.inputs[i].input.failed {
+                    return Ok(0.0);
+                }
+                let reader = match &mut self.inputs[i].input.reader {
+                    Some(reader) => reader,
+                    None => self.stdin.get_or_insert_with(|| Reader::new((self.host.stdin)(), self.host.chars)),
                 };
-                match read {
-                    Ok(Some((rec, rt))) => {
-                        self.globals[RT] = Cell::Val(Value::Str(rt));
+                let rs = self.record_end.as_ref().expect("read above");
+                match reader.record(rs, if target.is_none() { &mut self.record } else { &mut self.incoming }) {
+                    Ok(Some(ended)) => {
+                        self.note_end(ended);
                         if command {
                             self.nr += 1.0;
                         }
-                        rec
+                        if target.is_none() {
+                            self.start_record()?;
+                        }
                     }
-                    Ok(None) => return Ok(Value::Num(0.0)),
+                    Ok(None) => return Ok(0.0),
                     Err(e) => {
                         self.inputs[i].input.failed = true;
                         self.set_errno_error(&e);
-                        return Ok(Value::Num(-1.0));
+                        return Ok(-1.0);
                     }
                 }
             }
-        };
-        match place {
-            Some(p) => self.set_place(&p, Value::input(record))?,
-            None => self.set_record(record)?,
         }
-        Ok(Value::Num(1.0))
+        if let Some(place) = place {
+            self.set_place(place, Value::input(&self.incoming))?;
+        }
+        Ok(1.0)
+    }
+
+    /// Which open input a `getline` reads, opened if it is not; nothing, with `ERRNO` set, when it cannot be, so that the next `getline` tries again. An input file and an input pipe of one name are two (#17); standard input is a logical file of its literal name over the shared reader. Nothing is flushed before a command starts: what was printed before it comes after its own output.
+    /// @param name: the file's or the command's. @param command: which it is.
+    fn input(&mut self, name: &Value, command: bool) -> Option<usize> {
+        let name = self.text(name);
+        if let Some(i) = self.inputs.iter().position(|entry| entry.name == *name && entry.input.command.is_some() == command) {
+            return Some(i);
+        }
+        let name = name.to_string();
+        let input = if !command && is_stdin_name(&name) {
+            Input { reader: None, command: None, failed: false }
+        } else if command {
+            match (self.host.read_from)(&name) {
+                Ok(source) => Input { command: Some(source.wait), ..Input::of(source.reader, self.host.chars) },
+                Err(message) => {
+                    self.set_errno(&message, None);
+                    return None;
+                }
+            }
+        } else if let Some(file) = (self.host.device)(&name) {
+            Input::of(file, self.host.chars)
+        } else {
+            match input::Source::open(&(self.host.path)(&name)) {
+                Ok(source) => Input::of(source, self.host.chars),
+                Err(e) if e.kind() == io::ErrorKind::IsADirectory => {
+                    self.set_errno("Is a directory", if cfg!(unix) { Some(21) } else { None });
+                    return None;
+                }
+                Err(e) => {
+                    self.set_errno_error(&e);
+                    return None;
+                }
+            }
+        };
+        let seq = self.next_redirect_seq();
+        self.inputs.push(InEntry { name, seq, input });
+        Some(self.inputs.len() - 1)
     }
 
     // The program.
@@ -3635,37 +3883,33 @@ impl<'p> Interp<'p> {
         let mut exited = false;
         let mut fatal_message: Option<String> = None;
         for s in &prog.begin {
-            match self.exec(s) {
-                Ok(()) => {}
-                Err(Jump::Exit) => {
+            let outcome = self.exec(s);
+            match failure(outcome) {
+                Ok(Flow::Exit) => {
                     exited = true;
                     break;
                 }
-                Err(Jump::Fatal(m)) => {
-                    fatal_message = Some(m);
+                Ok(_) => {}
+                Err(message) => {
+                    fatal_message = Some(message);
                     break;
                 }
-                Err(_) => {}
             }
         }
         let reads = !prog.rules.is_empty() || !prog.end.is_empty() || !prog.begin_file.is_empty() || !prog.end_file.is_empty();
         if fatal_message.is_none() && !exited && reads {
-            match self.main_loop() {
-                Ok(()) => {}
-                Err(Jump::Fatal(m)) => fatal_message = Some(m),
-                Err(_) => {}
-            }
+            fatal_message = failure(self.main_loop().map(|()| Flow::On)).err();
         }
         if fatal_message.is_none() && !self.broken {
             for s in &prog.end {
-                match self.exec(s) {
-                    Ok(()) => {}
-                    Err(Jump::Exit) => break,
-                    Err(Jump::Fatal(m)) => {
-                        fatal_message = Some(m);
+                let outcome = self.exec(s);
+                match failure(outcome) {
+                    Ok(Flow::Exit) => break,
+                    Ok(_) => {}
+                    Err(message) => {
+                        fatal_message = Some(message);
                         break;
                     }
-                    Err(_) => {}
                 }
             }
         }
@@ -3683,10 +3927,27 @@ impl<'p> Interp<'p> {
         }
     }
 
+    /// The main input's next record where nothing but a line is to be read: the last one was a line of the same file, and this one was read with it.
+    #[inline]
+    fn next_line(&mut self) -> R<bool> {
+        if self.is_rt_newline
+            && matches!(self.record_end, Some(Rs::Line))
+            && let Some(Main::File(reader)) = &mut self.main
+            && reader.line(&mut self.record)
+        {
+            self.nr += 1.0;
+            self.fnr += 1.0;
+            self.start_record()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Runs the rules for each record of the main input.
     fn main_loop(&mut self) -> R<()> {
         loop {
-            let record = match self.next_main()? {
-                MainNext::Record(record) => record,
+            match if self.next_line()? { MainNext::Record } else { self.next_main(true)? } {
+                MainNext::Record => {}
                 MainNext::Eof => return Ok(()),
                 MainNext::ReadError(name, e) => {
                     if self.prog.end_file.is_empty() {
@@ -3698,31 +3959,31 @@ impl<'p> Interp<'p> {
                     // reads and the status stays 0.
                     continue;
                 }
-            };
-            self.set_record(record)?;
-            match self.rules() {
-                Ok(()) | Err(Jump::Next) => {}
-                Err(Jump::NextFile) => self.end_file()?,
-                Err(e) => return Err(e),
+            }
+            match settled(self.rules())? {
+                Flow::On | Flow::Next => {}
+                Flow::NextFile => self.end_file()?,
+                away => return Err(Box::new(Jump::Away(away))),
             }
         }
     }
 
-    fn rules(&mut self) -> R<()> {
+    /// Runs the rules the record fits, up to a statement that leads away.
+    fn rules(&mut self) -> R<Flow> {
         let prog = self.prog;
         for (i, rule) in prog.rules.iter().enumerate() {
             self.at = Some(rule.at);
             let hit = match &rule.pattern {
                 Pattern::All => true,
-                Pattern::Expr(e) => self.eval(e)?.truthy(),
+                Pattern::Expr(e) => self.truth(e)?,
                 Pattern::Range(from, to) => {
                     if self.ranges[i] {
-                        if self.eval(to)?.truthy() {
+                        if self.truth(to)? {
                             self.ranges[i] = false;
                         }
                         true
-                    } else if self.eval(from)?.truthy() {
-                        if !self.eval(to)?.truthy() {
+                    } else if self.truth(from)? {
+                        if !self.truth(to)? {
                             self.ranges[i] = true;
                         }
                         true
@@ -3735,11 +3996,16 @@ impl<'p> Interp<'p> {
                 continue;
             }
             match &rule.action {
-                Some(body) => self.block(body)?,
+                Some(body) => {
+                    let flow = self.block(body)?;
+                    if flow != Flow::On {
+                        return Ok(flow);
+                    }
+                }
                 None => self.print(&[], false, None)?,
             }
         }
-        Ok(())
+        Ok(Flow::On)
     }
 
     /// The input file and record, once a record was read from it, as
@@ -3786,9 +4052,38 @@ impl<'p> Interp<'p> {
         }
     }
 
-    fn arg_text(&mut self, args: &[Expr], i: usize) -> R<Rc<str>> {
+    /// An argument's text, empty where there is none. @param args: the arguments. @param i: which.
+    fn arg_text(&mut self, args: &[Expr], i: usize) -> R<Text> {
+        if let Some(Expr::Str(text)) = args.get(i) {
+            return Ok(text.clone());
+        }
         let v = self.arg(args, i)?;
         Ok(self.text(&v))
+    }
+
+    /// An argument as a number, 0 where there is none. @param args: the arguments. @param i: which.
+    fn arg_num(&mut self, args: &[Expr], i: usize) -> R<f64> {
+        args.get(i).map_or(Ok(0.0), |e| self.num(e))
+    }
+
+    /// The first argument's text, where the others can be worked out without changing it: left where it lies until [`Self::look`] reads it.
+    /// Else it is worked out now, before them. @param args: the arguments.
+    fn first_text<'e>(&mut self, args: &'e [Expr]) -> R<Result<Seen<'e>, Text>> {
+        if args.iter().skip(1).all(is_still)
+            && let Some(first) = args.first()
+            && let Some(seen) = self.see(first)?
+        {
+            return Ok(Ok(seen));
+        }
+        Ok(Err(self.arg_text(args, 0)?))
+    }
+
+    /// The text [`Self::first_text`] gave. @param first: what it gave. @param room: where a number is written.
+    fn read_first<'a>(&'a self, first: &'a Result<Seen<'a>, Text>, room: &'a mut String) -> &'a str {
+        match first {
+            Ok(seen) => self.read(self.look(*seen), room),
+            Err(text) => text,
+        }
     }
 
     fn need(&self, args: &[Expr], n: usize, name: &str) -> R<()> {
@@ -3798,83 +4093,65 @@ impl<'p> Interp<'p> {
         Ok(())
     }
 
-    /// @param b: built-in function.
-    /// @param args: argument expressions.
-    fn builtin(&mut self, b: Builtin, args: &[Expr]) -> R<Value> {
-        let num = |x: f64| Ok(Value::Num(x));
+    /// The built-in functions that give a number and that programs call for every record. @param b: which. @param args: its arguments.
+    fn count(&mut self, b: Builtin, args: &[Expr]) -> R<f64> {
         match b {
             Builtin::Length => {
                 let Some(e) = args.first() else {
                     self.rebuild();
-                    return num(self.record.chars().count() as f64);
+                    return Ok(characters(&self.record));
                 };
-                if let Expr::Var(v) = e {
-                    match self.cell(*v).clone() {
-                        Cell::Arr(a) => return num(a.borrow().len() as f64),
-                        Cell::Uninit => return num(0.0),
-                        Cell::Val(_) => {}
-                    }
+                if let Expr::Var(v) = e
+                    && let Cell::Arr(a) = self.cell_ref(*v)
+                {
+                    return Ok(a.borrow().len() as f64);
                 }
-                let t = self.arg_text(args, 0)?;
-                num(t.chars().count() as f64)
-            }
-            Builtin::Substr => {
-                self.need(args, 2, "substr")?;
-                let s = self.arg_text(args, 0)?;
-                let start = self.arg(args, 1)?.num();
-                let chars: Vec<char> = s.chars().collect();
-                let mut length = match args.get(2) {
-                    Some(_) => self.arg(args, 2)?.num(),
-                    None => f64::INFINITY,
-                };
-                if length.is_nan() || length <= 0.0 {
-                    return Ok(Value::str(""));
-                }
-                let start = if start.is_nan() || start < 1.0 { 1.0 } else { start.trunc() };
-                if length.is_finite() {
-                    length = length.trunc();
-                }
-                let from = (start as usize).saturating_sub(1).min(chars.len());
-                let to = if length.is_finite() { from.saturating_add(length as usize).min(chars.len()) } else { chars.len() };
-                Ok(Value::Str(Rc::from(chars[from..to].iter().collect::<String>())))
+                let first = self.first_text(args)?;
+                Ok(characters(self.read_first(&first, &mut String::new())))
             }
             Builtin::Index => {
                 self.need(args, 2, "index")?;
-                let s = self.arg_text(args, 0)?;
-                let t = self.arg_text(args, 1)?;
-                let (s, t) = if self.icase() { (s.to_lowercase(), t.to_lowercase()) } else { (s.to_string(), t.to_string()) };
-                num(s.find(&t).map_or(0.0, |i| (s[..i].chars().count() + 1) as f64))
+                let first = self.first_text(args)?;
+                let second = if args.len() == 2 { self.first_text(&args[1..])? } else { Err(self.arg_text(args, 1)?) };
+                let (mut room, mut other) = (String::new(), String::new());
+                let (text, wanted) = (self.read_first(&first, &mut room), self.read_first(&second, &mut other));
+                Ok(if self.icase {
+                    place_of(&wanted.to_lowercase(), &text.to_lowercase(), &mut None)
+                } else {
+                    place_of(wanted, text, &mut self.finder.borrow_mut())
+                })
             }
-            Builtin::Split => {
-                self.need(args, 2, "split")?;
-                let s = self.arg_text(args, 0)?;
-                let a = self.array_arg(&args[1], "split", "second")?;
-                let mode = match args.get(2) {
-                    None => fs_split(&self.gstr(FS)),
-                    Some(Expr::Regex(id)) => Split::Regex(Rc::from(self.prog.regexes[*id].as_str())),
-                    Some(e) => {
-                        let v = self.eval(e)?;
-                        fs_split(&self.text(&v))
-                    }
-                };
-                let (fields, seps) = self.split_text(&s, &mode, false, args.len() > 3)?;
-                let mut arr = a.borrow_mut();
-                arr.clear();
-                for (i, f) in fields.iter().enumerate() {
-                    arr.set(Rc::from((i + 1).to_string()), Value::input(f.clone()));
-                }
-                drop(arr);
-                if let Some(e) = args.get(3) {
-                    let sa = self.array_arg(e, "split", "fourth")?;
-                    let mut sa = sa.borrow_mut();
-                    sa.clear();
-                    let leading = matches!(mode, Split::Default);
-                    for (i, sep) in seps.iter().enumerate() {
-                        let index = if leading { i } else { i + 1 };
-                        sa.set(Rc::from(index.to_string()), Value::str(sep));
-                    }
-                }
-                num(fields.len() as f64)
+            Builtin::Split => self.split(args),
+            Builtin::Sub | Builtin::Gsub => self.replace(b, args),
+            _ => Ok(self.arg_num(args, 0)?.trunc()),
+        }
+    }
+
+    /// What `substr` is asked for: its text as [`Self::first_text`] gives it, where the part starts and how long it is. @param args: its arguments.
+    fn part<'e>(&mut self, args: &'e [Expr]) -> R<(Result<Seen<'e>, Text>, f64, f64)> {
+        self.need(args, 2, "substr")?;
+        let first = self.first_text(args)?;
+        let start = self.num(&args[1])?;
+        let length = args.get(2).map_or(Ok(f64::INFINITY), |e| self.num(e))?;
+        Ok((first, start, length))
+    }
+
+    /// The part [`Self::part`] tells of. @param part: what it gave. @param room: as [`Self::read_first`] has it.
+    fn read_part<'a>(&'a self, part: &'a (Result<Seen<'a>, Text>, f64, f64), room: &'a mut String) -> &'a str {
+        substr(self.read_first(&part.0, room), part.1, part.2)
+    }
+
+    /// @param b: built-in function.
+    /// @param args: argument expressions.
+    fn builtin(&mut self, b: Builtin, args: &[Expr]) -> R<Value> {
+        // @param x: the result.
+        let num = |x: f64| Ok(Value::Num(x));
+        match b {
+            Builtin::Length | Builtin::Index | Builtin::Split | Builtin::Int | Builtin::Sub | Builtin::Gsub => num(self.count(b, args)?),
+            Builtin::Substr => {
+                let part = self.part(args)?;
+                let mut room = String::new();
+                Ok(Value::str(self.read_part(&part, &mut room)))
             }
             Builtin::Patsplit => {
                 self.need(args, 2, "patsplit")?;
@@ -3887,43 +4164,16 @@ impl<'p> Interp<'p> {
                         self.regex(&fpat)?
                     }
                 };
-                let (fields, seps) = self.pattern_split(&re, &s)?;
-                let mut arr = a.borrow_mut();
-                arr.clear();
-                for (i, f) in fields.iter().enumerate() {
-                    arr.set(Rc::from((i + 1).to_string()), Value::input(f.clone()));
-                }
-                drop(arr);
+                let (fields, seps) = Self::pattern_split(&re, &s)?;
+                let count = fields.len();
+                a.borrow_mut().fill(fields.into_iter().map(Value::Input));
                 if let Some(e) = args.get(3) {
                     let sa = self.array_arg(e, "patsplit", "fourth")?;
                     let mut sa = sa.borrow_mut();
                     sa.clear();
-                    for (i, sep) in seps.iter().enumerate() {
-                        sa.set(Rc::from(i.to_string()), Value::str(sep));
+                    for (i, sep) in seps.into_iter().enumerate() {
+                        sa.set(Key::Int(i as i64), Value::Str(sep));
                     }
-                }
-                num(fields.len() as f64)
-            }
-            Builtin::Sub | Builtin::Gsub => {
-                self.need(args, 2, if b == Builtin::Sub { "sub" } else { "gsub" })?;
-                let re = self.regex_arg(&args[0])?;
-                let repl = self.arg_text(args, 1)?;
-                let place = match args.get(2) {
-                    Some(t) if matches!(t, Expr::Var(_) | Expr::Field(_) | Expr::Index(..)) => Some(self.place(t)?),
-                    Some(_) => None,
-                    None => Some(Place::Field(0)),
-                };
-                let target = match (&place, args.get(2)) {
-                    (Some(p), _) => self.get_place(p)?,
-                    (None, Some(e)) => self.eval(e)?,
-                    (None, None) => Value::Uninit,
-                };
-                let target = self.text(&target);
-                let (out, count) = self.substitute(&re, &target, &repl, if b == Builtin::Gsub { 0 } else { 1 }, false)?;
-                if count > 0
-                    && let Some(p) = place
-                {
-                    self.set_place(&p, Value::Str(Rc::from(out)))?;
                 }
                 num(count as f64)
             }
@@ -3932,49 +4182,52 @@ impl<'p> Interp<'p> {
                 let re = self.regex_arg(&args[0])?;
                 let repl = self.arg_text(args, 1)?;
                 let how = self.arg(args, 2)?;
-                let which = match &how {
-                    Value::Str(s) | Value::Input(s) if s.starts_with(['g', 'G']) => 0,
+                let which = match how.look() {
+                    Look::Str(s) | Look::Input(s) if s.starts_with(['g', 'G']) => 0,
                     v => {
                         let n = v.num();
                         if n >= 1.0 { n as usize } else { 1 }
                     }
                 };
                 let target = match args.get(3) {
-                    Some(_) => self.arg_text(args, 3)?,
-                    None => {
-                        self.rebuild();
-                        self.record.clone()
-                    }
+                    Some(_) => self.arg(args, 3)?,
+                    None => self.get_field(0)?,
                 };
-                let (out, _) = self.substitute(&re, &target, &repl, which, true)?;
-                Ok(Value::Str(Rc::from(out)))
+                let target = self.text(&target);
+                let mut out = self.room();
+                substitute(&re, &target, &repl, which, true, &mut out)?;
+                let value = Value::str(&out);
+                self.give(out);
+                Ok(value)
             }
             Builtin::Match => {
                 self.need(args, 2, "match")?;
                 let s = self.arg_text(args, 0)?;
                 let re = self.regex_arg(&args[1])?;
-                let regs = self.find_groups(&re, &s, 0)?;
-                let arr = match args.get(2) {
-                    Some(e) => {
-                        let a = self.array_arg(e, "match", "third")?;
-                        a.borrow_mut().clear();
-                        Some(a)
-                    }
-                    None => None,
-                };
+                // @param b: a byte's place.
                 let chars = |b: usize| s[..b].chars().count();
+                let Some(e) = args.get(2) else {
+                    let (start, len) = match find(&re, &s, 0)? {
+                        Some((from, to)) => ((chars(from) + 1) as f64, s[from..to].chars().count() as f64),
+                        None => (0.0, -1.0),
+                    };
+                    self.globals[RSTART] = Cell::Val(Value::Num(start));
+                    self.globals[RLENGTH] = Cell::Val(Value::Num(len));
+                    return num(start);
+                };
+                let regs = find_groups(&re, &s, 0)?;
+                let a = self.array_arg(e, "match", "third")?;
+                let mut a = a.borrow_mut();
+                a.clear();
                 let (start, len) = match &regs {
                     Some(regs) => {
                         let (ms, me) = regs[0].unwrap_or((0, 0));
-                        if let Some(a) = &arr {
-                            let mut a = a.borrow_mut();
-                            let subsep = self.gstr(SUBSEP);
-                            for (g, r) in regs.iter().enumerate() {
-                                if let Some((gs, ge)) = r {
-                                    a.set(Rc::from(g.to_string()), Value::input(Rc::from(&s[*gs..*ge])));
-                                    a.set(Rc::from(format!("{g}{subsep}start")), Value::Num((chars(*gs) + 1) as f64));
-                                    a.set(Rc::from(format!("{g}{subsep}length")), Value::Num(s[*gs..*ge].chars().count() as f64));
-                                }
+                        let subsep = self.gstr(SUBSEP);
+                        for (g, r) in regs.iter().enumerate() {
+                            if let Some((gs, ge)) = r {
+                                a.set(Key::Int(g as i64), Value::input(&s[*gs..*ge]));
+                                a.set(format!("{g}{subsep}start").as_str(), Value::Num((chars(*gs) + 1) as f64));
+                                a.set(format!("{g}{subsep}length").as_str(), Value::Num(s[*gs..*ge].chars().count() as f64));
                             }
                         }
                         ((chars(ms) + 1) as f64, s[ms..me].chars().count() as f64)
@@ -3987,27 +4240,22 @@ impl<'p> Interp<'p> {
             }
             Builtin::Sprintf => {
                 self.need(args, 1, "sprintf")?;
-                let mut values = Vec::with_capacity(args.len());
-                for a in args {
-                    values.push(self.eval(a)?);
-                }
-                let fmt = self.text(&values[0]);
-                match value::format(&fmt, &values[1..], &self.convfmt()) {
-                    Ok(s) => Ok(Value::Str(Rc::from(s))),
-                    Err(e) => fatal(e.0),
-                }
+                let mut text = self.room();
+                self.format(&mut text, args)?;
+                let value = Value::str(&text);
+                self.give(text);
+                Ok(value)
             }
-            Builtin::Sin => num(self.arg(args, 0)?.num().sin()),
-            Builtin::Cos => num(self.arg(args, 0)?.num().cos()),
+            Builtin::Sin => num(self.arg_num(args, 0)?.sin()),
+            Builtin::Cos => num(self.arg_num(args, 0)?.cos()),
             Builtin::Atan2 => {
-                let y = self.arg(args, 0)?.num();
-                let x = self.arg(args, 1)?.num();
+                let y = self.arg_num(args, 0)?;
+                let x = self.arg_num(args, 1)?;
                 num(y.atan2(x))
             }
-            Builtin::Exp => num(self.arg(args, 0)?.num().exp()),
-            Builtin::Log => num(self.arg(args, 0)?.num().ln()),
-            Builtin::Sqrt => num(self.arg(args, 0)?.num().sqrt()),
-            Builtin::Int => num(self.arg(args, 0)?.num().trunc()),
+            Builtin::Exp => num(self.arg_num(args, 0)?.exp()),
+            Builtin::Log => num(self.arg_num(args, 0)?.ln()),
+            Builtin::Sqrt => num(self.arg_num(args, 0)?.sqrt()),
             Builtin::Rand => num(self.random.rand()),
             Builtin::Srand => {
                 let old = self.seed;
@@ -4019,14 +4267,29 @@ impl<'p> Interp<'p> {
                 self.random.seed(seed as i64 as u32);
                 num(old)
             }
-            Builtin::Tolower => Ok(Value::Str(Rc::from(self.arg_text(args, 0)?.to_lowercase()))),
-            Builtin::Toupper => Ok(Value::Str(Rc::from(self.arg_text(args, 0)?.to_uppercase()))),
+            Builtin::Tolower | Builtin::Toupper => {
+                let first = self.first_text(args)?;
+                let mut out = self.room();
+                let mut room = String::new();
+                let text = self.read_first(&first, &mut room);
+                match (text.is_ascii(), b == Builtin::Tolower) {
+                    (true, is_lower) => {
+                        out.push_str(text);
+                        if is_lower { out.make_ascii_lowercase() } else { out.make_ascii_uppercase() }
+                    }
+                    (false, true) => out.push_str(&text.to_lowercase()),
+                    (false, false) => out.push_str(&text.to_uppercase()),
+                }
+                let value = Value::str(&out);
+                self.give(out);
+                Ok(value)
+            }
             Builtin::System => {
                 let cmd = self.arg_text(args, 0)?;
                 // A fatal flush means the command does not run.
                 self.flush_all(FlushCtx::BeforeSystem)?;
-                match (self.host.exec)(&cmd, None, false) {
-                    Ok((status, _)) => num(f64::from(status)),
+                match (self.host.exec)(&cmd) {
+                    Ok(status) => num(f64::from(status)),
                     Err(_) => num(-1.0),
                 }
             }
@@ -4045,23 +4308,22 @@ impl<'p> Interp<'p> {
                 let name = if b == Builtin::Asort { "asort" } else { "asorti" };
                 self.need(args, 1, name)?;
                 let src = self.array_arg(&args[0], name, "first")?;
-                let mut items: Vec<Value> =
-                    if b == Builtin::Asort { src.borrow().values() } else { src.borrow().keys().into_iter().map(Value::Str).collect() };
+                let mut items: Vec<Value> = if b == Builtin::Asort {
+                    src.borrow().values().cloned().collect()
+                } else {
+                    src.borrow().keys().map(|key| Value::Str(key.text())).collect()
+                };
                 if b == Builtin::Asort {
                     items.sort_by(sort_order);
                 } else {
-                    items.sort_by(|x, y| x.text("").as_bytes().cmp(y.text("").as_bytes()));
+                    items.sort_by(compare_text);
                 }
                 let dest = match args.get(1) {
                     Some(e) => self.array_arg(e, name, "second")?,
                     None => src,
                 };
-                let mut d = dest.borrow_mut();
-                d.clear();
                 let n = items.len();
-                for (i, v) in items.into_iter().enumerate() {
-                    d.set(Rc::from((i + 1).to_string()), v);
-                }
+                dest.borrow_mut().fill(items.into_iter());
                 num(n as f64)
             }
             Builtin::Strftime => {
@@ -4075,7 +4337,7 @@ impl<'p> Interp<'p> {
                 };
                 let utc = args.get(2).is_some() && self.arg(args, 2)?.truthy();
                 let tz = if utc { jiff::tz::TimeZone::UTC } else { crate::ls::time_zone(self.host.tz.as_deref()) };
-                Ok(Value::Str(Rc::from(brush_core::strftime::strftime(&fmt, when, &tz))))
+                Ok(Value::str(&brush_core::strftime::strftime(&fmt, when, &tz)))
             }
             Builtin::Systime => num(now_secs() as f64),
             Builtin::Mktime => {
@@ -4148,55 +4410,269 @@ impl<'p> Interp<'p> {
         }
     }
 
+    /// An argument of a bit function, as the whole number it works on.
+    /// @param args: the function's arguments; @param i: which of them; @param name: the function's.
     fn bits(&mut self, args: &[Expr], i: usize, name: &str) -> R<u64> {
-        let v = self.arg(args, i)?.num();
+        let v = self.arg_num(args, i)?;
         if v < 0.0 {
             return fatal(format!("{name}: argument {} negative value {} is not allowed", i + 1, num_to_str(v, "%.6g")));
         }
         Ok(v.trunc() as u64)
     }
 
-    /// `sub` (`which` 1), `gsub` (0: every match) and `gensub` (the nth).
-    fn substitute(&mut self, re: &Rc<RefCell<Regex>>, text: &str, repl: &str, which: usize, gensub: bool) -> R<(String, usize)> {
-        let mut out = String::with_capacity(text.len());
-        let mut pos = 0;
-        let mut copied = 0;
-        let mut count = 0;
-        let mut nth = 0;
-        let mut after_nonempty: Option<usize> = None;
-        while pos <= text.len() {
-            let Some(regs) = self.find_groups(re, text, pos)? else { break };
-            let (s, e) = regs[0].unwrap_or((pos, pos));
-            if s == e && after_nonempty == Some(s) {
-                if s >= text.len() {
-                    break;
-                }
-                pos = s + char_len(text, s);
-                continue;
+    /// `split`. @param args: its arguments.
+    fn split(&mut self, args: &[Expr]) -> R<f64> {
+        self.need(args, 2, "split")?;
+        let first = if args.len() < 4 { self.first_text(args)? } else { Err(self.arg_text(args, 0)?) };
+        let array = self.array_arg(&args[1], "split", "second")?;
+        let mode = match args.get(2) {
+            None => fs_split(&self.gstr(FS)),
+            Some(Expr::Str(text)) => fs_split(text),
+            Some(Expr::Regex(id)) => Split::Regex(Text::from(&self.prog.regexes[*id])),
+            Some(e) => {
+                let v = self.eval(e)?;
+                fs_split(&self.text(&v))
             }
-            nth += 1;
-            if which == 0 || nth == which {
-                out.push_str(&text[copied..s]);
-                expand(&mut out, repl, text, &regs, gensub);
-                copied = e;
-                count += 1;
-            }
-            if s == e {
-                if s >= text.len() {
-                    break;
-                }
-                pos = s + char_len(text, s);
-            } else {
-                pos = e;
-                after_nonempty = Some(e);
-            }
-            if which != 0 && nth >= which {
-                break;
+        };
+        let mut room = String::new();
+        if args.len() < 4 {
+            let text = self.read_first(&first, &mut room);
+            let mut array = array.borrow_mut();
+            let mut filling = array.refill();
+            let mut count = 0;
+            // @param start: where a field starts; @param end: where it ends.
+            let mut add = |start: usize, end: usize| {
+                count = filling.push(Value::input(&text[start..end]));
+                true
+            };
+            if split_spans(text, 0, &mode, false, &mut add).is_some() {
+                return Ok(count as f64);
             }
         }
-        out.push_str(&text[copied.min(text.len())..]);
-        Ok((out, count))
+        room.clear();
+        let text = Text::from(self.read_first(&first, &mut room));
+        let (fields, seps) = self.split_text(&text, &mode, false, args.len() > 3)?;
+        let count = fields.len();
+        array.borrow_mut().fill(fields.into_iter().map(Value::Input));
+        if let Some(e) = args.get(3) {
+            let sa = self.array_arg(e, "split", "fourth")?;
+            let mut sa = sa.borrow_mut();
+            sa.clear();
+            let first = i64::from(!matches!(mode, Split::Default));
+            for (i, sep) in seps.into_iter().enumerate() {
+                sa.set(Key::Int(i as i64 + first), Value::Str(sep));
+            }
+        }
+        Ok(count as f64)
     }
+
+    /// `sub` and `gsub`. @param b: which. @param args: its arguments.
+    fn replace(&mut self, b: Builtin, args: &[Expr]) -> R<f64> {
+        self.need(args, 2, if b == Builtin::Sub { "sub" } else { "gsub" })?;
+        let which = usize::from(b == Builtin::Sub);
+        let re = self.regex_arg(&args[0])?;
+        let repl = self.arg_text(args, 1)?;
+        if which == 1 && args.len() == 2 && !repl.contains(['&', '\\']) {
+            self.rebuild();
+            let Some((start, end)) = find(&re, &self.record, 0)? else { return Ok(0.0) };
+            self.record.replace_range(start..end, &repl);
+            self.start_record()?;
+            return Ok(1.0);
+        }
+        let place = match args.get(2) {
+            Some(t) if matches!(t, Expr::Var(_) | Expr::Field(_) | Expr::Index(..)) => Some(self.place(t)?),
+            Some(_) => None,
+            None => Some(Place::Field(0)),
+        };
+        let mut out = self.room();
+        if let Some(Place::Field(0)) = place {
+            self.rebuild();
+            let count = substitute(&re, &self.record, &repl, which, false, &mut out)?;
+            if count > 0 {
+                std::mem::swap(&mut self.record, &mut out);
+                self.start_record()?;
+            }
+            self.give(out);
+            return Ok(count as f64);
+        }
+        let target = match (&place, args.get(2)) {
+            (Some(place), _) => self.get_place(place)?,
+            (None, Some(e)) => self.eval(e)?,
+            (None, None) => Value::Uninit,
+        };
+        let count = substitute(&re, &self.text(&target), &repl, which, false, &mut out)?;
+        if count > 0
+            && let Some(place) = place
+        {
+            self.set_place(place, Value::str(&out))?;
+        }
+        self.give(out);
+        Ok(count as f64)
+    }
+}
+
+/// The first match at or after byte `from`. @param re: the expression. @param text: where it is looked for. @param from: from which byte.
+fn find(re: &RegexRef, text: &str, from: usize) -> R<Option<(usize, usize)>> {
+    re.borrow_mut().find(text.as_bytes(), from).or_else(fatal)
+}
+
+/// The first match with its groups. @param re: the expression. @param text: where it is looked for. @param from: from which byte.
+fn find_groups(re: &RegexRef, text: &str, from: usize) -> R<Option<Groups>> {
+    let mut regs = Vec::new();
+    match re.borrow_mut().search(text.as_bytes(), from, true, &mut regs) {
+        Ok(found) => Ok(found.then_some(regs)),
+        Err(e) => fatal(e),
+    }
+}
+
+/// How many characters a text has. @param text: the text.
+#[inline]
+fn characters(text: &str) -> f64 {
+    (if text.is_ascii() { text.len() } else { text.chars().count() }) as f64
+}
+
+/// What `index` looked for last, and its searcher from the second time on.
+type LastFinder = Option<(Text, Option<memchr::memmem::Finder<'static>>)>;
+
+/// The number of the character a text starts at in another, from 1; 0 where it is not in it.
+/// @param wanted: the text. @param text: where it is looked for. @param last: the last search, whose searcher is used again.
+fn place_of(wanted: &str, text: &str, last: &mut LastFinder) -> f64 {
+    let found = match last {
+        Some((held, finder)) if **held == *wanted => {
+            finder.get_or_insert_with(|| memchr::memmem::Finder::new(wanted.as_bytes()).into_owned()).find(text.as_bytes())
+        }
+        _ => {
+            *last = Some((Text::from(wanted), None));
+            memchr::memmem::find(text.as_bytes(), wanted.as_bytes())
+        }
+    };
+    found.map_or(0.0, |i| characters(&text[..i]) + 1.0)
+}
+
+/// Whether an expression gives a number whatever its parts are. @param e: the expression.
+fn makes_number(e: &Expr) -> bool {
+    match e {
+        Expr::Num(_)
+        | Expr::Bin(..)
+        | Expr::Neg(_)
+        | Expr::Plus(_)
+        | Expr::Incr { .. }
+        | Expr::Assign(Some(_), ..)
+        | Expr::Getline { .. } => true,
+        Expr::Group(inner) => makes_number(inner),
+        Expr::Deep(inner) => stack::with_room(|| makes_number(inner)),
+        Expr::Builtin(b, _) => b.counts(),
+        _ => false,
+    }
+}
+
+/// Whether a comparison holds for how two values stand to each other. @param op: the comparison. @param ord: how they stand; nothing where a number is none (`nan`).
+#[inline]
+fn holds(op: CmpOp, ord: Option<Ordering>) -> bool {
+    let Some(ord) = ord else { return op == CmpOp::Ne };
+    match op {
+        CmpOp::Lt => ord.is_lt(),
+        CmpOp::Le => ord.is_le(),
+        CmpOp::Gt => ord.is_gt(),
+        CmpOp::Ge => ord.is_ge(),
+        CmpOp::Eq => ord.is_eq(),
+        CmpOp::Ne => ord.is_ne(),
+    }
+}
+
+/// A calculation. @param op: which. @param a: the first number. @param b: the second. @param assign: whether it is an `op=`, for messages.
+#[inline]
+fn arith(op: BinOp, a: f64, b: f64, assign: bool) -> R<f64> {
+    Ok(match op {
+        BinOp::Add => a + b,
+        BinOp::Sub => a - b,
+        BinOp::Mul => a * b,
+        BinOp::Div if b == 0.0 => return fatal(if assign { "division by zero attempted in `/='" } else { "division by zero attempted" }),
+        BinOp::Div => a / b,
+        BinOp::Mod if b == 0.0 => {
+            return fatal(if assign { "division by zero attempted in `%='" } else { "division by zero attempted in `%'" });
+        }
+        BinOp::Mod => rest(a, b),
+        BinOp::Pow if b == b.trunc() && b.abs() < 1e9 => a.powi(b as i32),
+        BinOp::Pow => a.powf(b),
+    })
+}
+
+/// `a % b` as C's `fmod` gives it, quicker for whole numbers. @param a: what is divided. @param b: by what.
+#[inline]
+fn rest(a: f64, b: f64) -> f64 {
+    let (x, y) = (a as i32, b as i32);
+    if f64::from(x) == a && f64::from(y) == b && x > 0 && y > 0 { f64::from(x % y) } else { a % b }
+}
+
+/// gawk's `substr`: `length` characters from the one numbered `start`, both cut to whole numbers.
+/// @param text: the text. @param start: the first character, from 1. @param length: how many.
+fn substr(text: &str, start: f64, length: f64) -> &str {
+    if length.is_nan() || length <= 0.0 {
+        return "";
+    }
+    let from = if start.is_nan() || start < 1.0 { 0 } else { (start as usize).saturating_sub(1) };
+    let to = from.saturating_add(length as usize);
+    if text.is_ascii() {
+        return &text[from.min(text.len())..to.min(text.len())];
+    }
+    // @param n: how many characters come before.
+    let place = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
+    &text[place(from)..place(to)]
+}
+
+/// `sub` (`which` 1), `gsub` (0: every match) and `gensub` (the nth); gives how many were replaced, and writes nothing when none was but for `gensub`.
+/// @param re: what is replaced. @param text: where. @param repl: by what. @param which: which matches. @param gensub: whether `repl` names groups. @param out: an empty text.
+fn substitute(re: &RegexRef, text: &str, repl: &str, which: usize, gensub: bool, out: &mut String) -> R<usize> {
+    let is_plain = !repl.contains(['&', '\\']);
+    let mut pos = 0;
+    let mut copied = 0;
+    let mut count = 0;
+    let mut nth = 0;
+    let mut after_nonempty: Option<usize> = None;
+    let mut whole = [None];
+    while pos <= text.len() {
+        let groups = if gensub { find_groups(re, text, pos)? } else { None };
+        if !gensub {
+            whole[0] = find(re, text, pos)?;
+        }
+        let regs = groups.as_deref().unwrap_or(&whole);
+        let Some((s, e)) = regs[0] else { break };
+        if s == e && after_nonempty == Some(s) {
+            if s >= text.len() {
+                break;
+            }
+            pos = s + char_len(text, s);
+            continue;
+        }
+        nth += 1;
+        if which == 0 || nth == which {
+            out.push_str(&text[copied..s]);
+            if is_plain {
+                out.push_str(repl);
+            } else {
+                expand(out, repl, text, regs, gensub);
+            }
+            copied = e;
+            count += 1;
+        }
+        if s == e {
+            if s >= text.len() {
+                break;
+            }
+            pos = s + char_len(text, s);
+        } else {
+            pos = e;
+            after_nonempty = Some(e);
+        }
+        if which != 0 && nth >= which {
+            break;
+        }
+    }
+    if count > 0 || gensub {
+        out.push_str(&text[copied.min(text.len())..]);
+    }
+    Ok(count)
 }
 
 /// The largest value gawk's bit functions keep: 53 bits.
@@ -4234,14 +4710,20 @@ fn strtonum(text: &str) -> f64 {
 }
 
 /// Order for `asort` and value-sorted loops: numbers first, by value; then
-/// strings, by their bytes.
-fn sort_order(x: &Value, y: &Value) -> std::cmp::Ordering {
+/// strings, by their bytes. @param x: the first value. @param y: the second.
+fn sort_order(x: &Value, y: &Value) -> Ordering {
     match (x.number(), y.number()) {
         (Some(a), Some(b)) => a.total_cmp(&b),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => x.text("").as_bytes().cmp(y.text("").as_bytes()),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => compare_text(x, y),
     }
+}
+
+/// Order of two strings by their bytes. @param x: the first. @param y: the second.
+fn compare_text(x: &Value, y: &Value) -> Ordering {
+    let (mut left, mut right) = (String::new(), String::new());
+    x.look().read("", &mut left).as_bytes().cmp(y.look().read("", &mut right).as_bytes())
 }
 
 fn char_len(text: &str, at: usize) -> usize {
@@ -4284,16 +4766,16 @@ enum Field {
     Val(Value),
 }
 
-/// Pushes the places of `text`'s fields when `mode` splits at blanks or at
-/// one ASCII character matched as is, starting at byte `from` and stopping
-/// once `fields` holds `limit` places; false, with nothing pushed, for any
-/// other split (which [`Interp::split_text`] makes). Returns whether this
-/// split applies, whether the end of the record was reached, and the byte
-/// to resume from: a stopped split is resumed by calling again with that
-/// byte, so a field read only pays for the fields up to it (F23). Blanks
-/// and an ASCII character are single bytes that no UTF-8 sequence holds, so
-/// a byte scan finds the same fields as a scan of characters.
-fn split_spans(fields: &mut Vec<Field>, text: &str, from: usize, limit: usize, mode: &Split, paragraph: bool) -> (bool, bool, usize) {
+/// Tells where the fields are when a text is split at blanks or at one ASCII character matched as is, starting at byte `from` and stopping once `each` says so; nothing for any other split (which [`Interp::split_text`] makes). Gives whether the end of the record was reached, and the byte to resume from, so a field read only pays for the fields up to it (F23). Blanks and an ASCII character are single bytes that no UTF-8 sequence holds, so a byte scan finds the same fields as a scan of characters.
+/// @param text: what is split. @param from: from which byte. @param mode: how. @param paragraph: whether a newline splits too. @param each: takes a field's place; false when that was the last one wanted.
+#[inline]
+fn split_spans(
+    text: &str,
+    from: usize,
+    mode: &Split,
+    paragraph: bool,
+    mut each: impl FnMut(usize, usize) -> bool,
+) -> Option<(bool, usize)> {
     let bytes = text.as_bytes();
     match mode {
         Split::Default => {
@@ -4313,46 +4795,46 @@ fn split_spans(fields: &mut Vec<Field>, text: &str, from: usize, limit: usize, m
                     i += 1;
                 }
                 if i == bytes.len() {
-                    return (true, true, i);
+                    return Some((true, i));
                 }
                 let start = i;
                 while i < bytes.len() && !blank(bytes[i]) {
                     i += 1;
                 }
-                fields.push(Field::At(start, i));
-                if fields.len() >= limit {
+                if !each(start, i) {
                     // Only blanks can follow the wanted fields: skip
                     // them, and the split is complete when nothing but
                     // blanks is left.
                     while i < bytes.len() && blank(bytes[i]) {
                         i += 1;
                     }
-                    return (true, i == bytes.len(), i);
+                    return Some((i == bytes.len(), i));
                 }
             }
         }
         Split::Char(c) if c.is_ascii() && !paragraph => {
             if bytes.is_empty() {
-                return (true, true, 0);
+                return Some((true, 0));
             }
             let c = *c as u8;
             let mut start = from;
             for (i, &b) in bytes.iter().enumerate().skip(from) {
                 if b == c {
-                    fields.push(Field::At(start, i));
-                    if fields.len() >= limit {
-                        return (true, false, i + 1);
+                    if !each(start, i) {
+                        return Some((false, i + 1));
                     }
                     start = i + 1;
                 }
             }
-            fields.push(Field::At(start, bytes.len()));
-            (true, true, bytes.len())
+            each(start, bytes.len());
+            Some((true, bytes.len()))
         }
-        _ => (false, false, from),
+        _ => None,
     }
 }
+
 /// How `FS` (or `split`'s separator) splits.
+/// @param fs: it.
 fn fs_split(fs: &str) -> Split {
     let mut chars = fs.chars();
     match (chars.next(), chars.next()) {
@@ -4360,7 +4842,7 @@ fn fs_split(fs: &str) -> Split {
         (None, _) => Split::Each,
         (Some('\\'), None) => Split::Char('\\'),
         (Some(c), None) => Split::Char(c),
-        _ => Split::Regex(Rc::from(fs)),
+        _ => Split::Regex(Text::from(fs)),
     }
 }
 
@@ -4375,125 +4857,107 @@ pub(super) fn assignment(arg: &str) -> Option<(&str, &str)> {
     Some((name, value))
 }
 
-/// An awk regular expression in GNU ERE: awk's escapes done (`\y` is the
-/// word boundary), and a backslash in a bracket expression escaping the
-/// next character, as gawk reads it.
+/// The character an escape of a regular expression stands for and what follows it; nothing for one that is not such an escape.
+/// @param chars: the expression. @param at: where the character after the backslash is.
+fn escaped(chars: &[char], at: usize) -> Option<(char, usize)> {
+    let first = *chars.get(at)?;
+    // @param from: where the digits start. @param most: how many there may be. @param base: of the number.
+    let number = |from: usize, most: usize, base: u32| {
+        let digits = chars[from..].iter().take(most).map_while(|c| c.to_digit(base));
+        let (count, value) = digits.fold((0, 0), |(count, value), digit| (count + 1, value * base + digit));
+        let byte = u8::try_from(value & 0xff).unwrap_or_default();
+        (count > 0).then(|| (rawbytes::char_for(byte), from + count))
+    };
+    let c = match first {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        'f' => '\x0c',
+        'v' => '\x0b',
+        'a' => '\x07',
+        'b' => '\x08',
+        '0'..='7' => return number(at, 3, 8),
+        'x' => return number(at + 1, 2, 16),
+        _ => return None,
+    };
+    Some((c, at + 1))
+}
+
+/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_sed`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
+/// @param src: the expression.
 pub(super) fn gnu_text(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
     let mut i = 0;
-    let special = |c: char| ".[]()*+?{}|^$\\".contains(c);
-    let push_literal = |out: &mut String, c: char| {
-        if special(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    };
+    let mut has_bytes = false;
     while i < chars.len() {
-        let c = chars[i];
-        match c {
+        match chars[i] {
             '\\' if i + 1 < chars.len() => {
-                let e = chars[i + 1];
-                i += 2;
-                match e {
-                    'n' => out.push('\n'),
-                    't' => out.push('\t'),
-                    'r' => out.push('\r'),
-                    'f' => out.push('\x0c'),
-                    'v' => out.push('\x0b'),
-                    'a' => out.push('\x07'),
-                    'b' => out.push('\x08'),
-                    'y' => out.push_str("\\b"),
-                    '/' | '"' => out.push(e),
-                    '0'..='7' => {
-                        let mut n = e.to_digit(8).unwrap_or(0);
-                        let mut k = 0;
-                        while k < 2 && i < chars.len() && chars[i].is_digit(8) {
-                            n = n * 8 + chars[i].to_digit(8).unwrap_or(0);
-                            i += 1;
-                            k += 1;
-                        }
-                        push_literal(&mut out, char::from_u32(n & 0xff).unwrap_or('\0'));
-                    }
-                    _ => {
-                        out.push('\\');
-                        out.push(e);
-                    }
+                if let Some((c, next)) = escaped(&chars, i + 1) {
+                    has_bytes |= !c.is_ascii();
+                    out.push(c);
+                    i = next;
+                    continue;
                 }
+                match chars[i + 1] {
+                    'y' => out.push_str("\\b"),
+                    e @ ('/' | '"') => out.push(e),
+                    e => out.extend(['\\', e]),
+                }
+                i += 2;
             }
             '[' => {
-                i += 1;
-                let mut negate = false;
-                if chars.get(i) == Some(&'^') {
-                    negate = true;
-                    i += 1;
-                }
-                let mut items = String::new();
-                let mut close = false;
-                let mut dash = false;
-                if chars.get(i) == Some(&']') {
-                    close = true;
-                    i += 1;
-                }
-                while i < chars.len() && chars[i] != ']' {
-                    let c = chars[i];
-                    if c == '[' && matches!(chars.get(i + 1), Some(':' | '.' | '=')) {
-                        let kind = chars[i + 1];
-                        let mut j = i + 2;
-                        while j + 1 < chars.len() && !(chars[j] == kind && chars[j + 1] == ']') {
-                            j += 1;
-                        }
-                        let end = (j + 2).min(chars.len());
-                        items.extend(&chars[i..end]);
-                        i = end;
-                        continue;
-                    }
-                    if c == '\\' && i + 1 < chars.len() {
-                        let e = chars[i + 1];
-                        i += 2;
-                        let lit = match e {
-                            'n' => '\n',
-                            't' => '\t',
-                            'r' => '\r',
-                            'f' => '\x0c',
-                            'v' => '\x0b',
-                            'a' => '\x07',
-                            'b' => '\x08',
-                            other => other,
-                        };
-                        match lit {
-                            ']' => close = true,
-                            '-' => dash = true,
-                            '^' if items.is_empty() && !close => items.push_str("\\^"),
-                            c => items.push(c),
-                        }
-                        continue;
-                    }
-                    items.push(c);
-                    i += 1;
-                }
-                i += 1;
+                let start = out.len();
                 out.push('[');
-                if negate {
-                    out.push('^');
+                i += 1;
+                for first in ['^', ']'] {
+                    if chars.get(i) == Some(&first) {
+                        out.push(first);
+                        i += 1;
+                    }
                 }
-                if close {
-                    out.push(']');
-                }
-                // A `^` moved off the front needs no escape in GNU brackets.
-                out.push_str(&items.replace("\\^", "^"));
-                if dash {
-                    out.push('-');
-                }
-                out.push(']');
+                i = copy_bracket(&chars, i, &mut out);
+                has_bytes |= !out[start..].is_ascii();
             }
-            _ => {
+            c => {
                 out.push(c);
                 i += 1;
             }
         }
     }
-    out
+    if has_bytes { rawbytes::decode(&rawbytes::encode(&out)) } else { out }
+}
+
+/// Copies the inside of a bracket expression, with a character behind a backslash written so that it is only itself; returns what comes after the closing `]`.
+/// @param chars: the expression. @param at: where the inside starts. @param out: gets it.
+fn copy_bracket(chars: &[char], at: usize, out: &mut String) -> usize {
+    let mut i = at;
+    while i < chars.len() && chars[i] != ']' {
+        if chars[i] == '[' && matches!(chars.get(i + 1), Some(':' | '.' | '=')) {
+            let kind = chars[i + 1];
+            let end = (i + 2..chars.len() - 1).find(|&j| chars[j] == kind && chars[j + 1] == ']').map_or(chars.len(), |j| j + 2);
+            out.extend(&chars[i..end]);
+            i = end;
+            continue;
+        }
+        if chars[i] != '\\' || i + 1 == chars.len() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        if let Some((c, next)) = escaped(chars, i + 1) {
+            out.push(c);
+            i = next;
+            continue;
+        }
+        i += 2;
+        match chars[i - 1] {
+            c @ (']' | '[' | '-' | '^') => out.extend(['[', '.', c, '.', ']']),
+            c => out.push(c),
+        }
+    }
+    out.push(']');
+    i + 1
 }
 
 /// Which parameters of each function are used as arrays.
@@ -4542,6 +5006,7 @@ impl Scan<'_> {
         }
     }
 
+    /// Looks through a statement. @param s: it.
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Expr(e) => self.expr(e),
@@ -4579,6 +5044,7 @@ impl Scan<'_> {
                 self.stmt(b);
             }
             StmtKind::Block(b) => b.iter().for_each(|s| self.stmt(s)),
+            StmtKind::Deep(inner) => stack::with_room(|| self.stmt(inner)),
             StmtKind::Exit(Some(e)) | StmtKind::Return(Some(e)) => self.expr(e),
             StmtKind::Delete(v, keys) => {
                 self.mark(v);
@@ -4592,6 +5058,7 @@ impl Scan<'_> {
         }
     }
 
+    /// Looks through an expression. @param e: it.
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Index(v, keys) => {
@@ -4603,6 +5070,7 @@ impl Scan<'_> {
                 keys.iter().for_each(|k| self.expr(k));
             }
             Expr::Field(x) | Expr::Group(x) | Expr::Not(x) | Expr::Neg(x) | Expr::Plus(x) => self.expr(x),
+            Expr::Deep(inner) => stack::with_room(|| self.expr(inner)),
             Expr::Incr { target, .. } => self.expr(target),
             Expr::List(l) => l.iter().for_each(|x| self.expr(x)),
             Expr::Assign(_, a, b)
@@ -4661,39 +5129,45 @@ impl Scan<'_> {
 mod tests {
     use super::*;
 
-    /// The fields `split_spans` finds in `text`, or `None` when it leaves the
-    /// split to `split_text`.
-    fn spans(text: &str, mode: Split, paragraph: bool) -> Option<Vec<&str>> {
-        let mut fields = Vec::new();
-        let (handled, complete, _) = split_spans(&mut fields, text, 0, usize::MAX, &mode, paragraph);
-        if !handled {
-            assert!(fields.is_empty());
-            return None;
-        }
-        assert!(complete, "a full split reaches the end of {text:?}");
-        Some(fields.iter().map(|f| if let Field::At(a, b) = f { &text[*a..*b] } else { panic!("a value") }).collect())
+    /// What was returned, to be matched as it is. @param outcome: it, with what stopped it boxed.
+    fn unboxed<T>(outcome: R<T>) -> Result<T, Jump> {
+        outcome.map_err(|jump| *jump)
     }
 
-    /// The fields `split_spans` finds in `text` when it is stopped after
-    /// `first` fields and then resumed to the end, with whether each step
-    /// reached the end of the record.
+    /// A command that writes nothing, as every one a test reads from. @param _command: its text.
+    fn nothing_to_read(_command: &str) -> Result<PipeSource, String> {
+        Ok(PipeSource { reader: Box::new(io::empty()), wait: Box::new(|| Ok(0)) })
+    }
+
+    /// The fields `split_spans` finds in `text`, or `None` when it leaves the split to `split_text`.
+    /// @param text: the record; @param mode: how it is split; @param paragraph: whether a newline splits too.
+    fn spans(text: &str, mode: Split, paragraph: bool) -> Option<Vec<&str>> {
+        let (fields, _, complete) = spans_resumed(text, mode, paragraph, usize::MAX);
+        assert!(complete || fields.is_none(), "a full split reaches the end of {text:?}");
+        fields
+    }
+
+    /// The fields `split_spans` finds in `text` when it is stopped after `first` fields and then resumed to the end, with whether each step reached the end of the record.
+    /// @param text: the record; @param mode: how it is split; @param paragraph: whether a newline splits too; @param first: how many fields the first step takes.
     fn spans_resumed(text: &str, mode: Split, paragraph: bool, first: usize) -> (Option<Vec<&str>>, bool, bool) {
-        let mut fields = Vec::new();
-        let (handled, complete1, at) = split_spans(&mut fields, text, 0, first, &mode, paragraph);
-        if !handled {
-            assert!(fields.is_empty());
+        let fields = RefCell::new(Vec::new());
+        // @param limit: how many fields to stop after. @param start: where a field starts. @param end: where it ends.
+        let keep = |limit: usize, start: usize, end: usize| {
+            fields.borrow_mut().push(&text[start..end]);
+            fields.borrow().len() < limit
+        };
+        let Some((complete1, at)) = split_spans(text, 0, &mode, paragraph, |start, end| keep(first, start, end)) else {
+            assert!(fields.borrow().is_empty());
             return (None, false, false);
-        }
+        };
         // A complete first step already holds every field: resuming
         // would push the last field twice.
-        let complete2 = if complete1 {
-            true
-        } else {
-            let (handled2, complete2, _) = split_spans(&mut fields, text, at, usize::MAX, &mode, paragraph);
-            assert!(handled2, "a resumed span split stays a span split");
+        let complete2 = complete1 || {
+            let (complete2, _) = split_spans(text, at, &mode, paragraph, |start, end| keep(usize::MAX, start, end))
+                .expect("a resumed span split stays a span split");
             complete2
         };
-        let out = fields.iter().map(|f| if let Field::At(a, b) = f { &text[*a..*b] } else { panic!("a value") }).collect();
+        let out = fields.into_inner();
         (Some(out), complete1, complete2)
     }
 
@@ -4733,7 +5207,7 @@ mod tests {
             }
         }
         // Non-span splits do not resume: they are left to `split_text`.
-        assert_eq!(spans_resumed("a,b", Split::Regex(Rc::from(",+")), false, 1), (None, false, false));
+        assert_eq!(spans_resumed("a,b", Split::Regex(Text::from(",+")), false, 1), (None, false, false));
     }
 
     #[test]
@@ -4759,7 +5233,7 @@ mod tests {
         assert_eq!(spans("aéb", Split::Char('é'), false), None, "a character of more bytes than one");
         assert_eq!(spans("aAb", Split::Char('a'), false), Some(vec!["", "Ab"]), "a letter separator is literal, case and all");
         assert_eq!(spans("a:b\nc", Split::Char(':'), true), None, "paragraph mode splits at newlines too");
-        assert_eq!(spans("a,b", Split::Regex(Rc::from(",+")), false), None);
+        assert_eq!(spans("a,b", Split::Regex(Text::from(",+")), false), None);
     }
 
     #[test]
@@ -4792,8 +5266,8 @@ mod tests {
     fn awk_patterns_become_gnu_ere() {
         assert_eq!(gnu_text("a\\/b"), "a/b");
         assert_eq!(gnu_text("\\yword\\y"), "\\bword\\b");
-        assert_eq!(gnu_text("[\\]a]"), "[]a]");
-        assert_eq!(gnu_text("[a\\-z]"), "[az-]");
+        assert_eq!(gnu_text("[\\]a]"), "[[.].]a]");
+        assert_eq!(gnu_text("[a\\-z]"), "[a[.-.]z]");
         assert_eq!(gnu_text("x\\.y"), "x\\.y");
         assert_eq!(gnu_text("a\\tb"), "a\tb");
         assert_eq!(gnu_text("[[:digit:]]+"), "[[:digit:]]+");
@@ -4868,8 +5342,8 @@ mod tests {
         }
     }
 
-    /// An interpreter with no program whose standard input is
-    /// [`BadFdRead`], as after `0<&-`.
+    /// An interpreter with no program whose standard input is [`BadFdRead`], as after `0<&-`.
+    /// @param run: what to do with it.
     #[cfg(unix)]
     fn with_interp_bad_stdin(run: impl FnOnce(&mut Interp)) {
         let prog = Program {
@@ -4886,11 +5360,21 @@ mod tests {
         let stdin = || Box::new(BadFdRead) as Box<dyn Read>;
         let path = |name: &str| PathBuf::from(name);
         let device = |_: &str| -> Option<OpenFile> { None };
-        let exec = |_: &str, _: Option<Vec<u8>>, _: bool| -> Result<(u8, Vec<u8>), String> { Ok((0, Vec::new())) };
+        let exec = |_: &str| -> Result<u8, String> { Ok(0) };
         let spawn = |_: &str| -> Result<PipeChild, String> { Ok(PipeChild { writer: Box::new(io::sink()), wait: Box::new(|| Ok(0)) }) };
         let place = |_: usize| "cmd. line:1".to_string();
-        let host =
-            Host { stdin: &stdin, path: &path, device: &device, env: Vec::new(), exec: &exec, spawn: &spawn, place: &place, tz: None };
+        let host = Host {
+            stdin: &stdin,
+            path: &path,
+            device: &device,
+            env: Vec::new(),
+            exec: &exec,
+            write_to: &spawn,
+            read_from: &nothing_to_read,
+            place: &place,
+            tz: None,
+            chars: Chars::Text,
+        };
         run(&mut Interp::new(&prog, &host, Box::new(io::sink()), Box::new(io::sink()), false));
     }
 
@@ -4902,28 +5386,24 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn getline_closed_stdin_ebadf_then_eof() {
-        let num = |v: Value| match v {
-            Value::Num(n) => n,
-            other => panic!("getline gave {other:?}"),
-        };
         for name in ["/dev/stdin", "-", "/dev/fd/0"] {
             with_interp_bad_stdin(|interp| {
-                let source = || Source::File(Box::new(Expr::Str(Rc::from(name))));
-                assert_eq!(num(interp.getline(&source(), None).expect("getline is not fatal")), -1.0, "{name}");
+                let source = || Source::File(Box::new(Expr::Str(Text::from(name))));
+                assert_eq!(interp.getline(&source(), None).expect("getline is not fatal"), -1.0, "{name}");
                 assert_eq!(&*interp.gstr(ERRNO), "Bad file descriptor", "{name}");
                 assert_eq!(procinfo_errno(interp), 9.0, "{name}");
-                assert_eq!(num(interp.getline(&source(), None).expect("second getline")), 0.0, "{name} again");
+                assert_eq!(interp.getline(&source(), None).expect("second getline"), 0.0, "{name} again");
                 assert_eq!(&*interp.gstr(ERRNO), "Bad file descriptor", "{name} ERRNO stands");
                 assert_eq!(interp.close(name).expect("close"), 0.0, "{name} close");
-                assert_eq!(num(interp.getline(&source(), None).expect("getline after close")), 0.0, "{name} after close");
+                assert_eq!(interp.getline(&source(), None).expect("getline after close"), 0.0, "{name} after close");
                 assert_eq!(&*interp.gstr(ERRNO), "Bad file descriptor", "{name} ERRNO after close");
             });
         }
         with_interp_bad_stdin(|interp| {
-            assert_eq!(num(interp.getline(&Source::Main, None).expect("plain getline is not fatal")), -1.0);
+            assert_eq!(interp.getline(&Source::Main, None).expect("plain getline is not fatal"), -1.0);
             assert_eq!(&*interp.gstr(ERRNO), "Bad file descriptor");
             assert_eq!(procinfo_errno(interp), 9.0);
-            assert_eq!(num(interp.getline(&Source::Main, None).expect("second plain getline")), 0.0);
+            assert_eq!(interp.getline(&Source::Main, None).expect("second plain getline"), 0.0);
             assert_eq!(&*interp.gstr(ERRNO), "Bad file descriptor");
         });
     }
@@ -4957,8 +5437,8 @@ mod tests {
         with_interp_exec(out, err, Rc::new(RefCell::new(Vec::new())), run);
     }
 
-    /// The same, recording every command the host is asked to
-    /// run, with the input it was given, in `ran`.
+    /// The same, recording every command the host is asked to run, with the input it was given, in `ran`.
+    /// @param out: standard output; @param err: standard error; @param ran: gets the commands; @param run: what to do with the interpreter.
     fn with_interp_exec(out: Box<dyn Write>, err: Box<dyn Write>, ran: Ran, run: impl FnOnce(&mut Interp)) {
         let prog = Program {
             begin: Vec::new(),
@@ -4975,9 +5455,10 @@ mod tests {
         let path = |name: &str| PathBuf::from(name);
         let device = |_: &str| -> Option<OpenFile> { None };
         let exec_ran = ran.clone();
-        let exec = move |name: &str, input: Option<Vec<u8>>, _: bool| -> Result<(u8, Vec<u8>), String> {
-            exec_ran.borrow_mut().push((name.to_string(), input));
-            Ok((0, Vec::new()))
+        // @param name: the command.
+        let exec = move |name: &str| -> Result<u8, String> {
+            exec_ran.borrow_mut().push((name.to_string(), None));
+            Ok(0)
         };
         // A spawned pipe command keeps what it is fed and records
         // itself, with that input, when it is waited for.
@@ -4995,13 +5476,23 @@ mod tests {
             })
         };
         let place = |_: usize| "cmd. line:1".to_string();
-        let host =
-            Host { stdin: &stdin, path: &path, device: &device, env: Vec::new(), exec: &exec, spawn: &spawn, place: &place, tz: None };
+        let host = Host {
+            stdin: &stdin,
+            path: &path,
+            device: &device,
+            env: Vec::new(),
+            exec: &exec,
+            write_to: &spawn,
+            read_from: &nothing_to_read,
+            place: &place,
+            tz: None,
+            chars: Chars::Text,
+        };
         run(&mut Interp::new(&prog, &host, out, err, false));
     }
 
-    /// An interpreter whose output pipes spawn through `spawn`,
-    /// for the pipe lifecycle a fake command can be made to show.
+    /// An interpreter whose output pipes spawn through `spawn`, for the pipe lifecycle a fake command can be made to show.
+    /// @param out: standard output; @param err: standard error; @param spawn: starts a command; @param run: what to do with the interpreter.
     fn with_interp_spawn(
         out: Box<dyn Write>,
         err: Box<dyn Write>,
@@ -5022,10 +5513,20 @@ mod tests {
         let stdin = || Box::new(io::empty()) as Box<dyn Read>;
         let path = |name: &str| PathBuf::from(name);
         let device = |_: &str| -> Option<OpenFile> { None };
-        let exec = |_: &str, _: Option<Vec<u8>>, _: bool| -> Result<(u8, Vec<u8>), String> { Ok((0, Vec::new())) };
+        let exec = |_: &str| -> Result<u8, String> { Ok(0) };
         let place = |_: usize| "cmd. line:1".to_string();
-        let host =
-            Host { stdin: &stdin, path: &path, device: &device, env: Vec::new(), exec: &exec, spawn: &spawn, place: &place, tz: None };
+        let host = Host {
+            stdin: &stdin,
+            path: &path,
+            device: &device,
+            env: Vec::new(),
+            exec: &exec,
+            write_to: &spawn,
+            read_from: &nothing_to_read,
+            place: &place,
+            tz: None,
+            chars: Chars::Text,
+        };
         run(&mut Interp::new(&prog, &host, out, err, false));
     }
 
@@ -5079,11 +5580,11 @@ mod tests {
         interp.outputs.push(OutEntry { name: name.to_string(), seq, output: Output::Stderr });
     }
 
-    /// An open pipe to a spawned command, holding `bytes`
-    /// unflushed in its buffer.
+    /// An open pipe to a spawned command, holding `bytes` unflushed in its buffer.
+    /// @param interp: the interpreter; @param name: the command; @param bytes: what the buffer holds.
     fn pipe_entry(interp: &mut Interp, name: &str, bytes: &[u8]) {
         let host = interp.host;
-        let child = (host.spawn)(name).expect("fake spawn");
+        let child = (host.write_to)(name).expect("fake spawn");
         let seq = interp.next_redirect_seq();
         interp.outputs.push(OutEntry { name: name.to_string(), seq, output: Output::Pipe(PipeOut::new(child)) });
         if let Output::Pipe(p) = &mut interp.outputs.last_mut().expect("just pushed").output {
@@ -5161,8 +5662,29 @@ mod tests {
         interp.array_of(PROCINFO).borrow().get("errno").map_or(f64::NAN, Value::num)
     }
 
+    /// A redirection to a file.
+    /// @param name: the file's.
     fn redirect(name: &str) -> Redirect {
-        Redirect::File(Expr::Str(Rc::from(name)))
+        Redirect::File(Expr::Str(Text::from(name)))
+    }
+
+    #[test]
+    fn two_values_compare_as_numbers_when_both_look_like_one() {
+        with_interp(Box::new(io::sink()), Box::new(io::sink()), |interp| {
+            for (a, b, is_less, is_equal) in [
+                (Look::Input("10"), Look::Input(" 9"), false, false),
+                (Look::Input("10"), Look::Input("9x"), true, false),
+                (Look::Input("10"), Look::Input("1e1"), false, true),
+                (Look::Input("10"), Look::Str("9"), true, false),
+                (Look::Input("10"), Look::Uninit, false, false),
+                (Look::Uninit, Look::Str(""), false, true),
+                (Look::Num(0.1), Look::Str("0.1"), false, true),
+                (Look::Num(f64::NAN), Look::Num(1.0), false, false),
+            ] {
+                assert_eq!((interp.is_so(CmpOp::Lt, a, b), interp.is_so(CmpOp::Eq, a, b)), (is_less, is_equal), "{a:?} {b:?}");
+                assert_eq!(interp.is_so(CmpOp::Ne, a, b), !is_equal, "{a:?} {b:?}");
+            }
+        });
     }
 
     #[test]
@@ -5251,7 +5773,7 @@ mod tests {
             pending(interp, "good1", Box::new(g1), b"a\n");
             pending(interp, "bad", Box::new(FailWrite), b"x\n");
             pending(interp, "good2", Box::new(g2), b"b\n");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("flush to \"bad\" failed: "), "{m}"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -5266,7 +5788,7 @@ mod tests {
     fn nonfatal_fflush_discards_then_close_clears_errno() {
         with_interp(Box::new(io::sink()), Box::new(io::sink()), |interp| {
             // The key's existence is the policy, not its value.
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(0.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(0.0));
             pending(interp, "bad", Box::new(FailWrite), b"x\n");
             assert_eq!(interp.fflush(Some("bad")).expect("nonfatal"), -1.0);
             assert!(!interp.gstr(ERRNO).is_empty());
@@ -5285,7 +5807,7 @@ mod tests {
         let flaky = Flaky(Rc::new(RefCell::new((true, Vec::new()))));
         let kept = flaky.clone();
         with_interp(Box::new(io::sink()), Box::new(io::sink()), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             pending(interp, "bad", Box::new(kept), b"old\n");
             assert_eq!(interp.fflush(Some("bad")).expect("nonfatal"), -1.0);
             flaky.0.borrow_mut().0 = false;
@@ -5305,7 +5827,7 @@ mod tests {
         let captured = err.clone();
         with_interp(Box::new(io::sink()), Box::new(captured), |interp| {
             pending(interp, "bad", Box::new(FailWrite), b"x\n");
-            match interp.fflush(Some("bad")) {
+            match unboxed(interp.fflush(Some("bad"))) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("fflush: cannot flush file `bad': "), "{m}"),
                 other => panic!("fflush gave {other:?}"),
             }
@@ -5351,7 +5873,7 @@ mod tests {
         let captured = err.clone();
         with_interp(Box::new(FailWrite), Box::new(captured), |interp| {
             let key = format!("/dev/stdout{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::str(""));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::str(""));
             interp.write_shared(None, b"x\n", false).expect("buffered");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), 1.0);
             assert!(!interp.gstr(ERRNO).is_empty());
@@ -5383,7 +5905,7 @@ mod tests {
     fn stderr_entry_writes_through() {
         with_interp(Box::new(io::sink()), Box::new(FailWrite), |interp| {
             stderr_entry(interp, "/dev/stderr");
-            match interp.write(Some(&redirect("/dev/stderr")), b"x\n", false) {
+            match unboxed(interp.write(Some(&redirect("/dev/stderr")), b"x\n", false)) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("print to \"/dev/stderr\" failed: "), "{m}"),
                 other => panic!("write gave {other:?}"),
             }
@@ -5400,7 +5922,7 @@ mod tests {
         });
         with_interp(Box::new(io::sink()), Box::new(FailWrite), |interp| {
             let key = format!("/dev/stderr{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::str(""));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::str(""));
             stderr_entry(interp, "/dev/stderr");
             stderr_entry(interp, "/dev/fd/2");
             interp.write(Some(&redirect("/dev/stderr")), b"x\n", false).expect("nonfatal at once");
@@ -5408,14 +5930,14 @@ mod tests {
             assert_eq!(procinfo_errno(interp), 28.0);
             // The shared fault stands for the other name, whose
             // policy does not cover it.
-            match interp.write(Some(&redirect("/dev/fd/2")), b"y\n", false) {
+            match unboxed(interp.write(Some(&redirect("/dev/fd/2")), b"y\n", false)) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "print to \"/dev/fd/2\" failed: reason unknown"),
                 other => panic!("write gave {other:?}"),
             }
         });
         with_interp(Box::new(io::sink()), Box::new(FailWrite), |interp| {
             let key = format!("/dev/stderr{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::str(""));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::str(""));
             stderr_entry(interp, "/dev/stderr");
             interp.write(Some(&redirect("/dev/stderr")), b"x\n", false).expect("nonfatal at once");
             assert_eq!(interp.close("/dev/stderr").expect("close"), 0.0);
@@ -5450,7 +5972,7 @@ mod tests {
                 interp.write(Some(&redirect(name)), b"x\n", false).expect("buffered, not cannot-redirect");
                 interp.write(Some(&redirect("/dev/stderr")), b"after\n", false).expect("after runs");
                 assert_eq!(&*interp.gstr(ERRNO), "");
-                match interp.finish() {
+                match unboxed(interp.finish()) {
                     Err(Jump::Fatal(m)) => {
                         assert!(m.starts_with(&format!("flush to \"{name}\" failed: ")), "{m}");
                         assert!(!m.contains("No such file"), "{m}");
@@ -5464,8 +5986,8 @@ mod tests {
             // at the end.
             with_interp(Box::new(BadFdWrite), Box::new(io::sink()), |interp| {
                 let key = format!("{name}{}NONFATAL", '\x1c');
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
-                let append = Redirect::Append(Expr::Str(Rc::from(name)));
+                interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
+                let append = Redirect::Append(Expr::Str(Text::from(name)));
                 interp.write(Some(&append), b"x\n", false).expect("buffered");
                 assert_eq!(&*interp.gstr(ERRNO), "");
                 interp.finish().expect("nonfatal at the end");
@@ -5478,21 +6000,21 @@ mod tests {
         // buffers again, `ERRNO` empty.
         with_interp(Box::new(BadFdWrite), Box::new(io::sink()), |interp| {
             interp.write(Some(&redirect("/dev/stdout")), b"x\n", false).expect("buffered");
-            match interp.fflush(Some("/dev/stdout")) {
+            match unboxed(interp.fflush(Some("/dev/stdout"))) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("fflush: cannot flush file `/dev/stdout': "), "{m}"),
                 other => panic!("fflush gave {other:?}"),
             }
         });
         with_interp(Box::new(BadFdWrite), Box::new(io::sink()), |interp| {
             interp.write(Some(&redirect("/dev/stdout")), b"x\n", false).expect("buffered");
-            match interp.close("/dev/stdout") {
+            match unboxed(interp.close("/dev/stdout")) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"/dev/stdout\" failed: reason unknown"),
                 other => panic!("close gave {other:?}"),
             }
         });
         with_interp(Box::new(BadFdWrite), Box::new(io::sink()), |interp| {
             let key = format!("/dev/stdout{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             interp.write(Some(&redirect("/dev/stdout")), b"x\n", false).expect("buffered");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), -1.0);
             assert!(!interp.gstr(ERRNO).is_empty());
@@ -5514,7 +6036,7 @@ mod tests {
         // Past the buffer, the print itself meets the closed
         // descriptor.
         with_interp(Box::new(BadFdWrite), Box::new(io::sink()), |interp| {
-            match interp.write(Some(&redirect("/dev/stdout")), &vec![b'x'; OUT_CAP], false) {
+            match unboxed(interp.write(Some(&redirect("/dev/stdout")), &vec![b'x'; OUT_CAP], false)) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("print to \"/dev/stdout\" failed: "), "{m}"),
                 other => panic!("write gave {other:?}"),
             }
@@ -5524,13 +6046,15 @@ mod tests {
         // `NONFATAL` `ERRNO` is set at once and the close then
         // succeeds and clears it.
         for name in ["/dev/stderr", "/dev/fd/2"] {
-            with_interp(Box::new(io::sink()), Box::new(BadFdWrite), |interp| match interp.write(Some(&redirect(name)), b"x\n", false) {
-                Err(Jump::Fatal(m)) => assert!(m.starts_with(&format!("print to \"{name}\" failed: ")), "{m}"),
-                other => panic!("write gave {other:?}"),
+            with_interp(Box::new(io::sink()), Box::new(BadFdWrite), |interp| {
+                match unboxed(interp.write(Some(&redirect(name)), b"x\n", false)) {
+                    Err(Jump::Fatal(m)) => assert!(m.starts_with(&format!("print to \"{name}\" failed: ")), "{m}"),
+                    other => panic!("write gave {other:?}"),
+                }
             });
             with_interp(Box::new(io::sink()), Box::new(BadFdWrite), |interp| {
                 let key = format!("{name}{}NONFATAL", '\x1c');
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
                 interp.write(Some(&redirect(name)), b"x\n", false).expect("nonfatal at once");
                 assert!(!interp.gstr(ERRNO).is_empty());
                 assert_eq!(procinfo_errno(interp), 9.0);
@@ -5550,11 +6074,13 @@ mod tests {
     /// no new data.
     #[test]
     fn unresolved_indicator_resolves_by_the_policy_of_the_moment() {
+        // @param interp: the interpreter.
         let set_nonfatal = |interp: &mut Interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
         };
+        // @param interp: the interpreter.
         let delete_nonfatal = |interp: &mut Interp| {
-            interp.array_of(PROCINFO).borrow_mut().remove("NONFATAL");
+            interp.array_of(PROCINFO).borrow_mut().remove(KeyRef::of("NONFATAL"));
         };
         with_interp(Box::new(io::sink()), Box::new(io::sink()), |interp| {
             set_nonfatal(interp);
@@ -5562,7 +6088,7 @@ mod tests {
             assert_eq!(interp.fflush(Some("bad")).expect("nonfatal"), -1.0);
             delete_nonfatal(interp);
             assert_eq!(interp.fflush(Some("bad")).expect("still returns"), 0.0);
-            match interp.write(Some(&redirect("bad")), b"y\n", true) {
+            match unboxed(interp.write(Some(&redirect("bad")), b"y\n", true)) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "printf to \"bad\" failed: reason unknown"),
                 other => panic!("write gave {other:?}"),
             }
@@ -5572,7 +6098,7 @@ mod tests {
             pending(interp, "bad", Box::new(FailWrite), b"x\n");
             assert_eq!(interp.fflush(Some("bad")).expect("nonfatal"), -1.0);
             delete_nonfatal(interp);
-            match interp.close("bad") {
+            match unboxed(interp.close("bad")) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"bad\" failed: reason unknown"),
                 other => panic!("close gave {other:?}"),
             }
@@ -5582,7 +6108,7 @@ mod tests {
             pending(interp, "bad", Box::new(FailWrite), b"x\n");
             assert_eq!(interp.fflush(Some("bad")).expect("nonfatal"), -1.0);
             delete_nonfatal(interp);
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"bad\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -5601,7 +6127,7 @@ mod tests {
             interp.write_shared(None, b"x\n", false).expect("buffered");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), 1.0);
             delete_nonfatal(interp);
-            match interp.write_shared(None, b"y\n", false) {
+            match unboxed(interp.write_shared(None, b"y\n", false)) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "print to \"standard output\" failed: reason unknown"),
                 other => panic!("write gave {other:?}"),
             }
@@ -5639,7 +6165,7 @@ mod tests {
         // Entry fault, then plain writes under `NONFATAL`: the
         // fault and `ERRNO` clear, and the end is silent.
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             stdout_entry(interp, "/dev/stdout", b"hi\n");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), -1.0);
             assert!(!interp.gstr(ERRNO).is_empty());
@@ -5651,7 +6177,7 @@ mod tests {
         });
         // Plain fault, then entry writes: the same, the other way.
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             stdout_entry(interp, "/dev/stdout", b"");
             interp.write_shared(None, b"hi\n", false).expect("buffered");
             assert_eq!(interp.fflush(None).expect("nonfatal"), -1.0);
@@ -5673,20 +6199,20 @@ mod tests {
     fn finish_resolves_every_open_standard_entry() {
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
             let key = format!("/dev/fd/1{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             stdout_entry(interp, "-", b"x\n");
             stdout_entry(interp, "/dev/fd/1", b"y\n");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"-\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
         });
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
             let key = format!("-{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             stdout_entry(interp, "-", b"x\n");
             stdout_entry(interp, "/dev/fd/1", b"y\n");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("flush to \"/dev/fd/1\" failed: "), "{m}"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -5694,7 +6220,7 @@ mod tests {
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
             for name in ["-", "/dev/fd/1"] {
                 let key = format!("{name}{}NONFATAL", '\x1c');
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             }
             stdout_entry(interp, "-", b"x\n");
             stdout_entry(interp, "/dev/fd/1", b"y\n");
@@ -5703,22 +6229,22 @@ mod tests {
         });
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
             let key = format!("/dev/fd/1{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             stdout_entry(interp, "-", b"x\n");
             stdout_entry(interp, "/dev/fd/1", b"y\n");
             assert_eq!(interp.fflush(Some("/dev/fd/1")).expect("nonfatal"), -1.0);
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"-\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
         });
         with_interp(Box::new(io::sink()), Box::new(FailWrite), |interp| {
             let key = format!("/dev/fd/2{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             stderr_entry(interp, "/dev/stderr");
             stderr_entry(interp, "/dev/fd/2");
             interp.warn_plain("diagnostic");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"/dev/stderr\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -5741,27 +6267,27 @@ mod tests {
         for nonfatal in [false, true] {
             with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
                 if nonfatal {
-                    interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                    interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 }
                 stdout_entry(interp, "/dev/stdout", b"");
-                match interp.write(Some(&redirect("/dev/stdout")), &vec![b'x'; OUT_CAP], false) {
-                    Err(Jump::Exit) => {}
+                match unboxed(interp.write(Some(&redirect("/dev/stdout")), &vec![b'x'; OUT_CAP], false)) {
+                    Err(Jump::Away(Flow::Exit)) => {}
                     other => panic!("large entry write gave {other:?}"),
                 }
                 assert_eq!(interp.exit_code, 141);
                 assert!(interp.dead_broken);
-                match interp.finish() {
-                    Err(Jump::Exit) => {}
+                match unboxed(interp.finish()) {
+                    Err(Jump::Away(Flow::Exit)) => {}
                     other => panic!("dead finish gave {other:?}"),
                 }
                 assert_eq!(interp.exit_code, 141);
             });
             with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
                 if nonfatal {
-                    interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                    interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 }
-                match interp.write_shared(None, &vec![b'x'; OUT_CAP], false) {
-                    Err(Jump::Exit) => {}
+                match unboxed(interp.write_shared(None, &vec![b'x'; OUT_CAP], false)) {
+                    Err(Jump::Away(Flow::Exit)) => {}
                     other => panic!("large plain write gave {other:?}"),
                 }
                 assert_eq!(interp.exit_code, 141);
@@ -5770,14 +6296,14 @@ mod tests {
         // Small entry, named flush fatal; close `reason unknown`.
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
             stdout_entry(interp, "/dev/stdout", b"x\n");
-            match interp.fflush(Some("/dev/stdout")) {
+            match unboxed(interp.fflush(Some("/dev/stdout"))) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("fflush: cannot flush file `/dev/stdout': "), "{m}"),
                 other => panic!("fflush gave {other:?}"),
             }
         });
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
             stdout_entry(interp, "-", b"x\n");
-            match interp.close("-") {
+            match unboxed(interp.close("-")) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"-\" failed: reason unknown"),
                 other => panic!("close gave {other:?}"),
             }
@@ -5788,12 +6314,12 @@ mod tests {
         for nonfatal in [false, true] {
             with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
                 if nonfatal {
-                    interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                    interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 }
                 stdout_entry(interp, "/dev/stdout", b"x\n");
                 interp.write(Some(&redirect("/dev/stdout")), b"", true).expect("empty printf runs");
-                match interp.finish() {
-                    Err(Jump::Exit) => {}
+                match unboxed(interp.finish()) {
+                    Err(Jump::Away(Flow::Exit)) => {}
                     other => panic!("finish gave {other:?}"),
                 }
                 assert_eq!(interp.exit_code, 141);
@@ -5804,8 +6330,8 @@ mod tests {
         // silent with nothing new behind the fault.
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
             interp.write_shared(None, b"x\n", false).expect("buffered");
-            match interp.fflush(Some("/dev/stdout")) {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.fflush(Some("/dev/stdout"))) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("plain fflush gave {other:?}"),
             }
             assert_eq!(interp.exit_code, 141);
@@ -5813,7 +6339,7 @@ mod tests {
         let err = Shared::default();
         let captured = err.clone();
         with_interp(Box::new(BrokenWrite), Box::new(captured), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             interp.write_shared(None, b"x\n", false).expect("buffered");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), 1.0);
             assert_eq!(&*interp.gstr(ERRNO), "Broken pipe");
@@ -5824,14 +6350,14 @@ mod tests {
         // Small entry under `NONFATAL`: named flush -1, then a
         // plain print runs and the end is still 141.
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             stdout_entry(interp, "/dev/stdout", b"x\n");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), -1.0);
             assert!(!interp.gstr(ERRNO).is_empty());
             interp.write_shared(None, b"plain\n", false).expect("plain print runs");
             assert_eq!(&*interp.gstr(ERRNO), "");
-            match interp.finish() {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.finish()) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("finish gave {other:?}"),
             }
             assert_eq!(interp.exit_code, 141);
@@ -5839,7 +6365,7 @@ mod tests {
         // An empty `printf` behind the fault clears `ERRNO` and
         // does not revive the end's 141.
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             stdout_entry(interp, "/dev/stdout", b"x\n");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), -1.0);
             interp.write(Some(&redirect("/dev/stdout")), b"", true).expect("empty printf runs");
@@ -5849,7 +6375,7 @@ mod tests {
         });
         // Close under `NONFATAL`: 0, `ERRNO` cleared, silent end.
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             interp.set_errno("prev", Some(28));
             stdout_entry(interp, "/dev/fd/1", b"x\n");
             assert_eq!(interp.close("/dev/fd/1").expect("nonfatal close"), 0.0);
@@ -5863,8 +6389,8 @@ mod tests {
         // new behind the fault.
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
             stdout_entry(interp, "/dev/stdout", b"x\n");
-            match interp.fflush(None) {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.fflush(None)) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("fflush() gave {other:?}"),
             }
             assert_eq!(interp.exit_code, 141);
@@ -5872,7 +6398,7 @@ mod tests {
         let err = Shared::default();
         let captured = err.clone();
         with_interp(Box::new(BrokenWrite), Box::new(captured), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             stdout_entry(interp, "/dev/stdout", b"x\n");
             assert_eq!(interp.fflush(None).expect("nonfatal"), -1.0);
             assert!(!interp.gstr(ERRNO).is_empty());
@@ -5905,17 +6431,17 @@ mod tests {
             pipe_entry(interp, "cat > one.txt", b"y\n");
             pending(interp, "fileout.txt", Box::new(kept), b"F\n");
             pipe_entry(interp, "cat > two.txt", b"z\n");
-            match interp.write_shared(None, &vec![b'x'; OUT_CAP], false) {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.write_shared(None, &vec![b'x'; OUT_CAP], false)) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("large write gave {other:?}"),
             }
-            match interp.finish() {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.finish()) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("dead finish gave {other:?}"),
             }
             assert_eq!(interp.exit_code, 141);
-            match interp.finish() {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.finish()) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("second finish gave {other:?}"),
             }
         });
@@ -5936,16 +6462,16 @@ mod tests {
                 pending(interp, "fileout.txt", Box::new(kept), b"F\n");
                 interp.write_shared(None, b"x\n", false).expect("buffered");
                 let died = if system {
-                    interp.builtin(Builtin::System, &[Expr::Str(Rc::from("echo sys"))])
+                    interp.builtin(Builtin::System, &[Expr::Str(Text::from("echo sys"))])
                 } else {
                     interp.fflush(None).map(Value::Num)
                 };
-                match died {
-                    Err(Jump::Exit) => {}
+                match unboxed(died) {
+                    Err(Jump::Away(Flow::Exit)) => {}
                     other => panic!("flush gave {other:?}"),
                 }
-                match interp.finish() {
-                    Err(Jump::Exit) => {}
+                match unboxed(interp.finish()) {
+                    Err(Jump::Away(Flow::Exit)) => {}
                     other => panic!("dead finish gave {other:?}"),
                 }
                 assert_eq!(interp.exit_code, 141);
@@ -5959,13 +6485,13 @@ mod tests {
         with_interp_exec(Box::new(BrokenWrite), Box::new(io::sink()), ran.clone(), |interp| {
             pipe_entry(interp, "cat > pipeout.txt", b"y\n");
             interp.write_shared(None, b"x\n", false).expect("buffered");
-            let new_pipe = Redirect::Pipe(Expr::Str(Rc::from("cat > new.txt")));
-            match interp.write(Some(&new_pipe), b"z\n", false) {
-                Err(Jump::Exit) => {}
+            let new_pipe = Redirect::Pipe(Expr::Str(Text::from("cat > new.txt")));
+            match unboxed(interp.write(Some(&new_pipe), b"z\n", false)) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("pipe open gave {other:?}"),
             }
-            match interp.finish() {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.finish()) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("dead finish gave {other:?}"),
             }
             assert_eq!(interp.exit_code, 141);
@@ -5985,8 +6511,8 @@ mod tests {
             pipe_entry(interp, "cat > two.txt", b"z\n");
             stdout_entry(interp, "/dev/stdout", b"x\n");
             pending(interp, "after.txt", Box::new(kept_after), b"G\n");
-            match interp.finish() {
-                Err(Jump::Exit) => {}
+            match unboxed(interp.finish()) {
+                Err(Jump::Away(Flow::Exit)) => {}
                 other => panic!("finish gave {other:?}"),
             }
             assert_eq!(interp.exit_code, 141);
@@ -6008,8 +6534,10 @@ mod tests {
     /// flush. Expected answers are gawk 5.2.1's.
     #[test]
     fn pipe_write_error_and_child_status_are_separate() {
+        /// A redirection to a command.
+        /// @param name: the command.
         fn pipe_redirect(name: &str) -> Redirect {
-            Redirect::Pipe(Expr::Str(Rc::from(name)))
+            Redirect::Pipe(Expr::Str(Text::from(name)))
         }
         fn broken_child(waits: Rc<RefCell<u32>>, status: u8) -> PipeChild {
             PipeChild {
@@ -6028,7 +6556,7 @@ mod tests {
             Box::new(io::sink()),
             move |_| Ok(broken_child(kept.clone(), 7)),
             |interp| {
-                match interp.write(Some(&pipe_redirect("head -c 10")), &vec![b'x'; OUT_CAP], false) {
+                match unboxed(interp.write(Some(&pipe_redirect("head -c 10")), &vec![b'x'; OUT_CAP], false)) {
                     Err(Jump::Fatal(m)) => assert_eq!(m, "print to \"head -c 10\" failed: Broken pipe"),
                     other => panic!("write gave {other:?}"),
                 }
@@ -6046,7 +6574,7 @@ mod tests {
             Box::new(io::sink()),
             move |_| Ok(broken_child(kept.clone(), 7)),
             |interp| {
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 interp.write(Some(&pipe_redirect("head -c 10")), &vec![b'x'; OUT_CAP], false).expect("nonfatal write");
                 assert_eq!(&*interp.gstr(ERRNO), "Broken pipe");
                 interp.write(Some(&pipe_redirect("head -c 10")), b"x\n", false).expect("remainder write");
@@ -6069,7 +6597,7 @@ mod tests {
             Box::new(io::sink()),
             move |_| Ok(broken_child(kept.clone(), 7)),
             |interp| {
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 interp.write(Some(&pipe_redirect("exit 7")), b"x\n", false).expect("nonfatal write");
                 interp.write(Some(&pipe_redirect("exit 7")), b"y\n", false).expect("remainder write");
                 assert_eq!(interp.close("exit 7").expect("close"), 7.0);
@@ -6087,7 +6615,7 @@ mod tests {
             Box::new(kept_err),
             move |_| Ok(broken_child(kept.clone(), 0)),
             |interp| {
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 interp.write(Some(&pipe_redirect("head -c 10")), b"x\n", false).expect("nonfatal write");
                 interp.write(Some(&pipe_redirect("head -c 10")), b"y\n", false).expect("remainder write");
                 let outcome = interp.flush_all(FlushCtx::FflushAll).expect("nonfatal flush_all");
@@ -6106,10 +6634,10 @@ mod tests {
             Box::new(io::sink()),
             move |_| Ok(broken_child(kept.clone(), 0)),
             |interp| {
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 interp.write(Some(&pipe_redirect("head -c 10")), &vec![b'x'; OUT_CAP], false).expect("nonfatal write");
-                interp.array_of(PROCINFO).borrow_mut().remove("NONFATAL");
-                match interp.finish() {
+                interp.array_of(PROCINFO).borrow_mut().remove(KeyRef::of("NONFATAL"));
+                match unboxed(interp.finish()) {
                     Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"head -c 10\" failed: reason unknown"),
                     other => panic!("finish gave {other:?}"),
                 }
@@ -6123,7 +6651,7 @@ mod tests {
             Box::new(io::sink()),
             |_| Err("Resource temporarily unavailable".to_string()),
             |interp| {
-                match interp.write(Some(&pipe_redirect("cat")), b"x\n", false) {
+                match unboxed(interp.write(Some(&pipe_redirect("cat")), b"x\n", false)) {
                     Err(Jump::Fatal(m)) => {
                         assert_eq!(m, "cannot redirect to `cat': Resource temporarily unavailable")
                     }
@@ -6137,7 +6665,7 @@ mod tests {
             Box::new(io::sink()),
             |_| Err("Resource temporarily unavailable".to_string()),
             |interp| {
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 interp.write(Some(&pipe_redirect("cat")), b"x\n", false).expect("dropped write");
                 assert_eq!(&*interp.gstr(ERRNO), "Resource temporarily unavailable");
                 assert_eq!(interp.close("cat").expect("close"), -1.0);
@@ -6159,11 +6687,11 @@ mod tests {
             Box::new(io::sink()),
             |_| Ok(PipeChild { writer: Box::new(BrokenWrite), wait: Box::new(|| Err("the command's thread stopped".into())) }),
             |interp| {
-                interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+                interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
                 interp.write(Some(&pipe_redirect("head -c 10")), b"x\n", false).expect("nonfatal write");
                 interp.write(Some(&pipe_redirect("head -c 10")), b"y\n", false).expect("remainder write");
-                interp.array_of(PROCINFO).borrow_mut().remove("NONFATAL");
-                match interp.close("head -c 10") {
+                interp.array_of(PROCINFO).borrow_mut().remove(KeyRef::of("NONFATAL"));
+                match unboxed(interp.close("head -c 10")) {
                     Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"head -c 10\" failed: Broken pipe"),
                     other => panic!("close gave {other:?}"),
                 }
@@ -6180,14 +6708,14 @@ mod tests {
         with_interp(Box::new(io::sink()), Box::new(FailWrite), |interp| {
             interp.note_diagnostic_failure();
             stderr_entry(interp, "/dev/stderr");
-            match interp.close("/dev/stderr") {
+            match unboxed(interp.close("/dev/stderr")) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"/dev/stderr\" failed: reason unknown"),
                 other => panic!("close gave {other:?}"),
             }
         });
         with_interp(Box::new(io::sink()), Box::new(FailWrite), |interp| {
             let key = format!("/dev/stderr{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             interp.set_errno("prev", Some(28));
             interp.note_diagnostic_failure();
             stderr_entry(interp, "/dev/stderr");
@@ -6211,14 +6739,14 @@ mod tests {
             stdout_entry(interp, "/dev/stdout", b"x\n");
             interp.silent_flush_stdout();
             assert_eq!(&*interp.gstr(ERRNO), "");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"/dev/stdout\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
         });
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
             let key = format!("/dev/stdout{}NONFATAL", '\x1c');
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from(key), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set(&*key, Value::Num(1.0));
             stdout_entry(interp, "/dev/stdout", b"x\n");
             interp.silent_flush_stdout();
             assert_eq!(&*interp.gstr(ERRNO), "");
@@ -6228,18 +6756,18 @@ mod tests {
         with_interp(Box::new(BrokenWrite), Box::new(io::sink()), |interp| {
             stdout_entry(interp, "/dev/stdout", b"x\n");
             interp.silent_flush_stdout();
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"/dev/stdout\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
         });
         with_interp(Box::new(FailWrite), Box::new(io::sink()), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             stdout_entry(interp, "/dev/stdout", b"x\n");
             assert_eq!(interp.fflush(Some("/dev/stdout")).expect("nonfatal"), -1.0);
-            interp.array_of(PROCINFO).borrow_mut().remove("NONFATAL");
+            interp.array_of(PROCINFO).borrow_mut().remove(KeyRef::of("NONFATAL"));
             interp.silent_flush_stdout();
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"/dev/stdout\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -6275,9 +6803,8 @@ mod tests {
         }
     }
 
-    /// An interpreter whose standard output and pipe commands
-    /// record into one ordered log: `stdout:<bytes>` for a flush
-    /// of the shared buffer, `pipe:<command>` for a pipe run.
+    /// An interpreter whose standard output and pipe commands record into one ordered log: `stdout:<bytes>` for a flush of the shared buffer, `pipe:<command>` for a pipe run.
+    /// @param log: gets both; @param run: what to do with the interpreter.
     fn with_interp_ordered(log: Rc<RefCell<Vec<String>>>, run: impl FnOnce(&mut Interp)) {
         let prog = Program {
             begin: Vec::new(),
@@ -6294,9 +6821,10 @@ mod tests {
         let path = |name: &str| PathBuf::from(name);
         let device = |_: &str| -> Option<OpenFile> { None };
         let exec_log = log.clone();
-        let exec = move |name: &str, _: Option<Vec<u8>>, _: bool| -> Result<(u8, Vec<u8>), String> {
+        // @param name: the command.
+        let exec = move |name: &str| -> Result<u8, String> {
             exec_log.borrow_mut().push(format!("pipe:{name}"));
-            Ok((0, Vec::new()))
+            Ok(0)
         };
         // A spawned pipe command records itself when it is waited
         // for, where its close stands in the order.
@@ -6313,8 +6841,18 @@ mod tests {
             })
         };
         let place = |_: usize| "cmd. line:1".to_string();
-        let host =
-            Host { stdin: &stdin, path: &path, device: &device, env: Vec::new(), exec: &exec, spawn: &spawn, place: &place, tz: None };
+        let host = Host {
+            stdin: &stdin,
+            path: &path,
+            device: &device,
+            env: Vec::new(),
+            exec: &exec,
+            write_to: &spawn,
+            read_from: &nothing_to_read,
+            place: &place,
+            tz: None,
+            chars: Chars::Text,
+        };
         let out = OrderWrite(log, "stdout", false);
         run(&mut Interp::new(&prog, &host, Box::new(out), Box::new(io::sink()), false));
     }
@@ -6351,7 +6889,7 @@ mod tests {
             pipe_entry(interp, "cat", b"y\n");
             interp.write_shared(None, b"z\n", false).expect("buffered");
             pending(interp, "bad", Box::new(OrderWrite(kept, "badfile", true)), b"x\n");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("flush to \"bad\" failed: "), "{m}"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -6366,7 +6904,7 @@ mod tests {
             interp.write_shared(None, b"z\n", false).expect("buffered");
             pending(interp, "older-bad", Box::new(OrderWrite(kept.clone(), "older", true)), b"x\n");
             pending(interp, "newer-bad", Box::new(OrderWrite(kept, "newer", true)), b"x\n");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("flush to \"newer-bad\" failed: "), "{m}"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -6380,7 +6918,7 @@ mod tests {
             interp.write_shared(None, b"z\n", false).expect("buffered");
             stderr_entry(interp, "/dev/stderr");
             interp.err_fault = true;
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert_eq!(m, "flush to \"/dev/stderr\" failed: reason unknown"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -6399,7 +6937,7 @@ mod tests {
         let log = Rc::new(RefCell::new(Vec::new()));
         let kept = log.clone();
         with_interp_ordered(log.clone(), |interp| {
-            interp.array_of(PROCINFO).borrow_mut().set(Rc::from("NONFATAL"), Value::Num(1.0));
+            interp.array_of(PROCINFO).borrow_mut().set("NONFATAL", Value::Num(1.0));
             pipe_entry(interp, "cat", b"y\n");
             interp.write_shared(None, b"z\n", false).expect("buffered");
             pending(interp, "bad", Box::new(OrderWrite(kept, "badfile", true)), b"x\n");
@@ -6434,7 +6972,7 @@ mod tests {
             pending(interp, "bad", Box::new(OrderWrite(kept, "badfile", true)), b"x\n");
             pipe_entry(interp, "cat", b"y\n");
             interp.write_shared(None, b"z\n", false).expect("buffered");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("flush to \"bad\" failed: "), "{m}"),
                 other => panic!("finish gave {other:?}"),
             }
@@ -6447,7 +6985,7 @@ mod tests {
             pending(interp, "bad", Box::new(OrderWrite(kept, "badfile", true)), b"x\n");
             pipe_entry(interp, "cat2", b"y2\n");
             interp.write_shared(None, b"z\n", false).expect("buffered");
-            match interp.finish() {
+            match unboxed(interp.finish()) {
                 Err(Jump::Fatal(m)) => assert!(m.starts_with("flush to \"bad\" failed: "), "{m}"),
                 other => panic!("finish gave {other:?}"),
             }

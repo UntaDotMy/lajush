@@ -78,6 +78,22 @@ impl Regex {
         self
     }
 
+    /// Changes the texts that the regular expression is made of.
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - Makes the new text of the old one.
+    #[must_use]
+    pub(crate) fn map_texts(mut self, change: impl Fn(&str) -> String) -> Self {
+        for piece in &mut self.pieces {
+            let (RegexPiece::Pattern(text) | RegexPiece::Literal(text)) = piece;
+            if !text.is_ascii() {
+                *text = change(text);
+            }
+        }
+        self
+    }
+
     /// Computes if the regular expression matches the given string.
     ///
     /// # Arguments
@@ -137,7 +153,9 @@ pub(crate) fn compile_regex(
 
     let re = match builder.build() {
         Ok(re) => re,
-        Err(e) => return Err(error::ErrorKind::InvalidRegexError(e, regex_str.to_string()).into()),
+        Err(e) => {
+            return Err(error::ErrorKind::InvalidRegexError(e, beginning(&regex_str)).into());
+        }
     };
 
     // Release borrow on key.0 before moving key into cache_set.
@@ -150,6 +168,22 @@ pub(crate) fn compile_regex(
     });
 
     Ok(re)
+}
+
+/// How much of a text that cannot be read as a regular expression a message shows.
+const MOST_SHOWN: usize = 200;
+
+/// Gives a text for a message: all of it, or how it begins if it is long.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+fn beginning(text: &str) -> String {
+    let mut shown: String = text.chars().take(MOST_SHOWN).collect();
+    if shown.len() < text.len() {
+        shown.push('…');
+    }
+    shown
 }
 
 fn add_missing_escape_chars_to_regex(s: &str) -> Cow<'_, str> {
@@ -235,6 +269,18 @@ pub(crate) const fn regex_char_is_special(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_shows_how_a_long_pattern_begins() {
+        let nested = "(".repeat(5000);
+        let error = compile_regex(nested, false, false).unwrap_err().to_string();
+        assert!(error.contains(&"(".repeat(MOST_SHOWN)));
+        assert!(error.len() < 2 * MOST_SHOWN, "{error}");
+        let error = compile_regex("é(".into(), false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.ends_with("'é('"), "{error}");
+    }
 
     #[test]
     fn test_add_missing_escape_chars_to_regex() {

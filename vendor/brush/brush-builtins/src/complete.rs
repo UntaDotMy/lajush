@@ -58,7 +58,6 @@ struct CommonCompleteCommandArgs {
             "default" = "Use default filename completion if no completions are generated",
             "dirnames" = "Treat completions as directory names",
             "filenames" = "Treat completions as filenames",
-            "fullquote" = "Quote completions even if they aren't file names. Not yet implemented: it's accepted and shown, but has no effect",
             "noquote" = "Suppress default auto-quotation of completions",
             "nosort" = "Do not sort completions",
             "nospace" = "Do not append a trailing space to completions at the end of the input line",
@@ -473,6 +472,21 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CompGenCommand {
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<brush_core::ExecutionResult, Self::Error> {
         let spec = self.common_args.create_spec();
+        // They run outside of a completion, without what it would tell them.
+        for (letter, _) in [("F", &spec.function_name), ("C", &spec.command)]
+            .iter()
+            .filter(|(_, given)| given.is_some())
+        {
+            writeln!(
+                context.stderr(),
+                "compgen: warning: -{letter} option may not work as you expect"
+            )?;
+        }
+        if let Some(name) = &spec.function_name
+            && context.shell.funcs().get(name).is_none()
+        {
+            writeln!(context.stderr(), "completion: function `{name}' not found")?;
+        }
         let word = self.word.as_deref().unwrap_or_default();
         let candidates = spec.generate(context.shell, word).await?;
 
@@ -520,7 +534,6 @@ pub(crate) struct CompOptCommand {
             "default" = "Use default filename completion if no completions are generated",
             "dirnames" = "Treat completions as directory names",
             "filenames" = "Treat completions as filenames",
-            "fullquote" = "Quote completions even if they aren't file names. Not yet implemented: it's accepted and shown, but has no effect",
             "noquote" = "Suppress default auto-quotation of completions",
             "nosort" = "Do not sort completions",
             "nospace" = "Do not append a trailing space to completions at the end of the input line",
@@ -538,7 +551,6 @@ pub(crate) struct CompOptCommand {
             "default" = "Use default filename completion if no completions are generated",
             "dirnames" = "Treat completions as directory names",
             "filenames" = "Treat completions as filenames",
-            "fullquote" = "Quote completions even if they aren't file names. Not yet implemented: it's accepted and shown, but has no effect",
             "noquote" = "Suppress default auto-quotation of completions",
             "nosort" = "Do not sort completions",
             "nospace" = "Do not append a trailing space to completions at the end of the input line",

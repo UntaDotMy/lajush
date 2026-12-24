@@ -1,10 +1,10 @@
 # Releases and updates
 
-Status: current for v0.0.10, except the unreleased download bound and the unreleased updater check noted below
+Status: current for v0.0.11
 Owner role: Documentation
-Review date: 18 December 2026
+Review date: 24 December 2026
 
-Releases come in three lanes, `alpha`, `beta` and `release`, built by [`release.yml`](../.github/workflows/release.yml) from a commit CI passed, each with `lajush.exe` (Windows x64), `lajush-windows-arm64.exe` (Windows arm64), `lajush-linux-x86_64` and `lajush-linux-aarch64` (Linux), the one-line installers `install.sh` and `install.ps1`, and `SHA256SUMS` covering all six files. The arm64/aarch64 assets arrive with the first release after this change; v0.0.10 carries the x64/x86_64 programs only. Every program is built and tested on a native runner of its own architecture (`windows-11-arm`, `ubuntu-24.04-arm` in CI; the release build asserts the runner architecture matches the asset), and the installer and updater each select only the native architecture's asset and refuse any other architecture. There is no macOS asset; macOS is not supported and `install.sh` refuses there. macOS support is outside the product scope, not a known limitation or release gate. `lajush --version` names the build: `lajush 0.0.1 (alpha 7, abc1234)`, `(release, …)`, or `(dev)` for a source build.
+Releases come in three lanes, `alpha`, `beta` and `release`, built by [`release.yml`](../.github/workflows/release.yml) from a commit CI passed, each with `lajush.exe` (Windows x64), `lajush-windows-arm64.exe` (Windows arm64), `lajush-linux-x86_64` and `lajush-linux-aarch64` (Linux), the one-line installers `install.sh` and `install.ps1`, and `SHA256SUMS` covering all six files, and `lajush.sigstore.json`, their build provenance. The arm64/aarch64 programs and the provenance are there from v0.0.11 on; v0.0.10 has the x64/x86_64 programs only. Every program is built and tested on a native runner of its own architecture (`windows-11-arm`, `ubuntu-24.04-arm` in CI; the release build asserts the runner architecture matches the asset), and the installer and updater each select only the native architecture's asset and refuse any other architecture. There is no macOS asset; macOS is not supported and `install.sh` refuses there. macOS support is outside the product scope, not a known limitation or release gate. `lajush --version` names the build: `lajush 0.0.1 (alpha 7, abc1234)`, `(release, …)`, or `(dev)` for a source build.
 
 ## Build provenance attestation
 
@@ -131,6 +131,22 @@ A single-file install keeps updating in place: the checked download waits beside
 `lajush install` writes the launcher's path into each client's settings, so clients keep launching the current version across updates; `lajush uninstall` takes those entries out again and leaves the install itself on disk. For a clean removal use the installer's uninstall mode (see the README): it runs `lajush uninstall`, then removes the launcher, `<prefix>/lib/lajush`, lajush's own `bash`/`sh` copies, the PATH entry and temporary output. By hand: delete `<prefix>/lib/lajush`, the launcher, and the `bash`/`sh` copies beside it. A single-file install still updates the old way: the download waits beside the program as `lajush.exe.update`, and the next server start puts it in the program's place once no other process runs the same program file.
 
 By default (`LAJUSH_RELAY=off` turns it off), `lajush mcp` is a relay to a core of its own and moves to an update without a restart. The first core runs in the relay process when it would run the relay's own program file, shell included — there is no worker process, so a hard crash, abort or self-kill in a command ends the whole MCP session (see Known limitations in the README); from the launcher, whose core is the pointer's binary, and for every core moved to, the core is a child `lajush core` process: once the pointer names a new version, the next request made while no reply is awaited goes to a new core run from that version's binary; a version that waits already when the relay starts is moved to on the client's first request, and a core that does not answer within `LAJUSH_READY_MS` is passed over. Earlier cores stay, so files their replies named stay readable and their background work goes on, at most two of them beside the current core: moving to a further update ends and waits for the oldest, whose background work ends with it, and an old core that dies on its own is reaped on the next request; answers kept in memory start again, and the client keeps the tool list it read first. `LAJUSH_SHARED=on` comes first.
+
+## v0.0.11 status
+
+- What v0.0.10 left open and v0.0.11 closes: a busy command can be stopped,
+  by its time limit, by a cancelled call or by `kill %1`; a command that ends
+  itself no longer ends the server; `patch`, `tar` and `unzip` write nothing
+  outside their folder; `lajush update` checks where a release was built.
+- What stays: the limits that the README names. A program that has detached
+  itself can outlive a server that is killed with `KILL`, and commands share
+  the server's process.
+- Speed, answers and the comparison with fastsh v2.0.3 are measured in every
+  CI run; [Benchmark](benchmark.md) has the numbers of the release, those
+  that were lost included.
+- Endurance: every CI run ends with 20,000 commands on each arm64 system,
+  after which no process may be left and memory may not have grown. A soak
+  of 24 hours has not been run.
 
 ## v0.0.10 status: fixed, not fixed, and qualified
 

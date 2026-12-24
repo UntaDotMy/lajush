@@ -33,6 +33,8 @@ pub(crate) enum Ended {
     Exited(u8),
     /// By this signal.
     Killed(i32),
+    /// It is a built-in that failed with this error, such as one in writing what it had to say.
+    Failed(String),
     /// It did not start: the status for that, and why.
     NotRun(u8, String),
     /// It did not start because its arguments are too long for the system.
@@ -51,8 +53,9 @@ pub(crate) fn is_process<SE: ShellExtensions>(shell: &Shell<SE>, name: &str) -> 
 /// Runs a program, or the built-in that stands for one, and waits for it: never a function, nor a built-in only a shell has.
 /// @param shell: the shell it runs in; @param params: its open files; @param words: its name and arguments.
 pub(crate) async fn run<SE: ShellExtensions>(shell: &mut Shell<SE>, params: ExecutionParameters, words: Vec<String>) -> Ended {
+    crate::stop::check();
     if let Err((status, why)) = findable(shell, &words[0]) {
-        return Ended::NotRun(status, why.to_owned());
+        return Ended::NotRun(status, why);
     }
     let own = shell.builtins().get(&words[0]).is_some_and(|b| b.is_enabled());
     let name = words[0].clone();
@@ -151,6 +154,7 @@ fn ended(status: u8, own: bool) -> Ended {
 fn not_run(e: &brush_core::Error) -> Ended {
     match e.kind() {
         ErrorKind::CommandNotFound(_) | ErrorKind::ProgramNotFound(..) => Ended::NotRun(NOT_FOUND, "No such file or directory".to_owned()),
+        ErrorKind::BuiltinError(..) => Ended::Failed(e.to_string()),
         ErrorKind::FailedToExecuteCommand(_, e) if is_too_long(e) => Ended::TooLong,
         ErrorKind::FailedToExecuteCommand(_, e) if is_shortage(e) => Ended::Busy(os_error_text(e)),
         ErrorKind::FailedToExecuteCommand(_, e) => Ended::NotRun(CANNOT_INVOKE, os_error_text(e)),

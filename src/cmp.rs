@@ -7,7 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use brush_core::rawbytes;
 use memchr::memchr_iter;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, fill, os_error_text};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, fill, os_error_text};
 use crate::getopt::{Item, Spec, scan};
 use crate::ls::quotef;
 use crate::stop::Watched;
@@ -193,11 +193,11 @@ impl Input {
         if let Some(reader) = io.device(name) {
             return Ok(Self { reader, file: None, is_folder: false });
         }
-        let path = io.path(name);
+        let path = io.followed(name);
         if path.is_dir() {
             return Ok(Self { reader: Box::new(io::empty()), file: None, is_folder: true });
         }
-        let file = File::open(path)?;
+        let file = File::open(&path).about_file(&path)?;
         Ok(Self { file: Some(file.try_clone()?), reader: Box::new(Watched(file)), is_folder: false })
     }
 
@@ -360,7 +360,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Err(Fault::Write(e)) => io.complain_out("cmp", &e),
         Err(Fault::Read(_, e)) if o.mode == Mode::Silent && e.kind() == io::ErrorKind::NotFound => {}
         Err(Fault::Read(at, e)) => {
-            let message = format!("{}: {}", quotef(&rawbytes::encode(&o.names[at])), os_error_text(&e));
+            let message = format!("{}: {}", quotef(&o.names[at]), os_error_text(&e));
             let _ = io.out.flush();
             io.complain("cmp", &message);
         }

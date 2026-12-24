@@ -149,7 +149,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
 /// * `path` - Where it is.
 fn shown(path: &Path) -> String {
     let path = brush_core::sys::fs::shell_path(path.to_path_buf());
-    path.to_string_lossy().into_owned()
+    brush_core::rawbytes::path_text(&path).into_owned()
 }
 
 /// Returns the command that has the shell remember where a program is.

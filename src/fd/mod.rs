@@ -5,18 +5,21 @@ mod filter;
 mod flags;
 mod run;
 
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::{ExecutionResult, Shell, rawbytes};
+use brush_core::rawbytes::{self, path_text};
+use brush_core::{ExecutionResult, Shell};
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::{DirEntry, Error, WalkBuilder};
 
 use self::filter::{Filter, Seen};
 use self::flags::{Asked, Options, Strip};
+use crate::builtin_io::slashed;
+use crate::text_out::TextOut;
 use crate::walk::{Plan, Root, Want, broken_link};
 
 /// The `fd` builtin.
@@ -92,7 +95,7 @@ fn complain<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, message: &s
 /// The shell in the folder that `-C` names, if it does. @param context: the running command. @param o: what is asked for.
 fn elsewhere<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> Result<Option<Shell<SE>>, String> {
     let Some(base) = &o.base else { return Ok(None) };
-    let path = context.shell.absolute_path(base);
+    let path = context.absolute_path(base);
     if !path.is_dir() {
         return Err(format!("The '--base-directory' path {base:?} is not a directory."));
     }
@@ -203,8 +206,8 @@ fn roots<SE: ShellExtensions>(shell: &Shell<SE>, o: &Options, say: impl Fn(&str)
         }
         let path: PathBuf = path.components().collect();
         let shown = match name.as_str() {
-            _ if o.absolute && cfg!(unix) => path.canonicalize().unwrap_or_else(|_| path.clone()).to_string_lossy().into_owned(),
-            _ if o.absolute => path.to_string_lossy().replace('\\', "/"),
+            _ if o.absolute && cfg!(unix) => path_text(&path.canonicalize().unwrap_or_else(|_| path.clone())).into_owned(),
+            _ if o.absolute => slashed(&path_text(&path)).into_owned(),
             "." => "./".to_owned(),
             "-" => "./-".to_owned(),
             name => name.to_owned(),
@@ -300,7 +303,7 @@ fn global_rules<SE: ShellExtensions>(shell: &Shell<SE>) -> Option<PathBuf> {
 
 /// Writes the names. @param context: the running command. @param o: how. @param found: the names. @returns the status.
 fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options, found: &[Found]) -> u8 {
-    let mut out = BufWriter::with_capacity(64 * 1024, context.stdout());
+    let mut out = TextOut::with_capacity(64 * 1024, context.stdout());
     let separator = o.separator.as_deref();
     let format = o.format.as_deref().map(run::Template::new);
     let end = if o.print0 { "\0" } else { "\n" };

@@ -11,50 +11,46 @@
   <a href="CONTRIBUTORS.md"><img alt="3 contributors" src="https://img.shields.io/badge/contributors-3-blue"></a>
 </p>
 
-> **Work in progress (v0.0.10).** v0.0.10 is the current build of the `release` lane ([releases](https://github.com/UntaDotMy/lajush/releases)); see [Known limitations](#known-limitations) below, the [v0.0.10 release notes](release-notes/v0.0.10.md) and the [changelog](CHANGELOG.md). Interfaces, output and numbers below may change.
+**A fast command runner for AI agents.** One native program runs bash command lines for Claude Code, Codex, Cursor and other agents, on Windows and Linux. It needs no Git Bash and no WSL, starts no process for the usual tools, and gives the agent only what it can use.
+
+- **Fast.** The shell stays warm inside the server, and `grep`, `sed`, `awk`, `jq`, `find`, `tar` and some ninety more tools run in it.
+- **Exact.** Answers are checked in CI against recordings of bash 5.2 and the GNU tools themselves: [how](#how-it-is-checked).
+- **Sparing with tokens.** An output comes back whole when it is useful, repeated lines and repeated answers do not, and secrets are redacted.
+- **Tidy.** Two MCP tools, one file, no runtime to install, and no processes left behind.
 
 ![lajush run and run_batch in a terminal](docs/demo.svg)
 
-[![Watch the silent 18-second lajush demo: warm MCP speed and capped output](site/assets/video/lajush-poster.png)](https://untadotmy.github.io/lajush/assets/video/lajush.mp4)
-
-Silent 18-second demo (no audio): warm MCP `true` p50 0.073 ms, capped
-output 588,895 B → 4,218 B. Select the poster to open the MP4.
-
-A fast, native command runner for AI agents on Windows (and, newer, Linux). One Rust executable runs bash command lines in a bash-compatible shell kept warm in the MCP core process itself (no worker process), with built-ins that start no new process per command, and serves them over MCP as two tools, `run` and `run_batch`.
+[Install](#install) · [Use](#use) · [Speed](#speed) · [How it is checked](#how-it-is-checked) · [Limits](#known-limitations) · [Documentation](docs/index.md) · [Changelog](CHANGELOG.md)
 
 ## Install
 
-Windows x64/arm64 and Linux x86_64/aarch64 from the next release; the one-liners below are still pinned to v0.0.10, which carries Windows x64 and Linux x86_64 only, so do not use them on arm64/aarch64 until the pin moves to a release with the arm64 assets (the v0.0.10 Linux installer refuses aarch64, and its Windows installer would fetch the x64 program). **macOS is not supported**: there is no macOS release asset, and the installer refuses on macOS instead of guessing. macOS support is outside the product scope, not a known limitation or release gate. The Linux programs need glibc 2.35 or newer on both architectures (built on the oldest supported Ubuntu runners; the release workflow asserts no newer `GLIBC_` symbol). The installer picks the asset for the native architecture and refuses any other architecture instead of guessing; the built-in updater likewise only ever downloads its own architecture's asset.
+Windows (x64, arm64) and Linux (x86_64, aarch64, glibc 2.35 or newer). macOS is not supported. Installing and updating need no GitHub account, no sign-in and no GitHub CLI.
 
-One line, Linux:
+Linux:
 
 ```
 sh -c 'set -eu; b=${LAJUSH_BOOTSTRAP_BASE_URL:-https://github.com/UntaDotMy/lajush/releases/download/v0.0.10}; case "$b" in https://*|file://*) ;; *) echo "lajush installer: refusing non-HTTPS bootstrap URL: $b" >&2; exit 1;; esac; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; dl(){ dl_t=$(date +%s); dl_s=0; dl_n=0; while [ "$dl_n" -lt 100 ]; do dl_n=$((dl_n+1)); dl_r=$((1800-($(date +%s)-dl_t))); [ "$dl_r" -le 0 ] && return 1; dl_b=0; [ -f "$2" ] && dl_b=$(wc -c < "$2"); if curl -fsSL --proto "=https,file" --proto-redir "=https" --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time "$dl_r" --continue-at - -o "$2" "$1"; then return 0; fi; dl_a=0; [ -f "$2" ] && dl_a=$(wc -c < "$2"); if [ "$dl_a" -gt "$dl_b" ]; then dl_s=0; else dl_s=$((dl_s+1)); [ "$dl_s" -ge 6 ] && return 1; fi; sleep 1; done; return 1; }; dl "$b/install.sh" "$d/install.sh"; dl "$b/SHA256SUMS" "$d/SHA256SUMS"; e=$(awk "\$2==\"install.sh\"||\$2==\"*install.sh\"{print tolower(\$1);c++} END{if(c!=1)exit 1}" "$d/SHA256SUMS") || { echo "lajush installer: SHA256SUMS does not list install.sh exactly once; nothing run" >&2; exit 1; }; a=$({ sha256sum "$d/install.sh" 2>/dev/null || shasum -a 256 "$d/install.sh"; } | awk "{print \$1}"); [ -n "$a" ] && [ "$a" = "$e" ] || { echo "lajush installer: SHA-256 mismatch for install.sh; nothing run" >&2; exit 1; }; m=${LAJUSH_MODE:-install}; if [ -n "${LAJUSH_BOOTSTRAP_BASE_URL:-}" ] && [ -z "${LAJUSH_RELEASE_BASE_URL:-}" ]; then LAJUSH_RELEASE_BASE_URL=$b; export LAJUSH_RELEASE_BASE_URL; fi; if [ "$m" = install ] && [ -z "${LAJUSH_VERSION:-}" ]; then LAJUSH_VERSION=v0.0.10; export LAJUSH_VERSION; fi; sh "$d/install.sh" "$m"'
 ```
 
-One line, Windows (PowerShell):
+Windows (PowerShell):
 
 ```
 & { $ErrorActionPreference='Stop'; $b=if($env:LAJUSH_BOOTSTRAP_BASE_URL){$env:LAJUSH_BOOTSTRAP_BASE_URL.TrimEnd('/')}else{'https://github.com/UntaDotMy/lajush/releases/download/v0.0.10'}; if($b -notmatch '^(https|file)://'){throw "lajush installer: refusing non-HTTPS bootstrap URL: $b"}; $m=if($env:LAJUSH_MODE){$env:LAJUSH_MODE}else{'install'}; $oldVersion=$env:LAJUSH_VERSION; $oldBase=$env:LAJUSH_RELEASE_BASE_URL; $d=Join-Path ([IO.Path]::GetTempPath()) ('lajush-bootstrap-'+[Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d|Out-Null; try{ function dl($f){ $dst=Join-Path $d $f; if($b -like 'file://*'){Copy-Item -LiteralPath (Join-Path ([Uri]$b).LocalPath $f) -Destination $dst; return}; $curl=Join-Path $env:SystemRoot 'System32\curl.exe'; if(-not (Test-Path -LiteralPath $curl -PathType Leaf)){throw "lajush installer: curl.exe is required (expected at $curl)"}; $t=Get-Date; $s=0; for($n=1; $n -le 100; $n++){ $r=1800-[int]((Get-Date)-$t).TotalSeconds; if($r -le 0){break}; $before=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; & $curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time $r --continue-at - -o $dst "$b/$f"; if($LASTEXITCODE -eq 0){return}; $after=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; if($after -gt $before){$s=0}else{$s++; if($s -ge 6){break}}; Start-Sleep -Seconds 1 }; throw "lajush installer: could not download $f (curl exit $LASTEXITCODE)" }; dl 'install.ps1'; dl 'SHA256SUMS'; $entries=@(Get-Content -LiteralPath (Join-Path $d 'SHA256SUMS')|Where-Object{$_ -match '^([0-9a-fA-F]{64})\s+\*?install\.ps1\s*$'}); if($entries.Count -ne 1){throw 'lajush installer: SHA256SUMS does not list install.ps1 exactly once; nothing run'}; $expected=($entries[0]-split '\s+')[0]; $actual=(Get-FileHash -LiteralPath (Join-Path $d 'install.ps1') -Algorithm SHA256).Hash; if($actual -ine $expected){throw 'lajush installer: SHA-256 mismatch for install.ps1; nothing run'}; if($env:LAJUSH_BOOTSTRAP_BASE_URL -and -not $env:LAJUSH_RELEASE_BASE_URL){$env:LAJUSH_RELEASE_BASE_URL=$b}; if($m -eq 'install' -and -not $env:LAJUSH_VERSION){$env:LAJUSH_VERSION='v0.0.10'}; & ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $d 'install.ps1')))) $m } finally{ $env:LAJUSH_VERSION=$oldVersion; $env:LAJUSH_RELEASE_BASE_URL=$oldBase; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
 ```
 
-The one-liners are pinned to the published v0.0.10 release. Each downloads the installer script and `SHA256SUMS` from that release into a temporary directory, verifies the script against `SHA256SUMS`, and runs the script only when the checksum matches exactly once; a missing, duplicated or mismatching entry aborts before anything runs. Install mode also pins the program to v0.0.10 unless `LAJUSH_VERSION` is already set. Update and uninstall use the same line with a mode: prefix `LAJUSH_MODE=update` (or `uninstall`) on Linux, or set `$env:LAJUSH_MODE='update'` (or `'uninstall'`) first on Windows. Update moves to a newer release of the installed lane through `lajush update`, with a checksum-verified download as fallback; `lajush update --rollback` returns to the previous version. Uninstall is clean: the program, its version directory, the PATH entry and temporary output all go; a `bash`/`sh` file beside the launcher is removed only when it is byte-identical to lajush, so own files stay.
+Each line fetches the installer and `SHA256SUMS` of one published release, checks the one against the other and runs nothing if they do not match. The installer checks the program in the same way, puts it in `~/.local/bin` or `%LOCALAPPDATA%\lajush\bin`, and adds lajush to the agent clients it finds. Restart them afterwards.
 
-The installer verifies the downloaded program against the release `SHA256SUMS` before installing anything (a missing or mismatching checksum aborts and leaves any existing install untouched), puts the launcher in `<prefix>/bin` (`~/.local/bin` on Linux, `%LOCALAPPDATA%\lajush\bin` on Windows) with each version under `<prefix>/lib/lajush/<tag>` plus `current`/`previous` pointers, adds `<prefix>/bin` to the PATH, and runs `lajush install` to set up agent clients. `LAJUSH_VERSION=vX.Y.Z` pins a different release. `LAJUSH_PREFIX` sets the install prefix (default `~/.local` on Linux, `%LOCALAPPDATA%\lajush` on Windows); set the same value for update and uninstall so they address that install. `LAJUSH_FORCE_DOWNLOAD=1` makes installer update mode download the release directly instead of delegating to the installed program's `lajush update`; the download is still checksum-verified. `LAJUSH_NO_CLIENT_INSTALL=1` and `LAJUSH_NO_PATH=1` opt out of those steps. `LAJUSH_BOOTSTRAP_BASE_URL` overrides the pinned download base for a trusted mirror or testing and must be an `https://` or `file://` URL. Restart agent clients afterwards.
+| To | On Linux and Windows |
+|---|---|
+| see first what would change | `lajush install --dry-run` |
+| update | `lajush update` (also done by itself in the background) |
+| go back to the version before | `lajush update --rollback` |
+| take it out of the clients | `lajush uninstall` |
+| remove it altogether | the line above with `LAJUSH_MODE=uninstall` before it (PowerShell: `$env:LAJUSH_MODE='uninstall'` first) |
 
-Trust note: verification proves the installer script matches the `SHA256SUMS` published in the same pinned release, so a tampered or corrupted script asset, or a mismatched pair, fails closed. It does not prove the release itself: `SHA256SUMS` is unsigned and comes from the same origin, so the remaining trust is in the copied one-liner, TLS, the hosting service and the release publisher. A fully compromised release whose script and `SHA256SUMS` were replaced consistently would still verify. For a stronger check, compare the script checksum against a value obtained through an independent trusted channel before running it.
+Both lines name v0.0.10, the newest published release when this was written. It has programs for x64 only; `lajush update` then brings the newest version.
 
-Installing and updating need no GitHub account, no sign-in and no GitHub CLI.
-
-Build provenance: from v0.0.11 on, every release carries `lajush.sigstore.json`, the GitHub artifact attestation (SLSA build provenance) of all its files, which the release workflow signs before the release is published. `lajush update` and the automatic updates check it themselves: an update that this repository's release workflow did not build is refused before its program is downloaded. An installed lajush checks any file of a release the same way, with `lajush verify lajush.sigstore.json <file>...`. With the GitHub CLI, signed in, a file can also be checked without lajush:
-
-```sh
-gh attestation verify <file> -R UntaDotMy/lajush --signer-workflow UntaDotMy/lajush/.github/workflows/release.yml
-```
-
-The pinned v0.0.10 release predates attestation and has none, so the command above fails for its assets; that is expected, not a sign of tampering. The installer scripts check `SHA256SUMS` only.
-
-The manual steps below still work as a fallback. A program kept outside a `bin` directory (such as `C:\tools\lajush`) stays single-file and does not move into the `bin`/`lib` layout. On Linux `lajush install` finds the clients' folders from `HOME` (and `XDG_CONFIG_HOME`).
+[Releases and updates](docs/releases.md) has the variables of the installer (another version, another folder, no changes to clients) and what is checked at each step.
 
 ### Let your AI agent install it
 
@@ -96,117 +92,124 @@ and confirm its `OK` line, place it in a stable directory on `PATH` as
 
 Install adds lajush as an MCP server to every agent client it finds ([the list](docs/clients.md)), with a rule telling agents to use it and, where the client takes one, a hook that turns the client's own shell off, in every project. `lajush.exe uninstall` gives each file back as it was. [Agent clients](docs/clients.md) has the details, ZCode's hook switch included.
 
+### Where a release comes from
+
+From v0.0.11 on, every release carries `lajush.sigstore.json`, the signed build provenance of all its files. `lajush update` checks it by itself and refuses a program that this repository's release workflow did not build. An installed lajush checks any file of a release with `lajush verify lajush.sigstore.json <file>...`; with the GitHub CLI, signed in, it goes without lajush:
+
+```sh
+gh attestation verify <file> -R UntaDotMy/lajush --signer-workflow UntaDotMy/lajush/.github/workflows/release.yml
+```
+
+The installer scripts check `SHA256SUMS` only.
+
 ## Use
 
+### From an agent
+
+A client starts lajush as `lajush mcp`; `lajush install` sets that up. Each command gets a fresh shell, so `cd` and variables do not carry over to the next call.
+
+| Tool | Takes | Gives |
+|---|---|---|
+| `run` | `command`, and if needed `cwd` and `timeout_ms` (120 seconds by default) | stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]` |
+| `run_batch` | `commands`, run side by side, and if needed `cwd`, `timeout_ms`, `fail_fast` and `after` (which earlier commands each one waits for) | each command's part in the order given, then a `[batch: …]` summary |
+
+What keeps a reply short, and still enough to go on with:
+
+- **Up to 30,000 bytes come back whole**, so the agent need not ask again. A longer output comes back as its first and last lines, a summary of the files, errors and warnings between them, and the command that prints the next part.
+- **Routine lines are counted.** Eight or more lines in a row such as `test … ok` become the first of them and a count. A line that names an error or a warning never does.
+- **What the agent has seen is not sent again.** The same command with the same result gives a `[same output as …]` note, and with a slightly different one only the lines that changed.
+- **Secrets are redacted.** What looks like a token, a key or a password comes back as `[redacted]`.
+
+[Configuration](docs/configuration.md) turns each of them off, and the [MCP reference](docs/mcp.md) has the rules in full, with serving over HTTP and one core for several clients.
+
+### From a terminal
+
 ```
-lajush run [option]... <command>    run one bash command line and exit with its status
-lajush run_batch [option]... <command>...    run several side by side; report each
-lajush mcp             serve MCP on stdin/stdout (tools: run, run_batch)
-lajush update          put a newer release of this build's lane in place now
-lajush install [--dry-run] [client...]    add the MCP server to the agent clients here
-lajush uninstall [--dry-run] [client...]  take it out of them again
-lajush usage <transcript.jsonl>...    count a Claude Code session's tokens, calls per prompt, tool result bytes, repeated calls
-lajush verify <attestation> <file>... check that this repository's release workflow built a release's files
-lajush hook <client>   answer a client's shell-tool hook: deny the call, pointing at `run`
-lajush --version       print the version, lane and build
+lajush run [option]... <command>          run one bash command line and exit with its status
+lajush run_batch [option]... <command>... run several side by side; report each
+lajush mcp                                serve MCP on stdin/stdout
+lajush install | uninstall [--dry-run] [client...]
+lajush update [--rollback]
+lajush verify <attestation> <file>...     check that a release's files were built here
+lajush usage <transcript.jsonl>...        count a Claude Code session's tokens and calls
 ```
 
-`lajush run` writes the command's output with secret-shaped values redacted by default (`LAJUSH_REDACT_SECRETS=off` restores byte-for-byte output; `--cap 0` is uncut and unredacted); a stream of up to `--cap` bytes (30,000 by default) is written whole, and of a longer one the first and last parts (8000 bytes at most), with a line naming a file that holds all of it as returned. On Windows it runs the command in lajush's own process, contained in a job so work it left running is ended when lajush exits, and a command that kills its own shell (`kill -9 $$`) gets status 137. A hard crash or abort of that process is not turned into 137: the native termination status stands and final output may be lost, though the job still ends the process tree. `LAJUSH_FORCE_WORKER=1` runs it in a worker process instead, as it does on Linux. It takes `--cwd`, `--cap` (`0` keeps everything, uncut), `--timeout-ms`, and `--file <path>` for a command line longer than the system lets one argument be (about 128 KiB on Linux); `lajush run --help` lists them. The command gets lajush's standard input. `lajush run_batch` runs several command lines side by side, each in a fresh shell in a pool of warm workers reused across the batch, and reports each part in order with its exit status (secret-shaped values in the echoed command headers are redacted by default, as output is), then a `[batch: ...]` summary; work left in the background ends when the batch ends, and its commands get no standard input.
+The program is a `bash` too: under that name it takes `-c`, a script or standard input ([bash.exe](docs/bash-exe.md)). The [command-line reference](docs/cli.md) has every option and exit status.
 
-An MCP client starts it as `lajush.exe mcp`. The `run` tool takes `command`, and optionally `cwd` and `timeout_ms`. It replies with stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]`. Each call gets a fresh shell. Calls sent together run side by side, up to `LAJUSH_MAX_CALLS` commands at once (one per logical processor by default); later calls wait their turn in a queue of at most four times that many calls, and a call past that is refused with an error at once. `run_batch` takes `commands`, a list of command lines run side by side, with an optional shared `cwd` and `timeout_ms`, `fail_fast` (do not start what still waits once one fails) and `after` (for each command, the numbers of earlier commands it waits for; one waiting on a command that did not exit 0 is not run); it replies with each command's part in the order given, then a `[batch: …]` summary, and is an error only when no command exited 0. Replies leave out colour codes and text a carriage return overwrites. A stream of up to `LAJUSH_OUTPUT_CAP` bytes (30,000 by default) comes back whole. A longer one keeps its first and last lines, 8000 bytes at most, and a `[... lines A-B of N cut, A-C next: <command> ...]` line gives the command that prints the next part, as much as a reply shows whole, from a file holding all of it. In a stream past 4096 bytes, eight or more routine lines in a row (`test … ok`, `Compiling …`, or one line that repeats) become the first of them and a count; `LAJUSH_FOLD=off` shows them all. One reply holds at most 48,000 bytes of output; when the streams of a call or a batch pass that together, the longest are cut first. The files go in `LAJUSH_OUTPUT_DIR` (default `%TEMP%\lajush-output`), hold at most `LAJUSH_OUTPUT_FILE_CAP` bytes each (16 MiB by default) and `LAJUSH_OUTPUT_TOTAL_CAP` bytes together (256 MiB by default; the oldest go first). They survive the server or command ending, so a file a reply named can still be read in a later session; a later start removes ones older than a day and bounds the total, oldest first. That retention is best-effort, not a promise a file is there for a day. A cut output also gets `[summary: …]` lines when its lines name files or hold error or warning lines (none for plain numbers such as `seq`): the files named, with counts, and the error and warning lines counted, at most five quoted with their line numbers from the part cut, errors first and spread over that part so a middle error is shown. When a command run again in the same folder gives the same status and output as last time, and that output is at least `LAJUSH_SAME_MIN` bytes (4096 by default; `off` turns this off), the reply carries a `[same output as …]` note naming a file that holds it instead of the output; asked for once more, the output comes. When it gives a different stdout instead and the lines that changed (two lines around each, as unified-diff hunks) are under half of it and smaller than the reply they replace, the reply carries those lines under a `[stdout changed since …]` line naming a file that holds all of it, including when the output was cut both times and the change sits in the cut middle (the whole kept files are compared, up to 4 MiB and 100,000 lines each). When the changed lines cannot be shown and the output is cut, a notice that it changed, or that the cut part could not be compared, stands above the cut output instead of repeating the same head and tail silently. `LAJUSH_DELTA=off` turns the changed lines off (the notice stays); `LAJUSH_SAME_MIN=off` turns both notes off. A pipeline of plain words joined by `|`, made of read-only built-ins (`cat`, `head`, `tail`, `wc`, `grep`, `sort`, `uniq`, `cut`, `tr`, `seq`, `echo`, `sed -n N,Mp`, `rev`, `strings`, `cmp`, `diff`, `column`, `file`, `od`, `tac`, `base64`, the `*sum` checksums without `-c`, and `jq` or `yq` with a filter that reads no clock, environment or further input) reading at least one existing file, is answered from memory while each file is still the same file with the same size and times (`· cached` in the status line); a file written in the last two seconds is never cached, identical calls running together share one run, and `LAJUSH_CACHE=off` turns this off. When the server ends it writes one line to stderr counting its calls, cached answers, notes and deltas, its guesses at each next `run` call (the call that followed the same one last time; none is run, they are only counted: how many were right, and how many of those the cache could have answered ahead), and the bytes commands wrote against the bytes it sent.
+### From source
 
-`lajush mcp --http 127.0.0.1:<port>` serves the same tools over MCP's Streamable HTTP transport at `http://127.0.0.1:<port>/mcp`, for clients that reach a server by URL: each session (begun by `initialize`, named in the `Mcp-Session-Id` header) is a server of its own over a core of its own, whose shell runs in the HTTP server process — so its version is the server's until the server is restarted after an update, a request is answered in the response body, and no server-sent stream is offered. It serves this computer only: the address must be a loopback one, a request with an `Origin` other than `localhost` or a loopback address is refused, and every request needs `Authorization: Bearer <token>`, the token in `LAJUSH_HTTP_TOKEN` or, when that is not set, one printed on stderr at start. At most 64 sessions live at once (a further `initialize` gets `503` with `Retry-After`), and a session idle for 30 minutes (`LAJUSH_HTTP_IDLE_MS` sets the idle time) is ended when the next message is posted; a session with a request still running is never expired.
+`cargo build --release`, with Rust 1.99.0 and a C compiler.
 
-With `LAJUSH_SHARED=on`, `lajush mcp` becomes a thin relay to one core shared by every client started the same way: the same program file, user, elevation and environment, which together name the core's pipe (`LAJUSH_PIPE` names it instead). The first client starts the core; answers kept in memory serve every client, while each client keeps its own same-output notes, runs commands without `cwd` in the folder it was started in (a relative `cwd` is taken from there), and runs as many commands at once as its own `LAJUSH_MAX_CALLS` allows. Commands run with the environment of the client that started the core, so clients share a core only when their environments match, unless `LAJUSH_PIPE` joins them. The pipe admits only the user (at high integrity when elevated) and no remote client, and a client talks only to a core that runs the same program file. The core ends once no client has been connected for `LAJUSH_CORE_IDLE_MS` (ten minutes by default).
+## Speed
 
-Build from source with `cargo build --release` (Rust 1.99.0 and a C compiler).
+lajush answers a small call through its server in well under a millisecond, for nothing has to be started. Measured on GitHub's Windows runner with the same work given to each, in milliseconds (median; less is better):
 
-## With and without lajush
+| Work | lajush | fastsh 2.0.3 | Git Bash |
+|---|---:|---:|---:|
+| search a repository, few hits | 36 | **1.8** | 275 |
+| search a repository, count hits | 37 | **6.8** | 290 |
+| files that hold a word | 35 | **2.6** | 280 |
+| find files by name | 21 | **16** | 128 |
+| list a folder | **1.1** | 2.4 | 65 |
+| read part of a long file | **0.8** | 2.2 | 44 |
+| read the end of a log | **0.6** | 1.6 | 42 |
+| count errors in a log | **3.7** | 8.0 | 70 |
+| most frequent path in a log | **36** | 114 | 148 |
+| sum a column of a log | **35** | 143 | 135 |
+| sort and count a log | **46** | 294 | 424 |
+| compare two files | **0.9** | 2.0 | 64 |
+| a loop in the shell | 5.0 | **4.5** | 59 |
+| git status | **45** | 54 | 69 |
+| git log | **42** | 49 | 60 |
+| a job left in the background | **103** | 159 | 5,053 |
+| long output | **8.7** | 177 | 52 |
+| ten commands at once | **236** | 604 | 2,584 |
+| a new server's first search | **46** | 91 | 272 |
 
-Historical benchmark figures in this section describe the versions and dates named with them; they do not describe unreleased changes.
+A search that changes nothing is not all that counts. After another program had written to a file, lajush and Git Bash gave the new answer every time; fastsh 2.0.3 gave the old one, 5 times of 5, where the program still held the file open. `tools/bench_rivals.py` repeats the run, and CI does so for every pull request.
 
-Times from [one benchmark run](docs/benchmark.md) of lajush v0.0.1 on 10 Dec 2026 (median of 7 rounds) on a GitHub Windows runner, ms per command, tool time only. The two "without" columns start a new Git Bash or `pwsh` process for each command and time it to its exit.
+On Linux, against the native programs over 2,000 files (best time, milliseconds):
 
-| | Without: new Git Bash process | Without: new `pwsh` process | With lajush |
-|---|---|---|---|
-| `true` (the cost of a call) | 36.8 | 275 | 0.25 |
-| Small commands (`head`, `grep`, `sed -n 5p`, `ls`) | 43–56 | 340–410 | 0.35–0.40 |
-| Over 105,000 lines (`wc`, `grep -c`, `awk`) | 45–64 | 590–1,600 | 0.5–30 |
+| | lajush 0.0.11 | lajush 0.0.10 | native |
+|---|---:|---:|---:|
+| `grep -rn needle src` | 10 | 20 | 32 |
+| `grep -rn TODO src` (3,463 hits) | 12 | 37 | 19 |
+| `wc -l src/*/*` | 21 | 50 | 32 |
+| `du -sh /usr/lib` | 17 | 51 | 29 |
+| `sort -n`, 400,000 lines | 93 | 547 | 155 |
+| `awk '{c[$2]++}'`, 10 MB | 40 | 101 | 48 (mawk) |
+| `find /usr/share -name '*.txt'` | 27 | 66 | 33 |
 
-lajush won all 28 rows of that run, against fastsh v1.4.2 and warm PowerShell too. These are that run's numbers (lajush 0.0.1, fastsh v1.4.2), not a current-version claim; the pinned fastsh v1.5.0 comparison for v0.0.10 is summarised below. `run_batch` also runs several commands side by side in one tool call.
+Not everything is faster there: a new `lajush run` takes 1 to 2 ms more to start than `bash -c`, and `cat`, `tar` and the checksums over large files take longer than the native ones. [The benchmark](docs/benchmark.md) has the method and all rows, those lost too.
 
-### Against fastsh
+## How it is checked
 
-fastsh (QwinkleTee/fastsh) is a Windows-only command runner and MCP server. In the pinned v0.0.10 benchmark (bench run 49633653526, 15 Dec 2026 UTC, Windows runner, n=1000 per lane/command, 32,000 samples, 0 failures), lajush beat fastsh v1.5.0 on p50 and p95 in all four warm and all four process-cold commands. Warm p50 lajush/fastsh was `true` 0.4224/0.8783 ms, `echo hello-agent` 0.4603/0.9107 ms, `head -5` 0.4568/1.0938 ms and `grep` 0.5547/3.1894 ms. Process-cold p50 was `true` 8.0479/13.6720 ms, `echo hello-agent` 7.9747/13.2603 ms, `head -5` 8.4656/14.5545 ms and `grep` 8.9092/17.8229 ms. Lajush output was one character shorter per command in that harness, so this is a timing result, not a claim of byte-identical output. fastsh has no Linux binary. The older head-to-head, with the Linux numbers measured here, is in [docs/fastsh-comparison.md](docs/fastsh-comparison.md).
+Being fast is worth nothing if an agent acts on a wrong answer. Every change runs through:
 
-### On Linux (measured here, 12 Dec 2026)
-
-lajush v0.0.8 vs native bash (measured 12 Dec 2026; this is a v0.0.8 measurement record, not a v0.0.10 measurement), 28 rows, same method as the Windows run, on this Linux VM while it was heavily loaded, so absolute times are inflated; the relative comparison holds. lajush MCP (cache off) is faster than native bash on median in 26 of 28 rows, with 6 strict wins and 0 strict losses. A repeated call answered from memory costs about 0.06 to 0.3 ms. `run_batch` beats sequential native about 3x at 10x and 20x commands (single saved trial). A 1.29 MB output reaches the agent as about 4.2 KB (about a 300x reduction). The MCP server held about 2.4 MB RSS, flat over 100 calls (v0.0.8, measured 12 Dec 2026 on this loaded Linux VM; not a current-version measurement).
-
-Honest gaps from that same v0.0.8 Linux measurement (12 Dec 2026), filed for Engineering: awk on a 200,000-line file is slower than native (`awk '{s += length($0)} END {print s}'` 1278 ms vs 396 ms); a small 5-command `run_batch` loses to sequential native (3.9 s vs 1.0 s, single saved trial) while 10x and 20x win; and the CLI is much slower than the MCP server, so the MCP server is the fast path. See [docs/fastsh-comparison.md](docs/fastsh-comparison.md) for the full numbers.
-
-What it costs you: each call gets a fresh shell, so `cd` and variables do not carry to the next call (pass `cwd`); permission rules written for the client's own shell tool do not apply to lajush's `run`; it is a 0.0.x release, first made for Windows; and some coreutils (`cp`, `mkdir`, …) still start a bundled process instead of running as built-ins.
+- **bash's own answers.** 6,849 scripts with what bash 5.2.21 prints and returns; 96.2 % are answered alike, and the others are listed one by one in `tests/shell/bash.json`. They were chosen to find differences, so the share says nothing of everyday commands. [The shell engine](docs/engine.md) says what differs.
+- **The GNU tools' own answers.** 6,247 questions to 61 tools (coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0, fd 10.5.2), recorded from the originals and asked again on each system.
+- **Four systems.** Windows and Linux, x64 and arm64, with warnings refused, a soak of 20,000 commands, and gates for speed, program size and memory.
 
 ## Known limitations
 
-Known, tracked, and not fixed in v0.0.10 (full detail in the
-[v0.0.10 release notes](release-notes/v0.0.10.md) and
-[Releases and updates](docs/releases.md)). This list describes
-v0.0.10; it does not state the status of unreleased changes on
-the `dev` branch:
-
-- Single-process crash behaviour: Windows `lajush run` and the MCP
-  shell in the core process have no worker isolation. A hard crash,
-  abort or self-kill can end the parent/MCP session and concurrent
-  calls; final output may be lost. `LAJUSH_FORCE_WORKER=1` restores a
-  worker for `lajush run`. A busy-loop MCP shell task that never
-  yields cannot be stopped in-process and can leave an abandoned
-  lowered-priority thread until the core ends. A program that starts
-  another before containment, or daemonizes out of the Unix parent
-  chain, can escape per-engine containment.
-
-Shell tasks run on a bounded blocking pool, so CPU-bound shell jobs
-cannot monopolize the asynchronous worker executor and starve timers or
-later jobs (D-2, #24, fixed in v0.0.10). Up to 1024
-concurrent shell tasks are admitted per shell engine by default; set
-`LAJUSH_MAX_SHELL_TASKS` to an integer from 1 to 1024 to lower this limit.
-Tasks past the limit are rejected rather than queued for admission, and
-nested commands and pipeline stages also consume capacity, so lowering
-the limit may make complex commands fail under concurrency. The limit
-does not guarantee CPU availability.
-
-- MCP shell containment detail: a command that ends the core
-  (`kill -9 $$`, `taskkill /F /PID $$`, another program ending the
-  core) ends every call running beside it, where a worker's death
-  was one call's outcome. A busy-loop shell task that never yields
-  still times out or cancels and the next call runs in a fresh
-  engine, but the abandoned thread keeps a processor at lowered
-  priority until the core ends, and repeated busy-loop timeouts
-  leave one such thread each. Programs a command starts are
-  contained per engine (a Windows job, recorded pids on Unix). The
-  HTTP server's shell version is the server's until it is restarted
-  after an update.
-
-## Scope outside the limitations
-
-Startup is optimised and measured on the cold worker, cold
-single-process and warm MCP paths, with no fixed 5 ms target or claim.
-A 24-hour soak has not been run; it is outside the release gate, and
-the shorter soak evidence is not presented as 24-hour evidence.
+- **One process.** Commands run inside the server. What crashes that process or kills it from outside (`taskkill /F`, `/bin/kill -9`) ends the session and the calls beside it. `LAJUSH_FORCE_WORKER=1` gives `lajush run` a process of its own.
+- **Daemons.** The programs a command starts end with it or with the server. One that detaches itself (`setsid -f`) can outlive a server that is killed with `KILL`.
+- **Shell tasks.** At most 1,024 run at once in one shell (`LAJUSH_MAX_SHELL_TASKS`). One more is refused with a message, not queued.
+- **Not quite bash.** `bash -i`, `-r` and the debugger are refused, and some rare forms answer otherwise: [what differs](docs/engine.md#what-differs-from-bash), and [the gaps of the tools](docs/file-tools.md#known-gaps).
+- **Colours.** `ls` prints none.
 
 ## Documentation
 
-Start with the [documentation index](docs/index.md). It links the
-[command-line reference](docs/cli.md), [MCP reference](docs/mcp.md),
-[configuration](docs/configuration.md), [architecture](docs/architecture.md),
-[security model](docs/security.md), [troubleshooting](docs/troubleshooting.md),
-[agent clients](docs/clients.md), [built-in commands](docs/commands.md),
-[releases and updates](docs/releases.md), [benchmark](docs/benchmark.md) and
-[contribution process](CONTRIBUTING.md) and [contributors](CONTRIBUTORS.md).
+| | |
+|---|---|
+| Using it | [Command line](docs/cli.md) · [MCP](docs/mcp.md) · [Configuration](docs/configuration.md) · [Agent clients](docs/clients.md) · [Troubleshooting](docs/troubleshooting.md) |
+| What it runs | [Commands](docs/commands.md) · [File tools](docs/file-tools.md) · [The shell engine](docs/engine.md) · [bash.exe](docs/bash-exe.md) |
+| How it works | [Architecture](docs/architecture.md) · [Security model](docs/security.md) · [Releases and updates](docs/releases.md) |
+| Measurements | [Benchmark](docs/benchmark.md) · [Against fastsh](docs/fastsh-comparison.md) |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Code comments follow the [code comment, `@param` and documentation standard](docs/code-comment-standard.md): comment blocks of at most two lines, no summary `//` comments, `@param` for every named parameter, independent review, and documentation in the same change.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [standard for code comments and documentation](docs/code-comment-standard.md).
 
 ### Contributors
 
@@ -222,4 +225,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Code comments follow the [code comment, 
 
 ## License
 
-MIT
+MIT. The shell engine in `vendor/brush` grew out of [brush](https://github.com/reubeno/brush) (MIT); its licence stands beside it.

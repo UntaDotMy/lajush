@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
 use crate::tool::{Io, broken_pipe, tool, unknown_option};
 
 tool!(File, "file", "determine file type", run);
@@ -60,7 +60,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
             let _ = std::io::Read::read_to_end(&mut std::io::Read::take(io.stdin(), SAMPLE as u64), &mut bytes);
             describe(&bytes, mime)
         } else {
-            classify(&io.path(name), name, follow, mime)
+            classify(&if follow { io.followed(name) } else { io.path(name) }, name, follow, mime)
         };
         if type_only && let Some(at) = kind.find("; charset=") {
             kind.truncate(at);
@@ -88,12 +88,12 @@ fn width(name: &str) -> usize {
 /// @param path: where it is. @param name: as it was given. @param follow: whether to look through a link. @param mime: whether to give the MIME type.
 fn classify(path: &Path, name: &str, follow: bool, mime: bool) -> String {
     let meta = if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) };
-    let meta = match meta {
+    let meta = match meta.about(path) {
         Ok(m) => m,
         Err(e) => return format!("cannot open `{name}' ({})", os_error_text(&e)),
     };
     if meta.file_type().is_symlink() {
-        let target = std::fs::read_link(path).map(|t| t.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let target = crate::builtin_io::link_text(path).unwrap_or_default();
         return match (path.exists(), mime) {
             (true, true) => "inode/symlink; charset=binary".into(),
             (true, false) => format!("symbolic link to {target}"),

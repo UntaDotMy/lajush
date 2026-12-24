@@ -5,11 +5,11 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, describe};
 use crate::config::{CallTimeout, Config};
-use crate::mcp::{BatchArgs, Slot, check_after, exited_zero, fit_reply, next_slot, render_batch, room_for};
+use crate::mcp::{BatchArgs, Slot, beside, check_after, exited_zero, fit_reply, next_slot, render_batch, room_for};
 use crate::output;
 use crate::output::{OutputFiles, Redactor, Room, Summary};
 use crate::session::{Outcome, Session, Status, Stream, WorkerProgram};
@@ -50,8 +50,8 @@ and prints each one's part in the order given ([n] command, output, status),
 then a [batch: ...] summary. Commands run in a pool of warm workers reused
 across the batch; work left in the background ends when the batch ends. A
 part's status omits that command's own elapsed time; the summary carries the
-batch's. At most LAJUSH_MAX_CALLS run at once (one per logical processor by
-default); the rest wait their turn.
+batch's. At most LAJUSH_MAX_CALLS run at once (by default four per logical
+processor, and no fewer than 16); the rest wait their turn.
 
   --cwd <dir>         run the commands in <dir>
   --cap <bytes>       show an output stream of up to this much whole, and of a
@@ -647,6 +647,9 @@ fn keep(kept: &mut Kept, bytes: &[u8], cap: u64) {
     }
 }
 
+/// How long none of a batch's commands may end before more of them are started. Each shell is a program of its own here, which takes some milliseconds to start, and on Windows some tens.
+const PATIENCE: Duration = Duration::from_millis(50);
+
 /// @param args: `run_batch` arguments; returns the exit status.
 pub fn run_batch(args: &[&str]) -> u8 {
     let args = match parse(args) {
@@ -688,20 +691,16 @@ pub fn run_batch(args: &[&str]) -> u8 {
     let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..count).map(|_| None).collect());
     let cancel = AtomicBool::new(false);
     let start = Instant::now();
-    std::thread::scope(|scope| {
-        for _ in 0..count.min(config.max_calls) {
-            scope.spawn(|| {
-                let mut session = Session::cold(config.clone(), program.clone());
-                while let Some(i) = next_slot(&slots, &changed, &batch, &cancel) {
-                    let outcome = session.run_capped(&commands[i], args.cwd.as_deref(), timeout, None, room);
-                    let done = if exited_zero(&outcome.status) { Slot::Ok } else { Slot::Failed };
-                    outcomes.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(outcome);
-                    slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = done;
-                    changed.notify_all();
-                }
-                session.shutdown();
-            });
+    beside(count.min(config.max_calls), PATIENCE, &slots, &changed, || {
+        let mut session = Session::cold(config.clone(), program.clone());
+        while let Some(i) = next_slot(&slots, &changed, &batch, &cancel) {
+            let outcome = session.run_capped(&commands[i], args.cwd.as_deref(), timeout, None, room);
+            let done = if exited_zero(&outcome.status) { Slot::Ok } else { Slot::Failed };
+            outcomes.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(outcome);
+            slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = done;
+            changed.notify_all();
         }
+        session.shutdown();
     });
     let mut outcomes = outcomes.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     let slots = slots.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);

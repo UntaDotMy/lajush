@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::time::SystemTime;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, link_text, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, link_text, os_error_text, quote, unix_error};
 use crate::clock;
 use crate::ls::{Stat, device_numbers, exec_extension, stat_mode_string};
 use crate::tool::{Io, broken_pipe, tool, unknown_option};
@@ -72,11 +72,17 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     let tz = io.time_zone();
     let mut status = 0;
     for name in names {
-        let path = io.path(name);
+        let is_stdin = name == "-";
+        let follow = follow || is_stdin;
+        let path = match name {
+            _ if is_stdin => io.followed("/dev/stdin"),
+            name if follow || cfg!(windows) => io.followed(name),
+            name => io.path(name),
+        };
         let info = match crate::ls::win::stat(&path, follow, true) {
             Ok(s) => s,
             Err(e) => {
-                io.complain("stat", &format!("cannot stat '{name}': {}", os_error_text(&e)));
+                io.complain("stat", &format!("cannot stat {}: {}", quote(name), os_error_text(&unix_error(&path, e))));
                 status = 1;
                 continue;
             }
@@ -84,7 +90,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         let link = if info.is_symlink { link_text(&path).ok() } else { None };
         let file = Shown { name, link: link.as_deref(), stat: &info };
         let text = render(&template, escapes, &file, &tz);
-        if let Err(e) = io.out.write_all(text.as_bytes()) {
+        if let Err(e) = io.out.write_all(&brush_core::rawbytes::encode(&text)) {
             return if broken_pipe(&e) { BROKEN_PIPE_STATUS } else { 1 };
         }
     }
@@ -244,8 +250,8 @@ fn render(template: &str, escapes: bool, file: &Shown, tz: &jiff::tz::TimeZone) 
             'n' => (name.to_owned(), false),
             'l' => (file.link.map_or_else(String::new, |to| format!(" -> {to}")), false),
             'N' => {
-                let quoted = crate::ls::quoteaf(name.as_bytes());
-                (file.link.map_or_else(|| quoted.clone(), |to| format!("{quoted} -> {}", crate::ls::quoteaf(to.as_bytes()))), false)
+                let quoted = crate::ls::quoteaf(name);
+                (file.link.map_or_else(|| quoted.clone(), |to| format!("{quoted} -> {}", crate::ls::quoteaf(to))), false)
             }
             's' => (s.size.to_string(), true),
             'b' => (s.blocks.to_string(), true),
@@ -263,8 +269,8 @@ fn render(template: &str, escapes: bool, file: &Shown, tz: &jiff::tz::TimeZone) 
             'h' => (s.nlink.to_string(), true),
             'u' => (s.owner_id.to_string(), true),
             'g' => (s.group_id.to_string(), true),
-            'U' => (s.owner.clone().unwrap_or_else(|| "UNKNOWN".into()), false),
-            'G' => (s.group.clone().unwrap_or_else(|| "UNKNOWN".into()), false),
+            'U' => (s.owner.as_deref().unwrap_or("UNKNOWN").to_owned(), false),
+            'G' => (s.group.as_deref().unwrap_or("UNKNOWN").to_owned(), false),
             't' => (format!("{:x}", device_numbers(s.rdev).0), false),
             'T' => (format!("{:x}", device_numbers(s.rdev).1), false),
             'x' => (human_time(s.atime, tz), false),

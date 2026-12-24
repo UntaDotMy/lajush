@@ -1,7 +1,6 @@
 //! Async pipe reading utilities for non-Unix platforms.
 //!
-//! Uses `spawn_blocking` internally for the I/O operation only,
-//! not for the entire subshell execution.
+//! Uses a thread for the I/O operation only, not for the entire subshell execution.
 
 use std::io::{self, Read};
 
@@ -21,12 +20,11 @@ impl AsyncPipeReader {
             return Ok(String::new());
         };
 
-        tokio::task::spawn_blocking(move || {
+        crate::tasks::wait_for_task(move || {
             let mut bytes = vec![];
             { reader }.read_to_end(&mut bytes)?;
             Ok(crate::rawbytes::decode(&bytes))
         })
-        .await
-        .map_err(io::Error::other)?
+        .await?
     }
 }

@@ -20,9 +20,11 @@
 //! - Text is characters, not bytes: invalid UTF-8 is carried as lajush's
 //!   raw-byte stand-ins.
 
+mod array;
 mod lex;
 mod parse;
 mod run;
+mod text;
 mod value;
 
 use std::io::{Read, Write};
@@ -31,10 +33,13 @@ use std::path::PathBuf;
 use brush_core::builtins::{ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::openfiles::{OpenFile, OpenFiles};
+use brush_core::openfiles::OpenFile;
+#[cfg(unix)]
+use brush_core::openfiles::OpenFiles;
 use brush_core::{ExecutionResult, ShellValue, rawbytes};
 
 use crate::builtin_io::os_error_text;
+use crate::utf8::Chars;
 use parse::ParseError;
 use run::{Host, Interp, Jump};
 
@@ -146,6 +151,12 @@ pub(crate) enum Builtin {
 }
 
 impl Builtin {
+    /// Whether it is one of those [`Interp::count`] works out.
+    #[inline]
+    fn counts(self) -> bool {
+        matches!(self, Builtin::Length | Builtin::Index | Builtin::Split | Builtin::Int | Builtin::Sub | Builtin::Gsub)
+    }
+
     /// The built-in function called `name`, if there is one.
     pub(crate) fn named(name: &str) -> Option<Builtin> {
         use Builtin::*;
@@ -242,8 +253,10 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
 
     /// Runs awk in the shell. @param context: the call.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        // Raw bytes stay as stand-ins: the interpreter carries them.
-        let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
+        let chars = if context.shell.programs_count_bytes() { Chars::TextOfBytes } else { Chars::Text };
+        // @param text: the shell's.
+        let own = |text: String| if chars.are_bytes() { chars.text(&rawbytes::encode(&text)) } else { text };
+        let args: Vec<String> = self.args.iter().map(|arg| own(arg.to_string())).collect();
         // Standard input whose descriptor is closed (`0<&-`)
         // still stands as awk's stream, and reading it fails
         // `EBADF` where the read meets it, as gawk's does (#36):
@@ -258,32 +271,46 @@ impl<SE: ShellExtensions> brush_core::builtins::Builtin<SE> for Awk {
             }
             Box::new(context.stdin())
         };
-        let path = |name: &str| context.shell.absolute_path(name);
-        let device = |name: &str| crate::builtin_io::device(&context, name);
+        // @param name: a file.
+        let path = |name: &str| context.absolute_path(name);
+        // @param name: the file; `/dev/fd/3` goes on where the open file is, as in gawk, and is not opened anew.
+        let device = |name: &str| {
+            let is_opened_anew = name.starts_with("/proc/");
+            if is_opened_anew { crate::builtin_io::named_stream(&context, name) } else { crate::builtin_io::device(&context, name) }
+        };
         let shell = &*context.shell;
         let env: Vec<(String, String)> = shell
             .env()
             .iter_exported()
             .filter_map(|(name, var)| match var.resolve_value(shell) {
-                ShellValue::String(value) => Some((name.clone(), value)),
+                ShellValue::String(value) => Some((name.clone(), own(value))),
                 _ => None,
             })
             .collect();
-        // @param command: its text. @param input: its standard input. @param capture: whether awk reads its output.
-        let exec = |command: &str, input: Option<Vec<u8>>, capture: bool| {
-            let stdout = if capture { None } else { context.try_fd(OpenFiles::STDOUT_FD) };
-            crate::popen::run(&context, command, input, stdout)
+        // @param command: its text.
+        let exec = |command: &str| crate::popen::run(&context, command);
+        // @param command: its text.
+        let write_to = |command: &str| {
+            let (writer, running) = crate::popen::write_to(&context, command, &[])?;
+            Ok(run::PipeChild { writer: Box::new(writer), wait: Box::new(|| running.wait()) })
         };
         // @param command: its text.
-        let spawn = |command: &str| {
-            let child = crate::popen::spawn(&context, command)?;
-            Ok(run::PipeChild {
-                writer: Box::new(child.writer),
-                wait: Box::new(move || child.join.join().unwrap_or_else(|_| Err("the command's thread stopped".into()))),
-            })
+        let read_from = |command: &str| {
+            let (reader, running) = crate::popen::read_from(&context, command)?;
+            Ok(run::PipeSource { reader: Box::new(crate::stop::Watched(reader)), wait: Box::new(|| running.wait()) })
         };
         let tz = shell.exported_str("TZ").map(std::borrow::Cow::into_owned);
-        let shell_io = ShellIo { stdin: &stdin, path: &path, device: &device, env, exec: &exec, spawn: &spawn, tz };
+        let shell_io = ShellIo {
+            stdin: &stdin,
+            path: &path,
+            device: &device,
+            env,
+            exec: &exec,
+            write_to: &write_to,
+            read_from: &read_from,
+            tz,
+            chars,
+        };
         let out: Box<dyn Write> = Box::new(context.stdout());
         let err: Box<dyn Write> = Box::new(context.stderr());
         // A standard stream whose descriptor is closed (`1>&-`,
@@ -309,8 +336,11 @@ struct ShellIo<'h> {
     device: &'h dyn Fn(&str) -> Option<OpenFile>,
     env: Vec<(String, String)>,
     exec: &'h run::Exec<'h>,
-    spawn: &'h run::Spawn<'h>,
+    write_to: &'h run::WriteTo<'h>,
+    read_from: &'h run::ReadFrom<'h>,
     tz: Option<String>,
+    /// What a character is.
+    chars: Chars,
 }
 
 /// Where a piece of program text came from.
@@ -624,7 +654,8 @@ impl Sources {
     }
 }
 
-/// Runs `awk` with `args`; returns the status.
+/// Runs `awk`; returns the status.
+/// @param args: what follows the name; @param io: the shell's streams and its ways to run commands; @param out: standard output; @param err: standard error.
 fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: Box<dyn Write>) -> u8 {
     let o = match parse_args(args) {
         Ok(Cmd::Help) => {
@@ -667,16 +698,16 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
                     let mut b = Vec::new();
                     file.read_to_end(&mut b).map(|_| b)
                 } else {
-                    let first = std::fs::read((io.path)(name));
+                    let first = crate::stop::read(&(io.path)(name));
                     match first {
                         Err(e) if matches!(piece, Piece::Include(_)) && !name.ends_with(".awk") => {
-                            std::fs::read((io.path)(&format!("{name}.awk"))).map_err(|_| e)
+                            crate::stop::read(&(io.path)(&format!("{name}.awk"))).map_err(|_| e)
                         }
                         r => r,
                     }
                 };
                 match bytes {
-                    Ok(b) => read.push((Origin::File(name.clone()), rawbytes::decode(&b))),
+                    Ok(b) => read.push((Origin::File(name.clone()), io.chars.text(&b))),
                     Err(e) => {
                         let _ = writeln!(err, "awk: fatal: cannot open source file `{name}' for reading: {}", os_error_text(&e));
                         return EXIT_FATAL;
@@ -714,8 +745,18 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
         }
     }
     let place = |at: usize| sources.place(at);
-    let host =
-        Host { stdin: io.stdin, path: io.path, device: io.device, env: io.env, exec: io.exec, spawn: io.spawn, place: &place, tz: io.tz };
+    let host = Host {
+        stdin: io.stdin,
+        path: io.path,
+        device: io.device,
+        env: io.env,
+        exec: io.exec,
+        write_to: io.write_to,
+        read_from: io.read_from,
+        place: &place,
+        tz: io.tz,
+        chars: io.chars,
+    };
     let mut interp = Interp::new(&prog, &host, out, err, o.csv);
     if diagnostic_failed {
         interp.note_diagnostic_failure();
@@ -731,11 +772,13 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
                 Some((name, value)) => interp.assign_text(name, value),
                 None => {
                     let name = text.split_once('=').map_or(text.as_str(), |(n, _)| n);
-                    Err(Jump::Fatal(format!("`{name}' is not a legal variable name")))
+                    Err(Box::new(Jump::Fatal(format!("`{name}' is not a legal variable name"))))
                 }
             },
         };
-        if let Err(Jump::Fatal(m)) = r {
+        if let Err(jump) = r
+            && let Jump::Fatal(m) = *jump
+        {
             result = Err(m);
             break;
         }

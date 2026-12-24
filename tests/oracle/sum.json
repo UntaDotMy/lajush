@@ -1,0 +1,316 @@
+{
+  "oracle": {
+    "version": "sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sum",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "sum s1.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum empty.txt; echo $?",
+      "stdout": "00000     0 empty.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum all.bin; echo $?",
+      "stdout": "00512     1 all.bin\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum s1.txt empty.txt words.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n00000     0 empty.txt\n13126     1 words.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum nosuch s1.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n1\n",
+      "stderr": "sum: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum - < words.txt",
+      "stdout": "13126     1 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum < words.txt",
+      "stdout": "13126     1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r s1.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r empty.txt; echo $?",
+      "stdout": "00000     0 empty.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r all.bin; echo $?",
+      "stdout": "00512     1 all.bin\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r s1.txt empty.txt words.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n00000     0 empty.txt\n13126     1 words.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r nosuch s1.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n1\n",
+      "stderr": "sum: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r - < words.txt",
+      "stdout": "13126     1 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r < words.txt",
+      "stdout": "13126     1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s s1.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s empty.txt; echo $?",
+      "stdout": "0 0 empty.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s all.bin; echo $?",
+      "stdout": "32640 1 all.bin\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s s1.txt empty.txt words.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n0 0 empty.txt\n4229 1 words.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s nosuch s1.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n1\n",
+      "stderr": "sum: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s - < words.txt",
+      "stdout": "4229 1 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s < words.txt",
+      "stdout": "4229 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum --sysv s1.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum --sysv empty.txt; echo $?",
+      "stdout": "0 0 empty.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum --sysv all.bin; echo $?",
+      "stdout": "32640 1 all.bin\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum --sysv s1.txt empty.txt words.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n0 0 empty.txt\n4229 1 words.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum --sysv nosuch s1.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n1\n",
+      "stderr": "sum: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum --sysv - < words.txt",
+      "stdout": "4229 1 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum --sysv < words.txt",
+      "stdout": "4229 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s -r s1.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s -r empty.txt; echo $?",
+      "stdout": "00000     0 empty.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s -r all.bin; echo $?",
+      "stdout": "00512     1 all.bin\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s -r s1.txt empty.txt words.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n00000     0 empty.txt\n13126     1 words.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s -r nosuch s1.txt; echo $?",
+      "stdout": "47059     1 s1.txt\n1\n",
+      "stderr": "sum: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s -r - < words.txt",
+      "stdout": "13126     1 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -s -r < words.txt",
+      "stdout": "13126     1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r -s s1.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r -s empty.txt; echo $?",
+      "stdout": "0 0 empty.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r -s all.bin; echo $?",
+      "stdout": "32640 1 all.bin\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r -s s1.txt empty.txt words.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n0 0 empty.txt\n4229 1 words.txt\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r -s nosuch s1.txt; echo $?",
+      "stdout": "2186 1 s1.txt\n1\n",
+      "stderr": "sum: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r -s - < words.txt",
+      "stdout": "4229 1 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -r -s < words.txt",
+      "stdout": "4229 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sum -q; echo $?",
+      "stdout": "1\n",
+      "stderr": "sum: invalid option -- 'q'\nTry 'sum --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "sum: sub: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sum 'a b.txt'",
+      "stdout": "32861     1 a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes | head -c 200000 | sum",
+      "stdout": "00049   196\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes | head -c 200000 | sum -s",
+      "stdout": "58535 391\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes | head -c 200001 | sum -",
+      "stdout": "32913   196 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf x | sum",
+      "stdout": "00120     1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf x | sum -s",
+      "stdout": "120 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\377\\377\\377' | sum -s",
+      "stdout": "765 1\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

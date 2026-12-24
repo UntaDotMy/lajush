@@ -19,13 +19,22 @@ use crate::escape;
 use crate::extensions;
 use crate::patterns;
 use crate::places;
+use crate::procsub;
 use crate::prompt;
+use crate::rawbytes;
 use crate::shell::Shell;
+use crate::stack;
 use crate::sys;
 use crate::trace_categories;
 use crate::variables::ShellValueUnsetType;
 use crate::variables::ShellVariable;
 use crate::variables::{self, ShellValue};
+
+/// The characters that may start an expansion of a word, or quote part of it.
+const STARTS_EXPANSION: [char; 7] = ['$', '`', '\\', '\'', '"', '~', '{'];
+
+/// The characters that may start a pattern for file names.
+const STARTS_GLOB: [char; 4] = ['*', '?', '[', '('];
 
 mod fieldsplit;
 
@@ -469,6 +478,11 @@ impl WordField {
         Self(vec![])
     }
 
+    /// Returns what its pieces hold, one after the other.
+    fn text(self) -> String {
+        self.0.into_iter().map(String::from).collect()
+    }
+
     /// Returns how many characters it holds.
     pub fn len(&self) -> usize {
         self.0.iter().fold(0, |acc, piece| acc + piece.len())
@@ -477,7 +491,7 @@ impl WordField {
 
 impl From<WordField> for String {
     fn from(field: WordField) -> Self {
-        field.0.into_iter().map(Self::from).collect()
+        rawbytes::rejoin(field.text())
     }
 }
 
@@ -888,6 +902,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         if matches!(options.kind, WordKind::ArithmeticExpression) {
             parser_options.tilde_expansion_at_word_start = false;
             parser_options.tilde_expansion_after_colon = false;
+            parser_options.process_substitutions = false;
         }
 
         Self {
@@ -932,7 +947,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 continue;
             }
 
-            let expansion = self.expand_word_piece(piece.piece, context).await?;
+            let expansion = stack::roomy(self.expand_word_piece(piece.piece, context)).await?;
             let text = self.fields_to_string(expansion);
             if depth > 0 {
                 expanded.push_str(&brush_parser::arithmetic::escape_in_subscript(&text));
@@ -952,9 +967,27 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         {
             return self.expand_arithmetic(word).await;
         }
+        if !word.contains(STARTS_EXPANSION) && !self.may_run_beside(word) {
+            return Ok(word.to_owned());
+        }
+        if let Some((_, value)) = self.plain_variable(word) {
+            return Ok(value.to_owned());
+        }
 
-        let expansion = self.expand_word(word).await?;
+        // Boxed, as below, for the future of whatever expands a word would be as large as this one's.
+        let expansion = Box::pin(self.expand_word(word)).await?;
         Ok(self.fields_to_string(expansion))
+    }
+
+    /// Returns whether a word may have process substitutions in it.
+    ///
+    /// # Arguments
+    ///
+    /// * `word` - The word, as it was written.
+    fn may_run_beside(&self, word: &str) -> bool {
+        self.parser_options.process_substitutions
+            && word.contains('(')
+            && (word.contains("<(") || word.contains(">("))
     }
 
     /// What joins an [`Expansion`]'s fields where they become one text.
@@ -974,11 +1007,8 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
     /// `a b c` instead of bash's `a:b:c`.
     fn fields_to_string(&self, expansion: Expansion) -> String {
         let joiner = self.joiner_of(&expansion);
-        expansion
-            .fields
-            .into_iter()
-            .map(String::from)
-            .join(joiner.as_str())
+        let mut fields = expansion.fields.into_iter().map(WordField::text);
+        rawbytes::rejoin(fields.join(joiner.as_str()))
     }
 
     /// Expand a word that is part of a parameter expansion and is a word of its own
@@ -1066,10 +1096,10 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         context: WordContext,
     ) -> Result<patterns::Pattern, error::Error> {
         let expansion = self.basic_expand(word, context).await?;
-        Ok(Self::expansion_to_pattern(expansion))
+        Ok(self.expansion_to_pattern(expansion))
     }
 
-    fn expansion_to_pattern(expansion: Expansion) -> patterns::Pattern {
+    fn expansion_to_pattern(&self, expansion: Expansion) -> patterns::Pattern {
         // TODO(IFS): Use IFS instead for separator?
         #[expect(unstable_name_collisions)]
         let pattern_pieces: Vec<_> = expansion
@@ -1087,6 +1117,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             .collect();
 
         patterns::Pattern::from(pattern_pieces)
+            .map_texts(|text| self.shell.characters(text).into_owned())
     }
 
     async fn basic_expand_regex(
@@ -1112,6 +1143,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             .collect();
 
         Ok(crate::regex::Regex::from(regex_pieces)
+            .map_texts(|text| self.shell.characters(text).into_owned())
             .set_case_insensitive(self.shell.options().case_insensitive_conditionals))
     }
 
@@ -1192,7 +1224,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         // understood to be the *only* ones indicative of *possible* expansion. There's
         // still a possibility no expansion needs to be done, but that's okay; we'll still
         // yield a correct result.
-        if !word.contains(['$', '`', '\\', '\'', '\"', '~']) {
+        if !word.contains(['$', '`', '\\', '\'', '\"', '~']) && !self.may_run_beside(word) {
             return Ok(Expansion::from(ExpansionPiece::UnquotedLiteral(
                 word.to_owned(),
             )));
@@ -1211,7 +1243,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
 
         let mut expansions = Vec::with_capacity(pieces.len());
         for piece in pieces {
-            expansions.push(self.expand_word_piece(piece.piece, context).await?);
+            expansions.push(stack::roomy(self.expand_word_piece(piece.piece, context)).await?);
         }
 
         Ok(coalesce_expansions(expansions))
@@ -1325,14 +1357,61 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         Some(words)
     }
 
+    /// The value of a word that is no more than a variable, such as `$x` or `"${x}"`, where that is
+    /// plain text; most words are, and needn't be taken apart. Also returns whether it's quoted.
+    ///
+    /// # Arguments
+    ///
+    /// * `word` - The word.
+    fn plain_variable(&self, word: &str) -> Option<(bool, &str)> {
+        let quoted = word
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'));
+        let name = quoted.unwrap_or(word).strip_prefix('$')?;
+        let name = match name.strip_prefix('{') {
+            Some(braced) => braced.strip_suffix('}')?,
+            None => name,
+        };
+        let (_, var) = self.shell.env().get_own(name)?;
+        match var.value() {
+            ShellValue::String(value) if !var.is_treated_as_nameref() => {
+                Some((quoted.is_some(), value))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a value that isn't quoted stays one field, which stands for itself.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The value.
+    fn is_one_field(&self, value: &str) -> bool {
+        !value.is_empty()
+            && !value.contains(STARTS_GLOB)
+            && !value.contains('\\')
+            && !value.contains(|c| self.shell.ifs().contains(c))
+    }
+
     /// Apply tilde-expansion, parameter expansion, command substitution, and arithmetic expansion;
     /// then perform field splitting and pathname expansion.
     pub async fn full_expand_with_splitting(
         &mut self,
         word: &str,
     ) -> Result<Vec<String>, error::Error> {
+        // Most words stand for themselves: nothing in them starts an expansion.
+        let stands_for_itself = !word.contains(STARTS_EXPANSION) && !word.contains(STARTS_GLOB);
+        if !word.is_empty() && (stands_for_itself || word == "[") {
+            return Ok(vec![word.to_owned()]);
+        }
+        if let Some((is_quoted, value)) = self.plain_variable(word)
+            && (is_quoted || self.is_one_field(value))
+        {
+            return Ok(vec![value.to_owned()]);
+        }
+
         // Perform basic expansion first.
-        let basic_expansion = self.expand_word(word).await?;
+        let basic_expansion = Box::pin(self.expand_word(word)).await?;
 
         // Then split.
         let fields: Vec<WordField> = fieldsplit::split_fields(&self.shell.ifs(), basic_expansion);
@@ -1352,23 +1431,18 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
     }
 
     fn expand_pathnames_in_field(&self, field: WordField) -> Result<Vec<String>, error::Error> {
+        let starts_glob = |piece: &ExpansionPiece| piece.as_str().contains(STARTS_GLOB);
+        if !field.0.is_empty() && !field.0.iter().any(starts_glob) {
+            return Ok(vec![String::from(field)]);
+        }
+
         let pattern = patterns::Pattern::from(field.clone())
+            .map_texts(|text| self.shell.characters(text).into_owned())
             .set_extended_globbing(self.parser_options.enable_extended_globbing)
             .set_case_insensitive(self.shell.options().case_insensitive_pathname_expansion);
 
-        let options = patterns::FilenameExpansionOptions {
-            require_dot_in_pattern_to_match_dot_files: !self.shell.options().glob_matches_dotfiles,
-        };
-
-        // On error (e.g. malformed pattern), default to NoGlob so the field
-        // passes through as a literal rather than triggering failglob.
-        let expansion = pattern
-            .expand(
-                self.shell.working_dir(),
-                Some(&patterns::Pattern::accept_all_expand_filter),
-                &options,
-            )
-            .unwrap_or_default();
+        let options = self.shell.file_name_options();
+        let expansion = pattern.expand(self.shell.working_dir(), None, &options);
 
         if expansion.is_unmatched_glob()
             && self.shell.options().fail_expansion_on_globs_without_match
@@ -1408,9 +1482,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                     s.as_str(),
                     escape::EscapeExpansionMode::AnsiCQuotes,
                 )?;
-                Expansion::from(ExpansionPiece::Unsplittable(crate::rawbytes::redecode(
-                    expanded.as_slice(),
-                )))
+                Expansion::from(ExpansionPiece::Unsplittable(rawbytes::decode(&expanded)))
             }
             brush_parser::word::WordPiece::DoubleQuotedSequence(pieces)
             | brush_parser::word::WordPiece::GettextDoubleQuotedSequence(pieces) => {
@@ -1425,14 +1497,24 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             brush_parser::word::WordPiece::BadSubstitution(source) => {
                 return Err(error::ErrorKind::BadSubstitution(source).into());
             }
+            brush_parser::word::WordPiece::ParameterExpansion(
+                brush_parser::word::ParameterExpr::Parameter {
+                    parameter,
+                    indirect,
+                },
+            ) => self.expand_parameter(&parameter, indirect, context).await?,
             brush_parser::word::WordPiece::ParameterExpansion(p) => {
-                self.expand_parameter_expr(p, context).await?
+                Box::pin(self.expand_parameter_expr(p, context)).await?
             }
             brush_parser::word::WordPiece::BackquotedCommandSubstitution(s)
             | brush_parser::word::WordPiece::CommandSubstitution(s) => {
                 let mut cmd_output = if !self.disable_command_substitutions {
-                    commands::invoke_command_in_subshell_and_get_output(self.shell, self.params, s)
-                        .await?
+                    let output = commands::invoke_command_in_subshell_and_get_output(
+                        self.shell,
+                        self.params,
+                        s,
+                    );
+                    Box::pin(output).await?
                 } else {
                     String::new()
                 };
@@ -1451,6 +1533,19 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 cmd_output.truncate(trimmed_len);
 
                 Expansion::from(ExpansionPiece::Splittable(cmd_output))
+            }
+            brush_parser::word::WordPiece::ProcessSubstitution(kind, command) => {
+                let name = if self.disable_command_substitutions {
+                    String::new()
+                } else {
+                    procsub::start(self.shell, self.params, kind, command)?
+                };
+                // Where there's nothing to run, there's no word either.
+                Expansion::from(if name.is_empty() {
+                    ExpansionPiece::Splittable(name)
+                } else {
+                    ExpansionPiece::Unsplittable(name)
+                })
             }
             brush_parser::word::WordPiece::EscapeSequence(s) => {
                 let Some(escaped) = s.strip_prefix('\\') else {
@@ -1496,11 +1591,11 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             brush_parser::word::TildeExpr::UserHome(username) => {
                 Ok(sys::users::get_user_home_dir(username).map_or_else(
                     || Cow::Owned(std::format!("~{username}")),
-                    |p| Cow::Owned(p.to_string_lossy().to_string()),
+                    |p| Cow::Owned(crate::rawbytes::path_text(&p).into_owned()),
                 ))
             }
             brush_parser::word::TildeExpr::WorkingDir => {
-                Ok(self.shell.working_dir().to_string_lossy())
+                Ok(crate::rawbytes::path_text(self.shell.working_dir()))
             }
             brush_parser::word::TildeExpr::OldWorkingDir => {
                 // OLDPWD may be declared without a value (e.g. at startup); only
@@ -1517,23 +1612,23 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 let dir_stack_count = self.shell.directory_stack().len();
 
                 if let Some(dir) = self.shell.directory_stack().get(*n) {
-                    Ok(dir.to_string_lossy())
+                    Ok(crate::rawbytes::path_text(dir))
                 } else if *n == dir_stack_count {
-                    Ok(self.shell.working_dir().to_string_lossy())
+                    Ok(crate::rawbytes::path_text(self.shell.working_dir()))
                 } else {
                     Ok(Cow::Owned(std::format!("~-{n}")))
                 }
             }
             brush_parser::word::TildeExpr::NthDirFromTopOfDirStack { n, plus_used } => {
                 if *n == 0 {
-                    return Ok(self.shell.working_dir().to_string_lossy());
+                    return Ok(crate::rawbytes::path_text(self.shell.working_dir()));
                 }
 
                 let dir_stack_count = self.shell.directory_stack().len();
                 if dir_stack_count >= *n
                     && let Some(dir) = self.shell.directory_stack().get(dir_stack_count - *n)
                 {
-                    return Ok(dir.to_string_lossy());
+                    return Ok(crate::rawbytes::path_text(dir));
                 }
 
                 let plus_or_nothing = if *plus_used { "+" } else { "" };
@@ -1567,7 +1662,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 fields: this_fields,
                 concatenate,
                 ..
-            } = self.expand_word_piece(piece.piece, context).await?;
+            } = stack::roomy(self.expand_word_piece(piece.piece, context)).await?;
 
             let fields_to_append = if concatenate {
                 #[expect(unstable_name_collisions)]
@@ -1620,6 +1715,33 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             undefined: false,
             kind: ExpansionKind::String,
         })
+    }
+
+    /// As [`Self::expand_parameter`], for what looks at the characters of a text: a byte each
+    /// where the locale has it so.
+    ///
+    /// # Arguments
+    ///
+    /// * `parameter` - The parameter.
+    /// * `indirect` - Whether it names the one that is meant.
+    /// * `context` - Where the expansion stands.
+    async fn expand_characters(
+        &mut self,
+        parameter: &brush_parser::word::Parameter,
+        indirect: bool,
+        context: WordContext,
+    ) -> Result<Expansion, error::Error> {
+        let mut expansion = self.expand_parameter(parameter, indirect, context).await?;
+        for piece in expansion.fields.iter_mut().flat_map(|field| &mut field.0) {
+            if let ExpansionPiece::Unsplittable(text)
+            | ExpansionPiece::Splittable(text)
+            | ExpansionPiece::UnquotedLiteral(text) = piece
+                && !text.is_ascii()
+            {
+                *text = self.shell.characters(text).into_owned();
+            }
+        }
+        Ok(expansion)
     }
 
     #[expect(clippy::too_many_lines)]
@@ -1789,14 +1911,18 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
                 transform_expansion(expanded_parameter, async |s| {
-                    patterns::remove_smallest_matching_suffix(s.as_str(), expanded_pattern.as_ref())
-                        .map(|s| s.to_owned())
+                    patterns::without(
+                        &s,
+                        expanded_pattern.as_ref(),
+                        patterns::remove_smallest_matching_suffix,
+                    )
                 })
                 .await
             }
@@ -1805,14 +1931,18 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
                 transform_expansion(expanded_parameter, async |s| {
-                    patterns::remove_largest_matching_suffix(s.as_str(), expanded_pattern.as_ref())
-                        .map(|s| s.to_owned())
+                    patterns::without(
+                        &s,
+                        expanded_pattern.as_ref(),
+                        patterns::remove_largest_matching_suffix,
+                    )
                 })
                 .await
             }
@@ -1821,15 +1951,19 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
 
                 transform_expansion(expanded_parameter, async |s| {
-                    patterns::remove_smallest_matching_prefix(s.as_str(), expanded_pattern.as_ref())
-                        .map(|s| s.to_owned())
+                    patterns::without(
+                        &s,
+                        expanded_pattern.as_ref(),
+                        patterns::remove_smallest_matching_prefix,
+                    )
                 })
                 .await
             }
@@ -1838,15 +1972,19 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
 
                 transform_expansion(expanded_parameter, async |s| {
-                    patterns::remove_largest_matching_prefix(s.as_str(), expanded_pattern.as_ref())
-                        .map(|s| s.to_owned())
+                    patterns::without(
+                        &s,
+                        expanded_pattern.as_ref(),
+                        patterns::remove_largest_matching_prefix,
+                    )
                 })
                 .await
             }
@@ -1856,8 +1994,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 offset,
                 length,
             } => {
-                let mut expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let mut expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
 
                 // If this is ${@:...} then make sure $0 is in the array being sliced.
                 if matches!(
@@ -2048,8 +2187,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
@@ -2064,8 +2204,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
@@ -2080,8 +2221,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
@@ -2096,8 +2238,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
@@ -2112,8 +2255,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
@@ -2128,8 +2272,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 indirect,
                 pattern,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
                 let expanded_pattern = self
                     .basic_expand_opt_pattern(pattern.as_deref(), context)
                     .await?;
@@ -2146,8 +2291,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 replacement,
                 match_kind,
             } => {
-                let expanded_parameter =
-                    self.expand_parameter(&parameter, indirect, context).await?;
+                let expanded_parameter = self
+                    .expand_characters(&parameter, indirect, context)
+                    .await?;
 
                 // The pattern is a word of its own, but after an anchor (`${x/#~/y}`) it
                 // doesn't start where the word as written does, so a tilde there stands
@@ -2172,10 +2318,13 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 let expanded_replacement = self.expand_replacement(&replacement, context).await?;
 
                 let is_empty_pattern = expanded_pattern.is_empty();
-                let regex = expanded_pattern.to_regex(
-                    matches!(match_kind, brush_parser::word::SubstringMatchKind::Prefix),
-                    matches!(match_kind, brush_parser::word::SubstringMatchKind::Suffix),
-                )?;
+                let to_regex = |pattern: &patterns::Pattern| {
+                    pattern.to_regex(
+                        matches!(match_kind, brush_parser::word::SubstringMatchKind::Prefix),
+                        matches!(match_kind, brush_parser::word::SubstringMatchKind::Suffix),
+                    )
+                };
+                let regex = to_regex(&expanded_pattern)?;
 
                 transform_expansion(expanded_parameter, async |s| {
                     if is_empty_pattern {
@@ -2188,7 +2337,14 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                         });
                     }
                     let is_global = matches!(match_kind, SubstringMatchKind::Anywhere);
-                    expanded_replacement.replace_in(&s, &regex, is_global)
+                    match expanded_pattern.as_compared(&s) {
+                        (Cow::Borrowed(_), s) => {
+                            expanded_replacement.replace_in(&s, &regex, is_global)
+                        }
+                        (Cow::Owned(by_bytes), s) => {
+                            expanded_replacement.replace_in(&s, &to_regex(&by_bytes)?, is_global)
+                        }
+                    }
                 })
                 .await
             }
@@ -2406,13 +2562,12 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         if allow_unset_vars || !self.shell.options().treat_unset_variables_as_error {
             Ok(Expansion::undefined())
         } else {
-            let err: error::Error = error::ErrorKind::ExpandingUnsetVariable(match parameter {
+            let kind = error::ErrorKind::ExpandingUnsetVariable(match parameter {
                 brush_parser::word::Parameter::Positional(_)
                 | brush_parser::word::Parameter::Special(_) => parameter.to_string(),
                 _ => plain_name(parameter),
-            })
-            .into();
-            Err(err.into_fatal())
+            });
+            Err(kind.into())
         }
     }
 
@@ -2708,12 +2863,12 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 prompt::expand_prompt(self.shell, self.params, s).await
             }
             brush_parser::word::ParameterTransformOp::CapitalizeInitial => {
-                Ok(CaseChange::Upper.apply_to_first(s))
+                Ok(CaseChange::Upper.apply_to_first(&self.shell.characters(s)))
             }
             brush_parser::word::ParameterTransformOp::ExpandEscapeSequences => {
                 let (result, _) =
                     escape::expand_backslash_escapes(s, escape::EscapeExpansionMode::AnsiCQuotes)?;
-                Ok(crate::rawbytes::redecode(result.as_slice()))
+                Ok(rawbytes::decode(&result))
             }
             // Of a whole array these are more than this; see `expand_array_pairs`.
             brush_parser::word::ParameterTransformOp::PossiblyQuoteWithArraysExpanded {
@@ -2727,10 +2882,10 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 }
             }
             brush_parser::word::ParameterTransformOp::ToLowerCase => {
-                Ok(CaseChange::Lower.apply_to(s))
+                Ok(CaseChange::Lower.apply_to(&self.shell.characters(s)))
             }
             brush_parser::word::ParameterTransformOp::ToUpperCase => {
-                Ok(CaseChange::Upper.apply_to(s))
+                Ok(CaseChange::Upper.apply_to(&self.shell.characters(s)))
             }
             brush_parser::word::ParameterTransformOp::Unknown(op) => {
                 if came_from_undefined {
@@ -2942,7 +3097,7 @@ where
 {
     let mut transformed_fields = vec![];
     for field in expansion.fields {
-        let transformed_field = WordField::from(f(String::from(field)).await?);
+        let transformed_field = WordField::from(f(field.text()).await?);
         transformed_fields.push(transformed_field);
     }
 

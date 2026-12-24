@@ -1,6 +1,4 @@
-//! `basename` and `dirname` built in, as GNU coreutils 9.12 has them, with
-//! gnulib's `last_component`, `base_len` and `dir_len`. A backslash counts
-//! as a slash, as it did for the bundled commands these replace on Windows.
+//! `basename` and `dirname` built in, as GNU coreutils 9.12 has them, with gnulib's `last_component`, `base_len` and `dir_len`. On Windows a backslash counts as a slash; elsewhere it is part of a name.
 
 use std::io::{self, Write};
 
@@ -8,21 +6,18 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::rawbytes;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, describe, gnu_quote};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, describe, gnu_quote, is_separator_byte};
 use crate::getopt::{Item, Spec, scan, scan_to_operand};
 
-fn is_slash(b: u8) -> bool {
-    b == b'/' || b == b'\\'
-}
-
-/// gnulib's `last_component`: where the last component starts (the end
-/// when `name` is all slashes).
+/// gnulib's `last_component`: where the last component starts (the end when `name` is all slashes).
+/// @param name: it.
 fn last_component(name: &[u8]) -> usize {
-    let mut base = name.iter().take_while(|&&b| is_slash(b)).count();
+    let mut base = name.iter().take_while(|&&b| is_separator_byte(b)).count();
     let mut last_was_slash = false;
     for (i, &b) in name.iter().enumerate().skip(base) {
-        if is_slash(b) {
+        if is_separator_byte(b) {
             last_was_slash = true;
         } else if last_was_slash {
             base = i;
@@ -32,34 +27,34 @@ fn last_component(name: &[u8]) -> usize {
     base
 }
 
-/// gnulib's `base_len`: the length of `name` without trailing slashes,
-/// keeping one.
+/// gnulib's `base_len`: the length of `name` without trailing slashes, keeping one.
+/// @param name: it.
 fn base_len(name: &[u8]) -> usize {
     let mut len = name.len();
-    while len > 1 && is_slash(name[len - 1]) {
+    while len > 1 && is_separator_byte(name[len - 1]) {
         len -= 1;
     }
     len
 }
 
-/// gnulib's `dir_len`: the length of the directory part of `name`, without
-/// the slashes before the last component (0 when there is none).
+/// gnulib's `dir_len`: the length of the directory part of `name`, without the slashes before the last component (0 when there is none).
+/// @param name: it.
 pub(crate) fn dir_len(name: &[u8]) -> usize {
-    let prefix = usize::from(name.first().is_some_and(|&b| is_slash(b)));
+    let prefix = usize::from(name.first().is_some_and(|&b| is_separator_byte(b)));
     let mut length = last_component(name);
-    while prefix < length && is_slash(name[length - 1]) {
+    while prefix < length && is_separator_byte(name[length - 1]) {
         length -= 1;
     }
     length
 }
 
-/// `basename NAME [SUFFIX]` for one name: `base_name`, its trailing
-/// slashes stripped, then `suffix` removed unless it is all of it.
+/// `basename NAME [SUFFIX]` for one name: `base_name`, its trailing slashes stripped, then `suffix` removed unless it is all of it.
+/// @param name: the name; @param suffix: what to take off its end.
 pub(crate) fn base_name<'n>(name: &'n [u8], suffix: Option<&[u8]>) -> &'n [u8] {
     let start = last_component(name);
     let base = if start == name.len() { &name[..base_len(name)] } else { &name[start..start + base_len(&name[start..])] };
     match suffix {
-        Some(s) if !base.first().is_some_and(|&b| is_slash(b)) && base.len() > s.len() && base.ends_with(s) => {
+        Some(s) if !base.first().is_some_and(|&b| is_separator_byte(b)) && base.len() > s.len() && base.ends_with(s) => {
             &base[..base.len() - s.len()]
         }
         _ => base,
@@ -122,6 +117,8 @@ fn version(tool: &str) -> String {
     format!("{tool} (lajush) {}\n", env!("CARGO_PKG_VERSION"))
 }
 
+/// What `basename` prints.
+/// @param args: what follows the name.
 fn basename(args: &[&str]) -> Outcome {
     let (items, first) = scan_to_operand(args, &BASENAME_SPEC);
     let (mut multiple, mut zero, mut suffix) = (false, false, None);
@@ -141,18 +138,20 @@ fn basename(args: &[&str]) -> Outcome {
         return Outcome::Usage("missing operand".into());
     }
     if !multiple && names.len() > 2 {
-        return Outcome::Usage(format!("extra operand {}", gnu_quote(names[2].as_bytes())));
+        return Outcome::Usage(format!("extra operand {}", gnu_quote(names[2])));
     }
     let end = if zero { b'\0' } else { b'\n' };
     let (names, suffix) = if multiple { (names, suffix.as_deref()) } else { (&names[..1], names.get(1).copied()) };
     let mut out = Vec::new();
     for name in names {
-        out.extend_from_slice(base_name(name.as_bytes(), suffix.map(str::as_bytes)));
+        out.extend_from_slice(base_name(&rawbytes::encode(name), suffix.map(rawbytes::encode).as_deref()));
         out.push(end);
     }
     Outcome::Print(out)
 }
 
+/// What `dirname` prints.
+/// @param args: what follows the name.
 fn dirname(args: &[&str]) -> Outcome {
     let mut zero = false;
     let mut names = Vec::new();
@@ -171,8 +170,8 @@ fn dirname(args: &[&str]) -> Outcome {
     }
     let mut out = Vec::new();
     for name in &names {
-        let name = name.as_bytes();
-        match dir_len(name) {
+        let name = rawbytes::encode(name);
+        match dir_len(&name) {
             0 => out.push(b'.'),
             n => out.extend_from_slice(&name[..n]),
         }
@@ -247,6 +246,7 @@ mod tests {
         }
     }
 
+    /// A `\` is part of a name everywhere but on Windows.
     #[test]
     fn base_names_as_gnulib() {
         for (name, suffix, want) in [
@@ -257,8 +257,8 @@ mod tests {
             ("/", None, "/"),
             ("///", Some("/"), "/"),
             ("", None, ""),
-            ("C:\\dir\\f.txt", None, "f.txt"),
-            ("x\\", None, "x"),
+            ("C:\\dir\\f.txt", None, if cfg!(windows) { "f.txt" } else { "C:\\dir\\f.txt" }),
+            ("x\\", None, if cfg!(windows) { "x" } else { "x\\" }),
         ] {
             assert_eq!(base_name(name.as_bytes(), suffix.map(str::as_bytes)), want.as_bytes(), "{name} {suffix:?}");
         }
@@ -275,7 +275,7 @@ mod tests {
             ("//a//b//", "//a"),
             ("", ""),
             ("..", ""),
-            ("C:\\d\\f", "C:\\d"),
+            ("C:\\d\\f", if cfg!(windows) { "C:\\d" } else { "" }),
         ] {
             assert_eq!(&name[..dir_len(name.as_bytes())], want, "{name}");
         }

@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 
-use crate::builtin_io::os_error_text;
+use crate::builtin_io::{is_separator_byte, os_error_text};
 use crate::stop::{Here, check};
 
 /// So many entries are read by one thread before others are asked to help: starting them costs more than they save on less.
@@ -141,14 +141,9 @@ pub(crate) fn order(a: &Path, b: &Path, root: usize) -> Ordering {
     let [a, b] = [a, b].map(|path| &path.as_os_str().as_encoded_bytes()[root..]);
     let same = a.iter().zip(b).take_while(|(a, b)| a == b).count();
     match (a.get(same), b.get(same)) {
-        (Some(a), Some(b)) => (!is_separator(*a)).cmp(&!is_separator(*b)).then(a.cmp(b)),
+        (Some(a), Some(b)) => (!is_separator_byte(*a)).cmp(&!is_separator_byte(*b)).then(a.cmp(b)),
         (a, b) => a.is_some().cmp(&b.is_some()),
     }
-}
-
-/// @param byte: one of a path.
-fn is_separator(byte: u8) -> bool {
-    std::path::is_separator(char::from(byte))
 }
 
 /// Finds what is below a folder. @param root: the folder. @param walk: how to walk it. @param plan: how to look.

@@ -22,10 +22,12 @@ mod yaml;
 use std::cell::RefCell;
 use std::io::Write;
 
+use brush_core::rawbytes;
 use eval::{Machine, Stop};
 use value::{Map, Str, Val};
 
 use crate::builtin_io::os_error_text;
+use crate::text_out::TextOut;
 use crate::tool::{Io, broken_pipe, tool};
 
 tool!(Jq, "jq", "filter JSON", run);
@@ -499,7 +501,7 @@ impl eval::Host for Reach<'_> {
     fn environment(&mut self) -> Val {
         let mut map = Map::default();
         for (name, value) in (self.environment)() {
-            map.insert(Str::from(name), Val::from(value));
+            map.insert(Str::from(rawbytes::into_lossy(name)), Val::from(rawbytes::into_lossy(value)));
         }
         Val::from(map)
     }
@@ -546,7 +548,7 @@ fn parse(args: &[&str], yaml: bool, load: &mut dyn FnMut(&str) -> Result<Vec<u8>
                         Err(_) => return Err(ParseError::Usage("invalid JSON text passed to --jsonargs".to_owned())),
                     }
                 } else {
-                    Val::from(a)
+                    Val::from(&*rawbytes::lossy(a))
                 };
                 o.positional.push(value);
             } else {
@@ -610,7 +612,7 @@ fn parse(args: &[&str], yaml: bool, load: &mut dyn FnMut(&str) -> Result<Vec<u8>
                 i += 2;
                 if o.vars.iter().all(|known| known.0 != **name) {
                     let parsed = match a {
-                        "--arg" => Val::from(*value),
+                        "--arg" => Val::from(&*rawbytes::lossy(value)),
                         "--argjson" => match read::single(value.as_bytes()) {
                             Ok(parsed) => parsed,
                             Err(_) => return Err(ParseError::Usage("invalid JSON text passed to --argjson".to_owned())),
@@ -742,7 +744,7 @@ fn run_as(io: &mut Io, args: &[&str], yaml: bool) -> u8 {
     let parsed = {
         // @param name: file to read for a variable; `-` is a literal file name.
         let mut read = |name: &str| -> Result<Vec<u8>, String> {
-            let data = if name == "-" { std::fs::read(io.path(name)) } else { io.read_all(name) };
+            let data = if name == "-" { crate::stop::read(&io.path(name)) } else { io.read_all(name) };
             match data {
                 Ok(data) => Ok(data),
                 Err(e) => {
@@ -806,7 +808,7 @@ fn run_as(io: &mut Io, args: &[&str], yaml: bool) -> u8 {
         }
     } else {
         match &o.filter {
-            Some(code) => code.clone(),
+            Some(code) => rawbytes::lossy(code).into_owned(),
             None if io.in_is_tty && io.out_is_tty => {
                 let _ = write!(io.err, "{}", HELP.replace("jq", name));
                 return 2;
@@ -815,11 +817,7 @@ fn run_as(io: &mut Io, args: &[&str], yaml: bool) -> u8 {
         }
     };
     let styles = color.then_some(&styles);
-    let status = if code.len() > LONG { stack::grow(|| filter(io, &o, &code, styles)) } else { Some(filter(io, &o, &code, styles)) };
-    status.unwrap_or_else(|| {
-        let _ = writeln!(io.err, "{name}: cannot start a thread for the filter");
-        2
-    })
+    if code.len() > LONG { stack::long(|| filter(io, &o, &code, styles)) } else { filter(io, &o, &code, styles) }
 }
 
 /// The length of a filter that may nest too deep for the stack of this thread, as the parser goes as deep as it does.
@@ -832,7 +830,7 @@ fn filter(io: &mut Io, o: &Options, code: &str, styles: Option<&[String; 8]>) ->
     globals.push(("JQ_BUILD_CONFIGURATION".to_owned(), Val::from(BUILD)));
     let home = io.env("HOME").or_else(|| if cfg!(windows) { io.env("USERPROFILE") } else { None });
     let file = o.filter.as_deref().filter(|_| o.from_file);
-    let shelf = modules::Shelf::new(io.absolute, o.folders.as_deref(), home, file);
+    let shelf = modules::Shelf::new(io.followed, o.folders.as_deref(), home, file);
     let program = match parse::program(code, &globals, &shelf) {
         Ok(program) => program,
         Err((messages, count)) => {
@@ -865,11 +863,11 @@ fn filter(io: &mut Io, o: &Options, code: &str, styles: Option<&[String; 8]>) ->
         last: None,
         failure: None,
     };
-    let status = stack::enter(|| value::telling_apart(program.apart, || run_inputs(&machine, &mut output, &input, &err)));
+    let status = value::telling_apart(program.apart, || run_inputs(&machine, &mut output, &input, &err));
     let Output { out, failure, .. } = output;
     let flushed = out.flush();
     if flushed.is_err() {
-        *out = std::io::BufWriter::new(Box::new(std::io::sink()));
+        *out = TextOut::with_capacity(0, Box::new(std::io::sink()));
     }
     match failure.or(flushed.err()) {
         None => status,
@@ -883,7 +881,7 @@ fn filter(io: &mut Io, o: &Options, code: &str, styles: Option<&[String; 8]>) ->
 
 /// Where the outputs go, and what is known of them so far.
 struct Output<'a, 'o> {
-    out: &'a mut std::io::BufWriter<Box<dyn Write + 'o>>,
+    out: &'a mut TextOut<Box<dyn Write + 'o>>,
     o: &'a Options,
     styles: Option<&'a [String; 8]>,
     layout: write::Layout,

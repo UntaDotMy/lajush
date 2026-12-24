@@ -2,6 +2,13 @@
 
 use crate::{callstack, env, error, functions, namedoptions, options, trace_categories, traps};
 
+/// How often a function, `eval` or `.` may run itself unless something else is asked for: more
+/// often than bash has room for on the usual stack, so that only what never ends is told so.
+const MOST_NESTED: usize = 7_000;
+
+/// How many subshells may be in one another: each has a copy of the shell.
+const MOST_SUBSHELLS: usize = 1_000;
+
 impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// Returns whether or not the shell is actively executing in a sourced script.
     pub fn in_sourced_script(&self) -> bool {
@@ -9,7 +16,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     }
 
     /// Returns whether or not the shell is actively executing in a shell function.
-    pub fn in_function(&self) -> bool {
+    pub const fn in_function(&self) -> bool {
         self.call_stack.in_function()
     }
 
@@ -100,22 +107,89 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         args: impl IntoIterator<Item = String>,
     ) -> ShellGuard<'_, SE> {
         // A sourced script doesn't run the `DEBUG` trap for its commands, unless that's traced.
-        let suspended = match call_type {
-            callstack::ScriptCallType::Source => self
-                .traps
-                .suspend(&[traps::TrapSignal::Debug], &self.options),
-            callstack::ScriptCallType::Run => vec![],
+        let (suspended, text) = match call_type {
+            callstack::ScriptCallType::Source => (
+                self.traps
+                    .suspend(&[traps::TrapSignal::Debug], &self.options),
+                Some(self.keep_command_text()),
+            ),
+            callstack::ScriptCallType::Run => (vec![], None),
         };
         self.call_stack.push_script(call_type, source_info, args);
         let frames = self.call_stack.depth();
-        ShellGuard::new(self, Leave::Script { frames, suspended })
+        let leave = Leave::Script {
+            frames,
+            suspended,
+            text,
+        };
+        ShellGuard::new(self, leave)
+    }
+
+    /// Notes the command being run as the one that gives the shell more commands. Returns what
+    /// [`Self::restore_command_text`] needs once they have run.
+    fn keep_command_text(&mut self) -> CommandText {
+        let text = self.command_text.clone();
+        let is_outermost = self.outer_command_text.is_none();
+        if is_outermost {
+            self.outer_command_text = Some(text.clone());
+        }
+        CommandText { text, is_outermost }
+    }
+
+    /// Has `$BASH_COMMAND` be what it was before the commands that a command gave the shell.
+    ///
+    /// # Arguments
+    ///
+    /// * `kept` - What [`Self::keep_command_text`] returned before them.
+    fn restore_command_text(&mut self, kept: CommandText) {
+        self.command_text = kept.text;
+        if kept.is_outermost {
+            self.outer_command_text = None;
+        }
+    }
+
+    /// Refuses one more text given to `eval` by another, where that's too many.
+    pub(crate) fn check_text_nesting(&self) -> Result<(), error::Error> {
+        if self.call_stack.text_depth() < MOST_NESTED {
+            return Ok(());
+        }
+        let kind = error::ErrorKind::MaxEvalNesting(MOST_NESTED);
+        Err(error::Error::from(kind).abandoning_command())
+    }
+
+    /// Refuses to run more commands where they're nested too deeply, whatever it is that nests.
+    pub(crate) fn check_nesting(&self) -> Result<(), error::Error> {
+        if self.depth <= MOST_SUBSHELLS && !brush_parser::stack::is_spent() {
+            return Ok(());
+        }
+        let error = error::Error::from(error::ErrorKind::NestedTooDeeply);
+        Err(error.abandoning_command())
+    }
+
+    /// Refuses one more script sourced by another, where that's too many.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The script, as it's named.
+    pub(crate) fn check_script_nesting(&self, path: &std::path::Path) -> Result<(), error::Error> {
+        if self.call_stack.script_source_depth() < MOST_NESTED {
+            return Ok(());
+        }
+        let name = path.to_string_lossy().into_owned();
+        let kind = error::ErrorKind::MaxSourceNesting(name, MOST_NESTED);
+        Err(error::Error::from(kind).abandoning_command())
     }
 
     /// Enters a text of commands that starts where the shell is now, for the lines of its commands,
     /// until the returned guard is dropped.
-    pub(crate) fn enter_text(&mut self) -> ShellGuard<'_, SE> {
-        let outer = self.call_stack.enter_text();
-        ShellGuard::new(self, Leave::Text(outer))
+    ///
+    /// # Arguments
+    ///
+    /// * `is_part` - Whether the text is a part of the current command, as a substitution is.
+    pub(crate) fn enter_text(&mut self, is_part: bool) -> ShellGuard<'_, SE> {
+        let outer = self.call_stack.enter_text(is_part);
+        let text = (!is_part).then(|| self.keep_command_text());
+        ShellGuard::new(self, Leave::Text(outer, text))
     }
 
     /// Enters a loop on the shell, which `break` and `continue` then reach, until the returned
@@ -140,10 +214,14 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         function: &functions::Registration,
         args: impl IntoIterator<Item = String>,
     ) -> Result<ShellGuard<'_, SE>, error::Error> {
-        if let Some(max_call_depth) = self.options.max_function_call_depth
-            && self.call_stack.function_call_depth() >= max_call_depth
-        {
-            return Err(error::ErrorKind::MaxFunctionCallDepthExceeded.into());
+        let most = self
+            .env
+            .most_nested_functions()
+            .or(self.options.max_function_call_depth)
+            .unwrap_or(MOST_NESTED);
+        if self.call_stack.function_call_depth() >= most {
+            let kind = error::ErrorKind::MaxFunctionNesting(name.to_owned(), most);
+            return Err(error::Error::from(kind).abandoning_command());
         }
 
         if tracing::enabled!(target: trace_categories::FUNCTIONS, tracing::Level::DEBUG) {
@@ -242,6 +320,14 @@ pub(crate) struct ShellGuard<'a, SE: crate::extensions::ShellExtensions> {
     leave: Leave,
 }
 
+/// `$BASH_COMMAND` before the commands that a command gave the shell.
+#[derive(Debug)]
+struct CommandText {
+    text: String,
+    /// Whether that command was itself not among such.
+    is_outermost: bool,
+}
+
 /// What a [`ShellGuard`] leaves when it's dropped, with how deep the call stack (`frames`)
 /// and variable scopes (`scopes`) were once it was entered.
 #[derive(Debug)]
@@ -257,7 +343,10 @@ enum Leave {
         frames: usize,
         /// The traps the script doesn't inherit.
         suspended: Vec<(traps::TrapSignal, traps::TrapHandler)>,
+        text: Option<CommandText>,
     },
+    /// The frame of a script has been left, but its traps haven't been put back.
+    ScriptTraps(Vec<(traps::TrapSignal, traps::TrapHandler)>),
     Loop {
         depth: usize,
     },
@@ -272,7 +361,7 @@ enum Leave {
         scope: env::EnvironmentScope,
     },
     TrapBlock,
-    Text(Option<callstack::OuterText>),
+    Text(Option<callstack::OuterText>, Option<CommandText>),
     /// It has been left.
     Nothing,
 }
@@ -342,6 +431,39 @@ impl<SE: crate::extensions::ShellExtensions> ShellGuard<'_, SE> {
         self.shell.set_posix_mode(outer.posix_mode)
     }
 
+    /// Leaves the frame of a script, and keeps the traps it doesn't inherit suspended until the
+    /// guard is dropped.
+    pub(crate) fn leave_script_frame(&mut self) {
+        if let Leave::Script {
+            frames,
+            suspended,
+            text,
+        } = std::mem::replace(&mut self.leave, Leave::Nothing)
+        {
+            if !self.pop_script(frames, text) {
+                self.report_imbalance();
+            }
+            self.leave = Leave::ScriptTraps(suspended);
+        }
+    }
+
+    /// Pops the frame of a script if it's on top, `depth` frames deep; returns whether it was.
+    /// Parameters that `set` gave the script stay set.
+    fn pop_script(&mut self, depth: usize, text: Option<CommandText>) -> bool {
+        if let Some(text) = text {
+            self.shell.restore_command_text(text);
+        }
+        let frame = self.shell.call_stack.current_frame_mut();
+        let set = frame
+            .filter(|frame| frame.parameters == callstack::Parameters::OwnAndOuter)
+            .map(|frame| std::mem::take(&mut frame.args));
+        let left = self.pop_frame(depth, callstack::FrameType::is_script);
+        if let Some(args) = set {
+            *self.shell.current_shell_args_mut() = args;
+        }
+        left
+    }
+
     /// Reports that what ran in this guard didn't leave everything it entered.
     fn report_imbalance(&self) {
         tracing::error!(
@@ -389,17 +511,17 @@ impl<SE: crate::extensions::ShellExtensions> Drop for ShellGuard<'_, SE> {
                 }
                 left
             }
-            Leave::Script { frames, suspended } => {
+            Leave::Script {
+                frames,
+                suspended,
+                text,
+            } => {
                 self.shell.traps.restore(suspended);
-                let frame = self.shell.call_stack.iter_mut().next();
-                let set = frame
-                    .filter(|frame| frame.parameters == callstack::Parameters::OwnAndOuter)
-                    .map(|frame| std::mem::take(&mut frame.args));
-                let left = self.pop_frame(frames, callstack::FrameType::is_script);
-                if let Some(args) = set {
-                    *self.shell.current_shell_args_mut() = args;
-                }
-                left
+                self.pop_script(frames, text)
+            }
+            Leave::ScriptTraps(suspended) => {
+                self.shell.traps.restore(suspended);
+                true
             }
             Leave::Loop { depth } => {
                 self.shell.loop_depth = depth;
@@ -422,8 +544,11 @@ impl<SE: crate::extensions::ShellExtensions> Drop for ShellGuard<'_, SE> {
                 self.shell.call_stack.release_trap_delivery_block();
                 blocked
             }
-            Leave::Text(outer) => {
+            Leave::Text(outer, text) => {
                 self.shell.call_stack.leave_text(outer);
+                if let Some(text) = text {
+                    self.shell.restore_command_text(text);
+                }
                 true
             }
             Leave::Nothing => true,

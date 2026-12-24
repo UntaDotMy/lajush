@@ -21,13 +21,17 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFile;
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 use std::ops::Range;
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{
+    About, BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote,
+};
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
-use crate::utf8::{self, step};
+use crate::input::Source;
+use crate::text_out::TextOut;
+use crate::utf8::{self, Chars};
 
 const SPEC: Spec = Spec {
     flags: "0123456789cdDiuz",
@@ -79,6 +83,8 @@ pub(crate) struct Compare {
     /// Characters compared; `usize::MAX` for all.
     pub check_chars: usize,
     pub ignore_case: bool,
+    /// What a character is.
+    pub chars: Chars,
 }
 
 /// `uniq`'s options, as GNU keeps them.
@@ -125,8 +131,9 @@ fn size(value: &str, what: &str) -> Result<usize, ParseError> {
 }
 
 /// Reads `uniq`'s arguments.
+/// @param args: them.
 pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
-    let mut compare = Compare { skip_fields: 0, skip_chars: 0, check_chars: usize::MAX, ignore_case: false };
+    let mut compare = Compare { skip_fields: 0, skip_chars: 0, check_chars: usize::MAX, ignore_case: false, chars: Chars::Utf8 };
     let (mut count, mut unique, mut first_repeated, mut later_repeated) = (false, true, true, false);
     let mut delimit = Delimit::None;
     let mut group = None;
@@ -144,7 +151,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
                 if let Some(n) = count::plain(&operand).filter(|_| skip) {
                     compare.skip_chars = usize::try_from(n).unwrap_or(usize::MAX);
                 } else if files.len() == 2 {
-                    return Err(ParseError::Usage(format!("extra operand {}", gnu_quote(operand.as_bytes()))));
+                    return Err(ParseError::Usage(format!("extra operand {}", gnu_quote(&operand))));
                 } else {
                     files.push(operand);
                 }
@@ -208,7 +215,8 @@ fn blank(c: Option<char>) -> bool {
 }
 
 impl Compare {
-    /// The part of `line` (without its separator) that is compared.
+    /// The part of a line that is compared.
+    /// @param line: the line, without its separator.
     fn field(&self, line: &[u8]) -> Range<usize> {
         let end = line.len();
         if self.skip_fields == 0 && self.skip_chars == 0 && self.check_chars >= end {
@@ -221,7 +229,7 @@ impl Compare {
             }
             for want_blank in [true, false] {
                 while at < end {
-                    let (n, c) = step(&line[at..]);
+                    let (n, c) = self.chars.step(&line[at..]);
                     if blank(c) != want_blank {
                         break;
                     }
@@ -233,7 +241,7 @@ impl Compare {
             if at >= end {
                 break;
             }
-            at += step(&line[at..]).0;
+            at += self.chars.step(&line[at..]).0;
         }
         if end - at <= self.check_chars {
             return at..end;
@@ -243,7 +251,7 @@ impl Compare {
             if stop >= end {
                 break;
             }
-            stop += step(&line[stop..]).0;
+            stop += self.chars.step(&line[stop..]).0;
         }
         at..stop
     }
@@ -404,11 +412,15 @@ characters.  Fields are skipped before characters.
 impl<SE: ShellExtensions> Builtin<SE> for Uniq {
     type Error = brush_core::Error;
 
+    /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let args = crate::builtin_io::arg_texts(&self.args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let status = match parse(&args) {
-            Ok(Parsed::Run(o)) => run(&context, &o),
+            Ok(Parsed::Run(mut o)) => {
+                o.compare.chars = Chars::of_input(context.shell.programs_count_bytes());
+                run(&context, &o)
+            }
             Ok(Parsed::Help) => print(&context, USAGE),
             Ok(Parsed::Version) => print(&context, &format!("uniq (lajush) {}\n", env!("CARGO_PKG_VERSION"))),
             Err(ParseError::Usage(message)) => {
@@ -435,15 +447,15 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
 /// Where the lines come from.
 enum Input {
     Stdin,
-    File(File),
+    File(Source),
     /// A device name such as `/dev/null` or `/dev/fd/63`: see [`device`].
     Device(OpenFile),
     /// A directory, which opens but cannot be read.
     Directory,
 }
 
-/// Opens the input, then the output (as GNU does, so a missing input leaves
-/// the output untouched), then filters; returns the status.
+/// Opens the input, then the output (as GNU does, so a missing input leaves the output untouched), then filters; returns the status.
+/// @param context: the shell and the open files of the command; @param o: what is asked for.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> u8 {
     let fail = |name: &str, e: &io::Error| {
         let _ = writeln!(context.stderr(), "uniq: {}: {}", maybe_quote(name), os_error_text(e));
@@ -451,28 +463,27 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     };
     let input = if o.input == "-" {
         Input::Stdin
-    } else if let Some(file) = device(context, &o.input) {
+    } else if let Some(file) = named_stream(context, &o.input) {
         Input::Device(file)
     } else {
-        let path = context.shell.absolute_path(&o.input);
-        match std::fs::metadata(&path) {
-            Ok(m) if m.is_dir() => Input::Directory,
-            _ => match File::open(&path) {
-                Ok(file) => Input::File(file),
-                Err(e) => return fail(&o.input, &e),
-            },
+        let path = context.absolute_path(&o.input);
+        match Source::open(&path) {
+            Ok(source) => Input::File(source),
+            Err(e) if e.kind() == io::ErrorKind::IsADirectory => Input::Directory,
+            Err(e) => return fail(&o.input, &e),
         }
     };
     let result = if o.output == "-" {
-        let mut out = BufWriter::with_capacity(CHUNK, context.stdout());
+        let mut out = TextOut::with_capacity(CHUNK, context.stdout());
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
-    } else if let Some(file) = device(context, &o.output) {
-        let mut out = BufWriter::with_capacity(CHUNK, file);
+    } else if let Some(file) = named_stream(context, &o.output) {
+        let mut out = TextOut::with_capacity(CHUNK, file);
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
     } else {
-        match File::create(context.shell.absolute_path(&o.output)) {
+        let path = context.absolute_path(&o.output);
+        match File::create(&path).about_file(&path) {
             Ok(file) => {
-                let mut out = BufWriter::with_capacity(CHUNK, file);
+                let mut out = TextOut::with_capacity(CHUNK, file);
                 read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
             }
             Err(e) => return fail(&o.output, &e),

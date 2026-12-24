@@ -7,13 +7,13 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use brush_core::rawbytes;
+use brush_core::{rawbytes, stack};
 
 use super::Options;
 use super::script::changes;
 use super::show::{Page, Style};
 use super::text::{Text, lower, without_returns};
-use crate::builtin_io::{fill, os_error_text};
+use crate::builtin_io::{About, fill, os_error_text};
 use crate::clock;
 use crate::fnmatch::fnmatch;
 use crate::ls::{quotearg, quotef};
@@ -65,7 +65,7 @@ struct Trail<'t> {
 
 /// A name for a message, quoted where the shell would need it. @param name: the name.
 fn shown(name: &str) -> String {
-    quotef(&rawbytes::encode(name))
+    quotef(name)
 }
 
 /// A name inside a folder. @param folder: the folder. @param name: the name.
@@ -77,13 +77,7 @@ fn inside(folder: &str, name: &str) -> String {
 
 /// A name as the file system has it. @param name: the name, with [`rawbytes`] for what is not UTF-8.
 fn on_disk(name: &str) -> PathBuf {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt;
-        PathBuf::from(std::ffi::OsString::from_vec(rawbytes::encode(name).into_owned()))
-    }
-    #[cfg(not(unix))]
-    PathBuf::from(&*rawbytes::lossy(name))
+    PathBuf::from(rawbytes::to_os(name).into_owned())
 }
 
 /// The last part of a name. @param name: the name.
@@ -202,7 +196,7 @@ impl Run<'_, '_> {
             let time = meta.filter(Metadata::is_file).and_then(|meta| meta.modified().ok()).unwrap_or_else(SystemTime::now);
             return Place { name: name.to_owned(), path: PathBuf::new(), state: State::Input(time) };
         }
-        let path = self.io.path(name);
+        let path = if self.o.follow { self.io.followed(name) } else { self.io.path(name) };
         match self.io.device(name) {
             Some(device) => Place { name: name.to_owned(), path, state: State::Device(device) },
             None => self.place(name.to_owned(), path),
@@ -212,7 +206,7 @@ impl Run<'_, '_> {
     /// @param name: a file's name. @param path: where it is.
     fn place(&self, name: String, path: PathBuf) -> Place {
         let meta = if self.o.follow { std::fs::metadata(&path) } else { std::fs::symlink_metadata(&path) };
-        let state = match meta {
+        let state = match meta.about(&path) {
             Ok(meta) => State::Found(meta),
             Err(e) if e.kind() == io::ErrorKind::NotFound => State::Missing,
             Err(e) => State::Failed(e),
@@ -345,7 +339,7 @@ impl Run<'_, '_> {
         if targets[0] == targets[1] {
             return Ok(0);
         }
-        let quoted = [&a.name, &targets[0], &b.name, &targets[1]].map(|name| crate::builtin_io::gnu_quote(&rawbytes::encode(name)));
+        let quoted = [&a.name, &targets[0], &b.name, &targets[1]].map(crate::builtin_io::gnu_quote);
         let [a, to_a, b, to_b] = quoted;
         self.say(&format!("Symbolic links {a} -> {to_a} and {b} -> {to_b} differ"))?;
         Ok(1)
@@ -437,7 +431,7 @@ impl Run<'_, '_> {
             if is_there { self.place(name, path) } else { Place { name, path, state: State::Missing } }
         };
         let (first, second) = (place(a, &x, &y), place(b, &y, &x));
-        self.pair(first, second, Some(trail))
+        stack::with_room(|| self.pair(first, second, Some(trail)))
     }
 
     /// Opens a file. @param place: the file; one that is missing is empty.

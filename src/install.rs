@@ -1150,8 +1150,8 @@ fn without_entry(format: Format, old: &str, backup: Option<&str>) -> Result<Opti
     Ok(Some(new))
 }
 
-/// Makes `file` hold `new` (or go, if `None`), unless it no longer holds
-/// `old` (or exists when `old` is `None`).
+/// Makes `file` hold `new` (or go, if `None`), unless it no longer holds `old` (or exists when `old` is `None`).
+/// @param file: the file. @param old: what it held. @param new: what it is to hold.
 fn replace(file: &Path, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
     let changed = || format!("{} changed while lajush was editing it; nothing was written, run again", file.display());
     let Some(new) = new else {
@@ -1169,7 +1169,7 @@ fn replace(file: &Path, old: Option<&str>, new: Option<&str>) -> Result<(), Stri
         let _ = std::fs::remove_file(&temp);
         return Err(changed());
     }
-    std::fs::rename(&temp, file).map_err(|e| {
+    crate::busy::rename_own(&temp, file).map_err(|e| {
         let _ = std::fs::remove_file(&temp);
         format!("cannot replace {}: {e}", file.display())
     })
@@ -1296,7 +1296,7 @@ fn drop_empty_parents(file: &Path, homes: &[PathBuf]) {
         for home in homes {
             inside |= dir != home && dir.starts_with(home);
         }
-        if !inside || (dir.exists() && std::fs::remove_dir(dir).is_err()) {
+        if !inside || (dir.exists() && crate::busy::remove_folder(dir).is_err()) {
             break;
         }
     }

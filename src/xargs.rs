@@ -108,9 +108,9 @@ async fn build<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Opti
     };
     let mut params = context.params.clone();
     let from = match &o.file {
-        Some(name) if name != "-" => match crate::builtin_io::device(context, name) {
+        Some(name) if name != "-" => match crate::builtin_io::named_stream(context, name) {
             Some(file) => Ok(file),
-            None => std::fs::File::open(context.shell.absolute_path(name)).map(OpenFile::from),
+            None => crate::input::open(&context.absolute_path(name)).map(OpenFile::from),
         },
         _ => {
             if let Ok(null) = brush_core::openfiles::null() {
@@ -122,9 +122,9 @@ async fn build<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Opti
     let from: Box<dyn std::io::Read + Send> = match (from, &o.file) {
         (Ok(file), _) => Box::new(file),
         (Err(_), None) => Box::new(std::io::empty()),
-        (Err(_), Some(name)) if context.shell.absolute_path(name).is_dir() => Box::new(std::io::empty()),
+        (Err(_), Some(name)) if context.absolute_path(name).is_dir() => Box::new(std::io::empty()),
         (Err(e), Some(name)) => {
-            let _ = writeln!(err, "xargs: Cannot open input file '{name}': {}", os_error_text(&e));
+            let _ = writeln!(err, "xargs: Cannot open input file {}: {}", gnu_quote(name), os_error_text(&e));
             return FAILED;
         }
     };
@@ -500,9 +500,14 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
                 self.status = COMMAND_FAILED;
                 return;
             }
+            Ended::Failed(why) => {
+                let _ = self.err.write_all(&rawbytes::encode(&format!("{why}\n")));
+                self.status = COMMAND_FAILED;
+                return;
+            }
             Ended::Killed(_) if self.shell.signals().root().ending().is_some() => return self.end_with(COMMAND_KILLED),
             Ended::Killed(signal) => (COMMAND_KILLED, format!("{name}: terminated by signal {signal}")),
-            Ended::NotRun(status, why) => (status, format!("failed to run command {}: {why}", gnu_quote(&rawbytes::encode(name)))),
+            Ended::NotRun(status, why) => (status, format!("failed to run command {}: {why}", gnu_quote(name))),
             Ended::TooLong => (FAILED, "can't call exec() due to argument size restrictions".to_owned()),
             Ended::Busy(why) => (FAILED, format!("cannot fork: {why}")),
         };

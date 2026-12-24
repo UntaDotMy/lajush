@@ -1,0 +1,59 @@
+unexpand words.txt | od -c
+unexpand tabs.txt | od -c
+unexpand widths.txt | od -c
+unexpand -a words.txt | od -c
+unexpand -a tabs.txt | od -c
+unexpand -a widths.txt | od -c
+unexpand --all words.txt | od -c
+unexpand --all tabs.txt | od -c
+unexpand --all widths.txt | od -c
+unexpand -t 4 words.txt | od -c
+unexpand -t 4 tabs.txt | od -c
+unexpand -t 4 widths.txt | od -c
+unexpand -t 3,7,11 words.txt | od -c
+unexpand -t 3,7,11 tabs.txt | od -c
+unexpand -t 3,7,11 widths.txt | od -c
+unexpand -t 4,/8 words.txt | od -c
+unexpand -t 4,/8 tabs.txt | od -c
+unexpand -t 4,/8 widths.txt | od -c
+unexpand -t 4,+8 words.txt | od -c
+unexpand -t 4,+8 tabs.txt | od -c
+unexpand -t 4,+8 widths.txt | od -c
+unexpand --first-only words.txt | od -c
+unexpand --first-only tabs.txt | od -c
+unexpand --first-only widths.txt | od -c
+unexpand -a --first-only words.txt | od -c
+unexpand -a --first-only tabs.txt | od -c
+unexpand -a --first-only widths.txt | od -c
+unexpand -t 4 --first-only words.txt | od -c
+unexpand -t 4 --first-only tabs.txt | od -c
+unexpand -t 4 --first-only widths.txt | od -c
+unexpand -3 words.txt | od -c
+unexpand -3 tabs.txt | od -c
+unexpand -3 widths.txt | od -c
+unexpand -t 1 words.txt | od -c
+unexpand -t 1 tabs.txt | od -c
+unexpand -t 1 widths.txt | od -c
+unexpand -t 2 words.txt | od -c
+unexpand -t 2 tabs.txt | od -c
+unexpand -t 2 widths.txt | od -c
+printf '        a       b   c        d\n' | unexpand | od -c
+printf '        a       b   c        d\n' | unexpand -a | od -c
+printf '        a       b   c        d\n' | unexpand -t 4 | od -c
+printf '  \t  a \t b\n' | unexpand | od -c
+printf '  \t  a \t b\n' | unexpand -a | od -c
+printf '1234567 9\n1234567  a\n' | unexpand -a | od -c
+printf '        \n       \n    ' | unexpand | od -c
+printf '        \n       \n    ' | unexpand -t 4 | od -c
+printf 'a\b\b        b\n' | unexpand -a | od -c
+printf '\303\251       x\n\346\227\245      y\n' | unexpand -a | od -c
+printf '    a\0    b\n' | unexpand -t 4 | od -c
+printf '        a' > n1; unexpand n1 words.txt | od -c; rm n1
+unexpand -t 0 words.txt; echo $?
+unexpand -t x words.txt; echo $?
+unexpand -t 4,2 words.txt; echo $?
+unexpand -t /4,8 words.txt; echo $?
+unexpand -q words.txt; echo $?
+unexpand nosuch words.txt; echo $?
+unexpand sub; echo $?
+unexpand - < tabs.txt | od -c

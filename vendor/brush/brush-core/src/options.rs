@@ -67,14 +67,10 @@ pub struct RuntimeOptions {
 
     //
     // Options set through shopt.
-    /// `array_expand_once`
-    pub array_expand_once: bool,
     /// `assoc_expand_once`
     pub assoc_expand_once: bool,
     /// 'autocd'
     pub auto_cd: bool,
-    /// `bash_source_full_path`
-    pub bash_source_full_path: bool,
     /// `cdable_vars`
     pub cdable_vars: bool,
     /// 'cdspell'
@@ -208,6 +204,12 @@ pub struct RuntimeOptions {
 }
 
 impl RuntimeOptions {
+    /// Returns whether the shell tells by itself of jobs that stopped, or ended without a signal,
+    /// where it has job control. As in bash, a script from a file or from standard input doesn't.
+    pub const fn tells_of_jobs(&self) -> bool {
+        self.command_string_mode || self.interactive
+    }
+
     /// Turns POSIX mode on or off, and with it, as bash does, the options that it brings; errors
     /// in command substitutions still count once it's off.
     /// @param on: whether it's to be on.

@@ -447,7 +447,7 @@ impl DeclareCommand {
             append,
             exports: context.shell.options().export_variables_on_modification,
         };
-        self.change_variable(context.shell.env_mut(), declared.name, &place, change)?;
+        Self::change_variable(context.shell.env_mut(), declared.name, &place, change)?;
         Ok(true)
     }
 
@@ -460,7 +460,6 @@ impl DeclareCommand {
     /// * `place` - Where it is.
     /// * `change` - The change.
     fn change_variable(
-        &self,
         env: &mut env::ShellEnvironment,
         name: String,
         place: &Place,
@@ -473,7 +472,7 @@ impl DeclareCommand {
         // `local -I x`, `declare -I x`: a new variable of the function starts as the one it hides.
         let hidden = env
             .get_own(&name)
-            .filter(|_| self.locals_inherit_from_prev_scope && place.is_local)
+            .filter(|_| place.inherits)
             .map(|(_, var)| var.clone());
         let mut var = hidden
             .unwrap_or_else(|| ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped)));
@@ -517,6 +516,9 @@ impl DeclareCommand {
             is_local,
             lookup,
             refers: change(&self.make_nameref).filter(|refers| !refers || !is_array_asked),
+            inherits: is_local
+                && (self.locals_inherit_from_prev_scope
+                    || context.shell.options().local_vars_inherit_value_and_attrs),
         }
     }
 
@@ -1105,6 +1107,8 @@ struct Place {
     lookup: EnvironmentLookup,
     /// Whether it becomes a name reference, or is no longer one.
     refers: Option<bool>,
+    /// Whether a new variable of the function starts as the one it hides.
+    inherits: bool,
 }
 
 /// The change a declaration makes to its variable.

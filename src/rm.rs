@@ -4,6 +4,8 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::path::Path;
 
+use brush_core::rawbytes;
+
 use crate::builtin_io::{is_separator, last_name, remove, remove_folder, unix_error};
 use crate::getopt::{Item, Spec, argmatch, scan, scan_with_origins};
 use crate::ls::quoteaf;
@@ -193,7 +195,7 @@ fn rm(io: &mut Io, args: &[&str]) -> u8 {
                     Item::Long("preserve-root", None) => o.keeps_root = true,
                     Item::Long("preserve-root", Some(what)) if what == "all" => (o.keeps_root, o.keeps_mounts) = (true, true),
                     Item::Long("preserve-root", Some(what)) => {
-                        io.complain("rm", &format!("unrecognized --preserve-root argument: {}", quoteaf(what.as_bytes())));
+                        io.complain("rm", &format!("unrecognized --preserve-root argument: {}", quoteaf(&what)));
                         return 1;
                     }
                     Item::Long("-presume-input-tty", _) => has_asker = true,
@@ -221,7 +223,7 @@ fn rm(io: &mut Io, args: &[&str]) -> u8 {
             return 0;
         }
     }
-    let mut removal = Removal { has_asker, io, o, status: 0, system: 0 };
+    let mut removal = Removal { tool: "rm", has_asker, io, o, status: 0, system: 0 };
     files.iter().for_each(|file| removal.operand(file));
     removal.status
 }
@@ -242,8 +244,8 @@ fn misused(io: &mut Io, args: &[&str], message: &str) -> u8 {
     // @param arg: an argument.
     let is_file = |arg: &&&str| arg.len() > 1 && arg.starts_with('-') && io.path(arg).symlink_metadata().is_ok();
     if let Some(arg) = args.iter().find(is_file) {
-        let shown = crate::ls::quotef(arg.as_bytes());
-        let _ = writeln!(io.err, "Try 'rm ./{shown}' to remove the file {}.", quoteaf(arg.as_bytes()));
+        let shown = crate::ls::quotef(*arg);
+        let _ = writeln!(io.err, "Try 'rm ./{shown}' to remove the file {}.", quoteaf(*arg));
     }
     let _ = writeln!(io.err, "Try 'rm --help' for more information.");
     1
@@ -260,8 +262,28 @@ pub(crate) fn asks(io: &mut Io, question: &str) -> bool {
     matches!(line.first(), Some(b'y' | b'Y'))
 }
 
-/// One run of `rm`.
+/// Removes what was moved elsewhere by copying it, a folder with all it holds; returns whether it is gone. @param io: the command's streams; @param tool: the command; @param name: the file; @param is_verbose: whether each removal is told.
+pub(crate) fn remove_moved(io: &mut Io, tool: &'static str, name: &str, is_verbose: bool) -> bool {
+    let o = Options {
+        asks: Asks::Nothing,
+        asks_once: false,
+        passes_missing: false,
+        is_recursive: true,
+        takes_empty: false,
+        is_verbose,
+        is_one_system: false,
+        keeps_root: true,
+        keeps_mounts: false,
+    };
+    let mut removal = Removal { tool, has_asker: false, io, o, status: 0, system: 0 };
+    removal.operand(name);
+    removal.status == 0
+}
+
+/// One run of `rm`, or the removal at the end of `mv`.
 struct Removal<'a, 'b> {
+    /// The command's name.
+    tool: &'static str,
     io: &'a mut Io<'b>,
     o: Options,
     /// Whether somebody is there to answer.
@@ -275,7 +297,7 @@ impl Removal<'_, '_> {
     /// Says why a file stays. @param shown: its name; @param e: the error.
     fn fail(&mut self, shown: &[u8], e: &io::Error) {
         self.status = 1;
-        self.io.complain_io("rm", &format!("cannot remove {}", quoteaf(shown)), e);
+        self.io.complain_io(self.tool, &format!("cannot remove {}", quoteaf(shown)), e);
     }
 
     /// Whether an error means that there is nothing, and that is no error. @param e: the error.
@@ -292,40 +314,40 @@ impl Removal<'_, '_> {
         let meta = match found.map_err(|e| unix_error(Path::new(&path), e)) {
             Ok(meta) => meta,
             Err(e) if self.passes(&e) => return,
-            Err(e) => return self.fail(shown.as_bytes(), &e),
+            Err(e) => return self.fail(&rawbytes::encode(shown), &e),
         };
         self.system = meta.system;
         if meta.is_folder && !self.may_go(shown, &path, &meta) {
             self.status = 1;
             return;
         }
-        self.tree(Entry { name: path, is_folder: meta.is_folder }, shown.as_bytes().to_vec());
+        self.tree(Entry { name: path, is_folder: meta.is_folder }, rawbytes::encode(shown).into_owned());
     }
 
     /// Whether a folder that is an operand may be removed at all; says why not. @param shown: its name; @param path: where it is; @param meta: what it is.
     fn may_go(&mut self, shown: &str, path: &OsStr, meta: &tree::Meta) -> bool {
         if !self.o.is_recursive {
             if !self.o.takes_empty {
-                self.fail(shown.as_bytes(), &io::ErrorKind::IsADirectory.into());
+                self.fail(&rawbytes::encode(shown), &io::ErrorKind::IsADirectory.into());
             }
             return self.o.takes_empty;
         }
         if matches!(last_name(shown), "." | "..") {
-            let skipped = quoteaf(shown.as_bytes());
-            self.io.complain("rm", &format!("refusing to remove '.' or '..' directory: skipping {skipped}"));
+            let skipped = quoteaf(shown);
+            self.io.complain(self.tool, &format!("refusing to remove '.' or '..' directory: skipping {skipped}"));
             return false;
         }
         if self.o.keeps_root && tree::is_root(path, meta) {
             let same = if shown == "/" { "" } else { " (same as '/')" };
-            self.io.complain("rm", &format!("it is dangerous to operate recursively on {}{same}", quoteaf(shown.as_bytes())));
-            self.io.complain("rm", "use --no-preserve-root to override this failsafe");
+            self.io.complain(self.tool, &format!("it is dangerous to operate recursively on {}{same}", quoteaf(shown)));
+            self.io.complain(self.tool, "use --no-preserve-root to override this failsafe");
             return false;
         }
         if self.o.keeps_mounts {
             let above = Path::new(path).join("..");
             if tree::look(None, above.as_os_str()).is_ok_and(|above| above.system != meta.system) {
-                self.elsewhere(shown.as_bytes());
-                self.io.complain("rm", "and --preserve-root=all is in effect");
+                self.elsewhere(&rawbytes::encode(shown));
+                self.io.complain(self.tool, "and --preserve-root=all is in effect");
                 return false;
             }
         }
@@ -335,7 +357,7 @@ impl Removal<'_, '_> {
     /// Says that a folder of another file system stays. @param shown: its name.
     fn elsewhere(&mut self, shown: &[u8]) {
         self.status = 1;
-        self.io.complain("rm", &format!("skipping {}, since it's on a different device", quoteaf(shown)));
+        self.io.complain(self.tool, &format!("skipping {}, since it's on a different device", quoteaf(shown)));
     }
 
     /// Removes an entry, a folder after all it holds: without calling itself, for folders may nest as deep as they like.
@@ -509,7 +531,7 @@ fn rmdir(io: &mut Io, args: &[&str]) -> u8 {
     for name in &names {
         let (mut name, mut is_first) = (name.as_str(), true);
         loop {
-            let quoted = quoteaf(name.as_bytes());
+            let quoted = quoteaf(name);
             if is_verbose {
                 let _ = writeln!(io.out, "rmdir: removing directory, {quoted}");
             }
@@ -580,14 +602,14 @@ fn unlink(io: &mut Io, args: &[&str]) -> u8 {
     let name = match &names[..] {
         [] => return io.misused("unlink", "missing operand"),
         [name] => name,
-        [_, extra, ..] => return io.misused("unlink", &format!("extra operand {}", quoteaf(extra.as_bytes()))),
+        [_, extra, ..] => return io.misused("unlink", &format!("extra operand {}", quoteaf(extra))),
     };
     let path = io.path(name);
     let done = if name.is_empty() { Err(io::ErrorKind::NotFound.into()) } else { remove(&path) };
     match done.map_err(|e| unix_error(&path, e)) {
         Ok(()) => 0,
         Err(e) => {
-            io.complain_io("unlink", &format!("cannot unlink {}", quoteaf(name.as_bytes())), &e);
+            io.complain_io("unlink", &format!("cannot unlink {}", quoteaf(name)), &e);
             1
         }
     }
@@ -853,7 +875,7 @@ mod tree {
     /// Windows would remove the folder that a `.` at the end stands for. @param folder: where it is. @param name: its name there. @param is_folder: whether it is a folder.
     pub(super) fn remove(folder: Option<&Folder>, name: &OsStr, is_folder: bool) -> io::Result<()> {
         let path = place(folder, name);
-        match builtin_io::last_name(&path.to_string_lossy()) {
+        match builtin_io::last_name(&brush_core::rawbytes::path_text(&path)) {
             "." => Err(io::ErrorKind::InvalidInput.into()),
             ".." => Err(io::ErrorKind::DirectoryNotEmpty.into()),
             _ if is_folder => builtin_io::remove_folder(&path),

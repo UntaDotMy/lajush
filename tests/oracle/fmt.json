@@ -1,0 +1,466 @@
+{
+  "oracle": {
+    "version": "fmt (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/fmt",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt  n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!\nReally?  Yes (it did); \"quite\" so.\n\n   An indented paragraph that goes on for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 20 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox\njumps over the lazy\ndog. And then, it\nran away!  Really?\nYes (it did);\n\"quite\" so.\n\n   An indented\n   paragraph that\n   goes on for\n   two lines or\n   more here.\n\n* tagged item one\nthat is long enough\n  to be continued\n  here\n\n# comment one two\nthree four five #\nmore of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 30 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps\nover the lazy dog. And then,\nit ran away!  Really?  Yes (it\ndid); \"quite\" so.\n\n   An indented paragraph that\n   goes on for two lines or\n   more here.\n\n* tagged item one that is\nlong enough\n  to be continued here\n\n# comment one two three four\nfive # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 40 -g 30 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the\nlazy dog. And then, it ran away!\nReally?  Yes (it did); \"quite\" so.\n\n   An indented paragraph that\n   goes on for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four\nfive # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -g 20 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox\njumps over the lazy\ndog. And then, it\nran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph\n   that goes on for\n   two lines or more here.\n\n* tagged item one that\nis long enough\n  to be continued here\n\n# comment one two\nthree four five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -20 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox\njumps over the lazy\ndog. And then, it\nran away!  Really?\nYes (it did);\n\"quite\" so.\n\n   An indented\n   paragraph that\n   goes on for\n   two lines or\n   more here.\n\n* tagged item one\nthat is long enough\n  to be continued\n  here\n\n# comment one two\nthree four five #\nmore of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -s n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!\nReally?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -s -w 20 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox\njumps over the lazy\ndog. And then, it\nran away!  Really?\nYes (it did);\n\"quite\" so.\n\n   An indented\n   paragraph that\n   goes on\n   for two lines or\n   more here.\n\n* tagged item one\nthat is long enough\n  to be continued\n  here\n\n# comment one two\nthree four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -u n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!\nReally?  Yes (it did); \"quite\" so.\n\n   An indented paragraph that goes on for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -u -w 30 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps\nover the lazy dog. And then,\nit ran away!  Really?  Yes (it\ndid); \"quite\" so.\n\n   An indented paragraph that\n   goes on for two lines or\n   more here.\n\n* tagged item one that is\nlong enough\n  to be continued here\n\n# comment one two three four\nfive # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -c n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!\nReally?  Yes (it did); \"quite\" so.\n\n   An indented paragraph that goes on for two lines or more here.\n\n* tagged item one that is long enough to be continued here\n\n# comment one two three four five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -c -w 25 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps\nover the lazy dog. And\nthen, it ran away!\nReally?  Yes (it did);\n\"quite\" so.\n\n   An indented paragraph\n   that goes on for two\n   lines or more here.\n\n* tagged item one that\n  is long enough to be\n  continued here\n\n# comment one two three\nfour five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -t n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!\n   Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough to be continued here\n\n# comment one two three four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -t -w 25 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps\n   over the lazy dog. And\n   then, it ran away!\n   Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph\nthat goes on\n   for two lines or\nmore here.\n\n* tagged item one that\n  is long enough to be\n  continued here\n\n# comment one two three\n  four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -p '#' n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -p '# ' -w 20 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two\n# three four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -p '#' -u n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -p '  #' n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 1 n1; echo $?; rm n1",
+      "stdout": "The\nquick\nbrown\nfox\njumps\nover\nthe\nlazy\ndog.\nAnd\nthen,\nit\nran\naway!\nReally?\nYes\n(it\ndid);\n\"quite\"\nso.\n\n   An\n   indented\n   paragraph\n   that\n   goes\n   on\n   for\n   two\n   lines\n   or\n   more\n   here.\n\n*\ntagged\nitem\none\nthat\nis\nlong\nenough\n  to\n  be\n  continued\n  here\n\n#\ncomment\none\ntwo\nthree\nfour\nfive\n#\nmore\nof\nit\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 5 n1; echo $?; rm n1",
+      "stdout": "The\nquick\nbrown\nfox\njumps\nover\nthe\nlazy\ndog.\nAnd\nthen,\nit\nran\naway!\nReally?\nYes\n(it\ndid);\n\"quite\"\nso.\n\n   An\n   indented\n   paragraph\n   that\n   goes\n   on\n   for\n   two\n   lines\n   or\n   more\n   here.\n\n*\ntagged\nitem\none\nthat\nis\nlong\nenough\n  to\n  be\n  continued\n  here\n\n#\ncomment\none\ntwo\nthree\nfour\nfive\n#\nmore\nof it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 10 n1; echo $?; rm n1",
+      "stdout": "The quick\nbrown fox\njumps over\nthe lazy\ndog. And\nthen, it\nran away!\nReally?\nYes (it\ndid);\n\"quite\"\nso.\n\n   An\n   indented\n   paragraph\n   that\n   goes on\n   for two\n   lines\n   or more\n   here.\n\n* tagged\nitem\none that\nis long\nenough\n  to be\n  continued\n  here\n\n# comment\none two\nthree four\nfive #\nmore of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 2500 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?  Yes (it did); \"quite\" so.\n\n   An indented paragraph that goes on for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 60 -g 60 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it\nran away!  Really?  Yes (it did); \"quite\" so.\n\n   An indented paragraph that goes on for two lines or more\n   here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -w 50 -g 0 n1; echo $?; rm n1",
+      "stdout": "The\nquick\nbrown\nfox\njumps\nover\nthe lazy\ndog. And\nthen,\nit ran away!  Really?  Yes (it did); \"quite\" so.\n\n   An indented\n   paragraph\n   that goes on for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -cs n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!\nReally?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one that is long enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -ct -w 30 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps\nover the lazy dog. And then,\nit ran away!  Really?  Yes (it\ndid); \"quite\" so.\n\n   An indented paragraph that\n   goes on for two lines or\n   more here.\n\n* tagged item one that is long\n  enough to be continued here\n\n# comment one two three four\nfive # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt -tu -w 33 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over\n   the lazy dog. And then,\n   it ran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that\ngoes on\n   for two lines or more here.\n\n* tagged item one that is long\n  enough to be continued here\n\n# comment one two three four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt --prefix='*' -w 20 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph that goes on\n   for two lines or more here.\n\n* tagged item one\n* that is long\n* enough\n  to be continued here\n\n# comment one two three four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt --split-only --width=22 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox\njumps over the lazy\ndog. And then, it\nran away!  Really?\nYes (it did);\n\"quite\" so.\n\n   An indented\n   paragraph that\n   goes on\n   for two lines or\n   more here.\n\n* tagged item one that\nis long enough\n  to be continued here\n\n# comment one two\nthree four five\n# more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'The quick brown fox jumps over the lazy dog. And then, it ran away!  Really?\\nYes (it did); \"quite\" so.\\n\\n   An indented paragraph that goes on\\n   for two lines or more here.\\n\\n* tagged item one that is long enough\\n  to be continued here\\n\\n# comment one two three four five\\n# more of it\\n' > n1; fmt --crown-margin --goal=22 n1; echo $?; rm n1",
+      "stdout": "The quick brown fox jumps\nover the lazy dog. And\nthen, it ran away!  Really?\nYes (it did); \"quite\" so.\n\n   An indented paragraph\n   that goes on for two\n   lines or more here.\n\n* tagged item one that\n  is long enough to be\n  continued here\n\n# comment one two three\nfour five # more of it\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w 12 words.txt nonl.txt | od -c",
+      "stdout": "0000000   o   n   e       t   w   o  \\n   t   h   r   e   e  \\n  \\t   f\n0000020   o   u   r  \\n   f   i   v   e       s   i   x  \\n   s   e   v\n0000040   e   n       e   i   g   h   t  \\n  \\n           n   i   n   e\n0000060  \\n   a   l   p   h   a       b   e   t   a  \\n   g   a   m   m\n0000100   a  \\n\n0000102\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt tabs.txt | od -c",
+      "stdout": "0000000   a  \\t   b  \\n  \\t  \\t   x  \\n   a   b   c   d   e   f   g   h\n0000020   i   j  \\n\n0000023\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt blanks.txt | od -c",
+      "stdout": "0000000   =       1       a  \\t                   x       a            \n0000020                   y       =       2       a  \\v   x       a  \\v\n0000040   y       =       3       a  \\f   x       a  \\f   y       =    \n0000060   4       a  \\r   x       a  \\r   y       =       5       a 034\n0000100   x       a 034   y       =  \\n   6       a 037   x       a 037\n0000120   y       =       7       a 302 205   x       a 302 205   y    \n0000140   =       8       a 302 240   x       a 302 240   y       =    \n0000160   9       a 341 232 200   x       a 341 232 200   y       =    \n0000200   1   0       a 341 240 216   x       a 341 240 216   y  \\n   =\n0000220       1   1       a 342 200 200   x       a 342 200 200   y    \n0000240   =       1   2       a 342 200 206   x       a 342 200 206   y\n0000260       =       1   3       a 342 200 207   x       a 342 200 207\n0000300   y       =       1   4       a 342 200 210   x       a 342 200\n0000320 210   y       =  \\n   1   5       a 342 200 212   x       a 342\n0000340 200 212   y       =       1   6       a 342 200 213   x       a\n0000360 342 200 213   y       =       1   7       a 342 200 250   x    \n0000400   a 342 200 250   y       =       1   8       a 342 200 251   x\n0000420       a 342 200 251   y       =  \\n   1   9       a 342 200 257\n0000440   x       a 342 200 257   y       =       2   0       a 342 201\n0000460 237   x       a 342 201 237   y       =       2   1       a 342\n0000500 201 240   x       a 342 201 240   y       =       2   2       a\n0000520 343 200 200   x       a 343 200 200   y       =  \\n   2   3    \n0000540   a 357 273 277   x       a 357 273 277   y       =       2   4\n0000560       a 377   x       a 377   y       =       2   5       a 200\n0000600   x       a 200   y       =       2   6       a 342 200 201   x\n0000620       a 342 200 201   y       =       2   7       a 342 200 202\n0000640   x  \\n   a 342 200 202   y       =       2   8       a 342 200\n0000660 203   x       a 342 200 203   y       =       2   9       a 342\n0000700 200 204   x       a 342 200 204   y       =       3   0       a\n0000720 342 200 205   x       a 342 200 205   y       =       3   1    \n0000740   a 342 200 211   x       a 342 200 211   y  \\n\n0000754\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w 5 utf8.txt | od -c",
+      "stdout": "0000000   h 303 251   l   l   o  \\n   w 303 266   r   l   d  \\n 346 227\n0000020 245 346 234 254 350 252 236  \\n 343 203 206 343 202 255 343 202\n0000040 271 343 203 210  \\n   c   a   f 303 251  \\n\n0000053\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt - < words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt < words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt nosuch words.txt; echo $?",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n1\n",
+      "stderr": "fmt: cannot open 'nosuch' for reading: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: error reading 'sub': Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w -1 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘-1’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w 2501 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘2501’: Numerical result out of range\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w 0 words.txt; echo $?",
+      "stdout": "one\ntwo\nthree\n\tfour\nfive\nsix\nseven\neight\n\n  nine\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w 99999999999999999999999 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘99999999999999999999999’: Numerical result out of range\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w '' words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -g 80 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘80’: Value too large for defined data type\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -g 80 -w 70 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘80’: Value too large for defined data type\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -g x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w 20 -10 words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid option -- 1; -WIDTH is recognized only when it is the first\noption; use -w N instead\nTry 'fmt --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -10 -w 20 words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -1x words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid width: ‘1x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -q words.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: invalid option -- 'q'\nTry 'fmt --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -w; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: option requires an argument -- 'w'\nTry 'fmt --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -p; echo $?",
+      "stdout": "1\n",
+      "stderr": "fmt: option requires an argument -- 'p'\nTry 'fmt --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "fmt -p '' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n b\\n  c\\n' | fmt",
+      "stdout": "a\n b\n  c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n b\\n  c\\n' | fmt -c",
+      "stdout": "a b\n  c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n b\\n  c\\n' | fmt -t",
+      "stdout": "a b\n  c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a.\\nb.\\nc?  d!\\n' | fmt",
+      "stdout": "a.  b.  c?  d!\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a.\\nb.\\nc?  d!\\n' | fmt -u",
+      "stdout": "a.  b.  c?  d!\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a. b. c.\\n' | fmt -u",
+      "stdout": "a. b. c.\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n\\n\\n\\ny' | fmt | od -c",
+      "stdout": "0000000   x  \\n  \\n  \\n  \\n   y  \\n\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '\\tx y\\n\\tz\\n' | fmt | od -c",
+      "stdout": "0000000  \\t   x       y       z  \\n\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '        x y\\n        z\\n' | fmt | od -c",
+      "stdout": "0000000                                   x       y       z  \\n\n0000016\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x   y \\t z  \\n' | fmt | od -c",
+      "stdout": "0000000   x               y  \\t       z  \\n\n0000011\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x   y \\t z  \\n' | fmt -u | od -c",
+      "stdout": "0000000   x       y       z  \\n\n0000006\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '> a b c\\n> d e\\nplain text\\n> f\\n' | fmt -p '>' -w 6",
+      "stdout": "> a\n> b c\n> d e\nplain text\n> f\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '> a b c\\n>\\n> d e\\n' | fmt -p '> ' -w 6",
+      "stdout": "> a\n> b c\n>\n> d e\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 300 | fmt | cksum",
+      "stdout": "3883325086 1092\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 300 | fmt -w 33 | cksum",
+      "stdout": "2714057422 1092\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3000 | fmt -w 60 | cksum",
+      "stdout": "1005227954 13893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "seq 3000 | tr '\\n' ' ' | fmt | cksum",
+      "stdout": "1872246033 13893\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes abcdefghij | head -n 700 | tr -d '\\n' | fmt | wc -L",
+      "stdout": "7000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes 'ab cde fghi, jk. Lm' | head -n 500 | fmt -w 44 | cksum",
+      "stdout": "2948794880 10000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "yes 'ab cde fghi, jk. Lm' | head -n 500 | fmt -u -w 77 -g 50 | cksum",
+      "stdout": "2464433289 10000\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

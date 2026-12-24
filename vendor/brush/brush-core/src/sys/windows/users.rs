@@ -73,14 +73,11 @@ pub(crate) fn get_user_group_ids() -> Result<Vec<u32>, error::Error> {
     Ok(vec![])
 }
 
-#[expect(clippy::unnecessary_wraps)]
-pub(crate) fn get_all_users() -> Result<Vec<String>, error::Error> {
-    // TODO(windows): implement some version of this for Windows
-    Ok(vec![])
+/// The user who runs the shell: Windows asks a server for the others, which may not answer.
+pub(crate) fn get_all_users() -> Vec<String> {
+    get_current_username().into_iter().collect()
 }
 
-#[expect(clippy::unnecessary_wraps)]
-pub(crate) fn get_all_groups() -> Result<Vec<String>, error::Error> {
-    // TODO(windows): implement some version of this for Windows
-    Ok(vec![])
+pub(crate) const fn get_all_groups() -> Vec<String> {
+    vec![]
 }

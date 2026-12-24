@@ -1,10 +1,12 @@
 //! The awk program read into a tree, as gawk's grammar reads it.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+
+use brush_core::stack::{self, Branch};
 
 use super::Builtin;
 use super::lex::{LexError, Lexer, Tok, Word};
+use super::text::Text;
 
 /// Where a variable lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +48,7 @@ pub(super) enum Source {
 #[derive(Debug)]
 pub(super) enum Expr {
     Num(f64),
-    Str(Rc<str>),
+    Str(Text),
     /// A regular expression on its own: `$0 ~ /re/`, unless a function
     /// takes it as a pattern.
     Regex(usize),
@@ -84,7 +86,18 @@ pub(super) enum Expr {
         source: Source,
         target: Option<Box<Expr>>,
     },
+    /// An expression as high as [`HIGHEST`]: whoever goes into it asks for room on the stack first.
+    Deep(Branch<Expr>),
 }
+
+impl Default for Expr {
+    fn default() -> Self {
+        Expr::Num(0.0)
+    }
+}
+
+/// How many levels of a tree lie on each other before room on the stack is asked for. No common program has as many, and so none pays for it.
+const HIGHEST: usize = 100;
 
 impl Expr {
     fn is_lvalue(&self) -> bool {
@@ -103,21 +116,25 @@ pub(super) enum Redirect {
 #[derive(Debug)]
 pub(super) enum Label {
     Num(f64),
-    Str(Rc<str>),
+    Str(Text),
     Regex(usize),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Stmt {
     pub(super) kind: StmtKind,
     /// Where it starts, for messages.
     pub(super) at: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) enum StmtKind {
     Expr(Expr),
-    Print { args: Vec<Expr>, printf: bool, redirect: Option<Redirect> },
+    Print {
+        args: Vec<Expr>,
+        printf: bool,
+        redirect: Option<Redirect>,
+    },
     If(Expr, Box<Stmt>, Option<Box<Stmt>>),
     While(Expr, Box<Stmt>),
     Do(Box<Stmt>, Expr),
@@ -132,6 +149,9 @@ pub(super) enum StmtKind {
     Continue,
     Delete(Var, Option<Vec<Expr>>),
     Switch(Expr, Vec<(Option<Label>, Vec<Stmt>)>),
+    /// A statement inside [`HIGHEST`] others, as [`Expr::Deep`].
+    Deep(Branch<Stmt>),
+    #[default]
     Nop,
 }
 
@@ -243,9 +263,13 @@ struct Parser {
     loops: u32,
     switches: u32,
     context: Context,
+    /// How many levels the expression read last has above its lowest [`Expr::Deep`].
+    height: usize,
+    /// How many statements the one being read stands in.
+    level: usize,
 }
 
-/// Reads `src`.
+/// Reads a program. @param src: its text.
 pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
     let mut lex = Lexer::new(src);
     let tok = lex.next()?;
@@ -262,6 +286,8 @@ pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
         loops: 0,
         switches: 0,
         context: Context::Rule,
+        height: 0,
+        level: 0,
     };
     for name in SPECIALS {
         p.global(name);
@@ -450,6 +476,28 @@ impl Parser {
     }
 
     /// `{ statements }`.
+    /// Reads what may stand in one of its own kind, as deep as it does. @param read: reads it. @returns what that does.
+    fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, ParseError>) -> Result<T, ParseError> {
+        let at = self.tok.start;
+        let too_deep = || Err(ParseError::Fatal { at, message: "nested too deeply".into() });
+        stack::try_with_room(|| read(self)).unwrap_or_else(too_deep)
+    }
+
+    /// Marks an expression that has become too high. @param e: the one read last. @returns it.
+    fn deep(&mut self, e: Expr) -> Expr {
+        if self.height < HIGHEST || matches!(e, Expr::List(_)) {
+            return e;
+        }
+        self.height = 0;
+        Expr::Deep(Branch::new(e))
+    }
+
+    /// Counts the level that an expression adds to its parts. @param beside: how high the parts before the last are. @param e: the expression. @returns it.
+    fn over(&mut self, beside: usize, e: Expr) -> Expr {
+        self.height = self.height.max(beside) + 1;
+        self.deep(e)
+    }
+
     fn block(&mut self) -> Result<Vec<Stmt>, ParseError> {
         self.expect(&Tok::LBrace)?;
         let mut body = Vec::new();
@@ -491,7 +539,20 @@ impl Parser {
         self.stmt()
     }
 
+    /// Reads a statement.
     fn stmt(&mut self) -> Result<Stmt, ParseError> {
+        self.level += 1;
+        let read = self.nested(Self::any_stmt);
+        self.level -= 1;
+        let stmt = read?;
+        if self.level == 0 || !self.level.is_multiple_of(HIGHEST) {
+            return Ok(stmt);
+        }
+        Ok(Stmt { at: stmt.at, kind: StmtKind::Deep(Branch::new(stmt)) })
+    }
+
+    /// Does the work of [`Self::stmt`].
+    fn any_stmt(&mut self) -> Result<Stmt, ParseError> {
         let at = self.tok.start;
         let kind = match self.tok.tok {
             Tok::LBrace => StmtKind::Block(self.block()?),
@@ -798,19 +859,30 @@ impl Parser {
         Ok(StmtKind::Print { args, printf, redirect })
     }
 
+    /// Reads expressions with commas between them. @param no_gt: as for [`Self::expr`].
     fn expr_list(&mut self, no_gt: bool) -> Result<Vec<Expr>, ParseError> {
         let mut list = vec![self.expr(no_gt)?];
+        let mut highest = self.height;
         while self.tok.tok == Tok::Comma {
             self.advance()?;
             self.opt_newlines()?;
             list.push(self.expr(no_gt)?);
+            highest = highest.max(self.height);
         }
+        self.height = highest;
         Ok(list)
     }
 
-    /// An expression; `no_gt` in `print`'s list, where `>` redirects.
+    /// Reads an expression. @param no_gt: whether it stands in `print`'s list, where `>` redirects.
     pub(super) fn expr(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
+        let e = self.nested(|p| p.assignment(no_gt))?;
+        Ok(self.deep(e))
+    }
+
+    /// Does the work of [`Self::expr`]. @param no_gt: as there.
+    fn assignment(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
         let left = self.ternary(no_gt)?;
+        let beside = self.height;
         let op = match self.tok.tok {
             Tok::Assign => None,
             Tok::AddAssign => Some(BinOp::Add),
@@ -827,46 +899,54 @@ impl Parser {
         self.advance()?;
         self.opt_newlines()?;
         let right = self.expr(no_gt)?;
-        Ok(Expr::Assign(op, Box::new(left), Box::new(right)))
+        Ok(self.over(beside, Expr::Assign(op, Box::new(left), Box::new(right))))
     }
 
+    /// Reads a `? :` or what may stand before its `?`. @param no_gt: as for [`Self::expr`].
     fn ternary(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
         let cond = self.or(no_gt)?;
+        let mut beside = self.height;
         if self.tok.tok != Tok::Question {
             return Ok(cond);
         }
         self.advance()?;
         self.opt_newlines()?;
         let yes = self.expr(no_gt)?;
+        beside = beside.max(self.height);
         self.opt_newlines()?;
         self.expect(&Tok::Colon)?;
         self.opt_newlines()?;
         let no = self.expr(no_gt)?;
-        Ok(Expr::Cond(Box::new(cond), Box::new(yes), Box::new(no)))
+        Ok(self.over(beside, Expr::Cond(Box::new(cond), Box::new(yes), Box::new(no))))
     }
 
+    /// Reads operands of `||`. @param no_gt: as for [`Self::expr`].
     fn or(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
         let mut left = self.and(no_gt)?;
         while self.tok.tok == Tok::Or {
+            let beside = self.height;
             self.advance()?;
             self.opt_newlines()?;
             let right = self.and(no_gt)?;
-            left = Expr::Or(Box::new(left), Box::new(right));
+            left = self.over(beside, Expr::Or(Box::new(left), Box::new(right)));
         }
         Ok(left)
     }
 
+    /// Reads operands of `&&`. @param no_gt: as for [`Self::expr`].
     fn and(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
         let mut left = self.in_expr(no_gt)?;
         while self.tok.tok == Tok::And {
+            let beside = self.height;
             self.advance()?;
             self.opt_newlines()?;
             let right = self.in_expr(no_gt)?;
-            left = Expr::And(Box::new(left), Box::new(right));
+            left = self.over(beside, Expr::And(Box::new(left), Box::new(right)));
         }
         Ok(left)
     }
 
+    /// Reads what may stand before `in`, and each `in` with its array. @param no_gt: as for [`Self::expr`].
     fn in_expr(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
         let mut left = self.matching(no_gt)?;
         while self.tok.tok == Tok::In {
@@ -878,11 +958,12 @@ impl Parser {
                 Expr::List(list) => list,
                 other => vec![other],
             };
-            left = Expr::In(keys, array);
+            left = self.over(0, Expr::In(keys, array));
         }
         Ok(left)
     }
 
+    /// Reads operands of `~` and `!~`. @param no_gt: as for [`Self::expr`].
     fn matching(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
         let mut left = self.comparison(no_gt)?;
         loop {
@@ -891,12 +972,14 @@ impl Parser {
                 Tok::NoMatch => true,
                 _ => return Ok(left),
             };
+            let beside = self.height;
             self.advance()?;
             let right = self.comparison(no_gt)?;
-            left = Expr::Match(negated, Box::new(left), Box::new(right));
+            left = self.over(beside, Expr::Match(negated, Box::new(left), Box::new(right)));
         }
     }
 
+    /// Reads one operand of a comparison, or both. @param no_gt: as for [`Self::expr`].
     fn comparison(&mut self, no_gt: bool) -> Result<Expr, ParseError> {
         let left = self.concat()?;
         let op = match self.tok.tok {
@@ -908,9 +991,10 @@ impl Parser {
             Tok::Ne => CmpOp::Ne,
             _ => return Ok(left),
         };
+        let beside = self.height;
         self.advance()?;
         let right = self.concat()?;
-        Ok(Expr::Cmp(op, Box::new(left), Box::new(right)))
+        Ok(self.over(beside, Expr::Cmp(op, Box::new(left), Box::new(right))))
     }
 
     /// Whether the current word can start an operand of concatenation
@@ -931,9 +1015,11 @@ impl Parser {
         )
     }
 
+    /// Reads operands that stand side by side.
     fn concat(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.additive()?;
         loop {
+            let beside = self.height;
             if self.tok.tok == Tok::Pipe {
                 // `command | getline [var]`.
                 let save = self.save();
@@ -941,7 +1027,7 @@ impl Parser {
                 if self.tok.tok == Tok::Getline {
                     self.advance()?;
                     let target = self.getline_target()?;
-                    left = Expr::Getline { source: Source::Command(Box::new(left)), target };
+                    left = self.over(beside, Expr::Getline { source: Source::Command(Box::new(left)), target });
                     continue;
                 }
                 self.restore(save);
@@ -951,10 +1037,11 @@ impl Parser {
                 return Ok(left);
             }
             let right = self.additive()?;
-            left = Expr::Concat(Box::new(left), Box::new(right));
+            left = self.over(beside, Expr::Concat(Box::new(left), Box::new(right)));
         }
     }
 
+    /// Reads operands of `+` and `-`.
     fn additive(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.multiplicative()?;
         loop {
@@ -963,12 +1050,14 @@ impl Parser {
                 Tok::Minus => BinOp::Sub,
                 _ => return Ok(left),
             };
+            let beside = self.height;
             self.advance()?;
             let right = self.multiplicative()?;
-            left = Expr::Bin(op, Box::new(left), Box::new(right));
+            left = self.over(beside, Expr::Bin(op, Box::new(left), Box::new(right)));
         }
     }
 
+    /// Reads operands of `*`, `/` and `%`.
     fn multiplicative(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.unary()?;
         loop {
@@ -978,64 +1067,60 @@ impl Parser {
                 Tok::Percent => BinOp::Mod,
                 _ => return Ok(left),
             };
+            let beside = self.height;
             self.advance()?;
             let right = self.unary()?;
-            left = Expr::Bin(op, Box::new(left), Box::new(right));
+            left = self.over(beside, Expr::Bin(op, Box::new(left), Box::new(right)));
         }
     }
 
+    /// Reads the operand of a sign, whose level it counts. @param read: reads it.
+    fn signed(&mut self, read: fn(&mut Self) -> Result<Expr, ParseError>) -> Result<Box<Expr>, ParseError> {
+        self.advance()?;
+        let e = self.nested(read)?;
+        let e = self.deep(e);
+        self.height += 1;
+        Ok(Box::new(e))
+    }
+
+    /// Reads an operand with the signs before it.
     fn unary(&mut self) -> Result<Expr, ParseError> {
         match self.tok.tok {
-            Tok::Not => {
-                self.advance()?;
-                Ok(Expr::Not(Box::new(self.unary()?)))
-            }
-            Tok::Minus => {
-                self.advance()?;
-                Ok(Expr::Neg(Box::new(self.unary()?)))
-            }
-            Tok::Plus => {
-                self.advance()?;
-                Ok(Expr::Plus(Box::new(self.unary()?)))
-            }
+            Tok::Not => Ok(Expr::Not(self.signed(Self::unary)?)),
+            Tok::Minus => Ok(Expr::Neg(self.signed(Self::unary)?)),
+            Tok::Plus => Ok(Expr::Plus(self.signed(Self::unary)?)),
             _ => self.power(),
         }
     }
 
+    /// Reads an operand with what it is raised to.
     fn power(&mut self) -> Result<Expr, ParseError> {
         let base = self.postfix()?;
         if self.tok.tok != Tok::Caret {
             return Ok(base);
         }
+        let beside = self.height;
         self.advance()?;
-        let exponent = self.unary_power()?;
-        Ok(Expr::Bin(BinOp::Pow, Box::new(base), Box::new(exponent)))
+        let exponent = self.nested(Self::unary_power)?;
+        Ok(self.over(beside, Expr::Bin(BinOp::Pow, Box::new(base), Box::new(exponent))))
     }
 
     /// The right side of `^`: it may have a sign, and groups to the right.
     fn unary_power(&mut self) -> Result<Expr, ParseError> {
         match self.tok.tok {
-            Tok::Minus => {
-                self.advance()?;
-                Ok(Expr::Neg(Box::new(self.unary_power()?)))
-            }
-            Tok::Plus => {
-                self.advance()?;
-                Ok(Expr::Plus(Box::new(self.unary_power()?)))
-            }
-            Tok::Not => {
-                self.advance()?;
-                Ok(Expr::Not(Box::new(self.unary_power()?)))
-            }
+            Tok::Minus => Ok(Expr::Neg(self.signed(Self::unary_power)?)),
+            Tok::Plus => Ok(Expr::Plus(self.signed(Self::unary_power)?)),
+            Tok::Not => Ok(Expr::Not(self.signed(Self::unary_power)?)),
             _ => self.power(),
         }
     }
 
+    /// Reads what stands on its own, with a `++` or `--` after it.
     fn postfix(&mut self) -> Result<Expr, ParseError> {
         let e = self.primary()?;
         if e.is_lvalue() && matches!(self.tok.tok, Tok::Incr | Tok::Decr) {
             let delta = if self.advance()?.tok == Tok::Incr { 1.0 } else { -1.0 };
-            return Ok(Expr::Incr { pre: false, delta, target: Box::new(e) });
+            return Ok(self.over(0, Expr::Incr { pre: false, delta, target: Box::new(e) }));
         }
         Ok(e)
     }
@@ -1044,14 +1129,19 @@ impl Parser {
     fn getline_target(&mut self) -> Result<Option<Box<Expr>>, ParseError> {
         match self.tok.tok {
             Tok::Dollar | Tok::Name { call: false, .. } => Ok(Some(Box::new(self.primary()?))),
-            _ => Ok(None),
+            _ => {
+                self.height = 0;
+                Ok(None)
+            }
         }
     }
 
+    /// Reads a call's arguments, with their brackets.
     fn args(&mut self) -> Result<Vec<Expr>, ParseError> {
         self.expect(&Tok::LParen)?;
         self.opt_newlines()?;
         if self.tok.tok == Tok::RParen {
+            self.height = 0;
             self.advance()?;
             return Ok(Vec::new());
         }
@@ -1061,8 +1151,10 @@ impl Parser {
         Ok(list)
     }
 
+    /// Reads what stands on its own: a constant, a variable, a call, or something in brackets.
     fn primary(&mut self) -> Result<Expr, ParseError> {
         let at = self.tok.start;
+        self.height = 0;
         match self.tok.tok.clone() {
             Tok::Number(n) => {
                 self.advance()?;
@@ -1094,48 +1186,36 @@ impl Parser {
                     }
                     return Ok(Expr::List(list));
                 }
-                Ok(Expr::Group(Box::new(list.into_iter().next().expect("one"))))
+                let one = list.into_iter().next().expect("one");
+                Ok(self.over(0, Expr::Group(Box::new(one))))
             }
             Tok::Incr | Tok::Decr => {
                 let delta = if self.advance()?.tok == Tok::Incr { 1.0 } else { -1.0 };
-                let target = self.primary()?;
+                let target = self.nested(Self::primary)?;
                 if !target.is_lvalue() {
                     return self.error();
                 }
-                Ok(Expr::Incr { pre: true, delta, target: Box::new(target) })
+                Ok(self.over(0, Expr::Incr { pre: true, delta, target: Box::new(target) }))
             }
             Tok::Dollar => {
                 self.advance()?;
                 let index = match self.tok.tok {
-                    Tok::Minus => {
-                        self.advance()?;
-                        Expr::Neg(Box::new(self.primary()?))
-                    }
-                    Tok::Plus => {
-                        self.advance()?;
-                        Expr::Plus(Box::new(self.primary()?))
-                    }
-                    Tok::Not => {
-                        self.advance()?;
-                        Expr::Not(Box::new(self.primary()?))
-                    }
-                    _ => self.primary()?,
+                    Tok::Minus => Expr::Neg(self.signed(Self::primary)?),
+                    Tok::Plus => Expr::Plus(self.signed(Self::primary)?),
+                    Tok::Not => Expr::Not(self.signed(Self::primary)?),
+                    _ => self.nested(Self::primary)?,
                 };
+                let index = self.deep(index);
+                self.height += 1;
                 Ok(Expr::Field(Box::new(index)))
             }
-            Tok::Not => {
-                self.advance()?;
-                Ok(Expr::Not(Box::new(self.unary()?)))
-            }
-            Tok::Minus => {
-                self.advance()?;
-                Ok(Expr::Neg(Box::new(self.unary()?)))
-            }
+            Tok::Not => Ok(Expr::Not(self.signed(Self::unary)?)),
+            Tok::Minus => Ok(Expr::Neg(self.signed(Self::unary)?)),
             Tok::Name { name, call: true } => {
                 self.advance()?;
                 let args = self.args()?;
                 let slot = self.func_slot(&name, at);
-                Ok(Expr::Call(slot, args))
+                Ok(self.over(0, Expr::Call(slot, args)))
             }
             Tok::Name { name, call: false } => {
                 self.advance()?;
@@ -1144,6 +1224,7 @@ impl Parser {
                     self.advance()?;
                     let list = self.expr_list(false)?;
                     self.expect(&Tok::RBracket)?;
+                    self.height += 1;
                     return Ok(Expr::Index(var, list));
                 }
                 Ok(Expr::Var(var))
@@ -1152,7 +1233,7 @@ impl Parser {
                 self.advance()?;
                 if self.tok.tok == Tok::LParen {
                     let args = self.args()?;
-                    return Ok(Expr::Builtin(b, args));
+                    return Ok(self.over(0, Expr::Builtin(b, args)));
                 }
                 if b == Builtin::Length {
                     return Ok(Expr::Builtin(b, Vec::new()));
@@ -1165,15 +1246,16 @@ impl Parser {
                 self.advance()?;
                 let var = self.var(&name);
                 let args = self.args()?;
-                Ok(Expr::Indirect(var, args))
+                Ok(self.over(0, Expr::Indirect(var, args)))
             }
             Tok::Getline => {
                 self.advance()?;
                 let target = self.getline_target()?;
                 if self.tok.tok == Tok::Lt {
+                    let beside = self.height;
                     self.advance()?;
-                    let file = self.postfix()?;
-                    return Ok(Expr::Getline { source: Source::File(Box::new(file)), target });
+                    let file = self.nested(Self::postfix)?;
+                    return Ok(self.over(beside, Expr::Getline { source: Source::File(Box::new(file)), target }));
                 }
                 if matches!(self.context, Context::BeginFile | Context::EndFile) {
                     return Err(ParseError::Error { at, message: "non-redirected `getline' invalid inside `BEGINFILE' rule".into() });

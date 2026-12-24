@@ -1,0 +1,61 @@
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -a 1 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -a 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -a 1 -a 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -v 1 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -v 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -v 1 -v 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -e X -o auto -a 1 -a 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -o 1.1,2.2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -o '0 1.2 2.2' -a 1 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -t : j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -i j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -1 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -2 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join -j 2 j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join --header j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join --check-order j1 j2; echo $?; rm j1 j2
+printf 'a 1 x\nb 2 y\nc 3 z\ne 5\n' > j1; printf 'a A\nc C\nc D\nd E\n' > j2; join --nocheck-order j1 j2; echo $?; rm j1 j2
+join s1.txt s2.txt; echo $?
+join s1.txt s1.txt; echo $?
+join u1.txt u2.txt; echo $?
+join --nocheck-order u1.txt u2.txt; echo $?
+join --check-order u1.txt u2.txt; echo $?
+join -v 1 u1.txt u2.txt; echo $?
+join s1.txt empty.txt; echo $?
+join -a 1 s1.txt empty.txt; echo $?
+join -a 2 empty.txt s2.txt; echo $?
+join - s2.txt < s1.txt
+join s1.txt - < s2.txt
+join s1.txt nosuch; echo $?
+join nosuch s1.txt; echo $?
+join s1.txt; echo $?
+join; echo $?
+join a b c; echo $?
+join -a 3 s1.txt s2.txt; echo $?
+join -v x s1.txt s2.txt; echo $?
+join -1 0 s1.txt s2.txt; echo $?
+join -1 x s1.txt s2.txt; echo $?
+join -1 1 -1 2 s1.txt s2.txt; echo $?
+join -j 1 -1 2 s1.txt s2.txt; echo $?
+join -o 3.1 s1.txt s2.txt; echo $?
+join -o 1.x s1.txt s2.txt; echo $?
+join -o 1 s1.txt s2.txt; echo $?
+join -o x s1.txt s2.txt; echo $?
+join -o 1.0 s1.txt s2.txt; echo $?
+join -o 0,1.1 s1.txt s2.txt; echo $?
+join -t ab s1.txt s2.txt; echo $?
+join -t '' s1.txt s2.txt; echo $?
+join -t '\0' s1.txt s2.txt; echo $?
+join -t a -t b s1.txt s2.txt; echo $?
+join -e a -e b s1.txt s2.txt; echo $?
+join -q s1.txt s2.txt; echo $?
+join -z s1.txt s2.txt | od -c; echo $?
+join sub s1.txt; echo $?
+printf 'k:1:x\nl::y\n' > n1; printf 'k:A\nl:B\n' > n2; join -t : n1 n2; join -t : -o 1.2,2.2,1.9 -e NONE n1 n2; join -t : -o auto -e NONE n1 n2; rm n1 n2
+printf '  a   1\n\tb\t2\n' > n1; printf 'a x\nb y\n' > n2; join n1 n2; join -t ' ' n1 n2; echo $?; rm n1 n2
+printf 'A 1\nb 2\n' > n1; printf 'a x\nB y\n' > n2; join -i n1 n2; echo $?; join n1 n2; echo $?; rm n1 n2
+printf 'k 1\nk 2\n' > n1; printf 'k a\nk b\n' > n2; join n1 n2; join -1 2 -2 2 n1 n2; rm n1 n2
+printf 'id name\n1 x\n2 y\n' > n1; printf 'id age\n1 9\n3 8\n' > n2; join --header n1 n2; join --header -a 1 -a 2 -e - -o auto n1 n2; rm n1 n2
+printf 'b 1\na 2\n' > n1; printf 'a x\nb y\n' > n2; join n1 n2; echo $?; join n2 n1; echo $?; rm n1 n2
+printf 'a 1\nb 2' > n1; printf 'b x\nc y' > n2; join n1 n2; join -a 1 -a 2 n1 n2; rm n1 n2

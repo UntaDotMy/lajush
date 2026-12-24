@@ -15,8 +15,9 @@ use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
+use crate::input::Source;
 use crate::stop::{Here, Watched, caught, check as check_stop, turn};
 
 const SPEC: Spec = Spec {
@@ -354,9 +355,10 @@ fn xstrtoumax(s: &[u8], valid: &[u8]) -> (Conv, u64, usize) {
     (if overflow { Conv::Overflow } else { Conv::Ok }, n, end)
 }
 
-/// gnulib's `xstrtol_fatal` text for option `name` (`-S` or `--parallel`).
+/// gnulib's `xstrtol_fatal` text for an option (`-S` or `--parallel`).
+/// @param conv: what is wrong with it; @param name: the option; @param value: what it was given.
 fn conv_error(conv: Conv, name: &str, value: &str) -> String {
-    let v = gnu_quote(&rawbytes::encode(value));
+    let v = gnu_quote(value);
     match conv {
         Conv::BadSuffix | Conv::OverflowBadSuffix => format!("invalid suffix in {name} argument {v}"),
         Conv::Overflow => format!("{name} argument {v} too large"),
@@ -720,10 +722,10 @@ fn parallel(v: &str) -> Result<usize, String> {
     }
 }
 
-/// GNU's `specify_nmerge`: checked, then unused. With no temporary files
-/// there is no open-file limit to stay under, only `unsigned int`'s.
+/// GNU's `specify_nmerge`: checked, then unused. With no temporary files there is no open-file limit to stay under, only `unsigned int`'s.
+/// @param v: the option's value.
 fn batch_size(v: &str) -> Result<(), String> {
-    let quoted = gnu_quote(&rawbytes::encode(v));
+    let quoted = gnu_quote(v);
     match xstrtoumax(&rawbytes::encode(v), b"") {
         (Conv::Ok, n, _) if n < 2 => {
             Err(format!("invalid --batch-size argument {quoted}\nsort: minimum --batch-size argument is {}", gnu_quote(b"2")))
@@ -1505,6 +1507,7 @@ fn share_out<'a>(
 }
 
 /// GNU's `key_warnings`, for `--debug`.
+/// @param gkey: the ordering options given outside keys; @param gkey_only: whether no key was given; @param o: the keys.
 fn key_warnings(gkey: &Key, gkey_only: bool, o: &Order) -> Vec<String> {
     let mut out = Vec::new();
     let mut ugkey = *gkey;
@@ -1526,7 +1529,7 @@ fn key_warnings(gkey: &Key, gkey_only: bool, o: &Order) -> Vec<String> {
                 old.push_str(&format!(" -{}", key.eword + 1));
                 new.push_str(&format!(",{}", key.eword + 1 + usize::from(key.echar == NONE)));
             }
-            out.push(format!("obsolescent key {} used; consider {} instead", gnu_quote(old.as_bytes()), gnu_quote(new.as_bytes())));
+            out.push(format!("obsolescent key {} used; consider {} instead", gnu_quote(&old), gnu_quote(&new)));
         }
         let zero_width = key.sword != NONE && key.eword < key.sword;
         if zero_width {
@@ -1733,8 +1736,9 @@ struct Io<'c, 'a, SE: ShellExtensions> {
 }
 
 impl<SE: ShellExtensions> Io<'_, '_, SE> {
+    /// @param name: a file, as written.
     fn path(&self, name: &str) -> std::path::PathBuf {
-        self.context.shell.absolute_path(name)
+        self.context.absolute_path(name)
     }
 
     /// One input's bytes; `-` is standard input. @param name: the input. @param what: what to say of one that cannot be opened.
@@ -1745,19 +1749,18 @@ impl<SE: ShellExtensions> Io<'_, '_, SE> {
             Watched(self.context.stdin()).read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: -: {}", os_error_text(&e))))?;
             return Ok(data);
         }
-        if let Some(file) = device(self.context, name) {
+        if let Some(file) = named_stream(self.context, name) {
             Watched(file)
                 .read_to_end(&mut data)
                 .map_err(|e| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
             return Ok(data);
         }
-        let path = self.path(name);
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
-            return Err(Fatal(format!("read failed: {}: Is a directory", maybe_quote(name))));
-        }
-        let file = File::open(&path).map_err(failed)?;
-        let _ = data.try_reserve_exact(file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0)));
-        Watched(file).read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
+        // @param e: why it can't be read.
+        let unread = |e: &io::Error| Fatal(format!("read failed: {}: {}", maybe_quote(name), os_error_text(e)));
+        let source =
+            Source::open(&self.path(name)).map_err(|e| if e.kind() == io::ErrorKind::IsADirectory { unread(&e) } else { failed(e) })?;
+        let _ = data.try_reserve_exact(usize::try_from(source.metadata().len()).unwrap_or(0));
+        Watched(source).read_to_end(&mut data).map_err(|e| unread(&e))?;
         Ok(data)
     }
 }
@@ -1848,26 +1851,21 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         }
         return check(&io, &o.files[0], c == b'c', o.eol, &order).map_err(|Fatal(m)| Stop::Fatal(m));
     }
-    for name in o.files.iter().filter(|n| *n != "-" && device(io.context, n).is_none()) {
-        let path = io.path(name);
-        let readable = match std::fs::metadata(&path) {
-            Ok(m) if m.is_dir() => Ok(()),
-            _ => File::open(&path).map(drop),
-        };
-        if let Err(e) = readable {
+    for name in o.files.iter().filter(|n| *n != "-" && named_stream(io.context, n).is_none()) {
+        if let Err(e) = crate::system::readable(&io.path(name)) {
             return Err(Stop::Fatal(format!("cannot read: {}: {}", maybe_quote(name), os_error_text(&e))));
         }
     }
     let output = match &o.output {
         None => None,
-        Some(name) => match device(io.context, name) {
+        Some(name) => match named_stream(io.context, name) {
             Some(file) => Some((name.clone(), Output::Device(file))),
             None => {
                 let path = io.path(name);
                 let opened = if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
                     Err(io::Error::other("Is a directory"))
                 } else {
-                    OpenOptions::new().write(true).create(true).truncate(false).open(&path)
+                    OpenOptions::new().write(true).create(true).truncate(false).open(&path).about_file(&path)
                 };
                 let file = opened.map_err(|e| Stop::Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
                 Some((name.clone(), Output::File(file)))
@@ -1877,7 +1875,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
     let read = o.files.iter().map(|name| io.read(name, "open failed")).collect::<Result<Vec<_>, _>>().map_err(|Fatal(m)| Stop::Fatal(m))?;
     let written = if o.merge {
         let inputs: Vec<Vec<_>> = read.iter().map(|data| lines(data, o.eol).collect()).collect();
-        write_to(output, context, (o.eol, o.debug), &order, merge(&inputs, &order).into_iter())
+        write_to(output, context, (o.eol, o.debug), &order, merge(inputs, &order).into_iter())
     } else {
         let mut all = Vec::with_capacity(read.iter().map(|data| memchr::memchr_iter(o.eol, data).count() + 1).sum());
         all.extend(read.iter().flat_map(|data| lines(data, o.eol)).map(|line| Ranked { rank: 0, key: line, line }));
@@ -1927,32 +1925,32 @@ fn write_all<'a, W: Write>(out: W, order: &Order, eol: u8, debug: bool, lines: i
     w.out.flush()
 }
 
-/// GNU's `mergefps`: repeatedly the least of each input's next line, the earlier input first on a tie; with `-u`, the first of each equal run. @param inputs: the lines of each. @param order: how they compare.
-fn merge<'a>(inputs: &[Vec<&'a [u8]>], order: &Order) -> Vec<&'a [u8]> {
-    let mut next = vec![0; inputs.len()];
-    let mut out: Vec<&[u8]> = Vec::new();
-    let mut saved: Option<&[u8]> = None;
-    loop {
-        let mut best: Option<(usize, &[u8])> = None;
-        for (i, lines) in inputs.iter().enumerate() {
-            if let Some(&line) = lines.get(next[i])
-                && best.is_none_or(|(_, b)| order.compare(line, b) == Ordering::Less)
-            {
-                best = Some((i, line));
-            }
-        }
-        let Some((i, line)) = best else { break };
-        next[i] += 1;
-        if order.unique {
-            if saved.is_some_and(|s| order.compare(s, line) != Ordering::Equal) {
-                out.extend(saved.take());
-            }
-            saved.get_or_insert(line);
-        } else {
-            out.push(line);
-        }
+/// GNU's `mergefps`: repeatedly the least of each input's next line, the earlier input first on a tie; with `-u`, the first of each equal run. Inputs are merged by twos, then what came of that, for the least of all is the lesser of two that are each the least of a half.
+/// @param inputs: the lines of each. @param order: how they compare.
+fn merge<'a>(mut inputs: Vec<Vec<&'a [u8]>>, order: &Order) -> Vec<&'a [u8]> {
+    while inputs.len() > 1 {
+        check_stop();
+        inputs = inputs.chunks(2).map(|pair| pair.get(1).map_or_else(|| pair[0].clone(), |later| both(&pair[0], later, order))).collect();
     }
-    out.extend(saved);
+    let mut out = inputs.pop().unwrap_or_default();
+    if order.unique {
+        out.dedup_by(|later, kept| order.compare(kept, later) == Ordering::Equal);
+    }
+    out
+}
+
+/// The lines of two inputs: always the lesser of their next ones, the earlier input's on a tie. @param earlier: the lines of one. @param later: those of the other. @param order: how they compare.
+fn both<'a>(earlier: &[&'a [u8]], later: &[&'a [u8]], order: &Order) -> Vec<&'a [u8]> {
+    let mut out = Vec::with_capacity(earlier.len() + later.len());
+    let (mut a, mut b) = (0, 0);
+    while let (Some(&first), Some(&second)) = (earlier.get(a), later.get(b)) {
+        let is_later = order.compare(second, first) == Ordering::Less;
+        out.push(if is_later { second } else { first });
+        a += usize::from(!is_later);
+        b += usize::from(is_later);
+    }
+    out.extend_from_slice(&earlier[a..]);
+    out.extend_from_slice(&later[b..]);
     out
 }
 
@@ -1975,6 +1973,7 @@ fn check<SE: ShellExtensions>(io: &Io<'_, '_, SE>, name: &str, report: bool, eol
 }
 
 /// The seed for `-R`: from `--random-source`'s first 16 bytes, or fresh.
+/// @param io: the command's streams; @param source: the file named, if any.
 fn seed<SE: ShellExtensions>(io: &Io<'_, '_, SE>, source: Option<&str>) -> Result<[u8; 16], Fatal> {
     let mut seed = [0; 16];
     let Some(name) = source else {
@@ -1983,14 +1982,15 @@ fn seed<SE: ShellExtensions>(io: &Io<'_, '_, SE>, source: Option<&str>) -> Resul
         seed[8..].copy_from_slice(&state.hash_one(2u8).to_le_bytes());
         return Ok(seed);
     };
-    let mut file = File::open(io.path(name)).map_err(|e| Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
+    let mut file =
+        crate::input::open(&io.path(name)).map_err(|e| Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
     let mut got = 0;
     while got < seed.len() {
         match file.read(&mut seed[got..]) {
-            Ok(0) => return Err(Fatal(format!("{}: end of file", gnu_quote(&rawbytes::encode(name))))),
+            Ok(0) => return Err(Fatal(format!("{}: end of file", gnu_quote(name)))),
             Ok(n) => got += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(Fatal(format!("{}: read error: {}", gnu_quote(&rawbytes::encode(name)), os_error_text(&e)))),
+            Err(e) => return Err(Fatal(format!("{}: read error: {}", gnu_quote(name), os_error_text(&e)))),
         }
     }
     Ok(seed)

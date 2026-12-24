@@ -1,0 +1,352 @@
+{
+  "oracle": {
+    "version": "comm (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/comm",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "comm s1.txt s2.txt; echo $?",
+      "stdout": "apple\n\tbanana\n\t\tcherry\ncherry\n\tdate\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm u1.txt u2.txt; echo $?",
+      "stdout": "\tkiwi\n\tbanana\n\tapple\npear\napple\nzoo\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -1 s1.txt s2.txt; echo $?",
+      "stdout": "banana\n\tcherry\ndate\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -1 u1.txt u2.txt; echo $?",
+      "stdout": "kiwi\nbanana\napple\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -2 s1.txt s2.txt; echo $?",
+      "stdout": "apple\n\tcherry\ncherry\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -2 u1.txt u2.txt; echo $?",
+      "stdout": "pear\napple\nzoo\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -3 s1.txt s2.txt; echo $?",
+      "stdout": "apple\n\tbanana\ncherry\n\tdate\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -3 u1.txt u2.txt; echo $?",
+      "stdout": "\tkiwi\n\tbanana\n\tapple\npear\napple\nzoo\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -12 s1.txt s2.txt; echo $?",
+      "stdout": "cherry\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -12 u1.txt u2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -13 s1.txt s2.txt; echo $?",
+      "stdout": "banana\ndate\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -13 u1.txt u2.txt; echo $?",
+      "stdout": "kiwi\nbanana\napple\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -23 s1.txt s2.txt; echo $?",
+      "stdout": "apple\ncherry\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -23 u1.txt u2.txt; echo $?",
+      "stdout": "pear\napple\nzoo\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -123 s1.txt s2.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -123 u1.txt u2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm --total s1.txt s2.txt; echo $?",
+      "stdout": "apple\n\tbanana\n\t\tcherry\ncherry\n\tdate\nfig\n3\t2\t1\ttotal\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --total u1.txt u2.txt; echo $?",
+      "stdout": "\tkiwi\n\tbanana\n\tapple\npear\napple\nzoo\n3\t3\t0\ttotal\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -3 --total s1.txt s2.txt; echo $?",
+      "stdout": "apple\n\tbanana\ncherry\n\tdate\nfig\n3\t2\t1\ttotal\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -3 --total u1.txt u2.txt; echo $?",
+      "stdout": "\tkiwi\n\tbanana\n\tapple\npear\napple\nzoo\n3\t3\t0\ttotal\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter=, s1.txt s2.txt; echo $?",
+      "stdout": "apple\n,banana\n,,cherry\ncherry\n,date\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter=, u1.txt u2.txt; echo $?",
+      "stdout": ",kiwi\n,banana\n,apple\npear\napple\nzoo\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm --check-order s1.txt s2.txt; echo $?",
+      "stdout": "apple\n\tbanana\n\t\tcherry\ncherry\n\tdate\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --check-order u1.txt u2.txt; echo $?",
+      "stdout": "\tkiwi\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm --nocheck-order s1.txt s2.txt; echo $?",
+      "stdout": "apple\n\tbanana\n\t\tcherry\ncherry\n\tdate\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --nocheck-order u1.txt u2.txt; echo $?",
+      "stdout": "\tkiwi\n\tbanana\n\tapple\npear\napple\nzoo\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt s1.txt; echo $?",
+      "stdout": "\t\tapple\n\t\tcherry\n\t\tcherry\n\t\tfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt empty.txt; echo $?",
+      "stdout": "apple\ncherry\ncherry\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm empty.txt s2.txt; echo $?",
+      "stdout": "\tbanana\n\tcherry\n\tdate\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm empty.txt empty.txt; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm nonl.txt nonl.txt; echo $?",
+      "stdout": "\t\talpha beta\n\t\tgamma\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm nonl.txt words.txt; echo $?",
+      "stdout": "alpha beta\ngamma\n\tone two  three\n\t\tfour\n\tfive six seven eight\n\t\n\t  nine\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt u1.txt; echo $?",
+      "stdout": "apple\ncherry\ncherry\nfig\n\tpear\n\tapple\n\tzoo\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm u1.txt s1.txt; echo $?",
+      "stdout": "\tapple\n\tcherry\n\tcherry\n\tfig\npear\napple\nzoo\n1\n",
+      "stderr": "comm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt - < s2.txt",
+      "stdout": "apple\n\tbanana\n\t\tcherry\ncherry\n\tdate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm - s2.txt < s1.txt",
+      "stdout": "apple\n\tbanana\n\t\tcherry\ncherry\n\tdate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt /dev/stdin < s2.txt",
+      "stdout": "apple\n\tbanana\n\t\tcherry\ncherry\n\tdate\nfig\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt nosuch; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm nosuch s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm nosuch nosuch2; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: nosuch: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: missing operand after ‘s1.txt’\nTry 'comm --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: missing operand\nTry 'comm --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm s1.txt s2.txt u1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: extra operand ‘u1.txt’\nTry 'comm --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm -4 s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: invalid option -- '4'\nTry 'comm --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: missing operand after ‘s2.txt’\nTry 'comm --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter=, --output-delimiter=, s1.txt s2.txt; echo $?",
+      "stdout": "apple\n,banana\n,,cherry\ncherry\n,date\nfig\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter=, --output-delimiter=: s1.txt s2.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: multiple output delimiters specified\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter= s1.txt s2.txt | od -c",
+      "stdout": "0000000   a   p   p   l   e  \\n  \\0   b   a   n   a   n   a  \\n  \\0  \\0\n0000020   c   h   e   r   r   y  \\n   c   h   e   r   r   y  \\n  \\0   d\n0000040   a   t   e  \\n   f   i   g  \\n\n0000050\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter=ab -1 s1.txt s2.txt",
+      "stdout": "banana\nabcherry\ndate\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --output-delimiter=: --total -12 s1.txt s2.txt",
+      "stdout": "cherry\n3:2:1:total\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm -z s1.txt s2.txt | od -c",
+      "stdout": "0000000   a   p   p   l   e  \\n   c   h   e   r   r   y  \\n   c   h   e\n0000020   r   r   y  \\n   f   i   g  \\n  \\0  \\t   b   a   n   a   n   a\n0000040  \\n   c   h   e   r   r   y  \\n   d   a   t   e  \\n  \\0\n0000056\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "comm --zero-terminated --total s1.txt s2.txt | od -c",
+      "stdout": "0000000   a   p   p   l   e  \\n   c   h   e   r   r   y  \\n   c   h   e\n0000020   r   r   y  \\n   f   i   g  \\n  \\0  \\t   b   a   n   a   n   a\n0000040  \\n   c   h   e   r   r   y  \\n   d   a   t   e  \\n  \\0   1  \\t\n0000060   1  \\t   0  \\t   t   o   t   a   l  \\0\n0000072\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\0b\\0' > n1; printf 'b\\0c' > n2; comm -z n1 n2 | od -c; rm n1 n2",
+      "stdout": "0000000   a  \\0  \\t  \\t   b  \\0  \\t   c  \\0\n0000011\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'b\\na\\nc\\n' > n1; comm n1 s1.txt; echo $?; comm --nocheck-order n1 s1.txt; echo $?; comm --check-order n1 s1.txt; echo $?; rm n1",
+      "stdout": "\tapple\nb\na\nc\n\tcherry\n\tcherry\n\tfig\n1\n\tapple\nb\na\nc\n\tcherry\n\tcherry\n\tfig\n0\n\tapple\nb\n1\n",
+      "stderr": "comm: file 1 is not in sorted order\ncomm: input is not in sorted order\ncomm: file 1 is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\na\\nb\\n' > n1; printf 'a\\nb\\nb\\n' > n2; comm n1 n2; comm --total n1 n2; rm n1 n2",
+      "stdout": "\t\ta\na\n\t\tb\n\tb\n\t\ta\na\n\t\tb\n\tb\n1\t1\t2\ttotal\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'B\\na\\n' > n1; printf 'a\\nB\\n' > n2; comm n1 n2; echo $?; rm n1 n2",
+      "stdout": "B\n\t\ta\n\tB\n1\n",
+      "stderr": "comm: file 2 is not in sorted order\ncomm: input is not in sorted order\n",
+      "status": 0
+    },
+    {
+      "cmd": "comm sub s1.txt; echo $?",
+      "stdout": "1\n",
+      "stderr": "comm: sub: Is a directory\n",
+      "status": 0
+    }
+  ]
+}

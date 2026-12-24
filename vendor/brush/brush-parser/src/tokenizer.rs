@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use utf8_chars::BufReadCharsExt;
 
-use crate::{SourcePosition, SourceSpan};
+use crate::{SourcePosition, SourceSpan, stack};
 
 mod char_reader;
 use char_reader::CharReader;
@@ -157,8 +157,8 @@ pub enum TokenizerError {
     UnterminatedHereDocuments(String, String),
 
     /// Expansions delimited by brackets (`$(...)`, `$((...))`, `$[...]` and `${...}`) were
-    /// nested in one another more deeply than the tokenizer supports.
-    #[error("expansions nested too deeply (limit: {})", MAX_EXPANSION_NESTING)]
+    /// nested in one another more deeply than there can be room for.
+    #[error("expansions nested too deeply")]
     ExpansionNestingTooDeep,
 
     /// An I/O error occurred while reading from the input stream.
@@ -279,7 +279,8 @@ impl NestedExpansion {
         }
     }
 
-    /// Returns whether the expansion's contents are arithmetic, where `<<` is a shift.
+    /// Returns whether the expansion's contents are arithmetic, where `<<` is a shift, and `<(`
+    /// compares.
     const fn is_arithmetic(self) -> bool {
         matches!(
             self,
@@ -325,8 +326,6 @@ impl NestedExpansion {
 struct ExpansionFrame {
     /// The expansion whose contents this frame is, if any (none at the bottom).
     expansion: Option<NestedExpansion>,
-    /// How many frames enclose this one; see [`MAX_EXPANSION_NESTING`].
-    depth: u32,
     /// Current state of parsing here-documents.
     here_state: HereState,
     /// Ordered queue of here tags for which we're still looking for matching here-document bodies.
@@ -400,6 +399,12 @@ const COMMAND_STARTING_WORDS: &[&str] = &[
 ];
 
 impl ExpansionFrame {
+    /// Whether the contents are arithmetic: an expansion's, or a `((...))` command's.
+    fn is_arithmetic(&self) -> bool {
+        self.arithmetic_command_parens > 0
+            || self.expansion.is_some_and(NestedExpansion::is_arithmetic)
+    }
+
     /// Whether the contents are in a `case` pattern list, where `(` and `)` belong to patterns.
     fn in_case_patterns(&self) -> bool {
         self.cases.last() == Some(&CaseState::Patterns)
@@ -503,16 +508,6 @@ impl Default for TokenizerOptions {
         }
     }
 }
-
-/// Maximum depth of nested expansions (see [`NestedExpansion`]) the tokenizer will descend
-/// into, so deeply nested input can't overflow the stack while it's tokenized. Real scripts
-/// rarely nest more than a few levels: of ~2,900 surveyed (including bash-completion and
-/// ble.sh), none nested more than 4.
-///
-/// This bounds only the tokenizer's own recursion. Words keep their nesting, so later passes
-/// over them (e.g., expanding them) recurse as deeply, with stack frames of their own that may
-/// be far larger (in an unoptimized build, over 100 KiB per level of `${...}` expansion).
-pub(crate) const MAX_EXPANSION_NESTING: u32 = 32;
 
 /// A tokenizer for shell scripts.
 pub(crate) struct Tokenizer<'a, R: ?Sized + std::io::BufRead> {
@@ -1124,6 +1119,83 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         }
     }
 
+    /// Returns whether a `((...))` command starts here, behind its first `(`. As in bash, one ends
+    /// where the paren that closes the second `(` has another right behind it; otherwise they are
+    /// two subshells, as in `((a); b)`.
+    fn is_at_arithmetic_command(&mut self) -> Result<bool, TokenizerError> {
+        let start = self.cross_state.cursor.clone();
+        let unread_before = self.unread.as_ref().map_or(0, |unread| unread.chars.len());
+        let mut chars = vec![];
+        let mut depth = 0_usize;
+        let mut quote = None;
+        let mut is_escaped = false;
+        let mut is_arithmetic = false;
+        while let Some(c) = self.next_char()? {
+            chars.push(c);
+            if std::mem::take(&mut is_escaped) {
+                continue;
+            }
+            match (quote, c) {
+                (Some('\''), '\'') | (Some('"'), '"') | (Some('`'), '`') => quote = None,
+                (Some('"' | '`') | None, '\\') => is_escaped = true,
+                (Some(_), _) => (),
+                (None, '\'' | '"' | '`') => quote = Some(c),
+                (None, '(') => depth += 1,
+                (None, ')') => depth -= 1,
+                (None, _) => (),
+            }
+            if depth == 0 {
+                is_arithmetic = self.peek_char()? == Some(')');
+                break;
+            }
+        }
+
+        self.put_back(chars, start, unread_before);
+        Ok(is_arithmetic)
+    }
+
+    /// Puts back chars that were read ahead, to be read again before all others.
+    ///
+    /// # Arguments
+    ///
+    /// * `chars` - The chars, in the order they were read.
+    /// * `start` - Where the first of them is.
+    /// * `unread_before` - How many chars had been put back when they were read.
+    fn put_back(&mut self, chars: Vec<char>, start: SourcePosition, unread_before: usize) {
+        if chars.is_empty() {
+            return;
+        }
+        // Those that didn't come from an alias's text aren't part of it now either.
+        let behind_aliases = chars.len().saturating_sub(unread_before);
+        for alias in self.aliases.iter_mut().filter(|alias| !alias.is_queued) {
+            alias.left += behind_aliases;
+        }
+        let resume_at = std::mem::replace(&mut self.cross_state.cursor, start);
+        let unread = self.unread.get_or_insert_with(|| UnreadChars {
+            chars: vec![],
+            resume_at,
+        });
+        unread.chars.extend(chars.into_iter().rev());
+    }
+
+    /// Returns whether a process substitution (`<(...)` or `>(...)`) starts with the next char.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The token in progress.
+    /// * `c` - The next char.
+    fn is_at_process_substitution(
+        &mut self,
+        state: &TokenParseState,
+        c: char,
+    ) -> Result<bool, TokenizerError> {
+        Ok(matches!(c, '<' | '>')
+            && state.unquoted()
+            && !self.options.sh_mode
+            && !self.cross_state.frame.is_arithmetic()
+            && self.peek_second_char()? == Some('('))
+    }
+
     /// Consumes any line continuations (backslash-newline pairs) next in the input. Bash removes
     /// them as it reads input, before anything else sees it, except where a backslash is taken
     /// literally: right after an escaping backslash, within single quotes (including `$'...'`),
@@ -1173,9 +1245,8 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         expansion: NestedExpansion,
     ) -> Result<(), TokenizerError> {
         // This function and `next_token` are mutually recursive, as deep as the *input* nests
-        // expansions; bound it so pathological input can't overflow the stack.
-        let depth = self.cross_state.frame.depth + 1;
-        if depth > MAX_EXPANSION_NESTING {
+        // expansions.
+        if stack::is_spent() {
             return Err(TokenizerError::ExpansionNestingTooDeep);
         }
 
@@ -1185,7 +1256,6 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         // (restoring the enclosing frame) once they end.
         let frame = ExpansionFrame {
             expansion: Some(expansion),
-            depth,
             closers_needed: expansion.closers_after_opening(),
             ..ExpansionFrame::default()
         };
@@ -1195,7 +1265,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         // empty, and consuming one leaves it empty.
         debug_assert!(self.cross_state.queued_tokens.is_empty());
         let enclosing = std::mem::replace(&mut self.cross_state.frame, frame);
-        let result = self.consume_expansion_contents(state, expansion);
+        let result = stack::with_room(|| self.consume_expansion_contents(state, expansion));
         debug_assert!(result.is_err() || self.cross_state.queued_tokens.is_empty());
         self.cross_state.frame = enclosing;
         result
@@ -1258,6 +1328,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         state: &mut TokenParseState,
     ) -> Result<(), TokenizerError> {
         let rest_of_line_start = self.cross_state.cursor.clone();
+        let unread_before = self.unread.as_ref().map_or(0, |unread| unread.chars.len());
         let mut rest_of_line = vec![];
         while let Some(c) = self.next_char()? {
             rest_of_line.push(c);
@@ -1279,15 +1350,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         state.append_str(&bodies);
         state.append_char('\n');
 
-        if !rest_of_line.is_empty() {
-            rest_of_line.reverse();
-            let resume_at = std::mem::replace(&mut self.cross_state.cursor, rest_of_line_start);
-            self.unread = Some(UnreadChars {
-                chars: rest_of_line,
-                resume_at,
-            });
-        }
-
+        self.put_back(rest_of_line, rest_of_line_start, unread_before);
         Ok(())
     }
 
@@ -1571,6 +1634,8 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                     // See if this was a newline character following the terminating here tag.
                     if c == '\n' {
                         self.remove_here_end_tag(&mut state, &mut result, true)?;
+                    } else if c == ')' {
+                        self.end_here_doc_beside_tag(&mut state, &mut result)?;
                     } else if c == '\\'
                         && self
                             .cross_state
@@ -1647,7 +1712,10 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                     } else if state.is_specific_operator("<<-") {
                         self.cross_state.frame.here_state =
                             HereState::NextTokenIsHereTag { remove_tabs: true };
-                    } else if state.is_specific_operator("(") && c == '(' {
+                    } else if state.is_specific_operator("(")
+                        && c == '('
+                        && self.is_at_arithmetic_command()?
+                    {
                         // A `((...))` command starts with this `(`.
                         self.cross_state.frame.arithmetic_command_parens = 1;
                     }
@@ -1747,6 +1815,16 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                 if !self.consume_balanced(&mut state, '[', ']')? {
                     return Err(TokenizerError::UnterminatedSubscript);
                 }
+            //
+            // [Extension]
+            // A process substitution is part of a word, as a command substitution is.
+            //
+            } else if self.is_at_process_substitution(&state, c)? {
+                self.consume_char()?;
+                state.append_char(c);
+                self.consume_char()?;
+                state.append_char('(');
+                self.consume_nested_expansion(&mut state, NestedExpansion::CommandSubstitution)?;
             //
             // If the character *can* start an operator, then it will.
             //
@@ -1945,13 +2023,36 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         };
         let delimiter = unquote_str(tag.tag.trim_end_matches('\n'));
         let missing = std::format!("{}{delimiter}\n", if is_line_open { "\n" } else { "" });
-        self.unended_here_docs
-            .push(crate::ast::UnendedHereDocument {
-                delimiter,
-                line: tag.position.line,
-            });
+        self.note_unended_here_doc(state);
         self.unread_at_end(&missing);
         true
+    }
+
+    /// Notes that the here-document being read ends without a line that is its tag alone.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The token so far.
+    fn note_unended_here_doc(&mut self, state: &TokenParseState) {
+        let Some(tag) = self.cross_state.frame.current_here_tags.first() else {
+            return;
+        };
+        let line_before = |position: &SourcePosition| {
+            let is_new_line = position.column == 1 && position.line > 1;
+            position.line - usize::from(is_new_line)
+        };
+        let is_in_body = matches!(self.cross_state.frame.here_state, HereState::InHereDocs);
+        let line = if is_in_body {
+            line_before(&state.start_position)
+        } else {
+            tag.position.line
+        };
+        self.unended_here_docs
+            .push(crate::ast::UnendedHereDocument {
+                delimiter: unquote_str(tag.tag.trim_end_matches('\n')),
+                line,
+                last_line: line_before(&self.cross_state.cursor),
+            });
     }
 
     /// Has text read after the input's end.
@@ -1969,6 +2070,54 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
     /// Returns the here-documents that the input's end cut short.
     pub(crate) fn take_unended_here_docs(&mut self) -> Vec<crate::ast::UnendedHereDocument> {
         std::mem::take(&mut self.unended_here_docs)
+    }
+
+    /// Ends a here-document at the `)` just read, if it is in a command substitution and the line
+    /// starts with the tag, and has what follows the tag read again. Bash ends the body there, so
+    /// that `x=$(cat <<EOF⏎body⏎EOF)` works.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The body so far.
+    /// * `result` - Gets the body, if it ends.
+    fn end_here_doc_beside_tag(
+        &mut self,
+        state: &mut TokenParseState,
+        result: &mut Option<TokenizeResult>,
+    ) -> Result<(), TokenizerError> {
+        let frame = &self.cross_state.frame;
+        let is_in_substitution =
+            matches!(frame.expansion, Some(NestedExpansion::CommandSubstitution));
+        let Some(tag) = frame
+            .current_here_tags
+            .first()
+            .filter(|_| is_in_substitution)
+        else {
+            return Ok(());
+        };
+
+        let tag = unquote_str(tag.tag.trim_end_matches('\n'));
+        let line = state.current_token().rsplit('\n').next().unwrap_or("");
+        let Some(rest) = line.strip_prefix(tag.as_str()).filter(|_| !tag.is_empty()) else {
+            return Ok(());
+        };
+
+        let rest = rest.to_owned();
+        self.note_unended_here_doc(state);
+        let resume_at = self.cross_state.cursor.clone();
+        self.cross_state.cursor.column -= rest.chars().count();
+        self.cross_state.cursor.byte_offset -= rest.len();
+        self.unread
+            .get_or_insert_with(|| UnreadChars {
+                chars: vec![],
+                resume_at,
+            })
+            .chars
+            .extend(rest.chars().rev());
+        let end = state.token_so_far.len() - rest.len();
+        state.token_so_far.truncate(end);
+        self.remove_here_end_tag(state, result, false)?;
+        Ok(())
     }
 
     fn remove_here_end_tag(
@@ -2198,6 +2347,35 @@ mod tests {
             r"a\
 bc"
         )?);
+        Ok(())
+    }
+
+    /// A process substitution is part of a word, wherever in it, but not where `<(` compares.
+    #[test]
+    fn tokenize_process_substitutions() -> Result<()> {
+        for (input, expected) in [
+            ("a <(b c) d", &["a", "<(b c)", "d"][..]),
+            ("a --file=<(b)c", &["a", "--file=<(b)c"]),
+            ("a >(b)", &["a", ">(b)"]),
+            ("a > >(b)", &["a", ">", ">(b)"]),
+            ("a 2>(b)", &["a", "2>(b)"]),
+            ("a <(b <(c))", &["a", "<(b <(c))"]),
+            ("a \"<(b)\" '<(b)'", &["a", "\"<(b)\"", "'<(b)'"]),
+            ("a \\<(b)", &["a", "\\<", "(", "b", ")"]),
+            ("((a<(b)))", &["(", "(", "a", "<", "(", "b", ")", ")", ")"]),
+            ("$((a<(b)))", &["$((a<(b)))"]),
+        ] {
+            let tokens = tokenize_str(input)?;
+            let token_strs: Vec<_> = tokens.iter().map(Token::to_str).collect();
+            assert_eq!(token_strs, expected, "tokenizing {input:?}");
+        }
+        let options = TokenizerOptions {
+            sh_mode: true,
+            ..TokenizerOptions::default()
+        };
+        let tokens = tokenize_str_with_options("a <(b)", &options)?;
+        let token_strs: Vec<_> = tokens.iter().map(Token::to_str).collect();
+        assert_eq!(token_strs, ["a", "<", "(", "b", ")"]);
         Ok(())
     }
 
@@ -2696,34 +2874,15 @@ SOMETHING
     }
 
     #[test]
-    fn tokenize_deeply_nested_expansions_is_bounded() {
-        // The input chooses how deeply expansions nest, and consuming them recurses, so the
-        // nesting must be bounded rather than overflow the stack.
+    fn tokenize_deeply_nested_expansions() -> Result<()> {
+        // The input chooses how deeply expansions nest, and consuming them recurses.
         for (open, close) in [("$(", ")"), ("\"$(", ")\""), ("${x:-", "}"), ("$[", "]")] {
-            let input = std::format!("echo {}x{}", open.repeat(10_000), close.repeat(10_000));
-            assert_matches!(
-                tokenize_str(input.as_str()),
-                Err(TokenizerError::ExpansionNestingTooDeep),
-                "for {open:?}"
-            );
+            let word = std::format!("{}x{}", open.repeat(10_000), close.repeat(10_000));
+            let tokens = tokenize_str(&std::format!("echo {word}"))?;
+            assert_eq!(tokens.len(), 2, "for {open:?}");
+            assert_eq!(tokens[1].to_str(), word, "for {open:?}");
         }
-    }
-
-    #[test]
-    fn tokenize_nesting_up_to_limit() {
-        let nested = |depth: u32| {
-            let depth = depth as usize;
-            tokenize_str(&std::format!(
-                "echo {}x{}",
-                "$(".repeat(depth),
-                ")".repeat(depth)
-            ))
-        };
-        assert!(nested(MAX_EXPANSION_NESTING).is_ok());
-        assert_matches!(
-            nested(MAX_EXPANSION_NESTING + 1),
-            Err(TokenizerError::ExpansionNestingTooDeep)
-        );
+        Ok(())
     }
 
     #[test]

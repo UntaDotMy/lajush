@@ -573,7 +573,7 @@ def main():
         "lajush_source_sha": args.lajush_sha,
         "versions": {
             "lajush": version_probe([args.lajush, "--version"]),
-            "fastsh": "v1.5.0 pinned release",
+            "fastsh": "v2.0.3 pinned release",
             "git_bash": version_probe([args.git_bash, "--version"]),
             "pwsh": version_probe(
                 [args.pwsh, "-NoProfile", "-NonInteractive", "-Command",
@@ -587,8 +587,8 @@ def main():
                        "returned text may be capped by each server, "
                        "native returns full stdout; token proxy is "
                        "returned bytes/4, not a tokenizer",
-        "fastsh_pin": "v1.5.0",
-        "fastsh_sha256": "046610d0efe44779a141b7a0841a88f02cd82d963743ce61c731a7d918d3d89d",
+        "fastsh_pin": "v2.0.3",
+        "fastsh_sha256": "3623fb92307a8c8a8ccd74666a30551531201717bc58008f7e88824d9c90a809",
         "platform": platform.platform(),
         "python": platform.python_version(),
         "cpu_count": os.cpu_count(),

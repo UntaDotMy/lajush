@@ -45,7 +45,8 @@ mod state;
 mod traps;
 
 pub use builder::{CreateOptions, ShellBuilder, ShellBuilderState};
-pub use fs::path_in;
+pub(crate) use env::IgnoredFiles;
+pub use fs::{descriptor_in, path_in};
 pub use initscripts::{ProfileLoadBehavior, RcLoadBehavior};
 pub use state::ShellState;
 
@@ -87,9 +88,22 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     command_text: String,
 
+    /// The text of the command that gave the shell the commands it's running, as `eval` does: the
+    /// outermost one. `$BASH_COMMAND` is that again once the shell is done with them.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    outer_command_text: Option<String>,
+
+    /// Where the command was, in functions, that had the shell end because it failed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    failed_at: Option<crate::callstack::CallStack>,
+
     /// `$?` before the last `return`, which a `RETURN` trap sees.
     #[cfg_attr(feature = "serde", serde(skip))]
     status_before_return: u8,
+
+    /// `$?` when a signal ended the shell, which its `EXIT` trap sees, as in bash.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    status_when_ended: Option<u8>,
 
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
@@ -137,8 +151,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// Clone depth from the original ancestor shell.
     depth: usize,
 
-    /// The number the `\#` prompt escape shows: 1, plus one for each command the
-    /// interactive loop has run.
+    /// The number the `\#` prompt escape shows: how many commands the shell has read itself.
     command_number: usize,
 
     /// Shell name
@@ -169,6 +182,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// Shell program location cache.
     program_location_cache: pathcache::PathCache,
 
+    /// The files that no pattern stands for.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    ignored_files: IgnoredFiles,
+
     /// Last "SECONDS" captured time.
     last_stopwatch_time: std::time::SystemTime,
 
@@ -188,7 +205,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     key_bindings: Option<KeyBindingsHelper>,
 
     /// History of commands executed in the shell.
-    history: Option<crate::history::History>,
+    history: crate::history::History,
 }
 
 impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
@@ -201,7 +218,10 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             traps: self.traps.for_subshell(&self.options),
             loop_depth: self.loop_depth,
             command_text: self.command_text.clone(),
+            outer_command_text: None,
+            failed_at: None,
             status_before_return: self.status_before_return,
+            status_when_ended: None,
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
@@ -233,6 +253,7 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             completion: self.completion.clone(),
             builtins: self.builtins.clone(),
             program_location_cache: self.program_location_cache.clone(),
+            ignored_files: self.ignored_files.clone(),
             last_stopwatch_time: self.last_stopwatch_time,
             last_stopwatch_offset: self.last_stopwatch_offset,
             // A subshell's numbers are its own, whatever its parent's seed.
@@ -247,6 +268,14 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
 }
 
 impl<SE: extensions::ShellExtensions> Shell<SE> {
+    /// Returns a copy of the shell for a subshell, as `clone` does. The copy takes room on the
+    /// stack only while it's made, for a shell takes kilobytes and its subshells nest.
+    #[inline(never)]
+    #[must_use]
+    pub fn to_subshell(&self) -> Box<Self> {
+        Box::new(self.clone())
+    }
+
     /// Returns a copy of the shell that's a main shell itself, not a subshell of this one. A
     /// host that runs many command lines can keep one shell ready to make theirs from.
     #[must_use]
@@ -335,37 +364,23 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         }
         let is_posix = shell.options.posix_mode || shell.env.asks_for_posix();
         shell.set_posix_mode(is_posix)?;
-
-        // Set up history, if relevant. The history file itself is loaded later, once startup
-        // files have run, since they may change HISTFILE.
-        if shell.options.enable_command_history {
-            shell.history = Some(crate::history::History::default());
-        }
+        shell.note_ignored_files();
 
         Ok(shell)
     }
 }
 
 impl<SE: extensions::ShellExtensions> Shell<SE> {
-    /// Increments the interactive line offset in the shell by the indicated number
-    /// of lines. The interactive loop calls this once after each command it runs, so
-    /// it also advances the command number that the `\#` prompt escape shows.
-    ///
-    /// # Arguments
-    ///
-    /// * `delta` - The number of lines to increment the current line offset by.
-    pub fn increment_interactive_line_offset(&mut self, delta: usize) {
-        self.call_stack.increment_current_line_offset(delta);
-        // shortcut: counts every line the loop runs, which bash doesn't for blank, comment-only
-        // or unparsable ones or for a bound key; count where the reader loop parses, once it's
-        // in core.
+    /// Counts a command that the shell read itself, which `\#` in a prompt shows. As in bash,
+    /// those of functions, `eval`, sourced files and `-c` don't count.
+    pub(crate) const fn count_command(&mut self) {
         self.command_number += 1;
     }
 
     /// Updates the currently executing command in the shell.
     pub fn set_current_cmd(&mut self, cmd: &impl brush_parser::ast::Node) {
         self.call_stack
-            .set_current_pos(cmd.location().map(|span| span.start));
+            .set_current_pos(cmd.location().map(|span| span.start), cmd.line());
     }
 
     /// Updates the `$_` shell variable (last-argument of the previous simple
@@ -431,19 +446,20 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         }
     }
 
-    /// Applies errexit semantics to a result if enabled and appropriate.
+    /// Applies errexit semantics to a result if enabled and appropriate. Returns whether it did.
     /// This should be called at "statement boundaries" where errexit should be checked.
     ///
     /// # Arguments
     ///
     /// * `result` - The execution result to potentially modify.
-    pub const fn apply_errexit_if_enabled(&self, result: &mut ExecutionResult) {
-        if self.options.exit_on_nonzero_command_exit
+    pub const fn apply_errexit_if_enabled(&self, result: &mut ExecutionResult) -> bool {
+        let applies = self.options.exit_on_nonzero_command_exit
             && !result.is_success()
-            && result.is_normal_flow()
-        {
+            && result.is_normal_flow();
+        if applies {
             result.next_control_flow = ExecutionControlFlow::ExitShell;
         }
+        applies
     }
 
     /// Returns the keywords that are reserved by the shell, in the order bash lists them.
@@ -682,6 +698,15 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         self.name.as_deref().map(|name| name.into())
     }
 
+    /// Changes the name that the shell goes by, which is `$0`.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    pub fn set_current_shell_name(&mut self, name: String) {
+        self.name = Some(name);
+    }
+
     /// Returns the current subshell depth; 0 is returned if this shell is not a subshell.
     pub fn depth(&self) -> usize {
         self.depth
@@ -692,14 +717,15 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         &self.call_stack
     }
 
-    /// Returns the shell's history, if it exists.
-    pub fn history(&self) -> Option<&crate::history::History> {
-        self.history.as_ref()
+    /// Returns the shell's history. A shell that doesn't record its commands has one too, of what
+    /// `history` puts there.
+    pub fn history(&self) -> &crate::history::History {
+        &self.history
     }
 
-    /// Returns a mutable reference to the shell's history, if it exists.
-    pub fn history_mut(&mut self) -> Option<&mut crate::history::History> {
-        self.history.as_mut()
+    /// Returns a mutable reference to the shell's history.
+    pub fn history_mut(&mut self) -> &mut crate::history::History {
+        &mut self.history
     }
 
     /// Returns the shell's official version string (if available).

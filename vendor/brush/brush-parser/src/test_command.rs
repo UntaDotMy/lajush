@@ -1,5 +1,6 @@
 //! Parser for shell test commands.
 
+use crate::stack::{self, Branch};
 use crate::{ast, error};
 
 /// Parses a test command expression.
@@ -8,8 +9,9 @@ use crate::{ast, error};
 ///
 /// * `input` - The test command expression to parse, in string form.
 pub fn parse<S: AsRef<str>>(input: &[S]) -> Result<ast::TestExpr, error::TestCommandParseError> {
-    let expr =
-        test_command::full_expression(&input.iter().map(AsRef::as_ref).collect::<Vec<&str>>())?;
+    let input: Vec<&str> = input.iter().map(AsRef::as_ref).collect();
+    let expr = stack::reading(|| test_command::full_expression(&input))
+        .ok_or(error::TestCommandParseError::TooDeep)??;
 
     Ok(expr)
 }
@@ -24,37 +26,47 @@ peg::parser! {
             e:four_arg_expr() end()  { e } /
             expression()
 
+        // Goes down one more level; see `stack::reading`.
+        rule level() = #{|_input, pos| {
+            if stack::may_nest() {
+                peg::RuleResult::Matched(pos, ())
+            } else {
+                peg::RuleResult::Failed
+            }
+        }}
+
         rule one_arg_expr() -> ast::TestExpr =
             [s] { ast::TestExpr::Literal(s.to_owned()) }
 
         rule two_arg_expr() -> ast::TestExpr =
-            ["!"] e:one_arg_expr() { ast::TestExpr::Not(Box::from(e)) } /
+            ["!"] e:one_arg_expr() { ast::TestExpr::Not(Branch::new(e)) } /
             op:unary_op() [s] { ast::TestExpr::UnaryTest(op, s.to_owned()) }
 
         rule three_arg_expr() -> ast::TestExpr =
-            [left] ["-a"] [right] { ast::TestExpr::And(Box::from(ast::TestExpr::Literal(left.to_owned())), Box::from(ast::TestExpr::Literal(right.to_owned()))) } /
-            [left] ["-o"] [right] { ast::TestExpr::Or(Box::from(ast::TestExpr::Literal(left.to_owned())), Box::from(ast::TestExpr::Literal(right.to_owned()))) } /
+            [left] ["-a"] [right] { ast::TestExpr::And(Branch::new(ast::TestExpr::Literal(left.to_owned())), Branch::new(ast::TestExpr::Literal(right.to_owned()))) } /
+            [left] ["-o"] [right] { ast::TestExpr::Or(Branch::new(ast::TestExpr::Literal(left.to_owned())), Branch::new(ast::TestExpr::Literal(right.to_owned()))) } /
             [left] op:binary_op() [right] { ast::TestExpr::BinaryTest(op, left.to_owned(), right.to_owned()) } /
-            ["!"] e:two_arg_expr() { ast::TestExpr::Not(Box::from(e)) } /
+            ["!"] e:two_arg_expr() { ast::TestExpr::Not(Branch::new(e)) } /
             ["("] e:one_arg_expr() [")"] { e }
 
         rule four_arg_expr() -> ast::TestExpr =
-            ["!"] e:three_arg_expr() { ast::TestExpr::Not(Box::from(e)) }
+            ["!"] e:three_arg_expr() { ast::TestExpr::Not(Branch::new(e)) }
 
+        // As in bash, `-a` binds closer than `-o`.
         rule expression() -> ast::TestExpr = precedence! {
-            left:(@) ["-a"] right:@ { ast::TestExpr::And(Box::from(left), Box::from(right)) }
-            left:(@) ["-o"] right:@ { ast::TestExpr::Or(Box::from(left), Box::from(right)) }
+            left:(@) ["-o"] right:@ { ast::TestExpr::Or(Branch::new(left), Branch::new(right)) }
             --
-            ["("] e:expression() [")"] { ast::TestExpr::Parenthesized(Box::from(e)) }
+            left:(@) ["-a"] right:@ { ast::TestExpr::And(Branch::new(left), Branch::new(right)) }
             --
-            ["!"] e:@ { ast::TestExpr::Not(Box::from(e)) }
-            --
-            [left] op:binary_op() [right] { ast::TestExpr::BinaryTest(op, left.to_owned(), right.to_owned()) }
-            --
-            op:unary_op() [operand] { ast::TestExpr::UnaryTest(op, operand.to_owned()) }
-            --
-            [s] { ast::TestExpr::Literal(s.to_owned()) }
+            e:term() { e }
         }
+
+        rule term() -> ast::TestExpr =
+            ["("] level() e:expression() [")"] { ast::TestExpr::Parenthesized(Branch::new(e)) } /
+            ["!"] level() e:term() { ast::TestExpr::Not(Branch::new(e)) } /
+            [left] op:binary_op() [right] { ast::TestExpr::BinaryTest(op, left.to_owned(), right.to_owned()) } /
+            op:unary_op() [operand] { ast::TestExpr::UnaryTest(op, operand.to_owned()) } /
+            [s] { ast::TestExpr::Literal(s.to_owned()) }
 
         rule unary_op() -> ast::UnaryPredicate =
             ["-a"] { ast::UnaryPredicate::FileExists } /

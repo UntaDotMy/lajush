@@ -1,13 +1,17 @@
 //! Filesystem utilities for Windows.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-use crate::error;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_NAME_NORMALIZED, FILE_TYPE_CHAR, FILE_TYPE_DISK, GetFinalPathNameByHandleW,
+};
 
-// Selectively re-export items from stubs that we don't override.
-pub(crate) use crate::sys::stubs::fs::MetadataExt;
+use crate::error;
+use crate::openfiles::OpenFile;
+use crate::sys::platform::{owners, poll};
 
 /// Cached list of executable extensions from the `PATHEXT` environment
 /// variable. Each entry retains its leading dot (e.g. `".exe"`) and is stored
@@ -148,10 +152,45 @@ impl crate::sys::fs::PathExt for Path {
         false
     }
 
-    fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {
-        // TODO(windows): implement using file index / volume serial number.
-        Err(error::ErrorKind::NotSupportedOnThisPlatform("get_device_and_inode").into())
+    fn exists_and_is_users(&self) -> bool {
+        owners::is_users(self).unwrap_or(false)
     }
+
+    fn exists_and_is_groups(&self) -> bool {
+        owners::is_groups(self).unwrap_or(false)
+    }
+
+    fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {
+        Ok(volume_and_index(self)?)
+    }
+}
+
+/// Returns the serial number of the volume a file is on, and its index there, which together tell
+/// it from all others.
+///
+/// # Arguments
+///
+/// * `path` - The file, or a link to it.
+#[expect(unsafe_code)]
+fn volume_and_index(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+        GetFileInformationByHandle,
+    };
+
+    let file = std::fs::File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let mut known = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open for as long as the call takes, which writes to `known` alone.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut known) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let index = u64::from(known.nFileIndexHigh) << 32 | u64::from(known.nFileIndexLow);
+    Ok((u64::from(known.dwVolumeSerialNumber), index))
 }
 
 /// Splits a platform-specific PATH-like value into individual paths.
@@ -189,9 +228,41 @@ pub(crate) fn read_stdin(mut stdin: &std::io::Stdin, into: &mut [u8]) -> std::io
     std::fs::File::from(handle).read(into)
 }
 
+/// Returns a path by which what's open can be asked about, and a regular file opened anew. A pipe,
+/// a console and the null device have none.
+///
+/// # Arguments
+///
+/// * `file` - The open file.
+#[expect(unsafe_code)]
+pub fn path_of_open_file(file: &OpenFile) -> Option<PathBuf> {
+    /// The most that a path can have, with the NUL at its end.
+    const MOST: u32 = 32_768;
+
+    let handle = poll::handle(file)?;
+    if poll::type_of(handle) != FILE_TYPE_DISK {
+        return None;
+    }
+    let mut room = vec![0; MOST as usize];
+    // SAFETY: the file is open, and `room` is as long as it's said to be.
+    let length =
+        unsafe { GetFinalPathNameByHandleW(handle, room.as_mut_ptr(), MOST, FILE_NAME_NORMALIZED) };
+    let name = room.get(..usize::try_from(length).ok()?)?;
+    (length > 0).then(|| usual_path(PathBuf::from(OsString::from_wide(name))))
+}
+
+/// Returns whether an open file that has no path is a device: the null device or a console.
+///
+/// # Arguments
+///
+/// * `file` - The open file.
+pub(crate) fn is_device(file: &OpenFile) -> bool {
+    poll::handle(file).is_some_and(|handle| poll::type_of(handle) == FILE_TYPE_CHAR)
+}
+
 /// Gives the platform an opportunity to handle a special file path (e.g. `/dev/null`).
 pub fn try_open_special_file(path: &Path) -> Option<Result<std::fs::File, std::io::Error>> {
-    if path.ends_with("dev/null") && path.is_absolute() {
+    if path.ends_with("dev/null") && path.has_root() {
         Some(open_null_file().map_err(std::io::Error::other))
     } else {
         None
@@ -346,7 +417,7 @@ pub fn pattern_path_root(first_component: &str) -> Option<PathBuf> {
 /// onto `D:\bar` replaces the whole path). This function always appends the
 /// component as a child, operating on the underlying `OsString` so non-UTF-8
 /// content in the path is preserved and no reallocation is needed.
-pub fn push_path_for_pattern(path: &mut PathBuf, component: &str) {
+pub fn push_path_for_pattern(path: &mut PathBuf, component: impl AsRef<OsStr>) {
     // Separator characters are ASCII, and WTF-8-encoded OsStr bytes are a
     // superset of UTF-8, so checking the last byte directly is safe.
     let bytes = path.as_os_str().as_encoded_bytes();
@@ -424,20 +495,28 @@ pub fn with_real_parents(dir: &Path, path: PathBuf) -> PathBuf {
 /// The system gives a verbatim one (`\\?\C:\dir`), which many programs do not read. One that only
 /// the verbatim form can name, with a dot or a space at the end of a name, stays as it is.
 pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
-    let real = path.canonicalize()?;
+    Ok(usual_path(path.canonicalize()?))
+}
+
+/// Returns a path in the usual form that the system gave in the verbatim one.
+///
+/// # Arguments
+///
+/// * `real` - The path.
+fn usual_path(real: PathBuf) -> PathBuf {
     let needs_verbatim = real.components().any(|part| {
         matches!(part, Component::Normal(name) if name.to_string_lossy().ends_with(['.', ' ']))
     });
     let Some(text) = real.to_str().filter(|_| !needs_verbatim) else {
-        return Ok(real);
+        return real;
     };
     if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        return Ok(PathBuf::from(std::format!(r"\\{share}")));
+        return PathBuf::from(std::format!(r"\\{share}"));
     }
-    Ok(match text.strip_prefix(r"\\?\") {
+    match text.strip_prefix(r"\\?\") {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
         _ => real,
-    })
+    }
 }
 
 #[cfg(test)]

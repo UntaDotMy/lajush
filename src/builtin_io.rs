@@ -1,14 +1,16 @@
 //! Pieces shared by the in-process builtins.
 
-use brush_core::ShellFd;
 use brush_core::commands::ExecutionContext;
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFile;
+use std::borrow::Cow;
 use std::fs::File;
 #[cfg(windows)]
 use std::io::Write;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::input::Room;
 
 /// Bytes read and written at a time.
 pub(crate) const CHUNK: usize = 64 * 1024;
@@ -29,24 +31,24 @@ pub(crate) fn describe(e: &io::Error) -> String {
 
 /// Moves a file over another; a read-only one and a link to a folder are replaced too, which only Windows refuses. @param from: the file. @param to: its new place.
 pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
-    let done = writable_for(to, || std::fs::rename(from, to));
+    let done = writable_for(to, || crate::busy::rename(from, to));
     #[cfg(windows)]
     if done.is_err() && to.symlink_metadata().is_ok_and(|meta| std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type())) {
-        std::fs::remove_dir(to)?;
-        return std::fs::rename(from, to);
+        crate::busy::remove_folder(to)?;
+        return crate::busy::rename(from, to);
     }
     done
 }
 
 /// Removes a file or a link. Windows has links to folders apart, and refuses them where a file is to be removed; with a `/` at its end a name is a folder. @param path: the file.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
-    let done = std::fs::remove_file(path);
+    let done = crate::busy::remove_file(path);
     #[cfg(windows)]
     if done.is_err() {
         use std::os::windows::fs::FileTypeExt;
         match path.symlink_metadata().map(|meta| meta.file_type()) {
             Ok(kind) if kind.is_symlink() && names_folder(path) => return Err(io::ErrorKind::NotADirectory.into()),
-            Ok(kind) if kind.is_symlink_dir() => return std::fs::remove_dir(path),
+            Ok(kind) if kind.is_symlink_dir() => return crate::busy::remove_folder(path),
             Ok(kind) if kind.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
             _ => {}
         }
@@ -60,13 +62,35 @@ pub(crate) fn remove_folder(path: &Path) -> io::Result<()> {
     if path.symlink_metadata()?.is_symlink() {
         return Err(io::ErrorKind::NotADirectory.into());
     }
-    writable_for(path, || std::fs::remove_dir(path))
+    writable_for(path, || crate::busy::remove_folder(path))
 }
 
 /// Whether a path says that it is a folder, by a `/` at its end. @param path: the path.
 #[cfg(windows)]
 pub(crate) fn names_folder(path: &Path) -> bool {
     matches!(path.as_os_str().as_encoded_bytes().last(), Some(b'/' | b'\\'))
+}
+
+/// A path as Windows' own functions take it, with a NUL at its end. They take only some 260 characters of one, unless it says that it may be longer. @param path: the path.
+#[cfg(windows)]
+pub(crate) fn wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    /// What is left of 260 for a folder that a file of eight letters and an ending is to fit into.
+    const MOST: usize = 247;
+    let mut text = path.as_os_str().encode_wide().collect::<Vec<u16>>();
+    if text.len() > MOST
+        && let Ok(whole) = std::path::absolute(path)
+    {
+        let shown = whole.to_string_lossy();
+        let (start, rest) = match () {
+            () if shown.starts_with(r"\\?\") || shown.starts_with(r"\\.\") => ("", 0),
+            () if shown.starts_with(r"\\") => (r"\\?\UNC", 1),
+            () => (r"\\?\", 0),
+        };
+        text = start.encode_utf16().chain(whole.as_os_str().encode_wide().skip(rest)).collect();
+    }
+    text.push(0);
+    text
 }
 
 /// Makes a hard link. Windows does not say that something is a folder, or which of the two names is at fault. @param from: the file; @param path: its new name.
@@ -87,7 +111,7 @@ pub(crate) fn hard_link(from: &Path, path: &Path) -> io::Result<()> {
 /// @param to: what it holds; @param path: where it goes.
 pub(crate) fn symbolic_link(to: &str, path: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    return std::os::unix::fs::symlink(to, path);
+    return std::os::unix::fs::symlink(brush_core::rawbytes::to_os(to), path);
     #[cfg(windows)]
     {
         let leads_to = path.parent().map_or_else(|| to.into(), |folder| folder.join(to));
@@ -127,7 +151,7 @@ pub(crate) enum Failure {
 }
 
 /// One read, retried when interrupted. A command told to stop does it here, also where its input ends for that. @param from: the input. @param buf: gets the bytes.
-pub(crate) fn read_some(from: &mut impl io::Read, buf: &mut [u8]) -> Result<usize, Failure> {
+pub(crate) fn read_some(from: &mut (impl io::Read + ?Sized), buf: &mut [u8]) -> Result<usize, Failure> {
     crate::stop::check();
     loop {
         match from.read(buf) {
@@ -145,7 +169,7 @@ pub(crate) fn read_some(from: &mut impl io::Read, buf: &mut [u8]) -> Result<usiz
 /// that lacks one).
 pub(crate) struct Lines<'r, R> {
     from: &'r mut R,
-    buf: Vec<u8>,
+    buf: Room,
     start: usize,
     end: usize,
     eof: bool,
@@ -153,8 +177,9 @@ pub(crate) struct Lines<'r, R> {
 }
 
 impl<'r, R: io::Read> Lines<'r, R> {
+    /// Starts to read lines. @param from: where they come from; @param sep: what ends one.
     pub(crate) fn new(from: &'r mut R, sep: u8) -> Self {
-        Self { from, buf: vec![0; CHUNK], start: 0, end: 0, eof: false, sep }
+        Self { from, buf: Room::new(), start: 0, end: 0, eof: false, sep }
     }
 
     pub(crate) fn next_line(&mut self) -> Result<Option<&[u8]>, Failure> {
@@ -192,7 +217,8 @@ impl<'r, R: io::Read> Lines<'r, R> {
             }
             searched = self.end;
             if self.end == self.buf.len() {
-                self.buf.resize(self.buf.len() * 2, 0);
+                let twice = self.buf.len() * 2;
+                self.buf.resize(twice, 0);
             }
             match read_some(self.from, &mut self.buf[self.end..])? {
                 0 => self.eof = true,
@@ -200,6 +226,15 @@ impl<'r, R: io::Read> Lines<'r, R> {
             }
         }
     }
+}
+
+/// Whether an error says that symbolic links lead round in a circle. @param e: the error.
+pub(crate) fn is_link_loop(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let code = libc::ELOOP;
+    #[cfg(windows)]
+    let code = windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME.cast_signed();
+    e.raw_os_error() == Some(code)
 }
 
 /// An OS error's text as GNU tools print it: as Unix words it, and on Windows too for the common kinds; others as the system words them. Never with ` (os error N)`.
@@ -241,17 +276,37 @@ pub(crate) fn os_error_text(e: &io::Error) -> String {
 /// What a link holds, as the shell shows a path: with `/` on Windows, and a byte that is not UTF-8 as its stand-in. @param path: the link.
 pub(crate) fn link_text(path: &Path) -> io::Result<String> {
     let target = std::fs::read_link(path)?;
-    Ok(match target.to_str() {
-        Some(text) if cfg!(windows) => text.replace('\\', "/"),
-        _ => brush_core::rawbytes::decode(target.as_os_str().as_encoded_bytes()),
-    })
+    Ok(slashed(&brush_core::rawbytes::path_text(&target)).into_owned())
 }
 
-/// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder. @param path: what was looked for; @param e: the error.
-pub(crate) fn unix_error(path: &Path, e: io::Error) -> io::Error {
-    let is_below_file =
-        cfg!(windows) && path.ancestors().skip(1).find_map(|above| above.metadata().ok()).is_some_and(|meta| !meta.is_dir());
-    if is_below_file { io::ErrorKind::NotADirectory.into() } else { e }
+/// The size of a link: that of what it holds. Windows gives none. @param path: the link.
+#[cfg(windows)]
+pub(crate) fn link_size(path: &Path) -> u64 {
+    link_text(path).map_or(0, |text| brush_core::rawbytes::encode(&text).len() as u64)
+}
+
+/// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder.
+pub(crate) use brush_core::scripts::{open_error, unix_error};
+
+/// The outcome of asking for a path, with the error that Unix has for it.
+pub(crate) trait About {
+    /// See [`unix_error`]. @param path: what was asked for.
+    fn about(self, path: &Path) -> Self;
+
+    /// The same of a file that was to be opened: see [`open_error`]. @param path: the file.
+    fn about_file(self, path: &Path) -> Self;
+}
+
+impl<T> About for io::Result<T> {
+    /// @param path: what was asked for.
+    fn about(self, path: &Path) -> Self {
+        self.map_err(|e| unix_error(path, e))
+    }
+
+    /// @param path: the file.
+    fn about_file(self, path: &Path) -> Self {
+        self.map_err(|e| open_error(path, e))
+    }
 }
 
 /// @param path: a path. @returns its last name, without a `/` at the end.
@@ -260,9 +315,61 @@ pub(crate) fn last_name(path: &str) -> &str {
     path.rsplit(is_separator).next().unwrap_or(path)
 }
 
+/// Whether two paths are one name in one folder, however they are written; Windows does not tell `a` from `A`. @param a: one; @param b: the other.
+pub(crate) fn same_name(a: &Path, b: &Path) -> bool {
+    let (one, other) = (brush_core::rawbytes::path_text(a), brush_core::rawbytes::path_text(b));
+    let (first, second) = (last_name(&one), last_name(&other));
+    // @param path: a path; @param name: its last name.
+    let folder = |path: &str, name: &str| {
+        let above = &path[..path.trim_end_matches(is_separator).len() - name.len()];
+        PathBuf::from(brush_core::rawbytes::to_os(if above.is_empty() { path } else { above }).into_owned())
+    };
+    (first == second || (cfg!(windows) && first.to_lowercase() == second.to_lowercase()))
+        && crate::layout::same_file(&folder(&one, first), &folder(&other, second))
+}
+
+/// A name in a folder, with one `/` between them. @param folder: the folder; @param name: the name, which may be a path.
+pub(crate) fn join(folder: &str, name: &str) -> String {
+    let bare = folder.trim_end_matches(is_separator);
+    let is_root = bare.is_empty() || (cfg!(windows) && bare.ends_with(':'));
+    let folder = if is_root && !folder.is_empty() { folder } else { bare };
+    match (folder.ends_with(is_separator), name.starts_with(is_separator)) {
+        (true, true) => format!("{folder}.{name}"),
+        (false, false) => format!("{folder}/{name}"),
+        _ => format!("{folder}{name}"),
+    }
+}
+
+/// Makes something in the place of a file: beside it first, so that there is always one of the two. @param path: the file; @param make: makes it where it is told to, and fails where something is.
+pub(crate) fn make_over(path: &Path, make: impl Fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    let mut turn = 0;
+    loop {
+        let beside = path.with_file_name(format!(".new{}.{turn}", std::process::id()));
+        match make(&beside) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => turn += 1,
+            Err(e) => return Err(e),
+            Ok(()) => {
+                let moved = move_over(&beside, path);
+                let _ = remove(&beside);
+                return moved;
+            }
+        }
+    }
+}
+
 /// @param c: a character of a path.
 pub(crate) fn is_separator(c: char) -> bool {
     c == '/' || (cfg!(windows) && c == '\\')
+}
+
+/// [`is_separator`] of a byte. @param byte: a byte of a path.
+pub(crate) fn is_separator_byte(byte: u8) -> bool {
+    is_separator(char::from(byte))
+}
+
+/// A path with `/` between its names. A `\\` is part of a name except on Windows. @param path: the path.
+pub(crate) fn slashed(path: &str) -> Cow<'_, str> {
+    if cfg!(windows) && path.contains('\\') { Cow::Owned(path.replace('\\', "/")) } else { Cow::Borrowed(path) }
 }
 
 /// A word quoted for bash. @param word: the word.
@@ -273,10 +380,10 @@ pub(crate) fn bash_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
-/// Text quoted as GNU's `quote` does in a UTF-8 locale, with `'` for its
-/// curly quotes: a backslash doubled, control characters escaped, and a
-/// byte that is not UTF-8 in octal.
-pub(crate) fn gnu_quote(bytes: &[u8]) -> String {
+/// Text quoted as GNU's `quote` does in a UTF-8 locale, with `'` for its curly quotes: a backslash doubled, control characters escaped, and a byte that is not UTF-8 in octal.
+/// @param name: the text.
+pub(crate) fn gnu_quote(name: &(impl Named + ?Sized)) -> String {
+    let bytes = &*name.named();
     let mut out = String::from("'");
     let mut at = 0;
     while at < bytes.len() {
@@ -299,23 +406,17 @@ pub(crate) fn gnu_quote(bytes: &[u8]) -> String {
     out
 }
 
-/// `name` quoted for a message, as GNU tools quote file names.
+/// A name quoted for a message, as GNU's tools quote file names. @param name: the name.
 pub(crate) fn quote(name: &str) -> String {
-    if !name.contains('\'') {
-        format!("'{name}'")
-    } else if !name.contains(['"', '$', '`', '\\']) {
-        format!("\"{name}\"")
-    } else {
-        format!("'{}'", name.replace('\'', "'\\''"))
-    }
+    crate::ls::quoteaf(name)
 }
 
-/// `name` as GNU tools show it where quotes are optional: bare unless the
-/// shell would read it differently, else as [`quote`] gives it. A backslash
-/// alone does not call for quotes: it is the path separator here.
+/// A name as GNU's tools show it where quotes are optional: bare unless the shell would read it differently.
+/// On Windows a backslash alone, which stands between names there, does not call for quotes. @param name: the name.
 pub(crate) fn maybe_quote(name: &str) -> String {
-    let special = |c: char| c.is_whitespace() || "|&;<>()$`\"'*?[]=^{}".contains(c) || c.is_ascii_control();
-    if name.is_empty() || name.starts_with(['~', '#', '!']) || name.contains(special) { quote(name) } else { name.to_string() }
+    let shown = crate::ls::quotef(name);
+    let is_path = cfg!(windows) && shown.len() > name.len() && crate::ls::quotef(&name.replace('\\', "/")).len() == name.len();
+    if is_path { name.to_owned() } else { shown }
 }
 
 /// Fills a block; returns how much there was. @param from: what to read. @param block: where the bytes go.
@@ -347,27 +448,68 @@ pub(crate) fn system_file(file: OpenFile) -> Option<File> {
     }
 }
 
-/// The open file a device name stands for on Linux, for Windows has no such files: `None` for any other name, and for a descriptor
-/// the shell does not have open, which then fails as a missing file. @param context: the running command. @param name: a file operand.
+/// The open file that a name of a device stands for, or of what the command has open: `None` for any other name, and for a descriptor
+/// that is not open, which then fails as a missing file. @param context: the running command; @param name: a file operand.
 pub(crate) fn device<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<OpenFile> {
-    let fd: ShellFd = match name {
-        "/dev/null" => return brush_core::sys::fs::open_null_file().ok().map(OpenFile::from),
+    match name {
+        "/dev/null" => brush_core::sys::fs::open_null_file().ok().map(OpenFile::from),
         #[cfg(windows)]
-        "/dev/zero" => return Some(OpenFile::Stream(Box::new(Endless::Zeros))),
+        "/dev/zero" => Some(OpenFile::Stream(Box::new(Endless::Zeros))),
         #[cfg(windows)]
-        "/dev/random" | "/dev/urandom" => return Some(OpenFile::Stream(Box::new(Endless::Random))),
-        "/dev/stdin" => 0,
-        "/dev/stdout" => 1,
-        "/dev/stderr" => 2,
-        _ => {
-            let n = name.strip_prefix("/dev/fd/")?;
-            if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            n.parse().ok()?
+        "/dev/random" | "/dev/urandom" => Some(OpenFile::Stream(Box::new(Endless::Random))),
+        _ if name.starts_with("/dev/") || name.starts_with("/proc/") => context.named(name),
+        _ => None,
+    }
+}
+
+/// What [`device`] gives, for a command that opens it. A regular file is none here: it is opened by its path, as Linux does it, and so read from its start again, or cut off to be written anew.
+/// @param context: the running command; @param name: a file operand.
+pub(crate) fn named_stream<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<OpenFile> {
+    device(context, name).filter(|file| !file.is_regular_file())
+}
+
+/// Whether a name of an open file, such as `/dev/fd/3`, is of the command's own: `/dev/stdin` is a link that every program finds.
+/// Windows has none of them, so nothing there is to be taken for the file that they lead to. @param name: the name.
+fn is_own(name: &str) -> bool {
+    cfg!(unix) && !matches!(name, "/dev/stdin" | "/dev/stdout" | "/dev/stderr")
+}
+
+/// The path of a name that is not followed where it is a link: to be removed, moved or asked about itself.
+/// @param context: the running command; @param name: the name as written.
+pub(crate) fn own_path<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> PathBuf {
+    if is_own(name) { context.absolute_path(name) } else { context.shell.absolute_path(name) }
+}
+
+/// Where the files are that a command's arguments name, for one that outlives its context.
+pub(crate) struct Places {
+    /// The folder that relative names start in.
+    pub(crate) base: PathBuf,
+    /// The names among the arguments that are of open files, each with the path of its file.
+    open: Vec<(String, PathBuf)>,
+}
+
+impl Places {
+    /// @param context: the running command; @param args: its arguments.
+    pub(crate) fn of<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[String]) -> Self {
+        let named = args.iter().filter(|arg| brush_core::descriptor_in(Path::new(arg.as_str())).is_some());
+        Self { base: context.shell.absolute_path("."), open: named.map(|arg| (arg.clone(), context.absolute_path(arg))).collect() }
+    }
+
+    /// Those of a command that has nothing open. @param base: the folder that relative names start in.
+    #[cfg(test)]
+    pub(crate) fn below(base: PathBuf) -> Self {
+        Self { base, open: Vec::new() }
+    }
+
+    /// The path of a name; on Windows `/c/dir` is `C:/dir`, as the shell reads it.
+    /// @param name: the name as written; @param is_followed: whether it is followed where it is a link.
+    pub(crate) fn path(&self, name: &str, is_followed: bool) -> PathBuf {
+        let mut open = self.open.iter().filter(|_| is_followed || is_own(name));
+        match open.find(|(open, _)| open == name) {
+            Some((_, path)) => path.clone(),
+            None => brush_core::path_in(&self.base, Path::new(name)),
         }
-    };
-    context.try_fd(fd)
+    }
 }
 
 /// The devices of Linux that give bytes without end, and take any.
@@ -425,17 +567,72 @@ pub(crate) fn scanned<SE: ShellExtensions, T>(context: &ExecutionContext<'_, SE>
     crate::getopt::in_order(context.shell.exported_str("POSIXLY_CORRECT").is_some(), read)
 }
 
-/// A builtin's arguments as text. The shell carries bytes that are not UTF-8
-/// as stand-in characters; the builtins see U+FFFD in their place, as before
-/// the shell carried them.
+/// A builtin's arguments as the shell's text, in which a stand-in holds each byte that is not UTF-8. @param args: the arguments.
 pub(crate) fn arg_texts(args: &[brush_core::commands::CommandArg]) -> Vec<String> {
-    args.iter().map(|a| brush_core::rawbytes::into_lossy(a.to_string())).collect()
+    args.iter().map(ToString::to_string).collect()
+}
+
+/// What a message may name: the shell's text, or bytes as the system has them.
+pub(crate) trait Named {
+    /// Its bytes.
+    fn named(&self) -> Cow<'_, [u8]>;
+}
+
+impl Named for str {
+    fn named(&self) -> Cow<'_, [u8]> {
+        brush_core::rawbytes::encode(self)
+    }
+}
+
+impl Named for String {
+    fn named(&self) -> Cow<'_, [u8]> {
+        self.as_str().named()
+    }
+}
+
+impl Named for [u8] {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl<const N: usize> Named for [u8; N] {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl Named for Cow<'_, [u8]> {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl Named for Vec<u8> {
+    fn named(&self) -> Cow<'_, [u8]> {
+        Cow::Borrowed(self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brush_core::rawbytes::{decode, encode, into_lossy, lossy, redecode, restore};
+    use brush_core::rawbytes::{decode, encode, into_lossy, lossy, restore};
+
+    /// Paths longer than Windows takes as they are.
+    #[cfg(windows)]
+    #[test]
+    fn long_paths_say_that_they_are() {
+        let long = "x".repeat(300);
+        for (path, whole) in [
+            ("C:/a".to_owned(), "C:/a".to_owned()),
+            (format!("C:/a/../{long}"), format!(r"\\?\C:\{long}")),
+            (format!("//s/t/{long}"), format!(r"\\?\UNC\s\t\{long}")),
+            (format!(r"\\?\C:\{long}"), format!(r"\\?\C:\{long}")),
+        ] {
+            assert_eq!(String::from_utf16(&wide(Path::new(&path))).unwrap(), whole + "\0", "{path}");
+        }
+    }
 
     #[test]
     fn last_names_come_without_the_slashes() {
@@ -482,7 +679,6 @@ mod tests {
             assert_eq!(&*restore(text.as_bytes()), [b].as_slice(), "{b:x}");
             let built = [b"<".as_slice(), text.as_bytes(), b"\xff>".as_slice()].concat();
             assert_eq!(&*restore(&built), [b'<', b, 0xFF, b'>'].as_slice(), "{b:x}");
-            assert_eq!(redecode(&built), decode(&[b'<', b, 0xFF, b'>']), "{b:x}");
         }
         // One stand-in per byte, not one U+FFFD per bad sequence.
         assert_eq!(decode(b"\xe3\x80a").chars().count(), 3);
@@ -511,8 +707,8 @@ mod tests {
         for (name, want) in [
             ("f", "f"),
             ("sub/f.txt", "sub/f.txt"),
-            (r"sub\f.txt", r"sub\f.txt"),
-            (r"C:\x\y.rs", r"C:\x\y.rs"),
+            (r"sub\f.txt", if cfg!(windows) { r"sub\f.txt" } else { r"'sub\f.txt'" }),
+            (r"C:\x\y.rs", if cfg!(windows) { r"C:\x\y.rs" } else { r"'C:\x\y.rs'" }),
             (r"a b\c", r"'a b\c'"),
             ("a b", "'a b'"),
             ("a$b", "'a$b'"),
@@ -546,6 +742,6 @@ mod tests {
         assert_eq!(gnu_quote(b"a\\b"), "'a\\\\b'");
         assert_eq!(gnu_quote(b"a\tb"), "'a\\tb'");
         assert_eq!(gnu_quote(b"a\x80"), "'a\\200'");
-        assert_eq!(gnu_quote("é".as_bytes()), "'é'");
+        assert_eq!(gnu_quote("é"), "'é'");
     }
 }

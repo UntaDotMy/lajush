@@ -1,12 +1,13 @@
 //! Filesystem utilities.
 
+use std::ffi::OsStr;
+use std::os::fd::AsRawFd as _;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use crate::error;
-
-pub use std::os::unix::fs::MetadataExt;
+use crate::openfiles::OpenFile;
 
 #[cfg(target_os = "android")]
 // _PATH_DEFPATH in https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/include/paths.h
@@ -61,6 +62,16 @@ impl crate::sys::fs::PathExt for Path {
         const S_ISVTX: u32 = 0o1000;
         let file_mode = try_get_file_mode(self);
         file_mode.is_some_and(|mode| mode & S_ISVTX != 0)
+    }
+
+    fn exists_and_is_users(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|metadata| metadata.uid() == uzers::get_effective_uid())
+    }
+
+    fn exists_and_is_groups(&self) -> bool {
+        self.metadata()
+            .is_ok_and(|metadata| metadata.gid() == uzers::get_effective_gid())
     }
 
     fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {
@@ -243,6 +254,26 @@ pub(crate) fn read_stdin(stdin: &std::io::Stdin, into: &mut [u8]) -> std::io::Re
     Ok(nix::unistd::read(stdin, into)?)
 }
 
+/// Returns a path by which what's open can be asked about, and a regular file opened anew.
+///
+/// # Arguments
+///
+/// * `file` - The open file.
+pub fn path_of_open_file(file: &OpenFile) -> Option<PathBuf> {
+    let fd = file.try_borrow_as_fd().ok()?;
+    Some(PathBuf::from(format!("/dev/fd/{}", fd.as_raw_fd())))
+}
+
+/// Returns whether an open file that has no path is a device: here only a stream of this
+/// process's own has none.
+///
+/// # Arguments
+///
+/// * `_file` - The open file.
+pub(crate) const fn is_device(_file: &OpenFile) -> bool {
+    false
+}
+
 /// Gives the platform an opportunity to handle a special file path (e.g. `/dev/null`).
 pub const fn try_open_special_file(_path: &Path) -> Option<Result<std::fs::File, std::io::Error>> {
     None
@@ -315,8 +346,8 @@ pub fn pattern_path_root(first_component: &str) -> Option<PathBuf> {
 /// Pushes a component onto a path for pattern expansion.
 ///
 /// On Unix, this delegates directly to `PathBuf::push`.
-pub fn push_path_for_pattern(path: &mut std::path::PathBuf, component: &str) {
-    path.push(component);
+pub fn push_path_for_pattern(path: &mut std::path::PathBuf, component: impl AsRef<OsStr>) {
+    path.push(component.as_ref());
 }
 
 /// Normalizes path separators for shell output.

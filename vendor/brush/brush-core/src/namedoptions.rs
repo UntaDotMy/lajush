@@ -469,24 +469,10 @@ static SHOPT_OPTIONS: LazyLock<HashMap<&'static str, ShellOptionDef>> = LazyLock
             ),
         ),
         (
-            "array_expand_once",
-            ShellOptionDef::new(
-                |options| options.array_expand_once,
-                |options, value| options.array_expand_once = value,
-            ),
-        ),
-        (
             "assoc_expand_once",
             ShellOptionDef::new(
                 |options| options.assoc_expand_once,
                 |options, value| options.assoc_expand_once = value,
-            ),
-        ),
-        (
-            "bash_source_fullpath",
-            ShellOptionDef::new(
-                |options| options.bash_source_full_path,
-                |options, value| options.bash_source_full_path = value,
             ),
         ),
         (

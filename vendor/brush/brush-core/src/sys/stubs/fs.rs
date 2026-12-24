@@ -2,18 +2,6 @@
 
 use crate::error;
 
-pub(crate) trait MetadataExt {
-    fn gid(&self) -> u32 {
-        0
-    }
-
-    fn uid(&self) -> u32 {
-        0
-    }
-}
-
-impl MetadataExt for std::fs::Metadata {}
-
 pub(crate) fn get_default_executable_search_paths() -> Vec<std::path::PathBuf> {
     vec![]
 }
@@ -39,6 +27,16 @@ pub fn open_null_file() -> Result<std::fs::File, error::Error> {
 /// * `into` - Gets what is read.
 pub(crate) fn read_stdin(mut stdin: &std::io::Stdin, into: &mut [u8]) -> std::io::Result<usize> {
     std::io::Read::read(&mut stdin, into)
+}
+
+/// Returns a path by which what's open can be asked about: there is none.
+pub const fn path_of_open_file(_file: &crate::openfiles::OpenFile) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Returns whether an open file that has no path is a device: nothing tells.
+pub(crate) const fn is_device(_file: &crate::openfiles::OpenFile) -> bool {
+    false
 }
 
 /// Gives the platform an opportunity to handle a special file path (e.g. `/dev/null`).

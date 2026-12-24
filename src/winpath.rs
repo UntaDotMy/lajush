@@ -137,7 +137,7 @@ fn rewrite_word(word: &str) -> Option<String> {
     if word.contains('\n') {
         return None;
     }
-    if word.contains("$(") {
+    if ["$(", "<(", ">("].iter().any(|start| word.contains(start)) {
         return rewrite_substitutions(word);
     }
     let expansion = ["${", "$'", "$\""].iter().any(|e| word.contains(e));
@@ -183,10 +183,8 @@ fn rewrite_word(word: &str) -> Option<String> {
     Some(out)
 }
 
-/// Rewrites the Windows paths inside each `$( … )` of `word`, quoted or not,
-/// leaving the rest of the word as written; `None` if nothing changed.
-/// The inner command gets the same treatment as a whole command, so nested
-/// substitutions are handled too.
+/// Rewrites the Windows paths inside each `$( … )`, `<( … )` and `>( … )` of `word`, quoted or not, leaving the rest of the word as written; `None` if nothing changed.
+/// The inner command gets the same treatment as a whole command, so nested substitutions are handled too. @param word: the word as written.
 fn rewrite_substitutions(word: &str) -> Option<String> {
     let pieces = brush_parser::word::parse(word, &brush_parser::ParserOptions::default()).ok()?;
     let mut substitutions = Vec::new();
@@ -194,7 +192,7 @@ fn rewrite_substitutions(word: &str) -> Option<String> {
     let mut out = String::new();
     let mut copied_to = 0;
     for (start, end, inner) in substitutions {
-        if end < start + 3 || word.get(start..start + 2) != Some("$(") {
+        if end < start + 3 || !matches!(word.get(start..start + 2), Some("$(" | "<(" | ">(")) {
             continue;
         }
         let inner_range = start + 2..end - 1;
@@ -215,12 +213,14 @@ fn rewrite_substitutions(word: &str) -> Option<String> {
     Some(out)
 }
 
-/// The byte range and inner text of every `$( … )` among `pieces`, also
-/// inside double quotes.
+/// The byte range and inner text of every `$( … )`, `<( … )` and `>( … )` among `pieces`, also inside double quotes.
+/// @param pieces: the word's parts. @param found: gets them.
 fn collect_substitutions<'a>(pieces: &'a [WordPieceWithSource], found: &mut Vec<(usize, usize, &'a str)>) {
     for p in pieces {
         match &p.piece {
-            WordPiece::CommandSubstitution(inner) => found.push((p.start_index, p.end_index, inner)),
+            WordPiece::CommandSubstitution(inner) | WordPiece::ProcessSubstitution(_, inner) => {
+                found.push((p.start_index, p.end_index, inner))
+            }
             WordPiece::DoubleQuotedSequence(inner) | WordPiece::GettextDoubleQuotedSequence(inner) => {
                 collect_substitutions(inner, found);
             }
@@ -311,6 +311,8 @@ mod tests {
             (r"x=$(cat sub\f.txt); echo $x", r"x=$(cat sub\\f.txt); echo $x"),
             (r"echo $(echo $(cat sub\f.txt))", r"echo $(echo $(cat sub\\f.txt))"),
             (r"echo a$(cat C:\x)b", r"echo a$(cat C:\\x)b"),
+            (r"diff <(sort a\b) <(sort C:\c)", r"diff <(sort a\\b) <(sort C:\\c)"),
+            (r"echo x > >(cat > sub\f)", r"echo x > >(cat > sub\\f)"),
             (r"echo $((1+2)) sub\f.txt", r"echo $((1+2)) sub\\f.txt"),
         ] {
             assert_eq!(n(input), expected, "{input}");

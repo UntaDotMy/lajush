@@ -70,10 +70,12 @@ fn main() -> ExitCode {
         // commands report full i32 codes; exit directly to keep them.
         std::process::exit(code);
     }
-    let Some(args) = args.iter().map(|a| a.to_str()).collect::<Option<Vec<&str>>>() else {
+    let runs = matches!(first, Some("run" | "run_batch" | "timeout-run"));
+    let Some(args) = lajush::bash_cli::texts(&args, runs) else {
         eprintln!("lajush: arguments must be valid Unicode\n{USAGE}");
         return ExitCode::from(2);
     };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if !args.first().is_some_and(|a| lajush::SUBCOMMANDS.contains(a)) {
         eprintln!("{USAGE}");
         return ExitCode::from(2);

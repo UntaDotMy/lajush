@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::PathBuf};
 
 pub use shell_builder::State as ShellBuilderState;
 
-use super::Shell;
+use super::{IgnoredFiles, Shell};
 use crate::{
     ProfileLoadBehavior, RcLoadBehavior, ShellFd, ShellVariable, builtins, callstack, completion,
     env, error, extensions, functions, jobs, openfiles, options, pathcache,
@@ -257,7 +257,10 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             traps: traps::TrapHandlerConfig::default(),
             loop_depth: 0,
             command_text: String::new(),
+            outer_command_text: None,
+            failed_at: None,
             status_before_return: 0,
+            status_when_ended: None,
             status_before_trap: None,
             open_files: openfiles::OpenFiles::default(),
             working_dir: PathBuf::default(),
@@ -269,9 +272,9 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             aliases: HashMap::default(),
             last_exit_status: 0,
             last_exit_status_change_count: 0,
-            last_pipeline_statuses: vec![0],
+            last_pipeline_statuses: vec![],
             depth: 0,
-            command_number: 1,
+            command_number: 0,
             name: None,
             args: vec![],
             version: None,
@@ -281,12 +284,13 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             completion: completion::State::default(),
             builtins: builtins::Registry::default(),
             program_location_cache: pathcache::PathCache::default(),
+            ignored_files: IgnoredFiles::default(),
             last_stopwatch_time: std::time::SystemTime::now(),
             last_stopwatch_offset: 0,
             random: crate::random::Random::default(),
             parser_impl: crate::parser::ParserImpl::default(),
             key_bindings: None,
-            history: None,
+            history: crate::history::History::default(),
         }
     }
 }

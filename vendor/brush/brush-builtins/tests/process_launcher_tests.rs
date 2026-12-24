@@ -3,6 +3,7 @@
 #![cfg(test)]
 #![allow(clippy::panic_in_result_fn)]
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -41,9 +42,13 @@ impl Launch {
         Self {
             how,
             program: request.program,
-            argv0: request.argv0,
-            args: request.args,
-            env: request.env,
+            argv0: text(request.argv0),
+            args: request.args.into_iter().map(text).collect(),
+            env: request
+                .env
+                .into_iter()
+                .map(|(name, value)| (text(name), text(value)))
+                .collect(),
             working_dir: request.working_dir,
             fds: sorted_fds(&request.open_files),
             process_group: request.process_group,
@@ -58,6 +63,11 @@ impl Launch {
             .map(|(_, value)| value.as_str())
             .collect()
     }
+}
+
+/// Returns what a program is given as text; the tests give it nothing else.
+fn text(given: OsString) -> String {
+    given.into_string().unwrap_or_default()
 }
 
 fn sorted_fds(open_files: &OpenFiles) -> Vec<ShellFd> {

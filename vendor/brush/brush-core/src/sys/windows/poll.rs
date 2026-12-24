@@ -14,18 +14,21 @@ use crate::openfiles::OpenFile;
 const PAUSES: (Duration, Duration) = (Duration::from_millis(1), Duration::from_millis(10));
 
 /// Returns the handle that a file is read through.
-fn handle(file: &OpenFile) -> Option<RawHandle> {
+pub(super) fn handle(file: &OpenFile) -> Option<RawHandle> {
     Some(match file {
         OpenFile::Stdin(stdin) => stdin.as_raw_handle(),
+        OpenFile::Stdout(stdout) => stdout.as_raw_handle(),
+        OpenFile::Stderr(stderr) => stderr.as_raw_handle(),
         OpenFile::File(file) => file.as_raw_handle(),
         OpenFile::PipeReader(reader) => reader.as_raw_handle(),
-        _ => return None,
+        OpenFile::PipeWriter(writer) => writer.as_raw_handle(),
+        OpenFile::Stream(_) => return None,
     })
 }
 
 /// Returns the type of what a handle stands for.
 #[expect(unsafe_code)]
-fn type_of(handle: RawHandle) -> u32 {
+pub(super) fn type_of(handle: RawHandle) -> u32 {
     // SAFETY: the file the handle is of is open.
     unsafe { GetFileType(handle) }
 }

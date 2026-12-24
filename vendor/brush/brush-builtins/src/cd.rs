@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
-use brush_core::{ExecutionResult, builtins, error};
+use brush_core::{ExecutionResult, builtins};
 
 /// Change the current shell working directory.
 #[derive(winnow_args::Args)]
@@ -18,11 +18,6 @@ pub(crate) struct CdCommand {
     /// With `-P`, fail if the new working directory can't be told; it does so anyway.
     #[arg(short = 'e')]
     _exit_on_failed_cwd_resolution: bool,
-
-    /// Show file with extended attributes as a dir with extended
-    /// attributes.
-    #[arg(short = '@')]
-    file_with_xattr_as_dir: bool,
 
     /// By default it is the value of the HOME shell variable. If `TARGET_DIR` is "-", it is
     /// converted to $OLDPWD. One that isn't absolute, and doesn't start with "." or "..", is
@@ -44,10 +39,6 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CdCommand {
         self,
         mut context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
-        // TODO(cd): implement 'cd -@'
-        if self.file_with_xattr_as_dir {
-            return error::unimp("cd -@");
-        }
         if !self.others.is_empty() {
             writeln!(
                 context.stderr(),
@@ -125,7 +116,7 @@ pub(crate) fn change_dir<SE: brush_core::ShellExtensions>(
         variable == Some("OLDPWD")
     };
     if is_shown {
-        let dir = context.shell.working_dir().to_string_lossy();
+        let dir = brush_core::rawbytes::path_text(context.shell.working_dir());
         writeln!(context.stdout(), "{dir}")?;
     }
     Ok(ExecutionResult::success())

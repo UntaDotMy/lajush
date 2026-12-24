@@ -153,7 +153,7 @@ pub(crate) fn describe(
         Resolved::Function(def) => writeln!(writer, "{name} is a function\n{def}"),
         Resolved::Builtin => writeln!(writer, "{name} is a shell builtin"),
         Resolved::File { path, hashed } => {
-            let path = path.to_string_lossy();
+            let path = brush_core::rawbytes::path_text(path);
             if *hashed {
                 writeln!(writer, "{name} is hashed ({path})")
             } else {

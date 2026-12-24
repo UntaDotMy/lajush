@@ -1,6 +1,6 @@
 [package]
 name = "lajush"
-version = "0.0.10"
+version = "0.0.11"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -10,17 +10,18 @@ repository = "https://github.com/UntaDotMy/lajush"
 documentation = "https://github.com/UntaDotMy/lajush/blob/dev/docs/index.md"
 readme = "README.md"
 
+[[bin]]
+name = "lajush"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 brush-builtins = { path = "vendor/brush/brush-builtins", version = "0.3" }
 brush-core = { path = "vendor/brush/brush-core", version = "0.6" }
 brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", version = "0.2", features = [
     # Every bundled command except those now built in natively (wc, tail, uniq).
-    "coreutils.arch",
-    "coreutils.base32",
-    "coreutils.base64",
     "coreutils.basename",
-    "coreutils.basenc",
     "coreutils.cat",
     "coreutils.cksum",
     "coreutils.b2sum",
@@ -30,53 +31,29 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.sha256sum",
     "coreutils.sha384sum",
     "coreutils.sha512sum",
-    "coreutils.comm",
-    "coreutils.cp",
     "coreutils.csplit",
     "coreutils.dd",
-    "coreutils.df",
     "coreutils.dir",
     "coreutils.dircolors",
     "coreutils.dirname",
-    "coreutils.du",
     "coreutils.echo",
-    "coreutils.env",
-    "coreutils.expand",
     "coreutils.expr",
     "coreutils.factor",
     "coreutils.false",
-    "coreutils.fmt",
-    "coreutils.fold",
     "coreutils.head",
-    "coreutils.join",
-    "coreutils.mv",
-    "coreutils.nl",
-    "coreutils.nproc",
     "coreutils.numfmt",
-    "coreutils.od",
-    "coreutils.paste",
     "coreutils.pr",
-    "coreutils.printenv",
     "coreutils.printf",
     "coreutils.ptx",
     "coreutils.pwd",
     "coreutils.seq",
     "coreutils.shred",
-    "coreutils.shuf",
     "coreutils.sleep",
-    "coreutils.split",
-    "coreutils.sum",
     "coreutils.sync",
-    "coreutils.tac",
-    "coreutils.tee",
     "coreutils.test",
     "coreutils.true",
-    "coreutils.truncate",
     "coreutils.tsort",
-    "coreutils.uname",
-    "coreutils.unexpand",
     "coreutils.vdir",
-    "coreutils.yes",
 ]}
 
 brush-parser = { path = "vendor/brush/brush-parser", version = "0.5" }
@@ -146,7 +123,6 @@ icu_collator.opt-level = "s"
 icu_decimal.opt-level = "s"
 icu_locale_core.opt-level = "s"
 icu_normalizer.opt-level = "s"
-indicatif.opt-level = "s"
 jiff.opt-level = "s"
 jiff-core.opt-level = "s"
 num-prime.opt-level = "s"
@@ -156,20 +132,13 @@ terminfo.opt-level = "s"
 unic-langid-impl.opt-level = "s"
 ureq.opt-level = "s"
 ureq-proto.opt-level = "s"
-uu_cp.opt-level = "s"
 uu_csplit.opt-level = "s"
 uu_dd.opt-level = "s"
-uu_df.opt-level = "s"
 uu_dircolors.opt-level = "s"
-uu_du.opt-level = "s"
-uu_env.opt-level = "s"
-uu_mv.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"
 uu_shred.opt-level = "s"
-uu_split.opt-level = "s"
 uu_test.opt-level = "s"
-uu_truncate.opt-level = "s"
 winnow.opt-level = "s"
 yaml-rust2.opt-level = "s"
 
@@ -184,4 +153,4 @@ tokio = { version = "1", default-features = false, features = ["io-util", "net",
 ureq = "3.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }

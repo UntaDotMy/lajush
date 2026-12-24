@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use crate::builtin_io::os_error_text;
 use crate::fnmatch::fnmatch;
 use crate::tool::{Io, tool};
+use brush_core::rawbytes;
 
 tool!(Unzip, "unzip", "list and extract zip archives", run);
 
@@ -102,10 +103,15 @@ fn listed(dir: &[u8], count: usize) -> Option<Vec<Entry>> {
         let (name_len, extra_len, comment_len) = (length(28)?, length(30)?, length(32)?);
         let raw = r.get(46..46 + name_len)?;
         let flags = u16_at(r, 8)?;
-        let name = if flags & 0x800 != 0 { String::from_utf8_lossy(raw).into_owned() } else { raw.iter().map(|&b| b as char).collect() };
+        let (is_dos, is_unix) = (r[5] == 0, r[5] == 3);
+        let is_as_written = flags & 0x800 != 0 || (cfg!(unix) && is_unix);
+        let mut name: String = if is_as_written { rawbytes::decode(raw) } else { raw.iter().map(|&b| b as char).collect() };
+        if cfg!(windows) || (is_dos && !name.contains('/')) {
+            name = name.replace('\\', "/");
+        }
         let whole = 46 + name_len + extra_len + comment_len;
         out.push(Entry {
-            name: name.replace('\\', "/"),
+            name,
             flags,
             host: r[5],
             needs: u16_at(r, 6)?,
@@ -331,7 +337,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     };
     let candidates = [archive.clone(), format!("{archive}.zip"), format!("{archive}.ZIP")];
     let Some((shown, file)) = candidates.iter().find_map(|name| {
-        let path = io.path(name);
+        let path = io.followed(name);
         if path.is_file() { File::open(path).ok().map(|f| (name.clone(), f)) } else { None }
     }) else {
         let _ = writeln!(io.err, "unzip:  cannot find or open {archive}, {archive}.zip or {archive}.ZIP.");
@@ -603,7 +609,7 @@ fn extract(io: &mut Io, o: &Options, zip: &Archive, selected: &[&Entry]) -> u8 {
         let result = if e.is_link() {
             let mut to = Vec::new();
             made.map_err(Fail::Write).and_then(|()| zip.copy(e, &mut to)).map(|()| {
-                let to = String::from_utf8_lossy(&to).into_owned();
+                let to = rawbytes::decode(&to);
                 if o.quiet == 0 {
                     let _ = writeln!(io.out, "    linking: {target:<23} -> {to} ");
                 }

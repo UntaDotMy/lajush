@@ -1,22 +1,22 @@
 //! Work a shell started with `&`: the programs that run in it, whether it is over, and what ends it. See `docs/file-tools.md`.
 
 use std::any::Any;
-use std::cell::Cell;
 use std::io;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::ExecutionContext;
 use brush_core::jobs::{Job, JobState};
-use brush_core::signals::Signals;
+use brush_core::signals::{LEARNS, Signals};
 use brush_core::tasks::JobInfo;
 use brush_core::traps::TrapSignal;
+use brush_core::{BuiltinError, ExecutionResult};
 use tokio::sync::Notify;
 
+use crate::builtin_io::BROKEN_PIPE_STATUS;
 use crate::engine::Extensions;
 
 /// The first ID of work that is no process: above every process ID of Linux, and none that Windows gives, for those are multiples of 4.
@@ -35,13 +35,6 @@ const CONT: i32 = 18;
 const STOPPING: [i32; 4] = [19, 20, 21, 22];
 /// Signals that a stopped job is sent `CONT` with, as bash does, so that it acts on them: `HUP` and `TERM`.
 const CONTINUING: [i32; 2] = [1, 15];
-
-thread_local! {
-    /// Changes with each program, subshell or pipeline that the shell on this thread waits for; no two threads ever have the same number.
-    static CHILD: Cell<u64> = Cell::new(next_child());
-    /// What [`CHILD`] was before a shell was copied, as long as nothing else has changed it since.
-    static COPIED: Cell<Option<u64>> = const { Cell::new(None) };
-}
 
 /// What has an ID of [`FIRST_ID`] or above, for `kill` in any shell of this process: work, and subshells that asked for theirs.
 static NAMED: Mutex<Vec<(i64, Named)>> = Mutex::new(Vec::new());
@@ -84,31 +77,22 @@ pub(crate) fn subshell_id(signals: &Arc<Signals>) -> i64 {
     id
 }
 
-fn next_child() -> u64 {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_add(1, Ordering::Relaxed)
+/// The way of the pipe between a process substitution and the command that has its name.
+pub(crate) enum Beside {
+    /// `<(…)`: the command reads what it writes.
+    Writes,
+    /// `>(…)`: it reads what the command writes, from this, which is closed once nothing of it does.
+    Reads(Weak<std::io::PipeReader>),
 }
 
-/// Notes that the shell on this thread runs something bash has a process of its own for, and waits for it.
-pub(crate) fn child() {
-    CHILD.set(next_child());
-    COPIED.set(None);
-}
-
-/// Notes that the shell on this thread is copied: for a subshell that it waits for, unless [`Work::start`] says that it is for a job.
-pub(crate) fn copied() {
-    let before = CHILD.replace(next_child());
-    COPIED.set(Some(before));
-}
-
-/// The work of one job.
+/// The work of one job or process substitution.
 pub(crate) struct Work {
     shape: Shape,
+    /// Set for a process substitution.
+    beside: Option<Beside>,
     state: Mutex<State>,
     changed: Notify,
     began: Instant,
-    /// What [`CHILD`] was when it began.
-    child: u64,
     /// The signals of the shell that runs it.
     signals: Arc<Signals>,
 }
@@ -126,6 +110,8 @@ struct State {
     over: bool,
     /// When it was over, or a signal ended it.
     end: Option<Instant>,
+    /// When `kill` last sent it a signal.
+    signalled: Option<Instant>,
     /// The signal that ended it.
     ended_by: Option<i32>,
     /// It ends at once, for its shell does not know the signal: a real-time one.
@@ -137,35 +123,95 @@ struct State {
     shown: bool,
     /// The signal that stopped it, until it goes on.
     stopped_by: Option<i32>,
+    /// The shell has said so, under job control.
+    is_stop_told: bool,
+    /// How it went, once it is over: the status, and the signal that ended the last program of it, if one did.
+    went: Option<(u8, Option<i32>)>,
+    /// Why it did not start, if so.
+    refusal: Option<String>,
 }
 
 impl Work {
-    /// Work that the shell on this thread starts now. @param shape: from [`crate::jobs::shape`]. @param signals: those of the shell that runs it.
-    pub(crate) fn start(shape: Shape, signals: Arc<Signals>) -> Arc<Self> {
-        if let Some(before) = COPIED.take() {
-            CHILD.set(before);
-        }
-        let work =
-            Arc::new(Self { shape, state: Mutex::default(), changed: Notify::new(), began: Instant::now(), child: CHILD.get(), signals });
+    /// Work that the shell on this thread starts now. @param shape: from [`crate::jobs::shape`]. @param signals: those of the shell that runs it. @param beside: for a process substitution.
+    pub(crate) fn start(shape: Shape, signals: Arc<Signals>, beside: Option<Beside>) -> Arc<Self> {
+        let work = Arc::new(Self { shape, beside, state: Mutex::default(), changed: Notify::new(), began: Instant::now(), signals });
         let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|work| work.strong_count() > 0);
         all.push(Arc::downgrade(&work));
         work
     }
 
-    /// Whether the shell on this thread waited for nothing since it started this. Until then `jobs` lists work that is over: when bash's shell
-    /// next waits for a process, it hears of every other that ended, and its list loses them.
-    pub(crate) fn is_new(&self) -> bool {
-        self.child == CHILD.get()
+    /// Notes how it went. @param result: what its shell ended with.
+    pub(crate) fn went(&self, result: &Result<brush_core::ExecutionResult, brush_core::Error>) {
+        self.state().went = Some(result.as_ref().map_or((1, None), |result| (result.exit_code.into(), result.ended_by)));
     }
 
-    /// Whether it was over before other work began. @param later: the other.
+    /// Notes that it did not start. @param why: what the shell says of it.
+    pub(crate) fn refuse(&self, why: String) {
+        self.state().refusal = Some(why);
+    }
+
+    /// Why it did not start, if so.
+    pub(crate) fn refusal(&self) -> Option<String> {
+        self.state().refusal.clone()
+    }
+
+    /// The status, now that it is over, and the signal that ended it, if one did. One whose shell was stopped with the engine has none of its own.
+    pub(crate) fn outcome(&self) -> (u8, Option<i32>) {
+        let state = self.state();
+        let (status, signal) = state.went.unwrap_or((1, None));
+        let signal = state.ended_by.or(signal);
+        (signal.map_or(status, crate::jobs::status_of), signal)
+    }
+
+    /// Whether it can go on by itself. `>(…)` cannot while there is nothing for it to read and something still has the other end open, which may be the shell that is about to wait for it.
+    fn can_go_on(&self) -> bool {
+        let Some(Beside::Reads(input)) = &self.beside else { return true };
+        let input = input.upgrade().map(brush_core::openfiles::OpenFile::PipeReader);
+        input.is_none_or(|input| brush_core::sys::poll::poll_for_input(&input, Duration::ZERO).unwrap_or(true))
+    }
+
+    /// Whether what it does now goes on once this process is gone: it is over, or waits for a program, or is programs that have all started.
+    fn goes_on_alone(&self) -> bool {
+        let state = self.state();
+        let is_there = match self.shape.programs {
+            0 => state.programs.iter().any(|&(pid, start, _)| crate::psub::live(pid, start)),
+            programs => state.started >= programs,
+        };
+        is_there || state.over || state.ended_by.is_some()
+    }
+
+    /// Whether bash's shell knew at some time that it was over. One that has just begun, or that its own `kill` has just ended, still runs to that shell, for a process takes a moment to start and to end: `kill %1; x=$(…); wait %1` has the job's status, and `(exit 3) & wait` waits. @param at: that time. @param paused: when the shell had last waited for something by then.
+    fn is_known_at(&self, at: Instant, paused: Option<Instant>) -> bool {
+        let state = self.state();
+        state.end.is_some_and(|end| {
+            let since = state.signalled.filter(|&signalled| end < signalled + LEARNS).unwrap_or(self.began);
+            end <= at && (at >= since + LEARNS || paused.is_some_and(|paused| paused > since))
+        })
+    }
+
+    /// Whether a shell knows that it is over. @param signals: those of the shell.
+    pub(crate) fn is_known(&self, signals: &Signals) -> bool {
+        self.is_known_at(Instant::now(), signals.last_pause())
+    }
+
+    /// Whether a shell knew that it was over when it last waited for a process or started a substitution. Until then `jobs` lists it: bash's shell clears its list then. @param signals: those of the shell that has it on its list.
+    pub(crate) fn is_old(&self, signals: &Signals) -> bool {
+        signals.last_wait().is_some_and(|wait| self.is_known_at(wait.at, wait.paused))
+    }
+
+    /// Whether it was known to be over before other work began. @param later: the other.
     pub(crate) fn is_before(&self, later: &Self) -> bool {
-        self.state().end.is_some_and(|end| end <= later.began)
+        self.is_known_at(later.began, None)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether it has a process group of its own, as the jobs of a shell with job control.
+    pub(crate) fn is_group(&self) -> bool {
+        self.shape.is_group
     }
 
     /// Whether nothing of it is left to run.
@@ -184,11 +230,17 @@ impl Work {
         self.state().stopped_by
     }
 
+    /// Notes that the shell says that it is stopped. @returns whether that is the first time since it last went on.
+    pub(crate) fn stop_is_news(&self) -> bool {
+        !std::mem::replace(&mut self.state().is_stop_told, true)
+    }
+
     /// Notes that a program of it stopped or goes on. News of a stop may come after a signal has let the program go on or ended it, so it counts only while the program is stopped.
     /// @param pid: the program, if known; @param signal: what stopped it.
     pub(crate) fn program_stopped(&self, pid: Option<u32>, signal: Option<i32>) {
         let mut state = self.state();
         state.stopped_by = signal.filter(|_| pid.is_none_or(crate::job::is_stopped));
+        state.is_stop_told &= state.stopped_by.is_some();
         drop(state);
         self.changed.notify_waiters();
     }
@@ -248,6 +300,11 @@ impl Work {
             let started = self.until(|s| s.id.is_some() || s.first.is_some() || s.over || s.ended_by.is_some());
             let _ = tokio::time::timeout(START, started).await;
         }
+        self.id_now()
+    }
+
+    /// The ID as far as it can be told now: for programs of which none has started, a number that stands for them.
+    pub(crate) fn id_now(self: &Arc<Self>) -> i64 {
         let mut state = self.state();
         if let Some(id) = state.id {
             return id;
@@ -269,17 +326,21 @@ impl Work {
         self.state().id
     }
 
-    /// Sends a signal to its programs, and ends the rest of it if the signal would end a shell; one with an `EXIT` trap, which may take a while, runs that first. A shell with a trap for the signal, or that leaves it to what it waits for, gets it alone, as in bash. Programs that have all started answer for themselves.
-    /// @param signal: the signal; 0 only asks whether it runs. @param send: sends a signal to a process, or to a group as a negative number.
-    pub(crate) fn signal(&self, signal: i32, send: impl Fn(i64, i32) -> io::Result<()>) -> io::Result<()> {
+    /// Sends a signal to its programs, and ends the rest of it if the signal would end a shell; one with an `EXIT` trap, which may take a while, runs that first. A shell with a trap for the signal, or that leaves it to what it waits for, gets it alone, as in bash, unless it is for all of the work's process group. Programs that have all started answer for themselves. The shell hears of the signal before its programs do, for it goes on when they end.
+    /// @param signal: the signal; 0 only asks whether it runs. @param is_for_group: whether it is for the group. @param send: sends a signal to a process, or to a group as a negative number.
+    pub(crate) fn signal(&self, signal: i32, is_for_group: bool, send: impl Fn(i64, i32) -> io::Result<()>) -> io::Result<()> {
         let mut state = self.state();
         if state.over || state.ended_by.is_some() {
             return Err(io::ErrorKind::NotFound.into());
         }
+        if signal != 0 {
+            state.signalled = Some(Instant::now());
+        }
         let is_programs = self.shape.programs > 0 && state.started >= self.shape.programs;
         let trap = TrapSignal::try_from(signal).ok().filter(|_| signal != 0);
+        let is_trapped = !is_programs && trap.is_some_and(|trap| self.signals.handles(trap));
         // @param trap: the signal.
-        let is_shells = |trap: &TrapSignal| !is_programs && (self.signals.handles(*trap) || self.signals.leaves_to_children(*trap));
+        let is_shells = |trap: &TrapSignal| !is_for_group && !is_programs && (is_trapped || self.signals.leaves_to_children(*trap));
         if let Some(trap) = trap.filter(is_shells) {
             drop(state);
             self.signals.send(trap);
@@ -294,19 +355,30 @@ impl Work {
                 let _ = job.terminate(128 + signal.unsigned_abs());
             }
         }
-        let mut sent = Ok(());
         let mut ids: Vec<i64> =
             state.programs.iter().map(|&(pid, _, group)| group.map_or_else(|| pid.into(), |group| -i64::from(group))).collect();
         ids.dedup();
+        let has_control = state.programs.iter().any(|(_, _, group)| group.is_some());
+        let is_ending = signal != 0 && !HARMLESS.contains(&signal) && !is_programs && !is_trapped;
+        if is_ending && (signal == KILL || !self.signals.handles(TrapSignal::Exit)) {
+            state.ended_by = Some(signal);
+            state.end = Some(Instant::now());
+            state.cut = trap.is_none();
+        }
+        drop(state);
+        if let Some(trap) = trap.filter(|_| is_trapped || is_ending) {
+            self.signals.send_to_group(trap);
+        }
+        let mut sent = Ok(());
         for &id in &ids {
             sent = sent.and(send(id, signal).or_else(|e| if e.kind() == io::ErrorKind::PermissionDenied { Err(e) } else { Ok(()) }));
         }
+        let mut state = self.state();
         if signal == CONT || !is_programs && STOPPING.contains(&signal) {
             state.stopped_by = (signal != CONT).then_some(signal);
+            state.is_stop_told &= signal != CONT;
             self.signals.hold(signal != CONT);
-            self.changed.notify_waiters();
         }
-        let has_control = state.programs.iter().any(|(_, _, group)| group.is_some());
         if CONTINUING.contains(&signal) && (has_control || state.stopped_by.is_some()) {
             for id in ids {
                 let _ = send(id, CONT);
@@ -314,21 +386,12 @@ impl Work {
             state.stopped_by = None;
             self.signals.hold(false);
         }
-        if signal != 0 && !HARMLESS.contains(&signal) && !is_programs {
-            if signal == KILL || !self.signals.handles(TrapSignal::Exit) {
-                state.ended_by = Some(signal);
-                state.end = Some(Instant::now());
-                state.cut = trap.is_none();
-            }
-            drop(state);
-            if let Some(trap) = trap {
-                self.signals.send(trap);
-            }
-            if self.ended_by().is_some() {
-                self.signals.report_ended_by(signal);
-            }
-            self.changed.notify_waiters();
+        let has_ended = is_ending && state.ended_by.is_some();
+        drop(state);
+        if has_ended {
+            self.signals.report_ended_by(signal);
         }
+        self.changed.notify_waiters();
         sent
     }
 }
@@ -338,6 +401,8 @@ impl Work {
 pub(crate) struct Shape {
     /// How many programs it is, where it is nothing else: 0 for a built-in, a function or anything of more than one step.
     pub(crate) programs: usize,
+    /// Whether it has a process group of its own, under job control: a signal to the job is for all of it then.
+    pub(crate) is_group: bool,
 }
 
 /// The work this thread does, if it is a job's.
@@ -390,11 +455,74 @@ pub(crate) fn named(id: i64) -> Option<Arc<Work>> {
     named.iter().filter(|(known, _)| *known == id).find_map(|(_, what)| if let Named::Work(work) = what { work.upgrade() } else { None })
 }
 
-/// Sends a signal to all work of a shell. @param root: the shell's signals. @param signal: the signal.
+/// How often [`all_beside`] looks whether `>(…)` can go on.
+const LOOK: Duration = Duration::from_millis(5);
+
+/// Waits until process substitutions are over, but for no `>(…)` that only reads on once others write or close what they have of its pipe.
+/// @param works: them. @param grace: how long to wait even so.
+async fn all_beside(works: &[Arc<Work>], grace: Duration) {
+    let mut stuck: Option<Instant> = None;
+    loop {
+        let Some((work, can_go_on)) = one_running(works) else { return };
+        if can_go_on {
+            stuck = None;
+        } else if stuck.get_or_insert_with(Instant::now).elapsed() >= grace {
+            return;
+        }
+        let _ = tokio::time::timeout(LOOK, work.finished()).await;
+    }
+}
+
+/// One of these that is not over, and whether it can go on; one that can, if there is one. All that run are found first: one that ends while the others are asked is what those could not go on for. @param works: them.
+fn one_running(works: &[Arc<Work>]) -> Option<(&Arc<Work>, bool)> {
+    let running: Vec<_> = works.iter().filter(|work| !work.is_over()).collect();
+    let moving = running.iter().find(|work| work.can_go_on());
+    Some((moving.or(running.first())?, moving.is_some()))
+}
+
+/// Waits for the process substitutions of a shell, as its `wait` does. @param works: them.
+pub(crate) async fn wait_beside(works: &[Arc<Work>]) {
+    all_beside(works, Duration::ZERO).await;
+}
+
+/// Waits for what still reads from a shell that is gone, and from its subshells: their `>(…)`. What reads bash's output waits until all of them are over; here they end with the shell's process, or are left behind in it.
+/// @param root: the shell's signals. @param grace: how long to wait for those that something left in the background still writes to.
+pub(crate) async fn settle(root: &Arc<Signals>, grace: Duration) {
+    let all = ALL.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    // @param work: work of any shell.
+    let is_left = |work: &Arc<Work>| matches!(work.beside, Some(Beside::Reads(_))) && Arc::ptr_eq(work.signals.root(), root);
+    let left: Vec<Arc<Work>> = all.iter().filter_map(Weak::upgrade).filter(is_left).collect();
+    all_beside(&left, grace).await;
+}
+
+/// Waits, before the process ends with its shell, until what the shell left in the background goes on without the process: until its programs have started. Work that does something else first ends with the process, unless that takes no longer than `grace`.
+/// @param root: the shell's signals. @param grace: how long such work has.
+pub(crate) async fn launch(root: &Arc<Signals>, grace: Duration) {
+    let all = ALL.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let left: Vec<Arc<Work>> = all.iter().filter_map(Weak::upgrade).filter(|work| Arc::ptr_eq(work.signals.root(), root)).collect();
+    let began = Instant::now();
+    for work in left {
+        let most = if work.shape.programs > 0 { START } else { grace };
+        while !work.goes_on_alone() && began.elapsed() < most {
+            let _ = tokio::time::timeout(LOOK, work.finished()).await;
+        }
+    }
+}
+
+/// Whether anything a shell of this process started runs in it, rather than as programs only.
+pub(crate) fn is_any_inside() -> bool {
+    let all = ALL.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    all.iter().filter_map(Weak::upgrade).any(|work| {
+        let state = work.state();
+        !state.over && state.ended_by.is_none() && (work.shape.programs == 0 || state.started < work.shape.programs)
+    })
+}
+
+/// Sends a signal to all work of a shell that is in its process group. @param root: the shell's signals. @param signal: the signal.
 pub(crate) fn signal_all(root: &Arc<Signals>, signal: i32) {
     let all = ALL.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    for work in all.iter().filter_map(Weak::upgrade).filter(|work| Arc::ptr_eq(work.signals.root(), root)) {
-        let _ = work.signal(signal, crate::kill::deliver);
+    for work in all.iter().filter_map(Weak::upgrade).filter(|work| !work.is_group() && Arc::ptr_eq(work.signals.root(), root)) {
+        let _ = work.signal(signal, false, crate::kill::deliver);
     }
 }
 
@@ -429,25 +557,26 @@ pub(crate) enum Look {
     /// Programs that job control stopped and may have continued.
     Programs,
     /// Such programs, or work that was refused, now over: how it went.
-    Over(Result<ExecutionResult, brush_core::Error>),
+    Over(Arc<Result<ExecutionResult, brush_core::Error>>),
     /// Waited for before.
     Gone,
 }
 
 /// Looks at a job without waiting for it. @param job: the job.
 pub(crate) fn look(job: &mut Job) -> Look {
-    if matches!(job.state, JobState::Done) {
-        return Look::Gone;
-    }
-    if let Some(work) = job.info().and_then(work_of) {
+    let is_done = matches!(job.state, JobState::Done);
+    if let Some(work) = job.info().and_then(work_of).filter(|_| !is_done || job.told.is_some()) {
         return Look::Work(work);
     }
-    match job.poll_done() {
-        Ok(Some(result)) => Look::Over(result),
-        Ok(None) if matches!(job.state, JobState::Done) => Look::Gone,
-        Ok(None) => Look::Programs,
-        Err(e) => Look::Over(Err(e)),
+    if job.result.is_none() && !is_done {
+        job.result = match job.poll_done() {
+            Ok(Some(result)) => Some(Arc::new(result)),
+            Ok(None) if matches!(job.state, JobState::Done) => None,
+            Ok(None) => return Look::Programs,
+            Err(e) => Some(Arc::new(Err(e))),
+        };
     }
+    job.result.as_ref().map_or(Look::Gone, |result| Look::Over(Arc::clone(result)))
 }
 
 /// A command that is a program where bash is the shell, so that bash waits for a process when it runs; here it is a builtin.
@@ -470,10 +599,17 @@ impl<B: Builtin<Extensions> + Send> Builtin<Extensions> for Program<B> {
 
     /// @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
-        child();
         let parent = Arc::clone(context.shell.signals());
+        let goes_on = crate::unread::goes_on(&parent).then(|| (context.command_name.clone(), context.stderr()));
         let result = self.0.execute(context).await;
         parent.child_ended();
-        result
+        let is_unread = match &result {
+            Ok(result) => u8::from(result.exit_code) == BROKEN_PIPE_STATUS,
+            Err(e) => e.as_io_error().is_some_and(crate::tool::broken_pipe),
+        };
+        match goes_on {
+            Some((name, mut err)) if is_unread => Ok(ExecutionResult::new(crate::unread::tell(&name, &mut err))),
+            _ => result,
+        }
     }
 }

@@ -174,7 +174,7 @@ fn read(io: &mut Io, args: &[&str]) -> Result<Option<(Options, Vec<String>)>, Re
     }
     let (atime, mtime) = match (&reference, &date) {
         (Some(file), _) => {
-            let path = io.path(file);
+            let path = if no_dereference { io.path(file) } else { io.followed(file) };
             let meta = if no_dereference { path.symlink_metadata() } else { path.metadata() };
             // @param e: why the reference has no times.
             let failed = |e: io::Error| Refusal(format!("failed to get attributes of {}: {}", quote(file), os_error_text(&e)), false);
@@ -216,7 +216,7 @@ fn read(io: &mut Io, args: &[&str]) -> Result<Option<(Options, Vec<String>)>, Re
 
 /// @param text: what is no date.
 fn invalid(text: &str) -> Refusal {
-    Refusal(format!("invalid date format {}", gnu_quote(text.as_bytes())), false)
+    Refusal(format!("invalid date format {}", gnu_quote(text)), false)
 }
 
 /// Makes a file if there is none, and sets its times; returns the message if that fails.
@@ -230,7 +230,7 @@ fn touch(io: &Io, name: &str, options: &Options) -> Result<(), String> {
         };
         return set.map_err(|e| format!("setting times of {}: {}", quote(name), os_error_text(&e)));
     }
-    let path = io.path(name);
+    let path = if options.no_dereference { io.path(name) } else { io.followed(name) };
     let opened = match options.no_create || options.no_dereference {
         true => None,
         false => Some(create(&path)),

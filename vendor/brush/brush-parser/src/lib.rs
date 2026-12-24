@@ -8,6 +8,7 @@ pub mod ast;
 pub mod pattern;
 pub mod prompt;
 pub mod readline_binding;
+pub mod stack;
 pub mod test_command;
 pub mod word;
 
@@ -32,6 +33,7 @@ pub use error::miette::PrettyError;
 pub use parser::winnow_str;
 pub use parser::{Parser, ParserBuilder, ParserImpl, ParserOptions, SourceInfo, parse_tokens};
 
+pub use printer::normalized;
 pub use program_reader::ProgramReader;
 pub use source::{SourcePosition, SourcePositionOffset, SourceSpan};
 pub use tokenizer::{

@@ -1,0 +1,316 @@
+{
+  "oracle": {
+    "version": "truncate (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/truncate",
+    "locale": "C.UTF-8",
+    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+  },
+  "cases": [
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 5 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n5 n1\n2 n2\n7 total\n0000000   0   1   2   3   4\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 15 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n15 n1\n 2 n2\n17 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0  \\0  \\0  \\0\n0000017\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s +5 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n15 n1\n 2 n2\n17 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0  \\0  \\0  \\0\n0000017\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s -5 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n5 n1\n2 n2\n7 total\n0000000   0   1   2   3   4\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s -50 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n0 n1\n2 n2\n2 total\n0000000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '<5' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n5 n1\n2 n2\n7 total\n0000000   0   1   2   3   4\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '<50' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '>5' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '>50' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n50 n1\n 2 n2\n52 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0  \\0  \\0  \\0  \\0\n0000020  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0\n*\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '/4' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n 8 n1\n 2 n2\n10 total\n0000000   0   1   2   3   4   5   6   7\n0000010\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '%4' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n12 n1\n 2 n2\n14 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0\n0000014\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '/0' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: division by zero\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '%0' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: division by zero\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 1K n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n1024 n1\n   2 n2\n1026 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0  \\0  \\0  \\0  \\0\n0000020  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0\n*\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 1KB n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n1000 n1\n   2 n2\n1002 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0  \\0  \\0  \\0  \\0\n0000020  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0\n*\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 0 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n0 n1\n2 n2\n2 total\n0000000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -r n2 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n2 n1\n2 n2\n4 total\n0000000   0   1\n0000002\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -r n2 -s +3 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n5 n1\n2 n2\n7 total\n0000000   0   1   2   3   4\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -r n1 -s -3 n2; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n10 n1\n 7 n2\n17 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -r n2 -s 5 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: you must specify a relative ‘--size’ with ‘--reference’\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -r nosuch n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: cannot stat 'nosuch': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -o -s 1 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n4096 n1\n   2 n2\n4098 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0  \\0  \\0  \\0  \\0\n0000020  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0\n*\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -o n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: you must specify either ‘--size’ or ‘--reference’\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: you must specify either ‘--size’ or ‘--reference’\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 3; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: missing file operand\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s x n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: Invalid number: ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 3x n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: Invalid number: ‘3x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: Invalid number: ‘’\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s -s n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: Invalid number: ‘-s’\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 3 n1 n2; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n3 n1\n3 n2\n6 total\n0000000   0   1   2\n0000003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 3 -s 4 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n4 n1\n2 n2\n6 total\n0000000   0   1   2   3\n0000004\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate --size=+2 n1 n2; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n12 n1\n 4 n2\n16 total\n0000000   0   1   2   3   4   5   6   7   8   9  \\0  \\0\n0000014\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s ' 7' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n7 n1\n2 n2\n9 total\n0000000   0   1   2   3   4   5   6\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s '< 7' n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n7 n1\n2 n2\n9 total\n0000000   0   1   2   3   4   5   6\n0000007\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s --5 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: Invalid number: ‘--5’\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -s 99999999999999999999999 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: Invalid number: ‘99999999999999999999999’: Value too large for defined data type\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate --reference=n2 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n2 n1\n2 n2\n4 total\n0000000   0   1\n0000002\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -c -s 3 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n3 n1\n2 n2\n5 total\n0000000   0   1   2\n0000003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate --no-create -s 3 n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "0\n3 n1\n2 n2\n5 total\n0000000   0   1   2\n0000003\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 0123456789 > n1; printf ab > n2; truncate -q n1; echo $?; wc -c n1 n2; od -c n1 | head -n 3; rm n1 n2",
+      "stdout": "1\n10 n1\n 2 n2\n12 total\n0000000   0   1   2   3   4   5   6   7   8   9\n0000012\n",
+      "stderr": "truncate: invalid option -- 'q'\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -s 5 n3; echo $?; od -c n3; rm n3",
+      "stdout": "0\n0000000  \\0  \\0  \\0  \\0  \\0\n0000005\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -c -s 5 n3; echo $?; ls n3 2>&1 | wc -l",
+      "stdout": "0\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -s +5 n3; wc -c n3; rm n3",
+      "stdout": "5 n3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -s 3 sub; echo $?",
+      "stdout": "1\n",
+      "stderr": "truncate: cannot open 'sub' for writing: Is a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -s 3 nosuch/x; echo $?",
+      "stdout": "1\n",
+      "stderr": "truncate: cannot open 'nosuch/x' for writing: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -c -s 3 nosuch/x; echo $?",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "truncate; echo $?",
+      "stdout": "1\n",
+      "stderr": "truncate: you must specify either ‘--size’ or ‘--reference’\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -s 3; echo $?",
+      "stdout": "1\n",
+      "stderr": "truncate: missing file operand\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -r; echo $?",
+      "stdout": "1\n",
+      "stderr": "truncate: option requires an argument -- 'r'\nTry 'truncate --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "truncate -s 0 '' ; echo $?",
+      "stdout": "1\n",
+      "stderr": "truncate: cannot open '' for writing: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "truncate --size 4 n3 n4; wc -c n3 n4; rm n3 n4",
+      "stdout": "4 n3\n4 n4\n8 total\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

@@ -1,37 +1,9 @@
 #!/usr/bin/env python3
-"""PE delay-import safety check for lajush #26 A2/A2b (Windows MSVC).
-
-Why this exists: link.exe matches /DELAYLOAD case-insensitively and can
-merge import libraries that name the same DLL with different casing
-(e.g. advapi32.dll from windows-sys raw-dylib and ADVAPI32.dll from a
-classic import library) into ONE delay descriptor, while sorting the
-.didat subsections case-sensitively. The result can place a delay-IAT
-slot BEFORE the descriptor's rvaIAT (negative index in delayimp's
-IndexFromPImgThunkData, truncated to unsigned -> wild read ->
-0xC0000005 on first call), or leave a NULL separator hole inside the
-merged IAT/INT range. Link order decides which. Zero linker warnings.
-
-This checker therefore refuses (exit 1) unless, for every expected
-delay-loaded DLL:
-  * the delay descriptors are exactly the expected set (no extra
-    delay-loaded DLL, no duplicated expected name);
-  * exactly one delay descriptor matches case-insensitively;
-  * no eager import descriptor matches case-insensitively;
-  * delay IAT and INT have equal, non-zero counts, are contiguous
-    from rvaIAT/rvaINT, contain no NULL hole before the terminator,
-    and every INT entry resolves to a hint/name (or ordinal);
-  * no unaccounted non-NULL thunk slot sits immediately before
-    rvaIAT/rvaINT (the negative-index layout), allowing for the
-    single NULL separator link.exe emits between case-variant
-    subsections.
-It also refuses any DLL that is both eager and delay-loaded.
-
-Usage:
-  pe_delay_check.py <lajush.exe> --expect-delay winhttp.dll,ws2_32.dll,...
-Prints a JSON report; exit 0 only if every check passes.
-"""
+"""Checks the libraries that a Windows build loads late (docs/architecture.md, "Late libraries").
+Usage: pe_delay_check.py <lajush.exe> --expect-delay-of build.rs; prints a JSON report, and exits 0 only if every check passes."""
 import argparse
 import json
+import re
 import struct
 import sys
 
@@ -352,14 +324,25 @@ def check(path: str, expected_delay):
     return report
 
 
+def delayed_by(path):
+    """The libraries that a build script has loaded late, so that its list is the only one.
+    @param path: the build script. @returns their names."""
+    with open(path, encoding="utf-8") as script:
+        found = re.search(r"for dll in \[([^\]]*)\]", script.read())
+    if not found:
+        raise ValueError(f"{path} names no libraries")
+    return re.findall(r'"([^"]+)"', found.group(1))
+
+
 def main(argv=None):
+    """@param argv: the arguments, or none for the program's own. @returns the exit status."""
     ap = argparse.ArgumentParser()
     ap.add_argument("exe")
-    ap.add_argument("--expect-delay", default="",
-                    help="comma-separated DLL names that must be delay-loaded")
+    ap.add_argument("--expect-delay-of", required=True,
+                    help="the build script whose list names what must be delay-loaded")
     args = ap.parse_args(argv)
-    expected = [s.strip() for s in args.expect_delay.split(",") if s.strip()]
     try:
+        expected = delayed_by(args.expect_delay_of)
         report = check(args.exe, expected)
     except Exception as e:  # fail closed
         print(json.dumps({"file": args.exe, "pass": False,

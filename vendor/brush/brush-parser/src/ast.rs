@@ -3,6 +3,7 @@
 
 use std::fmt::Display;
 
+use crate::stack::{self, Branch};
 use crate::{SourceSpan, tokenizer};
 
 /// Trait implemented by all AST nodes. Used to aggregate traits expected
@@ -13,6 +14,17 @@ pub trait Node: Display + SourceLocation {}
 pub trait SourceLocation {
     /// The location of the syntax item, when known
     fn location(&self) -> Option<SourceSpan>;
+
+    /// The line that a shell says the item is on, when known: bash's is the one its parser had
+    /// read to when it knew what the item was, so it's not always the one the item starts on.
+    fn line(&self) -> Option<usize> {
+        self.location().map(|span| span.start.line)
+    }
+
+    /// The line that the item ends on, when known.
+    fn last_line(&self) -> Option<usize> {
+        self.location().map(|span| span.end.line)
+    }
 }
 
 pub(crate) fn maybe_location(
@@ -54,13 +66,17 @@ pub struct Program {
 pub struct UnendedHereDocument {
     /// The line that would have ended it.
     pub delimiter: String,
-    /// The number of the line it was asked for on.
+    /// The number of the last line before it.
     pub line: usize,
+    /// The number of the input's last line.
+    pub last_line: usize,
 }
 
 impl Display for UnendedHereDocument {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { delimiter, line } = self;
+        let Self {
+            delimiter, line, ..
+        } = self;
         write!(
             f,
             "here-document at line {line} delimited by end-of-file (wanted `{delimiter}')"
@@ -370,6 +386,14 @@ impl SourceLocation for Command {
             Self::Function(f) => f.location(),
         }
     }
+
+    fn line(&self) -> Option<usize> {
+        match self {
+            Self::Simple(s) => s.line(),
+            Self::Compound(c, _) => c.line(),
+            Self::Function(f) => f.line(),
+        }
+    }
 }
 
 /// Represents a compound command, potentially made up of multiple nested commands.
@@ -424,6 +448,14 @@ impl SourceLocation for CompoundCommand {
             Self::UntilClause(u) => u.location(),
             Self::Coprocess(c) => c.location(),
             Self::ExtendedTest(e) => e.location(),
+        }
+    }
+
+    /// It's the last one of those that have nothing to run before their end is read.
+    fn line(&self) -> Option<usize> {
+        match self {
+            Self::Arithmetic(_) | Self::Subshell(_) | Self::ExtendedTest(_) => self.last_line(),
+            _ => self.location().map(|span| span.start.line),
         }
     }
 }
@@ -622,13 +654,28 @@ impl SourceLocation for CaseClauseCommand {
 }
 
 /// A sequence of commands.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 #[cfg_attr(
     any(test, feature = "serde"),
     derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)
 )]
 pub struct CompoundList(pub Vec<CompoundListItem>);
+
+impl Clone for CompoundList {
+    fn clone(&self) -> Self {
+        stack::with_room(|| Self(self.0.clone()))
+    }
+}
+
+impl Drop for CompoundList {
+    fn drop(&mut self) {
+        let items = std::mem::take(&mut self.0);
+        if !items.is_empty() {
+            stack::with_room(move || drop(items));
+        }
+    }
+}
 
 impl Node for CompoundList {}
 
@@ -955,6 +1002,20 @@ impl SourceLocation for SimpleCommand {
             _ => None,
         }
     }
+
+    /// It's where the first assignment or redirection before the name ends, or else the word or
+    /// redirection after the name, for a name could be that of a function until that is read.
+    fn line(&self) -> Option<usize> {
+        if let Some(first) = self.prefix.as_ref().and_then(|prefix| prefix.0.first()) {
+            return first.last_line();
+        }
+        let next = self.suffix.as_ref().and_then(|suffix| suffix.0.first());
+        let next = next.and_then(|next| match next {
+            CommandPrefixOrSuffixItem::IoRedirect(redirect) => redirect.line(),
+            _ => next.last_line(),
+        });
+        next.or_else(|| self.word_or_name.as_ref()?.last_line())
+    }
 }
 
 /// Represents a prefix to a simple command.
@@ -998,7 +1059,7 @@ impl SourceLocation for CommandSuffix {
 }
 
 /// Represents the I/O direction of a process substitution.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 #[cfg_attr(
     any(test, feature = "serde"),
@@ -1034,8 +1095,6 @@ pub enum CommandPrefixOrSuffixItem {
     Word(Word),
     /// An assignment/declaration word.
     AssignmentWord(Assignment, Word),
-    /// A process substitution.
-    ProcessSubstitution(ProcessSubstitutionKind, SubshellCommand),
 }
 
 impl Node for CommandPrefixOrSuffixItem {}
@@ -1046,8 +1105,20 @@ impl SourceLocation for CommandPrefixOrSuffixItem {
             Self::Word(w) => w.location(),
             Self::IoRedirect(io_redirect) => io_redirect.location(),
             Self::AssignmentWord(assignment, _word) => assignment.location(),
-            // TODO(source-location): account for the kind token
-            Self::ProcessSubstitution(_kind, cmd) => cmd.location(),
+        }
+    }
+
+    fn line(&self) -> Option<usize> {
+        match self {
+            Self::IoRedirect(redirect) => redirect.line(),
+            _ => self.location().map(|span| span.start.line),
+        }
+    }
+
+    fn last_line(&self) -> Option<usize> {
+        match self {
+            Self::IoRedirect(redirect) => redirect.last_line(),
+            _ => self.location().map(|span| span.end.line),
         }
     }
 }
@@ -1275,10 +1346,36 @@ pub enum IoRedirect {
 
 impl Node for IoRedirect {}
 
+impl IoRedirect {
+    /// The word it names a file, a descriptor, a text or the end of one with, if it's a word.
+    fn target(&self) -> Option<&Word> {
+        match self {
+            Self::File(
+                _,
+                _,
+                IoFileRedirectTarget::Filename(word) | IoFileRedirectTarget::Duplicate(word),
+            )
+            | Self::HereString(_, word)
+            | Self::OutputAndError(word, _) => Some(word),
+            Self::HereDocument(_, document) => Some(&document.here_end),
+            Self::Assigned(_, redirect) => redirect.target(),
+            Self::File(..) => None,
+        }
+    }
+}
+
 impl SourceLocation for IoRedirect {
     fn location(&self) -> Option<SourceSpan> {
         // TODO(source-location): complete
         None
+    }
+
+    fn line(&self) -> Option<usize> {
+        self.target().and_then(SourceLocation::line)
+    }
+
+    fn last_line(&self) -> Option<usize> {
+        self.target().and_then(SourceLocation::last_line)
     }
 }
 
@@ -1332,9 +1429,6 @@ pub enum IoFileRedirectTarget {
     Filename(Word),
     /// File descriptor number.
     Fd(IoFd),
-    /// Process substitution: substitution with the results of executing the given
-    /// command in a subshell.
-    ProcessSubstitution(ProcessSubstitutionKind, SubshellCommand),
     /// Item to duplicate in a word redirection. After expansion, this could be a
     /// filename, a file descriptor, or a file descriptor and a "-" to indicate
     /// requested closure.
@@ -1346,9 +1440,6 @@ impl Display for IoFileRedirectTarget {
         match self {
             Self::Filename(word) => write!(f, "{word}"),
             Self::Fd(fd) => write!(f, "{fd}"),
-            Self::ProcessSubstitution(kind, subshell_command) => {
-                write!(f, "{kind}{subshell_command}")
-            }
             Self::Duplicate(word) => write!(f, "{word}"),
         }
     }
@@ -1390,24 +1481,25 @@ impl SourceLocation for IoHereDocument {
 }
 
 /// A (non-extended) test expression.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[cfg_attr(
     any(test, feature = "serde"),
     derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)
 )]
 pub enum TestExpr {
     /// Always evaluates to false.
+    #[default]
     False,
     /// A literal string.
     Literal(String),
     /// Logical AND operation on two nested expressions.
-    And(Box<Self>, Box<Self>),
+    And(Branch<Self>, Branch<Self>),
     /// Logical OR operation on two nested expressions.
-    Or(Box<Self>, Box<Self>),
+    Or(Branch<Self>, Branch<Self>),
     /// Logical NOT operation on a nested expression.
-    Not(Box<Self>),
+    Not(Branch<Self>),
     /// A parenthesized expression.
-    Parenthesized(Box<Self>),
+    Parenthesized(Branch<Self>),
     /// A unary test operation.
     UnaryTest(UnaryPredicate, String),
     /// A binary test operation.
@@ -1447,17 +1539,23 @@ impl Display for TestExpr {
 )]
 pub enum ExtendedTestExpr {
     /// Logical AND operation on two nested expressions.
-    And(Box<Self>, Box<Self>),
+    And(Branch<Self>, Branch<Self>),
     /// Logical OR operation on two nested expressions.
-    Or(Box<Self>, Box<Self>),
+    Or(Branch<Self>, Branch<Self>),
     /// Logical NOT operation on a nested expression.
-    Not(Box<Self>),
+    Not(Branch<Self>),
     /// A parenthesized expression.
-    Parenthesized(Box<Self>),
+    Parenthesized(Branch<Self>),
     /// A unary test operation.
     UnaryTest(UnaryPredicate, Word),
     /// A binary test operation.
     BinaryTest(BinaryPredicate, Word, Word),
+}
+
+impl Default for ExtendedTestExpr {
+    fn default() -> Self {
+        Self::UnaryTest(UnaryPredicate::StringHasNonZeroLength, Word::new(""))
+    }
 }
 
 impl Display for ExtendedTestExpr {
@@ -1784,20 +1882,26 @@ pub enum ArithmeticExpr {
     /// A dereference of a variable or array element.
     Reference(ArithmeticTarget),
     /// A unary operation on an the result of a given nested expression.
-    UnaryOp(UnaryOperator, Box<Self>),
+    UnaryOp(UnaryOperator, Branch<Self>),
     /// A binary operation on two nested expressions.
-    BinaryOp(BinaryOperator, Box<Self>, Box<Self>),
+    BinaryOp(BinaryOperator, Branch<Self>, Branch<Self>),
     /// A ternary conditional expression.
-    Conditional(Box<Self>, Box<Self>, Box<Self>),
+    Conditional(Branch<Self>, Branch<Self>, Branch<Self>),
     /// An assignment operation.
-    Assignment(ArithmeticTarget, Box<Self>),
+    Assignment(ArithmeticTarget, Branch<Self>),
     /// A binary assignment operation.
-    BinaryAssignment(BinaryOperator, ArithmeticTarget, Box<Self>),
+    BinaryAssignment(BinaryOperator, ArithmeticTarget, Branch<Self>),
     /// A unary assignment operation.
     UnaryAssignment(UnaryAssignmentOperator, ArithmeticTarget),
 }
 
 impl Node for ArithmeticExpr {}
+
+impl Default for ArithmeticExpr {
+    fn default() -> Self {
+        Self::Literal(0)
+    }
+}
 
 impl SourceLocation for ArithmeticExpr {
     fn location(&self) -> Option<SourceSpan> {
@@ -2046,7 +2150,7 @@ pub struct ArithmeticSubscript {
     /// Its text, the key of an associative array's element.
     pub key: String,
     /// The expression it is, for an indexed array, if it is one.
-    pub index: Option<Box<ArithmeticExpr>>,
+    pub index: Option<Branch<ArithmeticExpr>>,
 }
 
 impl Display for ArithmeticSubscript {

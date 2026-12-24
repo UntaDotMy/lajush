@@ -1,46 +1,43 @@
-use brush_core::{ExecutionExitCode, ExecutionResult, builtins, error, history, strftime};
+use crate::loop_control::ends_the_shell;
+use crate::numeric;
+use crate::references::References;
+use brush_core::{ExecutionExitCode, ExecutionResult, builtins, history, strftime};
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
 
 /// Query or manipulate the shell's command history.
-// TODO(history): Evaluate which of the options conflict with each other.
 #[derive(winnow_args::Args)]
-#[arg(
-    group("anrw", message = "cannot use more than one of -anrw"),
-    disable_help_short,
-    disable_version_flag,
-    disable_help_subcommand
-)]
+#[arg(disable_help_short, disable_version_flag, disable_help_subcommand)]
 pub(crate) struct HistoryCommand {
     /// Clears all history.
     #[arg(short = 'c')]
     clear_history: bool,
 
-    /// Deletes the history entry at the given offset. Positive offsets are relative to the
-    /// beginning of the history, while negative offsets are relative to the end of the history.
-    #[arg(short = 'd', value_name = "OFFSET", allow_negative_numbers)]
-    delete_offset: Option<i64>,
+    /// Deletes the entry with the given number, or those of a range such as `2-5`. A negative
+    /// number counts back from the end.
+    #[arg(short = 'd', value_name = "OFFSET", allow_hyphen_values)]
+    delete_offset: Option<String>,
 
     /// Appends the history from the current session to the history file. The
     /// first argument names the file, if given.
-    #[arg(short = 'a', group = "anrw")]
+    #[arg(short = 'a')]
     append_session_to_file: bool,
 
     /// Appends any remaining history from the history file to the current session. The
     /// first argument names the file, if given.
-    #[arg(short = 'n', group = "anrw")]
+    #[arg(short = 'n')]
     append_rest_of_file_to_session: bool,
 
     /// Appends the history from the history file to the current session. The first
     /// argument names the file, if given.
-    #[arg(short = 'r', group = "anrw")]
+    #[arg(short = 'r')]
     append_file_to_session: bool,
 
     /// Replaces the history file with the current session history. The first
     /// argument names the file, if given.
-    #[arg(short = 'w', group = "anrw")]
+    #[arg(short = 'w')]
     write_session_to_file: bool,
 
     /// History-expands positional arguments and displays them.
@@ -52,7 +49,7 @@ pub(crate) struct HistoryCommand {
     append: bool,
 
     /// Arguments.
-    #[arg(positional, double_dash = "automatic", allow_negative_numbers)]
+    #[arg(positional, double_dash = "automatic")]
     args: Vec<String>,
 }
 
@@ -71,137 +68,207 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HistoryCommand {
         self,
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
-        // Retrieve the shell's history config while we still can.
         let config = HistoryConfig {
-            default_history_file_path: context.shell.history_file_path(),
+            default_history_file_path: context
+                .shell
+                .env_str("HISTFILE")
+                .map(|name| name.as_ref().into()),
             time_format: context.shell.history_time_format(),
             time_zone: context.shell.time_zone(),
         };
+        let file = self
+            .args
+            .first()
+            .map(PathBuf::from)
+            .or_else(|| config.default_history_file_path.clone());
+        // The empty name is no file, rather than the working directory.
+        let file = file.map(|path| {
+            if path.as_os_str().is_empty() {
+                path
+            } else {
+                context.absolute_path(path)
+            }
+        });
 
         let stdout = context.stdout();
-        let stderr = context.stderr();
-
-        if let Some(history) = context.shell.history_mut() {
-            self.execute_with_history(history, &config, stdout, stderr)
-        } else {
-            // A shell that keeps no history has an empty one.
-            Ok(ExecutionResult::success())
+        let mut stderr = context.stderr();
+        let name = context.command_name.clone();
+        let mut refused =
+            |reason: std::fmt::Arguments<'_>| -> Result<ExecutionResult, Self::Error> {
+                writeln!(stderr, "{name}: {reason}")?;
+                Ok(ExecutionResult::general_error())
+            };
+        let is_recording = context.shell.options().enable_command_history;
+        let has_patterns = context.shell.options().extended_globbing;
+        let marks = context
+            .shell
+            .env_str("histchars")
+            .map_or_else(String::new, std::borrow::Cow::into_owned);
+        let history = context.shell.history_mut();
+        let file_uses = [
+            self.append_session_to_file,
+            self.append_rest_of_file_to_session,
+            self.append_file_to_session,
+            self.write_session_to_file,
+        ];
+        let file_uses = file_uses.into_iter().filter(|&is_asked| is_asked).count();
+        if file_uses > 1 {
+            return refused(format_args!("cannot use more than one of -anrw"));
         }
+
+        if self.clear_history {
+            history.clear()?;
+            if self.args.is_empty() {
+                return Ok(ExecutionResult::success());
+            }
+        }
+        if self.append {
+            if !self.args.is_empty() {
+                // It takes the place of the command that says so.
+                if is_recording && history.ends_with_command() {
+                    history.remove_nth_item(history.count() - 1);
+                }
+                history.add(history::Item::new(self.args.join(" ")))?;
+            }
+            return Ok(ExecutionResult::success());
+        }
+        if self.expand {
+            return expand_all(
+                &self.args,
+                References::new(history, &marks, has_patterns),
+                stdout,
+                refused,
+            );
+        }
+        if let Some(offset) = &self.delete_offset {
+            return match delete(history, offset) {
+                Ok(()) => Ok(ExecutionResult::success()),
+                Err(wrong) => refused(format_args!("{wrong}: history position out of range")),
+            };
+        }
+        if file_uses == 1 {
+            let is_done = file.is_none_or(|file| self.use_file(history, &file, &config).is_ok());
+            return Ok(if is_done {
+                ExecutionResult::success()
+            } else {
+                ExecutionResult::general_error()
+            });
+        }
+
+        let max_entries = match self.args.first() {
+            None => None,
+            Some(count) => match numeric::whole(count) {
+                None => return refused(format_args!("{count}: numeric argument required")),
+                Some(_) if self.args.len() > 1 => {
+                    return refused(format_args!("too many arguments"))
+                        .map(|_| ends_the_shell(ExecutionExitCode::GeneralError));
+                }
+                Some(count) => Some(usize::try_from(count.unsigned_abs()).unwrap_or(usize::MAX)),
+            },
+        };
+        display_history(history, &config, max_entries, stdout)?;
+        Ok(ExecutionResult::success())
     }
 }
 
 impl HistoryCommand {
-    #[expect(clippy::cast_possible_wrap)]
-    #[expect(clippy::cast_possible_truncation)]
-    #[expect(clippy::cast_sign_loss)]
-    fn execute_with_history(
+    /// Reads from or writes to a history file, as the options say.
+    ///
+    /// # Arguments
+    ///
+    /// * `history` - The history.
+    /// * `file` - The file's path.
+    /// * `config` - Whether times are written too.
+    fn use_file(
         &self,
         history: &mut history::History,
+        file: &Path,
         config: &HistoryConfig,
-        stdout: impl Write,
-        mut stderr: impl Write,
-    ) -> Result<ExecutionResult, brush_core::Error> {
-        if self.clear_history {
-            history.clear()?;
-        }
-
-        if let Some(offset) = self.delete_offset {
-            if offset == 0 {
-                writeln!(stderr, "cannot delete history item at offset 0")?;
-                return Ok(ExecutionExitCode::InvalidUsage.into());
-            }
-
-            if offset > 0 {
-                // Convert to 0-based index.
-                let index = (offset - 1) as usize;
-                if !history.remove_nth_item(index) {
-                    writeln!(stderr, "index past end of history")?;
-                    return Ok(ExecutionExitCode::InvalidUsage.into());
-                }
-            } else {
-                let count = history.count() as i64;
-                let index = count + offset;
-                if index < 0 {
-                    writeln!(stderr, "index before beginning of history")?;
-                    return Ok(ExecutionExitCode::InvalidUsage.into());
-                }
-
-                let _ = history.remove_nth_item(index as usize);
-            }
-
-            return Ok(ExecutionResult::success());
-        }
-
-        if self.append_session_to_file {
-            if let Some(file_path) = self.history_file_path(config) {
-                history.flush(
-                    file_path,
-                    true,                         /* append? */
-                    true,                         /* unsaved items only */
-                    config.time_format.is_some(), /* write timestamps? */
-                )?;
-            }
-
-            return Ok(ExecutionResult::success());
-        }
-
-        if self.append_rest_of_file_to_session {
-            return error::unimp("history -n is not yet implemented");
-        }
-
+    ) -> Result<(), brush_core::Error> {
         if self.append_file_to_session {
-            return error::unimp("history -r is not yet implemented");
-        }
-
-        if self.write_session_to_file {
-            if let Some(file_path) = self.history_file_path(config) {
-                history.flush(
-                    file_path,
-                    false,                        /* append? */
-                    false,                        /* unsaved items only? */
-                    config.time_format.is_some(), /* write timestamps? */
-                )?;
-            }
-
-            return Ok(ExecutionResult::success());
-        }
-
-        // With -s, -p only expands the entry; history expansion isn't implemented.
-        if self.append {
-            history.add(history::Item::new(self.args.join(" ")))?;
-            return Ok(ExecutionResult::success());
-        }
-
-        if self.expand {
-            return error::unimp("history -p is not yet implemented");
-        }
-
-        let max_entries: Option<usize> = if let Some(arg) = self.args.first() {
-            Some(brush_core::int_utils::parse(arg.as_str(), 10)?)
+            history.read(std::fs::File::open(file)?, 0)
+        } else if self.append_rest_of_file_to_session {
+            let known = history.entries_in_file();
+            history.read(std::fs::File::open(file)?, known)
         } else {
-            None
-        };
-
-        display_history(history, config, max_entries, stdout, stderr)?;
-
-        Ok(ExecutionResult::success())
-    }
-
-    /// The file named by the first argument, or else the shell's history file.
-    fn history_file_path<'a>(&'a self, config: &'a HistoryConfig) -> Option<&'a Path> {
-        self.args
-            .first()
-            .map(Path::new)
-            .or(config.default_history_file_path.as_deref())
+            let is_appended = self.append_session_to_file;
+            history.flush(file, is_appended, is_appended, config.time_format.is_some())
+        }
     }
 }
 
+/// Returns the index of the entry that an offset names, if there is one.
+///
+/// # Arguments
+///
+/// * `offset` - The offset, which counts back from the end if it's negative.
+/// * `count` - How many entries there are.
+fn position(offset: &str, count: usize) -> Option<usize> {
+    let number = numeric::whole(offset)?;
+    let distance = usize::try_from(number.unsigned_abs()).ok()?;
+    if number < 0 {
+        count.checked_sub(distance)
+    } else {
+        distance.checked_sub(1).filter(|&index| index < count)
+    }
+}
+
+/// Returns the first and last index of the entries that `history -d` is to delete, if they are
+/// all there.
+///
+/// # Arguments
+///
+/// * `offsets` - An offset, or two with a `-` between them.
+/// * `count` - How many entries there are.
+fn range(offsets: &str, count: usize) -> Option<(usize, usize)> {
+    // The `-` of a negative offset isn't one between two.
+    let between = offsets.char_indices().skip(1).find(|&(_, c)| c == '-');
+    let Some((between, _)) = between else {
+        let index = position(offsets, count)?;
+        return Some((index, index));
+    };
+    let first = position(offsets.get(..between)?, count)?;
+    let last = position(offsets.get(between + 1..)?, count)?;
+    (first <= last).then_some((first, last))
+}
+
+/// Writes each text with the history entries it refers to in place of the references.
+///
+/// # Arguments
+///
+/// * `texts` - The texts.
+/// * `references` - What they refer to.
+/// * `stdout` - Where to write them.
+/// * `refused` - Tells of a text that refers to no entry.
+fn expand_all(
+    texts: &[String],
+    mut references: References<'_>,
+    mut stdout: impl Write,
+    mut refused: impl FnMut(std::fmt::Arguments<'_>) -> Result<ExecutionResult, brush_core::Error>,
+) -> Result<ExecutionResult, brush_core::Error> {
+    let mut result = ExecutionResult::success();
+    for text in texts {
+        match references.expand(text) {
+            Some(text) => writeln!(stdout, "{text}")?,
+            None => result = refused(format_args!("{text}: history expansion failed"))?,
+        }
+    }
+    Ok(result)
+}
+
+/// Writes the entries of the history.
+///
+/// # Arguments
+///
+/// * `history` - The history.
+/// * `config` - How to write their times.
+/// * `max_entries` - How many of the last ones to write.
+/// * `stdout` - Where to write them.
 fn display_history(
     history: &history::History,
     config: &HistoryConfig,
     max_entries: Option<usize>,
     mut stdout: impl Write,
-    _stderr: impl Write,
 ) -> Result<(), brush_core::Error> {
     let item_count = history.count();
     // Asking for more entries than there are shows them all.
@@ -229,48 +296,68 @@ fn display_history(
     Ok(())
 }
 
+/// Removes entries from a history, or returns the part of the range that isn't there.
+///
+/// # Arguments
+///
+/// * `history` - The history.
+/// * `offset` - The range as given to `history -d`.
+fn delete<'t>(history: &mut history::History, offset: &'t str) -> Result<(), &'t str> {
+    let count = history.count();
+    let Some((first, last)) = range(offset, count) else {
+        return Err(match offset.rsplit_once('-') {
+            Some((first, last)) if !first.is_empty() && position(first, count).is_some() => last,
+            _ => offset,
+        });
+    };
+    for index in (first..=last).rev() {
+        history.remove_nth_item(index);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
-#[expect(clippy::panic_in_result_fn)]
 mod tests {
     use super::*;
-    use anyhow::Result;
     use brush_core::builtins::{Invocation, ParseArgs};
     use pretty_assertions::assert_eq;
 
-    fn parse(words: &[&str]) -> Result<HistoryCommand> {
-        Ok(<HistoryCommand as ParseArgs>::parse(Invocation::new(
-            "history",
-            words.iter().copied(),
-        ))?)
+    fn parse(words: &[&str]) -> Option<HistoryCommand> {
+        let words = Invocation::new("history", words.iter().copied());
+        <HistoryCommand as ParseArgs>::parse(words).ok()
     }
 
     #[test]
-    fn test_parse_dash_a() -> Result<()> {
-        let config = HistoryConfig {
-            default_history_file_path: Some(PathBuf::from("default")),
-            time_format: None,
-            time_zone: strftime::TimeZone::UTC,
-        };
-
-        let cmd = parse(&["5"])?;
-        assert!(!cmd.append_session_to_file);
-
-        let cmd = parse(&["-a"])?;
-        assert!(cmd.append_session_to_file);
-        assert_eq!(cmd.history_file_path(&config), Some(Path::new("default")));
-
+    fn the_file_is_the_first_argument() {
         for words in [
             &["-a", "token"][..],
             &["-a", "--", "token"],
             &["-ac", "token"],
         ] {
-            let cmd = parse(words)?;
-            assert!(cmd.append_session_to_file);
-            assert_eq!(cmd.history_file_path(&config), Some(Path::new("token")));
+            let command = parse(words);
+            assert!(command.is_some_and(|command| {
+                command.append_session_to_file && command.args == ["token"]
+            }));
         }
+        assert!(parse(&["-atoken"]).is_none());
+        assert!(parse(&["5"]).is_some_and(|command| !command.append_session_to_file));
+    }
 
-        assert!(parse(&["-atoken"]).is_err());
-
-        Ok(())
+    #[test]
+    fn offsets_count_from_either_end() {
+        let cases = [
+            ("1", Some((0, 0))),
+            ("-1", Some((2, 2))),
+            ("1-2", Some((0, 1))),
+            ("-2--1", Some((1, 2))),
+            ("2-1", None),
+            ("4", None),
+            ("0", None),
+            ("-4", None),
+            ("x", None),
+        ];
+        for (offsets, expected) in cases {
+            assert_eq!(range(offsets, 3), expected, "{offsets}");
+        }
     }
 }

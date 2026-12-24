@@ -34,6 +34,8 @@ pub struct ParserOptions {
     pub tilde_expansion_at_word_start: bool,
     /// Whether or not to perform tilde expansion for tildes after colons.
     pub tilde_expansion_after_colon: bool,
+    /// Whether `<(` and `>(` start process substitutions in words. In arithmetic they don't.
+    pub process_substitutions: bool,
     /// Whether no more input can come, so that the end of this one ends its here-documents, and
     /// a backslash there is a literal one.
     pub is_all_input: bool,
@@ -49,6 +51,7 @@ impl Default for ParserOptions {
             sh_mode: false,
             tilde_expansion_at_word_start: true,
             tilde_expansion_after_colon: false,
+            process_substitutions: true,
             is_all_input: false,
             parser_impl: ParserImpl::default(),
         }
@@ -141,6 +144,7 @@ impl<R: std::io::BufRead> Parser<R> {
             sh_mode,
             tilde_expansion_at_word_start,
             tilde_expansion_after_colon,
+            process_substitutions: true,
             is_all_input: false,
             parser_impl,
         };
@@ -190,9 +194,9 @@ impl<R: std::io::BufRead> Parser<R> {
         &mut self,
     ) -> Result<ast::FunctionBody, crate::error::ParseError> {
         let (tokens, _) = self.tokenize(CommandNames::default())?;
-        let parse_result =
-            peg::token_parser::function_parens_and_body(&Tokens { tokens: &tokens }, &self.options);
-        parse_result_to_error(parse_result, &tokens)
+        let input = Tokens { tokens: &tokens };
+        let grammar = || peg::token_parser::function_parens_and_body(&input, &self.options);
+        parse_result_to_error(Tokens::read(grammar)?, &tokens)
     }
 
     /// Tokenizes the input; also returns the here-documents that its end cut short.
@@ -232,7 +236,8 @@ pub fn parse_tokens(
     tokens: &[Token],
     options: &ParserOptions,
 ) -> Result<ast::Program, crate::error::ParseError> {
-    let parse_result = peg::token_parser::program(&Tokens { tokens }, options);
+    let input = Tokens { tokens };
+    let parse_result = Tokens::read(|| peg::token_parser::program(&input, options))?;
     parse_result_to_error(parse_result, tokens)
 }
 
@@ -250,7 +255,8 @@ pub(crate) fn parse_compound_assignment_value(
     let mut parser = Parser::new(input.as_bytes(), options);
     let (tokens, _) = parser.tokenize(CommandNames::in_array()).ok()?;
     let tokens = Tokens { tokens: &tokens };
-    let elements = peg::token_parser::compound_assignment_value(&tokens, options).ok()?;
+    let grammar = || peg::token_parser::compound_assignment_value(&tokens, options);
+    let elements = Tokens::read(grammar).ok()?.ok()?;
     Some(elements.into_iter().cloned().collect())
 }
 

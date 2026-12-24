@@ -84,7 +84,7 @@ pub enum ErrorKind {
     FunctionNotFound(String),
 
     /// Command was not found.
-    #[error("command not found: {0}")]
+    #[error("{0}: command not found")]
     CommandNotFound(String),
 
     /// Not a builtin.
@@ -104,7 +104,7 @@ pub enum ErrorKind {
     FailedToExecuteCommand(String, #[source] std::io::Error),
 
     /// History item was not found.
-    #[error("history item not found")]
+    #[error("no command found")]
     HistoryItemNotFound,
 
     /// The requested functionality has not yet been implemented in this shell.
@@ -158,7 +158,7 @@ pub enum ErrorKind {
 
     /// An error occurred evaluating an arithmetic expression.
     #[error("{0}")]
-    EvalError(#[from] crate::arithmetic::EvalError),
+    EvalError(crate::arithmetic::EvalError),
 
     /// The given string could not be parsed as an integer.
     #[error("failed to parse '{s}' as a {int_type_name}, base-{radix} integer: {inner}")]
@@ -313,9 +313,21 @@ pub enum ErrorKind {
     #[error("interrupted")]
     Interrupted,
 
-    /// Maximum function call depth was exceeded.
-    #[error("maximum function call depth exceeded")]
-    MaxFunctionCallDepthExceeded,
+    /// A function was to run when as many as may be were running already.
+    #[error("{0}: maximum function nesting level exceeded ({1})")]
+    MaxFunctionNesting(String, usize),
+
+    /// `eval` was to run a text when as many as may be were running already.
+    #[error("maximum eval nesting level exceeded ({0})")]
+    MaxEvalNesting(usize),
+
+    /// A script was to be sourced when as many as may be were running already.
+    #[error("{0}: maximum source nesting level exceeded ({1})")]
+    MaxSourceNesting(String, usize),
+
+    /// Commands are nested so deeply that there's no room left for more.
+    #[error("commands nested too deeply")]
+    NestedTooDeeply,
 
     /// System time error.
     #[error("system time error: {0}")]
@@ -336,10 +348,6 @@ pub enum ErrorKind {
     /// Operation not supported on this platform.
     #[error("operation not supported on this platform: {0}")]
     NotSupportedOnThisPlatform(&'static str),
-
-    /// Command history is not enabled in this shell.
-    #[error("command history is not enabled in this shell")]
-    HistoryNotEnabled,
 
     /// Expanding an unset variable.
     #[error("{0}: unbound variable")]
@@ -408,6 +416,12 @@ pub trait BuiltinError: std::error::Error + ConvertibleToExitCode + Send + Sync 
     fn is_reported(&self) -> bool {
         false
     }
+
+    /// Returns whether the error ends the shell whatever the built-in is, as an unset variable does
+    /// under `set -u`.
+    fn ends_shell(&self) -> bool {
+        false
+    }
 }
 
 /// What a failed built-in command says after its name. The files that it reads are named by errors
@@ -430,6 +444,10 @@ impl BuiltinError for Error {
 
     fn is_reported(&self) -> bool {
         self.is_reported()
+    }
+
+    fn ends_shell(&self) -> bool {
+        self.ends_shell()
     }
 }
 
@@ -459,19 +477,8 @@ impl From<&ErrorKind> for results::ExecutionExitCode {
             ErrorKind::IntegerExpressionExpected(..) => Self::InvalidUsage,
             ErrorKind::FailedToExecuteCommand(..) => Self::CannotExecute,
             ErrorKind::FunctionNameShadowsSpecialBuiltin { .. } => Self::InvalidUsage,
-            ErrorKind::IoError(io_err) => io_err.into(),
             ErrorKind::BuiltinError(inner, ..) => inner.as_exit_code(),
             _ => Self::GeneralError,
-        }
-    }
-}
-
-impl From<&std::io::Error> for results::ExecutionExitCode {
-    fn from(io_err: &std::io::Error) -> Self {
-        if io_err.kind() == std::io::ErrorKind::BrokenPipe {
-            Self::BrokenPipe
-        } else {
-            Self::GeneralError
         }
     }
 }
@@ -479,6 +486,18 @@ impl From<&std::io::Error> for results::ExecutionExitCode {
 impl From<&Error> for results::ExecutionExitCode {
     fn from(error: &Error) -> Self {
         Self::from(&*error.kind)
+    }
+}
+
+impl From<crate::arithmetic::EvalError> for ErrorKind {
+    fn from(error: crate::arithmetic::EvalError) -> Self {
+        match error {
+            // It's that to the shell wherever the variable is.
+            crate::arithmetic::EvalError::ExpandingUnsetVariable(name) => {
+                Self::ExpandingUnsetVariable(name)
+            }
+            error => Self::EvalError(error),
+        }
     }
 }
 
@@ -561,8 +580,18 @@ impl Error {
     }
 
     /// Returns whether or not this error is fatal.
-    pub const fn is_fatal(&self) -> bool {
-        self.fatal
+    pub fn is_fatal(&self) -> bool {
+        self.fatal || self.ends_shell()
+    }
+
+    /// Returns whether the error ends the shell wherever it happens: whether a variable isn't set
+    /// that has to be.
+    fn ends_shell(&self) -> bool {
+        match &*self.kind {
+            ErrorKind::ExpandingUnsetVariable(_) => true,
+            ErrorKind::BuiltinError(inner, _) => inner.ends_shell(),
+            _ => false,
+        }
     }
 
     /// Returns a reference to the error kind.
@@ -606,14 +635,17 @@ impl Error {
         shell: &Shell<impl extensions::ShellExtensions>,
     ) -> results::ExecutionResult {
         let next_control_flow = self.to_control_flow(shell);
-        let is_about_value = matches!(
-            *self.kind,
-            ErrorKind::RequiredParameterMissing(..)
-                | ErrorKind::ExpandingUnsetVariable(_)
-                | ErrorKind::BadSubstitution(_)
-        );
-        let exit_code = if is_about_value && self.fatal && shell.runs_command_string() {
-            // As in bash, where a script, and a subshell, end with 1.
+        let is_about_value = self.ends_shell()
+            || matches!(
+                *self.kind,
+                ErrorKind::RequiredParameterMissing(..) | ErrorKind::BadSubstitution(_)
+            );
+        let exit_code = if is_about_value
+            && self.is_fatal()
+            && shell.runs_command_string()
+            && !shell.options().exit_on_nonzero_command_exit
+        {
+            // As in bash, where a script, a subshell, and a shell under `set -e` end with 1.
             results::ExecutionExitCode::NotFound
         } else {
             results::ExecutionExitCode::from(&self)

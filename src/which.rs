@@ -11,9 +11,10 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::rawbytes::path_text;
 use brush_core::sys::fs::shell_path;
 
-use crate::builtin_io::BROKEN_PIPE_STATUS;
+use crate::builtin_io::{BROKEN_PIPE_STATUS, is_separator};
 
 /// The `which` builtin.
 pub struct Which {
@@ -63,14 +64,14 @@ impl<SE: ShellExtensions> Builtin<SE> for Which {
         let mut out = context.stdout();
         let mut status = 0;
         for name in names {
-            let mut found: Vec<String> = if name.contains(['/', '\\']) {
+            let mut found: Vec<String> = if name.contains(is_separator) {
                 let path = context.shell.absolute_path(&name);
-                if path.is_file() { vec![shell_path(path).display().to_string()] } else { Vec::new() }
+                if path.is_file() { vec![path_text(&shell_path(path)).into_owned()] } else { Vec::new() }
             } else {
-                let paths = context.shell.find_executables_in_path(&name).map(|p| shell_path(p).display().to_string());
+                let paths = context.shell.find_executables_in_path(&name).map(|p| path_text(&shell_path(p)).into_owned());
                 if all { paths.collect() } else { paths.take(1).collect() }
             };
-            let builtin = !name.contains(['/', '\\']) && context.shell.builtins().get(&name).is_some_and(|r| r.is_enabled());
+            let builtin = !name.contains(is_separator) && context.shell.builtins().get(&name).is_some_and(|r| r.is_enabled());
             if builtin && (found.is_empty() || all) {
                 found.insert(0, format!("{name}: shell built-in command"));
             }

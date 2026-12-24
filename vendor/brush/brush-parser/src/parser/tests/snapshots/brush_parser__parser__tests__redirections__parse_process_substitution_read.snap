@@ -16,50 +16,12 @@ ParseResult(
                   loc: "[location]",
                 )),
                 suffix: Some(CommandSuffix([
-                  ProcessSubstitution(Read, SubshellCommand(
-                    list: CompoundList([
-                      CompoundListItem(AndOrList(
-                        first: Pipeline(
-                          seq: [
-                            Simple(SimpleCommand(
-                              word_or_name: Some(Word(
-                                value: "sort",
-                                loc: "[location]",
-                              )),
-                              suffix: Some(CommandSuffix([
-                                Word(Word(
-                                  value: "file1",
-                                  loc: "[location]",
-                                )),
-                              ])),
-                            )),
-                          ],
-                        ),
-                      ), Sequence),
-                    ]),
+                  Word(Word(
+                    value: "<(sort file1)",
                     loc: "[location]",
                   )),
-                  ProcessSubstitution(Read, SubshellCommand(
-                    list: CompoundList([
-                      CompoundListItem(AndOrList(
-                        first: Pipeline(
-                          seq: [
-                            Simple(SimpleCommand(
-                              word_or_name: Some(Word(
-                                value: "sort",
-                                loc: "[location]",
-                              )),
-                              suffix: Some(CommandSuffix([
-                                Word(Word(
-                                  value: "file2",
-                                  loc: "[location]",
-                                )),
-                              ])),
-                            )),
-                          ],
-                        ),
-                      ), Sequence),
-                    ]),
+                  Word(Word(
+                    value: "<(sort file2)",
                     loc: "[location]",
                   )),
                 ])),

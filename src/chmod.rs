@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use crate::builtin_io::quote;
 use crate::tool::{Io, tool, unknown_option};
 
 tool!(Chmod, "chmod", "change file modes (read-only on Windows)", run_chmod);
@@ -75,7 +76,7 @@ fn each(path: &Path, recursive: bool, f: &mut dyn FnMut(&Path) -> Result<(), ()>
         let mut entries: Vec<_> = std::fs::read_dir(path).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
         entries.sort();
         for entry in entries {
-            if each(&entry, recursive, f).is_err() {
+            if brush_core::stack::with_room(|| each(&entry, recursive, f)).is_err() {
                 result = Err(());
             }
         }
@@ -134,10 +135,10 @@ fn run(io: &mut Io, args: &[&str], tool: &str) -> u8 {
     };
     let mut status = 0;
     for name in files {
-        let path = io.path(name);
+        let path = io.followed(name);
         if std::fs::symlink_metadata(&path).is_err() {
             if !quiet {
-                io.complain(tool, &format!("cannot access '{name}': No such file or directory"));
+                io.complain(tool, &format!("cannot access {}: No such file or directory", quote(name)));
             }
             status = 1;
             continue;
@@ -145,7 +146,9 @@ fn run(io: &mut Io, args: &[&str], tool: &str) -> u8 {
         let mut errors = Vec::new();
         let done = each(&path, recursive, &mut |p| {
             // @param e: why it failed.
-            let why = |e: std::io::Error| format!("changing permissions of '{}': {}", p.display(), crate::builtin_io::os_error_text(&e));
+            let why = |e: std::io::Error| {
+                format!("changing permissions of {}: {}", quote(&brush_core::rawbytes::path_text(p)), crate::builtin_io::os_error_text(&e))
+            };
             set_writable(p, effect).map_err(|e| errors.push(why(e)))
         });
         if done.is_err() {
