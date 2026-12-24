@@ -26,8 +26,10 @@ pub mod cp;
 pub mod cut;
 pub mod cygpath;
 pub mod date;
+mod df;
 pub mod diff;
 pub mod dos2unix;
+mod du;
 pub mod engine;
 pub(crate) mod exec_core;
 pub mod fd;
@@ -46,6 +48,7 @@ pub mod gzip;
 pub mod head;
 pub mod hook;
 pub(crate) mod html;
+mod human;
 pub mod iconv;
 pub mod install;
 #[cfg(windows)]
@@ -67,6 +70,7 @@ pub mod mdblock;
 pub mod mkdir;
 pub mod mktemp;
 pub(crate) mod mode;
+mod mounts;
 pub mod mv;
 mod orphans;
 #[cfg(unix)]

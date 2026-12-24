@@ -33,6 +33,8 @@ pub(crate) enum Ended {
     Exited(u8),
     /// By this signal.
     Killed(i32),
+    /// It is a built-in that failed with this error, such as one in writing what it had to say.
+    Failed(String),
     /// It did not start: the status for that, and why.
     NotRun(u8, String),
     /// It did not start because its arguments are too long for the system.
@@ -151,6 +153,7 @@ fn ended(status: u8, own: bool) -> Ended {
 fn not_run(e: &brush_core::Error) -> Ended {
     match e.kind() {
         ErrorKind::CommandNotFound(_) | ErrorKind::ProgramNotFound(..) => Ended::NotRun(NOT_FOUND, "No such file or directory".to_owned()),
+        ErrorKind::BuiltinError(..) => Ended::Failed(e.to_string()),
         ErrorKind::FailedToExecuteCommand(_, e) if is_too_long(e) => Ended::TooLong,
         ErrorKind::FailedToExecuteCommand(_, e) if is_shortage(e) => Ended::Busy(os_error_text(e)),
         ErrorKind::FailedToExecuteCommand(_, e) => Ended::NotRun(CANNOT_INVOKE, os_error_text(e)),

@@ -152,13 +152,13 @@ fn quiet_broken_pipe(name: &str, run: impl FnOnce() -> i32) -> i32 {
     if dropped && code != 0 { i32::from(crate::builtin_io::BROKEN_PIPE_STATUS) } else { code }
 }
 
-/// Whether `line` is a command's (`prefix`) or its runtime's message that
-/// its stdout's reader went away.
+/// Whether a line is a command's message that the reader of its standard output went away.
+/// @param line: the line. @param prefix: what the command's messages begin with.
 #[cfg(any(windows, test))]
 fn is_broken_pipe_message(line: &[u8], prefix: &str) -> bool {
     let text = String::from_utf8_lossy(line);
     let text = text.trim_end();
-    (text.starts_with(prefix) || text.starts_with("brush: error flushing stdout: "))
+    text.starts_with(prefix)
         && (text.ends_with(": Broken pipe") || text.contains("The pipe is being closed") || text.ends_with("(os error 232)"))
 }
 
@@ -173,9 +173,7 @@ const FILE_NAMES: &[&str] = &[
     "comm",
     "csplit",
     "dd",
-    "df",
     "dir",
-    "du",
     "expand",
     "fmt",
     "fold",
@@ -315,7 +313,7 @@ mod tests {
         let p = "od: ";
         assert!(is_broken_pipe_message(b"od: Broken pipe\n", p));
         assert!(is_broken_pipe_message(b"od: error writing 'standard output': The pipe is being closed.\r\n", p));
-        assert!(is_broken_pipe_message(b"brush: error flushing stdout: The pipe is being closed. (os error 232)\n", p));
+        assert!(is_broken_pipe_message(b"od: write error: The pipe is being closed. (os error 232)\n", p));
         assert!(!is_broken_pipe_message(b"base64: Broken pipe\n", p), "another command's message");
         assert!(!is_broken_pipe_message(b"od: x: No such file or directory\n", p));
         assert!(!is_broken_pipe_message(b"Broken pipe\n", p));

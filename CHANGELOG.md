@@ -702,6 +702,17 @@ published version.
   file that is read-only gave it a new file's mode, and the answers to
   `-i`, `-b` and `-u` and most messages were not GNU's. Six crates left the
   program with the copy.
+- `du` and `df` as well. The bundled `du` ended in a crash in folders some
+  thousand levels deep, took twice as long as the native one, and answered 109
+  of 396 random command lines otherwise than it; now none, and `du -sh /usr`
+  takes less than half of the native time.
+- On a full disk `xargs` and `find -exec` wrote `error: echo: i/o error: …`
+  for a command that could not write, `sed` spoke of "0 items", and some
+  bundled tools said why twice, the second time as `brush: error flushing
+  stdout: …`. They say what the native ones do: `echo: write error: No space
+  left on device`.
+- `find -fstype` never matched on Linux, and `-printf %F` wrote `unknown` for
+  every file: `find` knows what is mounted now.
 - On Windows `ls`, `stat` and `find` could not look at a file whose path is
   longer than 260 characters.
 - `[ -N file ]`, whether a file changed since it was read, was "not yet

@@ -35,7 +35,6 @@
 //! accepted and do nothing.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, FileType, Metadata};
 use std::future::Future;
@@ -60,6 +59,7 @@ use crate::clock;
 use crate::fnmatch::Wild;
 use crate::gnu_regex::{self, Syntax};
 use crate::ls::{self, Stat};
+use crate::mounts::Kinds;
 use crate::program::findable;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
@@ -1986,7 +1986,7 @@ struct Finder<'c, SE: ShellExtensions> {
     runs: bool,
     /// Whether it asks for more of a file than its folder tells.
     reads_status: bool,
-    fs_types: HashMap<PathBuf, String>,
+    fs_types: Kinds,
     start_dev: Option<u64>,
 }
 
@@ -2367,7 +2367,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 }
             },
             Err(e) => {
-                let _ = writeln!(self.err, "find: {e}");
+                let name = if matches!(e.kind(), brush_core::ErrorKind::BuiltinError(..)) { "" } else { "find: " };
+                let _ = writeln!(self.err, "{name}{e}");
                 1
             }
         }
@@ -2450,10 +2451,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                     PermKind::Any => want == 0 || mode & want != 0,
                 }
             }
-            Test::FsType(name) => {
-                let path = e.fs();
-                self.fs_type(&path) == *name
-            }
+            Test::FsType(name) => self.fs_type(e) == *name,
             Test::Prune => {
                 if !self.o.depth_first && e.is_dir() {
                     self.pruned = true;
@@ -2559,10 +2557,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             'd' => spec.int(i128::try_from(e.depth).unwrap_or(i128::MAX)),
             'D' => text(&e.stat(false).map_or(0, |s| s.dev).to_string()),
             'f' => text(base_name(&e.path)),
-            'F' => {
-                let path = e.fs();
-                text(&self.fs_type(&path))
-            }
+            'F' => text(self.fs_type(e)),
             'g' => match e.stat(true) {
                 Some(Stat { group: Some(g), .. }) => text(g),
                 s => text(&s.map_or(0, |s| s.group_id).to_string()),
@@ -2652,15 +2647,10 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         line
     }
 
-    /// The file system type of the volume holding `path`, in lower case.
-    fn fs_type(&mut self, path: &Path) -> String {
-        let root = volume_root(path).unwrap_or_default();
-        if let Some(t) = self.fs_types.get(&root) {
-            return t.clone();
-        }
-        let name = volume_fs_name(&root).unwrap_or_else(|| "unknown".into());
-        self.fs_types.insert(root, name.clone());
-        name
+    /// The type of the file system that an entry is on. @param e: the entry.
+    fn fs_type(&mut self, e: &mut Entry) -> &str {
+        let id = if cfg!(windows) { 0 } else { e.stat(false).map_or(0, |stat| stat.dev) };
+        self.fs_types.of(id, || e.fs())
     }
 }
 
@@ -2682,59 +2672,6 @@ fn account_is(name: &str, actual: Option<&str>, id: u64) -> bool {
         return true;
     }
     number(name).is_some_and(|n| n == id)
-}
-
-/// The root of a volume. @param path: what it holds.
-#[cfg(windows)]
-fn volume_root(path: &Path) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW;
-    let wide = crate::builtin_io::wide(path);
-    let mut root = [0u16; 1024];
-    // SAFETY: `wide` ends in a NUL; `root` is writable for its length.
-    let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
-    if ok == 0 {
-        return None;
-    }
-    let len = root.iter().position(|&c| c == 0).unwrap_or(root.len());
-    Some(PathBuf::from(std::ffi::OsString::from_wide(&root[..len])))
-}
-
-/// The file system name of a volume, in lower case. @param root: the root of the volume.
-#[cfg(windows)]
-fn volume_fs_name(root: &Path) -> Option<String> {
-    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
-    let wide = crate::builtin_io::wide(root);
-    let mut name = [0u16; 64];
-    // SAFETY: `wide` ends in a NUL; the null pointers are optional outputs;
-    // `name` is writable for its length.
-    let ok = unsafe {
-        GetVolumeInformationW(
-            wide.as_ptr(),
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            name.as_mut_ptr(),
-            name.len() as u32,
-        )
-    };
-    if ok == 0 {
-        return None;
-    }
-    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-    Some(String::from_utf16_lossy(&name[..len]).to_lowercase())
-}
-
-#[cfg(not(windows))]
-fn volume_root(_path: &Path) -> Option<PathBuf> {
-    None
-}
-
-#[cfg(not(windows))]
-fn volume_fs_name(_root: &Path) -> Option<String> {
-    None
 }
 
 /// The `find` builtin.
@@ -2826,7 +2763,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             execdir_batches,
             runs: expr.any(|test| matches!(test, Test::Exec(_))),
             reads_status: expr.any(Test::reads_status),
-            fs_types: HashMap::new(),
+            fs_types: Kinds::default(),
             start_dev: None,
         };
         for (n, start) in starts.iter().enumerate() {

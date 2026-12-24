@@ -942,9 +942,13 @@ impl Outputs {
         }
     }
 
+    /// How sed ends when it could not write, in its own words. @param o: where to. @param len: how much, 0 for what had been written before. @param e: why not.
     fn failed(&self, o: Out, len: usize, e: &io::Error) -> Exit {
         if e.kind() == io::ErrorKind::BrokenPipe {
             return Exit { status: BROKEN_PIPE_STATUS, message: None, usage: false };
+        }
+        if len == 0 {
+            return Exit::panic(format!("couldn't flush {}: {}", self.name(o), describe(e)));
         }
         let items = if len == 1 { "item" } else { "items" };
         Exit::panic(format!("couldn't write {len} {items} to {}: {}", self.name(o), describe(e)))
