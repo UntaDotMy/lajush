@@ -744,7 +744,7 @@ fn run_as(io: &mut Io, args: &[&str], yaml: bool) -> u8 {
     let parsed = {
         // @param name: file to read for a variable; `-` is a literal file name.
         let mut read = |name: &str| -> Result<Vec<u8>, String> {
-            let data = if name == "-" { std::fs::read(io.path(name)) } else { io.read_all(name) };
+            let data = if name == "-" { crate::stop::read(&io.path(name)) } else { io.read_all(name) };
             match data {
                 Ok(data) => Ok(data),
                 Err(e) => {

@@ -698,10 +698,10 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
                     let mut b = Vec::new();
                     file.read_to_end(&mut b).map(|_| b)
                 } else {
-                    let first = std::fs::read((io.path)(name));
+                    let first = crate::stop::read(&(io.path)(name));
                     match first {
                         Err(e) if matches!(piece, Piece::Include(_)) && !name.ends_with(".awk") => {
-                            std::fs::read((io.path)(&format!("{name}.awk"))).map_err(|_| e)
+                            crate::stop::read(&(io.path)(&format!("{name}.awk"))).map_err(|_| e)
                         }
                         r => r,
                     }

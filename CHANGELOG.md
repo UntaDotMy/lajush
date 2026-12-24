@@ -740,9 +740,12 @@ published version.
   and `(cd app && PROGRAM) &`, so that only lajush's own `kill` could end the program.
   It is the program's now.
 - On Windows `uname` said `Windows_NT` and `$OSTYPE` `windows`, which no script
-  asks for. Both answer as in Git's bash.
+  asks for. `uname` answers as in Git's bash, and `$OSTYPE` is `msys`, the name that
+  scripts know (the bash of Git 2.56 says `cygwin`).
 - On Windows a path that leads through a file (`cat file/x`) is told of as elsewhere:
-  `Not a directory`, not `No such file or directory`.
+  `Not a directory`, not `No such file or directory`. So is a folder given for a file
+  (`awk -f folder`, `patch -i folder`, `sort --random-source=folder`):
+  `Is a directory`, not `Permission denied`.
 - `du` and `df` as well. The bundled `du` ended in a crash in folders some
   thousand levels deep, took twice as long as the native one, and answered 109
   of 396 random command lines otherwise than it; now none, and `du -sh /usr`

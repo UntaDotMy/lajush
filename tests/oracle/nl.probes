@@ -58,6 +58,10 @@ nl -w 0 words.txt; echo $?
 nl -w x words.txt; echo $?
 nl -w -1 words.txt; echo $?
 nl -l 0 words.txt; echo $?
+nl -l -1 words.txt; echo $?
+nl -l 99999999999999999999 words.txt; echo $?
+nl -w 99999999999999999999 s1.txt; echo $?
+nl -v -99999999999999999999 s1.txt; echo $?
 nl -l x words.txt; echo $?
 nl -v x words.txt; echo $?
 nl -i x words.txt; echo $?

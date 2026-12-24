@@ -2737,8 +2737,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             let read = if from == "-" {
                 Watched(context.stdin()).read_to_end(&mut bytes)
             } else {
-                let path = host.path(from, true);
-                File::open(&path).about(&path).and_then(|mut f| f.read_to_end(&mut bytes))
+                crate::input::open(&host.path(from, true)).and_then(|mut f| f.read_to_end(&mut bytes))
             };
             if let Err(e) = read {
                 let _ = writeln!(err, "find: cannot open {} for reading: {}", quoted(from), os_error_text(&e));

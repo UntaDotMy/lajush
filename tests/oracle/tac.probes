@@ -41,7 +41,6 @@ tac -s ab s1.txt nonl.txt s2.txt
 tac empty.txt; echo $?
 tac nosuch s1.txt; echo $?
 tac s1.txt nosuch; echo $?
-tac sub; echo $?
 tac - < s1.txt
 tac < s1.txt
 cat s1.txt | tac

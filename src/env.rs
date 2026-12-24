@@ -9,7 +9,7 @@ use brush_core::env::ShellEnvironment;
 use brush_core::extensions::ShellExtensions;
 use brush_core::{ExecutionResult, Shell, ShellVariable};
 
-use crate::builtin_io::{About, BROKEN_PIPE_STATUS, gnu_quote, input_device, maybe_quote, os_error_text};
+use crate::builtin_io::{BROKEN_PIPE_STATUS, gnu_quote, input_device, maybe_quote, os_error_text};
 use crate::getopt::{Item, Spec, scan_to, scan_to_operand};
 use crate::ls::quoteaf;
 use crate::program::{NOT_FOUND, findable};
@@ -472,8 +472,7 @@ enum Ready<SE: ShellExtensions> {
 
 /// What an ordinary file holds. @param shell: the shell, which knows where it is. @param file: its name.
 fn read<SE: ShellExtensions>(shell: &Shell<SE>, file: &str) -> io::Result<Vec<u8>> {
-    let path = shell.absolute_path(file);
-    std::fs::read(&path).about(&path)
+    crate::stop::read(&shell.absolute_path(file))
 }
 
 /// Reads a command line of `env` and does what comes before the command. @param context: the running command. @param args: the arguments. @param err: where the steps are told.

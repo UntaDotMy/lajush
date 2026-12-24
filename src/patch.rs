@@ -5,7 +5,7 @@ use std::fs::Metadata;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::builtin_io::{About, move_over, os_error_text, remove, unix_error};
+use crate::builtin_io::{move_over, os_error_text, remove, unix_error};
 use crate::tool::{Io, tool};
 use brush_core::rawbytes::{self, path_text};
 
@@ -342,7 +342,7 @@ impl Run<'_, '_> {
         let mut data = Vec::new();
         match &from {
             Some(name) => {
-                let read = std::fs::File::open(self.path(name)).about(&self.path(name)).and_then(|mut f| f.read_to_end(&mut data));
+                let read = crate::input::open(&self.path(name)).and_then(|mut f| f.read_to_end(&mut data));
                 read.map_err(|e| Fatal(format!("Can't open patch file {name} : {}", os_error_text(&e))))?;
             }
             None => {
