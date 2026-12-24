@@ -1,0 +1,130 @@
+{
+  "oracle": {
+    "version": "nohup (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/nohup",
+    "locale": "C.UTF-8",
+    "commit": "4aac1ae10b8d30ff6de0ba189c5292f352a36c8c"
+  },
+  "cases": [
+    {
+      "cmd": "nohup echo a b",
+      "stdout": "a b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nohup -- echo x",
+      "stdout": "x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nohup sh -c 'exit 7'; echo $?",
+      "stdout": "7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nohup false; echo $?",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nohup nosuch; echo $?",
+      "stdout": "127\n",
+      "stderr": "nohup: failed to run command 'nosuch': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup ./nosuch; echo $?",
+      "stdout": "127\n",
+      "stderr": "nohup: failed to run command './nosuch': No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo x > f; nohup ./f; echo $?; nohup f/x; echo $?; rm f",
+      "stdout": "126\n126\n",
+      "stderr": "nohup: failed to run command './f': Permission denied\nnohup: failed to run command 'f/x': Not a directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup /; echo $?",
+      "stdout": "126\n",
+      "stderr": "nohup: failed to run command '/': Permission denied\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup; echo $?",
+      "stdout": "125\n",
+      "stderr": "nohup: missing operand\nTry 'nohup --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup --; echo $?",
+      "stdout": "125\n",
+      "stderr": "nohup: missing operand\nTry 'nohup --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup -x; echo $?",
+      "stdout": "125\n",
+      "stderr": "nohup: invalid option -- 'x'\nTry 'nohup --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup --nosuch; echo $?",
+      "stdout": "125\n",
+      "stderr": "nohup: unrecognized option '--nosuch'\nTry 'nohup --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup nohup echo b",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "x=5 nohup sh -c 'echo $x'",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo in | nohup cat",
+      "stdout": "in\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nohup sh -c 'echo e >&2' 2>&1",
+      "stdout": "e\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "nohup sh -c 'kill -HUP $$; echo alive'; echo $?",
+      "stdout": "alive\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "{ nohup sh -c 'kill -TERM $$; echo alive'; } 2>/dev/null; echo $?",
+      "stdout": "143\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "POSIXLY_CORRECT=1 nohup; echo $?",
+      "stdout": "127\n",
+      "stderr": "nohup: missing operand\nTry 'nohup --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "nohup seq 3 > o; cat o; rm o",
+      "stdout": "1\n2\n3\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
