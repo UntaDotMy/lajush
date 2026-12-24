@@ -12,7 +12,7 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > 'a b'; r cp -v '
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir a b d; echo a > a/f; echo b > b/f; r cp a/f b/f d; cat d/f; r cp -v a/f ./a/f d; r cp -rv a a/ d | sort; r cp --backup=t a/f b/f d; ls d; cd ../..; rm -rf t
 # Folders
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e; echo 1 > d/f; echo 2 > d/e/g; r cp -rv d x | sort; r cp -r d x; find x | sort; cat x/d/e/g; r cp -r d/. y; r cp -r d/ z; r cp -r d/e/.. w; find w y z | sort; cd ../..; rm -rf t
-mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e; echo 1 > d/f; echo 2 > d/e/g; r cp -r d d; find d | sort; r cp -r d d/e/x; find d | wc -l; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e; echo 1 > d/f; echo 2 > d/e/g; r cp -r d d; find d | sort; rm -r d; mkdir -p d/e; echo 1 > d/e/f; r cp -r d d/e/x; find d | sort; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/f f; echo 1 > g; echo 2 > d/g; r cp -r f g; r cp g f; r cp -r d/f g f; mkdir g2; r cp g g2/; r cp -r d/g f; mkdir -p x/g; r cp g x; r cp -r d/f x/g d; ls -R; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p a/b d; echo 1 > a/b/f; r cp --parents a/b/f d; r cp -v --parents a/b/f d; r cp -rv --parents a/b d | sort; r cp --parents a/b/f no; r cp --parents no/x d; r cp --parents a/b d; find d | sort; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p a/b d; echo 1 > a/b/f; echo 2 > d/a; r cp --parents a/b/f d; r cp --parents a/../a/b/f d; r cp --parents ./a/b/ d; r cp -r --parents a/b/ .; find d | sort; cd ../..; rm -rf t

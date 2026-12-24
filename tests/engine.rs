@@ -4277,8 +4277,35 @@ fn copies_on_windows() {
                 "kept\ncp: cannot create regular file 'g': Permission denied\n1\ng\n",
             ),
             (
+                "mkdir -p d/e; echo 1 > d/f; mv d D/; ls; cp -r D d; find D | sort; echo hi | cp /dev/stdin /dev/stdout | cat",
+                "D\ncp: cannot copy a directory, 'D', into itself, 'd/D'\nD\nD/D\nD/D/e\nD/D/f\nD/e\nD/f\nhi\n",
+            ),
+            (
                 "echo 1 > f; cp f new/; mv f new/; cp f/ x; mkdir d; mv d new/; ls",
                 "cp: cannot create regular file 'new/': Not a directory\nmv: cannot move 'f' to 'new/': Not a directory\ncp: cannot stat 'f/': Not a directory\nf\nnew\n",
+            ),
+        ],
+    );
+}
+
+/// Windows tells files apart, whose they are and whether one changed since it was read, in ways of its own.
+#[cfg(windows)]
+#[test]
+fn file_tests_on_windows() {
+    copies(
+        "file_tests",
+        &[
+            (
+                "echo 1 > f; cp f g; ln f h; mkdir d; for x in f F ./f h g d none; do [ f -ef $x ]; echo $?; done; [[ d -ef d/. ]]; echo $?; [ none -ef none ]; echo $?",
+                "0\n0\n0\n0\n1\n1\n1\n0\n1\n",
+            ),
+            (
+                "echo 1 > f; mkdir d; for x in f d none; do [ -O $x ]; echo $?; [ -G $x ]; echo $?; done; [ -O /c/Windows/System32/ntdll.dll ]; echo $?",
+                "0\n0\n0\n0\n1\n1\n1\n",
+            ),
+            (
+                "echo 1 > f; touch -a -d 2001-01-01 f; [ -N f ]; echo $?; touch -m -d 2000-01-01 f; [ -N f ]; echo $?; [[ -N none ]]; echo $?",
+                "0\n1\n1\n",
             ),
         ],
     );

@@ -35,6 +35,11 @@ pub trait PathExt {
     /// Returns true if the path exists and has the sticky bit set.
     fn exists_and_is_sticky_bit(&self) -> bool;
 
+    /// Returns true if the path exists and belongs to the current user.
+    fn exists_and_is_users(&self) -> bool;
+    /// Returns true if the path exists and belongs to the current user's group.
+    fn exists_and_is_groups(&self) -> bool;
+
     /// Returns the device ID and inode number for the path.
     fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error>;
 }

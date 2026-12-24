@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 #[cfg(unix)]
@@ -59,12 +60,13 @@ impl Meta {
         self.mode & 0o7777
     }
 
-    /// What a stream of the shell's is taken for, which no file system knows.
+    /// What a stream of the shell's is taken for, which no file system knows: each time for another one.
     pub(super) fn of_stream() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         let now = SystemTime::now();
         Self {
             kind: Kind::Special,
-            id: (0, 0),
+            id: (u64::MAX, NEXT.fetch_add(1, Ordering::Relaxed)),
             links: 1,
             mode: 0o010_600,
             owner: (0, 0),
@@ -382,10 +384,13 @@ mod windows {
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
     use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_TYPE_CHAR, FILE_TYPE_DISK, FILE_WRITE_ATTRIBUTES, GetFileType,
+    };
 
     use super::{At, Kind, Meta};
     use crate::builtin_io::{move_over, names_folder, remove_folder, unix_error};
@@ -418,8 +423,14 @@ mod windows {
         if is_named_folder && !stat.is_dir { Err(io::ErrorKind::NotADirectory.into()) } else { Ok(Meta::from(&stat)) }
     }
 
-    /// @param file: an open file.
+    /// What is known of an open file; of a pipe or a device Windows knows nothing, but that there is one null device. @param file: the file.
     pub(in crate::copy) fn look_at(file: &File) -> io::Result<Meta> {
+        // SAFETY: only asks for the kind of an open handle.
+        match unsafe { GetFileType(file.as_raw_handle()) } {
+            FILE_TYPE_DISK => {}
+            FILE_TYPE_CHAR => return Ok(Meta { id: (u64::MAX, 0), ..Meta::of_stream() }),
+            _ => return Ok(Meta::of_stream()),
+        }
         let meta = file.metadata()?;
         Ok(Meta {
             kind: if meta.is_dir() { Kind::Folder } else { Kind::File },

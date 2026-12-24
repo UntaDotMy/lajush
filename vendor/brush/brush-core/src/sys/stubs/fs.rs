@@ -2,18 +2,6 @@
 
 use crate::error;
 
-pub(crate) trait MetadataExt {
-    fn gid(&self) -> u32 {
-        0
-    }
-
-    fn uid(&self) -> u32 {
-        0
-    }
-}
-
-impl MetadataExt for std::fs::Metadata {}
-
 pub(crate) fn get_default_executable_search_paths() -> Vec<std::path::PathBuf> {
     vec![]
 }

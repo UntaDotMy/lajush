@@ -307,7 +307,7 @@ pub(crate) struct Copier<'a, 'b> {
     top: (String, String),
     /// Whether a folder was made for this operand.
     has_folder: bool,
-    /// Whether a folder came upon itself.
+    /// Whether a folder came upon itself, which is told of once.
     is_inside_itself: bool,
     umask: Option<u32>,
     data: Data,
@@ -717,8 +717,10 @@ impl<'a, 'b> Copier<'a, 'b> {
         }
         let (from, to) = self.top.clone();
         if same_name(&case.from.path, &earlier.path) {
-            self.is_inside_itself = true;
-            return self.undo(&format!("cannot copy a directory, {from}, into itself, {to}"), None);
+            if !std::mem::replace(&mut self.is_inside_itself, true) {
+                self.fail(&format!("cannot copy a directory, {from}, into itself, {to}"), None);
+            }
+            return Err(Undone);
         }
         if same_name(&case.to.path, &earlier.path) {
             self.fail(&format!("warning: source directory {from} specified more than once"), None);
@@ -943,14 +945,11 @@ impl<'a, 'b> Copier<'a, 'b> {
             crate::stop::turn();
             let (from, to) = (case.from.child(&name), case.to.child(&name));
             is_whole &= stack::with_room(|| self.one(&from, &to, turn)) != Came::Failed;
-            if self.is_inside_itself {
-                break;
-            }
         }
         is_whole
     }
 
-    /// Copies what is in a file. @param case: the file.
+    /// Copies what is in a file, but not to where only a link leads: Windows would follow it. @param case: the file.
     fn content(&mut self, case: &mut Case<'_>) -> Result<Came, Undone> {
         let (from, to) = (case.from.quoted(), case.to.quoted());
         let input = match self.stream(case.from, case.turn) {
@@ -968,6 +967,9 @@ impl<'a, 'b> Copier<'a, 'b> {
                 Ok(_) => return self.undo(&format!("skipping file {from}, as it was replaced while being copied"), None),
                 Err(e) => return self.undo(&format!("cannot fstat {from}"), Some(&e)),
             }
+        }
+        if cfg!(windows) && case.is_new && !case.turn.is_new && case.to.path.is_symlink() && self.io.env("POSIXLY_CORRECT").is_none() {
+            return self.undo(&format!("not writing through dangling symlink {to}"), None);
         }
         #[cfg(windows)]
         if case.is_new && matches!(input, End::File(_)) && !self.o.only_attributes && self.o.sparse != Sparse::Always {
@@ -1088,9 +1090,6 @@ impl<'a, 'b> Copier<'a, 'b> {
         drop(input);
         let (to, path) = (case.to.quoted(), &case.to.path);
         if let Err(e) = data::copy_whole(&case.from.path, path) {
-            if path.is_symlink() {
-                return self.undo(&format!("not writing through dangling symlink {to}"), None);
-            }
             return self.undo(&format!("cannot create regular file {to}"), Some(&crate::builtin_io::unix_error(path, e)));
         }
         if !self.o.keeps.times {

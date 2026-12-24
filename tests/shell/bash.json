@@ -4947,7 +4947,13 @@
 {"run": "declare -A m=([a b]=3); echo $((m[a b])) $((m[a b]++)) ${m[a b]}", "out": "3 3 4\n", "status": 0, "err": false},
 {"run": "echo $((5 -- 3)) $((5 ++ 3)); echo $?", "out": "8 8\n0\n", "status": 0, "err": false},
 {"run": "x=5; echo $((x -- 3)); echo $?", "out": "", "status": 1, "err": true},
-{"run": "echo $((1 == 1 != 0)) $((3 > 2 > 1)) $((1 << 2 + 1)) $((7 & 3 == 3))", "out": "1 0 8 1\n", "status": 0, "err": false}
+{"run": "echo $((1 == 1 != 0)) $((3 > 2 > 1)) $((1 << 2 + 1)) $((7 & 3 == 3))", "out": "1 0 8 1\n", "status": 0, "err": false},
+{"run": "echo a > f; touch -a -d '2001-01-01' f; [ -N f ]; echo $?; touch -m -d '2000-01-01' f; [ -N f ]; echo $?; [[ -N f ]]; echo $?; [ -N none ]; echo $?", "out": "0\n1\n1\n1\n", "status": 0, "err": false},
+{"run": "echo a > f; touch -a -d '2001-01-01' f; touch -m -d '2002-01-01' f; ln -s f l; test -N l && echo changed; [[ ! -N f ]] || echo too", "out": "changed\ntoo\n", "status": 0, "err": false},
+{"run": "echo a > f; ln -s f l; ln f h; mkdir d; for x in l h f d d/../f none; do [ f -ef $x ]; echo \"$x $?\"; [[ $x -ef f ]]; echo $?; done", "out": "l 0\n0\nh 0\n0\nf 0\n0\nd 1\n1\nd/../f 0\n0\nnone 1\n1\n", "status": 0, "err": false},
+{"run": "ln -s none n; [ n -ef n ]; echo $?; [ none -ef none ]; echo $?; [ . -ef \"$PWD\" ]; echo $?", "out": "1\n1\n0\n", "status": 0, "err": false},
+{"run": "echo a > f; ln -s f l; mkdir d; ln -s none n; for x in f l d n none; do [ -O $x ]; echo \"$x $?\"; [ -G $x ]; echo $?; done", "out": "f 0\n0\nl 0\n0\nd 0\n0\nn 1\n1\nnone 1\n1\n", "status": 0, "err": false},
+{"run": "echo hi | cp /dev/stdin /dev/stdout | cat; x=$(echo hi | cp /dev/stdin /dev/stdout); echo \"[$x]\"", "out": "hi\n[hi]\n", "status": 0, "err": false}
 ], "differing": [
 {"run": "grep SigIgn /proc/self/status | cat; /bin/grep -E \"Sig(Ign|Blk)\" /proc/self/status", "out": "SigIgn:\t0000000000000000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000000000\n", "status": 0, "err": false},
 {"run": "trap '' PIPE; yes | head -1; echo ${PIPESTATUS[*]}", "out": "y\n1 0\n", "status": 0, "err": true},

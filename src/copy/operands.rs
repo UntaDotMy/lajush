@@ -3,7 +3,7 @@
 use std::io;
 
 use super::Update;
-use crate::builtin_io::{is_separator, unix_error};
+use crate::builtin_io::{is_separator, last_name, same_name, unix_error};
 use crate::ls::quoteaf;
 use crate::tool::Io;
 
@@ -84,6 +84,7 @@ impl Operands {
             return Ok(Target::Name(last));
         }
         match is_folder(io, &last) {
+            Ok(()) if tool == "mv" && self.is_other_spelling(io, &last) => Ok(Target::Name(stripped(&last).to_owned())),
             Ok(()) => Ok(Target::Folder(last)),
             Err(e) if self.files.len() > 1 => {
                 io.complain_io(tool, &format!("target {}", quoteaf(&last)), &e);
@@ -91,6 +92,11 @@ impl Operands {
             }
             Err(_) => Ok(Target::Name(last)),
         }
+    }
+
+    /// Whether the target is the only file itself, written with other letters (`mv dir Dir`): Windows finds it by both. @param io: the command's streams; @param last: the target.
+    fn is_other_spelling(&self, io: &Io, last: &str) -> bool {
+        matches!(&self.files[..], [file] if cfg!(windows) && last_name(file) != last_name(last) && same_name(&io.path(file), &io.path(last)))
     }
 }
 
