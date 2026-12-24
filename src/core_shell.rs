@@ -578,12 +578,13 @@ struct Ended<'a> {
 impl Future for Ended<'_> {
     type Output = ();
 
-    /// Looks on every wake, not only when `look` ticks: a killed child wakes the call's task too, and its command must not go on to the next step.
+    /// Looks on every wake, not only when `look` ticks: a killed child wakes the call's task too, and its command must not go on to the next step. What else the call has running is told before the runtime under it ends, for a failed wait would let it go on too.
     /// @param cx: the call's task.
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         loop {
             let told = self.stop.is_stopped() || self.cancel.load(Ordering::Acquire);
             if told || Instant::now() >= self.deadline {
+                self.stop.stop();
                 return Poll::Ready(());
             }
             if self.look.poll_tick(cx).is_pending() {

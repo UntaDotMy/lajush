@@ -128,7 +128,7 @@ fn program<B: Builtin<Extensions> + Send>() -> Registration<Extensions> {
     Registration::of::<crate::background::Program<B>>().program()
 }
 
-/// Builds a shell with every built-in command registered.
+/// Builds a shell with every built-in command registered: those that run in this process first, for the bundled ones only fill the names still free.
 /// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param spawner: admits its tasks; @param launcher: starts its programs.
 async fn build_shell(
     name: Option<String>,
@@ -146,8 +146,6 @@ async fn build_shell(
         .await?;
     crate::startup_trace::mark("shell-brush-built");
     let builtins = shell.builtins_mut();
-    crate::stop::watch(builtins);
-    // In-process versions first: the shim loop only fills names still free.
     builtins.register_if_absent("basename", program::<crate::pathname::Basename>());
     builtins.register_if_absent("cat", program::<crate::cat::Cat>());
     builtins.register_if_absent("dirname", program::<crate::pathname::Dirname>());

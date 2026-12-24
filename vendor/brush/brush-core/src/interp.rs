@@ -1042,6 +1042,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
             return Ok(ExecutionSpawnResult::Completed(ExecutionResult::success()));
         }
 
+        pipeline_context.shell.task_spawner().command_begins();
         pipeline_context.shell.follow_variables();
         // Updates the shell with information about the currently executing command, which has that
         // of a simple one from the pipeline.

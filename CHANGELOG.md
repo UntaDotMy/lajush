@@ -1074,7 +1074,11 @@ published version.
   could run the `rm` after the reply said "timed out". Measured on
   Linux with a 150 ms timeout: 79 of 100 calls before, none of 200
   now. `lajush run` was not affected; the single-process runner that
-  tests force off Windows had the same fault and is fixed too.
+  tests force off Windows had the same fault and is fixed too. The shell
+  also looks before each of its commands, ahead of the redirections: a
+  call cancelled in the moment a program started could still make the
+  file of the next command, `sleep 2; echo > late` (seen once on Windows
+  in CI).
 
 - Continuous integration no longer runs the same commit twice for a
   pull-request branch push: `ci` and `seamless-repeat` push triggers
