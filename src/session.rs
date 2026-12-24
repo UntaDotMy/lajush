@@ -68,7 +68,9 @@ pub struct WorkerProgram {
 impl WorkerProgram {
     /// This executable's `worker` mode.
     pub fn this_exe() -> std::io::Result<Self> {
-        Ok(Self { program: crate::self_exe::path()?, args: vec!["worker".into()], envs: Vec::new() })
+        let program = crate::self_exe::path()?;
+        let args = crate::self_exe::before_arguments(&program).iter().chain(&["worker"]).map(Into::into).collect();
+        Ok(Self { program, args, envs: Vec::new() })
     }
 }
 

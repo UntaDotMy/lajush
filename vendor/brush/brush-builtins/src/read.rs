@@ -162,6 +162,7 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for ReadCommand {
                 Ok(Ended::Time) => break ExecutionResult::new(TIMED_OUT),
                 Ok(Ended::Interrupted) => {
                     reader.line = Line::default();
+                    context.shell.signals().interrupt_command();
                     break ExecutionResult::general_error();
                 }
                 Ok(Ended::Signal) => {

@@ -499,6 +499,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     }
 }
 
+/// Reads the lines and writes what is asked for of them. @param context: the running command. @param input: where they come from. @param out: gets them. @param o: what is asked for.
 fn read_into<SE: ShellExtensions>(
     context: &ExecutionContext<'_, SE>,
     input: Input,
@@ -506,7 +507,7 @@ fn read_into<SE: ShellExtensions>(
     o: &Options,
 ) -> Result<(), Failure> {
     match input {
-        Input::Stdin => filter(&mut context.stdin(), out, o),
+        Input::Stdin => filter(&mut crate::stop::Watched(context.stdin()), out, o),
         Input::File(mut file) => filter(&mut file, out, o),
         Input::Device(mut file) => filter(&mut file, out, o),
         // GNU opens a directory, then fails to read it.

@@ -240,7 +240,8 @@ async fn relaunch<SE: ShellExtensions>(
     };
     let name = context.command_name.clone();
     // args[0] is dropped by the external-command path; argv0 below names the child.
-    let mut child_args = vec![CommandArg::String(String::new()), CommandArg::String(name.clone())];
+    let words = std::iter::once("").chain(crate::self_exe::before_arguments(&exe).iter().copied()).chain([name.as_str()]);
+    let mut child_args: Vec<CommandArg> = words.map(|word| CommandArg::String(word.to_owned())).collect();
     if FILE_NAMES.contains(&name.as_str()) {
         let dir = context.shell.working_dir();
         child_args.extend(args.into_iter().map(|arg| file_arg(&name, dir, arg)));

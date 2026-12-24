@@ -292,10 +292,9 @@ impl Execute for ast::CompoundList {
 
             if run_async {
                 let job = spawn_async_ao_list_in_task(ao_list, shell, params);
-                let job_formatted = job.to_pid_style_string();
-
+                let id = job.id;
                 if shell.options().interactive && !shell.is_subshell() {
-                    writeln!(params.stderr(shell), "{job_formatted}")?;
+                    Box::pin(tell_of_background_job(shell, params, id)).await?;
                 }
 
                 result = ExecutionResult::success();
@@ -343,6 +342,23 @@ fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
     })
 }
 
+/// Tells an interactive shell's user of a job that has gone to the background.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - What the list that began it ran with.
+/// * `id` - The job's number.
+async fn tell_of_background_job(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    id: usize,
+) -> Result<(), error::Error> {
+    let pid = shell.jobs().last_background_id().await.unwrap_or_default();
+    writeln!(params.stderr(shell), "[{id}] {pid}")?;
+    Ok(())
+}
+
 /// Starts running a command in the background. It's never made a part of what runs all the other
 /// commands, which would need the room that this one takes on the stack at each level.
 ///
@@ -358,11 +374,10 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     params: &ExecutionParameters,
 ) -> &'a jobs::Job {
     // Clone the inputs.
-    let mut cloned_shell = shell.to_subshell();
-    cloned_shell.jobs_mut().forget_inherited();
+    let mut cloned_shell = shell.to_subshell_without_jobs();
     let mut cloned_params = shell.next_params(params);
     let mut cloned_ao_list = ao_list.clone();
-    let command_line = ao_list.job_text();
+    let command_line: Arc<str> = ao_list.job_text().into();
 
     // A job that's one `( … )` runs it in the job's own shell, as in bash, not in another one.
     if cloned_ao_list.additional.is_empty()
@@ -752,6 +767,24 @@ const fn is_checked_by_its_own_commands(pipeline: &ast::Pipeline) -> bool {
     }
 }
 
+/// Returns the subshell for a command of a pipeline: it knows the jobs of its shell only if the
+/// command lists them.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+/// * `shell` - The shell the pipeline runs in.
+fn subshell_for<SE: extensions::ShellExtensions>(
+    command: &ast::Command,
+    shell: &Shell<SE>,
+) -> Box<Shell<SE>> {
+    if lists_jobs(command) {
+        shell.to_subshell()
+    } else {
+        shell.to_subshell_without_jobs()
+    }
+}
+
 async fn spawn_pipeline_processes(
     pipeline: &ast::Pipeline,
     shell: &mut Shell<impl extensions::ShellExtensions>,
@@ -839,10 +872,7 @@ async fn spawn_pipeline_processes(
                 cmd_params.stay_in_process_group();
             }
 
-            let mut target = shell.to_subshell();
-            if !lists_jobs(command) {
-                target.jobs_mut().forget_inherited();
-            }
+            let mut target = subshell_for(command, shell);
             if is_in_job {
                 target.traps_mut().ignore_interrupts();
             }
@@ -975,16 +1005,14 @@ async fn wait_for_pipeline_processes_and_update_status(
     if let Some(signal) = stopped_by {
         let job = shell.jobs_mut().add_as_current(jobs::Job::new(
             stopped_children,
-            pipeline.to_string(),
+            pipeline.to_string().into(),
             jobs::JobState::Stopped(signal),
         ));
 
         let formatted = job.to_string();
 
-        // The '\r' overwrites the ^Z that a terminal shows. A script says nothing.
-        if shell.options().interactive {
-            writeln!(params.stderr(shell), "\r{formatted}")?;
-        } else if shell.options().tells_of_jobs() && !shell.jobs().is_substitution() {
+        // A terminal shows `^Z` before it. A script says nothing.
+        if shell.options().tells_of_jobs() && !shell.jobs().is_substitution() {
             writeln!(params.stderr(shell), "\n{formatted}")?;
         }
     }
@@ -992,12 +1020,22 @@ async fn wait_for_pipeline_processes_and_update_status(
     // With job control, a terminal's Ctrl-C reaches only the job, so the shell ends as well. Bash
     // goes on after a subshell.
     let is_subshell = |command: &ast::Command| matches!(command, ast::Command::Compound(..));
-    if has_job_control
+    let is_interactive = shell.options().interactive;
+    if is_interactive && is_interrupted && shell.is_subshell() && shell.options().enable_job_control
+    {
+        // Bash's subshell is in the job, too.
+        shell
+            .signals()
+            .send_to_group(TrapSignal::Signal(Signal::SIGINT));
+    } else if has_job_control
         && is_interrupted
-        && !pipeline.seq.iter().any(is_subshell)
-        && !shell.options().interactive
+        && (is_interactive || !pipeline.seq.iter().any(is_subshell))
         && !shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
     {
+        if is_interactive {
+            shell.signals().interrupt_command();
+            return Ok(result);
+        }
         result = ExecutionResult::new(130);
         result.next_control_flow = crate::ExecutionControlFlow::ExitShell;
     }
@@ -1117,9 +1155,8 @@ impl Execute for ast::CompoundCommand {
             Self::Subshell(ast::SubshellCommand { list, .. }) => {
                 // Clone off a new subshell, and run the body of the subshell there.
                 // TODO(source-info): Do we need to reset the line number?
-                let mut subshell = shell.to_subshell();
+                let mut subshell = shell.to_subshell_without_jobs();
                 subshell.leave_loops();
-                subshell.jobs_mut().forget_inherited();
 
                 // Handle errors within the subshell context to prevent fatal errors
                 // from propagating to the parent shell.
@@ -1196,10 +1233,9 @@ impl Execute for ast::CoprocessCommand {
         let stdin_fd = shell.open_files_mut().add(stdin_writer.into())?;
 
         // Crete a subshell that the coprocess will own and run in.
-        let mut child_shell = shell.to_subshell();
+        let mut child_shell = shell.to_subshell_without_jobs();
         child_shell.options_mut().interactive = false;
         child_shell.leave_loops();
-        child_shell.jobs_mut().forget_inherited();
         child_shell.open_files_mut().remove_fd(stdout_fd);
         child_shell.open_files_mut().remove_fd(stdin_fd);
         if !shell.options().enable_job_control {
@@ -1216,7 +1252,7 @@ impl Execute for ast::CoprocessCommand {
             .set_fd(OpenFiles::STDOUT_FD, stdout_writer.into());
 
         let body = self.body.clone();
-        let command_line = self.to_string();
+        let command_line: Arc<str> = self.to_string().into();
         let signals = Arc::clone(child_shell.signals());
         signals.stands_apart();
         let job_signals = Arc::clone(&signals);
@@ -2150,6 +2186,7 @@ async fn execute_command(
     // Construct the command struct.
     let mut cmd = commands::SimpleCommand::new(shell, params, cmd_name, args);
     cmd.process_group_id = context.process_group_id;
+    cmd.is_given = true;
 
     // Execute
     // TODO(jobs): do we need to move self back to foreground on error here?
@@ -2436,6 +2473,12 @@ pub(crate) async fn setup_redirect(
                         shell.absolute_path(Path::new(written_path.as_str()));
 
                     let default_fd_if_unspecified = get_default_fd_for_redirect_kind(kind);
+                    if !matches!(
+                        kind,
+                        ast::IoFileRedirectKind::Read | ast::IoFileRedirectKind::DuplicateInput
+                    ) {
+                        shell.check_output_to(&written_path)?;
+                    }
                     match kind {
                         ast::IoFileRedirectKind::Read => {
                             options.read(true);
@@ -2695,6 +2738,7 @@ fn setup_redirect_output_and_error_to(
     file_path: &str,
     append: bool,
 ) -> Result<(), error::Error> {
+    shell.check_output_to(file_path)?;
     let abs_file_path: PathBuf = shell.absolute_path(Path::new(file_path));
 
     let mut file_options = std::fs::File::options();

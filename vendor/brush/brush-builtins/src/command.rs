@@ -129,6 +129,7 @@ impl CommandCommand {
             command_and_args,
         );
         cmd.use_functions = false;
+        cmd.is_given = true;
         cmd.path_dirs = self.path_dirs();
 
         let spawn_result = cmd.execute().await?;
@@ -164,6 +165,10 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CommandCommand {
         self,
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
+        if self.use_default_path && context.shell.options().restricted_shell {
+            writeln!(context.stderr(), "{}: -p: restricted", context.command_name)?;
+            return Ok(ExecutionResult::general_error());
+        }
         if self.print_description || self.print_verbose_description {
             return self.describe_names(&context);
         }

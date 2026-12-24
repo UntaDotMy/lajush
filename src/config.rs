@@ -163,11 +163,11 @@ pub const MAX_BLOCKING_THREADS: usize = MAX_SHELL_TASKS + BLOCKING_HEADROOM;
 /// The pool itself is not partitioned, so this is headroom, not a reservation.
 pub const BLOCKING_HEADROOM: usize = 16;
 
-/// Most shell tasks admitted at once, and the largest accepted `LAJUSH_MAX_SHELL_TASKS`: far more than scripts start, and few enough that one that starts them without end is stopped, as a system's limit of processes stops it.
-pub const MAX_SHELL_TASKS: usize = 1024;
+/// Most shell tasks admitted at once, and the largest accepted `LAJUSH_MAX_SHELL_TASKS`: as many as a Linux system has processes unless told otherwise.
+pub const MAX_SHELL_TASKS: usize = 32_768;
 
-/// Shell tasks admitted at once when `LAJUSH_MAX_SHELL_TASKS` is unset.
-pub const DEFAULT_SHELL_TASKS: usize = MAX_SHELL_TASKS;
+/// Shell tasks admitted at once when `LAJUSH_MAX_SHELL_TASKS` is unset: far more than scripts start, and few enough that one that starts them without end is stopped, as a system's limit of processes stops it.
+pub const DEFAULT_SHELL_TASKS: usize = 8192;
 
 /// The frame limit when `LAJUSH_FRAME_LIMIT` is unset.
 pub const DEFAULT_FRAME_LIMIT: u32 = 16 * 1024 * 1024;
@@ -439,8 +439,8 @@ mod tests {
         };
         assert_eq!(with_cap(&[]), Ok(DEFAULT_SHELL_TASKS));
         assert_eq!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", "1")]), Ok(1));
-        assert_eq!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", "1024")]), Ok(1024));
-        for bad in ["0", "1025", "lots", ""] {
+        assert_eq!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", "32768")]), Ok(MAX_SHELL_TASKS));
+        for bad in ["0", "32769", "lots", ""] {
             assert!(with_cap(&[("LAJUSH_MAX_SHELL_TASKS", bad)]).is_err(), "{bad}");
         }
         assert_eq!(MAX_SHELL_TASKS + BLOCKING_HEADROOM, MAX_BLOCKING_THREADS);
@@ -472,7 +472,7 @@ mod tests {
             ("LAJUSH_DRAIN_MS", "60000"),
             ("LAJUSH_READY_MS", "600000"),
             ("LAJUSH_MAX_CALLS", "1024"),
-            ("LAJUSH_MAX_SHELL_TASKS", "1024"),
+            ("LAJUSH_MAX_SHELL_TASKS", "32768"),
         ])
         .unwrap();
         assert_eq!((c.timeout.get(), c.drain, c.ready, c.max_calls), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY, MAX_CALLS));
@@ -527,7 +527,7 @@ mod tests {
             ("LAJUSH_PIPE", PIPE_PREFIX),
             ("LAJUSH_CORE_IDLE_MS", "0"),
             ("LAJUSH_MAX_SHELL_TASKS", "0"),
-            ("LAJUSH_MAX_SHELL_TASKS", "1025"),
+            ("LAJUSH_MAX_SHELL_TASKS", "32769"),
             ("LAJUSH_MAX_SHELL_TASKS", "many"),
             ("LAJUSH_MAX_SHELL_TASKS", ""),
         ] {

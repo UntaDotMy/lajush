@@ -846,10 +846,10 @@ fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) ->
     }
 }
 
-/// Filters standard input to standard output; returns the status.
+/// Filters standard input to standard output; returns the status. @param context: the running command. @param plan: what becomes of each byte.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, plan: &Plan) -> u8 {
     let mut out = BufWriter::with_capacity(CHUNK, context.stdout());
-    let result = filter(&mut context.stdin(), plan, &mut out).and_then(|()| out.flush().map_err(Failure::Write));
+    let result = filter(&mut crate::stop::Watched(context.stdin()), plan, &mut out).and_then(|()| out.flush().map_err(Failure::Write));
     match result {
         Ok(()) => 0,
         Err(Failure::Read(e)) => {

@@ -41,6 +41,8 @@ mod job_control;
 mod parsing;
 mod prompts;
 mod readline;
+mod restricted;
+mod session;
 mod state;
 mod traps;
 
@@ -104,6 +106,14 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// `$?` when a signal ended the shell, which its `EXIT` trap sees, as in bash.
     #[cfg_attr(feature = "serde", serde(skip))]
     status_when_ended: Option<u8>,
+
+    /// Whether a login shell has followed the file it follows when it's left.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    has_logged_out: bool,
+
+    /// Whether the shell runs the files it reads when it starts, of which an error ends one alone.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    is_starting: bool,
 
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
@@ -210,6 +220,34 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
 
 impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
     fn clone(&self) -> Self {
+        self.copy_with(self.jobs.for_subshell())
+    }
+}
+
+impl<SE: extensions::ShellExtensions> Shell<SE> {
+    /// Returns a copy of the shell for a subshell, as `clone` does. The copy takes room on the
+    /// stack only while it's made, for a shell takes kilobytes and its subshells nest.
+    #[inline(never)]
+    #[must_use]
+    pub fn to_subshell(&self) -> Box<Self> {
+        Box::new(self.clone())
+    }
+
+    /// Returns a copy of the shell for a subshell that doesn't list this shell's jobs. As in
+    /// bash, only a command or process substitution, and `jobs` as a stage of a pipeline, list
+    /// them. The time it takes doesn't depend on how many jobs there are.
+    #[inline(never)]
+    #[must_use]
+    pub(crate) fn to_subshell_without_jobs(&self) -> Box<Self> {
+        Box::new(self.copy_with(self.jobs.for_subshell_without_jobs()))
+    }
+
+    /// Returns a copy of the shell for a subshell.
+    ///
+    /// # Arguments
+    ///
+    /// * `jobs` - The jobs the subshell knows.
+    fn copy_with(&self, jobs: crate::jobs::JobManager) -> Self {
         Self {
             error_formatter: self.error_formatter.clone(),
             process_launcher: self.process_launcher.clone(),
@@ -222,6 +260,8 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             failed_at: None,
             status_before_return: self.status_before_return,
             status_when_ended: None,
+            has_logged_out: self.has_logged_out,
+            is_starting: self.is_starting,
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
@@ -229,7 +269,7 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             env: self.env.clone(),
             funcs: self.funcs.clone(),
             options: self.options.clone(),
-            jobs: self.jobs.for_subshell(),
+            jobs,
             aliases: self.aliases.clone(),
             last_exit_status: self.last_exit_status,
             last_exit_status_change_count: self.last_exit_status_change_count,
@@ -264,16 +304,6 @@ impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
             depth: self.depth + 1,
             command_number: self.command_number,
         }
-    }
-}
-
-impl<SE: extensions::ShellExtensions> Shell<SE> {
-    /// Returns a copy of the shell for a subshell, as `clone` does. The copy takes room on the
-    /// stack only while it's made, for a shell takes kilobytes and its subshells nest.
-    #[inline(never)]
-    #[must_use]
-    pub fn to_subshell(&self) -> Box<Self> {
-        Box::new(self.clone())
     }
 
     /// Returns a copy of the shell that's a main shell itself, not a subshell of this one. A

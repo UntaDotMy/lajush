@@ -661,7 +661,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     let mut status = 0;
     for name in &o.files {
         let result = if name == "-" {
-            cut(&mut context.stdin(), o, &mut out)
+            cut(&mut crate::stop::Watched(context.stdin()), o, &mut out)
         } else if let Some(mut file) = named_stream(context, name) {
             cut(&mut file, o, &mut out)
         } else {

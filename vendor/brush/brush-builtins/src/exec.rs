@@ -116,6 +116,13 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             context.shell.replace_open_files(fds.into_iter());
             return Ok(ExecutionResult::success());
         }
+        if context.shell.options().restricted_shell {
+            return Err(brush_core::ErrorKind::Restricted.into());
+        }
+
+        if context.shell.options().interactive && !context.shell.is_subshell() {
+            let _ = context.shell.save_history();
+        }
 
         let mut result = match self.run(&mut context).await? {
             Ran::Done(result) => {

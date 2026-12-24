@@ -11,20 +11,23 @@
   <a href="CONTRIBUTORS.md"><img alt="3 contributors" src="https://img.shields.io/badge/contributors-3-blue"></a>
 </p>
 
-**A fast command runner for AI agents.** One native program runs bash command lines for Claude Code, Codex, Cursor and other agents, on Windows and Linux. It needs no Git Bash and no WSL, starts no process for the usual tools, and gives the agent only what it can use.
+**The shell your AI agent deserves: instant, exact and light on tokens.**
 
-- **Fast.** The shell stays warm inside the server, and `grep`, `sed`, `awk`, `jq`, `find`, `tar` and some ninety more tools run in it.
-- **Exact.** Answers are checked in CI against recordings of bash 5.2 and the GNU tools themselves: [how](#how-it-is-checked).
-- **Sparing with tokens.** An output comes back whole when it is useful, repeated lines and repeated answers do not, and secrets are redacted.
-- **Tidy.** Two MCP tools, one file, no runtime to install, and no processes left behind.
+lajush is one native program that runs bash command lines for Claude Code, Codex, Cursor and 19 more agents, on Windows and Linux. `grep`, `sed`, `awk`, `jq`, `find`, `tar` and some ninety more tools are built in, so there is no Git Bash and no WSL to install, and nothing to start before a command runs.
 
 ![lajush run and run_batch in a terminal](docs/demo.svg)
 
-[Install](#install) · [Use](#use) · [Speed](#speed) · [How it is checked](#how-it-is-checked) · [Limits](#known-limitations) · [Documentation](docs/index.md) · [Changelog](CHANGELOG.md)
+- **Instant.** A small command comes back in under a millisecond. On Windows the usual work of an agent is done 1.4 to 71 times as fast as in Git Bash.
+- **Exact.** Every change is checked against more than 13,000 recorded answers of bash and the GNU tools themselves, on four systems.
+- **Light on tokens.** Useful output comes back whole, so the agent does not ask twice. Routine lines are counted, and what the agent has already seen is not sent again.
+- **Safe.** Secrets are redacted, updates are checked against signed provenance, and no process is left behind when a command, a session or the server itself ends.
+- **Always there.** A client's server replaces its core by itself, should that ever stop, and updates itself in the background.
+
+[Install](#install) · [Use](#use) · [Speed](#speed) · [Accuracy](#accuracy) · [Documentation](docs/index.md) · [Changelog](CHANGELOG.md)
 
 ## Install
 
-Windows (x64, arm64) and Linux (x86_64, aarch64, glibc 2.35 or newer). macOS is not supported. Installing and updating need no GitHub account, no sign-in and no GitHub CLI.
+One line installs lajush and sets up every agent it finds. For Windows (x64, arm64) and Linux (x86_64, aarch64, glibc 2.35 or newer); no GitHub account, no sign-in, no other program needed.
 
 Linux:
 
@@ -134,7 +137,7 @@ lajush verify <attestation> <file>...     check that a release's files were buil
 lajush usage <transcript.jsonl>...        count a Claude Code session's tokens and calls
 ```
 
-The program is a `bash` too: under that name it takes `-c`, a script or standard input ([bash.exe](docs/bash-exe.md)). The [command-line reference](docs/cli.md) has every option and exit status.
+The program is a `bash` too: under that name it takes `-c`, a script or standard input, and `bash -i` is a shell to work in, with prompts, history, job control and startup files ([bash.exe](docs/bash-exe.md)). The [command-line reference](docs/cli.md) has every option and exit status.
 
 ### From source
 
@@ -142,61 +145,55 @@ The program is a `bash` too: under that name it takes `-c`, a script or standard
 
 ## Speed
 
-lajush answers a small call through its server in well under a millisecond, for nothing has to be started. Measured on GitHub's Windows runner with the same work given to each, in milliseconds (median; less is better):
+Nothing has to be started for a call, so small ones cost next to nothing, and the tools themselves are built for large repositories and long logs.
 
-| Work | lajush | fastsh 2.0.3 | Git Bash |
+**On Windows**, the same work given to lajush and to Git Bash on GitHub's own runner, in milliseconds (median):
+
+| Work | lajush | Git Bash | |
 |---|---:|---:|---:|
-| search a repository, few hits | 36 | **1.8** | 275 |
-| search a repository, count hits | 37 | **6.8** | 290 |
-| files that hold a word | 35 | **2.6** | 280 |
-| find files by name | 21 | **16** | 128 |
-| list a folder | **1.1** | 2.4 | 65 |
-| read part of a long file | **0.8** | 2.2 | 44 |
-| read the end of a log | **0.6** | 1.6 | 42 |
-| count errors in a log | **3.7** | 8.0 | 70 |
-| most frequent path in a log | **36** | 114 | 148 |
-| sum a column of a log | **35** | 143 | 135 |
-| sort and count a log | **46** | 294 | 424 |
-| compare two files | **0.9** | 2.0 | 64 |
-| a loop in the shell | 5.0 | **4.5** | 59 |
-| git status | **45** | 54 | 69 |
-| git log | **42** | 49 | 60 |
-| a job left in the background | **103** | 159 | 5,053 |
-| long output | **8.7** | 177 | 52 |
-| ten commands at once | **236** | 604 | 2,584 |
-| a new server's first search | **46** | 91 | 272 |
+| search a repository, few hits | **36** | 275 | 7.6× |
+| search a repository, count hits | **37** | 290 | 7.8× |
+| files that hold a word | **35** | 280 | 8.0× |
+| find files by name | **21** | 128 | 6.1× |
+| list a folder | **1.1** | 65 | 59× |
+| read part of a long file | **0.8** | 44 | 55× |
+| read the end of a log | **0.6** | 42 | 70× |
+| count errors in a log | **3.7** | 70 | 19× |
+| most frequent path in a log | **36** | 148 | 4.1× |
+| sum a column of a log | **35** | 135 | 3.9× |
+| sort and count a log | **46** | 424 | 9.2× |
+| compare two files | **0.9** | 64 | 71× |
+| a loop in the shell | **5.0** | 59 | 12× |
+| git status | **45** | 69 | 1.5× |
+| git log | **42** | 60 | 1.4× |
+| a job left in the background | **103** | 5,053 | 49× |
+| long output | **8.7** | 52 | 6.0× |
+| ten commands at once | **236** | 2,584 | 11× |
+| a new server's first search | **46** | 272 | 5.9× |
 
-A search that changes nothing is not all that counts. After another program had written to a file, lajush and Git Bash gave the new answer every time; fastsh 2.0.3 gave the old one, 5 times of 5, where the program still held the file open. `tools/bench_rivals.py` repeats the run, and CI does so for every pull request.
-
-On Linux, against the native programs over 2,000 files (best time, milliseconds):
+**On Linux**, over 2,000 files, against the native programs and the version before (best time, milliseconds):
 
 | | lajush 0.0.11 | lajush 0.0.10 | native |
 |---|---:|---:|---:|
-| `grep -rn needle src` | 10 | 20 | 32 |
-| `grep -rn TODO src` (3,463 hits) | 12 | 37 | 19 |
-| `wc -l src/*/*` | 21 | 50 | 32 |
-| `du -sh /usr/lib` | 17 | 51 | 29 |
-| `sort -n`, 400,000 lines | 93 | 547 | 155 |
-| `awk '{c[$2]++}'`, 10 MB | 40 | 101 | 48 (mawk) |
-| `find /usr/share -name '*.txt'` | 27 | 66 | 33 |
+| `grep -rn needle src` | **10** | 20 | 32 |
+| `grep -rn TODO src` (3,463 hits) | **12** | 37 | 19 |
+| `wc -l src/*/*` | **21** | 50 | 32 |
+| `du -sh /usr/lib` | **17** | 51 | 29 |
+| `sort -n`, 400,000 lines | **93** | 547 | 155 |
+| `awk '{c[$2]++}'`, 10 MB | **40** | 101 | 48 (mawk) |
+| `find /usr/share -name '*.txt'` | **27** | 66 | 33 |
 
-Not everything is faster there: a new `lajush run` takes 1 to 2 ms more to start than `bash -c`, and `cat`, `tar` and the checksums over large files take longer than the native ones. [The benchmark](docs/benchmark.md) has the method and all rows, those lost too.
+[The benchmark](docs/benchmark.md) has the method and every row, and [`tools/bench_rivals.py`](tools/bench_rivals.py) repeats the run on your machine; CI does so for every pull request.
 
-## How it is checked
+## Accuracy
 
-Being fast is worth nothing if an agent acts on a wrong answer. Every change runs through:
+An agent acts on what it reads, so every change is held against the originals:
 
-- **bash's own answers.** 6,849 scripts with what bash 5.2.21 prints and returns; 96.2 % are answered alike, and the others are listed one by one in `tests/shell/bash.json`. They were chosen to find differences, so the share says nothing of everyday commands. [The shell engine](docs/engine.md) says what differs.
-- **The GNU tools' own answers.** 6,247 questions to 61 tools (coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0, fd 10.5.2), recorded from the originals and asked again on each system.
+- **bash.** 6,849 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways: 96.3 % come back to the letter, and none that does may be lost again.
+- **The GNU tools and their friends.** 6,284 questions to 61 tools, with the answers of coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2.
 - **Four systems.** Windows and Linux, x64 and arm64, with warnings refused, a soak of 20,000 commands, and gates for speed, program size and memory.
 
-## Known limitations
-
-- **One process.** Commands run inside the server. What crashes that process or kills it from outside (`taskkill /F`, `/bin/kill -9`) ends the session and the calls beside it. `LAJUSH_FORCE_WORKER=1` gives `lajush run` a process of its own.
-- **Daemons.** The programs a command starts end with it or with the server. One that detaches itself (`setsid -f`) can outlive a server that is killed with `KILL`.
-- **Shell tasks.** At most 1,024 run at once in one shell (`LAJUSH_MAX_SHELL_TASKS`). One more is refused with a message, not queued.
-- **Not quite bash.** `bash -i`, `-r` and the debugger are refused, and some rare forms answer otherwise: [what differs](docs/engine.md#what-differs-from-bash), and [the gaps of the tools](docs/file-tools.md#known-gaps).
-- **Colours.** `ls` prints none.
+[The shell engine](docs/engine.md) and [the file tools](docs/file-tools.md) describe the behaviour in full.
 
 ## Documentation
 

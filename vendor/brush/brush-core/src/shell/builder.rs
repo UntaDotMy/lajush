@@ -23,8 +23,8 @@ impl<SE: extensions::ShellExtensions, S: shell_builder::IsComplete> ShellBuilder
         // Construct the shell.
         let mut shell = Shell::new(options)?;
 
-        // Load profiles/configuration (and then history), unless skipped. Callers that skip
-        // both are expected to call `load_config` themselves before needing history.
+        // Load profiles/configuration, unless skipped. A caller that is to know whether they end
+        // the shell skips both, and calls `load_config` itself.
         if !profile.skip() || !rc.skip() {
             shell.load_config(&profile, &rc).await?;
         }
@@ -261,6 +261,8 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             failed_at: None,
             status_before_return: 0,
             status_when_ended: None,
+            has_logged_out: false,
+            is_starting: false,
             status_before_trap: None,
             open_files: openfiles::OpenFiles::default(),
             working_dir: PathBuf::default(),

@@ -357,6 +357,11 @@ fn resolve(io: &Io, here: &mut Option<Real>, name: &str, how: How) -> io::Result
     if how.then_follows { walk(Real::default(), real.path().as_os_str(), how.need, true) } else { Ok(real) }
 }
 
+/// A path without links, however little of it is there. @param path: it, from the root on.
+pub(crate) fn unlinked(path: &Path) -> PathBuf {
+    walk(Real::default(), path.as_os_str(), Need::Nothing, true).map_or_else(|_| path.to_owned(), |real| real.path())
+}
+
 /// Goes through a path name by name. On Windows the names of what is there are then those that the folders have: `RUNNER~1` and other letters find it as well.
 /// @param at: where a relative one begins; @param name: the path; @param need: what has to be there; @param follows: whether links are followed.
 fn walk(mut at: Real, name: &OsStr, need: Need, follows: bool) -> io::Result<Real> {

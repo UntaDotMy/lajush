@@ -542,10 +542,10 @@ fn no_zombie_stays() {
     }
 }
 
-/// A core that dies cannot end what it started; the relay above it does.
+/// A core that dies cannot end what it started; the relay above it does, answers what the core left unanswered, and starts another.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_core_that_dies_leaves_no_program() {
+fn a_core_that_dies_leaves_no_program_and_is_replaced() {
     let dir = scratch("relay_dies");
     let program = dir.join("lajush.exe");
     std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &program).unwrap();
@@ -562,9 +562,20 @@ fn a_core_that_dies_leaves_no_program() {
     let cores = relay_core_pids(relay);
     let [core] = cores[..] else { panic!("no core of its own: {cores:?} {:?}", c.stderr.lock().unwrap()) };
     assert_eq!(processes_with(&time).len(), 2);
+    let open = c.start_call(json!({"command": format!("/bin/sleep {time}")}));
+    while processes_with(&time).len() < 3 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     kill_pid(core);
-    assert!(c.exited_within(Duration::from_secs(5)), "the relay is still up");
+    let (text, error) = result_of(&c.reply(open));
+    assert!(error && text.contains("killed or crashed while this ran"), "{text}");
+    let (text, error) = c.call(json!({"command": "echo again $((6 * 7))"}));
+    assert_eq!((mask(&text).as_str(), error), ("again 42\n[exit 0 · N ms]", false));
     assert_eq!(processes_with(&time), Vec::<String>::new(), "left behind");
+    let cores = relay_core_pids(relay);
+    assert!(!cores.contains(&core) && cores.len() == 1, "{core}: {cores:?}");
+    c.close_stdin();
+    assert!(c.exited_within(Duration::from_secs(5)), "the relay is still up");
 }
 
 /// The C library keeps freed memory, which makes every program the server then starts slower. The commands held 55 to 124 MiB before.
@@ -1538,6 +1549,39 @@ fn shared_clients_reach_one_core() {
         std::thread::sleep(Duration::from_millis(200));
     };
     assert!(free, "the core still serves {pipe}");
+}
+
+/// A shared core that dies takes no client along: each is told what became of its calls, and its next one starts a new core for all.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shared_core_that_dies_is_replaced() {
+    let dir = scratch("shared_dies");
+    let pipe = dir.join("core.sock").to_string_lossy().into_owned();
+    let vars = [("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe.as_str()), ("LAJUSH_CORE_IDLE_MS", "1000")];
+    let cwd = dir.to_str().unwrap();
+    let mut a = Client::start_env_in(0, &vars, Some(&dir));
+    let mut b = Client::start_env(0, &vars);
+    for c in [&mut a, &mut b] {
+        let (text, _) = c.call(json!({"command": "echo first"}));
+        assert_eq!(mask(&text), "first\n[exit 0 · N ms]");
+    }
+    let open = a.start_call(json!({"command": "echo > started; sleep 60", "cwd": cwd}));
+    while !dir.join("started").exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let folders = std::fs::read_dir("/proc").unwrap().flatten();
+    let cores: Vec<u32> = folders
+        .filter(|f| std::fs::read_to_string(f.path().join("cmdline")).is_ok_and(|line| line.split('\0').skip(1).eq(["core", &pipe, ""])))
+        .map(|f| f.file_name().to_string_lossy().parse().unwrap())
+        .collect();
+    let [core] = cores[..] else { panic!("not one core: {cores:?}") };
+    kill_pid(core);
+    let (text, error) = result_of(&a.reply(open));
+    assert!(error && text.contains("killed or crashed while this ran"), "{text}");
+    for (c, folder) in [(&mut a, cwd), (&mut b, "")] {
+        let (text, error) = c.call(json!({"command": "echo again; pwd"}));
+        assert!(!error && text.starts_with(&format!("again\n{folder}")), "{text}");
+    }
 }
 
 /// Each client of a shared core runs as many commands at once as its own

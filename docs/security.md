@@ -25,5 +25,5 @@ lajush executes shell commands requested by a local user or agent client. It is 
 - Pin a release and verify checksums and build-provenance attestations for controlled environments; keep the GitHub CLI installed, signed in and current, since installation and updates fail closed without it.
 - Keep bearer tokens out of repositories, command lines and logs.
 - Treat retained complete-output files as potentially sensitive. With redaction on they hold the redacted stream; with `LAJUSH_REDACT_SECRETS=off` they hold the exact output.
-- For Windows `lajush run`, use `LAJUSH_FORCE_WORKER=1` where crash isolation is more important than cold latency. MCP execution has no worker option.
+- For Windows `lajush run`, use `LAJUSH_FORCE_WORKER=1` where crash isolation is more important than cold latency. In the MCP server a crash ends the calls that run, and the next one gets a new core.
 - Report vulnerabilities through the process in `SECURITY.md`.

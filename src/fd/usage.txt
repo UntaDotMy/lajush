@@ -44,6 +44,8 @@ What to do with them:
   -q, --quiet                Write nothing; the status says whether there is one
   -l, --list-details         Write them as ls -l does
       --format <fmt>         Write each by a template
+  -c, --color <when>         Whether names have colors: auto, always, never
+      --hyperlink[=<when>]   Whether names are links to the files: auto, always, never
       --path-separator <s>   Write this for each /
       --strip-cwd-prefix[=<when>]  Whether ./ is left out: auto, always, never
       --show-errors          Say what cannot be read

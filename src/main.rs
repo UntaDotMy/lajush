@@ -18,12 +18,16 @@ fn main() -> ExitCode {
     lajush::startup_trace::mark("main");
     let mut argv = std::env::args_os();
     let argv0 = argv.next().unwrap_or_default();
-    let args: Vec<OsString> = argv.collect();
+    let mut args: Vec<OsString> = argv.collect();
+    let is_to_itself = args.first().is_some_and(|first| first == lajush::self_exe::TO_ITSELF);
+    if is_to_itself {
+        args.remove(0);
+    }
     // The versioned install's launcher: a process started from the launcher
     // or a stale versioned binary runs the version the pointer names
     // instead, so every new process is current. A shell's name is passed
     // on as the first argument, so the current version still runs as it.
-    let shell = lajush::bash_cli::shell_name(std::path::Path::new(&argv0));
+    let shell = lajush::bash_cli::shell_name(std::path::Path::new(&argv0)).filter(|_| !is_to_itself);
     let first = args.first().and_then(|a| a.to_str());
     // The relay and the rollback own the install layout, so they run in
     // the binary the user invoked — the newest code — instead of the
@@ -40,24 +44,12 @@ fn main() -> ExitCode {
         std::process::exit(code);
     }
     lajush::startup_trace::mark("shim-done");
-    // Copied as bash.exe: bash's command line, for tools that run Git Bash.
-    // Calls lajush makes to itself (a worker, a command under `timeout`) keep
-    // their meaning whatever the binary is named.
-    // A bundled command is run by starting this program again with its name
-    // first (`bash.exe seq 2`; Windows has no separate argv[0]); bash would
-    // only fail there, finding no script of that name.
-    // `bash`/`sh` first: the `bash` built-in starts this program again so.
-    // A bundled command does not start lajush again; anything else may.
     if !first.is_some_and(lajush::bundled::is_bundled) {
         lajush::self_exe::remember();
     }
-    let relaunched = |a: &str| lajush::bundled::is_bundled(a) || lajush::bash_cli::SHELL_NAMES.contains(&a);
-    let internal =
-        first.is_some_and(|a| matches!(a, "worker" | "core" | "timeout-run") || (relaunched(a) && !std::path::Path::new(a).exists()));
-    if !internal && lajush::bash_cli::invoked_as_bash(std::path::Path::new(&argv0)) {
+    if let Some(name) = shell {
         lajush::job::keep_std_handles_private();
-        let name = std::path::Path::new(&argv0).file_stem().and_then(|s| s.to_str()).unwrap_or("bash").to_ascii_lowercase();
-        return ExitCode::from(lajush::bash_cli::main(&name, &args));
+        return ExitCode::from(lajush::bash_cli::main(name, &args));
     }
     // `bash`/`sh` run in a shell: lajush starts itself so (see
     // lajush::bash_cli::SHELL_NAMES).

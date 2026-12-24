@@ -46,6 +46,12 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EnableCommand {
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
         let mut result = ExecutionResult::success();
+        if (self.shared_object_path.is_some() || self.remove_loaded_builtin)
+            && context.shell.options().restricted_shell
+        {
+            writeln!(context.stderr(), "{}: restricted", context.command_name)?;
+            return Ok(ExecutionResult::general_error());
+        }
 
         if !self.names.is_empty() {
             if let Some(path) = &self.shared_object_path {

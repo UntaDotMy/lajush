@@ -4,6 +4,9 @@ use itertools::Itertools;
 
 use brush_core::{ExecutionResult, builtins, variables};
 
+/// How `set` is used, as its other wrong options have it.
+const USAGE: &str = "set [-abefhkmnprtuvxBCEHPT] [+abefhkmnprtuvxBCEHPT] [-o [opt]] [+o [opt]] [positional_args ...]";
+
 /// Manage set-based shell options.
 #[derive(winnow_args::Args)]
 #[arg(
@@ -63,7 +66,7 @@ enum SetOption {
 
     /// Restricted mode.
     #[arg(short = 'r', plus = 'r')]
-    Restricted(#[expect(dead_code, reason = "restricted mode is not implemented")] bool),
+    Restricted(bool),
 
     /// Exit after one command.
     #[arg(short = 't', plus = 't')]
@@ -138,9 +141,14 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for SetCommand {
                 SetOption::Monitor(on) => options.enable_job_control = *on,
                 SetOption::Noexec(on) => options.do_not_execute_commands = *on,
                 SetOption::Privileged(on) => options.real_effective_uid_mismatch = *on,
-                // shortcut: restricted mode isn't implemented, so -r and +r are accepted and
-                // change nothing; set the option here once brush-core has one.
-                SetOption::Restricted(_) => {}
+                SetOption::Restricted(true) => context.shell.restrict()?,
+                SetOption::Restricted(false) if options.restricted_shell => {
+                    let command = &context.command_name;
+                    writeln!(context.stderr(), "{command}: +r: invalid option")?;
+                    writeln!(context.stderr(), "{command}: usage: {USAGE}")?;
+                    return Ok(ExecutionResult::general_error());
+                }
+                SetOption::Restricted(false) => (),
                 SetOption::Onecmd(on) => options.exit_after_one_command = *on,
                 SetOption::Nounset(on) => options.treat_unset_variables_as_error = *on,
                 SetOption::Verbose(on) => options.print_shell_input_lines = *on,

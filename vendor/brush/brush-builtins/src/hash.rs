@@ -92,6 +92,12 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
         } else if self.names.is_empty() {
             self.list(&context)?;
         } else if let Some(path) = &self.path_to_use {
+            if context.shell.options().restricted_shell
+                && path.to_string_lossy().contains(std::path::is_separator)
+            {
+                writeln!(context.stderr(), "{cmd}: {}: restricted", path.display())?;
+                return Ok(ExecutionResult::general_error());
+            }
             // The shell's working directory is its own state, not the process's, so a
             // relative path is resolved against it before it's inspected -- but reported as given.
             let is_dir = context.shell.absolute_path(path).is_dir();

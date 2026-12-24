@@ -607,7 +607,7 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
                 false
             }
             None => {
-                if let Err(e) = Watched(context.stdin()).read_to_end(&mut bytes) {
+                if let Err(e) = Watched(crate::stop::Watched(context.stdin())).read_to_end(&mut bytes) {
                     let _ = writeln!(context.stderr(), "wc: -: read error: {}", os_error_text(&e));
                     *status = 1;
                     return None;
@@ -672,7 +672,7 @@ fn count_input<SE: ShellExtensions>(
     if name == "-" {
         let (counts, error) = match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
             Some(mut file) => count_file(&mut file, want),
-            None => count_stream(&mut context.stdin(), want),
+            None => count_stream(&mut crate::stop::Watched(context.stdin()), want),
         };
         return Ok((counts, error.map(|e| os_error_text(&e))));
     }

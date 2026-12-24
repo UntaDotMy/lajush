@@ -33,14 +33,13 @@ pub(crate) struct Here {
 impl Here {
     /// What this thread does.
     pub(crate) fn now() -> Self {
-        let mut here = HERE.with_borrow(Clone::clone);
-        here.within.extend(Within::now());
-        here
+        Self { within: Within::now(), ..HERE.with_borrow(Clone::clone) }
     }
 
     /// Makes this what the thread does, until the answer is dropped.
     pub(crate) fn enter(self) -> Before {
-        Before(HERE.replace(self))
+        let within = self.within.clone().enter();
+        Before(HERE.replace(self), within)
     }
 
     /// Runs a future as what this thread does, until it is over or told to stop; that ends it wherever it waits, before the end of a killed program wakes it into its next command. What a stopped shell gives does not count: a part of it that was stopped first ends the rest with an error.
@@ -89,7 +88,7 @@ impl Here {
 }
 
 /// What a thread did before [`Here::enter`].
-pub(crate) struct Before(Here);
+pub(crate) struct Before(Here, #[expect(dead_code, reason = "dropping it does it")] brush_core::signals::Before);
 
 impl Drop for Before {
     fn drop(&mut self) {
@@ -139,7 +138,7 @@ impl<T: Read> Read for Watched<T> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         check();
         let read = self.0.read(buf);
-        if matches!(read, Ok(0)) {
+        if matches!(read, Ok(0) | Err(_)) {
             check();
         }
         read

@@ -284,6 +284,8 @@ impl ProcessLauncher for Launcher {
 
     /// This program, as `bash`.
     fn script_shell(&self) -> Option<Interpreter> {
-        Some(Interpreter { program: crate::self_exe::path().ok()?, args: vec!["bash".to_owned()] })
+        let program = crate::self_exe::path().ok()?;
+        let args = crate::self_exe::before_arguments(&program).iter().chain(&["bash"]).map(ToString::to_string).collect();
+        Some(Interpreter { program, args })
     }
 }

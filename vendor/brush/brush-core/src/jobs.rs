@@ -1,6 +1,5 @@
 //! Job management
 
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt::Display;
 use std::sync::Arc;
@@ -33,6 +32,10 @@ pub struct JobManager {
 
     /// Whether the shell is a command or process substitution, or part of one.
     is_substitution: bool,
+
+    /// How many jobs of the list were looked at for news, and when the shell had last waited by
+    /// then. For the host to keep.
+    pub looked_at: (usize, Option<Instant>),
 }
 
 /// A job of the shell that a subshell comes from. A forked bash still lists its
@@ -49,7 +52,7 @@ pub struct InheritedJob {
     pub is_prev: bool,
 
     /// The command line of the job.
-    pub command_line: String,
+    pub command_line: Arc<str>,
 
     /// What the host knows of the job.
     pub info: Arc<dyn tasks::JobInfo>,
@@ -178,10 +181,19 @@ impl JobManager {
             })
         });
         Self {
-            jobs: Vec::new(),
             inherited: self.inherited.iter().cloned().chain(own).collect(),
+            ..self.for_subshell_without_jobs()
+        }
+    }
+
+    /// Returns a job manager for a subshell that doesn't list the jobs of its parent.
+    pub(crate) fn for_subshell_without_jobs(&self) -> Self {
+        Self {
+            jobs: Vec::new(),
+            inherited: Vec::new(),
             last_background: self.last_background.clone(),
             is_substitution: self.is_substitution,
+            looked_at: (0, None),
         }
     }
 
@@ -211,12 +223,6 @@ impl JobManager {
     pub fn is_last_background(&self, info: &Arc<dyn tasks::JobInfo>) -> bool {
         let last = self.last_background.as_ref();
         last.is_some_and(|last| Arc::ptr_eq(last, info))
-    }
-
-    /// Forgets the jobs of the shell this one is a subshell of. As in bash, only a command or
-    /// process substitution, and `jobs` as a stage of a pipeline, list them.
-    pub(crate) fn forget_inherited(&mut self) {
-        self.inherited.clear();
     }
 
     /// Returns the jobs of the shell this one is a subshell of, as they were when it
@@ -404,7 +410,7 @@ pub struct Job {
     pub id: usize,
 
     /// The command line of the job.
-    pub command_line: String,
+    pub command_line: Arc<str>,
 
     /// The current operational state of the job.
     pub state: JobState,
@@ -443,7 +449,7 @@ impl Job {
     /// * `children` - The job's known child processes.
     /// * `command_line` - The command line of the job.
     /// * `state` - The current operational state of the job.
-    pub(crate) fn new<I>(tasks: I, command_line: String, state: JobState) -> Self
+    pub(crate) fn new<I>(tasks: I, command_line: Arc<str>, state: JobState) -> Self
     where
         I: IntoIterator<Item = JobTask>,
     {
@@ -463,16 +469,6 @@ impl Job {
             is_unmarked: false,
             result: None,
         }
-    }
-
-    /// Returns a pid-style string for the job.
-    pub fn to_pid_style_string(&self) -> String {
-        let display_pid = self
-            .representative_pid()
-            .map_or(Cow::Borrowed("<pid unknown>"), |pid| {
-                Cow::Owned(pid.to_string())
-            });
-        std::format!("[{}]{}\t{}", self.id, self.annotation, display_pid)
     }
 
     /// Returns the annotation of the job.

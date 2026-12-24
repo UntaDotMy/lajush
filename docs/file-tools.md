@@ -99,7 +99,7 @@ Differences from GNU 3.12: names and values in messages stand between `'`, not c
 | `diff` | Every option of GNU diffutils 3.12 but `-l`: see [`diff` and `cmp`](#diff-and-cmp). |
 | `dos2unix`, `unix2dos` | Files in place, or a filter without files; `-q`. A file with a NUL byte is skipped. |
 | `du` | Every option of GNU coreutils 9.12, folders in the order GNU lists them, however deep they are; CI replays its recorded answers. Several folders are read at a time, which changes nothing but the time it takes. On Windows a file's size on disk is what the drive says (compressed and sparse files take less), a file of several names counts once, and a junction is a link: it is counted and not entered. The sizes are those in the folder's entry, which Windows brings up to date when a file that is open for writing is closed. |
-| `fd` | Every option of fd 10.5.2, with its statuses and messages (not the usage line below them); CI replays its recorded answers. Results come in path order, and `-x` runs commands at the same time but writes what they say in that order. `--color=always` writes no colors, and `--hyperlink` goes to the system's `fd`. |
+| `fd` | Every option of fd 10.5.2, with its statuses and messages (not the usage line below them); CI replays its recorded answers. Results come in path order, and `-x` runs commands at the same time but writes what they say in that order. Names have colors (`-c`, `LS_COLORS`, `NO_COLOR`) and links (`--hyperlink`) where fd gives them: on a terminal, or where they are asked for. |
 | `file` | The kinds agents meet: text and its line ends, scripts, common images, archives and programs, devices, pipes and sockets; anything else is `data`. `-b`, `-i`, `-L`, `-h`. |
 | `iconv` | `-f`, `-t`, `-c`, `-l`, `//IGNORE`, `//TRANSLIT`, the WHATWG encodings and UTF-16/32. `latin1` reads as windows-1252. |
 | `ln`, `link` | Every option of GNU coreutils 9.12. On Windows a link's target is written with `\`, without which Windows cannot follow it, and `readlink` shows it with `/`; without the right to make symbolic links (Developer Mode or an administrator) `ln -s` says so. CI replays the recorded answers of these and of the next row. |
@@ -157,10 +157,10 @@ Both do what GNU's do, but for this:
 
 `grep` and `rg` read many files with several threads and write what they find in the order of the files: the output is the same as with one. What is read from a pipe is searched as it comes.
 
-## Known gaps
+## Jobs, devices and bytes
 
 - The ID of a job (`$!`, `jobs -p`) is its program's where the job is one program, a pipeline of them, or a program behind `env`, `nohup`, `command` or as the last command of `( … )`. Anything else has a number of its own, above every process ID, that only lajush's `kill` and `wait` know, also in a later command of the same MCP session.
 - A command that runs inside lajush (`awk`, `jq`, `grep`; a loop of built-ins) has no process to end. It looks for itself whether `kill %1`, a time limit or a cancelled call has ended it, each time it reads or writes and every so often in between, and stops there; a file it had not finished (`sed -i`, `gzip`, `zip`) goes with it.
-- On Linux a program that detaches itself (`setsid -f`, a daemon) goes on after its command, as under bash, and ends with the MCP server, but for a server that is killed with `KILL`. What has to outlive the server belongs to a service manager, such as `systemd-run --user`.
+- On Linux a program that detaches itself (`setsid -f`, a daemon) goes on after its command, as under bash, and ends with the MCP server, however that ends. What has to outlive the server belongs to a service manager, such as `systemd-run --user`.
 - On Windows `/dev/zero`, `/dev/random` and `/dev/urandom` are known as operands of the commands that run inside lajush, but not after `<`: write `cat /dev/zero | …`.
 - `grep` prints a line that is not UTF-8 as it is, as GNU does in the C locale; in a UTF-8 locale GNU says `binary file matches` for it. A NUL byte makes a file binary in both.

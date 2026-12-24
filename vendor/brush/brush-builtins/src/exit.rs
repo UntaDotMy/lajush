@@ -27,6 +27,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExitCommand {
     ) -> Result<brush_core::ExecutionResult, Self::Error> {
         let result = numeric::operand(&context, &self.args)?.status(context.shell);
         let params = &context.params;
+        context.shell.say_goodbye(params);
         Ok(context.shell.leave(result.exit_code, params).await)
     }
 }
