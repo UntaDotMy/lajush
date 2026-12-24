@@ -165,7 +165,7 @@ impl<'a> Crew<'a> {
 struct Told(Instant, Duration);
 impl Drop for Told {
     fn drop(&mut self) {
-        eprintln!("PROBE helper awake {:.2} done {:.2}", self.1.as_secs_f64() * 1e3, self.0.elapsed().as_secs_f64() * 1e3);
+        crate::probe!("PROBE helper awake {:.2} done {:.2}", self.1.as_secs_f64() * 1e3, self.0.elapsed().as_secs_f64() * 1e3);
     }
 }
 
@@ -259,12 +259,12 @@ pub(super) fn search<SE: ShellExtensions>(
             crew.error.fetch_or(walker.error, Ordering::Relaxed);
             crew.add(&mut batch.borrow_mut());
             crew.finish();
-            eprintln!("PROBE walked {:.2}", born.elapsed().as_secs_f64() * 1e3);
+            crate::probe!("PROBE walked {:.2}", born.elapsed().as_secs_f64() * 1e3);
             if is_found && !crew.is_small() {
                 help(scope, &crew, m, &is_helped);
             }
             crew.work(&mut own.borrow_mut());
-            eprintln!("PROBE caller done {:.2}", born.elapsed().as_secs_f64() * 1e3);
+            crate::probe!("PROBE caller done {:.2}", born.elapsed().as_secs_f64() * 1e3);
         });
         if whole.is_none() {
             crew.desk.end();
@@ -272,7 +272,7 @@ pub(super) fn search<SE: ShellExtensions>(
         crew.finish();
     });
     check();
-    eprintln!("PROBE whole {:.2}; sums open meta read search close{}", born.elapsed().as_secs_f64() * 1e3, crate::input::clock::told());
+    crate::probe!("PROBE whole {:.2}; sums open meta read search close{}", born.elapsed().as_secs_f64() * 1e3, crate::input::clock::told());
     if let Some(e) = crew.desk.close() {
         return write_failed(context, &e);
     }

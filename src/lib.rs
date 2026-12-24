@@ -4,6 +4,10 @@
 pub mod awk;
 pub(crate) mod background;
 pub(crate) mod backtrack;
+/// Writes a line of a probe.
+#[macro_export]
+macro_rules! probe { ($($a:tt)*) => { $crate::job::write_stderr_direct(format!("{}\n", format_args!($($a)*)).as_bytes()) } }
+
 mod backup;
 pub mod bash_cli;
 pub mod builtin_io;

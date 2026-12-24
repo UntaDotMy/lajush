@@ -9,13 +9,13 @@ def work(kind, script):
     n = 0
     while time.time() < END:
         with tempfile.TemporaryDirectory(prefix="mvprobe", ignore_cleanup_errors=True) as folder:
-            got = subprocess.run([EXE, "run", "--cap", "0", script], cwd=folder, capture_output=True, stdin=subprocess.DEVNULL)
+            got = subprocess.run([EXE, "run", "--cap", "0", script], cwd=folder, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
         n += 1
         text = (got.stdout + got.stderr).decode("utf-8", "replace")
-        odd = "subdirectory" in text or "PROBE" in text or got.returncode != 0
+        odd = "subdirectory" in text or got.returncode != 0
         with lock:
             seen[kind, "odd" if odd else "usual"] += 1
-            if odd and seen[kind, "odd"] <= 12:
+            if odd and seen[kind, "odd"] <= 20:
                 print("ODD", kind, got.returncode, "|".join(l for l in text.splitlines() if "PROBE" in l or "itself" in l or "cannot move 'd'" in l)[:3000], flush=True)
 threads = [threading.Thread(target=work, args=a) for a in [("one", ROW)] * 5 + [("many", MANY)] * 3]
 [t.start() for t in threads]; [t.join() for t in threads]

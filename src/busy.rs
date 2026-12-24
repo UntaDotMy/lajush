@@ -45,7 +45,7 @@ fn until_free(limit: Duration, from: &Path, to: &Path, act: impl Fn() -> io::Res
     loop {
         let done = act();
         if let Err(e) = &done {
-            eprintln!("PROBE try {from:?} {to:?} raw {:?} held {} after {:?}", e.raw_os_error(), is_held(e, from, to), start.elapsed());
+            crate::probe!("PROBE try {from:?} {to:?} raw {:?} held {} after {:?}", e.raw_os_error(), is_held(e, from, to), start.elapsed());
         }
         match done {
             Err(e) if is_held(&e, from, to) && start.elapsed() < limit => {
