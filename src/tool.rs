@@ -15,6 +15,24 @@ use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 
+/// What opens but cannot be read: the reason, told once.
+struct Refuses(Option<io::Error>);
+
+impl Read for Refuses {
+    /// @param _room: stays as it is.
+    fn read(&mut self, _room: &mut [u8]) -> io::Result<usize> {
+        self.0.take().map_or(Ok(0), Err)
+    }
+}
+
+/// Lets a folder open as on Unix, where only reading it fails; Windows opens none. @param opened: what came of the opening.
+pub(crate) fn folder_opens(opened: io::Result<Box<dyn Read>>) -> io::Result<Box<dyn Read>> {
+    match opened {
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory => Ok(Box::new(Refuses(Some(e)))),
+        other => other,
+    }
+}
+
 /// Opens an input operand when it is called.
 pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 
@@ -145,7 +163,7 @@ impl Io<'_> {
         std::mem::replace(&mut self.stdin, Box::new(io::empty()))
     }
 
-    /// An input operand opened as [`Io::open`] does, and standard output to copy it to.
+    /// An input operand opened as [`Io::open`] does, and standard output to copy it to. A folder opens on every system, as on Unix, and refuses to be read.
     /// @param name: the file, or `-`.
     pub fn open_beside_out(&mut self, name: &str) -> io::Result<(Box<dyn Read + '_>, &mut dyn Write)> {
         let from: Box<dyn Read + '_> = if name == "-" {
@@ -153,7 +171,7 @@ impl Io<'_> {
         } else if let Some(device) = self.device(name) {
             device
         } else {
-            Box::new(Watched(crate::input::open(&self.followed(name))?))
+            folder_opens(crate::input::open(&self.followed(name)).map(|file| Box::new(Watched(file)) as Box<dyn Read>))?
         };
         Ok((from, &mut self.out))
     }
