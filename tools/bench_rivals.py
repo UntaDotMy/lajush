@@ -131,6 +131,98 @@ class Bash:
         """Nothing is left open."""
 
 
+class Changes:
+    """What other programs do to the repository between two calls. Each step has a word of its own that no file held before."""
+
+    def __init__(self, root):
+        """@param root: the repository."""
+        self.folder = root / "src" / "changes"
+        self.folder.mkdir()
+        self.file, self.moved = self.folder / "held.rs", self.folder / "moved.rs"
+        self.log = open(self.folder / "server.log", "ab", buffering=0)
+
+    def begin(self, old):
+        """The files as a server sees them first. @param old: the word they hold."""
+        self.moved.unlink(missing_ok=True)
+        (self.folder / "new.rs").unlink(missing_ok=True)
+        self.file.write_bytes(f"let a = {old};\n".encode())
+
+    def steps(self):
+        """@returns: a list of (name, what is done with the new word, whether the old word is still there)."""
+        return [
+            ("a file is written anew", self.write, False),
+            ("a line is added to a file", self.add, True),
+            ("a file is written anew and keeps its size and time", self.write_same, False),
+            ("a new file", self.create, True),
+            ("a file is deleted", self.delete, False),
+            ("a file is renamed and another takes its name", self.swap, True),
+            ("a program writes to the log that it has open", self.write_log, True),
+        ]
+
+    def write(self, new):
+        """@param new: the new word."""
+        self.file.write_bytes(f"let changed = {new};\n".encode())
+
+    def add(self, new):
+        """@param new: the new word."""
+        with open(self.file, "ab") as file:
+            file.write(f"let b = {new};\n".encode())
+
+    def write_same(self, new):
+        """@param new: the new word."""
+        was = self.file.stat()
+        self.file.write_bytes(f"let a = {new};\n".encode())
+        os.utime(self.file, ns=(was.st_atime_ns, was.st_mtime_ns))
+
+    def create(self, new):
+        """@param new: the new word."""
+        (self.folder / "new.rs").write_bytes(f"let c = {new};\n".encode())
+
+    def delete(self, new):
+        """@param new: a word that is nowhere."""
+        self.file.unlink()
+
+    def swap(self, new):
+        """@param new: the new word."""
+        self.file.rename(self.moved)
+        self.file.write_bytes(f"let a = {new};\n".encode())
+
+    def write_log(self, new):
+        """@param new: the new word."""
+        self.log.write(f"error {new}\n".encode())
+
+    def close(self):
+        """Lets go of the log."""
+        self.log.close()
+
+
+def ask_after_changes(root, servers, order, rounds):
+    """Asks each lane for two words before and at once after each change, as an agent does that has just edited a file.
+    @param root: the repository. @param servers: a lane's server, by name. @param order: the lanes. @param rounds: how often. @returns: a list of (name, right answers by lane, a wrong one by lane)."""
+    changes, results, number = Changes(root), [], 0
+    for name, change, stays in changes.steps():
+        right, wrong = dict.fromkeys(order, 0), {}
+        for _ in range(rounds):
+            for lane in order:
+                number += 1
+                old, new = f"was_{number:06}", f"now_{number:06}"
+                changes.begin(old)
+                command = f"grep -rhoE '(was|now)_{number:06}' src"
+                for _ in range(3):
+                    servers[lane].call(command)
+                change(new)
+                text = servers[lane].call(command)[0]
+                is_new = (new in text) == (name != "a file is deleted")
+                if is_new and (old in text) == stays:
+                    right[lane] += 1
+                else:
+                    wrong[lane] = snippet(text, 200)
+        results.append((name, right, wrong))
+        print("after a change:", name, right, wrong, flush=True)
+    changes.close()
+    return results
+
+
 def is_right(text, failed, patterns):
     """@param text: an answer. @param failed: whether the tool called it an error. @param patterns: what it must hold."""
     return not failed and all(re.search(pattern, text, re.M) for pattern in patterns)
@@ -239,6 +331,7 @@ def main():
         return servers[lane].batch(BATCH)
 
     compare("ten commands at once", "run_batch of 10 × `sleep 0.2`", batch, [rf"\b{1000 + n}\b" for n in range(10)])
+    after = ask_after_changes(root, servers, order, args.rounds)
     used = {lane: memory(exe) for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
     for server in servers.values():
         server.close()
@@ -269,13 +362,16 @@ def main():
     shown += ["", f"{len(results)} pieces of work: " + ", ".join(f"{count} {word}" for word, count in tally.items() if count) + ".",
               "Memory after the work: " + ", ".join(f"{lane} {size:.1f} MB in {number} process(es)" for lane, (size, number) in used.items()) + ".",
               "Processes left 7 s after the servers were closed: " + ", ".join(f"{lane} {number}" for lane, number in left.items()) + ".",
+              "", "Right answers to a search made at once after another program's change:", "",
+              "| change | " + " | ".join(order) + " |", "|---|" + "---:|" * len(order),
+              *(f"| {name} | " + " | ".join(f"{right[lane]} of {args.rounds}" for lane in order) + " |" for name, right, _ in after), "",
               f"Versions: {versions}. Repository: {FOLDERS * FILES:,} files, {facts['bytes']:,} bytes. Median (fastest–slowest) of {args.rounds} rounds in ms, and the bytes of the answer."]
     table = "\n".join(shown) + "\n"
     (out / "rivals.md").write_text(table, encoding="utf-8")
-    (out / "rivals.json").write_text(json.dumps({"versions": versions, "results": results, "memory": used, "left": left}, indent=1), encoding="utf-8")
+    (out / "rivals.json").write_text(json.dumps({"versions": versions, "results": results, "memory": used, "left": left, "after": after}, indent=1), encoding="utf-8")
     sys.stdout.buffer.write(table.encode())
     shutil.rmtree(root, ignore_errors=True)
-    return 1 if tally["wrong"] else 0
+    return 1 if tally["wrong"] or any(right["lajush"] < args.rounds or right["lajush, cache on"] < args.rounds for _, right, _ in after) else 0
 
 
 if __name__ == "__main__":

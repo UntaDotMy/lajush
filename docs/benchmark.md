@@ -101,6 +101,11 @@ first answer of a new server.
 - **won** means that lajush's slowest round beats every rival's fastest,
   **lost** that its fastest round is slower than some rival's slowest;
   **ahead** and **behind** go by the median where the rounds overlap.
+- **Right after a change.** Another program writes a file anew, adds a line to
+  it, replaces it and keeps its size and time, makes, deletes or renames one,
+  or writes to a log that it has open; the search made at once after must see
+  it. A server that answers from memory without looking gives the old text. The
+  table says how many answers of each lane were right.
 - The memory in use after the work and the processes left after the servers
   were closed are written below the table.
 

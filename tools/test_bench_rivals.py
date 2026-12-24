@@ -2,6 +2,7 @@
 """Tests for tools/bench_rivals.py (stdlib unittest, no build needed): the answers that every lane is held to are the ones bash gives, and a wrong or missing answer never counts as a fast one."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,23 @@ class Answers(unittest.TestCase):
                 with self.subTest(name):
                     text, failed, _ = shell.call(command)
                     self.assertTrue(bench.is_right(text, failed, patterns), f"{command}: {text[:300]!r}, not {patterns}")
+
+    def test_bash_answers_rightly_after_every_change(self):
+        """bash reads the files anew each time, so a step that it fails asks for the wrong thing; a server that never looks again fails them all."""
+
+        class Stale:
+            """Gives its first answer to a command for ever, whatever word is asked for."""
+
+            def call(self, command):
+                """@param command: a command line."""
+                return re.search(r"\d{6}", command)[0].join(("was_", "\n")), False, None
+
+        exe = bash_path()
+        if not exe:
+            self.skipTest("no bash")
+        servers = {"bash": bench.Bash(exe, self.root), "stale": Stale()}
+        for name, right, _ in bench.ask_after_changes(self.root, servers, ["bash", "stale"], 1):
+            self.assertEqual(right, {"bash": 1, "stale": 0}, name)
 
     def test_a_wrong_answer_is_told_from_a_right_one(self):
         """An answer that lacks what a row wants, and one that failed."""
