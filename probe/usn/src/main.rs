@@ -15,6 +15,7 @@ use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::*;
 use windows_sys::Win32::System::Ioctl::*;
 use windows_sys::Win32::System::Memory::*;
+use windows_sys::Win32::System::ProcessStatus::*;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Wdk::Storage::FileSystem::*;
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
@@ -225,7 +226,89 @@ fn costs(root: &Path) {
     println!("  usn by 2,000 open handles: {}", med(|| for f in &held { std::hint::black_box(usn_of(f)); }));
 }
 
+/// The processes that use a file, as Windows tells: `Err` with the status.
+fn users(h: HANDLE) -> Result<Vec<usize>, i32> {
+    let mut io: IO_STATUS_BLOCK = unsafe { zeroed() }; let mut b = [0usize; 256];
+    let s = unsafe { NtQueryInformationFile(h, &mut io, b.as_mut_ptr().cast(), size_of_val(&b) as u32, 47) };
+    if s != 0 { return Err(s); }
+    Ok(b[1..=(b[0] & 0xffff_ffff)].to_vec())
+}
+
+fn stat_open(p: &Path, access: u32) -> HANDLE {
+    let w = wide(p); unsafe { CreateFileW(w.as_ptr(), access, 7, null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, null_mut()) }
+}
+
+fn in_use(tmp: &Path) {
+    let p = tmp.join("used.txt"); fs::write(&p, vec![b'a'; 50_000]).unwrap();
+    let me = std::process::id() as usize;
+    let show = |what: &str| { let a = stat_open(&p, FILE_READ_ATTRIBUTES); let b = stat_open(&p, GENERIC_READ); println!("  {what}: by attributes {:?}, by reading {:?}, me {me}", users(a).map_err(|e| format!("{e:x}")), users(b).map_err(|e| format!("{e:x}"))); unsafe { CloseHandle(a); CloseHandle(b); } };
+    show("nobody else");
+    let py = |code: &str| { let mut c = std::process::Command::new("python"); c.arg("-c").arg(code.replace("FILE", &p.display().to_string().replace('\\', "/"))).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()); let mut c = c.spawn().unwrap(); let mut b = [0u8; 2]; c.stdout.as_mut().unwrap().read(&mut b).unwrap(); c };
+    for (what, code) in [
+        ("another process holds it to append", "import sys;f=open('FILE','a');f.write('x');f.flush();print('ok',flush=True);sys.stdin.read()"),
+        ("another process holds it to read", "import sys;f=open('FILE');print('ok',flush=True);sys.stdin.read()"),
+        ("another process has it mapped, handle open", "import sys,mmap;f=open('FILE','r+b');m=mmap.mmap(f.fileno(),0);print('ok',flush=True);sys.stdin.read()"),
+        ("another process has it mapped, no handle", "import sys,ctypes as c;k=c.WinDLL('kernel32');k.CreateFileW.restype=k.CreateFileMappingW.restype=k.MapViewOfFile.restype=c.c_void_p;k.MapViewOfFile.argtypes=[c.c_void_p,c.c_ulong,c.c_ulong,c.c_ulong,c.c_size_t];k.CloseHandle.argtypes=[c.c_void_p];k.CreateFileMappingW.argtypes=[c.c_void_p,c.c_void_p,c.c_ulong,c.c_ulong,c.c_ulong,c.c_void_p];h=k.CreateFileW('FILE',0xC0000000,7,None,3,0,None);m=k.CreateFileMappingW(h,None,4,0,0,None);v=k.MapViewOfFile(m,2,0,0,0);k.CloseHandle(m);k.CloseHandle(h);c.memmove(v,b'zz',2);print('ok',flush=True);sys.stdin.read()"),
+    ] { let mut c = py(code); println!("   (its id {})", c.id()); show(what); drop(c.stdin.take()); c.wait().unwrap(); show("  gone"); }
+    let files: Vec<PathBuf> = (0..500).map(|i| { let q = tmp.join(format!("u{i}")); fs::write(&q, "x").unwrap(); q }).collect();
+    let held: Vec<HANDLE> = files.iter().map(|f| stat_open(f, GENERIC_READ)).collect();
+    println!("  asking who uses 500 files: {}", med(|| for h in &held { let _ = users(*h); }));
+    println!("  asking who uses 500 files, 4 threads: {}", med(|| { let v: Vec<usize> = held.iter().map(|h| *h as usize).collect(); each(4, &v, |h| { let _ = users(*h as HANDLE); }) }));
+    for h in held { unsafe { CloseHandle(h); } }
+}
+
+/// One record at a place in the journal, with ids of 128 bits.
+fn one(j: &Journal, usn: i64) -> Result<(u16, u128, u32, i64), u32> {
+    let q = READ_USN_JOURNAL_DATA_V1 { StartUsn: usn, ReasonMask: u32::MAX, ReturnOnlyOnClose: 0, Timeout: 0, BytesToWaitFor: 0, UsnJournalID: j.id, MinMajorVersion: 2, MaxMajorVersion: 3 };
+    let mut b = [0u64; 64]; let mut n = 0;
+    let ok = unsafe { DeviceIoControl(j.h, j.how, (&raw const q).cast(), size_of::<READ_USN_JOURNAL_DATA_V1>() as u32, b.as_mut_ptr().cast(), 512, &mut n, null_mut()) };
+    if ok == 0 { return Err(unsafe { GetLastError() }); }
+    if n <= 8 { return Err(0); }
+    let r = unsafe { &*b.as_ptr().add(1).cast::<USN_RECORD_V3>() };
+    Ok((r.MajorVersion, u128::from_le_bytes(r.FileReferenceNumber.Identifier), r.Reason, r.Usn))
+}
+
+fn wide_ids(tmp: &Path, vol: &str) {
+    let j = match Journal::new(vol, FILE_TRAVERSE, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL) { Ok(j) => j, Err(e) => { println!("  no journal on {vol}: {e}"); return; } };
+    let p = tmp.join("wide.txt"); fs::write(&p, "a").unwrap(); let f = File::open(&p).unwrap();
+    let mut i: FILE_ID_INFO = unsafe { zeroed() }; unsafe { GetFileInformationByHandleEx(f.as_raw_handle(), FileIdInfo, (&raw mut i).cast(), size_of::<FILE_ID_INFO>() as u32) };
+    println!("  its id {:x}, usn {}, that record {:x?}", u128::from_le_bytes(i.FileId.Identifier), usn_of(&f), one(&j, usn_of(&f)));
+    let g = OpenOptions::new().append(true).open(&p).unwrap(); (&g).write_all(b"b").unwrap();
+    println!("  held and written to: usn {}, that record {:x?}", usn_of(&f), one(&j, usn_of(&f)));
+    let u = usn_of(&f); println!("  one record 1,000 times: {}", med(|| for _ in 0..1000 { let _ = one(&j, u); }));
+    println!("  a record from long ago: {:x?}", one(&j, 4096));
+    let mut old = vec![]; for e in fs::read_dir("C:\\Windows\\System32").unwrap().take(3000) { let e = e.unwrap(); if let Ok(f) = File::open(e.path()) { old.push((usn_of(&f), e.path())); } }
+    let none = old.iter().filter(|o| o.0 <= 0).count(); let gone = old.iter().filter(|o| o.0 > 0 && one(&j, o.0).is_ok_and(|r| r.3 == o.0)).count();
+    println!("  System32: {} opened, {none} without a usn, {gone} whose record is still there", old.len());
+    let dir = tmp.join("list"); fs::create_dir_all(&dir).unwrap(); for i in 0..50 { fs::write(dir.join(format!("f{i}")), "x").unwrap(); }
+    println!("  40 listings with wide ids: {}", med(|| { let mut buf = vec![0u64; 8192]; for _ in 0..40 { let h = stat_open(&dir, FILE_LIST_DIRECTORY | SYNCHRONIZE); unsafe { let mut io: IO_STATUS_BLOCK = zeroed(); let mut n = 0; while NtQueryDirectoryFile(h, null_mut(), None, null(), &mut io, buf.as_mut_ptr().cast(), 65536, FileIdExtdBothDirectoryInformation, false, null(), false) == 0 { n += 1; } assert!(n > 0); CloseHandle(h); } } }));
+}
+
+fn stores() {
+    let n = 24 << 20; let data = vec![b'q'; n];
+    println!("  24 MB scanned in own memory: {}", med(|| { std::hint::black_box(memchr(&data)); }));
+    unsafe {
+        let p = std::env::temp_dir().join("store.tmp"); let w = wide(&p);
+        let h = CreateFileW(w.as_ptr(), GENERIC_READ | GENERIC_WRITE | 0x10000, 7, null(), CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, null_mut());
+        let m = CreateFileMappingW(h, null(), PAGE_READWRITE, 0, n as u32, null()); let v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0);
+        let t = Instant::now(); std::ptr::copy_nonoverlapping(data.as_ptr(), v.Value.cast(), n); println!("  24 MB written into a temporary file's mapping: {:?}", t.elapsed());
+        let s = std::slice::from_raw_parts(v.Value.cast::<u8>(), n);
+        println!("  scanned there: {}", med(|| { std::hint::black_box(memchr(s)); }));
+        let mut c: PROCESS_MEMORY_COUNTERS_EX = zeroed(); K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32); println!("  private {} MB, working set {} MB", c.PrivateUsage >> 20, c.WorkingSetSize >> 20);
+        println!("  let go of the working set: {}", VirtualUnlock(v.Value, n)); K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32); println!("  private {} MB, working set {} MB", c.PrivateUsage >> 20, c.WorkingSetSize >> 20);
+        let t = Instant::now(); std::hint::black_box(memchr(s)); println!("  scanned after that: {:?}", t.elapsed());
+        UnmapViewOfFile(v); CloseHandle(m); CloseHandle(h);
+    }
+}
+fn memchr(s: &[u8]) -> usize { s.iter().filter(|b| **b == b'\n').count() }
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("two") {
+        let tmp = std::env::temp_dir().join(format!("usnprobe{}", std::process::id())); fs::create_dir_all(&tmp).unwrap();
+        println!("in use"); in_use(&tmp); println!("wide ids"); wide_ids(&tmp, "C:\\"); println!("stores"); stores();
+        if let Some(d) = std::env::args().nth(2) { let t = PathBuf::from(format!("{d}\\probe")); fs::create_dir_all(&t).unwrap(); println!("on {d}"); wide_ids(&t, &format!("{d}\\")); scenarios(&t, &format!("{d}\\"), FILE_TRAVERSE, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL); }
+        let _ = fs::remove_dir_all(&tmp); return;
+    }
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
     if mode == "low" { unsafe {

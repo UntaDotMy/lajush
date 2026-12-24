@@ -17,7 +17,14 @@ jobs:
       - run: rustup toolchain install 1.99.0 --profile minimal
       - run: rustup default 1.99.0
       - run: cargo build --release --manifest-path probe/usn/Cargo.toml
-      - run: fsutil usn queryjournal C:; fsutil usn queryjournal D:; exit 0
-      - run: Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AMServiceEnabled; exit 0
-      - run: probe/usn/target/release/usn.exe low
-      - run: probe/usn/target/release/usn.exe run
+      - name: a volume of the other kind
+        run: |
+          $v = "$env:RUNNER_TEMP\refs.vhdx"
+          "create vdisk file=`"$v`" maximum=60000 type=expandable`nselect vdisk file=`"$v`"`nattach vdisk`nconvert gpt`ncreate partition primary`nassign letter=R" | Set-Content dp.txt
+          diskpart /s dp.txt
+          Format-Volume -DriveLetter R -FileSystem ReFS -Confirm:$false
+          fsutil usn queryjournal R:
+          fsutil usn createjournal m=33554432 a=4194304 R:
+          fsutil usn queryjournal R:
+          exit 0
+      - run: probe/usn/target/release/usn.exe two R:
