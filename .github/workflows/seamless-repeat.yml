@@ -53,6 +53,7 @@ jobs:
           rustup default 1.99.0
           rustc --version
           echo "commit $GITHUB_SHA on $RUNNER_OS ($RUNNER_ARCH)"
+      - uses: ./.github/actions/linux-target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |

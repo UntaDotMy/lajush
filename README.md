@@ -27,7 +27,7 @@ lajush is one native program that runs bash command lines for Claude Code, Codex
 
 ## Install
 
-One line installs lajush and sets up every agent it finds. For Windows (x64, arm64) and Linux (x86_64, aarch64, glibc 2.35 or newer); no GitHub account, no sign-in, no other program needed.
+One line installs lajush and sets up every agent it finds. For Windows (x64, arm64) and any Linux (x86_64, aarch64); no GitHub account, no sign-in, no other program needed.
 
 Linux:
 
@@ -86,7 +86,7 @@ Install lajush (https://github.com/UntaDotMy/lajush) on this Windows PC:
 
 On Linux, manual installation follows the same pattern: download the
 program for the machine's architecture (`lajush-linux-x86_64` or
-`lajush-linux-aarch64`; glibc 2.35 or newer) and `SHA256SUMS` from the
+`lajush-linux-aarch64`) and `SHA256SUMS` from the
 release, verify the binary with `sha256sum -c --ignore-missing SHA256SUMS`
 and confirm its `OK` line, place it in a stable directory on `PATH` as
 `lajush`, make it executable, then run `lajush install --dry-run` before

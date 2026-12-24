@@ -18,7 +18,7 @@ use std::io::{self, BufWriter, Read, Write};
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
 use crate::input::Source;
-use crate::stop::{Here, Watched, caught, check as check_stop, turn};
+use crate::stop::{Here, Turns, Watched, caught, check as check_stop, turn};
 
 const SPEC: Spec = Spec {
     flags: "bcCdfghimMnrRsuVz",
@@ -1454,7 +1454,6 @@ impl Order {
 
     /// [`Order::compare`] by rank first. @param a: a line. @param b: another.
     fn compare_ranked(&self, a: &Ranked, b: &Ranked) -> Ordering {
-        turn();
         let by_rank = a.rank.cmp(&b.rank);
         let open = a.rank & 1 == 1;
         let Some((key, others)) = self.keys.split_first() else {
@@ -1477,7 +1476,13 @@ impl Order {
             return lines.reverse();
         }
         // @param lines: ranked lines.
-        let sort = |lines: &mut [Ranked]| lines.sort_by(|a, b| self.compare_ranked(a, b));
+        let sort = |lines: &mut [Ranked]| {
+            let mut turns = Turns::default();
+            lines.sort_by(|a, b| {
+                turns.next();
+                self.compare_ranked(a, b)
+            });
+        };
         share_out(lines, threads, here, &sort, &sort);
     }
 }

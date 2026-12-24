@@ -32,7 +32,7 @@ the rest from a file. Output given before may come as a
 (`[stdout changed since ...]`), each naming a file with all of it; a
 `· cached` mark means the answer came from memory. Calls sent together run
 side by side. Work left in the background (`cmd &`) keeps running until the
-server exits; its later output is dropped, but all that was written before
+server exits, however many calls come after it; its later output is dropped, but all that was written before
 the command ended is in the reply.
 
 ### `run_batch`
@@ -60,7 +60,7 @@ error only when no command exited 0. The summary carries the batch elapsed time;
 On Linux, agents should run commands through the MCP `run` and
 `run_batch` tools, not by starting `lajush run` for each command. The
 MCP server stays resident, so a call pays no process start; each
-`lajush run` CLI call starts a fresh process and worker.
+`lajush run` CLI call starts a fresh process and a fresh shell.
 
 Measured on one Linux virtual machine with lajush 0.0.10 (n=50 per
 case, interleaved with native bash, machine under load, so treat the

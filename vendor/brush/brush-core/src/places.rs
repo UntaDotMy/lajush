@@ -6,6 +6,7 @@ use std::io::Write;
 
 use brush_parser::ast;
 
+use crate::elements::Elements;
 use crate::env::{
     EnvironmentLookup, EnvironmentScope, Reached, split_element, valid_reference_target,
     valid_variable_name,
@@ -372,9 +373,7 @@ impl<'a> Target<'a> {
             array_type: var.map_or(ShellValueUnsetType::Untyped, |var| var.value().array_type()),
             is_integer: var.is_some_and(ShellVariable::is_treated_as_integer),
             last_index: var.and_then(|var| match var.value() {
-                ShellValue::IndexedArray(elements) => {
-                    elements.last_key_value().map(|(index, _)| *index)
-                }
+                ShellValue::IndexedArray(elements) => elements.last().map(|(index, _)| index),
                 _ => None,
             }),
         }
@@ -639,6 +638,47 @@ pub fn assign_at(
             Err(error::ErrorKind::AssigningListToArrayMember.into())
         }
     }
+}
+
+/// Returns the elements of an indexed array, if whoever has many to assign can do so at once.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `place` - The place of the array, from [`find`].
+pub fn elements<'a>(
+    shell: &'a mut Shell<impl extensions::ShellExtensions>,
+    place: &Place,
+) -> Option<&'a mut Elements> {
+    if place.is_unbound {
+        return None;
+    }
+    shell.env_mut().elements_at(&place.name, place.lookup)
+}
+
+/// Assigns a text to an element of an indexed array.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that assigns.
+/// * `place` - The place of the array, from [`find`].
+/// * `index` - The index of the element.
+/// * `text` - The text.
+pub fn assign_element(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    place: &Place,
+    index: u64,
+    text: String,
+) -> Result<(), error::Error> {
+    if let Some(array) = elements(shell, place) {
+        array.insert(index, text);
+        return Ok(());
+    }
+    let mut place = place.clone();
+    place.key = Some(index.to_string());
+    assign_at(shell, params, place, ShellValueLiteral::Scalar(text))
 }
 
 impl<SE: extensions::ShellExtensions> Shell<SE> {

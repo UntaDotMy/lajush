@@ -536,6 +536,11 @@ impl Signals {
         self.until(|| self.first_arrived()).await
     }
 
+    /// Waits until there's something that the shell hasn't acted on: see [`Self::has_pending`].
+    pub(crate) async fn tells_something(&self) {
+        self.until(|| self.has_pending().then_some(())).await;
+    }
+
     /// Returns the signal that [`Self::arrived`] would, if it has arrived.
     pub fn first_arrived(&self) -> Option<TrapSignal> {
         const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);

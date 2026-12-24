@@ -326,6 +326,9 @@ pub(crate) fn broken_pipe(e: &io::Error) -> bool {
 /// around `$run: fn(&mut Io, &[&str]) -> u8`.
 macro_rules! tool {
     ($name:ident, $cmd:literal, $what:literal, $run:path) => {
+        crate::tool::tool!($name, $cmd, $what, $run, |_| false);
+    };
+    ($name:ident, $cmd:literal, $what:literal, $run:path, $leaves:expr) => {
         #[doc = concat!("The `", $cmd, "` builtin: ", $what, ".")]
         pub struct $name {
             args: Vec<brush_core::commands::CommandArg>,
@@ -351,12 +354,18 @@ macro_rules! tool {
         impl<SE: brush_core::extensions::ShellExtensions> brush_core::builtins::Builtin<SE> for $name {
             type Error = brush_core::Error;
 
-            /// Runs the tool.
+            /// Runs the tool, or the system's program of this name where that one answers the arguments.
             /// @param context: the running command.
             async fn execute(
                 self,
                 context: brush_core::commands::ExecutionContext<'_, SE>,
             ) -> Result<brush_core::ExecutionResult, Self::Error> {
+                let leaves: fn(&[brush_core::commands::CommandArg]) -> bool = $leaves;
+                if leaves(&self.args)
+                    && let Some(program) = crate::system::program(&context)
+                {
+                    return crate::system::run(context, program, self.args).await;
+                }
                 crate::tool::run_builtin(context, self.args, $run).await
             }
         }

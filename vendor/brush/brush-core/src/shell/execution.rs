@@ -573,14 +573,15 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let params = self.default_exec_params();
         let signals = std::sync::Arc::clone(self.signals());
         self.name = Some(script_path.to_string_lossy().into_owned());
-        self.args = args.map(Into::into).collect();
+        self.args = args.map(Into::into).collect::<Vec<_>>().into();
         let env_file = async {
             let left = Box::pin(self.run_env_file(&params)).await?;
             Ok(left.unwrap_or_else(ExecutionResult::success))
         };
         let mut result = signals.run(env_file).await?;
         if !result.is_exit() && signals.ending().is_none() {
-            let args = self.args.clone().into_iter();
+            let args = self.args.clone();
+            let args = args.iter().cloned();
             result = match crate::scripts::to_run(self, &script_path) {
                 Ok(path) => {
                     let call_type = callstack::ScriptCallType::Run;

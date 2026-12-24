@@ -103,10 +103,8 @@ fn quiet_broken_pipe(_name: &str, run: impl FnOnce() -> i32) -> i32 {
     run()
 }
 
-/// Windows has no `SIGPIPE`: a write to a pipe with no reader fails, and the
-/// command says so on stderr and exits 1. While stdout is a pipe and stderr
-/// is not a console, stderr goes through a filter that drops those messages;
-/// a command that had one ends with 141.
+/// Windows has no `SIGPIPE`: a write to a pipe with no reader fails, and the command says so on stderr and exits 1. While stdout is a pipe and stderr is not a console, stderr goes through a filter that drops those messages; a command that had one ends with 141.
+/// @param name: the command's name. @param run: runs it.
 #[cfg(windows)]
 fn quiet_broken_pipe(name: &str, run: impl FnOnce() -> i32) -> i32 {
     use std::io::{BufRead, Write};
@@ -119,7 +117,7 @@ fn quiet_broken_pipe(name: &str, run: impl FnOnce() -> i32) -> i32 {
     if unsafe { GetFileType(out) != FILE_TYPE_PIPE || GetFileType(err) == FILE_TYPE_CHAR } {
         return run();
     }
-    let Ok((reader, writer)) = std::io::pipe() else { return run() };
+    let Ok((reader, writer)) = brush_core::openfiles::pipe() else { return run() };
     // SAFETY: the handle stays this process's stderr, put back below.
     if unsafe { SetStdHandle(STD_ERROR_HANDLE, writer.as_raw_handle()) } == 0 {
         return run();
@@ -202,7 +200,7 @@ fn file_arg(name: &str, dir: &Path, arg: CommandArg) -> CommandArg {
     CommandArg::String(option.map_or_else(|| path.to_string(), |option| format!("{option}={path}")))
 }
 
-/// The builtin behind every bundled name: relaunches this binary to run it.
+/// The builtin behind every bundled name.
 pub struct Shim {
     args: Vec<CommandArg>,
 }
@@ -223,14 +221,20 @@ impl ParseArgs for Shim {
 impl<SE: ShellExtensions> Builtin<SE> for Shim {
     type Error = brush_core::Error;
 
+    /// Runs the system's own program where it has one, as bash does; this binary has them for a system without.
+    /// @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        relaunch(context, self.args).await
+        let is_shell = crate::bash_cli::SHELL_NAMES.contains(&context.command_name.as_str());
+        match crate::system::program(&context).filter(|_| !is_shell) {
+            Some(program) => crate::system::run(context, program, self.args).await,
+            None => relaunch(context, self.args).await,
+        }
     }
 }
 
 /// Runs a bundled command by starting this binary again; returns its status.
 /// @param context: the running command, whose name says which. @param args: its arguments.
-async fn relaunch<SE: ShellExtensions>(
+pub(crate) async fn relaunch<SE: ShellExtensions>(
     context: ExecutionContext<'_, SE>,
     args: Vec<CommandArg>,
 ) -> Result<ExecutionResult, brush_core::Error> {

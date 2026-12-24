@@ -229,6 +229,18 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
     }
 
+    /// Notes the command the shell is about to run, as [`Self::note_command`] does, by its text.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    pub(crate) fn note_command_text(&mut self, text: &str) {
+        if !self.call_stack.is_in_trap_handler() {
+            self.command_text.clear();
+            self.command_text.push_str(text);
+        }
+    }
+
     /// Runs the `DEBUG` trap, if any, before a command. Returns the result to go on with in
     /// place of the command's, where the command isn't to run: the handler left the shell,
     /// function or loop, or failed with the option `extdebug` on.

@@ -2786,7 +2786,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                             // Slicing addresses an indexed array by subscript, so it needs
                             // the subscripts themselves and not just the element count.
                             ShellValue::IndexedArray(array) => {
-                                ExpansionKind::IndexedArray(array.keys().copied().collect())
+                                ExpansionKind::IndexedArray(array.keys().collect())
                             }
                             // A scalar written `${x[@]}`: bash slices it as a string.
                             ShellValue::String(_) => ExpansionKind::ScalarAsArray,

@@ -121,6 +121,21 @@ pub(crate) fn turn() {
     }
 }
 
+/// The turns of one loop, for one so short that even [`turn`] is much of it.
+#[derive(Default)]
+pub(crate) struct Turns(u32);
+
+impl Turns {
+    /// Does as [`turn`] does.
+    #[inline]
+    pub(crate) fn next(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+        if self.0.is_multiple_of(TURNS) {
+            check();
+        }
+    }
+}
+
 /// Runs work that [`check`] may leave. @param work: the work. @returns nothing where it did.
 pub(crate) fn caught<T>(work: impl FnOnce() -> T) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {

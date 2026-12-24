@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use brush_core::ExecutionResult;
 use brush_core::commands::{self, CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::{ExecutionResult, ExecutionSpawnResult};
 
 /// The program `PATH` names for the running command, if there is one.
 /// @param context: the running command.
@@ -34,7 +34,10 @@ pub(crate) async fn run<SE: ShellExtensions>(
     );
     command.use_functions = false;
     command.argv0 = Some(name);
-    Ok(command.execute().await?.wait().await?.into())
+    match command.execute().await? {
+        ExecutionSpawnResult::StartedProcess(child) => crate::launch::wait(child).await,
+        other => Ok(other.wait().await?.into()),
+    }
 }
 
 /// Whether this process may use a file, or what it links to, in one way.

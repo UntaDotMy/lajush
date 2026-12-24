@@ -1,5 +1,5 @@
-//! `lajush run` in this process (#26 C2), on Windows by default: a second copy of this program cost more than the command. The shell runs through the core the worker uses ([`crate::exec_core`]), so cap, streams, stdin, cwd and exit status are the worker's. Before anything runs, this process joins a kill-on-close job of its own ([`Containment`]), whose handle it leaks on purpose: every descendant is in it from its first instruction and ends in the instant this process does. If the job cannot be made, nothing has run yet and the caller falls back to the worker; once joined there is no fallback, because a command must never run twice.
-//! The waiting thread enforces a timeout (124), a closed output pipe cancels (130, then the host-write status), a panic in the shell is the worker-died status (137), and `kill -9 $$` through lajush's own `kill` ends the shell alone, with that status. A hard crash, an abort, or another program that ends this process keeps the system's own status, and final output may be lost. Ctrl-C is the shell's while it waits for a program or has a `trap` for it ([`crate::foreground`]); else the console ends the process, and the job its tree. `LAJUSH_FORCE_WORKER=1` runs the command in a worker even on Windows, `LAJUSH_FORCE_SINGLE_PROCESS=1` here even off it.
+//! `lajush run` in this process (#26 C2), on Windows by default: a second copy of this program cost more than the command. Linux has a cheaper copy (`src/forked.rs`). The shell runs through the core the worker uses ([`crate::exec_core`]), so cap, streams, stdin, cwd and exit status are the worker's. Before anything runs, this process joins a kill-on-close job of its own ([`Containment`]), whose handle it leaks on purpose: every descendant is in it from its first instruction and ends in the instant this process does. If the job cannot be made, nothing has run yet and the caller falls back to the worker; once joined there is no fallback, because a command must never run twice.
+//! The waiting thread enforces a timeout (124), a closed output pipe cancels (130, then the host-write status), a panic in the shell is the worker-died status (137), and `kill -9 $$` through lajush's own `kill` ends the shell alone, with that status. A hard crash, an abort, or another program that ends this process keeps the system's own status, and final output may be lost. Ctrl-C is the shell's while it waits for a program or has a `trap` for it ([`crate::foreground`]); else the console ends the process, and the job its tree. `LAJUSH_FORCE_WORKER=1` runs the command in a worker, `LAJUSH_FORCE_SINGLE_PROCESS=1` here even off Windows.
 
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 use crate::config::{CallTimeout, Config};
-use crate::exec_core::{Call, CoreOutcome, Others, Prepared, Readers};
+use crate::exec_core::{Call, CoreOutcome, Others, Prepared, Readers, Reads};
 use crate::proto::chunk_capacity;
 use crate::session::{Status, Stream, death_status_at};
 
@@ -53,6 +53,12 @@ fn decide(force_worker: bool, force_single: bool, windows: bool) -> Backend {
     } else {
         Backend::Worker
     }
+}
+
+/// Whether the environment names the way a run takes. If not, Linux has its own (`src/forked.rs`).
+#[cfg(target_os = "linux")]
+pub(crate) fn is_way_chosen() -> bool {
+    [FORCE_WORKER_VAR, FORCE_SINGLE_VAR].into_iter().any(|name| std::env::var(name).is_ok_and(|value| value == "1"))
 }
 
 /// Whether the environment asks for this backend at all. Containment can
@@ -287,7 +293,7 @@ fn exec_main(exec: Exec) {
         let _ = sink_events.send(Event::Chunk(stream, bytes.to_vec()));
     });
     // Reader threads first, so their spawn overlaps the shell build.
-    let readers = Readers::new(sink, chunk_capacity(frame_limit).min(64 * 1024), "c2-readers-ready");
+    let readers = Readers::new(sink, chunk_capacity(frame_limit).min(64 * 1024), "c2-readers-ready", Reads::AtOnce);
     // The worker's runtime shape, unchanged: two async threads, shell
     // tasks on the blocking pool (see `crate::worker`).
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -411,9 +417,7 @@ impl SingleProcess {
         // The frame limit still bounds the command, as it did when the
         // command travelled in a frame: the same check, the same
         // message, before the command runs.
-        let request_len = request_len(self.cwd.as_deref(), &self.command);
-        if request_len > self.frame_limit as usize {
-            let message = format!("the command is {request_len} bytes; the most is {} (LAJUSH_FRAME_LIMIT)", self.frame_limit);
+        if let Some(message) = too_long(self.cwd.as_deref(), &self.command, self.frame_limit) {
             return (Status::Error(message), start);
         }
         self.spawn_watchdog(deadline);
@@ -529,6 +533,12 @@ impl SingleProcess {
             containment.end_process(124);
         });
     }
+}
+
+/// What is said of a command that is over the limit, or nothing of one that is not. @param cwd: where it runs, if given. @param command: the command. @param limit: the most bytes.
+pub(crate) fn too_long(cwd: Option<&str>, command: &str, limit: u32) -> Option<String> {
+    let length = request_len(cwd, command);
+    (length > limit as usize).then(|| format!("the command is {length} bytes; the most is {limit} (LAJUSH_FRAME_LIMIT)"))
 }
 
 /// The encoded request's length, as the session measured it before

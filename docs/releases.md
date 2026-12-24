@@ -66,15 +66,14 @@ read an attestation, and an installation must not need the GitHub CLI or
 an account. Do not describe checksum verification as provenance
 verification.
 
-## Linux glibc floor
+## The Linux programs
 
-Both Linux programs are built on the oldest supported Ubuntu runners
-(`ubuntu-22.04` and `ubuntu-22.04-arm`), so they need glibc 2.35 or
-newer and no newer: the release workflow fails if either binary
-references a `GLIBC_` symbol newer than 2.35. That floor is the same on
-x86_64 and aarch64. When those runner images retire, moving to a newer
-Ubuntu raises the floor, and this section and the README must move with
-it in the same change.
+Both are static: they hold the C library and everything else they need, and
+run on any distribution. The release workflow builds them for
+`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, as CI does,
+which also runs its tests on these builds. It fails if a program asks for the
+system's loader, or does not run in a folder that has nothing else in it.
+v0.0.10 and older need glibc 2.35 or newer.
 
 ## Pinned installer bootstrap
 

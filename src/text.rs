@@ -2,6 +2,7 @@
 
 pub mod basenc;
 pub mod comm;
+pub mod expr;
 pub mod fmt;
 pub mod fold;
 pub mod join;

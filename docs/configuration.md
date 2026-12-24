@@ -33,7 +33,7 @@ placed in command lines, repository files or logs.
 
 | Variable | Purpose |
 |---|---|
-| `LAJUSH_FORCE_WORKER` | Set to `1` to use a worker process for `lajush run` where supported. |
+| `LAJUSH_FORCE_WORKER` | Set to `1` to have `lajush run` start a worker process for the command, in place of its own process on Windows and a copy of it on Linux. |
 | `LAJUSH_HTTP_TOKEN` | Bearer token for loopback MCP HTTP. When unset, a token is printed to standard error at startup. |
 | `LAJUSH_HTTP_IDLE_MS` | Idle lifetime of an HTTP MCP session in milliseconds; default 30 minutes. A session with a running request is not expired. |
 | `LAJUSH_SHARED` | Set to `on` to use one shared core for compatible MCP clients. |

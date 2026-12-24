@@ -241,15 +241,7 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
         }
     };
     let files = inherited_files();
-    let runtime =
-        match tokio::runtime::Builder::new_multi_thread().enable_all().max_blocking_threads(crate::config::MAX_BLOCKING_THREADS).build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                eprintln!("bash: cannot start runtime: {e}");
-                return 2;
-            }
-        };
-    let code = runtime.block_on(async {
+    let code = crate::driver::run(async {
         let name = invocation.name.clone().or_else(|| Some(shell_name.to_owned()));
         let spawner = crate::spawner::ShellTaskSpawner::new(cap);
         let mut shell = match crate::engine::new_process_shell(name, invocation.args.clone(), invocation.is_interactive, spawner).await {
@@ -313,8 +305,10 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             }
         }
     });
-    crate::spawner::leave_runtime(runtime);
-    code
+    code.unwrap_or_else(|e| {
+        eprintln!("bash: cannot start runtime: {e}");
+        2
+    })
 }
 
 /// Has a shell read the files it starts with, and become what only then it is: `sh`, or restricted. @returns the result of a file that ended it.
@@ -350,7 +344,7 @@ async fn start_up(
 /// The files above the standard three that this process was given open, which its shell has under the same numbers. To be asked before anything here opens files of its own.
 /// They are closed to programs from here on: a program gets the files that its shell gives it, and no others.
 #[cfg(unix)]
-fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
+pub(crate) fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
     use std::os::fd::FromRawFd;
     let Ok(listed) = std::fs::read_dir("/proc/self/fd") else { return Vec::new() };
     let numbers: Vec<i32> = listed.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok()).filter(|&fd| fd > 2).collect();
@@ -375,7 +369,7 @@ fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
 
 /// The files above the standard three that this process was given open: Windows numbers none.
 #[cfg(not(unix))]
-fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
+pub(crate) fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
     Vec::new()
 }
 

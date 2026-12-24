@@ -70,6 +70,21 @@ pub(crate) fn is_closed(pipe: &PipeReader) -> bool {
     unsafe { libc::poll(&raw mut asked, 1, 0) == 1 && asked.revents & libc::POLLHUP != 0 }
 }
 
+/// Whether a pipe holds bytes, and whether nobody has it open for writing any more. @param pipe: the pipe.
+#[cfg(unix)]
+pub(crate) fn look(pipe: &PipeReader) -> (bool, bool) {
+    let mut asked = libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(pipe), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one place is given, with an open descriptor in it, and nothing is waited for.
+    let found = unsafe { libc::poll(&raw mut asked, 1, 0) } == 1;
+    (found && asked.revents & libc::POLLIN != 0, found && asked.revents & libc::POLLHUP != 0)
+}
+
+/// Whether a pipe holds bytes, and whether it is empty with nobody having it open for writing any more. @param pipe: the pipe.
+#[cfg(windows)]
+pub(crate) fn look(pipe: &PipeReader) -> (bool, bool) {
+    (available(pipe) > 0, is_closed(pipe))
+}
+
 /// How many bytes a pipe holds now. @param pipe: the pipe.
 #[cfg(unix)]
 pub(crate) fn available(pipe: &PipeReader) -> usize {

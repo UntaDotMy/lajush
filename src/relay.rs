@@ -5,6 +5,7 @@ pub(crate) mod shared;
 
 use crate::config::Config;
 use crate::job::Job;
+use crate::mcp::{Client, Said};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Write};
@@ -46,12 +47,10 @@ struct Core {
     beside: Vec<u32>,
 }
 
-/// The first core in this process: the MCP server on threads of its
-/// own, fed lines by the relay and answering through [`LocalOutput`].
-/// Its shell engines run in this process; the programs they start
-/// are contained per engine and end with this process.
+/// The first core in this process: the MCP server on threads of its own, which has the relay read the client's lines for it ([`Listener`]) and answers through [`LocalOutput`]. Its shell engines run in this process; the programs they start are contained per engine and end with this process.
 struct LocalCore {
-    input: Option<Sender<Vec<u8>>>,
+    /// Dropped when this core's input is to end.
+    open: Option<Sender<()>>,
     core: Arc<crate::mcp::Core>,
     /// Sent by the monitor thread once the serving threads have ended.
     done: Receiver<()>,
@@ -61,19 +60,21 @@ struct LocalCore {
 }
 
 impl LocalCore {
-    /// Starts the first core on threads of this process. @param config: the settings. @param shared: what the relay's threads share.
-    fn start(config: Config, shared: &Shared) -> Self {
-        let (tx, rx) = channel::<Vec<u8>>();
-        let input: crate::mcp::ReadLine = Box::new(move |line: &mut Vec<u8>| match rx.recv() {
-            Ok(message) => {
-                line.extend_from_slice(&message);
-                Ok(message.len())
-            }
-            // The relay closed the input: the server's input has ended.
-            Err(_) => Ok(0),
-        });
+    /// Starts the first core on threads of this process. @param config: the settings. @param shared: what the relay's threads share. @param relay: gives the relay, which this core is part of. @param back: takes it when this core gets no more lines, or is dropped where the relay panics, so that its thread does not wait for it.
+    fn start(config: Config, shared: &Shared, relay: Receiver<Relay>, back: Sender<Back>) -> Self {
+        let (open, closed) = channel();
+        let mut listener = Listener { relay: None, given: Some(relay), back: Some(back), closed };
+        // @param said: gets the client's next message for this core.
+        let input: crate::mcp::ReadLine =
+            Box::new(move |said: &mut Said| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener.next(said))) {
+                Ok(length) => Ok(length),
+                Err(panic) => {
+                    listener.back = None;
+                    std::panic::resume_unwind(panic)
+                }
+            });
         let core = Arc::new(crate::mcp::Core::new(config));
-        let output = Box::new(LocalOutput { shared: shared.clone(), line: Vec::new() });
+        let output = Box::new(LocalOutput(shared.clone()));
         let server = Arc::new(crate::mcp::Server::new(core.clone(), input, output));
         let serving = server.serve_in_thread();
         let ending = Arc::new(AtomicBool::new(false));
@@ -86,7 +87,7 @@ impl LocalCore {
             }
             let _ = done_tx.send(());
         });
-        Self { input: Some(tx), core, done, ending }
+        Self { open: Some(open), core, done, ending }
     }
 
     /// Ends this core: its input closes (running calls are cancelled,
@@ -96,41 +97,102 @@ impl LocalCore {
     /// process writes it when it ends.
     fn end(mut self) {
         self.ending.store(true, Ordering::Release);
-        drop(self.input.take());
+        drop(self.open.take());
         let _ = self.done.recv();
         self.core.shutdown_idle();
         let _ = writeln!(io::stderr(), "lajush: {}", self.core.stats_line());
     }
 }
 
-/// Where an in-process core's replies go: whole lines to the client,
-/// each leaving `pending` in the same step, as a child core's output
-/// thread passes its lines on.
-struct LocalOutput {
-    shared: Shared,
-    line: Vec<u8>,
+/// What a relay's thread gets back from the core in its process.
+struct Back {
+    relay: Relay,
+    /// Whether the client's input has ended; else its next lines go to another core.
+    ended: bool,
 }
 
-impl Write for LocalOutput {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.line.extend_from_slice(bytes);
-        while let Some(at) = self.line.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.line.drain(..=at).collect();
-            let message: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
-            let reply = message.get("id").filter(|_| message.get("method").is_none()).map(Value::to_string);
-            let mut state = lock(&self.shared);
-            if let Some(id) = reply {
-                state.pending.remove(&id);
-            }
-            let mut stdout = io::stdout().lock();
-            let _ = stdout.write_all(&line).and_then(|()| stdout.flush());
-            drop(state);
+/// Reads the client's lines on the thread of the core in this process that serves the next one, so that no line is handed from thread to thread. The relay looks at each one there; once it moves to another core, or the input ends, it goes back to its own thread.
+struct Listener {
+    relay: Option<Relay>,
+    /// Gives the relay once this core is part of it.
+    given: Option<Receiver<Relay>>,
+    back: Option<Sender<Back>>,
+    /// Ends when the relay ends this core.
+    closed: Receiver<()>,
+}
+
+impl Listener {
+    /// The client's next message for this core. @param said: gets it. @returns how long its line is; 0 when this core's input has ended.
+    fn next(&mut self, said: &mut Said) -> usize {
+        if let Some(given) = self.given.take() {
+            self.relay = given.recv().ok();
         }
-        Ok(bytes.len())
+        while let Some(mut relay) = self.relay.take() {
+            let ended = !next_line(&mut said.line);
+            if !ended && let Went::Here(message) = relay.pass(&said.line) {
+                self.relay = Some(relay);
+                said.message = message;
+                return said.line.len();
+            }
+            if !ended && relay.is_here() {
+                self.relay = Some(relay);
+            } else {
+                self.give_back(relay, ended);
+            }
+        }
+        let _ = self.closed.recv();
+        0
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+    /// Gives the relay back to its own thread. @param relay: it. @param ended: whether the client's input has ended.
+    fn give_back(&mut self, relay: Relay, ended: bool) {
+        if let Some(back) = self.back.take() {
+            let _ = back.send(Back { relay, ended });
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Some(relay) = self.relay.take() {
+            self.give_back(relay, false);
+        }
+    }
+}
+
+/// Reads the client's next line. @param line: gets it, with a newline. @returns false when the input has ended.
+fn next_line(line: &mut Vec<u8>) -> bool {
+    line.clear();
+    if !matches!(io::stdin().lock().read_until(b'\n', line), Ok(n) if n > 0) {
+        return false;
+    }
+    if !line.ends_with(b"\n") {
+        line.push(b'\n');
+    }
+    true
+}
+
+/// Where a line of the client's went.
+enum Went {
+    /// To the core in this process, which has yet to be given it: the message in it, if there is one.
+    Here(Option<Value>),
+    /// To another core, or it is answered.
+    Away,
+}
+
+/// Where an in-process core's replies go: whole lines to the client, each leaving `pending` in the same step, as a child core's output thread passes its lines on.
+struct LocalOutput(Shared);
+
+impl Client for LocalOutput {
+    /// Passes a message on. @param line: the message. @param id: what it answers.
+    fn take(&mut self, line: &[u8], id: Option<&Value>) -> io::Result<()> {
+        let mut state = lock(&self.0);
+        if let Some(id) = id {
+            state.pending.remove(&id.to_string());
+        }
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(line)?;
+        stdout.flush()
     }
 }
 
@@ -190,9 +252,9 @@ struct Start {
 }
 
 impl Start {
-    /// Takes in a line of the client's: what it says when it starts is kept, and a request that it cancels may get no reply. @param line: the line. @param shared: what the relay's threads share. @returns its method, and its id if it is a request.
-    fn hear(&mut self, line: &[u8], shared: &Shared) -> (Option<String>, Option<String>) {
-        let message: Value = serde_json::from_slice(line).unwrap_or(Value::Null);
+    /// Takes in a line of the client's: what it says when it starts is kept, and a request that it cancels may get no reply. @param line: the line. @param message: what is in it, if it can be read. @param shared: what the relay's threads share. @returns its method, and its id if it is a request.
+    fn hear<'a>(&mut self, line: &[u8], message: Option<&'a Value>, shared: &Shared) -> (Option<&'a str>, Option<String>) {
+        let message = message.unwrap_or(&Value::Null);
         let method = message.get("method").and_then(Value::as_str);
         let id = message.get("id").filter(|_| method.is_some()).map(Value::to_string);
         match (method, &id) {
@@ -205,9 +267,12 @@ impl Start {
             }
             _ => {}
         }
-        (method.map(str::to_owned), id)
+        (method, id)
     }
 }
+
+/// How long a look for an update counts: requests that follow each other at once share one.
+const LOOK_EVERY: Duration = Duration::from_millis(20);
 
 /// The relay: its cores and what it knows of the client and the updates.
 struct Relay {
@@ -228,6 +293,8 @@ struct Relay {
     next_core: usize,
     /// The updates looked at already.
     known: Known,
+    /// When it last looked for one.
+    looked: Option<Instant>,
     /// How many copies this relay has made; the next copy's number.
     made: usize,
     said: Start,
@@ -263,13 +330,22 @@ pub fn main(config: &Config) -> i32 {
         cores: Vec::new(),
         next_core: 1,
         known: Known::default(),
+        looked: None,
         made: 0,
         said: Start::default(),
         baseline: Some(baseline),
     };
     if own_file {
-        relay.local = Some(LocalCore::start(config.clone(), &relay.shared));
+        let (give, given) = channel();
+        let (back, came_back) = channel();
+        relay.local = Some(LocalCore::start(config.clone(), &relay.shared, given, back));
         lock(&relay.shared).current = Some(0);
+        let _ = give.send(relay);
+        let Ok(Back { relay: again, ended }) = came_back.recv() else { return 101 };
+        if ended {
+            return again.end();
+        }
+        relay = again;
     } else {
         if let Err(e) = relay.ensure_job() {
             eprintln!("lajush: cannot make a job for the core: {e}");
@@ -287,16 +363,8 @@ pub fn main(config: &Config) -> i32 {
             }
         }
     }
-    let mut stdin = io::stdin().lock();
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if !matches!(stdin.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-            break;
-        }
-        if !line.ends_with(b"\n") {
-            line.push(b'\n');
-        }
+    while next_line(&mut line) {
         relay.pass(&line);
     }
     relay.end()
@@ -337,11 +405,16 @@ impl Relay {
         Ok(())
     }
 
+    /// Whether the client's lines go to the core in this process.
+    fn is_here(&self) -> bool {
+        self.local.is_some() && lock(&self.shared).current == Some(0)
+    }
+
     /// Passes one line of the client's to the current core, after moving to a new update if the line is a request and no request waits. @param line: the line.
-    fn pass(&mut self, line: &[u8]) {
+    fn pass(&mut self, line: &[u8]) -> Went {
         self.reap_dead_old_cores();
-        let (method, id) = self.said.hear(line, &self.shared);
-        let method = method.as_deref();
+        let message = serde_json::from_slice(line).ok();
+        let (method, id) = self.said.hear(line, message.as_ref(), &self.shared);
         if lock(&self.shared).current.is_none() {
             self.start_again(method == Some("initialize"));
         }
@@ -355,7 +428,7 @@ impl Relay {
             let _state = lock(&self.shared);
             let mut stdout = io::stdout().lock();
             let _ = writeln!(stdout, "{greeting}").and_then(|()| stdout.flush());
-            return;
+            return Went::Away;
         }
         let mut state = lock(&self.shared);
         if let Some(id) = id {
@@ -363,21 +436,17 @@ impl Relay {
         }
         let Some(current) = state.current else {
             state.answer_all(NO_CORE);
-            return;
+            return Went::Away;
         };
         drop(state);
-        if current == 0
-            && let Some(local) = &self.local
-        {
-            if let Some(input) = &local.input {
-                let _ = input.send(line.to_vec());
-            }
-            return;
+        if current == 0 && self.local.is_some() {
+            return Went::Here(message);
         }
-        let Some(core) = self.cores.iter_mut().find(|core| core.id == current) else { return };
-        let input = &mut core.input;
-        // A core that has gone is seen to by its output's thread.
-        let _ = input.write_all(line).and_then(|()| input.flush());
+        if let Some(core) = self.cores.iter_mut().find(|core| core.id == current) {
+            let input = &mut core.input;
+            let _ = input.write_all(line).and_then(|()| input.flush());
+        }
+        Went::Away
     }
 
     /// Moves to the update waiting beside the program, if there is one not
@@ -386,6 +455,10 @@ impl Relay {
     /// answer is left, with the update, and the running core stays.
     fn move_to_update(&mut self) -> Option<Value> {
         self.said.initialize.as_ref()?;
+        if self.looked.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
+            return None;
+        }
+        self.looked = Some(Instant::now());
         // `new_update` records the move in `known` before the new core
         // has started; if the move then fails, the versioned-layout part
         // of that record is rolled back, or the relay would keep serving
@@ -678,23 +751,17 @@ struct Known {
 }
 
 impl Known {
-    /// Folds the baseline hash in where it belongs: the starting
-    /// core's content in the versioned layout (only while that core
-    /// is still the one served, so a late baseline never overwrites
-    /// a moved-to core's hash), the program's own content beside a
-    /// single-file install.
+    /// Folds the baseline hash in where it belongs: the starting core's content in the versioned layout (only while that core is still the one served, so a late baseline never overwrites a moved-to core's hash), the program's own content beside a single-file install.
+    /// The first look learns which version the core runs; until then the hash waits. @param program: the program this process runs.
     fn apply_baseline(&mut self, program: &Path) {
-        let Some(hash) = self.baseline.clone() else { return };
+        let Some(hash) = self.baseline.take() else { return };
         if let Some(root) = crate::layout::root_for(program) {
-            if self.core_content.is_none() {
-                let own = program
-                    .parent()
-                    .and_then(|dir| dir.file_name())
-                    .and_then(|name| name.to_str())
-                    .filter(|name| program == crate::layout::version_exe(&root, name));
-                if own.is_some() && self.core_tag.as_deref() == own {
-                    self.core_content = Some(hash);
-                }
+            let Some(tag) = self.core_tag.as_deref() else {
+                self.baseline = Some(hash);
+                return;
+            };
+            if self.core_content.is_none() && program == crate::layout::version_exe(&root, tag) {
+                self.core_content = Some(hash);
             }
         } else if !self.program_read {
             self.program_read = true;
@@ -1187,6 +1254,7 @@ mod tests {
             cores: Vec::new(),
             next_core: 1,
             known: Known::default(),
+            looked: None,
             made: 0,
             said: Start {
                 initialize: Some((b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}".to_vec(), "1".to_owned())),
@@ -1198,6 +1266,7 @@ mod tests {
         assert_eq!(relay.move_to_update(), None, "the new core cannot start");
         assert_eq!(relay.known.pointer_tag, None, "the failed move latched no pointer tag");
         assert_eq!(relay.known.core_tag, None, "the failed move latched no core tag");
+        assert!(relay.looked.take().is_some(), "requests that follow at once share this look");
         assert_eq!(relay.move_to_update(), None, "the move is retried, not latched away");
         assert_eq!(relay.known.pointer_tag, None, "the retried move latched nothing either");
         let _ = std::fs::remove_dir_all(dir);

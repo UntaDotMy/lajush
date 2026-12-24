@@ -342,6 +342,7 @@ dependencies = [
  "itertools",
  "jiff",
  "libc",
+ "memchr",
  "nix 0.31.4",
  "normalize-path",
  "rand 0.10.4",
@@ -846,6 +847,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "dlmalloc"
+version = "0.2.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad5208a115eaba24916f7456929832e310a81518c641f93fee4f89aa93aa3675"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1719,6 +1731,7 @@ dependencies = [
  "brush-parser",
  "bytes",
  "bzip2",
+ "dlmalloc",
  "encoding_rs",
  "fancy-regex 0.20.2",
  "flate2",
@@ -1738,6 +1751,8 @@ dependencies = [
  "libm",
  "lzma-rust2",
  "memchr",
+ "memmap2",
+ "num-bigint",
  "pcre2-sys",
  "regex-automata",
  "regex-syntax",

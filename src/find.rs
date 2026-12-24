@@ -58,6 +58,7 @@ use crate::builtin_io::{About, BROKEN_PIPE_STATUS, Places, gnu_quote, is_link_lo
 use crate::clock;
 use crate::fnmatch::Wild;
 use crate::gnu_regex::{self, Syntax};
+use crate::index::{self, Kind as Listed, View};
 use crate::ls::{self, Stat};
 use crate::mounts::Kinds;
 use crate::program::findable;
@@ -1318,7 +1319,7 @@ impl Parser<'_> {
         let meta = if follow { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.about(&path).map_err(missing)?;
         let time = match which {
             Which::Access => meta.accessed().ok(),
-            Which::Birth => meta.created().ok(),
+            Which::Birth => ls::win::born(&path, follow),
             Which::Modify => meta.modified().ok(),
             Which::Change => ls::win::stat(&path, follow, false).map_err(missing)?.ctime,
         };
@@ -1683,6 +1684,8 @@ struct Entry {
     follow: bool,
     /// What it is itself, which its folder tells.
     kind: FileType,
+    /// For a folder, its number in the index, if that knows it.
+    listed: Option<Box<index::Id>>,
     /// Its own status, there from the start when the expression asks for it.
     lmeta: Option<Box<Metadata>>,
     fmeta: Option<Option<Box<Metadata>>>,
@@ -1788,7 +1791,7 @@ impl Entry {
     fn time(&mut self, which: Which) -> i128 {
         let t = match which {
             Which::Access => self.meta().and_then(|m| m.accessed().ok()),
-            Which::Birth => self.meta().and_then(|m| m.created().ok()),
+            Which::Birth => ls::win::born(&self.fs(), self.follow),
             Which::Modify => self.meta().and_then(|m| m.modified().ok()),
             Which::Change => self.stat(false).and_then(|s| s.ctime),
         };
@@ -1990,6 +1993,10 @@ struct Finder<'c, SE: ShellExtensions> {
     runs: bool,
     /// Whether it asks for more of a file than its folder tells.
     reads_status: bool,
+    /// Whether it only looks, and at no more than names and kinds.
+    only_names: bool,
+    /// What is known of the volume of the starting point.
+    view: Option<Arc<View>>,
     fs_types: Kinds,
     start_dev: Option<u64>,
 }
@@ -2091,6 +2098,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 return;
             }
         };
+        let (view, listed) = if self.only_names { View::of(&fs_path) } else { None }.unzip();
+        self.view = view;
         let mut root = Entry {
             path: text.to_string(),
             above: fs_path.into(),
@@ -2099,6 +2108,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             depth: 0,
             start_len: text.len(),
             follow,
+            listed: listed.map(Box::new),
             kind: lmeta.file_type(),
             lmeta: Some(Box::new(lmeta)),
             fmeta: None,
@@ -2106,6 +2116,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         };
         self.start_dev = if self.o.xdev { root.stat(false).map(|s| s.dev) } else { None };
         self.walk(expr, root).await;
+        self.view = None;
     }
 
     /// Visits a starting point and what is below it. @param expr: evaluated for each. @param root: the starting point.
@@ -2203,6 +2214,23 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         let mut kids = Vec::new();
         let above: Arc<Path> = dir.fs().into();
         let name_at = dir.path.len() + usize::from(!dir.path.ends_with(is_separator));
+        if let Some(folder) = self.view.as_ref().zip(dir.listed.as_ref()).and_then(|(view, id)| view.folder(**id, &above)) {
+            for item in folder.iter() {
+                let path = join_path(&dir.path, &item.name);
+                let known = index::file_type(item.kind).map_or_else(
+                    || fs::symlink_metadata(above.join(&item.name)).map(|meta| (meta.file_type(), Some(Box::new(meta)))),
+                    |kind| Ok((kind, None)),
+                );
+                match known {
+                    Ok((kind, lmeta)) => {
+                        let listed = (item.kind == Listed::Folder).then(|| Box::new(item.id));
+                        kids.push(self.child(dir, path, &above, name_at, &item.name, (kind, lmeta, listed)));
+                    }
+                    Err(e) => self.error(&path, &e),
+                }
+            }
+            return Ok(kids);
+        }
         for item in fs::read_dir(&above)? {
             let item = match item {
                 Ok(item) => item,
@@ -2229,21 +2257,36 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                     continue;
                 }
             };
-            kids.push(Entry {
-                path,
-                above: above.clone(),
-                name_at: Some(name_at),
-                odd_name: name.to_str().is_none().then(|| Box::new(name)),
-                depth: dir.depth + 1,
-                start_len: dir.start_len,
-                follow: self.o.follow == Follow::Always,
-                kind,
-                lmeta,
-                fmeta: None,
-                stat: None,
-            });
+            kids.push(self.child(dir, path, &above, name_at, &name, (kind, lmeta, None)));
         }
         Ok(kids)
+    }
+
+    /// An entry of a directory. @param dir: the directory. @param path: the entry's path. @param above: where the directory is. @param name_at: where the name starts in the path.
+    /// @param name: the name. @param kind: its kind. @param lmeta: its status if that is known. @param listed: its number in the index.
+    fn child(
+        &self,
+        dir: &Entry,
+        path: String,
+        above: &Arc<Path>,
+        name_at: usize,
+        name: &OsStr,
+        (kind, lmeta, listed): (FileType, Option<Box<Metadata>>, Option<Box<index::Id>>),
+    ) -> Entry {
+        Entry {
+            path,
+            above: Arc::clone(above),
+            name_at: Some(name_at),
+            odd_name: name.to_str().is_none().then(|| Box::new(name.to_owned())),
+            depth: dir.depth + 1,
+            start_len: dir.start_len,
+            follow: self.o.follow == Follow::Always,
+            kind,
+            listed,
+            lmeta,
+            fmeta: None,
+            stat: None,
+        }
     }
 
     /// GNU runs pending `-execdir ... +` commands whenever the depth of the
@@ -2767,6 +2810,8 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             execdir_batches,
             runs: expr.any(|test| matches!(test, Test::Exec(_))),
             reads_status: expr.any(Test::reads_status),
+            only_names: !expr.any(|test| test.reads_status() || matches!(test, Test::Exec(_) | Test::Delete)),
+            view: None,
             fs_types: Kinds::default(),
             start_dev: None,
         };

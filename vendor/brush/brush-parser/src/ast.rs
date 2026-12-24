@@ -4,7 +4,7 @@
 use std::fmt::Display;
 
 use crate::stack::{self, Branch};
-use crate::{SourceSpan, tokenizer};
+use crate::{Kept, SourceSpan, tokenizer};
 
 /// Trait implemented by all AST nodes. Used to aggregate traits expected
 /// to be implemented.
@@ -336,6 +336,9 @@ pub struct Pipeline {
     pub bang: bool,
     /// The sequence of commands in the pipeline.
     pub seq: Vec<Command>,
+    /// What an interpreter works out about it.
+    #[cfg_attr(any(test, feature = "serde"), serde(skip))]
+    pub kept: Kept,
 }
 
 impl Node for Pipeline {}
@@ -618,6 +621,9 @@ pub struct ArithmeticForClauseCommand {
     pub body: DoGroupCommand,
     /// Location of the clause
     pub loc: SourceSpan,
+    /// What an interpreter works out about it.
+    #[cfg_attr(any(test, feature = "serde"), serde(skip))]
+    pub kept: Kept,
 }
 
 impl Node for ArithmeticForClauseCommand {}
@@ -643,6 +649,9 @@ pub struct CaseClauseCommand {
     pub cases: Vec<CaseItem>,
     /// Location of the case command.
     pub loc: SourceSpan,
+    /// What an interpreter works out about it.
+    #[cfg_attr(any(test, feature = "serde"), serde(skip))]
+    pub kept: Kept,
 }
 
 impl Node for CaseClauseCommand {}

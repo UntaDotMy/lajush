@@ -2407,6 +2407,11 @@ pub(crate) mod win {
         if rel >= 0 { UNIX_EPOCH.checked_add(nanos(rel)?) } else { UNIX_EPOCH.checked_sub(nanos(-rel)?) }
     }
 
+    /// When a file was made. @param path: the file. @param follow: whether to answer for what a link leads to.
+    pub(crate) fn born(path: &Path, follow: bool) -> Option<SystemTime> {
+        if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) }.ok()?.created().ok()
+    }
+
     /// @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
         let (h, with_owner) = if owner {
@@ -2544,23 +2549,42 @@ pub(crate) mod win {
 #[cfg(unix)]
 pub(crate) mod win {
     use super::Stat;
+    use brush_core::sys::accounts;
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::ffi::CStr;
     use std::io;
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    /// The file's information; `follow` follows a link; `owner` reads the
-    /// names of its owner and group too.
+    /// The file's information. @param path: where it is. @param follow: whether a link is followed. @param owner: whether the names of its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
         let m = if follow { std::fs::metadata(path)? } else { std::fs::symlink_metadata(path)? };
-        Ok(from_metadata(&m, owner))
+        Ok(Stat { btime: born(path, follow), ..from_metadata(&m, owner) })
     }
 
-    /// [`stat`]'s answer for metadata already read.
+    /// When a file was made, if its file system keeps that. The standard library does not tell it in a program linked with musl.
+    /// @param path: the file. @param follow: whether to answer for what a link leads to.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn born(path: &Path, follow: bool) -> Option<SystemTime> {
+        let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+        let way = if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
+        // SAFETY: a structure of zeros is a valid one, the path ends in a NUL, and both are there for the call.
+        let told = unsafe {
+            let mut told: libc::statx = std::mem::zeroed();
+            (libc::statx(libc::AT_FDCWD, path.as_ptr(), way, libc::STATX_BTIME, &raw mut told) == 0).then_some(told)?
+        };
+        (told.stx_mask & libc::STATX_BTIME != 0).then(|| time(told.stx_btime.tv_sec, told.stx_btime.tv_nsec.into()))?
+    }
+
+    /// When a file was made, if its file system keeps that. @param path: the file. @param follow: whether to answer for what a link leads to.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn born(path: &Path, follow: bool) -> Option<SystemTime> {
+        if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) }.ok()?.created().ok()
+    }
+
+    /// [`stat`]'s answer for metadata already read, without when the file was made ([`born`]).
     /// @param m: the metadata. @param owner: whether to look the owner up.
     pub(crate) fn from_metadata(m: &std::fs::Metadata, owner: bool) -> Stat {
         Stat {
@@ -2578,7 +2602,7 @@ pub(crate) mod win {
             mtime: m.modified().ok(),
             atime: m.accessed().ok(),
             ctime: time(m.ctime(), m.ctime_nsec()),
-            btime: m.created().ok(),
+            btime: None,
             owner: if owner { account(false, m.uid()) } else { None },
             group: if owner { account(true, m.gid()) } else { None },
             owner_id: u64::from(m.uid()),
@@ -2613,58 +2637,24 @@ pub(crate) mod win {
         })
     }
 
-    /// The name of user `uid`, if the system knows one.
+    /// The name of a user, if the system knows one. @param uid: their number.
     fn user_name(uid: u32) -> Option<String> {
-        let mut buf = vec![0u8; 16 * 1024];
-        // SAFETY: zeroed is a valid `passwd`; it is only read after a success.
-        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        // SAFETY: every pointer is valid for the call; `buf` for its length.
-        let rc = unsafe { libc::getpwuid_r(uid, &raw mut pwd, buf.as_mut_ptr().cast(), buf.len(), &raw mut found) };
-        if rc != 0 || found.is_null() || pwd.pw_name.is_null() {
-            return None;
-        }
-        // SAFETY: on success `pw_name` is a NUL-terminated string in `buf`.
-        Some(unsafe { CStr::from_ptr(pwd.pw_name) }.to_string_lossy().into_owned())
+        accounts::user_by_id(uid).map(|user| user.name.to_string_lossy().into_owned())
     }
 
     /// The number of a user, if the system knows the name. @param name: the user's.
     pub(crate) fn user_id(name: &str) -> Option<u32> {
-        let name = std::ffi::CString::new(name).ok()?;
-        let mut buf = vec![0u8; 16 * 1024];
-        // SAFETY: as in `user_name`.
-        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        // SAFETY: as in `user_name`; `name` ends in a NUL.
-        let rc = unsafe { libc::getpwnam_r(name.as_ptr(), &raw mut pwd, buf.as_mut_ptr().cast(), buf.len(), &raw mut found) };
-        (rc == 0 && !found.is_null()).then_some(pwd.pw_uid)
+        accounts::user_by_name(name.as_ref()).map(|user| user.uid)
     }
 
     /// The number of a group, if the system knows the name. @param name: the group's.
     pub(crate) fn group_id(name: &str) -> Option<u32> {
-        let name = std::ffi::CString::new(name).ok()?;
-        let mut buf = vec![0u8; 16 * 1024];
-        // SAFETY: as in `user_name`.
-        let mut grp: libc::group = unsafe { std::mem::zeroed() };
-        let mut found: *mut libc::group = std::ptr::null_mut();
-        // SAFETY: as in `user_name`; `name` ends in a NUL.
-        let rc = unsafe { libc::getgrnam_r(name.as_ptr(), &raw mut grp, buf.as_mut_ptr().cast(), buf.len(), &raw mut found) };
-        (rc == 0 && !found.is_null()).then_some(grp.gr_gid)
+        accounts::group_by_name(name.as_ref()).map(|group| group.gid)
     }
 
-    /// The name of group `gid`, if the system knows one.
+    /// The name of a group, if the system knows one. @param gid: its number.
     fn group_name(gid: u32) -> Option<String> {
-        let mut buf = vec![0u8; 16 * 1024];
-        // SAFETY: as in `user_name`.
-        let mut grp: libc::group = unsafe { std::mem::zeroed() };
-        let mut found: *mut libc::group = std::ptr::null_mut();
-        // SAFETY: as in `user_name`.
-        let rc = unsafe { libc::getgrgid_r(gid, &raw mut grp, buf.as_mut_ptr().cast(), buf.len(), &raw mut found) };
-        if rc != 0 || found.is_null() || grp.gr_name.is_null() {
-            return None;
-        }
-        // SAFETY: on success `gr_name` is a NUL-terminated string in `buf`.
-        Some(unsafe { CStr::from_ptr(grp.gr_name) }.to_string_lossy().into_owned())
+        accounts::group_by_id(gid).map(|group| group.name.to_string_lossy().into_owned())
     }
 }
 

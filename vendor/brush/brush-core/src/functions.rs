@@ -5,12 +5,13 @@ use std::sync::Arc;
 use brush_parser::ast::SourceLocation as _;
 
 use crate::env::NameMap;
+use crate::shared::Shared;
 
 /// An environment for defined, named functions.
 #[derive(Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FunctionEnv {
-    functions: NameMap<Registration>,
+    functions: Shared<NameMap<Registration>>,
 }
 
 impl FunctionEnv {
@@ -49,7 +50,7 @@ impl FunctionEnv {
     /// * `name` - The name of the function to update.
     /// * `registration` - The new registration for the function.
     pub fn update(&mut self, name: String, registration: Registration) {
-        self.functions.insert(name, registration);
+        self.functions.insert(name.into(), registration);
     }
 
     /// Clear all functions in this environment.
@@ -58,8 +59,8 @@ impl FunctionEnv {
     }
 
     /// Returns an iterator over the functions registered in this environment.
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &Registration)> {
-        self.functions.iter()
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Registration)> {
+        self.functions.iter().map(|(name, found)| (&**name, found))
     }
 }
 

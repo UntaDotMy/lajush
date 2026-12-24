@@ -8,6 +8,7 @@ use std::fmt::{Display, Write};
 use brush_parser::ast::ArrayElement;
 
 use crate::case::CaseChange;
+use crate::elements::Elements;
 use crate::shell::{Shell, ShellState};
 use crate::{error, escape, extensions, rawbytes};
 
@@ -173,6 +174,46 @@ impl ShellVariable {
         self
     }
 
+    /// Whether the variable has nothing about it that changes what it's set to, or keeps it from
+    /// being set.
+    const fn takes_anything(&self) -> bool {
+        !(self.readonly || self.trace || self.treat_as_integer || self.treat_as_nameref)
+            && matches!(self.transform_on_update, ShellVariableUpdateTransform::None)
+    }
+
+    /// Whether the variable is a text or has no value yet, and can be set to any other text.
+    pub(crate) const fn is_only_a_text(&self) -> bool {
+        self.takes_anything()
+            && matches!(
+                self.value,
+                ShellValue::String(_) | ShellValue::Unset(ShellValueUnsetType::Untyped)
+            )
+    }
+
+    /// Returns the text of a variable that is only that, to be changed; it's empty if the variable
+    /// had no value.
+    pub(crate) fn text_mut(&mut self) -> Option<&mut String> {
+        if !self.is_only_a_text() {
+            return None;
+        }
+        if !matches!(self.value, ShellValue::String(_)) {
+            self.value = ShellValue::String(String::new());
+        }
+        match &mut self.value {
+            ShellValue::String(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Returns the elements of an indexed array that takes any text, to be changed.
+    pub(crate) const fn elements_mut(&mut self) -> Option<&mut Elements> {
+        let takes_anything = self.takes_anything();
+        match &mut self.value {
+            ShellValue::IndexedArray(elements) if takes_anything => Some(elements),
+            _ => None,
+        }
+    }
+
     /// Returns whether or not the variable should be treated as a name reference.
     pub const fn is_treated_as_nameref(&self) -> bool {
         self.treat_as_nameref
@@ -224,7 +265,7 @@ impl ShellVariable {
                 Ok(())
             }
             _ => {
-                let mut new_values = BTreeMap::new();
+                let mut new_values = Elements::new();
                 new_values.insert(
                     0,
                     self.value.to_cow_str_without_dynamic_support().to_string(),
@@ -453,7 +494,7 @@ impl ShellVariable {
                 let key = get_key_for_indexed_array(arr, array_index.as_str())?;
 
                 if append {
-                    append_to(arr.entry(key).or_default(), &value, treat_as_int);
+                    arr.change(key, |text| append_to(text, &value, treat_as_int));
                 } else {
                     arr.insert(key, value);
                 }
@@ -548,7 +589,7 @@ impl ShellVariable {
             ShellValue::AssociativeArray(values) => Ok(values.remove(index).is_some()),
             ShellValue::IndexedArray(values) => {
                 let key = get_key_for_indexed_array(values, index)?;
-                Ok(values.remove(&key).is_some())
+                Ok(values.remove(key).is_some())
             }
             ShellValue::Dynamic { .. } => Ok(false),
         }
@@ -631,7 +672,7 @@ pub enum ShellValue {
     /// An associative array.
     AssociativeArray(BTreeMap<String, String>),
     /// An indexed array.
-    IndexedArray(BTreeMap<u64, String>),
+    IndexedArray(Elements),
     /// A value that is dynamically computed.
     Dynamic {
         /// Which kind of array its value is; untyped if it's none.
@@ -864,7 +905,7 @@ impl ShellValue {
     where
         S: IntoIterator<Item = String>,
     {
-        let mut owned_values = BTreeMap::new();
+        let mut owned_values = Elements::new();
         for (i, value) in values.into_iter().enumerate() {
             owned_values.insert(i as u64, value);
         }
@@ -878,7 +919,7 @@ impl ShellValue {
     ///
     /// * `values` - The slice of strings to construct the indexed array from.
     pub fn indexed_array_from_strs(values: &[&str]) -> Self {
-        let mut owned_values = BTreeMap::new();
+        let mut owned_values = Elements::new();
         for (i, value) in values.iter().enumerate() {
             owned_values.insert(i as u64, (*value).to_string());
         }
@@ -896,19 +937,19 @@ impl ShellValue {
     }
 
     fn indexed_array(literals: ArrayLiteral, treat_as_int: bool) -> Self {
-        let mut values = BTreeMap::new();
+        let mut values = Elements::new();
         Self::update_indexed_array_from_literals(&mut values, literals, treat_as_int);
 
         Self::IndexedArray(values)
     }
 
     fn update_indexed_array_from_literals(
-        existing_values: &mut BTreeMap<u64, String>,
+        existing_values: &mut Elements,
         literal_values: ArrayLiteral,
         treat_as_int: bool,
     ) {
         let mut new_key: u64 = existing_values
-            .last_key_value()
+            .last()
             .map_or(0, |(largest_index, _)| largest_index.wrapping_add(1));
 
         for element in literal_values.0 {
@@ -917,8 +958,9 @@ impl ShellValue {
             }
 
             if element.append {
-                let existing_value = existing_values.entry(new_key).or_default();
-                append_to(existing_value, &element.value, treat_as_int);
+                existing_values.change(new_key, |existing_value| {
+                    append_to(existing_value, &element.value, treat_as_int);
+                });
             } else {
                 existing_values.insert(new_key, element.value);
             }
@@ -1098,7 +1140,7 @@ impl ShellValue {
             }
             Self::IndexedArray(values) => {
                 let key = get_key_for_indexed_array(values, index)?;
-                Ok(values.get(&key).map(|s| Cow::Borrowed(s.as_str())))
+                Ok(values.get(key).map(|s| Cow::Borrowed(s.as_str())))
             }
             Self::Dynamic { getter, .. } => {
                 let dynamic_value = getter(shell);
@@ -1162,7 +1204,7 @@ impl ShellValue {
             Self::Unset(_) => None,
             Self::String(s) => Some(Cow::Borrowed(s.as_str())),
             Self::AssociativeArray(values) => values.get("0").map(|s| Cow::Borrowed(s.as_str())),
-            Self::IndexedArray(values) => values.get(&0).map(|s| Cow::Borrowed(s.as_str())),
+            Self::IndexedArray(values) => values.get(0).map(|s| Cow::Borrowed(s.as_str())),
             Self::Dynamic { .. } => None,
         }
     }
@@ -1202,10 +1244,7 @@ impl ShellValue {
     }
 }
 
-fn get_key_for_indexed_array(
-    values: &BTreeMap<u64, String>,
-    index_str: &str,
-) -> Result<u64, error::Error> {
+fn get_key_for_indexed_array(values: &Elements, index_str: &str) -> Result<u64, error::Error> {
     let mut index_value = index_str.parse::<i64>().unwrap_or(0);
 
     // Handle negative indices, but check for out-of-range values. A negative index is
@@ -1214,8 +1253,8 @@ fn get_key_for_indexed_array(
     #[expect(clippy::cast_possible_wrap)]
     if index_value < 0 {
         let end = values
-            .last_key_value()
-            .map_or(0, |(k, _)| (*k as i64).saturating_add(1));
+            .last()
+            .map_or(0, |(k, _)| (k as i64).saturating_add(1));
         index_value += end;
         if index_value < 0 {
             return Err(error::ErrorKind::ArrayIndexOutOfRange(index_str.to_owned()).into());

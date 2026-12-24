@@ -344,8 +344,7 @@ the numbers.
   runners in CI (test, shim and installer legs) and in the release
   workflow, which asserts the runner architecture matches each asset.
   `SHA256SUMS` and the SLSA build-provenance attestation now cover all
-  six files. Both Linux programs keep a glibc 2.35 floor (oldest
-  supported Ubuntu runners, asserted in the release workflow). The
+  six files. The
   installers select the native architecture's asset, verify the
   downloaded program really is that architecture, and refuse any other
   architecture; the built-in updater's asset is chosen by the build's

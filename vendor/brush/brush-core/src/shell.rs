@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::shared::Shared;
 use crate::{
     ExecutionControlFlow, ExecutionResult, builtins, env::ShellEnvironment, error, extensions,
     functions, interfaces, jobs, keywords, openfiles, options::RuntimeOptions, pathcache,
@@ -90,6 +91,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     command_text: String,
 
+    /// What the quick way to run commands uses over and over.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) scratch: crate::quick::Scratch,
+
     /// The text of the command that gave the shell the commands it's running, as `eval` does: the
     /// outermost one. `$BASH_COMMAND` is that again once the shell is done with them.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -145,7 +150,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     jobs: jobs::JobManager,
 
     /// Shell aliases.
-    aliases: HashMap<String, String>,
+    aliases: Shared<HashMap<String, String>>,
 
     /// The status of the last completed command.
     last_exit_status: u8,
@@ -168,7 +173,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     name: Option<String>,
 
     /// Positional shell arguments (not including shell name).
-    args: Vec<String>,
+    args: Shared<Vec<String>>,
 
     /// Shell version
     version: Option<String>,
@@ -180,10 +185,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     call_stack: crate::callstack::CallStack,
 
     /// Directory stack used by pushd et al.
-    directory_stack: Vec<PathBuf>,
+    directory_stack: Shared<Vec<PathBuf>>,
 
     /// Programmable completion state.
-    completion: crate::completion::State,
+    completion: Shared<crate::completion::State>,
 
     /// Shell built-in commands.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -215,7 +220,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     key_bindings: Option<KeyBindingsHelper>,
 
     /// History of commands executed in the shell.
-    history: crate::history::History,
+    history: Shared<crate::history::History>,
 }
 
 impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
@@ -256,6 +261,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             traps: self.traps.for_subshell(&self.options),
             loop_depth: self.loop_depth,
             command_text: self.command_text.clone(),
+            scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
             status_before_return: self.status_before_return,
@@ -359,7 +365,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             open_files: openfiles::OpenFiles::new(),
             options: runtime_options,
             name: options.shell_name,
-            args: options.shell_args.unwrap_or_default(),
+            args: options.shell_args.unwrap_or_default().into(),
             version: options.shell_version,
             product_display_str: options.shell_product_display_str,
             working_dir: crate::sys::fs::shell_path(
@@ -411,6 +417,73 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     pub fn set_current_cmd(&mut self, cmd: &impl brush_parser::ast::Node) {
         self.call_stack
             .set_current_pos(cmd.location().map(|span| span.start), cmd.line());
+    }
+
+    /// Has the pipeline that ran last be one of a single command.
+    ///
+    /// # Arguments
+    ///
+    /// * `status` - The command's status.
+    pub(crate) fn set_only_pipeline_status(&mut self, status: u8) {
+        self.last_pipeline_statuses.clear();
+        self.last_pipeline_statuses.push(status);
+    }
+
+    /// Whether [`Self::set_text`] can set a variable.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name, a valid one.
+    pub fn takes_text(&self, name: &str) -> bool {
+        self.env.is_plain_or_new(name)
+    }
+
+    /// Sets a variable to a text, as an assignment does. Returns whether that was all there is to
+    /// it; if not, nothing has been done: the variable is an array, a reference or has an attribute.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name, a valid one.
+    /// * `text` - The text.
+    pub fn set_text(&mut self, name: &str, text: &str) -> bool {
+        let Some(value) = self.env.plain_or_new(name) else {
+            return false;
+        };
+        value.clear();
+        crate::rawbytes::append(value, text);
+        true
+    }
+
+    /// Updates where the currently executing command is.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - Where it starts, if that's known.
+    /// * `line` - The line it's said to be on.
+    pub(crate) fn set_current_position(
+        &mut self,
+        position: Option<std::sync::Arc<crate::SourcePosition>>,
+        line: Option<usize>,
+    ) {
+        self.call_stack.set_current_pos(position, line);
+    }
+
+    /// Updates `$_` as [`Self::update_last_arg_variable`] does, in the variable that is there if it
+    /// can be.
+    ///
+    /// # Arguments
+    ///
+    /// * `last` - The last argument.
+    pub(crate) fn set_last_argument(&mut self, last: &str) {
+        if let Some((crate::env::EnvironmentScope::Global, var)) = self.env.get_own_mut("_")
+            && !var.is_exported()
+            && let Some(text) = var.text_mut()
+        {
+            text.clear();
+            crate::rawbytes::append(text, last);
+            return;
+        }
+        self.update_last_arg_variable(Some(last.to_owned()));
     }
 
     /// Updates the `$_` shell variable (last-argument of the previous simple

@@ -9,7 +9,10 @@ use crate::ShellFd;
 use crate::error;
 use crate::limits::Limit;
 use crate::openfiles;
-use crate::sys;
+use crate::sys::{
+    self,
+    actions::{self, Action},
+};
 
 /// Whether the system starts what a script's `#!` line names.
 pub(crate) const RUNS_INTERPRETER_LINES: bool = true;
@@ -96,9 +99,7 @@ impl CommandSignalsExt for std::process::Command {
 
         let ignore = move || {
             for signal in &signals {
-                // SAFETY:
-                // It may be called between `fork` and `exec`, and takes plain numbers.
-                unsafe { libc::signal(*signal, libc::SIG_IGN) };
+                actions::set(*signal, Action::Ignore);
             }
             Ok(())
         };

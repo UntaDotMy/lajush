@@ -707,7 +707,7 @@ impl DeclareCommand {
 
         // We start by excluding all variables that are not enumerable.
         #[expect(clippy::type_complexity)]
-        let mut filters: Vec<Box<dyn Fn((&String, &ShellVariable)) -> bool>> =
+        let mut filters: Vec<Box<dyn Fn((&str, &ShellVariable)) -> bool>> =
             vec![Box::new(|(_, v)| v.is_enumerable())];
 
         // Add filters depending on verb.

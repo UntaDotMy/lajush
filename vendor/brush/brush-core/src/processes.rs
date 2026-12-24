@@ -3,7 +3,10 @@
 use std::{
     ffi::OsString,
     path::PathBuf,
-    sync::{Arc, PoisonError},
+    sync::{
+        Arc, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use futures::FutureExt;
@@ -21,6 +24,17 @@ pub(crate) type WaitableChildProcess = std::pin::Pin<
     Box<dyn futures::Future<Output = Result<ExecutionResult, std::io::Error>> + Send>,
 >;
 
+/// Whether the threads of this process's shells may wait, whatever the runtime.
+static MAY_WAIT: AtomicBool = AtomicBool::new(false);
+
+/// Says that the threads that run shells in this process may wait.
+///
+/// They have nothing else to see to, then, and wait for a program for a moment without letting
+/// others go on. Without this only a runtime with several threads tells so.
+pub fn let_shells_wait() {
+    MAY_WAIT.store(true, Ordering::Relaxed);
+}
+
 /// Tracks a child process being awaited.
 pub struct ChildProcess {
     /// A waitable future that will yield the results of a child process's execution.
@@ -33,6 +47,8 @@ pub struct ChildProcess {
     pgid: Option<sys::process::ProcessId>,
     /// Whether waiting for the child is over when it stops.
     is_controlled: bool,
+    /// What tells a thread of the child's end, if it's a native process of the shell's.
+    end: Option<sys::process::ProcessEnd>,
     /// Told when the child stops, by which signal, and when it goes on.
     on_stop: Option<StopWatcher>,
     /// The wait of the shell that started the child, until the child has ended or stopped.
@@ -57,6 +73,7 @@ impl ChildProcess {
             pid: None,
             pgid: None,
             is_controlled: false,
+            end: None,
             on_stop: None,
             waiting: None,
         }
@@ -69,16 +86,42 @@ impl ChildProcess {
     ///
     /// * `pid` - The process ID, if known.
     /// * `pgid` - The process group ID, if the process has one.
+    /// * `end` - What tells a thread of the process's end.
     #[allow(dead_code, reason = "unused on platforms that can't start processes")]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            clippy::missing_const_for_fn,
+            reason = "nothing is dropped here, but it is where `ProcessEnd` holds something"
+        )
+    )]
     #[must_use]
-    pub(crate) const fn native_child(
+    pub(crate) fn native_child(
         mut self,
         pid: Option<sys::process::ProcessId>,
         pgid: Option<sys::process::ProcessId>,
+        end: Option<sys::process::ProcessEnd>,
     ) -> Self {
         self.pid = pid;
         self.pgid = pgid;
+        self.end = end;
         self
+    }
+
+    /// Has this thread wait for the process for a moment, if other threads can go on with what
+    /// else there is to do: to hear from another thread that a small program has ended takes
+    /// longer than some of them run.
+    pub fn wait_briefly(&self) {
+        use tokio::runtime::{Handle, RuntimeFlavor};
+
+        let has_others = || {
+            MAY_WAIT.load(Ordering::Relaxed)
+                || Handle::try_current()
+                    .is_ok_and(|runtime| runtime.runtime_flavor() == RuntimeFlavor::MultiThread)
+        };
+        if let Some(end) = self.end.as_ref().filter(|_| has_others()) {
+            end.wait_briefly();
+        }
     }
 
     /// Notes which shell started the process, and waits for it.
@@ -233,6 +276,9 @@ pub struct LaunchRequest {
     /// The numbers of the signals the process starts with ignored, as the shell ignores
     /// them.
     pub ignored_signals: Vec<i32>,
+    /// The numbers of the signals the process does not start with ignored, even if the shell's
+    /// own process did.
+    pub heeded_signals: Vec<i32>,
     /// What the shell holds the process to.
     pub limits: Limits,
     /// Whether to kill the process if the shell drops the [`ChildProcess`] for it
@@ -261,4 +307,7 @@ pub enum ProcessGroup {
     /// A new session, led by the process, with the terminal as its controlling
     /// terminal.
     NewSession,
+    /// A new session, led by the process, without a controlling terminal; a new process group
+    /// where the shell starts programs through `std`.
+    Apart,
 }

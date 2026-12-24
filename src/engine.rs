@@ -104,7 +104,11 @@ const LEFT: std::time::Duration = std::time::Duration::from_millis(200);
 /// Ends a shell that a process was there for. What its `>(…)` still write comes first, for they end with the process, and the programs it left in the background start; and the process ends as the shell did: by a signal where one ended it. @param shell: the shell, whose last trap has run.
 pub(crate) async fn end(shell: Shell) {
     let signals = Arc::clone(shell.signals());
-    drop(shell);
+    if crate::background::is_unused() {
+        std::mem::forget(shell);
+    } else {
+        drop(shell);
+    }
     crate::background::settle(signals.root(), LEFT).await;
     crate::background::launch(signals.root(), LEFT).await;
     #[cfg(unix)]
@@ -187,6 +191,7 @@ async fn build_shell(
     builtins.register_if_absent("rev", program::<crate::rev::Rev>());
     builtins.register_if_absent("comm", program::<crate::text::comm::Comm>());
     builtins.register_if_absent("expand", program::<crate::text::tabs::Expand>());
+    builtins.register_if_absent("expr", program::<crate::text::expr::Expr>());
     builtins.register_if_absent("fold", program::<crate::text::fold::Fold>());
     builtins.register_if_absent("join", program::<crate::text::join::Join>());
     builtins.register_if_absent("nl", program::<crate::text::nl::Nl>());
@@ -197,6 +202,7 @@ async fn build_shell(
     builtins.register_if_absent("base64", program::<crate::text::basenc::Base64>());
     builtins.register_if_absent("basenc", program::<crate::text::basenc::Basenc>());
     builtins.register_if_absent("fmt", program::<crate::text::fmt::Fmt>());
+    builtins.register_if_absent("sleep", program::<crate::sleep::Sleep>());
     builtins.register_if_absent("split", program::<crate::text::split::Split>());
     builtins.register_if_absent("sum", program::<crate::text::sum::Sum>());
     builtins.register_if_absent("tac", program::<crate::text::tac::Tac>());
@@ -284,15 +290,7 @@ pub fn run(command: &str) -> u8 {
             return 2;
         }
     };
-    let runtime =
-        match tokio::runtime::Builder::new_multi_thread().enable_all().max_blocking_threads(crate::config::MAX_BLOCKING_THREADS).build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                eprintln!("lajush: cannot start runtime: {e}");
-                return 1;
-            }
-        };
-    let code = runtime.block_on(async {
+    let code = crate::driver::run(async {
         let mut shell = match new_process_shell(None, Vec::new(), false, crate::spawner::ShellTaskSpawner::new(cap)).await {
             Ok(s) => s,
             Err(e) => {
@@ -311,6 +309,8 @@ pub fn run(command: &str) -> u8 {
             }
         }
     });
-    crate::spawner::leave_runtime(runtime);
-    code
+    code.unwrap_or_else(|e| {
+        eprintln!("lajush: cannot start runtime: {e}");
+        1
+    })
 }

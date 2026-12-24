@@ -16,8 +16,9 @@ On **Linux** a built-in takes nothing away from the system:
 |---|---|
 | `chmod`, `chown`, `ps`, `pgrep`, `pkill`, `killall` | The system's program. lajush has these on Windows only. |
 | `kill` | The shell's own, as in bash. |
-| `tar`, `zip`, `unzip`, `patch`, `xz`, `unxz`, `xzcat`, `bzip2`, `bunzip2`, `bzcat`, `gzip`, `gunzip` | The program `PATH` names, when there is one: archives and patches depend on all it can do. Where there is none, as in a small container, lajush's own. |
-| `zcat`, `gzip -dc`, `gunzip -c`, `gzip -d` in a pipe | lajush, in-process. |
+| `tar`, `zip`, `unzip`, `patch`, `xz`, `unxz`, `xzcat`, `bzip2`, `bunzip2`, `bzcat` | The program `PATH` names, when there is one: archives and patches depend on all it can do. Where there is none, as in a small container, lajush's own. |
+| `gzip`, `gunzip`, `zcat` | lajush, in-process: it packs with several threads, each block knowing what came before it, so the result is an ordinary file no larger than GNU's. The program `PATH` names with `-l`, `-r`, `-t` or `-v`, when the variable `GZIP` is set, or when the output is a terminal. |
+| `md5sum`, `sha256sum` and the other sums, `dd`, `factor`, `numfmt`, `sleep`, `sync` and what else lajush would start itself again for | The program `PATH` names, when there is one, started at once. |
 | `cmp`, `column`, `diff`, `dos2unix`, `unix2dos`, `fd`, `file`, `grep`, `iconv`, `rg`, `stat`, `strings`, `tree`, `which`, `xargs`, `xxd` | lajush, in-process. A command line with an option it does not know goes to the system's program as it stands (`grep --color=always`, `diff -l`), before anything is read. Where there is none, it is refused with the command's own message and status. |
 
 The program gets the same arguments, streams, folder and environment. To hide the system's programs from one command, give it another `PATH`: `(PATH=/nowhere; tar -tf a.tar)`.

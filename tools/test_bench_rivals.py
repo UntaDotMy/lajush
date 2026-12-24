@@ -39,6 +39,23 @@ class Answers(unittest.TestCase):
                     text, failed, _ = shell.call(command)
                     self.assertTrue(bench.is_right(text, failed, patterns), f"{command}: {text[:300]!r}, not {patterns}")
 
+    def test_powershell_gives_the_answers_the_rows_expect(self):
+        """The same rows, asked of every PowerShell there is, each in one process."""
+        names = [name for name, _, _ in self.rows]
+        self.assertFalse(set(bench.POWERSHELL) - set(names) - set(bench.BATCH))
+        found = [exe for exe in (shutil.which("pwsh"), os.name == "nt" and shutil.which("powershell")) if exe]
+        if not found:
+            self.skipTest("no PowerShell")
+        asked = {command: bench.POWERSHELL.get(name, command) for name, command, _ in self.rows} | {bench.BATCH[3]: bench.POWERSHELL[bench.BATCH[3]]}
+        for exe in found:
+            shell = bench.PowerShell(exe, self.root, asked)
+            for name, command, patterns in self.rows:
+                with self.subTest(name, exe=exe):
+                    text, failed, detail = shell.call(command)
+                    self.assertTrue(bench.is_right(text, failed, patterns), f"{asked[command]}: {text[:300]!r} {detail}, not {patterns}")
+            self.assertIn("1003", shell.batch([bench.BATCH[3]])[0])
+            shell.close()
+
     def test_bash_answers_rightly_after_every_change(self):
         """bash reads the files anew each time, so a step that it fails asks for the wrong thing; a server that never looks again fails them all."""
 
@@ -72,6 +89,7 @@ class Verdicts(unittest.TestCase):
         cases = [
             ("won", {"lajush": [1, 2], "bash": [3, 4], "fastsh": [5, 6]}),
             ("won", {"lajush": [1, 2], "bash": None, "fastsh": [5, 6]}),
+            ("behind", {"lajush": [2, 4], "bash": [5, 6], "PowerShell 5.1": [1, 3]}),
             ("lost", {"lajush": [5, 6], "bash": [3, 4], "fastsh": [9, 9]}),
             ("ahead", {"lajush": [1, 2, 9], "bash": [3, 4, 5]}),
             ("behind", {"lajush": [3, 5, 6], "bash": [2, 4, 5]}),

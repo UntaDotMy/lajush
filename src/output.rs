@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -62,14 +62,11 @@ fn create_private(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-/// Makes a new file in `files.dir` to keep output in. A name already taken
-/// by a file an earlier server left behind is skipped for the next number,
-/// so a cut output still gets its file (and its `[summary:]` lines) instead
-/// of failing on the collision: pids are reused, and files younger than a
-/// day survive [`sweep`], so `<pid>-<n>` can already exist when a new
-/// server starts.
+/// Makes a new file in `files.dir` to keep output in. A name already taken by a file an earlier server left behind is skipped for the next number, so a cut output still gets its file (and its `[summary:]` lines) instead of failing on the collision: pids are reused, and files younger than a day survive [`sweep`], so `<pid>-<n>` can already exist when a new server starts.
+/// @param files: where.
 pub(crate) fn new_kept_file(files: &OutputFiles) -> std::io::Result<(PathBuf, File)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    sweep_once(files);
     std::fs::create_dir_all(&files.dir)?;
     for _ in 0..1024 {
         let name = format!("{PREFIX}{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
@@ -111,14 +108,20 @@ pub(crate) fn keep_under_cap(files: &OutputFiles) {
     }
 }
 
-/// Bounds the kept files in `files.dir` across processes (#54): removes
-/// ones older than a day, then, while together they hold more than
-/// `files.total_cap` bytes, the oldest first. One written in the last
-/// [`EVICT_GRACE`] is not evicted for the cap, so a pointer a live reply
-/// just named is not pulled away; the cap is best-effort while servers run
-/// side by side. Only lajush's own kept files are touched, and a symlink
-/// is never followed or removed.
+/// Whether this process has bounded its folder of kept files.
+static SWEPT: AtomicBool = AtomicBool::new(false);
+
+/// Bounds the kept files before this process adds its first one, unless it has done so. @param files: where they are, and how much they may hold.
+fn sweep_once(files: &OutputFiles) {
+    if !SWEPT.load(Ordering::Acquire) {
+        sweep(files);
+    }
+}
+
+/// Bounds the kept files in `files.dir` across processes (#54): removes ones older than a day, then, while together they hold more than `files.total_cap` bytes, the oldest first. One written in the last [`EVICT_GRACE`] is not evicted for the cap, so a pointer a live reply just named is not pulled away; the cap is best-effort while servers run side by side. Only lajush's own kept files are touched, and a symlink is never followed or removed.
+/// @param files: where they are, and how much of them stays.
 pub fn sweep(files: &OutputFiles) {
+    SWEPT.store(true, Ordering::Release);
     let Ok(entries) = std::fs::read_dir(&files.dir) else { return };
     let now = SystemTime::now();
     let mut kept: Vec<(SystemTime, u64, PathBuf, bool)> = Vec::new();
@@ -2917,10 +2920,11 @@ pub fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// Keeps `text` in a new file under `files`, surviving the server (#54)
-/// until a later [`sweep`] bounds it.
+/// Keeps `text` in a new file under `files`, surviving the server (#54) until a later [`sweep`] bounds it.
+/// @param files: where. @param text: it.
 pub fn keep_text(files: &OutputFiles, text: &str) -> std::io::Result<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    sweep_once(files);
     std::fs::create_dir_all(&files.dir)?;
     let path = files.dir.join(format!("{PREFIX}{}-note-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let mut file = create_private(&path)?;

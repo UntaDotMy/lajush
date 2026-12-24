@@ -30,9 +30,12 @@ mod desk;
 mod df;
 pub mod diff;
 pub mod dos2unix;
+mod driver;
 mod du;
 pub mod engine;
 pub mod env;
+#[cfg(all(target_os = "linux", any(target_env = "musl", test)))]
+mod error_texts;
 pub(crate) mod exec_core;
 pub mod fd;
 pub mod fetch;
@@ -41,6 +44,8 @@ pub mod find;
 pub(crate) mod fnmatch;
 pub(crate) mod fold;
 mod foreground;
+#[cfg(target_os = "linux")]
+pub mod forked;
 pub mod frame;
 pub(crate) mod getopt;
 pub(crate) mod gnu_regex;
@@ -49,9 +54,11 @@ pub(crate) mod group;
 pub mod gzip;
 pub mod head;
 pub mod hook;
+mod hosts;
 pub(crate) mod html;
 mod human;
 pub mod iconv;
+mod index;
 pub(crate) mod input;
 pub mod install;
 #[cfg(windows)]
@@ -70,9 +77,13 @@ pub mod ln;
 pub mod ls;
 pub mod mcp;
 pub mod mdblock;
+#[cfg(target_os = "linux")]
+pub mod memory;
 pub mod mkdir;
 pub mod mktemp;
 pub(crate) mod mode;
+#[cfg(windows)]
+mod moment;
 mod mounts;
 pub mod mv;
 pub mod nohup;
@@ -116,6 +127,7 @@ pub mod self_exe;
 pub mod seq;
 pub mod session;
 pub mod single_process;
+pub mod sleep;
 pub mod sort;
 pub mod spawner;
 pub mod stamp;

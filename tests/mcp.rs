@@ -782,6 +782,41 @@ fn closing_stdin_after_a_background_call_ends_that_work() {
     assert!(!dir.join("late").exists(), "background work outlived the server");
 }
 
+/// A server that a client starts with `&` stays up whatever is started after it, by other calls and by a batch, until lajush's own server ends.
+#[test]
+fn background_work_of_every_call_goes_on_until_the_server_ends() {
+    const JOBS: usize = 24;
+    let dir = scratch("bg_many");
+    let cwd = dir.to_str().unwrap();
+    let mut c = Client::start();
+    // @param i: which job. @returns a command that leaves it: a loop of the shell's own, which counts up a file while its server lives.
+    let job = |i: usize| format!("(while :; do echo >> job{i}; sleep 0.05; done) & echo {i}");
+    for i in 0..JOBS / 2 {
+        let (text, _) = c.call(json!({"command": job(i), "cwd": cwd}));
+        assert!(text.contains("background work still running"), "{text}");
+    }
+    let rest: Vec<String> = (JOBS / 2..JOBS).map(job).collect();
+    let (text, _) = c.batch(json!({"commands": rest, "cwd": cwd}));
+    assert!(text.contains(&format!("{} exited 0", JOBS / 2)), "{text}");
+    for _ in 0..40 {
+        c.call(json!({"command": "echo between"}));
+    }
+    // @returns how far each job has come.
+    let lengths = || -> Vec<u64> { (0..JOBS).map(|i| std::fs::metadata(dir.join(format!("job{i}"))).map_or(0, |m| m.len())).collect() };
+    let before = lengths();
+    let start = Instant::now();
+    while lengths().iter().zip(&before).any(|(now, before)| now <= before) {
+        assert!(start.elapsed() < Duration::from_secs(20), "a job was ended: {before:?} {:?}", lengths());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    c.close_stdin();
+    assert!(c.exited_within(Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(500));
+    let at_end = lengths();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(lengths(), at_end, "background work outlived the server");
+}
+
 #[test]
 fn finished_commands_are_clean_with_no_drain_wait() {
     // With no drain wait, a pipe reader not yet scheduled made a finished
@@ -2372,4 +2407,84 @@ fn idle_pooled_sessions_do_not_hold_zombie_children() {
         }
     }
     assert!(zombies.is_empty(), "zombie children of the server: {zombies:?}");
+}
+
+/// Commands that look through all there is below the folder they run in.
+const SEARCHES: &str =
+    "grep -rn needle .; echo; grep -rl needle . | sort; echo; grep -rc needle .; echo; find . -name '*.rs'; echo; find . -type d";
+
+/// The server keeps what it reads for the next search, so each search is held against that of a process that has just started.
+#[test]
+fn a_search_finds_what_is_there_now_whatever_changed_and_how() {
+    use std::fs;
+    use std::io::Seek;
+
+    let dir = scratch("search_now");
+    let tree = dir.join("tree");
+    fs::create_dir_all(tree.join("one/deep")).unwrap();
+    fs::create_dir_all(tree.join("two")).unwrap();
+    for (name, text) in [
+        ("top.rs", "a needle\n"),
+        ("one/first.rs", "nothing\nneedle here\n"),
+        ("one/deep/second.txt", "needle\n"),
+        ("two/third.rs", "hay\n"),
+        ("two/log", "begins\n"),
+    ] {
+        fs::write(tree.join(name), text).unwrap();
+    }
+    let program = env!("CARGO_BIN_EXE_lajush");
+    let mut c = Client::start_env_in(0, &[], Some(&tree));
+    // @param after: what has happened.
+    let mut look = |after: &str| {
+        let new = Command::new(program).args(["run", SEARCHES]).current_dir(&tree).stdin(Stdio::null()).output().unwrap();
+        for turn in 0..2 {
+            let (text, is_error) = c.call(json!({"command": format!("{{ {SEARCHES}; }} > ../seen"), "cwd": tree.to_str().unwrap()}));
+            assert!(!is_error, "{text}");
+            let seen = fs::read(dir.join("seen")).unwrap();
+            assert_eq!(String::from_utf8_lossy(&seen), String::from_utf8_lossy(&new.stdout), "after {after}, search {turn}");
+        }
+    };
+    look("nothing");
+
+    let mut log = fs::File::options().append(true).open(tree.join("two/log")).unwrap();
+    let mut state = fs::File::options().read(true).write(true).create(true).truncate(true).open(tree.join("state")).unwrap();
+    look("a new file");
+    for turn in 0..3 {
+        writeln!(log, "needle {turn}").unwrap();
+        look("a line more in an open log");
+        state.rewind().unwrap();
+        write!(state, "{}", if turn % 2 == 0 { "needle" } else { "vanish" }).unwrap();
+        look("the same length written over in an open file");
+    }
+    drop(log);
+    drop(state);
+    look("both are closed");
+
+    fs::write(tree.join("top.rs"), "a noodle\n").unwrap();
+    look("a file written anew");
+    fs::write(tree.join("one/new.rs"), "needle\n").unwrap();
+    look("a file made in a folder");
+    fs::rename(tree.join("one/new.rs"), tree.join("two/moved.rs")).unwrap();
+    look("a file moved");
+    fs::rename(tree.join("two/moved.rs"), tree.join("one/first.rs")).unwrap();
+    look("a file put in another's place");
+    fs::rename(tree.join("one"), tree.join("two/one")).unwrap();
+    look("a folder moved into another");
+    fs::hard_link(tree.join("two/one/first.rs"), tree.join("linked.rs")).unwrap();
+    fs::write(tree.join("linked.rs"), "needle by its other name\n").unwrap();
+    look("a file changed by its other name");
+    fs::File::options().write(true).open(tree.join("linked.rs")).unwrap().set_len(4).unwrap();
+    look("a file cut short");
+    fs::remove_file(tree.join("linked.rs")).unwrap();
+    fs::remove_dir_all(tree.join("two/one/deep")).unwrap();
+    look("a file and a folder gone");
+    let status = Command::new(program)
+        .args(["run", "echo needle >> two/third.rs; mkdir -p new/er; echo needle > new/er/x.rs"])
+        .current_dir(&tree)
+        .status();
+    assert!(status.unwrap().success());
+    look("another program's work");
+    let (text, is_error) = c.call(json!({"command": "echo hay > new/er/x.rs; grep -rl needle new; echo needle >> new/er/x.rs; grep -rl needle new", "cwd": tree.to_str().unwrap()}));
+    assert!(!is_error, "{text}");
+    assert_eq!(text.matches("x.rs").count(), 1, "{text}");
 }

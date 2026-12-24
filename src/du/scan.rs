@@ -517,14 +517,14 @@ mod linux {
         Ok(Names { all, starts: found.into_iter().map(|(_, start)| start).collect() })
     }
 
-    /// Whether the order of the numbers means anything to the file system a folder is on. @param folder: an open folder.
+    /// Whether the order of the numbers means anything to the file system a folder is on: not to tmpfs, NFS and CIFS (their numbers, which each C library has in a type of its own). @param folder: an open folder.
     fn has_order(folder: &File) -> bool {
         // SAFETY: a zeroed `statfs` is a valid one, and the call only writes to it.
         let (done, system) = unsafe {
             let mut system: libc::statfs = std::mem::zeroed();
             (libc::fstatfs(folder.as_raw_fd(), &raw mut system), system)
         };
-        done < 0 || ![libc::TMPFS_MAGIC, libc::NFS_SUPER_MAGIC, 0xFF53_4D42].contains(&system.f_type)
+        done < 0 || !matches!(system.f_type, 0x0102_1994 | 0x6969 | 0xFF53_4D42)
     }
 }
 

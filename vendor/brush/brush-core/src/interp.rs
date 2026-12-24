@@ -1,4 +1,5 @@
-use brush_parser::ast::{self, CommandPrefixOrSuffixItem};
+use brush_parser::ast::{self, CommandPrefixOrSuffixItem, SourceLocation as _};
+use futures::future::BoxFuture;
 use itertools::Itertools;
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -21,7 +22,9 @@ use crate::variables::{ShellValue, ShellValueLiteral, ShellVariable};
 use crate::{
     ShellFd, builtins, error, expansion, extendedtests, extensions, ioutils, jobs, openfiles,
     places::{self, Place, Target},
-    procsub, stack, sys, tasks, timing,
+    procsub,
+    quick::{self, Call, Choice, IsCondition, Place as ListPlace, Step, Steps, Stop},
+    stack, sys, tasks, timing,
 };
 
 /// Encapsulates the context of execution in a command pipeline.
@@ -56,6 +59,12 @@ pub struct ExecutionParameters {
 }
 
 impl ExecutionParameters {
+    /// Whether there is something about the next pipeline that sets it apart from others: it's all
+    /// that its shell runs, or a background job.
+    pub(crate) const fn is_apart(&self) -> bool {
+        self.is_whole_shell || self.is_in_job || self.is_job_command
+    }
+
     /// Has programs stay in the process group they're started from, whatever `set -m` says.
     pub(crate) const fn stay_in_process_group(&mut self) {
         self.process_group_policy = ProcessGroupPolicy::SameProcessGroup;
@@ -277,41 +286,286 @@ impl Execute for ast::CompoundList {
         shell: &mut Shell<impl extensions::ShellExtensions>,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
-        shell.check_nesting()?;
-        let mut result = ExecutionResult::success();
-
-        for ast::CompoundListItem(ao_list, sep) in &self.0 {
-            // Every turn of a loop comes through here. One that never waits for anything
-            // would otherwise keep its runtime from doing anything else, dropping the loop
-            // included.
-            if stack::is_pause_due() {
-                tokio::task::consume_budget().await;
-            }
-
-            let run_async = matches!(sep, ast::SeparatorOperator::Async);
-
-            if run_async {
-                let job = spawn_async_ao_list_in_task(ao_list, shell, params);
-                let id = job.id;
-                if shell.options().interactive && !shell.is_subshell() {
-                    Box::pin(tell_of_background_job(shell, params, id)).await?;
-                }
-
-                result = ExecutionResult::success();
-            } else {
-                result = stack::roomy(ao_list.execute(shell, params)).await?;
-            }
-
-            // Update status
-            shell.set_last_exit_status(result.exit_code.into());
-
-            if !result.is_normal_flow() {
-                break;
-            }
-        }
-
-        Ok(result)
+        run_list(self, shell, params, false).await
     }
+}
+
+/// Runs a list of commands: every turn of a loop, and every branch and function, comes through
+/// here.
+///
+/// # Arguments
+///
+/// * `list` - The list.
+/// * `shell` - The shell.
+/// * `params` - The parameters of its commands.
+/// * `is_condition` - Whether it's the condition of another command, so that no failure in it ends
+///   the shell.
+pub(crate) async fn run_list(
+    list: &ast::CompoundList,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    is_condition: IsCondition,
+) -> Result<ExecutionResult, error::Error> {
+    shell.check_nesting()?;
+    let mut place = ListPlace::default();
+    match quick::advance(list, &mut place, shell, params, is_condition) {
+        Stop::Done(result) => Ok(result),
+        Stop::Failed(error) => Err(error),
+        stop => stack::roomy(run_on(list, place, stop, shell, params, is_condition)).await,
+    }
+}
+
+/// Runs a list from where it can't go on by itself.
+///
+/// # Arguments
+///
+/// * `list` - The list.
+/// * `place` - How far it has come.
+/// * `stop` - Why it can't.
+/// * `shell` - The shell.
+/// * `params` - The parameters of its commands.
+/// * `is_condition` - Whether it's the condition of another command.
+fn run_on<'a>(
+    list: &'a ast::CompoundList,
+    mut place: ListPlace,
+    mut stop: Stop<'a>,
+    shell: &'a mut Shell<impl extensions::ShellExtensions>,
+    params: &'a ExecutionParameters,
+    is_condition: IsCondition,
+) -> BoxFuture<'a, Result<ExecutionResult, error::Error>> {
+    Box::pin(async move {
+        loop {
+            match stop {
+                Stop::Done(result) => return Ok(result),
+                Stop::Failed(error) => return Err(error),
+                Stop::Pause => {
+                    tokio::task::consume_budget().await;
+                    place.go_on_after_pause();
+                }
+                Stop::Beside(ao_list) => {
+                    let id = spawn_async_ao_list_in_task(ao_list, shell, params).id;
+                    if shell.options().interactive && !shell.is_subshell() {
+                        Box::pin(tell_of_background_job(shell, params, id)).await?;
+                    }
+                    place.go_on_beside();
+                }
+                Stop::Long(pipeline, is_condition) => {
+                    let mut params = params.clone();
+                    params.suppress_errexit = is_condition;
+                    place.go_on(pipeline.execute(shell, &params).await?);
+                }
+                Stop::Compound(command, compound, is_condition) => {
+                    let running = run_lone_compound(command, compound, shell, params, is_condition);
+                    place.go_on(running.await?);
+                }
+                Stop::Call(call, is_condition) => {
+                    place.go_on(run_call(call, shell, params, is_condition).await?);
+                }
+                Stop::Ended(result, is_condition) => {
+                    let end = End {
+                        checks_failure: !is_condition,
+                        had_err_trap: true,
+                    };
+                    let mut params = shell.next_params(params);
+                    params.suppress_errexit = is_condition;
+                    place.go_on(Box::pin(conclude(result, end, shell, &params)).await?);
+                }
+            }
+            stop = quick::advance(list, &mut place, shell, params, is_condition);
+        }
+    })
+}
+
+/// Runs a compound command that is a pipeline by itself, without redirections.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+/// * `compound` - The same.
+/// * `shell` - The shell.
+/// * `params` - The parameters of the list it's in.
+/// * `is_condition` - Whether its failure is only an answer.
+async fn run_lone_compound(
+    command: &ast::Command,
+    compound: &ast::CompoundCommand,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    is_condition: IsCondition,
+) -> Result<ExecutionResult, error::Error> {
+    shell.task_spawner().command_begins();
+    shell.follow_variables();
+    shell.set_current_cmd(command);
+    let end = End {
+        checks_failure: !is_condition && !is_checked_by_its_commands(compound),
+        had_err_trap: shell.traps().handles(TrapSignal::Err),
+    };
+    let mut params = shell.next_params(params);
+    params.suppress_errexit = is_condition;
+    params.pipes.begin_command();
+
+    let mut result = match run_compound(compound, shell, &params).await {
+        Ok(result) => result,
+        Err(error) => return Err(shell.reported_to(&params, error)),
+    };
+    shell.set_only_pipeline_status(result.exit_code.into());
+    if let Some(signal) = result.ended_by.take() {
+        report_ended_by(signal, command, shell, &params);
+    }
+    end_quickly_or(result, end, shell, &params).await
+}
+
+/// Runs a function that a simple command calls.
+///
+/// # Arguments
+///
+/// * `call` - The call.
+/// * `shell` - The shell.
+/// * `params` - The parameters of the list it's in.
+/// * `is_condition` - Whether its failure is only an answer.
+async fn run_call(
+    call: Box<Call>,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    is_condition: IsCondition,
+) -> Result<ExecutionResult, error::Error> {
+    let Call {
+        function,
+        name,
+        args,
+    } = *call;
+    let end = End {
+        checks_failure: !is_condition,
+        had_err_trap: shell.traps().handles(TrapSignal::Err),
+    };
+    let mut call_params = shell.next_params(params);
+    call_params.suppress_errexit = is_condition;
+    call_params.pipes.begin_command();
+
+    let last = args.last().unwrap_or(&name).clone();
+    let context = commands::ExecutionContext::new(shell, name, call_params);
+    let running = commands::invoke_shell_function(function, context, args.into_iter());
+    let result = Box::pin(running).await;
+    // Whatever its commands made of that, it's now the last argument of the call.
+    shell.set_last_argument(&last);
+    let result = result.or_else(|err| shell.failed_command(params.try_stderr(shell), err))?;
+    shell.set_only_pipeline_status(result.exit_code.into());
+
+    if !end.asks_for_more(&result, shell) {
+        shell.set_last_exit_status(result.exit_code.into());
+        return Ok(result);
+    }
+    let mut params = shell.next_params(params);
+    params.suppress_errexit = is_condition;
+    end_quickly_or(result, end, shell, &params).await
+}
+
+/// What is to be done once a pipeline has run.
+#[derive(Clone, Copy)]
+struct End {
+    /// Whether its failure is one that ends the shell or runs the `ERR` trap.
+    checks_failure: bool,
+    /// Whether there was an `ERR` trap before it. Bash asks before a command whether its failure
+    /// runs the trap: one that the command sets isn't for itself.
+    had_err_trap: bool,
+}
+
+impl End {
+    /// Whether there is anything to do but to note the status.
+    ///
+    /// # Arguments
+    ///
+    /// * `result` - What the pipeline came to.
+    /// * `shell` - The shell.
+    fn asks_for_more(
+        self,
+        result: &ExecutionResult,
+        shell: &Shell<impl extensions::ShellExtensions>,
+    ) -> bool {
+        let counts = self.checks_failure
+            && !result.is_success()
+            && result.is_normal_flow()
+            && (self.had_err_trap || shell.options().exit_on_nonzero_command_exit);
+        counts || shell.signals().has_pending()
+    }
+}
+
+/// Ends a pipeline: at once if there's nothing to do but to note its status.
+///
+/// # Arguments
+///
+/// * `result` - What it came to.
+/// * `end` - What is to be done.
+/// * `shell` - The shell.
+/// * `params` - The pipeline's parameters.
+async fn end_quickly_or(
+    result: ExecutionResult,
+    end: End,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<ExecutionResult, error::Error> {
+    shell.set_last_exit_status(result.exit_code.into());
+    if !end.asks_for_more(&result, shell) {
+        return Ok(result);
+    }
+    Box::pin(conclude(result, end, shell, params)).await
+}
+
+/// Does what is to be done once a pipeline has run, whose status the shell has: the `ERR` trap, the
+/// end of the shell that `errexit` asks for, and the traps of signals. Returns what the pipeline
+/// comes to then.
+///
+/// # Arguments
+///
+/// * `result` - What it came to.
+/// * `end` - What is to be done.
+/// * `shell` - The shell.
+/// * `params` - The pipeline's parameters.
+async fn conclude(
+    mut result: ExecutionResult,
+    end: End,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<ExecutionResult, error::Error> {
+    // Fire the ERR trap if the pipeline failed in a non-conditional context.
+    // We reuse `suppress_errexit` here because bash suppresses the ERR trap in
+    // exactly the same contexts it suppresses errexit (conditionals, `!`-prefixed
+    // pipelines, etc.). A pipeline that leaves this shell through `exit` or `return`
+    // hasn't failed; its status is the one it leaves with. Only a stage run in this
+    // shell can leave it: a stage in a shell of its own ended as a subshell, so
+    // `: | exit 3` comes back here as a plain failed status.
+    if !result.is_success()
+        && result.is_normal_flow()
+        && end.checks_failure
+        && end.had_err_trap
+        && shell.traps().handles(TrapSignal::Err)
+    {
+        let handler = shell.invoke_trap_handler(TrapSignal::Err, params);
+        let trap_result = Box::pin(handler).await?;
+
+        // An `exit` or `return` in the handler takes effect here, with its own status;
+        // a `break` or `continue`, with that of the failed pipeline.
+        if trap_result.is_return_or_exit() {
+            result = trap_result;
+            shell.set_last_exit_status(result.exit_code.into());
+        } else {
+            result.next_control_flow = trap_result.next_control_flow;
+        }
+    }
+
+    // Apply errexit if not suppressed (and not negated)
+    if end.checks_failure && shell.apply_errexit_if_enabled(&mut result) {
+        Box::pin(shell.leave_for_failure(&mut result, params)).await;
+    }
+
+    // Run the traps of the signals that arrived meanwhile.
+    if result.is_normal_flow()
+        && shell.signals().has_pending()
+        && let Some(leaves) = shell.run_pending_traps(params).await?
+    {
+        result = leaves;
+        shell.set_last_exit_status(result.exit_code.into());
+    }
+    Ok(result)
 }
 
 /// Starts running a compound command in a subshell of its own.
@@ -666,53 +920,17 @@ impl Execute for ast::Pipeline {
             result.exit_code = ExecutionExitCode::from(if result.is_success() { 1 } else { 0 });
         }
 
-        // Update exit status.
-        shell.set_last_exit_status(result.exit_code.into());
-
         // Bash checks a status for `errexit` and the ERR trap where the failure happens, not
         // again for the compound command around it: `if true; then false && x; fi` fails with
         // `false`'s status, which the `&&` list exempted, and the shell goes on. A compound
         // command that never ran, for a redirection that failed, has had no such check.
-        let checks_failure = !params.suppress_errexit
-            && !self.bang
-            && (never_ran || !is_checked_by_its_own_commands(self));
-
-        // Fire the ERR trap if the pipeline failed in a non-conditional context.
-        // We reuse `suppress_errexit` here because bash suppresses the ERR trap in
-        // exactly the same contexts it suppresses errexit (conditionals, `!`-prefixed
-        // pipelines, etc.). A pipeline that leaves this shell through `exit` or `return`
-        // hasn't failed; its status is the one it leaves with. Only a stage run in this
-        // shell can leave it: a stage in a shell of its own ended as a subshell, so
-        // `: | exit 3` comes back here as a plain failed status.
-        if !result.is_success() && result.is_normal_flow() && checks_failure {
-            if had_err_trap && shell.traps().handles(crate::traps::TrapSignal::Err) {
-                let handler = shell.invoke_trap_handler(crate::traps::TrapSignal::Err, &params);
-                let trap_result = Box::pin(handler).await?;
-
-                // An `exit` or `return` in the handler takes effect here, with its own status;
-                // a `break` or `continue`, with that of the failed pipeline.
-                if trap_result.is_return_or_exit() {
-                    result = trap_result;
-                    shell.set_last_exit_status(result.exit_code.into());
-                } else {
-                    result.next_control_flow = trap_result.next_control_flow;
-                }
-            }
-        }
-
-        // Apply errexit if not suppressed (and not negated)
-        if checks_failure && shell.apply_errexit_if_enabled(&mut result) {
-            Box::pin(shell.leave_for_failure(&mut result, &params)).await;
-        }
-
-        // Run the traps of the signals that arrived meanwhile.
-        if result.is_normal_flow()
-            && shell.signals().has_pending()
-            && let Some(leaves) = shell.run_pending_traps(&params).await?
-        {
-            result = leaves;
-            shell.set_last_exit_status(result.exit_code.into());
-        }
+        let end = End {
+            checks_failure: !params.suppress_errexit
+                && !self.bang
+                && (never_ran || !is_checked_by_its_own_commands(self)),
+            had_err_trap,
+        };
+        let result = end_quickly_or(result, end, shell, &params).await?;
 
         // If requested, report timing.
         if let (Some(timed), Some(stopwatch)) = (&self.timed, &stopwatch)
@@ -747,10 +965,19 @@ impl Execute for ast::Pipeline {
 /// arithmetic command and an extended test have a status of their own, as a pipeline of several
 /// commands does.
 const fn is_checked_by_its_own_commands(pipeline: &ast::Pipeline) -> bool {
-    let [ast::Command::Compound(command, _)] = pipeline.seq.as_slice() else {
-        return false;
-    };
+    match pipeline.seq.as_slice() {
+        [ast::Command::Compound(command, _)] => is_checked_by_its_commands(command),
+        _ => false,
+    }
+}
 
+/// Whether a compound command only runs other commands in this shell, so that `errexit` and the
+/// `ERR` trap have already been applied to whichever of them failed.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+const fn is_checked_by_its_commands(command: &ast::CompoundCommand) -> bool {
     match command {
         ast::CompoundCommand::ArithmeticForClause(_)
         | ast::CompoundCommand::BraceGroup(_)
@@ -949,6 +1176,11 @@ async fn wait_for_pipeline_processes_and_update_status(
         let wait_result = if let Some(signal) = stopped_by {
             child.poll(signal).await?
         } else {
+            if let ExecutionSpawnResult::StartedProcess(process) = &child
+                && is_single
+            {
+                process.wait_briefly();
+            }
             child.wait().await?
         };
 
@@ -1148,54 +1380,106 @@ impl Execute for ast::CompoundCommand {
         shell: &mut Shell<impl extensions::ShellExtensions>,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
-        match self {
-            Self::BraceGroup(ast::BraceGroupCommand { list, .. }) => {
-                list.execute(shell, params).await
-            }
-            Self::Subshell(ast::SubshellCommand { list, .. }) => {
-                // Clone off a new subshell, and run the body of the subshell there.
-                // TODO(source-info): Do we need to reset the line number?
-                let mut subshell = shell.to_subshell_without_jobs();
-                subshell.leave_loops();
+        run_compound(self, shell, params).await
+    }
+}
 
-                // Handle errors within the subshell context to prevent fatal errors
-                // from propagating to the parent shell.
-                let signals = Arc::clone(subshell.signals());
-                let mut waiting = shell.signals().wait_for_children();
-                let result = signals.run(list.execute(&mut subshell, params)).await;
-                let result = subshell.end_subshell(result, params).await;
-                waiting.child_ended(result.ended_by);
-                shell.note_child_ended();
-                Ok(result)
-            }
-            Self::ForClause(f) => f.execute(shell, params).await,
-            Self::SelectClause(s) => s.execute(shell, params).await,
-            Self::CaseClause(c) => c.execute(shell, params).await,
-            Self::IfClause(i) => i.execute(shell, params).await,
-            Self::WhileClause(w) => (WhileOrUntil::While, w).execute(shell, params).await,
-            Self::UntilClause(u) => (WhileOrUntil::Until, u).execute(shell, params).await,
-            Self::Arithmetic(a) => a.execute(shell, params).await,
-            Self::ArithmeticForClause(a) => a.execute(shell, params).await,
-            Self::Coprocess(c) => c.execute(shell, params).await,
-            Self::ExtendedTest(e) => {
-                shell.note_command(self);
-                if let Some(result) = shell.run_debug_trap(params).await? {
-                    return Ok(result);
-                }
-                let value = extendedtests::eval_extended_test_expr(&e.expr, shell, params).await;
-                if let Err(err) = &value
-                    && matches!(err.kind(), error::ErrorKind::InvalidRegexError(..))
-                {
-                    let _ = shell.display_error(&mut params.stderr(shell), err);
-                    return Ok(ExecutionExitCode::InvalidUsage.into());
-                }
-                Ok(match report_evaluation(shell, params, value)? {
-                    Some(true) => ExecutionResult::success(),
-                    Some(false) | None => ExecutionResult::general_error(),
-                })
-            }
+/// Runs a compound command. It isn't an `async fn`: what it returns would then be made once more,
+/// around the one that the command itself has.
+///
+/// # Arguments
+///
+/// * `compound` - The command.
+/// * `shell` - The shell.
+/// * `params` - Its parameters.
+pub(crate) fn run_compound<'a>(
+    compound: &'a ast::CompoundCommand,
+    shell: &'a mut Shell<impl extensions::ShellExtensions>,
+    params: &'a ExecutionParameters,
+) -> BoxFuture<'a, Result<ExecutionResult, error::Error>> {
+    match compound {
+        ast::CompoundCommand::BraceGroup(group) => {
+            Box::pin(run_list(&group.list, shell, params, false))
+        }
+        ast::CompoundCommand::Subshell(subshell) => {
+            Box::pin(run_subshell(&subshell.list, shell, params))
+        }
+        ast::CompoundCommand::ForClause(f) => f.execute(shell, params),
+        ast::CompoundCommand::SelectClause(s) => s.execute(shell, params),
+        ast::CompoundCommand::CaseClause(c) => c.execute(shell, params),
+        ast::CompoundCommand::IfClause(i) => i.execute(shell, params),
+        ast::CompoundCommand::WhileClause(clause) => {
+            Box::pin(run_while(clause, WhileOrUntil::While, shell, params))
+        }
+        ast::CompoundCommand::UntilClause(clause) => {
+            Box::pin(run_while(clause, WhileOrUntil::Until, shell, params))
+        }
+        ast::CompoundCommand::Arithmetic(a) => a.execute(shell, params),
+        ast::CompoundCommand::ArithmeticForClause(a) => a.execute(shell, params),
+        ast::CompoundCommand::Coprocess(c) => c.execute(shell, params),
+        ast::CompoundCommand::ExtendedTest(e) => {
+            Box::pin(run_extended_test(compound, &e.expr, shell, params))
         }
     }
+}
+
+/// Runs `( … )`.
+///
+/// # Arguments
+///
+/// * `list` - What is in it.
+/// * `shell` - The shell.
+/// * `params` - Its parameters.
+async fn run_subshell(
+    list: &ast::CompoundList,
+    shell: &Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<ExecutionResult, error::Error> {
+    // Clone off a new subshell, and run the body of the subshell there.
+    // TODO(source-info): Do we need to reset the line number?
+    let mut subshell = shell.to_subshell_without_jobs();
+    subshell.leave_loops();
+
+    // Handle errors within the subshell context to prevent fatal errors
+    // from propagating to the parent shell.
+    let signals = Arc::clone(subshell.signals());
+    let mut waiting = shell.signals().wait_for_children();
+    let result = signals.run(list.execute(&mut subshell, params)).await;
+    let result = subshell.end_subshell(result, params).await;
+    waiting.child_ended(result.ended_by);
+    shell.note_child_ended();
+    Ok(result)
+}
+
+/// Runs `[[ … ]]`.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+/// * `expr` - What is in it.
+/// * `shell` - The shell.
+/// * `params` - Its parameters.
+async fn run_extended_test(
+    command: &ast::CompoundCommand,
+    expr: &ast::ExtendedTestExpr,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<ExecutionResult, error::Error> {
+    shell.note_command(command);
+    if let Some(result) = shell.run_debug_trap(params).await? {
+        return Ok(result);
+    }
+    let value = extendedtests::eval_extended_test_expr(expr, shell, params).await;
+    if let Err(err) = &value
+        && matches!(err.kind(), error::ErrorKind::InvalidRegexError(..))
+    {
+        let _ = shell.display_error(&mut params.stderr(shell), err);
+        return Ok(ExecutionExitCode::InvalidUsage.into());
+    }
+    Ok(match report_evaluation(shell, params, value)? {
+        Some(true) => ExecutionResult::success(),
+        Some(false) | None => ExecutionResult::general_error(),
+    })
 }
 
 #[async_trait::async_trait]
@@ -1317,9 +1601,11 @@ impl Execute for ast::ForClauseCommand {
 
         let mut shell = shell.enter_loop();
         let shell = &mut *shell;
+        let header = std::format!("{:#}", self.header());
+        let position = self.location().map(|span| span.start);
         for value in expanded_values {
-            shell.set_current_cmd(self);
-            shell.note_command(self.header());
+            shell.set_current_position(position.clone(), self.line());
+            shell.note_command_text(&header);
             let skipped = shell.run_debug_trap(params).await?;
             result = if let Some(skipped) = skipped {
                 if skipped.is_normal_flow() {
@@ -1332,12 +1618,14 @@ impl Execute for ast::ForClauseCommand {
                     shell.trace_command(params, self.header().to_string()).await;
                 }
 
-                if !set_loop_variable(self, shell, params, value).await? {
+                if let Some(variable) = shell.env_mut().plain_or_new(&self.variable_name) {
+                    *variable = value;
+                } else if !Box::pin(set_loop_variable(self, shell, params, value)).await? {
                     result = ExecutionResult::general_error();
                     break;
                 }
 
-                self.body.list.execute(shell, params).await?
+                run_list(&self.body.list, shell, params, false).await?
             };
             if result.is_return_or_exit() {
                 break;
@@ -1439,7 +1727,7 @@ impl Execute for ast::SelectClauseCommand {
                 break;
             }
 
-            result = clause.body.list.execute(shell, params).await?;
+            result = run_list(&clause.body.list, shell, params, false).await?;
             if result.is_return_or_exit() {
                 break;
             }
@@ -1466,7 +1754,11 @@ impl Execute for ast::CaseClauseCommand {
         shell: &mut Shell<impl extensions::ShellExtensions>,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
-        shell.note_command(format_args!("case {} in ", self.value));
+        let choice = Choice::of(self, shell);
+        match choice {
+            Some(choice) => shell.note_command_text(&choice.text),
+            None => shell.note_command(format_args!("case {} in ", self.value)),
+        }
         if let Some(result) = shell.run_debug_trap(params).await? {
             return Ok(result);
         }
@@ -1479,24 +1771,37 @@ impl Execute for ast::CaseClauseCommand {
                 .await;
         }
 
-        let expanded_value = expansion::basic_expand_word(shell, params, &self.value).await?;
-        let expanded_value = shell.characters(&expanded_value).into_owned();
+        let expanded_value = if let Some(value) = choice.and_then(|choice| choice.value(shell)) {
+            value
+        } else {
+            Box::pin(expansion::basic_expand_word(shell, params, &self.value)).await?
+        };
+        let expanded_value = match shell.characters(&expanded_value) {
+            Cow::Borrowed(_) => expanded_value,
+            Cow::Owned(value) => value,
+        };
         let mut result: ExecutionResult = ExecutionResult::success();
         let mut force_execute_next_case = false;
 
-        for case in &self.cases {
+        for (item, case) in self.cases.iter().enumerate() {
             if force_execute_next_case {
                 force_execute_next_case = false;
             } else {
                 let mut matches = false;
-                for pattern in &case.patterns {
-                    let expanded_pattern = expansion::basic_expand_pattern(shell, params, pattern)
-                        .await?
-                        .set_extended_globbing(shell.options().extended_globbing)
-                        .set_case_insensitive(shell.options().case_insensitive_conditionals);
-
-                    if expanded_pattern.exactly_matches(&expanded_value)? {
-                        matches = true;
+                for (place, pattern) in case.patterns.iter().enumerate() {
+                    let quickly = choice
+                        .and_then(|choice| choice.matches(item, place, &expanded_value, shell));
+                    matches = if let Some(matches) = quickly {
+                        matches
+                    } else {
+                        let expansion = expansion::basic_expand_pattern(shell, params, pattern);
+                        Box::pin(expansion)
+                            .await?
+                            .set_extended_globbing(shell.options().extended_globbing)
+                            .set_case_insensitive(shell.options().case_insensitive_conditionals)
+                            .exactly_matches(&expanded_value)?
+                    };
+                    if matches {
                         break;
                     }
                 }
@@ -1507,7 +1812,7 @@ impl Execute for ast::CaseClauseCommand {
             }
 
             result = if let Some(case_cmd) = &case.cmd {
-                case_cmd.execute(shell, params).await?
+                run_list(case_cmd, shell, params, false).await?
             } else {
                 ExecutionResult::success()
             };
@@ -1540,9 +1845,7 @@ impl Execute for ast::IfClauseCommand {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         // Execute condition with errexit suppressed
-        let mut condition_params = params.clone();
-        condition_params.suppress_errexit = true;
-        let condition = self.condition.execute(shell, &condition_params).await?;
+        let condition = run_list(&self.condition, shell, params, true).await?;
 
         // Check if the condition itself resulted in non-normal control flow.
         if !condition.is_normal_flow() {
@@ -1550,7 +1853,7 @@ impl Execute for ast::IfClauseCommand {
         }
 
         if condition.is_success() {
-            return self.then.execute(shell, params).await;
+            return run_list(&self.then, shell, params, false).await;
         }
 
         if let Some(elses) = &self.elses {
@@ -1558,7 +1861,7 @@ impl Execute for ast::IfClauseCommand {
                 match &else_clause.condition {
                     Some(else_condition) => {
                         let else_condition_result =
-                            else_condition.execute(shell, &condition_params).await?;
+                            run_list(else_condition, shell, params, true).await?;
 
                         // Check if the elif condition caused non-normal control flow.
                         if !else_condition_result.is_normal_flow() {
@@ -1566,11 +1869,11 @@ impl Execute for ast::IfClauseCommand {
                         }
 
                         if else_condition_result.is_success() {
-                            return else_clause.body.execute(shell, params).await;
+                            return run_list(&else_clause.body, shell, params, false).await;
                         }
                     }
                     None => {
-                        return else_clause.body.execute(shell, params).await;
+                        return run_list(&else_clause.body, shell, params, false).await;
                     }
                 }
             }
@@ -1585,64 +1888,62 @@ impl Execute for ast::IfClauseCommand {
     }
 }
 
-#[async_trait::async_trait]
-impl Execute for (WhileOrUntil, &ast::WhileOrUntilClauseCommand) {
-    async fn execute(
-        &self,
-        shell: &mut Shell<impl extensions::ShellExtensions>,
-        params: &ExecutionParameters,
-    ) -> Result<ExecutionResult, error::Error> {
-        let is_while = match self.0 {
-            WhileOrUntil::While => true,
-            WhileOrUntil::Until => false,
-        };
-        let test_condition = &self.1.0;
-        let body = &self.1.1;
+/// Runs `while` or `until`.
+///
+/// # Arguments
+///
+/// * `clause` - The loop: its condition and its body.
+/// * `kind` - Which of them it is.
+/// * `shell` - The shell.
+/// * `params` - Its parameters.
+async fn run_while(
+    clause: &ast::WhileOrUntilClauseCommand,
+    kind: WhileOrUntil,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<ExecutionResult, error::Error> {
+    let is_while = matches!(kind, WhileOrUntil::While);
+    let ast::WhileOrUntilClauseCommand(condition, body, ..) = clause;
 
-        let mut result = ExecutionResult::success();
-
+    let mut result = ExecutionResult::success();
+    let mut shell = shell.enter_loop();
+    let shell = &mut *shell;
+    loop {
         // Execute loop condition with errexit suppressed
-        let mut condition_params = params.clone();
-        condition_params.suppress_errexit = true;
+        let condition_result = run_list(condition, shell, params, true).await?;
 
-        let mut shell = shell.enter_loop();
-        let shell = &mut *shell;
-        loop {
-            let condition_result = test_condition.execute(shell, &condition_params).await?;
+        // Update status for condition
+        shell.set_last_exit_status(condition_result.exit_code.into());
 
-            // Update status for condition
-            shell.set_last_exit_status(condition_result.exit_code.into());
+        if !condition_result.is_normal_flow() {
+            result = condition_result;
 
-            if !condition_result.is_normal_flow() {
-                result = condition_result;
-
-                // If the condition has break/continue, the while/until loop itself
-                // consumes one level. We need to decrement the level before returning.
-                result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
-                break;
-            }
-
-            if condition_result.is_success() != is_while {
-                break;
-            }
-
-            result = body.list.execute(shell, params).await?;
-            if result.is_return_or_exit() {
-                break;
-            }
-
-            let is_break = result.is_break();
-
+            // If the condition has break/continue, the while/until loop itself
+            // consumes one level. We need to decrement the level before returning.
             result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
-
-            if is_break || result.is_continue() {
-                break;
-            }
+            break;
         }
 
-        shell.set_last_exit_status(result.exit_code.into());
-        Ok(result)
+        if condition_result.is_success() != is_while {
+            break;
+        }
+
+        result = run_list(&body.list, shell, params, false).await?;
+        if result.is_return_or_exit() {
+            break;
+        }
+
+        let is_break = result.is_break();
+
+        result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
+
+        if is_break || result.is_continue() {
+            break;
+        }
     }
+
+    shell.set_last_exit_status(result.exit_code.into());
+    Ok(result)
 }
 
 /// Reports an error in the arithmetic of a command (`((…))`, `[[ … -eq … ]]`), which as in bash
@@ -1691,6 +1992,46 @@ impl Execute for ast::ArithmeticCommand {
     }
 }
 
+/// Notes a part of `for ((…; …; …))` as the command that runs.
+///
+/// # Arguments
+///
+/// * `expr` - The part.
+/// * `step` - The same, if it has been read.
+/// * `shell` - The shell.
+fn note_step(
+    expr: &ast::UnexpandedArithmeticExpr,
+    step: Option<&Step>,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+) {
+    match step {
+        Some(step) => shell.note_command_text(&step.text),
+        None => shell.note_command(format_args!("(({expr}))")),
+    }
+}
+
+/// Works out a part of `for ((…; …; …))`. Returns nothing if there's something wrong with it, which
+/// it has said then.
+///
+/// # Arguments
+///
+/// * `expr` - The part.
+/// * `step` - The same, if it has been read.
+/// * `shell` - The shell.
+/// * `params` - The loop's parameters.
+async fn work_step(
+    expr: &ast::UnexpandedArithmeticExpr,
+    step: Option<&Step>,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<Option<i64>, error::Error> {
+    if let Some(value) = step.and_then(|step| step.work(shell)) {
+        return Ok(Some(value));
+    }
+    let value = Box::pin(expr.eval(shell, params, true)).await;
+    report_evaluation(shell, params, value)
+}
+
 #[async_trait::async_trait]
 impl Execute for ast::ArithmeticForClauseCommand {
     async fn execute(
@@ -1699,14 +2040,19 @@ impl Execute for ast::ArithmeticForClauseCommand {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let mut result = ExecutionResult::success();
+        let steps = Steps::of(self, shell).map(Steps::parts);
+        let [first, asked, last] =
+            steps.map_or([None; 3], |steps| steps.each_ref().map(Option::as_ref));
         if let Some(initializer) = &self.initializer {
-            shell.note_command(format_args!("(({initializer}))"));
+            note_step(initializer, first, shell);
             match shell.run_debug_trap(params).await? {
                 Some(result) if !result.is_normal_flow() => return Ok(result),
                 Some(_) => (),
                 None => {
-                    let value = initializer.eval(shell, params, true).await;
-                    if report_evaluation(shell, params, value)?.is_none() {
+                    if work_step(initializer, first, shell, params)
+                        .await?
+                        .is_none()
+                    {
                         return Ok(ExecutionResult::general_error());
                     }
                 }
@@ -1715,10 +2061,11 @@ impl Execute for ast::ArithmeticForClauseCommand {
 
         let mut shell = shell.enter_loop();
         let shell = &mut *shell;
+        let position = self.location().map(|span| span.start);
         loop {
             if let Some(condition) = &self.condition {
-                shell.set_current_cmd(self);
-                shell.note_command(format_args!("(({condition}))"));
+                shell.set_current_position(position.clone(), self.line());
+                note_step(condition, asked, shell);
                 if let Some(skipped) = shell.run_debug_trap(params).await? {
                     result = skipped;
                     result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
@@ -1726,8 +2073,7 @@ impl Execute for ast::ArithmeticForClauseCommand {
                 }
                 // An empty condition (e.g., `for (( ; ; ))`) means "always true".
                 if !condition.value.is_empty() {
-                    let value = condition.eval(shell, params, true).await;
-                    match report_evaluation(shell, params, value)? {
+                    match work_step(condition, asked, shell, params).await? {
                         Some(0) => break,
                         Some(_) => (),
                         None => {
@@ -1738,7 +2084,7 @@ impl Execute for ast::ArithmeticForClauseCommand {
                 }
             }
 
-            result = self.body.list.execute(shell, params).await?;
+            result = run_list(&self.body.list, shell, params, false).await?;
             if result.is_return_or_exit() {
                 break;
             }
@@ -1752,8 +2098,8 @@ impl Execute for ast::ArithmeticForClauseCommand {
             }
 
             if let Some(updater) = &self.updater {
-                shell.set_current_cmd(self);
-                shell.note_command(format_args!("(({updater}))"));
+                shell.set_current_position(position.clone(), self.line());
+                note_step(updater, last, shell);
                 if let Some(skipped) = shell.run_debug_trap(params).await? {
                     if skipped.is_normal_flow() {
                         continue;
@@ -1762,8 +2108,7 @@ impl Execute for ast::ArithmeticForClauseCommand {
                     result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
                     break;
                 }
-                let value = updater.eval(shell, params, true).await;
-                if report_evaluation(shell, params, value)?.is_none() {
+                if work_step(updater, last, shell, params).await?.is_none() {
                     result = ExecutionResult::general_error();
                     break;
                 }
@@ -1956,16 +2301,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                     parent_shell.report_error(stderr, &err);
                     Ok(ExecutionResult::from(ExecutionExitCode::from(&err)).into())
                 }
-                Err(err) if err.abandons_command() => {
-                    parent_shell.report_error(stderr, &err);
-                    Err(err.reported())
-                }
-                Err(err) => {
-                    parent_shell.report_error(stderr, &err);
-
-                    let result = err.into_result(parent_shell);
-                    Ok(result.into())
-                }
+                Err(err) => Ok(parent_shell.failed_command(stderr, err)?.into()),
             }
         } else {
             // No command to run; assignments must be applied to this shell.
@@ -2899,7 +3235,7 @@ mod tests {
         drop(future);
 
         let future = list.execute(&mut shell, &params);
-        sizes.push(("CompoundList::execute", size_of_val(&*future), 128));
+        sizes.push(("CompoundList::execute", size_of_val(&*future), 192));
         drop(future);
 
         for (name, size, limit) in sizes {

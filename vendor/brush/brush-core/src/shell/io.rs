@@ -117,6 +117,25 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         err.reported()
     }
 
+    /// Reports the error that a simple command ended with, and returns what comes of it: a result,
+    /// or that error again if it ends more than the command.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - The command's standard error, if it's open.
+    /// * `err` - The error.
+    pub(crate) fn failed_command(
+        &self,
+        file: Option<OpenFile>,
+        err: error::Error,
+    ) -> Result<crate::ExecutionResult, error::Error> {
+        self.report_error(file, &err);
+        if err.abandons_command() {
+            return Err(err.reported());
+        }
+        Ok(err.into_result(self))
+    }
+
     /// Leaves the loops the parent of a new subshell is in: `break` and `continue` in it can't
     /// reach them. A command substitution still takes a `break` meant for them, and ends.
     pub(crate) const fn leave_loops(&mut self) {

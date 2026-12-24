@@ -9,7 +9,7 @@ use brush_core::{rawbytes, stack};
 use regex_automata::nfa::thompson::{self, pikevm, pikevm::PikeVM};
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
 use regex_syntax::hir::{Hir, Look};
-use std::fs::File;
+use std::fs::{File, FileType};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,6 +19,7 @@ use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, named_stream
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
+use crate::index::{self, Kept, Kind as Listed, Text, View};
 use crate::input::{Room, Source};
 use crate::pcre::Pcre;
 use crate::text_out::TextOut;
@@ -451,6 +452,8 @@ pub(crate) struct Matcher {
     /// For `-o`: finds the longest match at a start, as POSIX asks (the
     /// regex crate prefers the first alternative).
     longest: Option<Longest>,
+    /// Strings of which every match holds one.
+    needed: Option<Arc<[Vec<u8>]>>,
 }
 
 /// What runs the patterns.
@@ -491,7 +494,7 @@ impl Matcher {
             }
             let re = Pcre::new(&rawbytes::encode(first), o.ignore_case, o.line, o.word, chars)?;
             re.find(b"", 0).map_err(|why| format!("{STDIN_NAME}: {why}"))?;
-            return Ok(Matcher { re: Engine::Perl(re), delim, longest: None });
+            return Ok(Matcher { re: Engine::Perl(re), delim, longest: None, needed: None });
         }
         let mut branches = Vec::with_capacity(patterns.len());
         let mut backrefs = false;
@@ -517,7 +520,8 @@ impl Matcher {
             hir = Hir::concat(vec![Hir::look(before), hir, Hir::look(after)]);
         }
         if backrefs {
-            return Ok(Matcher { re: Engine::Backtrack(Arc::new(Backtrack::new(&hir, o.ignore_case, chars))), delim, longest: None });
+            let re = Engine::Backtrack(Arc::new(Backtrack::new(&hir, o.ignore_case, chars)));
+            return Ok(Matcher { re, delim, longest: None, needed: None });
         }
         let re = Engine::Automata(crate::posix_match::automata(&hir, chars)?);
         let longest = if o.only_matching {
@@ -532,7 +536,7 @@ impl Matcher {
         } else {
             None
         };
-        Ok(Matcher { re, delim, longest })
+        Ok(Matcher { re, delim, longest, needed: index::needed(&hir).map(Arc::from) })
     }
 
     /// The same patterns for another thread, with room of their own to search in. @returns nothing where memory is exhausted.
@@ -542,7 +546,12 @@ impl Matcher {
             Engine::Backtrack(re) => Engine::Backtrack(Arc::clone(re)),
             Engine::Perl(re) => Engine::Perl(re.another()?),
         };
-        Some(Matcher { re, delim: self.delim, longest: self.longest.clone() })
+        Some(Matcher { re, delim: self.delim, longest: self.longest.clone(), needed: self.needed.clone() })
+    }
+
+    /// Whether nothing in a text matches, as far as that can be told without searching it. @param text: the text.
+    fn is_absent(&self, text: &Text) -> bool {
+        self.needed.as_ref().is_some_and(|needed| !text.may_hold(needed))
     }
 
     /// The first match in a line. @param hay: what holds the line. @param line: where it starts and ends. @param from: where to look first. @returns its start and end.
@@ -615,8 +624,8 @@ struct LongestCache {
     pike: pikevm::Cache,
 }
 
-/// Takes a file and the name it is shown with; false once no more are wanted.
-type HandOn<'a> = &'a dyn Fn(&Path, &str) -> bool;
+/// Takes a file, the name it is shown with, and what is known of it; false once no more are wanted.
+type HandOn<'a> = &'a dyn Fn(&Path, &str, Option<Kept>) -> bool;
 
 /// One run of `grep` over its inputs.
 struct Search<'a, W: Write> {
@@ -780,15 +789,27 @@ impl<'a, W: Write> Search<'a, W> {
         }
     }
 
-    /// Searches a file, or hands it on to who will. @param path: the file. @param name: shown name.
-    fn next(&mut self, path: &Path, name: &str) -> Result<(), Failure> {
+    /// Searches a file, or hands it on to who will. @param path: the file. @param name: shown name. @param kept: what is known of it.
+    fn next(&mut self, path: &Path, name: &str, kept: Option<Kept>) -> Result<(), Failure> {
         match self.hand_on {
             Some(hand_on) => {
-                self.quit = !hand_on(path, name);
+                self.quit = !hand_on(path, name, kept);
                 Ok(())
             }
-            None => self.opened(Source::open(path), name),
+            None => self.file(path, name, kept.as_ref()),
         }
+    }
+
+    /// Searches a file. @param path: the file. @param name: shown name. @param kept: what is known of it.
+    fn file(&mut self, path: &Path, name: &str, kept: Option<&Kept>) -> Result<(), Failure> {
+        let Some(text) = kept.and_then(|kept| kept.text(path)) else { return self.opened(Source::open(path), name) };
+        if !self.o.invert && self.m.is_absent(&text) {
+            return self.finish_input(name, &InputResult { selected: 0, binary_selected: false });
+        }
+        let len = text.bytes.len();
+        self.line_width = if len > 0 { len.to_string().len() } else { 19 };
+        self.waits = false;
+        self.whole_input(&mut &*text.bytes, name)
     }
 
     /// Whether the globs leave out a file or directory. @param name: its name. @param command_line: whether the command line names it. @param is_dir: whether it is a directory.
@@ -817,18 +838,21 @@ impl<'a, W: Write> Search<'a, W> {
             return Ok(());
         }
         match (is_dir, self.o.recursive) {
-            (true, Some(_)) => self.walk(path, name, &mut Vec::new()),
+            (true, Some(_)) => {
+                let view = View::of(path);
+                self.walk(path, name, view.as_ref().map(|(view, id)| (view, *id)), &mut Vec::new())
+            }
             (true, None) => {
                 self.fail(name, "Is a directory");
                 Ok(())
             }
-            (false, _) => self.next(path, name),
+            (false, _) => self.next(path, name, None),
         }
     }
 
     /// Searches the files under a directory in the order it lists them. @param dir: the directory. @param shown: how it is shown.
-    /// @param inside: for -R, the directories being walked; a link back to one is a loop.
-    fn walk(&mut self, dir: &Path, shown: &str, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
+    /// @param view: what is known, and the directory's number there. @param inside: for -R, the directories being walked; a link back to one is a loop.
+    fn walk(&mut self, dir: &Path, shown: &str, view: Option<(&Arc<View>, index::Id)>, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
         let follow = self.o.recursive == Some(true);
         let depth = inside.len();
         if follow && let Ok(real) = std::fs::canonicalize(dir) {
@@ -837,6 +861,18 @@ impl<'a, W: Write> Search<'a, W> {
                 return Ok(());
             }
             inside.push(real);
+        }
+        if let Some((view, id)) = view
+            && let Some(folder) = view.folder(id, dir)
+        {
+            for item in folder.iter() {
+                self.listed(dir, shown, view, item, inside)?;
+                if self.quit {
+                    break;
+                }
+            }
+            inside.truncate(depth);
+            return Ok(());
         }
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -854,40 +890,73 @@ impl<'a, W: Write> Search<'a, W> {
                 }
             };
             let name = rawbytes::os_text(&entry.file_name()).into_owned();
-            let child = child_name(shown, &name);
-            let path = entry.path();
-            let kind = match entry.file_type() {
-                // -r passes over links met on the way; -R follows them.
-                Ok(t) if t.is_symlink() && !follow => continue,
-                Ok(t) if t.is_symlink() => match std::fs::metadata(&path) {
-                    Ok(m) => m.file_type(),
-                    Err(e) => {
-                        self.fail(&child, &os_error_text(&e));
-                        continue;
-                    }
-                },
-                Ok(t) => t,
-                Err(e) => {
-                    self.fail(&child, &os_error_text(&e));
-                    continue;
-                }
-            };
-            let is_dir = kind.is_dir();
-            let is_read = is_dir || kind.is_file() || self.o.devices.unwrap_or(follow);
-            if !is_read || self.skipped(&name, false, is_dir) {
-                continue;
-            }
-            if is_dir {
-                stack::with_room(|| self.walk(&path, &child, inside))?;
-            } else {
-                self.next(&path, &child)?;
-            }
+            self.entry(&entry.path(), &name, &child_name(shown, &name), entry.file_type(), inside)?;
             if self.quit {
                 break;
             }
         }
         inside.truncate(depth);
         Ok(())
+    }
+
+    /// Searches an entry of a directory, with all below it if it is one itself; `-r` passes over links met on the way, `-R` follows them. @param path: where it is. @param name: its own name. @param child: how it is shown.
+    /// @param kind: what it is. @param inside: as for [`Search::walk`].
+    fn entry(
+        &mut self,
+        path: &Path,
+        name: &str,
+        child: &str,
+        kind: io::Result<FileType>,
+        inside: &mut Vec<PathBuf>,
+    ) -> Result<(), Failure> {
+        let follow = self.o.recursive == Some(true);
+        let kind = match kind {
+            Ok(kind) if kind.is_symlink() && !follow => return Ok(()),
+            Ok(kind) if kind.is_symlink() => std::fs::metadata(path).map(|meta| meta.file_type()),
+            known => known,
+        };
+        let kind = match kind {
+            Ok(kind) => kind,
+            Err(e) => {
+                self.fail(child, &os_error_text(&e));
+                return Ok(());
+            }
+        };
+        let is_dir = kind.is_dir();
+        let is_read = is_dir || kind.is_file() || self.o.devices.unwrap_or(follow);
+        if !is_read || self.skipped(name, false, is_dir) {
+            return Ok(());
+        }
+        if is_dir { stack::with_room(|| self.walk(path, child, None, inside)) } else { self.next(path, child, None) }
+    }
+
+    /// Searches what a directory is known to hold, as [`Search::entry`] does; a file that is known to hold nothing of what is looked for is passed over.
+    /// @param dir: the directory. @param shown: how it is shown. @param view: what is known. @param item: the entry. @param inside: as for [`Search::walk`].
+    fn listed(&mut self, dir: &Path, shown: &str, view: &Arc<View>, item: &index::Item, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
+        crate::stop::check();
+        let is_dir = match item.kind {
+            Listed::File => false,
+            Listed::Folder => true,
+            Listed::Other => {
+                let (path, name) = (dir.join(&item.name), rawbytes::os_text(&item.name));
+                let kind = std::fs::symlink_metadata(&path).map(|meta| meta.file_type());
+                return self.entry(&path, &name, &child_name(shown, &name), kind, inside);
+            }
+        };
+        let name = rawbytes::os_text(&item.name);
+        if self.skipped(&name, false, is_dir) {
+            return Ok(());
+        }
+        if is_dir {
+            let (path, child) = (dir.join(&item.name), child_name(shown, &name));
+            return stack::with_room(|| self.walk(&path, &child, Some((view, item.id)), inside));
+        }
+        let text = view.text(item.id);
+        let is_silent = !self.o.invert && !matches!(self.o.mode, Mode::Count | Mode::FilesWithout);
+        if is_silent && text.as_ref().is_some_and(|text| self.m.is_absent(text)) {
+            return Ok(());
+        }
+        self.next(&dir.join(&item.name), &child_name(shown, &name), Some(Kept::new(Arc::clone(view), text)))
     }
 
     /// Searches what was opened, or tells why it was not. @param source: the file. @param name: shown name.

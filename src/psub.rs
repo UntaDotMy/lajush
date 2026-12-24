@@ -197,6 +197,7 @@ impl Launcher {
         #[cfg(target_os = "linux")]
         let (place, request) = {
             let mut request = request;
+            crate::timeout::set_apart(&mut request);
             let place = match &self.containment {
                 Some(containment) if request.process_group == ProcessGroup::Inherit => Some(containment.group.enter()?),
                 _ => None,

@@ -3,6 +3,10 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static MEMORY: lajush::memory::Memory = lajush::memory::Memory;
+
 const USAGE: &str = "usage: lajush --version
        lajush hook <client>
        lajush install [--dry-run] [client...]
@@ -22,6 +26,14 @@ fn main() -> ExitCode {
     let is_to_itself = args.first().is_some_and(|first| first == lajush::self_exe::TO_ITSELF);
     if is_to_itself {
         args.remove(0);
+        #[cfg(target_os = "linux")]
+        match args.first().and_then(|first| first.to_str()) {
+            Some(lajush::forked::END_SESSION) => lajush::job::end_own_session(),
+            Some(lajush::forked::END_CHILDREN) => {
+                lajush::forked::end_children(args.get(1).and_then(|others| others.to_str()).unwrap_or_default())
+            }
+            _ => {}
+        }
     }
     // The versioned install's launcher: a process started from the launcher
     // or a stale versioned binary runs the version the pointer names

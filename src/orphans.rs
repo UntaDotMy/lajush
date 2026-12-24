@@ -1,7 +1,10 @@
 //! Programs that leave the command that started them, and the process group a command's programs share. On Linux a program whose parent has ended comes to the nearest process above it that takes such programs, else to init, where it goes on for good. On Windows a job object holds everything a command starts, so there is nothing to do.
 //! A server takes them: what comes to it is collected as soon as it ends, so that no zombie stays, and is ended with the server. It must not collect the children that some part of lajush started and waits for, so each of those is started through [`spawn`] or [`started`].
 
+#[cfg(not(target_os = "linux"))]
 use std::process::{Child, Command};
+#[cfg(target_os = "linux")]
+use std::process::{Child, Command, Output, Stdio};
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{Group, adopt, adopted, came_since, clock, end, end_since, gone, start_of, started};
@@ -11,6 +14,12 @@ pub(crate) use other::{adopted, came_since, clock, end, end_since, gone, start_o
 /// Starts a process that the caller waits for. @param command: the process.
 pub(crate) fn spawn(command: &mut Command) -> std::io::Result<Child> {
     started(|| command.spawn(), |child| child.as_ref().ok().map(Child::id))
+}
+
+/// Runs a program to its end for what it writes to its standard output. It gets no input, and its messages are dropped. @param command: the program.
+#[cfg(unix)]
+pub(crate) fn output(command: &mut Command) -> std::io::Result<Output> {
+    spawn(command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?.wait_with_output()
 }
 
 #[cfg(target_os = "linux")]
@@ -44,6 +53,7 @@ mod linux {
             return;
         }
         ADOPTS.store(true, Ordering::Release);
+        brush_core::sys::accounts::run_with(super::output);
         let collector = std::thread::Builder::new().name("orphans".to_owned()).stack_size(128 * 1024).spawn(move || {
             std::thread::sleep(after);
             collect()

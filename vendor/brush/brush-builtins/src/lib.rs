@@ -84,6 +84,7 @@ mod printf;
 mod pushd;
 #[cfg(feature = "builtin.pwd")]
 mod pwd;
+mod quick;
 #[cfg(feature = "builtin.read")]
 mod read;
 #[cfg(feature = "builtin.history")]

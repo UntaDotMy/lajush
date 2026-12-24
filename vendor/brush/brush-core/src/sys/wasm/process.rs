@@ -32,3 +32,13 @@ pub(crate) fn spawn(_command: LaunchRequest) -> std::io::Result<ChildProcess> {
 pub(crate) fn exec(_command: LaunchRequest) -> std::io::Error {
     std::io::ErrorKind::Unsupported.into()
 }
+
+/// What tells a thread that a process has ended: nothing here.
+pub(crate) struct ProcessEnd(std::convert::Infallible);
+
+impl ProcessEnd {
+    /// Has this thread wait until the process has ended, or for a moment.
+    pub(crate) const fn wait_briefly(&self) {
+        match self.0 {}
+    }
+}

@@ -6,13 +6,13 @@ use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use flate2::Compression;
-use flate2::GzBuilder;
-
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, is_separator, move_over, os_error_text, remove};
 use crate::clock;
 use crate::tool::{Io, broken_pipe, tool};
 use brush_core::{rawbytes, stack};
+use packer::Packer;
+
+pub(crate) mod packer;
 
 tool!(Gzip, "gzip", "compress or expand files", run_gzip);
 tool!(Gunzip, "gunzip", "expand gzip files", run_gunzip);
@@ -319,12 +319,8 @@ fn convert(c: &Codec, o: &Options, from: &mut dyn Read, to: &mut dyn Write, name
         let mut header = Header { around: 18, ..Header::default() };
         match c.name {
             "gzip" => {
-                let mut builder = GzBuilder::new().operating_system(3);
-                if let Some((name, mtime)) = name {
-                    builder = builder.filename(name).mtime(mtime);
-                    header.around += name.len() as u64 + 1;
-                }
-                let mut encoder = builder.write(&mut to, Compression::new(level));
+                header.around += name.map_or(0, |(name, _)| name.len() as u64 + 1);
+                let mut encoder = Packer::new(&mut to, level, name).map_err(Fault::Write)?;
                 copy(&mut from, &mut encoder, &Fault::Read)?;
                 encoder.finish().map_err(Fault::Write)?;
             }
@@ -398,9 +394,12 @@ fn run(io: &mut Io, args: &[&str], c: &Codec, decompress: bool, stdout: bool) ->
     };
     o.decompress |= decompress || o.test || o.list;
     o.stdout |= stdout;
-    let filter = o.files.iter().all(|f| f == "-");
-    let reads_only = c.name == "gzip" && o.decompress && (o.stdout || filter) && !(o.test || o.list || o.verbose || o.recursive);
-    if !reads_only && io.leave_to_system() {
+    let says_no_more = !(o.test || o.list || o.verbose || o.recursive);
+    // @param file: a name on the command line.
+    let is_ordinary = |file: &String| file == "-" || file.ends_with(".gz") || file.ends_with(".tgz");
+    let is_understood = if o.decompress { o.stdout || o.files.iter().all(is_ordinary) } else { !io.out_is_tty && io.env("GZIP").is_none() };
+    let is_own = c.name == "gzip" && says_no_more && is_understood;
+    if !is_own && io.leave_to_system() {
         return 1;
     }
     let mut files = std::mem::take(&mut o.files);

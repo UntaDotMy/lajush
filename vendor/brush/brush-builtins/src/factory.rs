@@ -36,17 +36,23 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
     #[cfg(feature = "builtin.break")]
     m.insert(
         "break".into(),
-        builtins::Registration::of::<break_::BreakCommand>().special(),
+        builtins::Registration::of::<break_::BreakCommand>()
+            .special()
+            .quickly(quick::leave_loop),
     );
     #[cfg(feature = "builtin.colon")]
     m.insert(
         ":".into(),
-        builtins::Registration::of::<colon::ColonCommand>().special(),
+        builtins::Registration::of::<colon::ColonCommand>()
+            .special()
+            .quickly(quick::nothing),
     );
     #[cfg(feature = "builtin.continue")]
     m.insert(
         "continue".into(),
-        builtins::Registration::of::<continue_::ContinueCommand>().special(),
+        builtins::Registration::of::<continue_::ContinueCommand>()
+            .special()
+            .quickly(quick::leave_loop),
     );
     #[cfg(feature = "builtin.dot")]
     m.insert(
@@ -76,7 +82,9 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
     #[cfg(feature = "builtin.return")]
     m.insert(
         "return".into(),
-        builtins::Registration::of::<return_::ReturnCommand>().special(),
+        builtins::Registration::of::<return_::ReturnCommand>()
+            .special()
+            .quickly(quick::return_),
     );
     #[cfg(feature = "builtin.set")]
     m.insert(
@@ -86,7 +94,9 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
     #[cfg(feature = "builtin.shift")]
     m.insert(
         "shift".into(),
-        builtins::Registration::of::<shift::ShiftCommand>().special(),
+        builtins::Registration::of::<shift::ShiftCommand>()
+            .special()
+            .quickly(quick::shift),
     );
     #[cfg(feature = "builtin.trap")]
     m.insert(
@@ -131,7 +141,7 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
     #[cfg(feature = "builtin.false")]
     m.insert(
         "false".into(),
-        builtins::Registration::of::<false_::FalseCommand>(),
+        builtins::Registration::of::<false_::FalseCommand>().quickly(quick::nothing),
     );
     #[cfg(feature = "builtin.fg")]
     m.insert("fg".into(), builtins::Registration::of::<fg::FgCommand>());
@@ -173,12 +183,12 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
     #[cfg(feature = "builtin.read")]
     m.insert(
         "read".into(),
-        builtins::Registration::of::<read::ReadCommand>(),
+        builtins::Registration::of::<read::ReadCommand>().quickly(quick::read),
     );
     #[cfg(feature = "builtin.true")]
     m.insert(
         "true".into(),
-        builtins::Registration::of::<true_::TrueCommand>(),
+        builtins::Registration::of::<true_::TrueCommand>().quickly(quick::nothing),
     );
     #[cfg(feature = "builtin.type")]
     m.insert(
@@ -223,7 +233,7 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
         #[cfg(feature = "builtin.echo")]
         m.insert(
             "echo".into(),
-            builtins::Registration::of::<echo::EchoCommand>(),
+            builtins::Registration::of::<echo::EchoCommand>().quickly(quick::echo),
         );
         #[cfg(feature = "builtin.enable")]
         m.insert(
@@ -233,7 +243,7 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
         #[cfg(feature = "builtin.let")]
         m.insert(
             "let".into(),
-            builtins::Registration::of::<let_::LetCommand>(),
+            builtins::Registration::of::<let_::LetCommand>().quickly(quick::let_),
         );
         #[cfg(feature = "builtin.mapfile")]
         m.insert(
@@ -248,7 +258,7 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
         #[cfg(feature = "builtin.printf")]
         m.insert(
             "printf".into(),
-            builtins::Registration::of::<printf::PrintfCommand>(),
+            builtins::Registration::of::<printf::PrintfCommand>().quickly(quick::printf),
         );
         #[cfg(feature = "builtin.shopt")]
         m.insert(
@@ -268,12 +278,12 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
         #[cfg(feature = "builtin.test")]
         m.insert(
             "test".into(),
-            builtins::Registration::of::<test::TestCommand>(),
+            builtins::Registration::of::<test::TestCommand>().quickly(quick::test),
         );
         #[cfg(feature = "builtin.test")]
         m.insert(
             "[".into(),
-            builtins::Registration::of::<test::TestCommand>(),
+            builtins::Registration::of::<test::TestCommand>().quickly(quick::test),
         );
         #[cfg(feature = "builtin.declare")]
         m.insert(
