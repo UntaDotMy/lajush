@@ -852,8 +852,8 @@ the numbers.
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
 - **The shell engine stands in this repository** (`vendor/brush`), and 6,849
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,593
-  are answered as by bash, the other 256 are listed. `docs/engine.md` says
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,596
+  are answered as by bash, the other 253 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

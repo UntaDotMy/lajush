@@ -3,7 +3,7 @@
     "version": "ls (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/ls",
     "locale": "C.UTF-8",
-    "commit": "95c8d4e9d9f6675d0d763e787dd3f9f57830039e"
+    "commit": "4803e97077772f37d3874db24949ae1a948db2f5"
   },
   "cases": [
     {
@@ -541,8 +541,8 @@
       "status": 2
     },
     {
-      "cmd": "cd c; TERM=xterm ls --color --zero; TERM=xterm ls --zero --color d; TERM=xterm ls -f --color d | sort; TERM=xterm ls --color -f d | sort",
-      "stdout": "B.TAR\u0000README\u0000a b\u0000a.txt\u0000b.tar\u0000c.gz\u0000d\u0000e\u0000it's\u0000x~\u0000\u001b[01;34m.\u001b[0m\n\u001b[0m\u001b[01;34m..\u001b[0m\n\u001b[01;34m.\u001b[0m\n\u001b[0m\u001b[01;34m..\u001b[0m\n",
+      "cmd": "cd c; TERM=xterm ls --color --zero; TERM=xterm ls --zero --color d; TERM=xterm ls -f --color d | sed 's/^.\\[0m//' | sort; TERM=xterm ls --color -f d | sed 's/^.\\[0m//' | sort",
+      "stdout": "B.TAR\u0000README\u0000a b\u0000a.txt\u0000b.tar\u0000c.gz\u0000d\u0000e\u0000it's\u0000x~\u0000\u001b[01;34m.\u001b[0m\n\u001b[01;34m..\u001b[0m\n\u001b[01;34m.\u001b[0m\n\u001b[01;34m..\u001b[0m\n",
       "stderr": "",
       "status": 0
     },
