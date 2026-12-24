@@ -14,7 +14,7 @@ use brush_core::openfiles::{OpenFile, OpenFiles};
 use brush_core::variables::{ShellValue, ShellVariable};
 use brush_core::{ExecutionParameters, ExecutionResult, Shell, rawbytes};
 
-use crate::builtin_io::{gnu_quote, os_error_text};
+use crate::builtin_io::{About, gnu_quote, os_error_text};
 use crate::launch::{Ended, WINDOWS_LINE, Work, apart, environment_size, first_done, is_process, line_room, run};
 use input::{Fault, Input, Item};
 use options::{Options, SPEC, Stop};
@@ -110,7 +110,10 @@ async fn build<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Opti
     let from = match &o.file {
         Some(name) if name != "-" => match crate::builtin_io::input_device(context, name) {
             Some(file) => Ok(file),
-            None => std::fs::File::open(context.absolute_path(name)).map(OpenFile::from),
+            None => {
+                let path = context.absolute_path(name);
+                std::fs::File::open(&path).about(&path).map(OpenFile::from)
+            }
         },
         _ => {
             if let Ok(null) = brush_core::openfiles::null() {

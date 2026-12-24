@@ -75,37 +75,63 @@ pub(crate) fn scan(args: &[&str], spec: &Spec) -> Vec<Result<Item, String>> {
     scan_with_end(args, spec).0
 }
 
-/// [`scan`], also giving how many items came before the `--` that ended the
-/// options, if one did (some commands read an operand differently on each
-/// side of it).
+/// [`scan`], also giving how many items came before the `--` that ended the options, if one did (some commands read an operand differently on each side of it).
+/// @param args: the arguments. @param spec: the options.
 pub(crate) fn scan_with_end(args: &[&str], spec: &Spec) -> (Vec<Result<Item, String>>, Option<usize>) {
     let mut items = Vec::with_capacity(args.len());
     let mut end = None;
-    let error = scan_into(args, spec, &mut items, &mut Vec::new(), &mut end, false).err();
+    let error = scan_into(args, spec, &mut items, &mut Vec::new(), &mut end, Stop::Never).err();
     (items.into_iter().map(Ok).chain(error.map(Err)).collect(), end)
 }
 
-/// [`scan`], each item with the index in `args` of the argument it starts
-/// in (`-12` gives two items from one argument; `-n 5` one item).
+/// [`scan`], each item with the index in `args` of the argument it starts in (`-12` gives two items from one argument; `-n 5` one item).
+/// @param args: the arguments. @param spec: the options.
 pub(crate) fn scan_with_origins(args: &[&str], spec: &Spec) -> Vec<Result<(usize, Item), String>> {
     let mut items = Vec::with_capacity(args.len());
     let mut origins = Vec::with_capacity(args.len());
-    let error = scan_into(args, spec, &mut items, &mut origins, &mut None, false).err();
+    let error = scan_into(args, spec, &mut items, &mut origins, &mut None, Stop::Never).err();
     origins.resize(items.len(), args.len());
     origins.into_iter().zip(items).map(Ok).chain(error.map(Err)).collect()
 }
 
-/// [`scan`] for a command whose options end at its first operand, as a
-/// leading `+` in a GNU option string makes them (`timeout 5 ls -l`: `-l`
-/// is `ls`'s). Also gives the index in `args` of that operand (after a
-/// `--` that ended the options), or `args.len()`.
+/// [`scan`] for a command whose options end at its first operand, as a leading `+` in a GNU option string makes them (`timeout 5 ls -l`: `-l` is `ls`'s). Also gives the index in `args` of that operand (after a `--` that ended the options), or `args.len()`.
+/// @param args: the arguments. @param spec: the options.
 pub(crate) fn scan_to_operand(args: &[&str], spec: &Spec) -> (Vec<Result<Item, String>>, usize) {
     let mut items = Vec::with_capacity(args.len());
-    let (first, error) = match scan_into(args, spec, &mut items, &mut Vec::new(), &mut None, true) {
+    let (first, error) = match scan_into(args, spec, &mut items, &mut Vec::new(), &mut None, Stop::AtOperand) {
         Ok(first) => (first, None),
         Err(e) => (args.len(), Some(e)),
     };
     (items.into_iter().map(Ok).chain(error.map(Err)).collect(), first)
+}
+
+/// [`scan_to_operand`] for `env`, whose `-S` puts other arguments in its place: it stops after that option too, and the index is that of the next argument.
+/// @param args: the arguments. @param spec: the options. @param last: the option's short and long name.
+pub(crate) fn scan_to(args: &[&str], spec: &Spec, last: (char, &'static str)) -> (Vec<Result<Item, String>>, usize) {
+    let mut items = Vec::new();
+    let done = scan_into(args, spec, &mut items, &mut Vec::new(), &mut None, Stop::After(last));
+    let (next, error) = done.map_or_else(|e| (args.len(), Some(e)), |next| (next, None));
+    (items.into_iter().map(Ok).chain(error.map(Err)).collect(), next)
+}
+
+/// Where a scan ends before the last argument.
+#[derive(Clone, Copy)]
+enum Stop {
+    Never,
+    AtOperand,
+    /// At an operand, or after this option.
+    After((char, &'static str)),
+}
+
+impl Stop {
+    /// Whether an option ends the scan. @param item: the option.
+    fn is_after(self, item: Option<&Item>) -> bool {
+        match (self, item) {
+            (Self::After((short, _)), Some(Item::Short(c, _))) => *c == short,
+            (Self::After((_, long)), Some(Item::Long(name, _))) => *name == long,
+            _ => false,
+        }
+    }
 }
 
 /// `option`'s `value` looked up in `table` as GNU's argmatch does: a name or
@@ -130,24 +156,27 @@ pub(crate) fn argmatch<T: Copy + PartialEq>(option: &str, value: &str, table: &[
 }
 
 /// @param args: arguments. @param spec: option spec. @param items: scanned items.
-/// @param origins: argument index per item. @param end: options end. @param stop: stop at operand.
+/// @param origins: argument index per item. @param end: options end. @param stop: where it ends early.
 fn scan_into(
     args: &[&str],
     spec: &Spec,
     items: &mut Vec<Item>,
     origins: &mut Vec<usize>,
     end: &mut Option<usize>,
-    stop: bool,
+    stop: Stop,
 ) -> Result<usize, String> {
     let mut i = 0;
     let mut start = 0;
     let mut options_ended = false;
     while i < args.len() {
+        if stop.is_after(items.last()) {
+            return Ok(i);
+        }
         origins.resize(items.len(), start);
         start = i;
         let arg = args[i];
         i += 1;
-        if stop && (options_ended || arg == "-" || !arg.starts_with('-')) {
+        if !matches!(stop, Stop::Never) && (options_ended || arg == "-" || !arg.starts_with('-')) {
             return Ok(i - 1);
         } else if options_ended || arg == "-" || !arg.starts_with('-') {
             items.push(Item::Operand(arg.to_string()));

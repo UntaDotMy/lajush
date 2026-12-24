@@ -11,6 +11,7 @@ use std::sync::Arc;
 use brush_core::signals::Within;
 
 use crate::background::Work;
+use crate::builtin_io::About;
 use crate::spawner::StopGate;
 
 /// How many turns of a loop go by between two looks.
@@ -175,7 +176,7 @@ impl<T: Write> Write for Watched<T> {
 
 /// All of a file, as [`std::fs::read`] has it. @param path: the file.
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
-    let file = std::fs::File::open(path)?;
+    let file = std::fs::File::open(path).about(path)?;
     let size = file.metadata().map_or(0, |m| m.len());
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(usize::try_from(size).unwrap_or(0))?;

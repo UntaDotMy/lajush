@@ -62,6 +62,14 @@ impl Waker {
     }
 }
 
+/// Whether nobody has a pipe open for writing any more; what it holds is still to be read then. @param pipe: the pipe.
+#[cfg(unix)]
+pub(crate) fn is_closed(pipe: &PipeReader) -> bool {
+    let mut asked = libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(pipe), events: 0, revents: 0 };
+    // SAFETY: one place is given, with an open descriptor in it, and nothing is waited for.
+    unsafe { libc::poll(&raw mut asked, 1, 0) == 1 && asked.revents & libc::POLLHUP != 0 }
+}
+
 /// How many bytes a pipe holds now. @param pipe: the pipe.
 #[cfg(unix)]
 pub(crate) fn available(pipe: &PipeReader) -> usize {
@@ -118,6 +126,17 @@ impl Waker {
             got => got.map(Some),
         }
     }
+}
+
+/// Whether nobody has a pipe open for writing any more and it is empty. @param pipe: the pipe.
+#[cfg(windows)]
+pub(crate) fn is_closed(pipe: &dyn std::os::windows::io::AsRawHandle) -> bool {
+    use std::ptr::null_mut;
+    // SAFETY: an open pipe handle; nothing is asked of it but whether it can be asked.
+    let ok = unsafe {
+        windows_sys::Win32::System::Pipes::PeekNamedPipe(pipe.as_raw_handle(), null_mut(), 0, null_mut(), null_mut(), null_mut())
+    };
+    ok == 0
 }
 
 /// How many bytes a pipe holds now. @param pipe: the pipe.

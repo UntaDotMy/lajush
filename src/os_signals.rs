@@ -60,8 +60,10 @@ pub(crate) fn ignored_at_start() -> Vec<i32> {
 
 /// The shell that gets them.
 static TO: Mutex<Weak<Signals>> = Mutex::new(Weak::new());
-/// The signals taken from the system so far, one bit each.
+/// The signals taken from the system so far, one bit each: the lowest for signal 1, as the system has them.
 static TAKEN: AtomicU64 = AtomicU64::new(0);
+/// The signals that the shell ignores (`trap '' TERM`), one bit each: one that is only read once the shell is gone does not end the process either.
+static IGNORED: AtomicU64 = AtomicU64::new(0);
 /// Where the handler writes a signal's number.
 static PIPE: AtomicI32 = AtomicI32::new(-1);
 /// How many it has written, and how many of them have reached the shell.
@@ -86,9 +88,17 @@ impl Source for Process {
         if signal == TrapSignal::Signal(Signal::SIGINT) {
             crate::foreground::set_trapped(is_set);
         }
+        if let Ok(number @ 1..=64) = i32::try_from(signal) {
+            let to = TO.lock().unwrap_or_else(PoisonError::into_inner).upgrade();
+            if to.is_some_and(|to| to.ignores(signal)) {
+                IGNORED.fetch_or(1 << (number - 1), Ordering::AcqRel);
+            } else {
+                IGNORED.fetch_and(!(1 << (number - 1)), Ordering::AcqRel);
+            }
+        }
         match signal {
             TrapSignal::Exit if is_set => ENDING.into_iter().for_each(take),
-            TrapSignal::Signal(signal) if is_set => take(signal as i32),
+            signal if is_set => i32::try_from(signal).into_iter().for_each(take),
             _ => {}
         }
     }
@@ -119,12 +129,12 @@ fn settle() {
 fn is_coming() -> bool {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let coming = status.lines().find_map(|line| u64::from_str_radix(line.strip_prefix("ShdPnd:")?.trim(), 16).ok()).unwrap_or(0);
-    (coming << 1) & TAKEN.load(Ordering::Acquire) != 0
+    coming & TAKEN.load(Ordering::Acquire) != 0
 }
 
 /// Whether the shell gets a signal that is sent to the process, later than the system would. @param signal: its number.
 pub(crate) fn takes(signal: i32) -> bool {
-    (1..64).contains(&signal) && TAKEN.load(Ordering::Acquire) & (1 << signal) != 0
+    (1..=64).contains(&signal) && TAKEN.load(Ordering::Acquire) & (1 << (signal - 1)) != 0
 }
 
 /// Whether the programs that this process started end with it.
@@ -153,23 +163,27 @@ fn take(signal: i32) {
 
 /// Takes a signal from the system. @param signal: its number.
 fn handle(signal: i32) {
-    let bit = 1_u64 << signal;
+    let bit = 1_u64 << (signal - 1);
     if TAKEN.load(Ordering::Acquire) & bit != 0 || signal == libc::SIGINT && is_ignored(signal) {
         return;
     }
     // SAFETY: the handler only writes to a pipe.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = note as extern "C" fn(i32) as usize;
-        action.sa_flags = libc::SA_RESTART;
+        action.sa_sigaction = note as extern "C" fn(i32, *const libc::siginfo_t) as usize;
+        action.sa_flags = libc::SA_RESTART | libc::SA_SIGINFO;
         libc::sigemptyset(&mut action.sa_mask);
         libc::sigaction(signal, &action, std::ptr::null_mut());
     }
     TAKEN.fetch_or(bit, Ordering::AcqRel);
 }
 
-/// The signals' handler. @param signal: the signal's number.
-extern "C" fn note(signal: i32) {
+/// The signals' handler. A `PIPE` that this process sends itself is for the tool that wrote to a pipe that nobody reads, not for the shell. @param signal: the signal's number. @param info: who sent it.
+extern "C" fn note(signal: i32, info: *const libc::siginfo_t) {
+    // SAFETY: the system gives the handler a valid one, which has a sender for `PIPE`; `getpid` may be called in a handler.
+    if signal == libc::SIGPIPE && unsafe { (*info).si_pid() == libc::getpid() } {
+        return;
+    }
     if signal == libc::SIGINT && crate::foreground::interrupt() {
         return;
     }
@@ -203,6 +217,7 @@ fn listen() -> bool {
                     }
                 }
                 (Some(to), Ok(signal)) => to.send(signal),
+                _ if IGNORED.load(Ordering::Acquire) & 1 << (signal - 1) != 0 => {}
                 _ => {
                     if ENDS_PROGRAMS.load(Ordering::Acquire) {
                         crate::psub::end_all();

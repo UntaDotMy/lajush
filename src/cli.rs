@@ -50,8 +50,8 @@ and prints each one's part in the order given ([n] command, output, status),
 then a [batch: ...] summary. Commands run in a pool of warm workers reused
 across the batch; work left in the background ends when the batch ends. A
 part's status omits that command's own elapsed time; the summary carries the
-batch's. At most LAJUSH_MAX_CALLS run at once (one per logical processor by
-default); the rest wait their turn.
+batch's. At most LAJUSH_MAX_CALLS run at once (by default four per logical
+processor, and no fewer than 16); the rest wait their turn.
 
   --cwd <dir>         run the commands in <dir>
   --cap <bytes>       show an output stream of up to this much whole, and of a

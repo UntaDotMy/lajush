@@ -14,7 +14,7 @@
 //! exported variables and the working directory, reads nothing, and its
 //! errors go to `sed`'s. `--debug` prints GNU's annotations (`debug.c`).
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, input_device, move_over, os_error_text, remove};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, device, input_device, move_over, os_error_text, remove};
 use crate::gnu_regex::{self, Syntax};
 use crate::input::{self, Room};
 use crate::posix_match::Regex;
@@ -1573,7 +1573,9 @@ impl<'h> Editor<'h> {
         let file: Box<dyn Write> = match (self.host.device)(&name) {
             Some(file) => Box::new(file),
             None => {
-                let file = File::create((self.host.path)(&name))
+                let path = (self.host.path)(&name);
+                let file = File::create(&path)
+                    .about(&path)
                     .map_err(|e| Exit::panic(format!("couldn't open file {name}: {}", os_error_text(&e))))?;
                 Box::new(file)
             }

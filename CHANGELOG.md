@@ -510,6 +510,16 @@ published version.
   50, `wc` 23 instead of 52, `awk 'FNR == 1'` 32 instead of 54, `tail -n 1` 16
   instead of 24, `grep -c` 16 instead of 20, and `sort -m` 0.11 s instead of
   4.8.
+- `grep` searches many files with several threads and still writes what it finds
+  in the order of the files, as `rg` does. Over 2,000 files, in milliseconds,
+  v0.0.10, now and GNU's: `grep -rn needle` 20, 10 and 32, `grep -rn TODO` with
+  3,463 hits 37, 12 and 19, `grep -rl TODO` 24, 11 and 14, `grep -rn` with
+  `'let [a-z]*_1 = '` 56, 16 and 39. Under `-z` the `--` between two groups ends
+  with a line end, as GNU's does, and not with a NUL byte.
+- A command that leaves a program behind in the background answers 100 ms after
+  its own end instead of 200 (`LAJUSH_DRAIN_MS`), and four commands per
+  processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
+  16: what an agent starts mostly waits for something.
 - What `grep -c` and `grep -l` say about a file they cannot read comes after what
   they found in the files before it. `column` goes on with the files after a
   missing one. `head` ends without a word when its reader goes, as the native one
@@ -717,6 +727,18 @@ published version.
   file that is read-only gave it a new file's mode, and the answers to
   `-i`, `-b` and `-u` and most messages were not GNU's. Six crates left the
   program with the copy.
+- Programs behind `env` and `nohup` are lajush's own commands where it has them.
+  `env LC_ALL=C sort` started the system's `sort`, and on Windows without Git's
+  tools it failed: `env: 'sort': No such file or directory`. `env`, `printenv`, `nohup`,
+  `uname`, `arch` and `nproc` are written for lajush now, and CI replays answers
+  recorded from GNU's. On Windows `nohup` was missing.
+- `$!` was a made-up number for `env PROGRAM &`, `nohup PROGRAM &`, `command PROGRAM &`
+  and `(cd app && PROGRAM) &`, so that only lajush's own `kill` could end the program.
+  It is the program's now.
+- On Windows `uname` said `Windows_NT` and `$OSTYPE` `windows`, which no script
+  asks for. Both answer as in Git's bash.
+- On Windows a path that leads through a file (`cat file/x`) is told of as elsewhere:
+  `Not a directory`, not `No such file or directory`.
 - `du` and `df` as well. The bundled `du` ended in a crash in folders some
   thousand levels deep, took twice as long as the native one, and answered 109
   of 396 random command lines otherwise than it; now none, and `du -sh /usr`
@@ -769,9 +791,9 @@ published version.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,754
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,477
-  are answered as by bash, the other 277 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 6,836
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,579
+  are answered as by bash, the other 257 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.
@@ -823,7 +845,18 @@ published version.
     bytes that are not UTF-8 stopped a script. A here-document cut short by the
     end of input was refused. `shopt -s extglob` and aliases had no effect on
     the lines after them.
-  - **Signals and traps.** DEBUG traps never ran, EXIT traps did not in
+  - **Here-documents without an end.** Where the closing tag has a blank before it or is
+    missing, the shell says so as bash does, with the file and the line where the text begins,
+    and goes on. `x=$(cat <<EOF … EOF)`, the tag right before the bracket, was
+    refused; bash takes it.
+  - **Messages.** An error in a script file names the file and the line, as in bash:
+    `build.sh: line 12: nosuch: command not found`. It was `error: command not found: nosuch`.
+  - **Completion, history and prompts.** `compgen` and `complete` know every kind of word
+    that bash's do. `history -p` and `fc` understand `!!:1`, `!$`, `!!:s/a/b/`. `${x@P}`
+    counts for `\#` and knows `\l`. A script does not set `HISTFILE`.
+  - **Signals and traps.** `trap` takes the real-time signals (`RTMIN+1`). Under `trap '' PIPE`
+    a built-in tool whose reader has gone says so and fails, as the program does.
+    DEBUG traps never ran, EXIT traps did not in
     subshells and when set in a function, and no trap did during `wait` and
     `read`. On Windows `trap` refused the names of signals. Background jobs did
     not ignore INT. A program that a signal ended was not reported.

@@ -10,7 +10,7 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, device, os_error_text, system_file, unix_error};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, device, os_error_text, system_file};
 use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
@@ -38,6 +38,8 @@ pub(crate) struct Io<'a> {
     system: &'a dyn Fn() -> Option<PathBuf>,
     /// The system's program the command line was left to.
     left_to: Option<PathBuf>,
+    /// The status when standard output cannot be written to.
+    pub write_failed: u8,
     /// Whether every byte is a character, as in the `C` locale.
     pub counts_bytes: bool,
     /// The variables a command started here would get.
@@ -59,7 +61,10 @@ impl Io<'_> {
     pub fn create(&self, name: &str) -> io::Result<Box<dyn Write>> {
         match self.shell_file(name) {
             Some(file) => Ok(Box::new(file)),
-            None => Ok(Box::new(File::create(self.followed(name))?)),
+            None => {
+                let path = self.followed(name);
+                Ok(Box::new(File::create(&path).about(&path)?))
+            }
         }
     }
 
@@ -105,7 +110,7 @@ impl Io<'_> {
         }
         let path = self.followed(name);
         Box::new(move || {
-            let source = Source::open(&path).map_err(|e| unix_error(&path, e))?;
+            let source = Source::open(&path)?;
             Ok(Box::new(Watched(source)))
         })
     }
@@ -149,7 +154,7 @@ impl Io<'_> {
             device
         } else {
             let path = self.followed(name);
-            Box::new(Watched(std::fs::File::open(&path).map_err(|e| unix_error(&path, e))?))
+            Box::new(Watched(std::fs::File::open(&path).about(&path)?))
         };
         Ok((from, &mut self.out))
     }
@@ -237,8 +242,8 @@ fn run_tool<SE: ShellExtensions>(
     let stdin_file = || context.try_fd(OpenFiles::STDIN_FD).and_then(system_file);
     let stdout_file = || context.try_fd(OpenFiles::STDOUT_FD).map(system_file).ok_or_else(|| io::Error::other("Bad file descriptor"));
     let environment = || {
-        let exported = context.shell.env().iter_exported();
-        exported.map(|(name, variable)| (name.clone(), variable.value().to_cow_str(context.shell).into_owned())).collect()
+        let itself = context.shell.find_first_executable_in_path(&context.command_name);
+        brush_core::commands::environment(context.shell, itself.as_deref())
     };
     let mut terminals = [false; 2];
     for (terminal, fd) in terminals.iter_mut().zip([OpenFiles::STDIN_FD, OpenFiles::STDOUT_FD]) {
@@ -259,6 +264,7 @@ fn run_tool<SE: ShellExtensions>(
         env: &env,
         system: &system,
         left_to: None,
+        write_failed: 1,
         counts_bytes: context.shell.programs_count_bytes(),
         environment: &environment,
     };
@@ -272,7 +278,7 @@ fn run_tool<SE: ShellExtensions>(
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => BROKEN_PIPE_STATUS,
         Err(e) => {
             io.complain(&context.command_name, &format!("write error: {}", os_error_text(&e)));
-            1
+            io.write_failed
         }
     })
 }

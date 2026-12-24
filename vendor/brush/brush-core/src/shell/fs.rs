@@ -24,11 +24,12 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let target_dir = target_dir.as_ref();
         let abs_path = written_path_in(self.working_dir(), target_dir);
 
-        let problem = match std::fs::metadata(self.absolute_path(target_dir)) {
+        let dir = self.absolute_path(target_dir);
+        let problem = match std::fs::metadata(&dir) {
             Ok(m) if !m.is_dir() => Some(std::io::ErrorKind::NotADirectory.into()),
             Ok(_) if !abs_path.enterable() => Some(std::io::ErrorKind::PermissionDenied.into()),
             Ok(_) => None,
-            Err(e) => Some(e),
+            Err(e) => Some(crate::scripts::unix_error(&dir, e)),
         };
         if let Some(problem) = problem {
             let name = target_dir.to_string_lossy().into_owned();
@@ -337,7 +338,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             return Ok(open_file);
         }
 
-        let file = self.limits.with_file_mask(|| options.open(path_to_open))?;
+        let file = self.limits.with_file_mask(|| options.open(&path_to_open));
+        let file = file.map_err(|e| crate::scripts::unix_error(&path_to_open, e))?;
         Ok(file.into())
     }
 

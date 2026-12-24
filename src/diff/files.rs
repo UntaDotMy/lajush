@@ -13,7 +13,7 @@ use super::Options;
 use super::script::changes;
 use super::show::{Page, Style};
 use super::text::{Text, lower, without_returns};
-use crate::builtin_io::{fill, os_error_text};
+use crate::builtin_io::{About, fill, os_error_text};
 use crate::clock;
 use crate::fnmatch::fnmatch;
 use crate::ls::{quotearg, quotef};
@@ -206,7 +206,7 @@ impl Run<'_, '_> {
     /// @param name: a file's name. @param path: where it is.
     fn place(&self, name: String, path: PathBuf) -> Place {
         let meta = if self.o.follow { std::fs::metadata(&path) } else { std::fs::symlink_metadata(&path) };
-        let state = match meta {
+        let state = match meta.about(&path) {
             Ok(meta) => State::Found(meta),
             Err(e) if e.kind() == io::ErrorKind::NotFound => State::Missing,
             Err(e) => State::Failed(e),

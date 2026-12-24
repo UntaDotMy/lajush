@@ -1066,7 +1066,8 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
                                 return Err(e);
                             }
 
-                            writeln!(params.stderr(&pipeline_context.shell), "error: {e}")?;
+                            let shell = &pipeline_context.shell;
+                            let _ = shell.display_error(&mut params.stderr(shell), &e);
                             return Ok(ExecutionSpawnResult::NotRun(
                                 ExecutionResult::general_error(),
                             ));
@@ -1357,7 +1358,7 @@ async fn set_loop_variable(
         places::assign(shell, params, name, None, ShellValueLiteral::Scalar(value)).await
     };
     if let Err(err) = &set {
-        writeln!(params.stderr(shell), "error: {err}")?;
+        let _ = shell.display_error(&mut params.stderr(shell), err);
     }
     Ok(set.is_ok())
 }
@@ -2017,7 +2018,7 @@ async fn redirect_all(
             if e.is_fatal() || e.is_in_expansion() {
                 return Err(e.abandoning_command());
             }
-            writeln!(params.stderr(shell), "error: {e}")?;
+            let _ = shell.display_error(&mut params.stderr(shell), &e);
             return Ok(false);
         }
     }

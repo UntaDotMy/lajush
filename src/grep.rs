@@ -12,9 +12,10 @@ use regex_syntax::hir::{Hir, Look};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::backtrack::Backtrack;
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, input_device, os_error_text, read_some};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, input_device, os_error_text, read_some};
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
@@ -22,6 +23,8 @@ use crate::input::{Room, Source};
 use crate::pcre::Pcre;
 use crate::text_out::TextOut;
 use crate::utf8::Chars;
+
+mod crew;
 
 /// `grep`'s options.
 const SPEC: Spec = Spec {
@@ -454,7 +457,7 @@ pub(crate) struct Matcher {
 enum Engine {
     Automata(meta::Regex),
     /// For back-references; its matches are already leftmost-longest.
-    Backtrack(Backtrack),
+    Backtrack(Arc<Backtrack>),
     Perl(Pcre),
 }
 
@@ -514,7 +517,7 @@ impl Matcher {
             hir = Hir::concat(vec![Hir::look(before), hir, Hir::look(after)]);
         }
         if backrefs {
-            return Ok(Matcher { re: Engine::Backtrack(Backtrack::new(&hir, o.ignore_case, chars)), delim, longest: None });
+            return Ok(Matcher { re: Engine::Backtrack(Arc::new(Backtrack::new(&hir, o.ignore_case, chars))), delim, longest: None });
         }
         let re = Engine::Automata(crate::posix_match::automata(&hir, chars)?);
         let longest = if o.only_matching {
@@ -530,6 +533,16 @@ impl Matcher {
             None
         };
         Ok(Matcher { re, delim, longest })
+    }
+
+    /// The same patterns for another thread, with room of their own to search in. @returns nothing where memory is exhausted.
+    fn another(&self) -> Option<Matcher> {
+        let re = match &self.re {
+            Engine::Automata(re) => Engine::Automata(re.clone()),
+            Engine::Backtrack(re) => Engine::Backtrack(Arc::clone(re)),
+            Engine::Perl(re) => Engine::Perl(re.another()?),
+        };
+        Some(Matcher { re, delim: self.delim, longest: self.longest.clone() })
     }
 
     /// The first match in a line. @param hay: what holds the line. @param line: where it starts and ends. @param from: where to look first. @returns its start and end.
@@ -590,6 +603,7 @@ impl Matcher {
 
 /// Finds the longest match at a start: a lazy DFA, and a PikeVM for what the
 /// DFA gives up on.
+#[derive(Clone)]
 struct Longest {
     dfa: hybrid::dfa::DFA,
     pike: PikeVM,
@@ -601,6 +615,9 @@ struct LongestCache {
     pike: pikevm::Cache,
 }
 
+/// Takes a file and the name it is shown with; false once no more are wanted.
+type HandOn<'a> = &'a dyn Fn(&Path, &str) -> bool;
+
 /// One run of `grep` over its inputs.
 struct Search<'a, W: Write> {
     o: &'a Options,
@@ -608,11 +625,10 @@ struct Search<'a, W: Write> {
     cache: Option<LongestCache>,
     out: W,
     with_filename: bool,
-    /// Reports a problem with a file (its name, what went wrong).
-    complain: &'a dyn Fn(&str, &str),
-    /// `--include` (true) and `--exclude` globs, then `--exclude-dir` ones.
-    file_globs: Vec<(bool, Vec<char>)>,
-    dir_globs: Vec<(bool, Vec<char>)>,
+    said: Said<'a>,
+    /// Takes the files to search, where that is not done at once.
+    hand_on: Option<HandOn<'a>>,
+    globs: &'a Globs,
     /// `-q` found a line: stop everything.
     quit: bool,
     /// Some line was output, in any input: later groups get a separator.
@@ -623,6 +639,33 @@ struct Search<'a, W: Write> {
     /// The input may have to be waited for, as no regular file has.
     waits: bool,
     success: bool,
+}
+
+/// What becomes of the words about a file.
+enum Said<'a> {
+    /// They are written at once.
+    Written(&'a dyn Fn(&str)),
+    /// They wait for the file's turn; there are none after them.
+    Kept(Option<String>),
+}
+
+/// What the globs leave out.
+struct Globs {
+    /// `--include` (true) and `--exclude` globs, then `--exclude-dir` ones.
+    files: Vec<(bool, Vec<char>)>,
+    dirs: Vec<(bool, Vec<char>)>,
+}
+
+impl Globs {
+    /// @param o: the options.
+    fn new(o: &Options) -> Self {
+        // @param include: whether it lets names in. @param g: the glob.
+        let glob = |include: bool, g: &String| (include, g.chars().collect());
+        Self {
+            files: o.selections.iter().map(|(include, g)| glob(*include, g)).collect(),
+            dirs: o.exclude_dirs.iter().map(|g| glob(false, g)).collect(),
+        }
+    }
 }
 
 /// What one input gave.
@@ -692,18 +735,17 @@ impl<'a, W: Write> Search<'a, W> {
     }
 
     /// @param o: options. @param m: matcher. @param out: output.
-    /// @param with_filename: show names. @param complain: error reporter.
-    fn new(o: &'a Options, m: &'a Matcher, out: W, with_filename: bool, complain: &'a dyn Fn(&str, &str)) -> Self {
-        let glob = |include: bool, g: &String| (include, g.chars().collect());
+    /// @param with_filename: show names. @param globs: what is left out. @param said: what becomes of messages.
+    fn new(o: &'a Options, m: &'a Matcher, out: W, with_filename: bool, globs: &'a Globs, said: Said<'a>) -> Self {
         Search {
             o,
             m,
             cache: None,
             out,
             with_filename,
-            complain,
-            file_globs: o.selections.iter().map(|(include, g)| glob(*include, g)).collect(),
-            dir_globs: o.exclude_dirs.iter().map(|g| glob(false, g)).collect(),
+            said,
+            hand_on: None,
+            globs,
             quit: false,
             line_width: 19,
             waits: true,
@@ -722,25 +764,47 @@ impl<'a, W: Write> Search<'a, W> {
     /// Says something about a file, unless `-s` is given, after what was found so far, as glibc's `error` does. @param name: the file; @param what: what to say.
     fn warn(&mut self, name: &str, what: &str) {
         if !self.o.no_messages {
-            let _ = self.out.flush();
-            (self.complain)(name, what);
+            self.say(name, what);
         }
     }
 
-    /// Whether the globs leave out a file or directory named `name`.
+    /// As [`Search::warn`], even with `-s`. @param name: the file; @param what: what to say.
+    fn say(&mut self, name: &str, what: &str) {
+        let message = format!("{name}: {what}");
+        match &mut self.said {
+            Said::Written(write) => {
+                let _ = self.out.flush();
+                write(&message);
+            }
+            Said::Kept(kept) => *kept = Some(message),
+        }
+    }
+
+    /// Searches a file, or hands it on to who will. @param path: the file. @param name: shown name.
+    fn next(&mut self, path: &Path, name: &str) -> Result<(), Failure> {
+        match self.hand_on {
+            Some(hand_on) => {
+                self.quit = !hand_on(path, name);
+                Ok(())
+            }
+            None => self.opened(Source::open(path), name),
+        }
+    }
+
+    /// Whether the globs leave out a file or directory. @param name: its name. @param command_line: whether the command line names it. @param is_dir: whether it is a directory.
     fn skipped(&self, name: &str, command_line: bool, is_dir: bool) -> bool {
-        excluded(if is_dir { &self.dir_globs } else { &self.file_globs }, name, command_line)
+        excluded(if is_dir { &self.globs.dirs } else { &self.globs.files }, name, command_line)
     }
 
     /// Searches an operand. What it is gets asked before it is opened only where the options make that matter. @param path: file path. @param name: shown name.
     fn operand(&mut self, path: &Path, name: &str) -> Result<(), Failure> {
-        if self.o.devices != Some(false) && self.file_globs.is_empty() && self.dir_globs.is_empty() {
+        if self.hand_on.is_none() && self.o.devices != Some(false) && self.globs.files.is_empty() && self.globs.dirs.is_empty() {
             let opened = Source::open(path);
             if !matches!(&opened, Err(e) if e.kind() == io::ErrorKind::IsADirectory) {
                 return self.opened(opened, name);
             }
         }
-        let kind = match std::fs::metadata(path) {
+        let kind = match std::fs::metadata(path).about(path) {
             Ok(m) => m.file_type(),
             Err(e) => {
                 self.fail(name, &os_error_text(&e));
@@ -758,7 +822,7 @@ impl<'a, W: Write> Search<'a, W> {
                 self.fail(name, "Is a directory");
                 Ok(())
             }
-            (false, _) => self.opened(Source::open(path), name),
+            (false, _) => self.next(path, name),
         }
     }
 
@@ -816,7 +880,7 @@ impl<'a, W: Write> Search<'a, W> {
             if is_dir {
                 stack::with_room(|| self.walk(&path, &child, inside))?;
             } else {
-                self.opened(Source::open(&path), &child)?;
+                self.next(&path, &child)?;
             }
             if self.quit {
                 break;
@@ -840,6 +904,16 @@ impl<'a, W: Write> Search<'a, W> {
                 Ok(())
             }
         }
+    }
+
+    /// Searches an input that is open already, and may have to be waited for. @param input: what to read. @param file: the operand.
+    fn waiting_input(&mut self, input: &mut impl Read, file: &str) -> Result<(), Failure> {
+        (self.line_width, self.waits) = (19, true);
+        if file == "-" {
+            let o = self.o;
+            return self.whole_input(input, o.label.as_deref().unwrap_or(STDIN_NAME));
+        }
+        if self.o.devices == Some(false) || self.skipped(file, true, false) { Ok(()) } else { self.whole_input(input, file) }
     }
 
     /// Searches one input and writes what follows it; a failed read is reported, any other failure ends `grep`. @param input: what to read. @param name: how it is shown.
@@ -1049,7 +1123,7 @@ impl<'a, W: Write> Search<'a, W> {
                     && st.lastout != Some(p)
                 {
                     self.out.write_all(separator.as_bytes()).map_err(Failure::Write)?;
-                    self.out.write_all(&[self.delim()]).map_err(Failure::Write)?;
+                    self.out.write_all(b"\n").map_err(Failure::Write)?;
                 }
                 while p < start {
                     let line_end = match memchr::memchr(self.delim(), &block[p..]) {
@@ -1182,8 +1256,7 @@ impl<'a, W: Write> Search<'a, W> {
     /// @param name: shown name. @param result: what the input gave.
     fn finish_input(&mut self, name: &str, result: &InputResult) -> Result<(), Failure> {
         if self.o.mode == Mode::Lines && self.o.binary == BinaryFiles::Binary && result.binary_selected {
-            let _ = self.out.flush();
-            (self.complain)(name, "binary file matches");
+            self.say(name, "binary file matches");
         }
         match self.o.mode {
             Mode::Count if self.with_filename && self.o.null_sep => {
@@ -1493,7 +1566,7 @@ fn all_of(mut from: impl Read) -> io::Result<String> {
 
 /// Whether a file, of patterns or of names, can be read. One that is no regular file is not opened for this: a pipe gives what it holds only once. @param path: the file.
 fn check(path: &Path) -> io::Result<()> {
-    let kind = std::fs::metadata(path)?.file_type();
+    let kind = std::fs::metadata(path).about(path)?.file_type();
     if kind.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
@@ -1502,7 +1575,7 @@ fn check(path: &Path) -> io::Result<()> {
 
 /// The text of a file, of patterns or of names. @param path: the file.
 fn read_text(path: &Path) -> io::Result<String> {
-    all_of(File::open(path)?)
+    all_of(File::open(path).about(path)?)
 }
 
 /// Runs `grep`; returns the status. @param context: the running command. @param o: its options.
@@ -1594,35 +1667,30 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         [_] => false,
         _ => true,
     });
-    let complain_about = |name: &str, what: &str| complain(&format!("{name}: {what}"));
-    let mut search = Search::new(o, &matcher, TextOut::with_capacity(CHUNK, context.stdout()), with_filename, &complain_about);
+    let mut globs = Globs::new(o);
     let mut inserted = 0usize;
     for (at, text) in &exclude_texts {
         for line in text.lines() {
-            search.file_globs.insert(at + inserted, (false, line.chars().collect()));
+            globs.files.insert(at + inserted, (false, line.chars().collect()));
             inserted += 1;
         }
     }
-    if implied_dot {
-        if let Err(e) = search.walk(&context.absolute_path("."), "", &mut Vec::new()) {
+    if o.recursive.is_some() || files.len() > crew::FEW {
+        let files = if implied_dot { None } else { Some(&*files) };
+        return crew::search(context, o, &matcher, with_filename, &globs, files);
+    }
+    let mut search =
+        Search::new(o, &matcher, TextOut::with_capacity(CHUNK, context.stdout()), with_filename, &globs, Said::Written(&complain));
+    for &file in &files {
+        let searched = match open_input(context, file) {
+            Some(mut input) => search.waiting_input(&mut input, file),
+            None => search.operand(&context.absolute_path(file), file),
+        };
+        if let Err(e) = searched {
             return failed(context, &e);
         }
-    } else {
-        for &file in &files {
-            (search.line_width, search.waits) = (19, true);
-            let searched = if file == "-" {
-                search.whole_input(&mut context.stdin(), o.label.as_deref().unwrap_or(STDIN_NAME))
-            } else if let Some(mut input) = input_device(context, file) {
-                if o.devices == Some(false) || search.skipped(file, true, false) { Ok(()) } else { search.whole_input(&mut input, file) }
-            } else {
-                search.operand(&context.absolute_path(file), file)
-            };
-            if let Err(e) = searched {
-                return failed(context, &e);
-            }
-            if search.quit {
-                break;
-            }
+        if search.quit {
+            break;
         }
     }
     if search.quit {
@@ -1636,6 +1704,11 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         (false, true) => 0,
         (false, false) => 1,
     }
+}
+
+/// What an operand names that is open already: standard input, a device or a descriptor of the shell. @param context: the running command. @param file: the operand.
+fn open_input<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, file: &str) -> Option<Box<dyn Read>> {
+    if file == "-" { Some(Box::new(context.stdin())) } else { input_device(context, file).map(|input| Box::new(input) as _) }
 }
 
 /// The status for what ended `grep`. @param context: the running command. @param failure: what it was.
@@ -1772,8 +1845,8 @@ mod tests {
             })
             .collect();
         let m = Matcher::new(&o, &patterns, Chars::Utf8, &mut Vec::new()).unwrap();
-        let complain = |_: &str, _: &str| {};
-        let mut s = Search::new(&o, &m, Vec::new(), false, &complain);
+        let globs = Globs::new(&o);
+        let mut s = Search::new(&o, &m, Vec::new(), false, &globs, Said::Kept(None));
         let r = s.input(&mut &input[..], "-").ok().unwrap();
         s.finish_input("-", &r).ok().unwrap();
         String::from_utf8(s.out).unwrap()

@@ -12,7 +12,18 @@ pub(crate) const BASH_MINOR: u32 = 2;
 pub(crate) const BASH_PATCH: u32 = 37;
 const BASH_BUILD: u32 = 1;
 const BASH_RELEASE: &str = "release";
-const BASH_MACHINE: &str = "unknown";
+const BASH_MACHINE: &str = if cfg!(windows) {
+    // As Git's bash has it, whose names for ARM are those of the x64 programs it runs.
+    if cfg!(target_arch = "aarch64") {
+        "aarch64-pc-msys"
+    } else {
+        "x86_64-pc-msys"
+    }
+} else if cfg!(target_arch = "aarch64") {
+    "aarch64-unknown-linux-gnu"
+} else {
+    "x86_64-pc-linux-gnu"
+};
 
 const DEFAULT_LINENO: usize = 1;
 
@@ -368,8 +379,9 @@ pub(crate) fn init_well_known_vars(
     histcmd_var.treat_as_integer();
     shell.env_mut().set_global("HISTCMD", histcmd_var)?;
 
-    // HISTFILE (if not already set)
-    if !shell.env().is_set("HISTFILE")
+    // HISTFILE (if not already set), which only an interactive shell has
+    if shell.options().interactive
+        && !shell.env().is_set("HISTFILE")
         && let Some(home_dir) = shell.home_dir()
     {
         let histfile = home_dir.join(".brush_history");
@@ -439,7 +451,8 @@ pub(crate) fn init_well_known_vars(
     // branching on `[[ $OSTYPE == darwin* ]]` / `linux-gnu*` etc. (Homebrew
     // shellenv, nvm, asdf, ...) take the expected path. Real bash includes a
     // kernel-version suffix on macOS/BSDs (e.g. `darwin24`); we omit the
-    // suffix for now since the common patterns all use prefix matching.
+    // suffix for now since the common patterns all use prefix matching. On Windows it's that of
+    // Git's bash, which scripts look for there (`msys*`).
     let os_type = match std::env::consts::OS {
         "linux" => "linux-gnu",
         "android" => "linux-android",
@@ -449,7 +462,7 @@ pub(crate) fn init_well_known_vars(
         "openbsd" => "openbsd",
         "dragonfly" => "dragonfly",
         "solaris" | "illumos" => "solaris",
-        "windows" => "windows",
+        "windows" => "msys",
         _ => "unknown",
     };
     shell

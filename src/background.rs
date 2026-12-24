@@ -7,15 +7,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::ExecutionContext;
 use brush_core::jobs::{Job, JobState};
 use brush_core::signals::{LEARNS, Signals};
 use brush_core::tasks::JobInfo;
 use brush_core::traps::TrapSignal;
+use brush_core::{BuiltinError, ExecutionResult};
 use tokio::sync::Notify;
 
+use crate::builtin_io::BROKEN_PIPE_STATUS;
 use crate::engine::Extensions;
 
 /// The first ID of work that is no process: above every process ID of Linux, and none that Windows gives, for those are multiples of 4.
@@ -599,8 +600,16 @@ impl<B: Builtin<Extensions> + Send> Builtin<Extensions> for Program<B> {
     /// @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         let parent = Arc::clone(context.shell.signals());
+        let goes_on = crate::unread::goes_on(&parent).then(|| (context.command_name.clone(), context.stderr()));
         let result = self.0.execute(context).await;
         parent.child_ended();
-        result
+        let is_unread = match &result {
+            Ok(result) => u8::from(result.exit_code) == BROKEN_PIPE_STATUS,
+            Err(e) => e.as_io_error().is_some_and(crate::tool::broken_pipe),
+        };
+        match goes_on {
+            Some((name, mut err)) if is_unread => Ok(ExecutionResult::new(crate::unread::tell(&name, &mut err))),
+            _ => result,
+        }
     }
 }

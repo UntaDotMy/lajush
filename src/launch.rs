@@ -55,7 +55,7 @@ pub(crate) fn is_process<SE: ShellExtensions>(shell: &Shell<SE>, name: &str) -> 
 pub(crate) async fn run<SE: ShellExtensions>(shell: &mut Shell<SE>, params: ExecutionParameters, words: Vec<String>) -> Ended {
     crate::stop::check();
     if let Err((status, why)) = findable(shell, &words[0]) {
-        return Ended::NotRun(status, why.to_owned());
+        return Ended::NotRun(status, why);
     }
     let own = shell.builtins().get(&words[0]).is_some_and(|b| b.is_enabled());
     let name = words[0].clone();

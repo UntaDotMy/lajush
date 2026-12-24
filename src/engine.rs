@@ -18,21 +18,25 @@ pub type Shell = brush_core::Shell<Extensions>;
 /// the runtime's timers (D-2, #24).
 pub type Extensions = ShellExtensionsImpl<LajushErrorFormatter, crate::psub::Launcher, crate::spawner::ShellTaskSpawner>;
 
-/// brush's error formatting, except that a task error keeps its cause:
-/// brush displays `TaskError` as just "task error", which would hide why
-/// a task was rejected at the admission cap (D-2, #24) or why it
-/// panicked. Other errors format exactly as brush's default does.
+/// brush's error formatting, but an error in a script file starts with the file and the line, as in bash, and a task error keeps its cause.
+/// brush displays `TaskError` as just "task error", which would hide why a task was rejected at the admission cap (D-2, #24) or why it panicked.
 #[derive(Clone, Default)]
 pub struct LajushErrorFormatter;
 
 impl brush_core::extensions::ErrorFormatter for LajushErrorFormatter {
-    fn format_error(&self, error: &brush_core::Error, _shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>) -> String {
+    /// @param error: the error. @param shell: the shell, which knows the script and the line that it runs.
+    fn format_error(&self, error: &brush_core::Error, shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>) -> String {
+        let place = match error.kind() {
+            brush_core::ErrorKind::ParseError(..) => None,
+            _ => shell.call_stack().place_in_file(),
+        };
+        let place = place.map_or_else(|| "error".to_owned(), |(file, line)| format!("{file}: line {line}"));
         if !matches!(error.kind(), brush_core::ErrorKind::TaskError(_)) {
-            return format!("error: {error:#}\n");
+            return format!("{place}: {error:#}\n");
         }
         // The chain is error -> kind ("task error" again) -> cause; skip
         // the kind so the cause follows the headline once.
-        let mut message = format!("error: {error}");
+        let mut message = format!("{place}: {error}");
         let mut source = std::error::Error::source(error).and_then(std::error::Error::source);
         while let Some(cause) = source {
             message.push_str(&format!(": {cause}"));
@@ -190,6 +194,12 @@ async fn build_shell(
     builtins.register_if_absent("cmp", program::<crate::cmp::Cmp>());
     builtins.register_if_absent("which", program::<crate::which::Which>());
     builtins.register_if_absent("xargs", program::<crate::xargs::Xargs>());
+    builtins.register_if_absent("env", program::<crate::env::Env>().making_way(crate::env::successor));
+    builtins.register_if_absent("nohup", program::<crate::nohup::Nohup>().making_way(crate::nohup::successor));
+    builtins.register_if_absent("printenv", program::<crate::env::PrintEnv>());
+    builtins.register_if_absent("uname", program::<crate::uname::Uname>());
+    builtins.register_if_absent("arch", program::<crate::uname::Arch>());
+    builtins.register_if_absent("nproc", program::<crate::uname::Nproc>());
     builtins.register_if_absent("diff", program::<crate::diff::Diff>());
     builtins.register_if_absent("rg", program::<crate::rg::Rg>());
     #[cfg(windows)]

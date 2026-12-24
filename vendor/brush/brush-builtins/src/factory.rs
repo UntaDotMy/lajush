@@ -126,7 +126,7 @@ pub fn default_builtins<SE: brush_core::ShellExtensions>(
     #[cfg(feature = "builtin.command")]
     m.insert(
         "command".into(),
-        builtins::Registration::of::<command::CommandCommand>(),
+        builtins::Registration::of::<command::CommandCommand>().making_way(command::successor),
     );
     #[cfg(feature = "builtin.false")]
     m.insert(

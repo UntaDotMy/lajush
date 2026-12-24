@@ -38,7 +38,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, input_device, maybe_quote, os_error_text, quote, read_some, regular_file,
+    About, BROKEN_PIPE_STATUS, CHUNK, Failure, describe, gnu_quote, input_device, maybe_quote, os_error_text, quote, read_some,
+    regular_file,
 };
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan};
@@ -739,10 +740,10 @@ impl Followed {
         if self.ignore { "; giving up on this name" } else { "" }
     }
 
-    /// Opens the name again and sees what it gives now (GNU `recheck`).
+    /// Opens the name again and sees what it gives now (GNU `recheck`). @param o: the options. @param complain: tells of an error.
     fn recheck(&mut self, o: &Options, complain: &dyn Fn(&str)) {
         let (was_tailable, before) = (self.tailable, self.error);
-        let opened = File::open(&self.path).and_then(|f| Ok((f.metadata()?, f)));
+        let opened = File::open(&self.path).about(&self.path).and_then(|f| Ok((f.metadata()?, f)));
         self.tailable = !(o.retry && opened.is_err());
         let (meta, file) = match opened {
             Ok(found) => found,

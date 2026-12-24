@@ -289,12 +289,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         if self.substituted_aliases().is_none()
             && !self.options.print_shell_input_lines
             && let Ok(program) = self.parse_string(command.as_str())
+            && program.unended_here_docs.is_empty()
         {
             let mut result = ExecutionResult::success();
             loop {
-                if count + 1 == program.complete_commands.len() {
-                    self.report_unended_here_docs(&program, params);
-                }
                 let Some(command) = program.complete_commands.get(count) else {
                     return Ok(result);
                 };
@@ -357,12 +355,14 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let options = &mut self.options;
         let are_written = std::mem::replace(&mut options.print_shell_input_lines, true);
         let are_recorded = std::mem::replace(&mut options.enable_command_history, true);
+        let number = self.command_number;
         let mut commands = brush_parser::ProgramReader::new(commands.as_bytes());
         let source_info = SourceInfo::from("(history)");
         let result = self
             .enter_text(false)
             .run_commands(&mut commands, &source_info, params, true)
             .await;
+        self.command_number = number;
         self.options.print_shell_input_lines = are_written;
         self.options.enable_command_history = are_recorded;
         result
@@ -388,6 +388,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         while let Some(command) =
             commands.next_command(&self.parser_options(), self.substituted_aliases())
         {
+            if is_recorded {
+                self.count_command();
+            }
             if is_recorded && self.options.enable_command_history {
                 let lines = String::from_utf8_lossy(commands.lines()).into_owned();
                 self.add_to_history(lines.trim_end_matches('\n'))?;
@@ -399,6 +402,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 if !lines.is_empty() && !lines.ends_with(b"\n") {
                     let _ = stderr.write_all(b"\n");
                 }
+            }
+            if command.is_err() {
+                self.report_unended_here_docs(&commands.take_unended_here_docs(), params);
             }
             result = self.run_parsed_result(command, source_info, params).await?;
             if !result.is_normal_flow() {
@@ -413,14 +419,30 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         (self.options.expand_aliases && !self.aliases.is_empty()).then_some(&self.aliases)
     }
 
-    /// Warns of the here-documents of a program that the end of its text cut short.
+    /// Warns of the here-documents that the end of a program's text cut short.
+    ///
+    /// # Arguments
+    ///
+    /// * `docs` - The here-documents.
+    /// * `params` - The execution parameters of what runs the program.
     fn report_unended_here_docs(
         &self,
-        program: &brush_parser::ast::Program,
+        docs: &[brush_parser::ast::UnendedHereDocument],
         params: &ExecutionParameters,
     ) {
-        for doc in &program.unended_here_docs {
-            let _ = writeln!(params.stderr(self), "warning: {doc}");
+        for doc in docs {
+            let Some((file, last_line)) = self.call_stack.place_of_line(doc.last_line) else {
+                let _ = writeln!(params.stderr(self), "warning: {doc}");
+                continue;
+            };
+            let doc = brush_parser::ast::UnendedHereDocument {
+                line: doc.line + last_line - doc.last_line,
+                ..doc.clone()
+            };
+            let _ = writeln!(
+                params.stderr(self),
+                "{file}: line {last_line}: warning: {doc}"
+            );
         }
     }
 
@@ -596,7 +618,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let result = match parse_result {
             Ok(prog) => {
                 let prog = prog.borrow();
-                self.report_unended_here_docs(prog, params);
+                self.report_unended_here_docs(&prog.unended_here_docs, params);
                 prog.execute(self, params).await
             }
             Err(parse_err) => {

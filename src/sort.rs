@@ -15,7 +15,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
 
-use crate::builtin_io::{BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote};
+use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
 use crate::input::Source;
 use crate::stop::{Here, Watched, caught, check as check_stop, turn};
@@ -1865,7 +1865,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
                 let opened = if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
                     Err(io::Error::other("Is a directory"))
                 } else {
-                    OpenOptions::new().write(true).create(true).truncate(false).open(&path)
+                    OpenOptions::new().write(true).create(true).truncate(false).open(&path).about(&path)
                 };
                 let file = opened.map_err(|e| Stop::Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
                 Some((name.clone(), Output::File(file)))
@@ -1982,7 +1982,9 @@ fn seed<SE: ShellExtensions>(io: &Io<'_, '_, SE>, source: Option<&str>) -> Resul
         seed[8..].copy_from_slice(&state.hash_one(2u8).to_le_bytes());
         return Ok(seed);
     };
-    let mut file = File::open(io.path(name)).map_err(|e| Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
+    let path = io.path(name);
+    let mut file =
+        File::open(&path).about(&path).map_err(|e| Fatal(format!("open failed: {}: {}", maybe_quote(name), os_error_text(&e))))?;
     let mut got = 0;
     while got < seed.len() {
         match file.read(&mut seed[got..]) {

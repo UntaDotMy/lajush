@@ -25,7 +25,7 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 
 use crate::builtin_io::{
-    BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote,
+    About, BROKEN_PIPE_STATUS, CHUNK, Failure, Lines, describe, device, gnu_quote, input_device, maybe_quote, os_error_text, quote,
 };
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan_with_end};
@@ -480,7 +480,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         let mut out = TextOut::with_capacity(CHUNK, file);
         read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))
     } else {
-        match File::create(context.absolute_path(&o.output)) {
+        let path = context.absolute_path(&o.output);
+        match File::create(&path).about(&path) {
             Ok(file) => {
                 let mut out = TextOut::with_capacity(CHUNK, file);
                 read_into(context, input, &mut out, o).and_then(|()| out.flush().map_err(Failure::Write))

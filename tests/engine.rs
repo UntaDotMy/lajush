@@ -4133,6 +4133,8 @@ fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
         "rm" | "unlink" => cmd.contains("\\n"),
         "mv" => cmd.contains("r mv . d"),
         "du" => cmd.contains("\\t"),
+        "env" => ["./f;", "kill ", "env -i A=1 printenv", "env -i A=1 env ", "B=2 env "].iter().any(|part| cmd.contains(part)),
+        "nohup" => cmd.contains("./f;") || cmd.contains("kill "),
         "df" => cmd.contains("/proc") || cmd.contains("\\t") || cmd.contains(" / ") || cmd.contains(" /; "),
         _ => false,
     }
@@ -4350,6 +4352,34 @@ fn space_on_linux() {
     );
 }
 
+/// Several threads search for one `grep`, and its results, messages and status are those of one that goes from file to file.
+#[test]
+fn grep_with_several_threads_keeps_the_order() {
+    // @param first: the first number. @param last: the last one.
+    let lines = |first: usize, last: usize| (first..=last).map(|i| format!("d/{i}:x{i}\n")).collect::<String>();
+    scripts_print(
+        "grep_threads",
+        &[
+            (
+                "mkdir d; for i in {1001..1300}; do echo x$i > d/$i; done; grep x d/*; grep -r x d/1[01]* none d/12*; echo $?",
+                &format!("{}{}grep: none: No such file or directory\n{}2\n", lines(1001, 1300), lines(1001, 1199), lines(1200, 1299)),
+            ),
+            (
+                "mkdir d; for i in {1001..1300}; do echo x$i > d/$i; done; grep -c x4 d/* | grep -c :0; grep -q x1200 d/* none; echo $?; grep -q y d/*; echo $?; grep -L x1 d/* | wc -l; grep -rh x d | sort | md5sum; cat d/* | md5sum",
+                "300\n0\n1\n0\n8a354428003b1d3763a767dc976ebd97  -\n8a354428003b1d3763a767dc976ebd97  -\n",
+            ),
+            (
+                "mkdir d; for i in {101..140}; do printf 'a\\nx\\nb\\n' > d/$i; done; grep -hC1 x d/* | uniq -c | sort | uniq -c; grep -hzC1 x d/* | tr '\\0' 0 | tail -c 9; echo hello | grep -c l d/1* - d/101 | tail -n 2; grep -P '(?<=a)x' d/*; echo $?",
+                "     39       1 --\n     40       1 a\n     40       1 b\n     40       1 x\n-\na\nx\nb\n0(standard input):1\nd/101:0\n1\n",
+            ),
+            (
+                "mkdir d; for i in {101..140}; do seq 100000 > d/$i; done; grep -r 1 d | head -n 1 | wc -l; echo ${PIPESTATUS[0]}",
+                "1\n141\n",
+            ),
+        ],
+    );
+}
+
 /// The names of open files reach what the shell has open, not what this process has, in tests, redirections and arguments.
 #[test]
 fn names_of_open_files() {
@@ -4502,6 +4532,122 @@ fn copies_on_windows() {
             ),
         ],
     );
+}
+
+/// What a path through a file is told of: Windows itself finds nothing there, as if the folder were missing.
+#[test]
+fn a_path_through_a_file_is_no_folder() {
+    let named = [
+        "cat f/x",
+        "grep a f/x",
+        "grep -r a f/x",
+        "wc -l f/x",
+        "sort f/x",
+        "uniq f/x",
+        "cut -c1 f/x",
+        "sed p f/x",
+        "sed -i p f/x",
+        "awk 1 f/x",
+        "cmp f f/x",
+        "diff f f/x",
+        "gzip f/x",
+        "gzip -d f/x",
+        "file f/x",
+        "tar cf o f/x",
+        "tar xf f/x",
+        "xargs -a f/x echo",
+        "jq . f/x",
+        "head f/x",
+        "tail f/x",
+        "ls f/x",
+        "stat f/x",
+        "find f/x",
+        "find f -newer f/x",
+        "du f/x",
+        "df f/x",
+        "rm f/x",
+        "mkdir f/x",
+        "cp f/x g",
+        "mv f/x g",
+        "cp f f/x",
+        "ln f/x g",
+        "ln -s f f/x",
+        "touch f/x",
+        "realpath f/x/y",
+        "sort -o f/x f",
+        "uniq f f/x",
+        "tee f/x < /dev/null",
+        "sed 'w f/x' f",
+        "awk '{ print > \"f/x\" }' f",
+        "tr a b < f/x",
+        "echo a > f/x",
+        "echo a >> f/x",
+        "cd f/x",
+        "cd f",
+        ". f/x",
+        "bash f/x",
+        "f/x",
+        "env f/x",
+        "nohup f/x",
+        "timeout 1 f/x",
+        "xargs f/x < f",
+        "find f -exec f/x \\;",
+        "env -C f/x pwd",
+        "date -r f/x",
+    ];
+    let dir = fresh_dir("below_a_file");
+    let mut others = Vec::new();
+    for cmd in named {
+        let o = lajush_in(&dir, &["run", &format!("exec 2>&1; echo b > f; {cmd}")]);
+        if !o.stdout.contains("Not a directory") || o.stdout.contains("No such file") {
+            others.push(format!("{cmd}: {:?} [{:?}]", o.stdout, o.code));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+}
+
+/// Programs that `env`, `command`, `nohup` and a subshell start with `&` have the number that `$!` gives, and are ended by it.
+#[cfg(unix)]
+#[test]
+fn the_number_of_a_job_is_that_of_its_program() {
+    scripts_print(
+        "job_numbers",
+        &[
+            (
+                "for by in '' env 'env A=1' command nohup 'nohup env'; do $by sh -c 'echo $$ > p' & wait; [ $! = $(cat p) ] && echo one; done",
+                "one\none\none\none\none\none\n",
+            ),
+            ("{ (cd / && exec sleep 9) & kill $!; wait $!; } 2> /dev/null; echo $?", "143\n"),
+            ("(sh -c 'echo $$ > p') & wait; [ $! = $(cat p) ] && echo one", "one\n"),
+        ],
+    );
+}
+
+/// What a command prints beside its program's own output does not depend on which of lajush's tools `env` runs.
+#[test]
+fn env_runs_the_tools_of_lajush() {
+    scripts_print(
+        "env_tools",
+        &[
+            (
+                "PATH=/nowhere; echo 'b a' > f; env du -b f; env LC_ALL=C sort f; env -i cat f; env wc -w < f; env nohup env cat f",
+                "4\tf\nb a\nb a\n2\nb a\n",
+            ),
+            ("PATH=/nowhere; env -C / pwd; env nosuch; echo $?", "/\nenv: 'nosuch': No such file or directory\n127\n"),
+            ("f() { echo no; }; export -f f; env f; echo $?", "env: 'f': No such file or directory\n127\n"),
+            ("[ $(uname -m) = $(arch) ] && echo same; [ $(nproc) -gt 0 ] && echo some", "same\nsome\n"),
+        ],
+    );
+}
+
+/// Scripts tell Windows by the answers of `uname` and `$OSTYPE`: they are those of Git's bash, whose version alone may differ.
+#[cfg(windows)]
+#[test]
+fn the_system_is_named_as_in_git_bash() {
+    let script = "uname -s; uname -o; echo $OSTYPE; case $MACHTYPE in *-pc-msys) echo msys;; esac; uname | cut -d- -f1";
+    let git = Command::new(r"C:\Program Files\Git\bin\bash.exe").args(["-c", script]).output().expect("Git is there on the runners");
+    let own = lajush_in(&fresh_dir("system_name"), &["run", script]);
+    assert_eq!(own.stdout, String::from_utf8_lossy(&git.stdout), "{}", String::from_utf8_lossy(&git.stderr));
 }
 
 /// Windows tells files apart, whose they are and whether one changed since it was read, in ways of its own.

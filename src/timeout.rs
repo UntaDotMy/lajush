@@ -53,7 +53,6 @@ use crate::getopt::{Item, Spec, scan_to_operand};
 use crate::job::Job;
 #[cfg(windows)]
 use crate::job::terminate_process;
-use crate::program::findable;
 
 /// The internal subcommand a timed command runs in: `lajush timeout-run
 /// <job name> <command line>`.
@@ -486,8 +485,8 @@ impl<SE: ShellExtensions> Builtin<SE> for Timeout {
                 return Ok(ExecutionResult::new(FAILED));
             }
         };
-        if let Err((status, why)) = findable(context.shell, &plan.command[0]) {
-            let _ = writeln!(context.stderr(), "timeout: failed to run command {}: {why}", gnu_quote(&plan.command[0]));
+        if let Some((status, why)) = crate::env::refusal(context.shell, &plan.command[0]) {
+            let _ = writeln!(context.stderr(), "timeout: failed to run command {why}");
             return Ok(ExecutionResult::new(status));
         }
         Ok(ExecutionResult::new(run(context, &plan).await))

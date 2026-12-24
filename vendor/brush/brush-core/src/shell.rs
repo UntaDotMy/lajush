@@ -151,8 +151,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// Clone depth from the original ancestor shell.
     depth: usize,
 
-    /// The number the `\#` prompt escape shows: 1, plus one for each command the
-    /// interactive loop has run.
+    /// The number the `\#` prompt escape shows: how many commands the shell has read itself.
     command_number: usize,
 
     /// Shell name
@@ -372,18 +371,9 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
 }
 
 impl<SE: extensions::ShellExtensions> Shell<SE> {
-    /// Increments the interactive line offset in the shell by the indicated number
-    /// of lines. The interactive loop calls this once after each command it runs, so
-    /// it also advances the command number that the `\#` prompt escape shows.
-    ///
-    /// # Arguments
-    ///
-    /// * `delta` - The number of lines to increment the current line offset by.
-    pub fn increment_interactive_line_offset(&mut self, delta: usize) {
-        self.call_stack.increment_current_line_offset(delta);
-        // shortcut: counts every line the loop runs, which bash doesn't for blank, comment-only
-        // or unparsable ones or for a bound key; count where the reader loop parses, once it's
-        // in core.
+    /// Counts a command that the shell read itself, which `\#` in a prompt shows. As in bash,
+    /// those of functions, `eval`, sourced files and `-c` don't count.
+    pub(crate) const fn count_command(&mut self) {
         self.command_number += 1;
     }
 

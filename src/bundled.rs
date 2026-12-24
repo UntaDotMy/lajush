@@ -92,14 +92,14 @@ pub fn dispatch(args: &[OsString]) -> Option<i32> {
     Some(quiet_broken_pipe(name, || func(args.to_vec())))
 }
 
-/// Runs a bundled command as a GNU program runs when its reader goes away
-/// (`seq 9 | od | head -1`): `SIGPIPE` ends it, with status 141 and no
-/// message. Unix: `SIGPIPE` is put back to its default, which Rust's runtime
-/// changed to ignored.
+/// Runs a bundled command as a GNU program runs when its reader goes away (`seq 9 | od | head -1`): `SIGPIPE` ends it, with status 141 and no message. `SIGPIPE` is put back to its default, which Rust's runtime changed to ignored, unless the shell ignores it (`trap '' PIPE`).
+/// @param _name: the command, which only Windows needs. @param run: the command's work. @returns its status.
 #[cfg(unix)]
 fn quiet_broken_pipe(_name: &str, run: impl FnOnce() -> i32) -> i32 {
-    // SAFETY: setting a signal's disposition to its default.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    if !crate::os_signals::ignored_at_start().contains(&libc::SIGPIPE) {
+        // SAFETY: setting a signal's disposition to its default.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     run()
 }
 

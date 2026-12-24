@@ -241,6 +241,20 @@ pub enum ProgramEnvironment {
     Command,
 }
 
+/// Returns what the environment of a program would hold that the shell starts: its exported
+/// variables and functions.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `program` - The program's path, which it gets as `_`.
+pub fn environment(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    program: Option<&Path>,
+) -> Vec<(String, String)> {
+    compose_env(shell, program.map(crate::rawbytes::path_text).as_deref())
+}
+
 /// Composes the [`processes::LaunchRequest`] for the process that runs the given
 /// external command.
 ///
@@ -302,6 +316,7 @@ fn compose_env(
     program: Option<&str>,
 ) -> Vec<(String, String)> {
     let mut env = vec![];
+    let program = program.filter(|_| !shell.env().is_of_program());
 
     // Add in exported variables, but `_`, if it's to be set below.
     for (k, v) in shell.env().iter_exported() {
@@ -405,7 +420,13 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     /// larger by it.
     async fn run(mut self: Box<Self>) -> Result<ExecutionSpawnResult, error::Error> {
         // First see if it's the name of a builtin.
-        let builtin = self.shell.builtins().get(&self.command_name).cloned();
+        let mut builtin = self.shell.builtins().get(&self.command_name).cloned();
+
+        // One such as `env` makes way for the command that it runs.
+        while let Some(successor) = builtin.as_ref().and_then(|own| self.successor(own)) {
+            self = self.succeeded_by(successor);
+            builtin = self.shell.builtins().get(&self.command_name).cloned();
+        }
 
         // If we're in POSIX mode and found a special builtin (that's not disabled), then invoke it
         // without considering functions.
@@ -463,6 +484,43 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             }
             Err(ErrorKind::CommandNotFound(self.command_name).into())
         }
+    }
+
+    /// Finds the command line that takes the place of a builtin's.
+    fn successor(
+        &mut self,
+        builtin: &builtins::Registration<SE>,
+    ) -> Option<builtins::Successor<SE>> {
+        let find = builtin.successor().filter(|_| builtin.is_enabled())?;
+        if self.use_functions && self.shell.funcs().get(&self.command_name).is_some() {
+            return None;
+        }
+        find(&mut self.shell, &self.args)
+    }
+
+    /// Returns the command that another command line makes of this one. The shell that it leaves
+    /// remembers this one's last argument as `$_`.
+    fn succeeded_by(self: Box<Self>, successor: builtins::Successor<SE>) -> Box<Self> {
+        let mut command = *self;
+        if let Some(target) = successor.shell {
+            let parent = match command.shell {
+                ShellForCommand::ParentShell(parent) => {
+                    parent.update_last_arg_variable(Self::take_last_arg(&command.args));
+                    parent
+                }
+                ShellForCommand::OwnedShell { parent, .. } => parent,
+            };
+            command.shell = ShellForCommand::OwnedShell { target, parent };
+        }
+        command.command_name = successor
+            .args
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        command.args = successor.args;
+        command.argv0 = successor.argv0;
+        command.use_functions = false;
+        Box::new(command)
     }
 
     /// Lets a function of the user's, which gets the command as its arguments, stand in for a

@@ -86,6 +86,8 @@ mod pushd;
 mod pwd;
 #[cfg(feature = "builtin.read")]
 mod read;
+#[cfg(feature = "builtin.history")]
+mod references;
 
 #[cfg(all(test, any(feature = "builtin.read", feature = "builtin.mapfile")))]
 mod not_ready;

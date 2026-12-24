@@ -285,11 +285,20 @@ pub(crate) fn link_size(path: &Path) -> u64 {
     link_text(path).map_or(0, |text| brush_core::rawbytes::encode(&text).len() as u64)
 }
 
-/// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder. @param path: what was looked for; @param e: the error.
-pub(crate) fn unix_error(path: &Path, e: io::Error) -> io::Error {
-    let is_below_file =
-        cfg!(windows) && path.ancestors().skip(1).find_map(|above| above.metadata().ok()).is_some_and(|meta| !meta.is_dir());
-    if is_below_file { io::ErrorKind::NotADirectory.into() } else { e }
+/// An error as Unix has it: Windows finds nothing below a file, where Unix says that it is no folder.
+pub(crate) use brush_core::scripts::unix_error;
+
+/// The outcome of asking for a path, with the error that Unix has for it.
+pub(crate) trait About {
+    /// See [`unix_error`]. @param path: what was asked for.
+    fn about(self, path: &Path) -> Self;
+}
+
+impl<T> About for io::Result<T> {
+    /// @param path: what was asked for.
+    fn about(self, path: &Path) -> Self {
+        self.map_err(|e| unix_error(path, e))
+    }
 }
 
 /// @param path: a path. @returns its last name, without a `/` at the end.

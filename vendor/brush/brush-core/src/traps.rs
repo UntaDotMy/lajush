@@ -8,11 +8,90 @@ use itertools::Itertools as _;
 
 use crate::{error, options::RuntimeOptions, signals::Signals, sys};
 
+/// The number of the first signal without a meaning of its own, as glibc has it.
+pub(crate) const FIRST_REAL_TIME: i32 = 34;
+
+/// The names of the signals from [`FIRST_REAL_TIME`] on.
+#[cfg(target_os = "linux")]
+const REAL_TIME_NAMES: &[&str] = &[
+    "SIGRTMIN",
+    "SIGRTMIN+1",
+    "SIGRTMIN+2",
+    "SIGRTMIN+3",
+    "SIGRTMIN+4",
+    "SIGRTMIN+5",
+    "SIGRTMIN+6",
+    "SIGRTMIN+7",
+    "SIGRTMIN+8",
+    "SIGRTMIN+9",
+    "SIGRTMIN+10",
+    "SIGRTMIN+11",
+    "SIGRTMIN+12",
+    "SIGRTMIN+13",
+    "SIGRTMIN+14",
+    "SIGRTMIN+15",
+    "SIGRTMAX-14",
+    "SIGRTMAX-13",
+    "SIGRTMAX-12",
+    "SIGRTMAX-11",
+    "SIGRTMAX-10",
+    "SIGRTMAX-9",
+    "SIGRTMAX-8",
+    "SIGRTMAX-7",
+    "SIGRTMAX-6",
+    "SIGRTMAX-5",
+    "SIGRTMAX-4",
+    "SIGRTMAX-3",
+    "SIGRTMAX-2",
+    "SIGRTMAX-1",
+    "SIGRTMAX",
+];
+#[cfg(not(target_os = "linux"))]
+const REAL_TIME_NAMES: &[&str] = &[];
+
+/// Returns the name of a signal without a meaning of its own.
+///
+/// # Arguments
+///
+/// * `signal` - The signal's number.
+fn real_time_name(signal: i32) -> Option<&'static str> {
+    let index = usize::try_from(signal.checked_sub(FIRST_REAL_TIME)?).ok()?;
+    REAL_TIME_NAMES.get(index).copied()
+}
+
+/// Returns the number of a signal without a meaning of its own.
+///
+/// # Arguments
+///
+/// * `name` - The signal's name, with `SIG`.
+fn real_time_number(name: &str) -> Option<i32> {
+    let index = REAL_TIME_NAMES.iter().position(|known| *known == name)?;
+    Some(FIRST_REAL_TIME + i32::try_from(index).ok()?)
+}
+
+/// Returns the names of all signals in the order of their numbers, as bash's completion has them.
+pub(crate) fn names() -> Vec<String> {
+    let number = |signal: &TrapSignal| signal.number();
+    let mut names: Vec<_> = TrapSignal::iterator()
+        .sorted_by_key(number)
+        .map(|signal| (signal.number(), signal.as_str().to_owned()))
+        .collect();
+    if !REAL_TIME_NAMES.is_empty() {
+        // Those that the C library keeps for itself.
+        let at = names.partition_point(|(number, _)| *number < FIRST_REAL_TIME);
+        let kept = (32..FIRST_REAL_TIME).map(|number| (number, format!("SIGJUNK({number})")));
+        names.splice(at..at, kept);
+    }
+    names.into_iter().map(|(_, name)| name).collect()
+}
+
 /// Type of signal that can be trapped in the shell.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TrapSignal {
     /// A system signal.
     Signal(sys::signal::Signal),
+    /// One of the signals without a meaning of their own, by its number.
+    RealTime(i32),
     /// The `DEBUG` trap.
     Debug,
     /// The `ERR` trap.
@@ -62,7 +141,10 @@ impl TrapSignal {
 
         let iter = itertools::chain!(
             SIGNALS.iter().copied(),
-            sys::signal::Signal::iterator().map(TrapSignal::Signal)
+            sys::signal::Signal::iterator().map(TrapSignal::Signal),
+            (FIRST_REAL_TIME..)
+                .take(REAL_TIME_NAMES.len())
+                .map(TrapSignal::RealTime)
         );
 
         iter
@@ -74,6 +156,7 @@ impl TrapSignal {
         match self {
             Self::Exit => 0,
             Self::Signal(signal) => signal as i32,
+            Self::RealTime(signal) => signal,
             Self::Debug => 65,
             Self::Err => 66,
             Self::Return => 67,
@@ -86,14 +169,15 @@ impl TrapSignal {
         match self {
             Self::Err => options.shell_functions_inherit_err_trap,
             Self::Debug | Self::Return => options.shell_functions_inherit_debug_and_return_traps,
-            Self::Exit | Self::Signal(_) => false,
+            Self::Exit | Self::Signal(_) | Self::RealTime(_) => false,
         }
     }
 
     /// Converts [`TrapSignal`] into its corresponding signal name as a [`&'static str`](str)
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Signal(s) => s.as_str(),
+            Self::RealTime(signal) => real_time_name(signal).unwrap_or("SIGRTMIN"),
             Self::Debug => "DEBUG",
             Self::Err => "ERR",
             Self::Exit => "EXIT",
@@ -119,9 +203,11 @@ pub fn format_signals(
         .sorted_by_key(|(number, _)| *number)
         .collect();
     for (index, (number, signal)) in signals.iter().enumerate() {
-        let ends_line = index % 5 == 4 || index + 1 == signals.len();
-        let end = if ends_line { '\n' } else { '\t' };
+        let end = if index % 5 == 4 { '\n' } else { '\t' };
         write!(f, "{number:>2}) {signal}{end}")?;
+    }
+    if signals.len() % 5 != 0 {
+        writeln!(f)?;
     }
     Ok(())
 }
@@ -147,6 +233,7 @@ impl TryFrom<i32> for TrapSignal {
         // and don't have persistent numbers across platforms, so we skip them here.
         Ok(match value {
             0 => Self::Exit,
+            value if real_time_name(value).is_some() => Self::RealTime(value),
             value => Self::Signal(
                 sys::signal::Signal::try_from(value)
                     .map_err(|_| error::ErrorKind::InvalidSignal(value.to_string()))?,
@@ -173,6 +260,9 @@ impl TryFrom<&str> for TrapSignal {
                 if !s.starts_with("SIG") {
                     s.insert_str(0, "SIG");
                 }
+                if let Some(signal) = real_time_number(&s) {
+                    return Ok(Self::RealTime(signal));
+                }
                 sys::signal::Signal::from_str(s.as_str())
                     .map(TrapSignal::Signal)
                     .map_err(|_| error::ErrorKind::InvalidSignal(value.into()))?
@@ -190,6 +280,7 @@ impl TryFrom<TrapSignal> for i32 {
     fn try_from(value: TrapSignal) -> Result<Self, Self::Error> {
         Ok(match value {
             TrapSignal::Signal(s) => s as Self,
+            TrapSignal::RealTime(signal) => signal,
             TrapSignal::Exit => 0,
             _ => return Err(TrapSignalNumberError),
         })
@@ -384,6 +475,7 @@ impl TrapHandlerConfig {
             .filter(|(_, handler)| handler.command.is_empty() && (is_job || !handler.for_job))
             .filter_map(|(signal, _)| match signal {
                 TrapSignal::Signal(signal) => Some(*signal as i32),
+                TrapSignal::RealTime(signal) => Some(*signal),
                 _ => None,
             })
             .collect()

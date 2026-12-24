@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::builtin_io::{is_separator, os_error_text, slashed};
+use crate::builtin_io::{About, is_separator, os_error_text, slashed};
 use crate::fnmatch::fnmatch;
 use crate::gzip::{BZIP2, Codec, GZIP, XZ};
 use crate::stop::Watched;
@@ -682,7 +682,8 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         }
         Box::new(io::Cursor::new(bytes))
     } else {
-        match File::open(io.followed(&file)) {
+        let path = io.followed(&file);
+        match File::open(&path).about(&path) {
             Ok(f) => Box::new(Watched(f)),
             Err(e) => return fatal(io, &format!("{file}: Cannot open: {}", os_error_text(&e))),
         }
@@ -1122,7 +1123,7 @@ impl Gathered {
             return;
         }
         let meta = if o.dereference { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) };
-        let meta = match meta {
+        let meta = match meta.about(path) {
             Ok(m) => m,
             Err(e) => return self.trouble.push(format!("{shown}: Cannot stat: {}", os_error_text(&e))),
         };

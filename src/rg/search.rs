@@ -16,9 +16,10 @@ use grep_printer::{
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, MmapChoice, Searcher, SearcherBuilder};
 
-use super::desk::{Desk, Page, Sheet};
 use super::flags::{Binary, Boundary, Case, Coding, Engine, Mode, Options};
 use super::{Found, Item, error_text};
+use crate::builtin_io::About;
+use crate::desk::{Desk, Page, Sheet};
 use crate::stop::{Here, Watched, caught, check};
 
 /// So many files, if they are no larger than this together, are searched by one thread: others cost more than they save.
@@ -332,7 +333,7 @@ fn one(
             file.map_or(Ok((false, None)), |file| go(&mut Watched(file)))
         }
         Item::Named(_, file) | Item::Below(_, file) => {
-            let file = Watched(File::open(file)?);
+            let file = Watched(File::open(file).about(file)?);
             if o.zip { go(&mut unpacked(path, file)?) } else { go(&mut { file }) }
         }
     }
@@ -367,25 +368,25 @@ pub(super) fn search(
         _ if !o.context.all && o.context.lines() != (0, 0) => o.separators.chunks.clone(),
         _ => None,
     };
-    let desk = Desk::new(out, err, between, o.at_once);
+    let between = between.map(|text| [text, b"\n".to_vec()].concat());
+    let desk = Desk::new("rg", out, err, between, o.at_once);
     let (next, matched, errored) = (AtomicUsize::new(0), AtomicBool::new(false), AtomicBool::new(false));
     let counts = (o.stats || mode == Mode::Json).then(|| Mutex::new(Stats::new()));
     let items = &*found;
     let work = || {
         let mut searcher = searcher(o, line_number);
-        let mut printer = Printer::new(o, mode, with_filename, Page { desk: &desk, number: 0, bytes: Vec::new(), color: o.color });
+        let mut printer = Printer::new(o, mode, with_filename, Page::new(&desk, o.color));
         loop {
             let number = next.fetch_add(1, Ordering::Relaxed);
-            let Some(item) = items.items.get(number) else { return };
+            let Some(item) = items.items.get(number) else { return printer.page().hand_in() };
             if desk.is_over() {
                 return;
             }
-            desk.wait_for_room(number);
             check();
             let path = items.shown(item);
-            printer.page().number = number;
+            printer.page().begin(number);
             let result = one(o, item, &path, finder, &mut searcher, &mut printer);
-            let mut sheet = Sheet { bytes: std::mem::take(&mut printer.page().bytes), message: None };
+            let mut sheet = Sheet::default();
             match result {
                 Ok((any, stats)) => {
                     matched.fetch_or(any, Ordering::Relaxed);
@@ -399,7 +400,7 @@ pub(super) fn search(
                     sheet.message = (!o.no_messages).then(|| format!("{}: {}", path.display(), error_text(&e)));
                 }
             }
-            desk.hand_in(number, sheet);
+            printer.page().end(sheet);
             if o.quiet && counts.is_none() && matched.load(Ordering::Relaxed) {
                 return desk.end();
             }
@@ -424,7 +425,7 @@ pub(super) fn search(
     if let Some(counts) = counts {
         let counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
         let bytes = summary(mode, &counts, started);
-        desk.hand_in(items.items.len(), Sheet { bytes, message: None });
+        desk.hand_in(items.items.len(), Sheet { bytes, ..Sheet::default() });
     }
     let failed = desk.close();
     found.errored |= errored.into_inner();
@@ -482,8 +483,8 @@ pub(super) fn list(o: &Options, found: &Found, out: impl Write + Send + 'static)
     if o.quiet {
         return Ok(!found.items.is_empty());
     }
-    let desk = Desk::new(Watched(out), io::sink(), None, o.at_once);
-    let mut page = Page { desk: &desk, number: 0, bytes: Vec::new(), color: o.color };
+    let desk = Desk::new("rg", Watched(out), io::sink(), None, o.at_once);
+    let mut page = Page::new(&desk, o.color);
     let mut builder = PathPrinterBuilder::new();
     builder.color_specs(colors(o)).hyperlink(links(o)).separator(o.path_separator).terminator(if o.null { 0 } else { b'\n' });
     let mut printer = builder.build(&mut page);
@@ -492,7 +493,8 @@ pub(super) fn list(o: &Options, found: &Found, out: impl Write + Send + 'static)
             break;
         }
     }
-    desk.hand_in(0, Sheet { bytes: page.bytes, message: None });
+    page.end(Sheet::default());
+    page.hand_in();
     match desk.close() {
         Some(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e),
         _ => Ok(!found.items.is_empty()),

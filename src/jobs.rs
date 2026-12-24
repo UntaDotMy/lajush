@@ -336,16 +336,89 @@ pub(crate) fn shape<SE: brush_core::extensions::ShellExtensions>(shell: &brush_c
     let Ok(program) = shell.parse_string(text) else { return Shape::default() };
     let [ast::CompoundList(items)] = program.complete_commands.as_slice() else { return Shape::default() };
     let [ast::CompoundListItem(list, _)] = items.as_slice() else { return Shape::default() };
-    // @param command: a step of the pipeline.
-    let is_program = |command: &ast::Command| {
-        let ast::Command::Simple(command) = command else { return false };
-        command
-            .word_or_name
-            .as_ref()
-            .is_some_and(|word| shell.funcs().get(&word.value).is_none() && crate::launch::is_process(shell, &word.value))
-    };
-    let plain = list.additional.is_empty() && list.first.seq.iter().all(is_program);
+    if let Some(only) = becoming(list) {
+        return Shape { programs: usize::from(becomes_program(shell, only)), is_group: false };
+    }
+    let plain = list.additional.is_empty()
+        && list.first.seq.iter().all(|command| matches!(command, ast::Command::Simple(command) if runs_program(shell, command)));
     Shape { programs: if plain { list.first.seq.len() } else { 0 }, is_group: false }
+}
+
+/// The only command of a list. @param list: the list.
+fn becoming(list: &ast::AndOrList) -> Option<&ast::Command> {
+    match list.first.seq.as_slice() {
+        [only] if list.additional.is_empty() => Some(only),
+        _ => None,
+    }
+}
+
+/// Whether the process of a background command becomes that of a program, as in bash: it runs one, or it is a subshell that ends with one and does nothing before that takes time or starts another. @param shell: the shell. @param command: the command.
+fn becomes_program<SE: brush_core::extensions::ShellExtensions>(shell: &brush_core::Shell<SE>, command: &ast::Command) -> bool {
+    let ast::Command::Compound(ast::CompoundCommand::Subshell(inner), _) = command else {
+        return matches!(command, ast::Command::Simple(command) if runs_program(shell, command));
+    };
+    let steps: Vec<&ast::Pipeline> =
+        inner.list.0.iter().flat_map(|ast::CompoundListItem(list, _)| list.iter().map(|(_, step)| step)).collect();
+    let in_order = inner.list.0.iter().all(|ast::CompoundListItem(list, end)| {
+        matches!(end, ast::SeparatorOperator::Sequence) && !list.additional.iter().any(|next| matches!(next, ast::AndOr::Or(_)))
+    });
+    // @param step: a step before the last.
+    let is_quick = |step: &&ast::Pipeline| match step.seq.as_slice() {
+        [ast::Command::Simple(command)] => {
+            let name = command.word_or_name.as_ref().map(|name| name.value.as_str());
+            name.is_none_or(|name| QUICK.contains(&name) && shell.funcs().get(name).is_none())
+        }
+        _ => false,
+    };
+    let Some((last, before)) = steps.split_last() else { return false };
+    in_order
+        && before.iter().all(is_quick)
+        && !last.bang
+        && last.timed.is_none()
+        && matches!(last.seq.as_slice(), [last] if becomes_program(shell, last))
+}
+
+/// What a subshell may do before it becomes a program, such as `(cd app && npm start)`: nothing of it takes time.
+const QUICK: [&str; 9] = [":", "cd", "export", "set", "shopt", "true", "ulimit", "umask", "unset"];
+
+/// Whether a command runs a program: itself, or through `env`, `command` or `exec`. @param shell: the shell. @param command: the command.
+fn runs_program<SE: brush_core::extensions::ShellExtensions>(shell: &brush_core::Shell<SE>, command: &ast::SimpleCommand) -> bool {
+    let Some(name) = &command.word_or_name else { return false };
+    if shell.funcs().get(&name.value).is_some() {
+        return false;
+    }
+    let after = command.suffix.iter().flat_map(|suffix| &suffix.0).filter_map(|item| match item {
+        ast::CommandPrefixOrSuffixItem::Word(word) | ast::CommandPrefixOrSuffixItem::AssignmentWord(_, word) => Some(word.value.clone()),
+        ast::CommandPrefixOrSuffixItem::IoRedirect(_) => None,
+    });
+    let mut words: Vec<String> = std::iter::once(name.value.clone()).chain(after).collect();
+    loop {
+        let Some(name) = words.first() else { return false };
+        let is_own = shell.builtins().get(name).is_some_and(|b| b.is_enabled());
+        let of_command = match name.as_str() {
+            "env" if is_own => {
+                words = crate::env::command_in(words.split_off(1));
+                continue;
+            }
+            "nohup" if is_own => {
+                words = crate::nohup::command_in(words.split_off(1));
+                continue;
+            }
+            "command" => true,
+            "exec" => false,
+            _ => return crate::launch::is_process(shell, name),
+        };
+        let mut at = 1;
+        while let Some(option) = words.get(at).filter(|word| word.starts_with('-')) {
+            at += match option.as_str() {
+                "--" | "-p" if of_command => 1,
+                "-a" if !of_command => 2,
+                "--" | "-c" | "-l" | "-cl" | "-lc" if !of_command => 1,
+                _ => return false,
+            };
+        }
+        words.drain(..at.min(words.len()));
+    }
 }
 
 /// Declares a command: its type, what `help` says of it, and that it takes its arguments as they are.

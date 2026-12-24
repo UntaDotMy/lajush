@@ -9,6 +9,11 @@ use std::{
 
 use brush_parser::ast::SourceLocation;
 
+/// What the commands of a command line are said to come from.
+const COMMAND_LINE: &str = "environment";
+/// What those of an interactive session or of the standard input are said to come from.
+const STANDARD_INPUT: &str = "main";
+
 /// Encapsulates info regarding a script call.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -250,9 +255,17 @@ impl Frame {
 
     /// Returns the current line number.
     pub fn current_line(&self) -> Option<usize> {
-        let start_line = self.source_info.start.as_ref().map_or(1, |pos| pos.line);
+        self.line.map(|line| self.line_in_source(line))
+    }
 
-        Some(start_line.saturating_sub(1) + self.line? + self.current_line_offset)
+    /// Returns the number that a line of what the frame runs has in its source.
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line's number in what the frame runs.
+    fn line_in_source(&self, line: usize) -> usize {
+        let start_line = self.source_info.start.as_ref().map_or(1, |pos| pos.line);
+        start_line.saturating_sub(1) + line + self.current_line_offset
     }
 
     /// Returns whether the frame is for the handler of an `ERR` trap.
@@ -583,17 +596,28 @@ impl CallStack {
         })
     }
 
-    /// Increments the current line offset in the top stack frame by the given delta.
+    /// Returns the script file whose text runs, which may be that of a function, and the line in
+    /// it. Without one, what runs comes from a command line or the standard input.
+    pub fn place_in_file(&self) -> Option<(&str, usize)> {
+        self.place_of_line(self.current_frame()?.line?)
+    }
+
+    /// Returns the script file whose text runs, as [`Self::place_in_file`] does, and the number
+    /// that a line of what runs has in it.
     ///
     /// # Arguments
     ///
-    /// * `delta` - The number of lines to increment the current line offset by.
-    pub(crate) fn increment_current_line_offset(&mut self, delta: usize) {
-        let Some(frame) = self.current_frame_mut() else {
-            return;
-        };
-
-        frame.current_line_offset += delta;
+    /// * `line` - The line's number in what runs.
+    pub(crate) fn place_of_line(&self, line: usize) -> Option<(&str, usize)> {
+        let line = self.current_frame()?.line_in_source(line);
+        let source = self.iter().find_map(|frame| match &frame.frame_type {
+            FrameType::Function(call) => Some(&*call.function.source().source)
+                .filter(|source| ![COMMAND_LINE, STANDARD_INPUT].contains(source))
+                .map_or(Some(None), |source| Some(Some(source))),
+            FrameType::Script(call) => Some(Some(&*call.source_info.source)),
+            _ => None,
+        });
+        Some((source??, line))
     }
 
     /// Pushes a new script call frame onto the stack.
@@ -697,7 +721,7 @@ impl CallStack {
         self.frames.push_front(Arc::new(Frame {
             frame_type: FrameType::CommandString,
             args: vec![],
-            source_info: crate::SourceInfo::from("environment"),
+            source_info: crate::SourceInfo::from(COMMAND_LINE),
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Outer,
@@ -715,7 +739,7 @@ impl CallStack {
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Outer,
-            source_info: crate::SourceInfo::from("main"),
+            source_info: crate::SourceInfo::from(STANDARD_INPUT),
             current: None, // TODO(source-info): fill this out
             line: None,
             entry: None, // TODO(source-info): fill this out

@@ -1,5 +1,6 @@
 use crate::loop_control::ends_the_shell;
 use crate::numeric;
+use crate::references::References;
 use brush_core::{ExecutionExitCode, ExecutionResult, builtins, history, strftime};
 use std::{
     io::Write,
@@ -79,15 +80,15 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HistoryCommand {
             .args
             .first()
             .map(PathBuf::from)
-            .or_else(|| config.default_history_file_path.clone())
-            .map(|path| {
-                // The empty name is no file, rather than the working directory.
-                if path.as_os_str().is_empty() {
-                    path
-                } else {
-                    context.absolute_path(path)
-                }
-            });
+            .or_else(|| config.default_history_file_path.clone());
+        // The empty name is no file, rather than the working directory.
+        let file = file.map(|path| {
+            if path.as_os_str().is_empty() {
+                path
+            } else {
+                context.absolute_path(path)
+            }
+        });
 
         let stdout = context.stdout();
         let mut stderr = context.stderr();
@@ -98,6 +99,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HistoryCommand {
                 Ok(ExecutionResult::general_error())
             };
         let is_recording = context.shell.options().enable_command_history;
+        let has_patterns = context.shell.options().extended_globbing;
+        let marks = context
+            .shell
+            .env_str("histchars")
+            .map_or_else(String::new, std::borrow::Cow::into_owned);
         let history = context.shell.history_mut();
         let file_uses = [
             self.append_session_to_file,
@@ -127,25 +133,18 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HistoryCommand {
             return Ok(ExecutionResult::success());
         }
         if self.expand {
-            return expand_all(&self.args, history, stdout, refused);
+            return expand_all(
+                &self.args,
+                References::new(history, &marks, has_patterns),
+                stdout,
+                refused,
+            );
         }
         if let Some(offset) = &self.delete_offset {
-            let Some((first, last)) = range(offset, history.count()) else {
-                let wrong = offset
-                    .rsplit_once('-')
-                    .map_or(offset.as_str(), |(first, last)| {
-                        if first.is_empty() || position(first, history.count()).is_none() {
-                            offset
-                        } else {
-                            last
-                        }
-                    });
-                return refused(format_args!("{wrong}: history position out of range"));
+            return match delete(history, offset) {
+                Ok(()) => Ok(ExecutionResult::success()),
+                Err(wrong) => refused(format_args!("{wrong}: history position out of range")),
             };
-            for index in (first..=last).rev() {
-                history.remove_nth_item(index);
-            }
-            return Ok(ExecutionResult::success());
         }
         if file_uses == 1 {
             let is_done = file.is_none_or(|file| self.use_file(history, &file, &config).is_ok());
@@ -238,114 +237,23 @@ fn range(offsets: &str, count: usize) -> Option<(usize, usize)> {
 /// # Arguments
 ///
 /// * `texts` - The texts.
-/// * `history` - The history.
+/// * `references` - What they refer to.
 /// * `stdout` - Where to write them.
 /// * `refused` - Tells of a text that refers to no entry.
 fn expand_all(
     texts: &[String],
-    history: &history::History,
+    mut references: References<'_>,
     mut stdout: impl Write,
     mut refused: impl FnMut(std::fmt::Arguments<'_>) -> Result<ExecutionResult, brush_core::Error>,
 ) -> Result<ExecutionResult, brush_core::Error> {
     let mut result = ExecutionResult::success();
     for text in texts {
-        match expanded(text, history) {
+        match references.expand(text) {
             Some(text) => writeln!(stdout, "{text}")?,
             None => result = refused(format_args!("{text}: history expansion failed"))?,
         }
     }
     Ok(result)
-}
-
-/// Returns a text with the history entries it refers to in place of the references: `!!`, `!N`,
-/// `!-N`, `!START`, `!?PART?` and `^OLD^NEW^`. Returns nothing if there's no such entry, or if it asks for only
-/// some words of one, or for a changed one, which isn't supported.
-///
-/// # Arguments
-///
-/// * `text` - The text.
-/// * `history` - The history.
-fn expanded(text: &str, history: &history::History) -> Option<String> {
-    if let Some(change) = text.strip_prefix('^') {
-        let (old, new) = change.split_once('^')?;
-        let (new, after) = new.split_once('^').unwrap_or((new, ""));
-        let last = &history.last()?.command_line;
-        let changed = last.contains(old).then(|| last.replacen(old, new, 1))?;
-        return Some(changed + after);
-    }
-
-    let mut result = String::new();
-    let mut rest = text;
-    let mut is_quoted = false;
-    while let Some(c) = rest.chars().next() {
-        let after = rest.get(c.len_utf8()..)?;
-        match c {
-            '\'' => is_quoted = !is_quoted,
-            '\\' if !is_quoted => {
-                let escaped = after.chars().next();
-                result.push(c);
-                result.extend(escaped);
-                rest = after.get(escaped.map_or(0, char::len_utf8)..)?;
-                continue;
-            }
-            '!' if !is_quoted
-                && !after.starts_with([' ', '\t', '\n', '='])
-                && !after.is_empty() =>
-            {
-                let (entry, after) = event(after, history)?;
-                if after.starts_with([':', '^', '$', '*']) {
-                    return None;
-                }
-                result.push_str(entry);
-                rest = after;
-                continue;
-            }
-            _ => {}
-        }
-        result.push(c);
-        rest = after;
-    }
-    Some(result)
-}
-
-/// Returns the entry that a reference is to, and what follows the reference.
-///
-/// # Arguments
-///
-/// * `reference` - What follows the `!`.
-/// * `history` - The history.
-fn event<'a>(reference: &'a str, history: &'a history::History) -> Option<(&'a str, &'a str)> {
-    let entry = |index: usize| history.get(index).map(|item| item.command_line.as_str());
-    if let Some(after) = reference.strip_prefix('!') {
-        return Some((history.last()?.command_line.as_str(), after));
-    }
-
-    let digits = reference.strip_prefix('-').unwrap_or(reference);
-    let after = digits.trim_start_matches(|c: char| c.is_ascii_digit());
-    if after.len() < digits.len() {
-        let number = reference.get(..reference.len() - after.len())?;
-        return Some((entry(position(number, history.count())?)?, after));
-    }
-
-    let (part, after, is_inside) = if let Some(part) = reference.strip_prefix('?') {
-        let (part, after) = part.split_once('?').unwrap_or((part, ""));
-        (part, after, true)
-    } else {
-        let ends = |c: char| c.is_whitespace() || ":^$*;&|()<>\"'".contains(c);
-        let end = reference.find(ends).unwrap_or(reference.len());
-        (reference.get(..end)?, reference.get(end..)?, false)
-    };
-    if part.is_empty() {
-        return None;
-    }
-    let found = (0..history.count()).rev().filter_map(entry).find(|line| {
-        if is_inside {
-            line.contains(part)
-        } else {
-            line.starts_with(part)
-        }
-    })?;
-    Some((found, after))
 }
 
 /// Writes the entries of the history.
@@ -388,6 +296,26 @@ fn display_history(
     Ok(())
 }
 
+/// Removes entries from a history, or returns the part of the range that isn't there.
+///
+/// # Arguments
+///
+/// * `history` - The history.
+/// * `offset` - The range as given to `history -d`.
+fn delete<'t>(history: &mut history::History, offset: &'t str) -> Result<(), &'t str> {
+    let count = history.count();
+    let Some((first, last)) = range(offset, count) else {
+        return Err(match offset.rsplit_once('-') {
+            Some((first, last)) if !first.is_empty() && position(first, count).is_some() => last,
+            _ => offset,
+        });
+    };
+    for index in (first..=last).rev() {
+        history.remove_nth_item(index);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,11 +325,6 @@ mod tests {
     fn parse(words: &[&str]) -> Option<HistoryCommand> {
         let words = Invocation::new("history", words.iter().copied());
         <HistoryCommand as ParseArgs>::parse(words).ok()
-    }
-
-    fn history(lines: &[&str]) -> history::History {
-        let text = lines.join("\n");
-        history::History::import(text.as_bytes()).unwrap_or_default()
     }
 
     #[test]
@@ -435,30 +358,6 @@ mod tests {
         ];
         for (offsets, expected) in cases {
             assert_eq!(range(offsets, 3), expected, "{offsets}");
-        }
-    }
-
-    #[test]
-    fn references_become_the_entries() {
-        let history = history(&["one a", "two b", "three c"]);
-        let cases = [
-            ("!!", Some("three c")),
-            ("x!1y", Some("xone ay")),
-            ("!-2", Some("two b")),
-            ("!tw; !on", Some("two b; one a")),
-            ("!?ee?!", Some("three c!")),
-            ("a! b", Some("a! b")),
-            ("a!=b!", Some("a!=b!")),
-            ("'!!'", Some("'!!'")),
-            ("\\!!", Some("\\!!")),
-            ("^c^d^ e", Some("three d e")),
-            ("^q^d", None),
-            ("!9", None),
-            ("!q", None),
-            ("!!:1", None),
-        ];
-        for (text, expected) in cases {
-            assert_eq!(expanded(text, &history).as_deref(), expected, "{text}");
         }
     }
 }

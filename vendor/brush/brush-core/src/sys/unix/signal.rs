@@ -29,10 +29,7 @@ pub fn kill_process(
     pid: sys::process::ProcessId,
     signal: traps::TrapSignal,
 ) -> Result<(), error::Error> {
-    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), real_signal(signal)?)
-        .map_err(|_errno| error::ErrorKind::FailedToSendSignal)?;
-
-    Ok(())
+    send(pid, signal)
 }
 
 /// Sends a signal to every process in a process group.
@@ -44,10 +41,7 @@ pub(crate) fn kill_process_group(
     pgid: sys::process::ProcessId,
     signal: traps::TrapSignal,
 ) -> Result<(), error::Error> {
-    nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pgid), real_signal(signal)?)
-        .map_err(|_errno| error::ErrorKind::FailedToSendSignal)?;
-
-    Ok(())
+    send(-pgid, signal)
 }
 
 /// Returns whether a stopped process sent the given signal must be continued for it to act on
@@ -60,16 +54,19 @@ pub(crate) const fn continue_stopped_on(signal: traps::TrapSignal) -> bool {
     )
 }
 
-fn real_signal(signal: traps::TrapSignal) -> Result<Signal, error::Error> {
-    match signal {
-        traps::TrapSignal::Signal(signal) => Ok(signal),
-        traps::TrapSignal::Debug
-        | traps::TrapSignal::Err
-        | traps::TrapSignal::Exit
-        | traps::TrapSignal::Return => {
-            Err(error::ErrorKind::InvalidSignal(signal.to_string()).into())
-        }
-    }
+/// Sends a signal, which `DEBUG` and the like aren't.
+///
+/// # Arguments
+///
+/// * `to` - The process, or the negative of the process group.
+/// * `signal` - The signal.
+fn send(to: sys::process::ProcessId, signal: traps::TrapSignal) -> Result<(), error::Error> {
+    let number = i32::try_from(signal).ok().filter(|number| *number > 0);
+    let number = number.ok_or_else(|| error::ErrorKind::InvalidSignal(signal.to_string()))?;
+    // SAFETY: `kill` takes any two numbers.
+    let status = unsafe { nix::libc::kill(to, number) };
+    nix::errno::Errno::result(status).map_err(|_errno| error::ErrorKind::FailedToSendSignal)?;
+    Ok(())
 }
 
 /// Checks whether a specific process exists and can be signaled.

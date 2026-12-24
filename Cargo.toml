@@ -20,7 +20,6 @@ brush-builtins = { path = "vendor/brush/brush-builtins", version = "0.3" }
 brush-core = { path = "vendor/brush/brush-core", version = "0.6" }
 brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", version = "0.2", features = [
     # Every bundled command except those now built in natively (wc, tail, uniq).
-    "coreutils.arch",
     "coreutils.base32",
     "coreutils.base64",
     "coreutils.basename",
@@ -41,7 +40,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.dircolors",
     "coreutils.dirname",
     "coreutils.echo",
-    "coreutils.env",
     "coreutils.expand",
     "coreutils.expr",
     "coreutils.factor",
@@ -51,12 +49,10 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.head",
     "coreutils.join",
     "coreutils.nl",
-    "coreutils.nproc",
     "coreutils.numfmt",
     "coreutils.od",
     "coreutils.paste",
     "coreutils.pr",
-    "coreutils.printenv",
     "coreutils.printf",
     "coreutils.ptx",
     "coreutils.pwd",
@@ -73,7 +69,6 @@ brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", ver
     "coreutils.true",
     "coreutils.truncate",
     "coreutils.tsort",
-    "coreutils.uname",
     "coreutils.unexpand",
     "coreutils.vdir",
     "coreutils.yes",
@@ -158,7 +153,6 @@ ureq-proto.opt-level = "s"
 uu_csplit.opt-level = "s"
 uu_dd.opt-level = "s"
 uu_dircolors.opt-level = "s"
-uu_env.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"
 uu_shred.opt-level = "s"
@@ -178,4 +172,4 @@ tokio = { version = "1", default-features = false, features = ["io-util", "net",
 ureq = "3.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }

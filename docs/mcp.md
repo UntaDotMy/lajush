@@ -45,8 +45,8 @@ not start the ones still waiting; default false) and dependency ordering
 through `after`: for each command in turn, the numbers, as in its `[n]`
 line, of earlier commands it waits for; when one of them did not exit 0 it
 is not run, and only the order changes. At most `LAJUSH_MAX_CALLS` commands
-run at once (one per logical processor by default); the rest wait their
-turn. The MCP request's own thread drives one slot and only its extra places
+run at once (by default four per logical processor, and no fewer than 16);
+the rest wait their turn. The MCP request's own thread drives one slot and only its extra places
 need helper threads. Each command still runs through its usual fresh shell.
 Results retain input order, each part headed `[n] command` with its
 output and status, and end with a `[batch: ...]` summary. Unreleased:
@@ -78,7 +78,7 @@ to `dev`, so these numbers are checked rather than assumed.
 
 ## Concurrency and output
 
-Concurrent calls are bounded by `LAJUSH_MAX_CALLS`, defaulting to one per logical processor. Excess calls wait in a queue of at most four times that many calls; a call past that limit is refused immediately. Replies leave out colour codes and text that a carriage return overwrites, and redact secret-shaped output and `run_batch` command headers by default (`LAJUSH_REDACT_SECRETS=off` restores exact output, unreleased). Eligible read-only pipelines over unchanged files can be answered from memory and are marked `cached` in the status line.
+Concurrent calls are bounded by `LAJUSH_MAX_CALLS`, defaulting to four per logical processor and no fewer than 16: much of what agents start waits for a program, a disk or a server. Excess calls wait in a queue of at most four times that many calls; a call past that limit is refused immediately. Replies leave out colour codes and text that a carriage return overwrites, and redact secret-shaped output and `run_batch` command headers by default (`LAJUSH_REDACT_SECRETS=off` restores exact output, unreleased). Eligible read-only pipelines over unchanged files can be answered from memory and are marked `cached` in the status line.
 
 ### What a reply shows
 
