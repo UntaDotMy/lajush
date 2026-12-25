@@ -13,7 +13,7 @@ from pathlib import Path
 from bench_fastsh import Mcp
 laps = os.path.join(tempfile.gettempdir(), "laps.txt")
 off = {"LAJUSH_CACHE": "off", "LAJUSH_SAME_MIN": "off"}
-lanes = {'lajush': lambda: Mcp(os.path.abspath(sys.argv[1]), 'command', root, off), 'lajush, memory kept': lambda: Mcp(os.path.abspath(sys.argv[1]), 'command', root, {**off, 'X_COOL': '1000000'})}
+lanes = {'lajush': lambda: Mcp(os.path.abspath(sys.argv[1]), 'command', root, off)}
 if len(sys.argv) > 2: lanes['fastsh'] = lambda: Mcp(os.path.abspath(sys.argv[2]), 'cmd', root, {})
 for name, make in list(lanes.items()) * 2:
     rows = {}

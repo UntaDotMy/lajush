@@ -3,7 +3,6 @@
 
 mod block;
 mod disk;
-mod memory;
 mod sign;
 mod volume;
 
@@ -16,7 +15,6 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-pub(crate) use block::Look;
 use block::{Bytes, Filling};
 use sign::Sign;
 pub(crate) use sign::needed;
@@ -31,13 +29,15 @@ static KEEPS: AtomicBool = AtomicBool::new(false);
 static VOLUMES: Volumes = Mutex::new(Vec::new());
 /// The thread that signs what searches found, and forgets what nobody asks for.
 static WATCHER: Mutex<Option<Thread>> = Mutex::new(None);
-/// Whether there is something new for that thread to see to, and whether it looks for memory that nobody looks at.
+/// Whether that thread has to look at what searches found, and whether it waits for the searches to pause.
 static HAS_NEWS: AtomicBool = AtomicBool::new(false);
-static IS_COOLING: AtomicBool = AtomicBool::new(false);
+static IS_WAITING: AtomicBool = AtomicBool::new(false);
+/// How many searches there were.
+static SEARCHES: AtomicUsize = AtomicUsize::new(0);
+/// So long nobody searches before the memory of the texts is left to the system.
+const PAUSE: Duration = Duration::from_millis(200);
 /// How long what nobody asks for is kept.
 const IDLE: Duration = Duration::from_secs(300);
-/// How often that thread looks for such memory: what nobody has looked at since the last time is offered to the system.
-static COOL: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| Duration::from_millis(std::env::var("X_COOL").ok().and_then(|v| v.parse().ok()).unwrap_or(200)));
 /// So many bytes of texts are kept of a volume, and a larger text is always read from the disk.
 const MOST: usize = 64 << 20;
 const LARGE: usize = 1 << 20;
@@ -120,29 +120,26 @@ pub(crate) struct Text {
 }
 
 impl Text {
-    /// @param bytes: what the file holds. @returns nothing if that is gone already.
-    fn new(bytes: Bytes) -> Option<Self> {
-        let has_nul = memchr::memchr(0, &bytes.look()?).is_some();
-        Some(Self { bytes, has_nul, sign: OnceLock::new(), used: AtomicU64::new(0), home: OnceLock::new() })
+    /// @param bytes: what the file holds.
+    fn new(bytes: Bytes) -> Self {
+        let has_nul = memchr::memchr(0, &bytes).is_some();
+        Self { bytes, has_nul, sign: OnceLock::new(), used: AtomicU64::new(0), home: OnceLock::new() }
     }
 
-    /// What the file holds. @returns nothing if the system has used that memory for something else: then the file is to be read again.
-    pub(crate) fn look(&self) -> Option<Look<'_>> {
-        self.bytes.look()
+    /// What the file holds.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
     }
 
-    /// The same text elsewhere, if it is still there. @param to: where.
-    fn moved(&self, to: &mut Filling) -> Option<Self> {
-        let bytes = to.copy(&self.look()?);
+    /// The same text elsewhere. @param to: where.
+    fn moved(&self, to: &mut Filling) -> Self {
         let used = AtomicU64::new(self.used.load(Relaxed));
-        Some(Self { bytes, has_nul: self.has_nul, sign: self.sign.clone(), used, home: self.home.clone() })
+        Self { bytes: to.copy(&self.bytes), has_nul: self.has_nul, sign: self.sign.clone(), used, home: self.home.clone() }
     }
 
     /// Notes what it holds, for [`Text::may_hold`].
     fn sign(&self) {
-        if let Some(bytes) = self.look() {
-            self.sign.get_or_init(|| Sign::of(bytes.len(), [&*bytes]));
-        }
+        self.sign.get_or_init(|| Sign::of(self.bytes.len(), [&*self.bytes]));
     }
 
     /// Whether it may hold one of some strings. @param any: the strings, as [`needed`] gives them.
@@ -299,7 +296,7 @@ impl View {
             }
             Err(Unread::Never) => return None,
         };
-        let text = Text::new(bytes)?;
+        let text = Text::new(bytes);
         text.used.store(self.start, Relaxed);
         let text = Arc::new(text);
         if serial == self.serial {
@@ -322,11 +319,14 @@ impl Drop for View {
         let fresh = std::mem::take(&mut *locked(&self.fresh));
         let is_new = !fresh.is_empty();
         locked(&self.volume).end(self.start, fresh);
+        if !KEEPS.load(Relaxed) {
+            return;
+        }
         if is_new {
             HAS_NEWS.store(true, SeqCst);
         }
-        let is_warm = block::is_warm() && !IS_COOLING.swap(true, SeqCst);
-        if (is_new || is_warm) && KEEPS.load(Relaxed) {
+        SEARCHES.fetch_add(1, SeqCst);
+        if !IS_WAITING.swap(true, SeqCst) || is_new {
             let mut watcher = locked(&WATCHER);
             match &*watcher {
                 Some(watcher) => watcher.unpark(),
@@ -339,38 +339,40 @@ impl Drop for View {
     }
 }
 
-/// Signs what searches find, and offers the system the memory that nobody looks at, until all of it is forgotten.
+/// Signs what searches find, and has their memory rest whenever they pause, until all of it is forgotten.
 fn watch() {
-    disk::step_back(true);
-    // When to look for such memory next, as long as there may be some.
-    let mut next = None;
+    disk::step_back();
+    let mut before = None;
     loop {
         if HAS_NEWS.swap(false, SeqCst) {
             sign(&VOLUMES);
             tidy(&VOLUMES);
         }
-        if next.is_none() && IS_COOLING.load(SeqCst) {
-            next = Some(Instant::now() + *COOL);
+        if IS_WAITING.load(SeqCst) {
+            let searches = SEARCHES.load(SeqCst);
+            if before.replace(searches) == Some(searches) {
+                rest(&VOLUMES);
+                before = None;
+                IS_WAITING.store(false, SeqCst);
+                // One that has ended meanwhile found this thread waiting.
+                if SEARCHES.load(SeqCst) != searches {
+                    IS_WAITING.store(true, SeqCst);
+                }
+            }
         }
-        if next.is_some_and(|next| next <= Instant::now()) {
-            next = is_cooling().then(|| Instant::now() + *COOL);
-        }
-        thread::park_timeout(next.map_or(IDLE / 5, |next| next.saturating_duration_since(Instant::now())));
+        thread::park_timeout(if IS_WAITING.load(SeqCst) { PAUSE } else { IDLE / 5 });
         if forget(&VOLUMES, Instant::now(), IDLE, || *locked(&WATCHER) = None) {
             return;
         }
     }
 }
 
-/// Offers the memory that nobody looks at. A search that wants it meanwhile waits for this, so it is done as soon as anything else. @returns whether there will be more.
-fn is_cooling() -> bool {
-    disk::step_back(false);
-    let is_more = block::cool();
-    disk::step_back(true);
-    if !is_more {
-        IS_COOLING.store(false, SeqCst);
+/// Leaves the memory of all texts to the system until somebody looks at them again. @param volumes: what is known.
+fn rest(volumes: &Volumes) {
+    for volume in all(volumes) {
+        let memory = locked(&volume).memory();
+        memory.iter().for_each(block::Lent::rest);
     }
-    is_more || (block::is_warm() && !IS_COOLING.swap(true, SeqCst))
 }
 
 /// The volumes that something is known of. @param volumes: these.
@@ -385,9 +387,8 @@ fn sign(volumes: &Volumes) {
         texts.iter().for_each(|text| text.sign());
         let folders = locked(&volume).undigested();
         for whole in folders {
-            if let Some(digest) = whole.digest() {
-                locked(&volume).digest(whole, digest);
-            }
+            let digest = whole.digest();
+            locked(&volume).digest(whole, digest);
         }
     }
 }
@@ -398,9 +399,8 @@ fn tidy(volumes: &Volumes) {
         let scattered = locked(&volume).scattered();
         let mut together = Filling::of(scattered.iter().map(|(_, text)| text.bytes.len()).sum());
         for (id, text) in scattered {
-            if let Some(moved) = text.moved(&mut together) {
-                locked(&volume).replace(id, &text, Arc::new(moved));
-            }
+            let moved = Arc::new(text.moved(&mut together));
+            locked(&volume).replace(id, &text, moved);
         }
     }
 }

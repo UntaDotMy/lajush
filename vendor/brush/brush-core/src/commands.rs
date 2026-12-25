@@ -475,7 +475,11 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
 
         // One such as `env` makes way for the command that it runs.
         while let Some(successor) = builtin.as_ref().and_then(|own| self.successor(own)) {
-            let command = *self;
+            let mut command = *self;
+            // What a program runs isn't what someone gave the shell.
+            command.is_given &= !builtin
+                .as_ref()
+                .is_some_and(builtins::Registration::is_program);
             self = Box::new(command.succeeded_by(successor));
             builtin = self.shell.builtins().get(&self.command_name).copied();
             self.count_no_level(builtin.as_ref())?;

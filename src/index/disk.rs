@@ -12,9 +12,16 @@ pub(super) fn system() -> Option<&'static dyn super::Disk> {
     None
 }
 
-/// Lets this thread work only while nobody else wants to, or as any other again. @param is_back: which of them.
-#[cfg_attr(not(windows), allow(clippy::missing_const_for_fn, unused_variables, reason = "only Windows' disks are asked"))]
-pub(super) fn step_back(is_back: bool) {
+/// Lets this thread work only while nobody else wants to.
+pub(super) fn step_back() {
     #[cfg(windows)]
-    windows::step_back(is_back);
+    windows::step_back();
+}
+
+/// Has the system no longer count some memory as in use, whatever is in it. Whoever touches it next has it back. @param start: where it is. @param size: how much.
+pub(super) fn rest_memory(start: *const u8, size: usize) {
+    #[cfg(windows)]
+    windows::rest_memory(start, size);
+    #[cfg(not(windows))]
+    let _ = (start, size);
 }

@@ -18,7 +18,7 @@ fn read(file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Vec<u8>), 
     loop {
         match Windows.read(file, serial, most) {
             Err(Unread::Busy(_)) => std::thread::yield_now(),
-            read => return read.map(|(serial, id, bytes)| (serial, id, bytes.look().unwrap().to_vec())),
+            read => return read.map(|(serial, id, bytes)| (serial, id, bytes.to_vec())),
         }
     }
 }
@@ -53,7 +53,7 @@ impl Place {
                 known.push(name.clone());
             }
             let text = text.or_else(|| view.read(folder.spot(item).unwrap_or(Spot::At(&path))));
-            let bytes = text.map_or_else(|| fs::read(&path).unwrap(), |text| text.look().unwrap().to_vec());
+            let bytes = text.map_or_else(|| fs::read(&path).unwrap(), |text| text.bytes().to_vec());
             found.push((name, String::from_utf8(bytes).unwrap()));
         }
         found.sort();
@@ -196,7 +196,7 @@ fn others_wait_until_a_file_is_closed() {
     let Some(place) = Place::new("late") else { return };
     let paths: Vec<_> = (0..300).map(|at| place.folder.join(format!("file {at}"))).collect();
     paths.iter().for_each(|path| fs::write(path, "text").unwrap());
-    let read = || paths.iter().for_each(|path| assert_eq!(*Windows.read(Spot::At(path), 0, 100).unwrap().2.look().unwrap(), *b"text"));
+    let read = || paths.iter().for_each(|path| assert_eq!(*Windows.read(Spot::At(path), 0, 100).unwrap().2, *b"text"));
     let is_read = AtomicBool::new(false);
     let work = || {
         read();
@@ -235,7 +235,7 @@ fn a_search_does_not_wait_for_itself() {
     // @param name: something in the folder. @returns what is read there.
     let read = |name: &str| view.read(folder.spot(folder.items.iter().find(|item| item.name == *name).unwrap()).unwrap());
     let texts = ["a", "a too"].map(|name| read(name).unwrap());
-    assert!(Arc::ptr_eq(&texts[0], &texts[1]) && *texts[0].look().unwrap() == *b"text");
+    assert!(Arc::ptr_eq(&texts[0], &texts[1]) && texts[0].bytes() == b"text");
     for name in ["large", "large too"] {
         assert!(read(name).is_none());
         assert_eq!(fs::read(place.folder.join(name)).unwrap().len(), large.len());
@@ -358,7 +358,7 @@ fn nothing_old_is_seen_while_others_write() {
             let path = place.folder.join(&name);
             let text = view.text(own.id).or_else(|| view.read(folder.spot(own).unwrap_or(Spot::At(&path))));
             if let Some(text) = text {
-                assert_eq!(*text.look().unwrap(), *turn.to_string().as_bytes(), "{name}");
+                assert_eq!(*text.bytes(), *turn.to_string().as_bytes(), "{name}");
             }
         }
         is_over.store(true, Relaxed);
@@ -370,7 +370,7 @@ fn a_long_text_is_told_without_being_read() {
     let Some(place) = Place::new("sign") else { return };
     place.write("a", &"some words in many lines\n".repeat(10_000));
     let (_, _, bytes) = Windows.read(Spot::At(&place.folder.join("a")), 0, 1 << 20).unwrap();
-    let text = crate::index::Text::new(bytes).unwrap();
+    let text = crate::index::Text::new(bytes);
     text.sign();
     // @param pattern: what is looked for.
     let holds = |pattern: &str| text.may_hold(&needed(&regex_syntax::parse(pattern).unwrap()).unwrap());

@@ -34,9 +34,8 @@ use windows_sys::Win32::System::Ioctl::{
     REQUEST_OPLOCK_INPUT_FLAG_REQUEST, REQUEST_OPLOCK_OUTPUT_BUFFER, USN_JOURNAL_DATA_V1, USN_RECORD_COMMON_HEADER, USN_RECORD_V2,
     USN_RECORD_V3,
 };
-use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL,
-};
+use windows_sys::Win32::System::Memory::VirtualUnlock;
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
 
 use super::super::block::{Bytes, Filling};
 use super::super::volume::reason;
@@ -211,11 +210,15 @@ impl Disk for Windows {
 }
 
 /// Lets this thread work only while nobody else wants to.
-/// @param is_back: whether it is to step back, or to come forward again.
-pub(super) fn step_back(is_back: bool) {
-    let priority = if is_back { THREAD_PRIORITY_LOWEST } else { THREAD_PRIORITY_NORMAL };
+pub(super) fn step_back() {
     // SAFETY: it takes a word for the calling thread, and a number.
-    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+}
+
+/// Takes some memory out of what this process has in use. @param start: where it is. @param size: how much.
+pub(super) fn rest_memory(start: *const u8, size: usize) {
+    // SAFETY: it only looks at numbers. Pages that were never locked leave the working set by this, which it then calls an error.
+    unsafe { VirtualUnlock(start.cast(), size) };
 }
 
 /// The root folder of the volume that a folder is on, where that has a letter. @param folder: the folder.

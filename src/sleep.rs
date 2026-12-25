@@ -3,12 +3,12 @@
 use std::io::Write as _;
 use std::time::Duration;
 
-use brush_core::ExecutionResult;
-use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
+use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Successor, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::sys::signal::Signal;
 use brush_core::traps::TrapSignal;
+use brush_core::{ExecutionResult, Shell};
 
 use crate::getopt::{Item, Spec, scan};
 
@@ -39,12 +39,6 @@ impl<SE: ShellExtensions> Builtin<SE> for Sleep {
 
     /// Waits. @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        if let Some(program) = crate::system::program(&context) {
-            return crate::system::run(context, program, self.args).await;
-        }
-        if is_seen(&context) {
-            return crate::bundled::relaunch(context, self.args).await;
-        }
         let status = match read(&crate::builtin_io::arg_texts(&self.args)) {
             Ask::Wait(time) => {
                 if !time.is_zero() {
@@ -70,11 +64,17 @@ impl<SE: ShellExtensions> Builtin<SE> for Sleep {
     }
 }
 
-/// Whether others can see that it is a process: in a job, under job control, and where the shell has a trap for an interrupt, which ends the program first. @param context: the running command.
-fn is_seen<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> bool {
+/// What sleeps in its place: the system's own program where it has one, and a process of lajush's where others can see that there is none. @param shell: the shell. @param args: the name `sleep` and its arguments.
+pub(crate) fn successor<SE: ShellExtensions>(shell: &mut Shell<SE>, args: &[CommandArg]) -> Option<Successor<SE>> {
+    let is_known = cfg!(unix) && shell.find_first_executable_in_path_using_cache("sleep").is_some();
+    (is_known || is_seen(shell)).then(|| crate::bundled::successor(shell, args)).flatten()
+}
+
+/// Whether others can see that it is a process: in a job, under job control, and where the shell has a trap for an interrupt, which ends the program first. @param shell: the shell.
+fn is_seen<SE: ShellExtensions>(shell: &Shell<SE>) -> bool {
     crate::background::current().is_some()
-        || context.shell.options().enable_job_control
-        || context.shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
+        || shell.options().enable_job_control
+        || shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
 }
 
 /// What the arguments ask for.

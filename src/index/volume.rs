@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use foldhash::fast::FixedState;
 
+use super::block::Lent;
 use super::sign::Sign;
 use super::{Change, Digest, Folder, Id, Journal, Kind, MOST, Text};
 
@@ -72,12 +73,11 @@ pub(super) struct Whole {
 }
 
 impl Whole {
-    /// What its files hold between them. @returns nothing if that is not there any more.
-    pub(super) fn digest(&self) -> Option<Digest> {
-        let texts: Vec<_> = self.texts.iter().map(|(_, text)| text.look()).collect::<Option<_>>()?;
-        let bytes = texts.iter().map(|text| text.len()).sum();
+    /// What its files hold between them.
+    pub(super) fn digest(&self) -> Digest {
+        let bytes = self.texts.iter().map(|(_, text)| text.bytes.len()).sum();
         let used = self.texts.iter().map(|(_, text)| text.used.load(Relaxed)).max().unwrap_or(0);
-        Some(Digest { sign: Sign::of(bytes, texts.iter().map(|text| &**text)), bytes, used: used.into() })
+        Digest { sign: Sign::of(bytes, self.texts.iter().map(|(_, text)| text.bytes())), bytes, used: used.into() }
     }
 }
 
@@ -199,6 +199,12 @@ impl Volume {
             blocks[&block] < size / 4 * 3
         };
         self.known.texts.iter().filter(|(_, text)| is_scattered(text)).map(|(id, text)| (*id, Arc::clone(text))).collect()
+    }
+
+    /// The memory that all texts are in, each part of it once.
+    pub(super) fn memory(&self) -> Vec<Lent> {
+        let mut seen: HashSet<usize, FixedState> = HashSet::default();
+        self.known.texts.values().filter(|text| seen.insert(text.bytes.block().0)).map(|text| text.bytes.memory()).collect()
     }
 
     /// Keeps a text in place of the same one elsewhere, unless a search is on. @param id: its number. @param old: that one. @param new: this one.

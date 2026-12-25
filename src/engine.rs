@@ -333,7 +333,7 @@ const PROGRAMS: &Named<Extensions> = &[
     ("sha384sum", program::<crate::text::sums::Sha384Sum>()),
     ("sha512sum", program::<crate::text::sums::Sha512Sum>()),
     ("shuf", program::<crate::text::shuf::Shuf>()),
-    ("sleep", program::<crate::sleep::Sleep>()),
+    ("sleep", program::<crate::sleep::Sleep>().making_way(crate::sleep::successor)),
     ("sort", program::<crate::sort::Sort>()),
     ("split", program::<crate::text::split::Split>()),
     ("stat", program::<crate::stat::StatCmd>()),

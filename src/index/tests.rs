@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use super::block::Filling;
 use super::volume::reason;
 use super::*;
 
@@ -88,7 +89,7 @@ fn search(disk: &'static Fake, volumes: &Volumes, meanwhile: impl FnOnce()) -> (
     // @param item: a file.
     let text = |item: &Item| {
         let text = view.text(item.id).or_else(|| view.read(Spot::At(&Path::new("/a").join(&item.name))));
-        String::from_utf8(text.unwrap().look().unwrap().to_vec()).unwrap()
+        String::from_utf8(text.unwrap().bytes().to_vec()).unwrap()
     };
     let texts = folder.items.iter().map(text).collect();
     meanwhile();
@@ -221,26 +222,23 @@ fn the_last_texts_of_a_block_are_moved_out_of_it() {
     let (start, known) = volume.begin().unwrap();
     drop(known);
     let mut filling = Filling::default();
-    let texts: Vec<_> = (0..4_u8).map(|id| (Id::from(id), Arc::new(Text::new(filling.copy(&[id; 1_000])).unwrap()))).collect();
-    // The memory of this one is used for something else before it can be moved.
-    let lost = Arc::new(Text::new(Bytes::from(&b"lost"[..])).unwrap());
-    let texts = texts.into_iter().chain([(4, Arc::clone(&lost))]).collect();
+    let texts = (0..4_u8).map(|id| (Id::from(id), Arc::new(Text::new(filling.copy(&[id; 1_000]))))).collect();
     volume.end(start, Fresh { folders: Vec::new(), texts });
     locked(&volumes).push((7, Arc::new(Mutex::new(volume))));
     // @returns the texts that are kept, each with the size of its block.
     let kept = || {
         let (start, known) = locked(&locked(&volumes)[0].1).begin().unwrap();
-        let texts = known.texts.iter().filter_map(|(id, text)| Some((*id, text.look()?.to_vec(), text.bytes.block().1)));
-        let mut texts: Vec<_> = texts.collect();
+        let mut texts: Vec<_> = known.texts.iter().map(|(id, text)| (*id, text.bytes().to_vec(), text.bytes.block().1)).collect();
         drop(known);
         locked(&locked(&volumes)[0].1).end(start, Fresh::default());
         texts.sort();
         texts
     };
-    assert_eq!(kept().iter().map(|(.., size)| *size).collect::<Vec<_>>(), [1 << 20, 1 << 20, 1 << 20, 1 << 20, 4]);
-    lost.bytes.lose();
+    assert!(kept().iter().all(|(.., size)| *size == 1 << 20));
     tidy(&volumes);
     assert_eq!(kept(), (0..4).map(|id| (Id::from(id), vec![id; 1_000], 4_000)).collect::<Vec<_>>());
+    rest(&volumes);
+    assert_eq!(kept().len(), 4, "what rests is still there");
 }
 
 #[test]
@@ -259,7 +257,7 @@ fn what_nobody_asks_for_is_forgotten() {
 fn a_text_without_what_is_needed_is_told() {
     // @param bytes: what it holds. @param is_signed: whether there was time to sign it.
     let text = |bytes: &[u8], is_signed: bool| {
-        let text = Text::new(Bytes::from(bytes)).unwrap();
+        let text = Text::new(Bytes::from(bytes));
         if is_signed {
             text.sign();
         }
@@ -303,7 +301,7 @@ fn no_more_is_kept_than_there_is_room_for() {
     for id in 0..count as Id {
         let (start, known) = volume.begin().unwrap();
         drop(known);
-        let text = Text::new(Bytes::from(&*vec![b'a'; LARGE])).unwrap();
+        let text = Text::new(Bytes::from(&*vec![b'a'; LARGE]));
         text.used.store(start, Relaxed);
         volume.end(start, Fresh { folders: Vec::new(), texts: vec![(id, Arc::new(text))] });
     }

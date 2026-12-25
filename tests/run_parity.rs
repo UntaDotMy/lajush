@@ -691,7 +691,7 @@ fn a_program_alone_starts_as_a_shell_starts_it() {
         "/bin/sh -c 'echo $PPID | grep -c .; cat; echo no >&2; exit 3'",
         "/bin/sh -c 'kill -TERM $$'",
         "/bin/sh -c 'kill -SEGV $$'",
-        "/bin/sh -c 'ls -l /proc/self/fd | grep -c /dev; grep ^Sig[BI] /proc/self/status'",
+        "/bin/sh -c 'set -- /proc/self/fd/*; echo $#; grep ^Sig[BI] /proc/self/status'",
         "/bin/no-such-program 'a b'",
         "no-such-program-either",
         "/usr/bin",

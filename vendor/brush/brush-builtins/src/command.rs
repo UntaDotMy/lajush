@@ -139,16 +139,20 @@ impl CommandCommand {
     }
 }
 
-/// Finds the program that `command` becomes, given its name and arguments: what else it does, it
-/// does itself.
+/// Finds the program that `command` becomes, given its name and arguments, or the builtin that is
+/// one in bash: what else it does, it does itself.
 pub(crate) fn successor<SE: brush_core::ShellExtensions>(
     shell: &mut Shell<SE>,
     args: &[CommandArg],
 ) -> Option<builtins::Successor<SE>> {
     let rest = args.get(1..)?;
     let name = rest.first()?.to_string();
-    let is_own = shell.builtins().get(&name).is_some_and(|b| b.is_enabled());
-    if name.starts_with('-') || is_own || shell.resolve_external_command(&name).is_none() {
+    let own = shell.builtins().get(&name).filter(|own| own.is_enabled());
+    let is_program = match own {
+        Some(own) => own.is_program(),
+        None => shell.resolve_external_command(&name).is_some(),
+    };
+    if name.starts_with('-') || !is_program {
         return None;
     }
     Some(builtins::Successor {

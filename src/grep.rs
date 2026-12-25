@@ -857,29 +857,25 @@ impl<'a, W: Write> Search<'a, W> {
             Some(spot) => below.view.read(spot),
             None => below.view.read(Spot::At(&path())),
         };
-        // What is known of it may be gone from memory, and is read again then.
-        let known = below.view.text(item.id).into_iter();
-        for text in known.chain(std::iter::once_with(read).flatten()) {
-            if self.text(&text, name)? {
-                return Ok(());
-            }
+        match below.view.text(item.id).or_else(read) {
+            Some(text) => self.text(&text, name),
+            None => self.opened(Source::open(&path()), name),
         }
-        self.opened(Source::open(&path()), name)
     }
 
-    /// Searches what a file is known to hold. @param text: that. @param name: how the file is shown. @returns whether that was still there.
-    fn text(&mut self, text: &Text, name: &str) -> Result<bool, Failure> {
+    /// Searches what a file is known to hold. @param text: that. @param name: how the file is shown.
+    fn text(&mut self, text: &Text, name: &str) -> Result<(), Failure> {
         if !self.o.invert && self.m.is_absent(text) {
-            return self.finish_input(name, &InputResult { selected: 0, binary_selected: false }).map(|()| true);
+            return self.finish_input(name, &InputResult { selected: 0, binary_selected: false });
         }
-        let Some(bytes) = text.look() else { return Ok(false) };
+        let bytes = text.bytes();
         self.line_width = if bytes.is_empty() { 19 } else { bytes.len().to_string().len() };
         self.waits = false;
         if text.has_nul && !self.o.null_data && self.o.binary != BinaryFiles::Text {
-            return self.whole_input(&mut &*bytes, name).map(|()| true);
+            return self.whole_input(&mut &*bytes, name);
         }
-        let result = self.whole(&bytes, name);
-        self.searched(result, name).map(|()| true)
+        let result = self.whole(bytes, name);
+        self.searched(result, name)
     }
 
     /// Whether the globs leave out a file or directory. @param name: its name. @param command_line: whether the command line names it. @param is_dir: whether it is a directory.

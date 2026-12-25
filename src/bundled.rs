@@ -37,11 +37,10 @@
 //! SOFTWARE.
 //! ```
 
-use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Named, ParseArgs, Registration, UsageError};
-use brush_core::commands::{self, CommandArg, ExecutionContext};
+use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Named, ParseArgs, Registration, Successor, UsageError};
+use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
-use brush_core::results::ExecutionSpawnResult;
-use brush_core::{ExecutionExitCode, ExecutionResult};
+use brush_core::{ExecutionExitCode, ExecutionResult, Shell};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write;
@@ -60,20 +59,23 @@ pub fn registry() -> &'static HashMap<String, BundledFn> {
     REGISTRY.get_or_init(brush_coreutils_builtins::bundled_commands)
 }
 
+/// A bundled command, which makes way for the program that it is.
+const SHIM: Registration<crate::engine::Extensions> = Registration::of::<Shim>().program().making_way(successor);
+
 /// The bundled commands the shell runs, each in a process of its own: all but [`NATIVE_NAMES`] and those it has a version of. The shells are lajush itself.
 pub(crate) const SHIMS: &Named<crate::engine::Extensions> = &[
-    ("bash", Registration::of::<Shim>().program()),
-    ("csplit", Registration::of::<Shim>().program()),
-    ("dd", Registration::of::<Shim>().program()),
-    ("dircolors", Registration::of::<Shim>().program()),
-    ("factor", Registration::of::<Shim>().program()),
-    ("numfmt", Registration::of::<Shim>().program()),
-    ("pr", Registration::of::<Shim>().program()),
-    ("ptx", Registration::of::<Shim>().program()),
-    ("sh", Registration::of::<Shim>().program()),
-    ("shred", Registration::of::<Shim>().program()),
-    ("sync", Registration::of::<Shim>().program()),
-    ("tsort", Registration::of::<Shim>().program()),
+    ("bash", SHIM),
+    ("csplit", SHIM),
+    ("dd", SHIM),
+    ("dircolors", SHIM),
+    ("factor", SHIM),
+    ("numfmt", SHIM),
+    ("pr", SHIM),
+    ("ptx", SHIM),
+    ("sh", SHIM),
+    ("shred", SHIM),
+    ("sync", SHIM),
+    ("tsort", SHIM),
 ];
 
 /// Whether the shell starts lajush again for this command, so that it runs in a process of its own. @param name: the command.
@@ -167,7 +169,7 @@ fn is_broken_pipe_message(line: &[u8], prefix: &str) -> bool {
         && (text.ends_with(": Broken pipe") || text.contains("The pipe is being closed") || text.ends_with("(os error 232)"))
 }
 
-/// Bundled commands whose operands name files. Run as programs of their own, they would read an MSYS drive path (`/c/dir/f`) as `\c\dir\f` on the current drive, so [`relaunch`] gives them the path the shell reads (`C:/dir/f`, by [`file_arg`]).
+/// Bundled commands whose operands name files. Run as programs of their own, they would read an MSYS drive path (`/c/dir/f`) as `\c\dir\f` on the current drive, so [`itself`] gives them the path the shell reads (`C:/dir/f`, by [`file_arg`]).
 /// Commands whose arguments are text, not files (`echo`, `printf`, `expr`, `basename`, …), get theirs as written.
 const FILE_NAMES: &[&str] = &["csplit", "dd", "pr", "ptx", "shred", "tsort"];
 
@@ -191,9 +193,7 @@ fn file_arg(name: &str, dir: &Path, arg: CommandArg) -> CommandArg {
 }
 
 /// The builtin behind every bundled name.
-pub struct Shim {
-    args: Vec<CommandArg>,
-}
+pub struct Shim;
 
 impl ParseArgs for Shim {
     fn content(name: &str, content_type: ContentType, _options: &ContentOptions) -> Result<String, brush_core::Error> {
@@ -203,66 +203,48 @@ impl ParseArgs for Shim {
         })
     }
 
-    fn parse(invocation: Invocation<'_>) -> Result<Self, UsageError> {
-        Ok(Self { args: invocation.into_args() })
+    fn parse(_: Invocation<'_>) -> Result<Self, UsageError> {
+        Ok(Self)
     }
 }
 
 impl<SE: ShellExtensions> Builtin<SE> for Shim {
     type Error = brush_core::Error;
 
-    /// Runs the system's own program where it has one, as bash does, and like bash looks for it once (`hash`); this binary has them for a system without.
-    /// @param context: the running command.
+    /// Says why no program could take its place. @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
-        let is_shell = crate::bash_cli::SHELL_NAMES.contains(&context.command_name.as_str());
-        let is_ours = is_shell || cfg!(windows);
-        let program = if is_ours { None } else { context.shell.find_first_executable_in_path_using_cache(context.command_name.as_str()) };
-        match program {
-            Some(program) => crate::system::run(context, program, self.args).await,
-            None => relaunch(context, self.args).await,
-        }
+        let _ = writeln!(context.stderr(), "lajush: cannot find its own executable");
+        Ok(ExecutionExitCode::CannotExecute.into())
     }
 }
 
-/// Runs a bundled command by starting this binary again; returns its status.
-/// @param context: the running command, whose name says which. @param args: its arguments.
-pub(crate) async fn relaunch<SE: ShellExtensions>(
-    context: ExecutionContext<'_, SE>,
-    args: Vec<CommandArg>,
-) -> Result<ExecutionResult, brush_core::Error> {
-    let Ok(exe) = crate::self_exe::path() else {
-        let _ = writeln!(context.stderr(), "lajush: cannot find its own executable");
-        return Ok(ExecutionExitCode::CannotExecute.into());
-    };
-    let name = context.command_name.clone();
-    // args[0] is dropped by the external-command path; argv0 below names the child.
-    let words = std::iter::once("").chain(crate::self_exe::before_arguments(&exe).iter().copied()).chain([name.as_str()]);
-    let mut child_args: Vec<CommandArg> = words.map(|word| CommandArg::String(word.to_owned())).collect();
+/// What runs in a bundled command's place: the system's own program where it has one, as in bash, which like bash looks for it once (`hash`); this binary, started again, on a system without and for the shells. The shell waits for that program as for any other, and sees it stop.
+/// @param shell: the shell. @param args: the command's name and its arguments.
+pub(crate) fn successor<SE: ShellExtensions>(shell: &mut Shell<SE>, args: &[CommandArg]) -> Option<Successor<SE>> {
+    let name = args.first()?.to_string();
+    let is_ours = cfg!(windows) || crate::bash_cli::SHELL_NAMES.contains(&name.as_str());
+    let program = if is_ours { None } else { shell.find_first_executable_in_path_using_cache(name.as_str()) };
+    let Some(program) = program else { return itself(shell, name, args) };
+    let program = CommandArg::String(brush_core::rawbytes::path_text(&program).into_owned());
+    let args = std::iter::once(program).chain(args.iter().skip(1).cloned()).collect();
+    Some(Successor { shell: None, args, argv0: Some(name) })
+}
+
+/// The command line that starts this binary again for a command of its own. @param shell: the shell. @param name: the command's name. @param args: that and its arguments.
+pub(crate) fn itself<SE: ShellExtensions>(shell: &Shell<SE>, name: String, args: &[CommandArg]) -> Option<Successor<SE>> {
+    let exe = crate::self_exe::path().ok()?;
+    let path = brush_core::rawbytes::path_text(&exe);
+    let words = std::iter::once(path.as_ref()).chain(crate::self_exe::before_arguments(&exe).iter().copied()).chain([name.as_str()]);
+    let mut line: Vec<CommandArg> = words.map(|word| CommandArg::String(word.to_owned())).collect();
+    let given = args.iter().skip(1).cloned();
     if FILE_NAMES.contains(&name.as_str()) {
-        let dir = context.shell.working_dir();
-        child_args.extend(args.into_iter().map(|arg| file_arg(&name, dir, arg)));
+        let dir = shell.working_dir();
+        line.extend(given.map(|arg| file_arg(&name, dir, arg)));
     } else {
-        child_args.extend(args);
+        line.extend(given);
     }
-    let mut cmd = commands::SimpleCommand::new(
-        commands::ShellForCommand::ParentShell(context.shell),
-        context.params,
-        brush_core::rawbytes::path_text(&exe).into_owned(),
-        child_args,
-    );
-    cmd.use_functions = false;
-    // On Unix the child keeps this program's path as argv[0], as it does on
-    // Windows (which has no separate argv[0]): named `sh` or `bash` there,
-    // it would read its first argument as a script when a file of that name
-    // is in the folder.
-    #[cfg(windows)]
-    {
-        cmd.argv0 = Some(name);
-    }
-    match cmd.in_place_of_builtin().execute().await? {
-        ExecutionSpawnResult::StartedProcess(child) => crate::launch::wait(child).await,
-        other => Ok(other.wait().await?.into()),
-    }
+    // On Unix the child keeps this program's path as argv[0], as it does on Windows (which has no separate argv[0]): named `sh` or `bash` there, it would read its first argument as a script when a file of that name is in the folder.
+    Some(Successor { shell: None, args: line, argv0: cfg!(windows).then_some(name) })
 }
 
 #[cfg(test)]
