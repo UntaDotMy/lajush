@@ -87,7 +87,7 @@ fn timeout_ends_the_whole_process_tree() {
 #[test]
 fn timeout_ends_commands_that_wait_or_work() {
     let rows = [
-        ("sleep 60 | timeout 0.3 cat; echo ${PIPESTATUS[1]}", "124\n"),
+        ("sleep 2 | timeout 0.3 cat; echo ${PIPESTATUS[1]}", "124\n"),
         ("timeout 0.3 cat /dev/zero > /dev/null; echo $?", "124\n"),
         ("echo a > f; timeout 0.3 tail -f f; echo $?", "a\n124\n"),
         ("{ timeout 0.3 yes; echo $? > s; } | sleep 1; cat s", "124\n"),
@@ -101,7 +101,7 @@ fn timeout_ends_commands_that_wait_or_work() {
         ("timeout --preserve-status 0.3 sleep 60; echo $?", "143\n"),
         ("timeout -s KILL 0.3 sleep 60 2> e; echo $?", "137\n"),
         ("timeout 9 echo a; echo $?; timeout 9 false; echo $?; timeout 9 nosuch 2> e; echo $?", "a\n0\n1\n127\n"),
-        ("seq 3 | timeout 9 grep 2; timeout 9 grep -q x f; echo $?", "2\n1\n"),
+        ("seq 3 | timeout 9 grep 2; echo a > f; timeout 9 grep -q x f; echo $?", "2\n1\n"),
         ("x=$(timeout 0.3 sleep 60); echo $?; for i in 1 2 3; do timeout 9 printf $i; done; echo", "124\n123\n"),
     ];
     let dir = std::env::temp_dir().join(format!("lajush_cli_in_time_{}", std::process::id()));
