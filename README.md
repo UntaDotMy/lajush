@@ -18,7 +18,7 @@ lajush is one native program that runs bash command lines for Claude Code, Codex
 ![lajush run and run_batch in a terminal](docs/demo.svg)
 
 - **Instant.** A small command comes back in under a millisecond. On Windows the usual work of an agent is done 1.4 to 71 times as fast as in Git Bash.
-- **Exact.** Every change is checked against more than 13,000 recorded answers of bash and the GNU tools themselves, on four systems.
+- **Exact.** Every change is checked against 16,000 recorded answers of bash and the GNU tools themselves, on four systems.
 - **Light on tokens.** Useful output comes back whole, so the agent does not ask twice. Routine lines are counted, and what the agent has already seen is not sent again.
 - **Safe.** Secrets are redacted, updates are checked against signed provenance, and no process is left behind when a command, a session or the server itself ends.
 - **Always there.** A client's server replaces its core by itself, should that ever stop, and updates itself in the background.
@@ -189,8 +189,8 @@ Nothing has to be started for a call, so small ones cost next to nothing, and th
 
 An agent acts on what it reads, so every change is held against the originals:
 
-- **bash.** 9,092 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways: 97.8 % come back to the letter, and none that does may be lost again.
-- **The GNU tools and their friends.** 6,284 questions to 72 tools, with the answers of coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2.
+- **bash.** 9,092 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways: 97.5 % come back to the letter, and none that does may be lost again.
+- **The GNU tools and their friends.** 6,924 questions to 72 tools, with the answers of coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2.
 - **Four systems.** Windows and Linux, x64 and arm64, with warnings refused, a soak of 20,000 commands, and gates for speed, program size and memory.
 
 [The shell engine](docs/engine.md) and [the file tools](docs/file-tools.md) describe the behaviour in full.

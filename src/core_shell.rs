@@ -194,7 +194,7 @@ impl CoreSession {
                     if std::mem::take(&mut soon)
                         && let Some(readers) = &engine.readers
                     {
-                        readers.start();
+                        readers.start(id);
                     }
                 }
             }
@@ -501,7 +501,7 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
         });
     }));
     if outcome.is_err() {
-        readers.start();
+        readers.start_held();
         let until = Instant::now() + Duration::from_millis(500);
         while readers.busy() > 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));

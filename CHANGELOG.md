@@ -565,9 +565,6 @@ the numbers.
 - `find` asks for a file's status only where a test or an action needs it: over
   `/usr/share`, `find -name '*.txt'` takes 27 ms where v0.0.10 took 66 and GNU's
   `find` takes 33. `ls -la /usr/bin` takes 8 ms instead of 12 (GNU: 7).
-- Loops and functions of the shell cost less: 20,000 rounds of
-  `while [ $i -lt 20000 ]; do i=$((i+1)); done` take 76 ms instead of 149
-  (bash: 42).
 - On Linux the shell starts a program in 1.3 ms instead of 1.8 (bash: 1.2), and
   40 programs with `&` in 7 ms instead of 45 (bash: 5). It copied its whole
   memory table for each, which cost more the more jobs there were; now it
@@ -744,6 +741,12 @@ the numbers.
 - `ulimit -t` and `ulimit -f` hold for the shell itself in `bash -c` and scripts.
 - A `bash` or `sh` that stops itself under `set -m`, or is stopped, no longer keeps
   the shell that started it from going on: `jobs` lists it and `fg` wakes it.
+- Jobs that are stopped, and those that a command of a pipeline or in the background
+  asks for, are seen where bash sees them: in `$(jobs)`, `kill $(jobs -p)` and
+  `echo "$(jobs -s)" | cat`. A shell that is stopped takes the signals sent to it
+  meanwhile when it goes on, before its next command.
+- `${!list[@]-word}` of an array without elements is the word, where it ended the
+  line with an error, and `unset BASH_SOURCE` is refused as in bash.
 - A session that is killed takes every program along, also one that its shell was
   only just starting.
 - Programs still start where the folder that the shell is in has been removed, as
@@ -952,8 +955,8 @@ the numbers.
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
 - **The shell engine stands in this repository** (`vendor/brush`), and 9,092
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,892
-  are answered as by bash, the other 200 are listed. `docs/engine.md` says
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,861
+  are answered as by bash, the other 231 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

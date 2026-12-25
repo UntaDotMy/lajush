@@ -290,6 +290,15 @@ pub enum Reads {
     WhenTold,
 }
 
+/// What readers that wait to be told know of the commands.
+#[derive(Default)]
+struct Held {
+    /// The pipes of the command that runs, until a thread gets them.
+    jobs: Option<[Job; 2]>,
+    /// The last command that was said to take long, by its number.
+    told: Option<u64>,
+}
+
 /// Long-lived threads that read output pipes.
 ///
 /// Every queued job has a thread reserved for it: an idle one, or a new one
@@ -297,8 +306,7 @@ pub enum Reads {
 /// thread, never the next command's output.
 pub struct Readers {
     reads: Reads,
-    /// The pipes of the command that runs, until a thread gets them.
-    held: Mutex<Option<[Job; 2]>>,
+    held: Mutex<Held>,
     jobs: Sender<Option<Job>>,
     queue: Arc<Mutex<Receiver<Option<Job>>>>,
     idle: Arc<AtomicUsize>,
@@ -319,7 +327,7 @@ impl Readers {
     pub fn new(sink: Sink, chunk: usize, ready_mark: &'static str, reads: Reads) -> Self {
         let (jobs, queue) = channel();
         let (idle, busy) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let held = Mutex::new(None);
+        let held = Mutex::default();
         let spawned = AtomicUsize::new(0);
         let readers = Self { reads, held, jobs, queue: Arc::new(Mutex::new(queue)), idle, busy, spawned, sink, chunk, ready_mark };
         if reads == Reads::AtOnce {
@@ -331,25 +339,34 @@ impl Readers {
 
     /// Takes over a command's pipes. @param jobs: they.
     fn take(&self, jobs: [Job; 2]) {
-        *self.held() = Some(jobs);
-        if self.reads == Reads::AtOnce {
-            self.start();
+        let mut held = self.held();
+        let is_told = self.reads == Reads::AtOnce || held.told == Some(jobs[0].id);
+        held.jobs = Some(jobs);
+        drop(held);
+        if is_told {
+            self.start_held();
         }
     }
 
-    fn held(&self) -> MutexGuard<'_, Option<[Job; 2]>> {
+    fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Gives threads the pipes of a command, unless they have them already; on a busy machine it may not have begun yet, and they get them as soon as it does. @param id: its number.
+    pub fn start(&self, id: u64) {
+        self.held().told = Some(id);
+        self.start_held();
+    }
+
     /// Gives threads the pipes of the command that runs, unless they have them already.
-    pub fn start(&self) {
-        let jobs = self.held().take();
+    pub fn start_held(&self) {
+        let jobs = self.held().jobs.take();
         jobs.into_iter().flatten().for_each(|job| self.read(job));
     }
 
     /// Reads what a command that is over has written, if no thread has its pipes; one that something still has open goes to a thread then. @returns which of the two are read to their end.
     fn finish(&self) -> [bool; 2] {
-        let Some(jobs) = self.held().take() else { return [false; 2] };
+        let Some(jobs) = self.held().jobs.take() else { return [false; 2] };
         jobs.map(|mut job| {
             let closed = self.read_what_is_there(&mut job);
             if !closed {
@@ -491,7 +508,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    /// Runs a command, and returns what it wrote and how it ended. @param reads: when the readers get its pipes. @param told: when they are told, if they have to be. @param lag: how long a reader takes for each chunk, of `chunk` bytes. @param chunk: that. @param command: the command. @param after: called once the command is over.
+    /// Runs a command, and returns what it wrote and how it ended. @param reads: when the readers get its pipes. @param told: when they are told, if they have to be; before the command begins if that is no time. @param lag: how long a reader takes for each chunk, of `chunk` bytes. @param chunk: that. @param command: the command. @param after: called once the command is over.
     fn run(
         reads: Reads,
         told: Option<Duration>,
@@ -515,9 +532,12 @@ mod tests {
         let outcome = std::thread::scope(|scope| {
             if let Some(told) = told {
                 let readers = &readers;
+                if told.is_zero() {
+                    readers.start(1);
+                }
                 scope.spawn(move || {
                     std::thread::sleep(told);
-                    readers.start();
+                    readers.start(1);
                 });
             }
             runtime.block_on(run_one(Prepared::with_shell(shell, None), Duration::ZERO, &readers, &spawner, call))
@@ -553,9 +573,10 @@ mod tests {
 
     #[test]
     fn a_command_that_fills_a_pipe_goes_on_once_the_readers_are_told() {
-        let told = Some(Duration::from_millis(50));
-        let (text, outcome) = run(Reads::WhenTold, told, Duration::ZERO, 4096, "printf '%0300000d' 5; echo end", || ());
-        assert_eq!((text.len(), &text[text.len() - 6..]), (300_004, &b"05end\n"[..]));
-        assert_eq!((outcome.exit, outcome.pipes_closed), (0, true));
+        for told in [Duration::from_millis(50), Duration::ZERO] {
+            let (text, outcome) = run(Reads::WhenTold, Some(told), Duration::ZERO, 4096, "printf '%0300000d' 5; echo end", || ());
+            assert_eq!((text.len(), &text[text.len() - 6..]), (300_004, &b"05end\n"[..]), "{told:?}");
+            assert_eq!((outcome.exit, outcome.pipes_closed), (0, true));
+        }
     }
 }
