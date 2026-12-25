@@ -174,6 +174,9 @@ jobs:
           persist-credentials: false
       - name: Bash still gives the recorded answers
         run: python3 tools/record_shell.py
+      - name: No built program or other large file is kept in the repository
+        run: |
+          git ls-tree -r -l HEAD | awk '$4 > 4000000 { print "::error::too large to keep: " $5 " (" $4 " bytes)"; bad = 1 } END { exit bad }'
   test:
     name: test
     needs: [test-matrix, bash-answers]

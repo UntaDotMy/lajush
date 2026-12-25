@@ -29,6 +29,7 @@ pub(crate) fn stand() {
             }
         }
     }
+    crate::room::make();
     let_come(before);
 }
 
