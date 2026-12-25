@@ -19,7 +19,7 @@ type H = *mut c_void;
     fn MapViewOfFile(h: H, a: u32, hi: u32, lo: u32, n: usize) -> *mut u8;
     fn UnmapViewOfFile(p: *mut u8) -> i32;
     fn WriteFile(h: H, b: *const u8, n: u32, w: *mut u32, o: H) -> i32;
-    fn TerminateProcess(h: H, c: u32) -> i32;
+    fn CreateIoCompletionPort(h: H, p: H, k: usize, n: u32) -> H; fn GetFileInformationByHandleEx(h: H, c: i32, i: *mut u8, n: u32) -> i32; fn TerminateProcess(h: H, c: u32) -> i32;
     fn GetCurrentProcess() -> H;
 }
 #[link(name = "ntdll")] extern "system" {
@@ -36,7 +36,7 @@ const NEEDS: u32 = 0x0001_0000;
 const READ: u32 = 0x8010_0000;
 const NIL: H = std::ptr::null_mut();
 fn wide(p: &Path) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
-struct Dir { path: PathBuf, h: usize, names: Vec<Vec<u16>> }
+struct Dir { path: PathBuf, h: usize, names: Vec<Vec<u16>>, ids: Vec<Vec<u16>> }
 unsafe fn nt(root: H, w: &[u16], access: u32, share: u32, opt: u32) -> (i32, H) {
     let len = (w.len() * 2) as u16; let u = Ustr { len, max: len, buf: w.as_ptr() };
     let oa = Oa { len: std::mem::size_of::<Oa>() as u32, root, name: &u, attr: 0, sd: std::ptr::null(), qos: std::ptr::null() };
@@ -52,11 +52,11 @@ unsafe fn read(h: H, ev: H, to: *mut u8, most: u32) -> usize {
     if NtReadFile(h, ev, std::ptr::null(), std::ptr::null(), &mut b, to, most, &zero, std::ptr::null()) == 0x103 { NtWaitForSingleObject(ev, 0, std::ptr::null()); }
     b.info
 }
-#[derive(Clone, Copy)] struct Way { name: &'static str, opt: u32, level: u32, exact: bool, later: bool, late_hold: bool }
+#[derive(Clone, Copy)] struct Way { name: &'static str, opt: u32, level: u32, exact: bool, later: bool, late_hold: bool, by_id: bool, port: bool }
 fn run(way: Way, dirs: &[Dir], threads: usize, size: usize) -> (f64, f64) {
     let files: Vec<(usize, usize)> = (0..40).flat_map(|d| (0..50).map(move |f| (d, f))).collect();
     let next = AtomicUsize::new(0); let gate = Barrier::new(threads + 1); let mid = Barrier::new(threads + 1);
-    let (mut a, mut b) = (0.0, 0.0);
+    let (mut a, mut b) = (0.0, 0.0); let port = unsafe { CreateIoCompletionPort(-1isize as H, NIL, 0, 0) } as usize;
     std::thread::scope(|s| {
         let hs: Vec<_> = (0..threads).map(|_| s.spawn(|| unsafe {
             let ev = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()); let mut fixed = vec![1u8; 1 << 16]; let mut texts: Vec<Vec<u8>> = Vec::with_capacity(2000);
@@ -65,7 +65,7 @@ fn run(way: Way, dirs: &[Dir], threads: usize, size: usize) -> (f64, f64) {
             loop {
                 let at = next.fetch_add(16, Ordering::Relaxed); if at >= files.len() { break }
                 for &(d, f) in &files[at..(at + 16).min(files.len())] {
-                    let (s, h) = nt(dirs[d].h as H, &dirs[d].names[f], READ, 7, way.opt | 0x40); assert!(s == 0, "{s:x}");
+                    let (s, h) = if way.by_id { nt(dirs[d].h as H, &dirs[d].ids[f], READ, 7, 0x2040) } else { nt(dirs[d].h as H, &dirs[d].names[f], READ, 7, way.opt | 0x40) }; assert!(s == 0, "{s:x}"); if way.port { assert!(!CreateIoCompletionPort(h, port as H, 0, 0).is_null()); }
                     if way.level != 0 && !way.late_hold { rooms.push(std::mem::zeroed()); let r: *mut Room = rooms.last_mut().unwrap(); sum += hold(h, way.level, r) as usize; }
                     if way.exact { let mut t: Vec<u8> = Vec::with_capacity(size + 1); let n = read(h, ev, t.as_mut_ptr(), size as u32 + 1); t.set_len(n); sum += n; texts.push(t) } else { sum += read(h, ev, fixed.as_mut_ptr(), 1 << 16); }
                     if way.later { kept.push(h as usize) } else { NtClose(h); }
@@ -122,7 +122,8 @@ fn main() { unsafe {
         let path = root.join(format!("module_{f}")); if !is_own { std::fs::create_dir_all(&path).unwrap(); } let mut names = Vec::new();
         for n in 0..50 { let name = format!("file_{n}.rs"); if !is_own { std::fs::write(path.join(&name), &text).unwrap(); } names.push(name.encode_utf16().collect()); }
         let h = CreateFileW(wide(&path).as_ptr(), 0x0010_0001 | 0x20, 7, std::ptr::null(), 3, 0x0200_0000, NIL); assert!(h as isize != -1);
-        dirs.push(Dir { path, h: h as usize, names });
+        let mut ids = Vec::new(); if !is_own { for n in 0..50 { let f = CreateFileW(wide(&path.join(format!("file_{n}.rs"))).as_ptr(), 0x80, 7, std::ptr::null(), 3, 0, NIL); let mut b = [0u16; 12]; assert!(GetFileInformationByHandleEx(f, 18, b.as_mut_ptr().cast(), 24) != 0); NtClose(f); ids.push(b[4..8].to_vec()); } }
+        dirs.push(Dir { path, h: h as usize, names, ids });
     }
     if let Some(own) = own { // a process that ends with so many files open
         let mut n = 0; if own != "none" { for d in &dirs { for f in &d.names { let (s, h) = nt(d.h as H, f, READ, 7, 0x40); assert!(s == 0); if own == "held" { let r = Box::leak(Box::new(std::mem::zeroed())); n += hold(h, 7, r) as usize; } n += 1; } } }
@@ -130,10 +131,10 @@ fn main() { unsafe {
     }
     meaning(&root);
     std::thread::sleep(std::time::Duration::from_secs(3));
-    let w = Way { name: "open read close", opt: 0, level: 0, exact: false, later: false, late_hold: false };
-    let ways = [w, Way { name: "open(reserve) read close", opt: RESERVE, ..w }, Way { name: "open hold read close", level: 7, ..w }, Way { name: "open read>exact close", exact: true, ..w }, Way { name: "open(reserve) read>exact close", opt: RESERVE, exact: true, ..w },
-        Way { name: "open hold read>exact close", level: 7, exact: true, ..w }, Way { name: "open(reserve) read | close", opt: RESERVE, later: true, ..w }, Way { name: "open(reserve) read>exact | close", opt: RESERVE, exact: true, later: true, ..w },
-        Way { name: "open(reserve) read>exact | hold close", opt: RESERVE, level: 7, exact: true, later: true, late_hold: true, ..w }, Way { name: "open hold read>exact | close", level: 7, exact: true, later: true, ..w }];
+    let w = Way { name: "open read close", opt: 0, level: 0, exact: false, later: false, late_hold: false, by_id: false, port: false };
+    let h = Way { name: "open hold read close", level: 7, ..w };
+    let ways = [w, Way { name: "by number: open read close", by_id: true, ..w }, h, Way { name: "by number: open hold read close", by_id: true, ..h }, Way { name: "open read>exact close", exact: true, ..w }, Way { name: "open hold read>exact close", exact: true, ..h },
+        Way { name: "open hold(RW) read>exact close", exact: true, level: 5, ..h }, Way { name: "open hold read>exact | close", exact: true, later: true, ..h }, Way { name: "open port hold read>exact | close", exact: true, later: true, port: true, ..h }, Way { name: "open read>exact | hold close", exact: true, later: true, late_hold: true, ..h }, Way { name: "open read>exact | close", exact: true, later: true, ..w }];
     println!("ms for 2,000 files, best and median of 9 | the best of the later part");
     for way in ways { let mut row = format!("{:<42}", way.name); for threads in [1, 2, 4, 6] { let mut all: Vec<_> = (0..9).map(|_| run(way, &dirs, threads, text.len())).collect(); all.sort_by(|a, b| a.0.total_cmp(&b.0)); let late = all.iter().map(|x| x.1).fold(f64::MAX, f64::min); row += &format!("{:>8.1}{:>5.1} |{:>4.1}", all[0].0, all[4].0, late); } println!("{row}"); }
     let exe = std::env::current_exe().unwrap();
