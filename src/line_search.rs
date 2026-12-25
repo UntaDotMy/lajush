@@ -376,6 +376,69 @@ macro_rules! search {
             });
         }
 
+        /// Where bytes are not 0, one bit for each. @param block: they. @param kinds: the bits of a byte that are looked at.
+        #[target_feature(enable = $features)]
+        #[inline]
+        fn of_kinds(mut block: [Many; PARTS], kinds: Many) -> u64 {
+            let none = all(0);
+            for part in &mut block {
+                *part = same(both(*part, kinds), none);
+            }
+            !bits(block)
+        }
+
+        /// As [`Pairs::next`]. @param pairs: them. @param text: as there. @param at: as there. @param until: as there. @param is_one: as there.
+        #[target_feature(enable = $features)]
+        pub(super) fn next_pair<const IS_STRICT: bool>(
+            pairs: &Pairs<IS_STRICT>,
+            text: &[u8],
+            mut at: usize,
+            until: usize,
+            mut is_one: impl FnMut(usize) -> bool,
+        ) -> Result<usize, usize> {
+            let (letters, signs) = (pairs.letters.each_ref().map(|table| wide(table)), pairs.signs.each_ref().map(|table| wide(table)));
+            let (first, second, word, twice) =
+                (all(Pairs::<true>::FIRST), all(Pairs::<true>::SECOND), all(Pairs::<true>::WORD), all(Pairs::<true>::TWICE));
+            let (key, sign, open) = (all(Pairs::<true>::KEY), all(Pairs::<true>::SIGN), all(Pairs::<true>::OPEN));
+            // @param byte: the one before. @returns whether it is a letter or a digit, and whether a key may end with it.
+            let ends = |byte: u8| (u64::from(pairs.is(0, byte, Pairs::<true>::WORD)), u64::from(pairs.is(1, byte, Pairs::<true>::KEY)));
+            let mut before = at.checked_sub(1).and_then(|last| text.get(last)).map_or((0, 0), |byte| ends(*byte));
+            while at < until && at + BLOCK < text.len() {
+                let block = load(&text[at..]);
+                let mut kinds = block;
+                for part in &mut kinds {
+                    *part = looked_up(*part, letters[0], letters[1]);
+                }
+                let next = text[at + BLOCK];
+                let seconds = of_kinds(kinds, second) >> 1 | u64::from(pairs.is(0, next, Pairs::<true>::SECOND)) << (BLOCK - 1);
+                let mut found = of_kinds(kinds, first) & seconds;
+                if IS_STRICT {
+                    let mut marks = block;
+                    for part in &mut marks {
+                        *part = looked_up(*part, signs[0], signs[1]);
+                    }
+                    let (words, twices, keys) = (of_kinds(kinds, word), of_kinds(kinds, twice), of_kinds(marks, key));
+                    let twices_next = twices >> 1 | u64::from(pairs.is(0, next, Pairs::<true>::TWICE)) << (BLOCK - 1);
+                    found &= !(words << 1 | before.0);
+                    found |= twices & twices_next | of_kinds(marks, open);
+                    found |= of_kinds(marks, sign) & (keys << 1 | before.1 | twices_next);
+                    before = (words >> (BLOCK - 1), keys >> (BLOCK - 1));
+                }
+                while found != 0 {
+                    let place = at + found.trailing_zeros() as usize;
+                    if place >= until {
+                        return Err(until);
+                    }
+                    if is_one(place) {
+                        return Ok(place);
+                    }
+                    found &= found - 1;
+                }
+                at += BLOCK;
+            }
+            Err(at.min(until))
+        }
+
         /// Where so many lines end, or those that there are. @param text: whole lines. @param most: how many. @returns the place behind the last of them, and how many.
         #[target_feature(enable = $features)]
         pub(super) fn lines_until(text: &[u8], most: u64) -> (usize, u64) {
@@ -418,7 +481,7 @@ macro_rules! search {
         }
 
         /// Goes through a text, 64 bytes at a time.
-        /// Blocks in which no row can start are passed over, until that has not helped for some time: then many are looked at in one go. In the first blocks the other places of a row are looked at one by one, which asks for nothing to be made ready. @param rows: what to look for. @param text: whole lines; the last need not have an end. @param take: gets where a block starts, where in it a row does, where its lines end, and, if `COUNTS` is set, how many lines end in what was gone over just before; says what is next.
+        /// Blocks in which no row can start are passed over, until that has not helped for some time, or lines begin with a row one after another: then many are looked at in one go. In the first blocks the other places of a row are looked at one by one, which asks for nothing to be made ready. @param rows: what to look for. @param text: whole lines; the last need not have an end. @param take: gets where a block starts, where in it a row does, where its lines end, and, if `COUNTS` is set, how many lines end in what was gone over just before; says what is next.
         #[target_feature(enable = $features)]
         #[inline]
         fn each_block<const COUNTS: bool>(rows: &[Row], text: &[u8], mut take: impl FnMut(usize, u64, u64, u64) -> Next) {
@@ -485,6 +548,7 @@ macro_rules! search {
                     }
                 } else {
                     (found[0], ends[0]) = block(text, at, 0);
+                    lost += usize::from(!matches!(next, Next::Found) && found[0] != 0);
                 }
                 for (found, ends) in found.iter().zip(&ends).take(if is_dense { BLOCKS } else { 1 }) {
                     next = take(at, *found, *ends, passed);
@@ -1141,6 +1205,88 @@ impl Finder {
         // SAFETY: every processor of this kind has these instructions.
         #[cfg(target_arch = "aarch64")]
         return unsafe { neon::each(&self.0, text, take) };
+    }
+}
+
+/// Two letters in a row that some words begin with, to find these in a text; and where a secret may begin, if it `IS_STRICT`: then no letter or digit stands before the two, and `//`, `--`, `<` and a `:` or `=` behind what may end a key are looked for as well.
+/// Each byte is looked up by its lower and its upper four bits; the kinds that both know are those that it is of.
+pub(crate) struct Pairs<const IS_STRICT: bool> {
+    letters: [[u8; 16]; 2],
+    signs: [[u8; 16]; 2],
+}
+
+impl Pairs<true> {
+    /// What the first letter may be, for `@` to `O` and `P` to DEL each a bit, as all kinds of letters.
+    const FIRST: u8 = 0b11;
+    /// What the second may be.
+    const SECOND: u8 = 0b1100;
+    /// Digits and letters.
+    const WORD: u8 = 0b111_0000;
+    /// `-` and `/`.
+    const TWICE: u8 = 0b1000_0000;
+    /// What a key may end with, or stands behind it.
+    const KEY: u8 = 0b1111;
+    /// `:` and `=`, and what is between them.
+    const SIGN: u8 = 0b1_0000;
+    /// `<`.
+    const OPEN: u8 = 0b10_0000;
+}
+
+impl<const IS_STRICT: bool> Pairs<IS_STRICT> {
+    /// @param first: the first letters, small ones, which stand for both cases. @param second: the second ones. @param keys: what stands before a `:` or `=`.
+    pub(crate) const fn new(first: &[u8], second: &[u8], keys: &[u8]) -> Self {
+        let letters = Self::with([[0; 16]; 2], first, [0, 0, 0b1, 0b10]);
+        let letters = Self::with(letters, second, [0, 0, 0b100, 0b1000]);
+        let letters = Self::with(letters, b"0123456789abcdefghijklmnopqrstuvwxyz", [0, 0b1_0000, 0b10_0000, 0b100_0000]);
+        let letters = Self::with(letters, b"-/", [0b1000_0000, 0, 0, 0]);
+        let signs = Self::with([[0; 16]; 2], keys, [0b100, 0, 0b1, 0b10]);
+        let signs = Self::with(signs, b":;<=", [0, 0b1_0000, 0, 0]);
+        let mut signs = Self::with(signs, b"<", [0, 0b10_0000, 0, 0]);
+        signs[0][9] |= 0b1000;
+        signs[1][0] |= 0b1000;
+        Self { letters, signs }
+    }
+
+    /// Two tables with some more bytes. @param tables: they. @param bytes: the bytes. @param kinds: the bit for those from a space on, from `0`, from `@` and from `P`, the last two for small letters as well.
+    const fn with(mut tables: [[u8; 16]; 2], bytes: &[u8], kinds: [u8; 4]) -> [[u8; 16]; 2] {
+        let mut n = 0;
+        while n < bytes.len() {
+            let row = (bytes[n] >> 4) as usize;
+            let kind = match row {
+                2 | 3 => kinds[row - 2],
+                4..8 => kinds[2 + row % 2],
+                _ => 0,
+            };
+            tables[0][(bytes[n] & 15) as usize] |= kind;
+            tables[1][row] |= kind;
+            if row >= 4 {
+                tables[1][row ^ 2] |= kind;
+            }
+            n += 1;
+        }
+        tables
+    }
+
+    /// Whether a byte is of one of some kinds. @param table: whether they are signs. @param byte: the byte. @param kinds: the kinds.
+    #[inline]
+    fn is(&self, table: usize, byte: u8, kinds: u8) -> bool {
+        let [low, high] = if table == 0 { &self.letters } else { &self.signs };
+        low[usize::from(byte & 15)] & high[usize::from(byte >> 4)] & kinds != 0
+    }
+
+    /// The next place where they stand and that is asked for. @param text: the text. @param at: where to look first; if it is strict not at its start, for the byte before is looked at. @param until: where to stop. @param is_one: whether a place is asked for. @returns the place; or how far there is none, for the last bytes of a text are left.
+    pub(crate) fn next(&self, text: &[u8], at: usize, until: usize, is_one: impl FnMut(usize) -> bool) -> Result<usize, usize> {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            // SAFETY: the processor has these instructions.
+            return unsafe { avx2::next_pair(self, text, at, until, is_one) };
+        }
+        // SAFETY: every processor of this kind has these instructions.
+        #[cfg(target_arch = "x86_64")]
+        return unsafe { sse2::next_pair(self, text, at, until, is_one) };
+        // SAFETY: every processor of this kind has these instructions.
+        #[cfg(target_arch = "aarch64")]
+        return unsafe { neon::next_pair(self, text, at, until, is_one) };
     }
 }
 

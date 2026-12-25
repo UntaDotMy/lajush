@@ -1,10 +1,11 @@
 //! 64 bytes compared at once, as every x86-64 processor can.
 
 use std::arch::x86_64::{
-    __m128i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_min_epu8, _mm_movemask_epi8, _mm_or_si128, _mm_set1_epi8, _mm_sub_epi8,
+    __m128i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_min_epu8, _mm_movemask_epi8, _mm_or_si128, _mm_set1_epi8,
+    _mm_storeu_si128, _mm_sub_epi8,
 };
 
-use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Place, Row, TAIL, Test};
+use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Pairs, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = __m128i;
@@ -75,4 +76,30 @@ fn bits(parts: [Many; PARTS]) -> u64 {
     // @param number: which part of the block.
     let part = |number: usize| u64::from(_mm_movemask_epi8(parts[number]).cast_unsigned()) << (16 * number);
     part(0) | part(1) | part(2) | part(3)
+}
+
+/// @param table: sixteen bytes to look up from.
+#[target_feature(enable = "sse2")]
+#[inline]
+fn wide(table: &[u8; 16]) -> Many {
+    // SAFETY: the table has these 16 bytes, which need not be aligned.
+    unsafe { _mm_loadu_si128(table.as_ptr().cast()) }
+}
+
+/// What two tables have in common for each byte: one by its lower four bits, the other by its upper ones. These processors look one byte up at a time. @param bytes: the bytes. @param low: the one table. @param high: the other.
+#[target_feature(enable = "sse2")]
+#[inline]
+fn looked_up(bytes: Many, low: Many, high: Many) -> Many {
+    // @param many: 16 bytes. @returns them one by one.
+    let apart = |many: Many| {
+        let mut one_by_one = [0; 16];
+        // SAFETY: there is room for these 16 bytes, which need not be aligned.
+        unsafe { _mm_storeu_si128(one_by_one.as_mut_ptr().cast(), many) };
+        one_by_one
+    };
+    let (mut found, low, high): ([u8; 16], [u8; 16], [u8; 16]) = (apart(bytes), apart(low), apart(high));
+    for byte in &mut found {
+        *byte = low[usize::from(*byte & 15)] & high[usize::from(*byte >> 4)];
+    }
+    wide(&found)
 }

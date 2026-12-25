@@ -76,8 +76,7 @@ the numbers.
   - input is read as the filter asks for it and output leaves as it is
     made, so `yes 1 | jq . | head -n 2` ends, and a large file is not held
     in memory (142 MB of JSON lines: 12 MiB, it was 3.1 GiB);
-  - about twice as fast as native jq 1.8.1 on files of a few megabytes, and
-    0.3 ms for a small call through the MCP server, where it took 1.4 ms;
+  - about twice as fast as native jq 1.8.1 on files of a few megabytes;
     `docs/benchmark.md` has the method, and `tools/bench_jq.py` repeats it;
   - `-e`, `halt` and `halt_error` give jq's exit statuses, an output that
     cannot be written is an error with status 2, and a reader that leaves
@@ -315,10 +314,9 @@ the numbers.
   against native bash, as medians of per-round medians with
   interleaved native samples and thresholds set for
   order-of-magnitude regressions rather than runner noise. The table
-  and JSON summary are uploaded as an artifact. Documentation now
-  states that the warm MCP path is the default fast path for agents
-  on Linux and that the cold CLI costs roughly 3 ms more per small
-  command than a new native bash, with the measurement limits.
+  and JSON summary are uploaded as an artifact. `docs/mcp.md`
+  has what a command takes on Linux through the server, over HTTP, with
+  `lajush run` and with lajush as `bash`, next to bash itself.
 
 - Brand logo assets under `site/assets/logo/` (mark, lockup, favicon
   and app icon in light, dark and mono variants), wired into the
@@ -538,8 +536,8 @@ the numbers.
   21 to 46. Each answer is checked against the journal first, so it is never an old
   one, and between searches the memory for it is given back to the system
   (`docs/architecture.md`).
-- Warm MCP calls hand over between two threads instead of six: `true` takes 0.32
-  ms on Linux instead of 0.44, and work that a call leaves in the background goes
+- Warm MCP calls hand over between two threads instead of six: `echo hello` takes
+  0.10 ms on Linux instead of 0.15, and work that a call leaves in the background goes
   on until the server ends, whichever call comes next.
 - The tools for large files are lajush's own now and look at 32 to 64 bytes at a
   time where the processor can: `grep`, `sed`, `awk`, `wc`, `cat -A`, `split`,
@@ -588,8 +586,9 @@ the numbers.
 - `find` asks for a file's status only where a test or an action needs it: over
   `/usr/share`, `find -name '*.txt'` takes 27 ms where v0.0.10 took 66 and GNU's
   `find` takes 33. `ls -la /usr/bin` takes 8 ms instead of 12 (GNU: 7).
-- On Linux the shell starts a program in 1.3 ms instead of 1.8 (bash: 1.2), and
-  40 programs with `&` in 7 ms instead of 45 (bash: 5). It copied its whole
+- On Linux the shell starts 300 programs one after another in 0.31 s instead of
+  1.07 (bash: 0.32), and runs 500 jobs with `&` and `wait` in 32 ms instead of 123
+  (bash: 60). It copied its whole
   memory table for each, which cost more the more jobs there were; now it
   shares the memory with the new process until that has begun, as
   `posix_spawn` does.
@@ -606,7 +605,7 @@ the numbers.
   `'let [a-z]*_1 = '` 56, 16 and 39. Under `-z` the `--` between two groups ends
   with a line end, as GNU's does, and not with a NUL byte.
 - A command that leaves work behind in the background waits for it only while it is
-  at work: `sleep 5 & echo done` answers after 30 ms instead of 200, and what goes
+  at work: `sleep 5 & echo done` answers after 2 ms instead of 200, and what goes
   on working gets 100 ms to say something (`LAJUSH_DRAIN_MS`). Up to four commands
   per processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
   16: what an agent starts mostly waits for something. More than one per
