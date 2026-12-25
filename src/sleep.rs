@@ -105,7 +105,7 @@ pub(crate) fn left(pid: u32) -> Option<Duration> {
         return None;
     }
     let program = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-    if !program.parent().is_some_and(|folder| ["/bin", "/usr/bin"].iter().any(|own| folder.as_os_str() == *own)) {
+    if !is_of_the_system(&program) && std::fs::read_link("/proc/self/exe").ok()? != program {
         return None;
     }
     let time = whole(&words.collect::<Vec<_>>())?;
@@ -117,6 +117,12 @@ pub(crate) fn left(pid: u32) -> Option<Duration> {
     let began = Duration::from_secs(crate::job::process_start_time(pid)?).checked_div(u32::try_from(ticks).ok()?)?;
     let now = Duration::new(now.tv_sec.unsigned_abs(), u32::try_from(now.tv_nsec).ok()?);
     time.checked_sub(now.checked_sub(began)?)
+}
+
+/// Whether a program came with the system, wherever that keeps it: Ubuntu's `/usr/bin/sleep` leads to `/usr/lib/cargo/bin/coreutils/sleep`. What people add themselves is in `/usr/local` or somewhere else. @param program: its file, without links on the way.
+#[cfg(unix)]
+fn is_of_the_system(program: &std::path::Path) -> bool {
+    ["/bin", "/usr", "/nix/store", "/gnu/store"].iter().any(|own| program.starts_with(own)) && !program.starts_with("/usr/local")
 }
 
 /// Whether a process has a pipe as its output or its errors. @param pid: the process.
@@ -241,6 +247,19 @@ mod tests {
         assert_eq!(asked("0x1p-2"), Ask::Wait(Duration::from_millis(250)));
         assert_eq!(asked("1 infinity"), Ask::Never);
         assert_eq!(asked("1e300d"), Ask::Never);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_program_of_a_system_is_known_wherever_it_is_kept() {
+        // @param program: a file.
+        let is_known = |program: &str| is_of_the_system(std::path::Path::new(program));
+        for own in ["/bin/busybox", "/usr/bin/sleep", "/usr/lib/cargo/bin/coreutils/sleep", "/nix/store/0-coreutils-9.12/bin/coreutils"] {
+            assert!(is_known(own), "{own}");
+        }
+        for other in ["/usr/local/bin/sleep", "/home/me/bin/sleep", "/binaries/sleep", "/opt/sleep"] {
+            assert!(!is_known(other), "{other}");
+        }
     }
 
     #[test]

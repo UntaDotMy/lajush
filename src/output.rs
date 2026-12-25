@@ -1,17 +1,21 @@
 //! A command's output as the server keeps it for a reply: cleaned of what a terminal would not show (escape sequences, text that a carriage return overwrites), and held to the [`Room`] a reply has for it.
 //! What a longer output shows, and what becomes of the file that then holds all of it (#54), is in `docs/mcp.md` ("What a reply shows"). Bytes are decoded only at the end, so a character split across chunks is never broken.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
 use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
 use memchr::{memchr, memchr2, memrchr};
 
 use crate::fold::{Fold, Folder};
+use crate::line_search::Pairs;
 
 /// Where cut output is kept whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,6 +314,12 @@ const fn starts() -> [[u32; 2]; 256] {
     table
 }
 
+/// The signs and the first two letters that [`STARTS`] knows, with what a key in [`ENDS`] ends with, and some more: looked for 64 bytes at a time.
+static SECRET_PAIRS: Pairs<true> = Pairs::<true>::new(b"abghnrsxy", b"aefhiklopsu", b"dehlnsty \"'");
+
+/// The first two letters of the words that [`issue`] knows.
+static ISSUE_PAIRS: Pairs<false> = Pairs::<false>::new(b"efpw", b"ar", b"");
+
 /// 1 for each letter and digit, to index [`STARTS`].
 static ALNUM: [u8; 256] = {
     let mut table = [0; 256];
@@ -494,7 +504,7 @@ pub(crate) fn redact_text(text: &str, redact: bool) -> String {
         return text.to_owned();
     }
     let mut redactor = Redactor::default();
-    let mut out = redactor.feed(text.as_bytes());
+    let mut out = redactor.feed(text.as_bytes()).into_owned();
     out.extend_from_slice(&redactor.end());
     String::from_utf8_lossy(&out).into_owned()
 }
@@ -519,13 +529,23 @@ pub(crate) struct Redactor {
 
 impl Redactor {
     /// @param bytes: the next output bytes.
-    pub(crate) fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
-        if self.escape == Escape::None && memchr(0x1b, bytes).is_none() {
-            return self.feed_stripped(bytes);
+    pub(crate) fn feed<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, [u8]> {
+        if self.escape != Escape::None || memchr(0x1b, bytes).is_some() {
+            let mut stripped = Vec::with_capacity(bytes.len());
+            self.strip_escapes(bytes, &mut stripped);
+            return Cow::Owned(self.feed_stripped(&stripped));
         }
-        let mut stripped = Vec::with_capacity(bytes.len());
-        self.strip_escapes(bytes, &mut stripped);
-        self.feed_stripped(&stripped)
+        if matches!(self.state, State::Normal) && self.escapes.is_empty() && self.pending.is_empty() {
+            let limit = tail_hold(bytes).unwrap_or(bytes.len());
+            if next_start(bytes, self.prev, 0, limit) == limit {
+                let (whole, rest) = bytes.split_at(limit);
+                self.prev = whole.last().copied().or(self.prev);
+                self.base += limit;
+                self.pending.extend_from_slice(rest);
+                return Cow::Borrowed(whole);
+            }
+        }
+        Cow::Owned(self.feed_stripped(bytes))
     }
 
     /// @param bytes: output bytes. @param stripped: bytes with escape sequences left out.
@@ -608,19 +628,6 @@ impl Redactor {
 
     /// @param bytes: the next output bytes, escape sequences already left out.
     fn feed_stripped(&mut self, bytes: &[u8]) -> Vec<u8> {
-        if matches!(self.state, State::Normal)
-            && self.escapes.is_empty()
-            && self.pending.is_empty()
-            && !bytes
-                .chunks(1024)
-                .any(|part| part.iter().fold(false, |found, b| found | b.is_ascii_alphabetic() | matches!(b, b'-' | b'/' | b'<')))
-        {
-            if let Some(last) = bytes.last() {
-                self.prev = Some(*last);
-            }
-            self.base += bytes.len();
-            return bytes.to_vec();
-        }
         let mut out = Vec::new();
         let mut bytes = bytes;
         if let State::Swallow(ok) = self.state {
@@ -1295,24 +1302,9 @@ impl Redactor {
         } else {
             1
         };
-        let mut key_end = i;
-        let mut spaces_before = 0;
-        while key_end > 0 && matches!(self.pending[key_end - 1], b' ' | b'\t') && spaces_before <= MAX_SPACES {
-            key_end -= 1;
-            spaces_before += 1;
-        }
-        if spaces_before > MAX_SPACES {
+        let Some((key_end, spaces_before)) = key_before(&self.pending[..i]) else {
             return Hit::No;
-        }
-        if key_end > 0 && matches!(self.pending[key_end - 1], b'"' | b'\'') {
-            key_end -= 1;
-            if key_end > 0 && self.pending[key_end - 1] == b'\\' {
-                key_end -= 1;
-            }
-        }
-        if !ends_as_secret(&self.pending[..key_end]) {
-            return Hit::No;
-        }
+        };
         let mut key_start = key_end;
         while key_start > 0 && key_end - key_start < MAX_KEY && key_byte(self.pending[key_start - 1]) {
             key_start -= 1;
@@ -1711,15 +1703,53 @@ fn label_bytes(bytes: &[u8]) -> bool {
 /// @param bytes: pending output. @param prev: the byte before it. @param from: first offset to test. @param limit: where to stop.
 /// @returns the first offset where a secret, or what stands before one, may start; else `limit`.
 fn next_start(bytes: &[u8], prev: Option<u8>, from: usize, limit: usize) -> usize {
-    let mut before = if from > 0 { Some(bytes[from - 1]) } else { prev }.map_or(0, |b| ALNUM[b as usize]);
-    for (i, pair) in bytes[from..].windows(2).take(limit - from).enumerate() {
-        if STARTS[pair[0] as usize][before as usize & 1] & bit(pair[1]) != 0 {
-            return from + i;
-        }
-        before = ALNUM[pair[0] as usize];
+    // @param at: an offset.
+    let may = |at: usize| may_start(bytes, prev, at);
+    if from == 0 && limit > 0 && may(0) {
+        return 0;
     }
-    let last = bytes.len().max(1) - 1;
-    if last >= from && last < limit && STARTS[bytes[last] as usize][before as usize & 1] != 0 { last } else { limit }
+    match SECRET_PAIRS.next(bytes, from.max(1), limit, may) {
+        Ok(at) => at,
+        Err(at) => (at..limit).find(|&at| may(at)).unwrap_or(limit),
+    }
+}
+
+/// Whether a secret, or what stands before one, may start at a place: most are told by the bytes next to it. @param bytes: pending output. @param prev: the byte before it. @param at: the place.
+#[inline]
+fn may_start(bytes: &[u8], prev: Option<u8>, at: usize) -> bool {
+    let before = if at > 0 { Some(bytes[at - 1]) } else { prev };
+    let starts = STARTS[bytes[at] as usize][usize::from(before.map_or(0, |b| ALNUM[b as usize])) & 1];
+    let Some(&next) = bytes.get(at + 1) else { return starts != 0 };
+    starts & bit(next) != 0
+        && match bytes[at] {
+            b':' if next == b'/' => true,
+            b':' | b'=' => match before {
+                Some(b' ' | b'\t' | b'"' | b'\'') => key_before(&bytes[..at]).is_some(),
+                _ => ends_as_secret(&bytes[..at]),
+            },
+            b'/' | b'-' if next != bytes[at] => false,
+            b'-' if matches!(before, Some(b'-' | b'_')) => bytes.get(at + 5).is_none_or(|b| b.eq_ignore_ascii_case(&b'b')),
+            _ => true,
+        }
+}
+
+/// Where the key ends that a separator follows, and how many spaces are between them, if it may name a secret. @param bytes: what stands before the separator.
+fn key_before(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b' ' | b'\t') {
+        end -= 1;
+        if bytes.len() - end > MAX_SPACES {
+            return None;
+        }
+    }
+    let spaces = bytes.len() - end;
+    if end > 0 && matches!(bytes[end - 1], b'"' | b'\'') {
+        end -= 1;
+        if end > 0 && bytes[end - 1] == b'\\' {
+            end -= 1;
+        }
+    }
+    ends_as_secret(&bytes[..end]).then_some((end, spaces))
 }
 
 /// @param b: one byte.
@@ -1823,9 +1853,12 @@ const SECRET_KEYWORDS: &[&[u8]] = &[
 ];
 
 /// The last two letters of the keywords, by the first of the two: bit N says that a letter with N as its lowest five bits may follow.
-static ENDS: [u32; 256] = ends();
+static ENDS: [u32; 256] = ends(2);
+/// The same for the last letter and the last but two; where that is `_`, a sign or a capital behind it stands for it as well.
+static ENDS_OF_THREE: [u32; 256] = ends(3);
 
-const fn ends() -> [u32; 256] {
+/// @param back: which byte comes first, from the end.
+const fn ends(back: usize) -> [u32; 256] {
     let mut table = [0; 256];
     let lists = [PASSWORD_KEYWORDS, SECRET_KEYWORDS];
     let mut list = 0;
@@ -1833,9 +1866,13 @@ const fn ends() -> [u32; 256] {
         let mut n = 0;
         while n < lists[list].len() {
             let word = lists[list][n];
-            let (first, last) = (word[word.len() - 2], word[word.len() - 1]);
+            let (first, last) = (word[word.len() - back], word[word.len() - 1]);
             table[first as usize] |= bit(last);
             table[first.to_ascii_uppercase() as usize] |= bit(last);
+            if first == b'_' {
+                table[b'-' as usize] |= bit(last);
+                table[b'.' as usize] |= bit(last);
+            }
             n += 1;
         }
         list += 1;
@@ -1843,9 +1880,12 @@ const fn ends() -> [u32; 256] {
     table
 }
 
-/// @param key: what ends with an assignment key. @returns whether the key may be one of the keywords: nearly all others are told by two bytes.
+/// @param key: what ends with an assignment key. @returns whether the key may be one of the keywords: nearly all others are told by three bytes.
+#[inline]
 fn ends_as_secret(key: &[u8]) -> bool {
-    key.last_chunk().is_some_and(|&[first, last]| ENDS[first as usize] & bit(last) != 0)
+    key.last_chunk().is_some_and(|&[third, first, last]| {
+        ENDS[first as usize] & bit(last) != 0 && (first.is_ascii_uppercase() || ENDS_OF_THREE[third as usize] & bit(last) != 0)
+    })
 }
 
 /// @param key: an assignment key.
@@ -2314,9 +2354,68 @@ enum Raw {
     /// Held until it is clear whether a file is needed.
     Held(Vec<u8>, OutputFiles),
     /// Going to a file.
-    File { file: File, path: PathBuf, written: u64, total: u64, cap: u64 },
+    File { file: Keeper, path: PathBuf, written: u64, total: u64, cap: u64 },
     /// The file could not be made or written.
     Failed(String),
+}
+
+/// Writes the file of a long output.
+enum Keeper {
+    /// Here, as it comes.
+    Here(File),
+    /// On a thread of its own, once it is much: what comes next is looked at meanwhile.
+    Beside {
+        parts: SyncSender<Vec<u8>>,
+        /// The memory of parts that are written, to be used again.
+        spare: Receiver<Vec<u8>>,
+        thread: JoinHandle<std::io::Result<()>>,
+    },
+}
+
+impl Keeper {
+    /// How many parts wait to be written at most.
+    const WAITING: usize = 8;
+
+    /// Has another thread write what is still to come, if there can be one. @param file: the file.
+    fn beside(file: File) -> std::io::Result<Self> {
+        let ((parts, coming), (written, spare)) = (sync_channel::<Vec<u8>>(Self::WAITING), channel());
+        let mut theirs = file.try_clone()?;
+        let work = move || {
+            for part in coming {
+                theirs.write_all(&part)?;
+                let _ = written.send(part);
+            }
+            Ok(())
+        };
+        Ok(match std::thread::Builder::new().name("lajush-keeper".into()).spawn(work) {
+            Ok(thread) => Self::Beside { parts, spare, thread },
+            Err(_) => Self::Here(file),
+        })
+    }
+
+    /// @param bytes: what comes next.
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::Here(file) => file.write_all(bytes),
+            Self::Beside { parts, spare, .. } => {
+                let mut part = spare.try_recv().unwrap_or_default();
+                part.clear();
+                part.extend_from_slice(bytes);
+                parts.send(part).map_err(|_| std::io::Error::other("the output's file cannot be written"))
+            }
+        }
+    }
+
+    /// Waits until everything is written.
+    fn end(self) -> std::io::Result<()> {
+        match self {
+            Self::Here(mut file) => file.flush(),
+            Self::Beside { parts, thread, .. } => {
+                drop(parts);
+                thread.join().unwrap_or_else(|_| Err(std::io::Error::other("the output's file cannot be written")))
+            }
+        }
+    }
 }
 
 impl Capped {
@@ -2354,13 +2453,23 @@ impl Capped {
 
     /// @param bytes: bytes the command wrote.
     pub fn push(&mut self, bytes: &[u8]) {
+        let (held, rest) = match memchr(b'\n', bytes) {
+            Some(end) if !self.clean.line.is_empty() => bytes.split_at(end + 1),
+            _ => (&bytes[..0], bytes),
+        };
+        if !held.is_empty() {
+            self.push_part(held);
+        }
+        self.push_part(rest);
+    }
+
+    /// @param bytes: bytes the command wrote. They are not copied where nothing in them is changed and no line's start was held back before.
+    fn push_part(&mut self, bytes: &[u8]) {
         let mut clean = std::mem::take(&mut self.clean);
         if let Some(mut redact) = self.redact.take() {
             let cleaned = clean.feed(bytes);
-            let keep_raw = !matches!(self.raw, Raw::Off);
             let emitted = redact.feed(&cleaned);
             self.keep(&emitted);
-            let emitted = if keep_raw { emitted } else { Vec::new() };
             self.redact = Some(redact);
             self.clean = clean;
             self.raw_push(&emitted);
@@ -2375,6 +2484,13 @@ impl Capped {
     /// @param bytes: bytes for the kept file, raw or redacted as configured.
     fn raw_push(&mut self, bytes: &[u8]) {
         let over = self.cut.is_some();
+        let is_much = matches!(&self.raw, Raw::File { file: Keeper::Here(_), written, .. } if *written > RAW_HOLD as u64);
+        if is_much && let Raw::File { file: Keeper::Here(file), path, written, total, cap } = std::mem::replace(&mut self.raw, Raw::Off) {
+            self.raw = match Keeper::beside(file) {
+                Ok(file) => Raw::File { file, path, written, total, cap },
+                Err(e) => Raw::Failed(e.to_string()),
+            };
+        }
         match &mut self.raw {
             Raw::Held(held, _) => {
                 held.extend_from_slice(bytes);
@@ -2386,14 +2502,23 @@ impl Capped {
                 *total += bytes.len() as u64;
                 let room = usize::try_from(cap.saturating_sub(*written)).unwrap_or(usize::MAX).min(bytes.len());
                 if room > 0 {
-                    match file.write_all(&bytes[..room]) {
+                    match file.write(&bytes[..room]) {
                         Ok(()) => *written += room as u64,
-                        Err(e) => self.raw = Raw::Failed(e.to_string()),
+                        Err(e) => self.fail(&e),
                     }
                 }
             }
             Raw::Off | Raw::Failed(_) => {}
         }
+    }
+
+    /// Gives the file up. @param error: what writing it said; what it said to another thread is more exact.
+    fn fail(&mut self, error: &std::io::Error) {
+        let said = match std::mem::replace(&mut self.raw, Raw::Off) {
+            Raw::File { file, .. } => file.end().err().map(|e| e.to_string()),
+            _ => None,
+        };
+        self.raw = Raw::Failed(said.unwrap_or_else(|| error.to_string()));
     }
 
     /// Moves the held raw bytes to a new file.
@@ -2415,7 +2540,7 @@ impl Capped {
             return;
         }
         keep_under_cap(&files);
-        self.raw = Raw::File { file, path, written: room as u64, total: held.len() as u64, cap: files.file_cap };
+        self.raw = Raw::File { file: Keeper::Here(file), path, written: room as u64, total: held.len() as u64, cap: files.file_cap };
     }
 
     /// Adds cleaned bytes. @param bytes: the bytes.
@@ -2523,7 +2648,7 @@ impl Capped {
         if let Some(mut redact) = self.redact.take() {
             let cleaned = clean.end();
             let keep_raw = !matches!(self.raw, Raw::Off);
-            let mut emitted = redact.feed(&cleaned);
+            let mut emitted = redact.feed(&cleaned).into_owned();
             emitted.extend_from_slice(&redact.end());
             self.keep(&emitted);
             if keep_raw {
@@ -2552,12 +2677,14 @@ impl Capped {
         }
         let mut kept = None;
         let raw = match raw {
-            Raw::File { mut file, path, written, total, .. } => {
-                let _ = file.flush();
-                let text = slashed(&path);
-                kept = Some(KeptFile { path, whole: written == total, cut: self.cut.is_some() });
-                Ok((text, written, total))
-            }
+            Raw::File { file, path, written, total, .. } => match file.end() {
+                Ok(()) => {
+                    let text = slashed(&path);
+                    kept = Some(KeptFile { path, whole: written == total, cut: self.cut.is_some() });
+                    Ok((text, written, total))
+                }
+                Err(e) => Err(e.to_string()),
+            },
             Raw::Failed(e) => Err(e),
             Raw::Off | Raw::Held(..) => Err(String::new()),
         };
@@ -2670,8 +2797,11 @@ const NAMED: usize = 8;
 /// Most bytes of a cut output a summary reads.
 const SUMMARY_SCAN: u64 = 4 * 1024 * 1024;
 
-/// A quoted error or warning line: its number and its text.
-type Quote = (u64, String);
+/// An error or warning line that may be quoted: its number and its bytes, or what is quoted of them if they are more than [`MOST_QUOTED`].
+type Quote = (u64, Vec<u8>);
+
+/// Most bytes of a line that are kept to quote from.
+const MOST_QUOTED: usize = 1024;
 
 /// The lines summing up a cut output, gathered as the output comes, so that
 /// nothing is read back once the command has ended (that read held up the
@@ -2721,42 +2851,95 @@ impl Summary {
 
     /// @param bytes: the next bytes of the stream.
     pub(crate) fn feed(&mut self, mut bytes: &[u8]) {
-        while !self.over && !bytes.is_empty() {
-            let Some(end) = memchr(b'\n', bytes) else {
-                self.partial.extend_from_slice(bytes);
-                self.over = self.read + self.partial.len() as u64 > SUMMARY_SCAN;
-                return;
-            };
+        if self.over {
+            return;
+        }
+        if !self.partial.is_empty()
+            && let Some(end) = memchr(b'\n', bytes)
+        {
             let length = (self.partial.len() + end + 1) as u64;
             if self.read + length > SUMMARY_SCAN {
                 self.over = true;
                 return;
             }
             self.read += length;
-            if self.partial.is_empty() {
-                self.count(&bytes[..end]);
-            } else {
-                let mut whole = std::mem::take(&mut self.partial);
-                whole.extend_from_slice(&bytes[..end]);
-                self.count(&whole);
-            }
+            let mut whole = std::mem::take(&mut self.partial);
+            whole.extend_from_slice(&bytes[..end]);
+            self.count_line(&whole);
             bytes = &bytes[end + 1..];
+        }
+        let room = usize::try_from(SUMMARY_SCAN - self.read).unwrap_or(usize::MAX).min(bytes.len());
+        let whole = if self.partial.is_empty() { memrchr(b'\n', &bytes[..room]).map_or(0, |i| i + 1) } else { 0 };
+        self.count_lines(&bytes[..whole]);
+        self.read += whole as u64;
+        let rest = &bytes[whole..];
+        self.over = memchr(b'\n', rest).is_some() || self.read + (self.partial.len() + rest.len()) as u64 > SUMMARY_SCAN;
+        if !self.over {
+            self.partial.extend_from_slice(rest);
         }
     }
 
-    fn count(&mut self, line: &[u8]) {
+    /// Counts one line. @param line: it, without its end.
+    fn count_line(&mut self, line: &[u8]) {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         self.lines += 1;
+        self.name_file(line);
+        if let Some(is_error) = issue(line) {
+            self.report(line, is_error);
+        }
+    }
+
+    /// Counts whole lines. Those that may report something are found for all of them at once. @param text: the lines.
+    fn count_lines(&mut self, text: &[u8]) {
+        let mut marks = Vec::new();
+        // @param at: where a word may begin. @returns false, to have the next.
+        let take = |at: usize| {
+            if matches!(text.get(at + 2).map_or(b'r', u8::to_ascii_lowercase), b'r' | b'n' | b't' | b'i') {
+                marks.push(at);
+            }
+            false
+        };
+        let (Ok(last) | Err(last)) = ISSUE_PAIRS.next(text, 0, text.len(), take);
+        marks.extend(last..text.len());
+        let (mut from, mut marks) = (0, marks.into_iter().peekable());
+        // @param from: where a line begins. @returns where the next colon is, or the end.
+        let next_colon = |from: usize| memchr(b':', &text[from..]).map_or(text.len(), |at| from + at);
+        let mut colon = next_colon(0);
+        for end in memchr::memchr_iter(b'\n', text) {
+            let line = text[from..end].strip_suffix(b"\r").unwrap_or(&text[from..end]);
+            let here = std::iter::from_fn(|| marks.next_if(|at| *at < end)).map(|at| at - from).filter(|at| *at < line.len());
+            let report = issue_at(line, here);
+            while marks.next_if(|at| *at <= end).is_some() {}
+            if colon < from {
+                colon = next_colon(from);
+            }
+            self.lines += 1;
+            if colon < end {
+                self.name_file(line);
+            }
+            if let Some(is_error) = report {
+                self.report(line, is_error);
+            }
+            from = end + 1;
+        }
+    }
+
+    /// Counts the file that a line begins with, if it does. @param line: the line, without its end.
+    fn name_file(&mut self, line: &[u8]) {
         if let Some(name) = file_named(line) {
             self.named += 1;
             let first = self.files.len();
-            self.files.entry(name.to_vec()).or_insert((first, 0)).1 += 1;
+            match self.files.get_mut(name) {
+                Some((_, count)) => *count += 1,
+                None => drop(self.files.insert(name.to_vec(), (first, 1))),
+            }
         }
-        let (count, quotes) = match issue(line) {
-            Some(true) => (&mut self.errors, &mut self.error_lines),
-            Some(false) => (&mut self.warnings, &mut self.warning_lines),
-            None => return,
-        };
+    }
+
+    /// @param line: a line, without its end. @param is_error: whether it is an error, or else a warning.
+    fn report(&mut self, line: &[u8], is_error: bool) {
+        let (count, quotes) =
+            if is_error { (&mut self.errors, &mut self.error_lines) } else { (&mut self.warnings, &mut self.warning_lines) };
         *count += 1;
         if quotes.len() >= CANDIDATES {
             // Thin to every other candidate: the ones kept still span the
@@ -2767,25 +2950,24 @@ impl Summary {
                 at % 2 == 1
             });
         }
-        let shown: String = String::from_utf8_lossy(line).trim().chars().take(160).collect();
-        quotes.push((self.lines, shown));
+        let line = if line.len() > MOST_QUOTED { quoted(line).into_bytes() } else { line.to_vec() };
+        quotes.push((self.lines, line));
     }
 
-    /// The summary lines, quoting from the lines `cut` (first and last,
-    /// counted from 1) when the reply leaves lines out. With `None` every
-    /// quoted line is shown: the byte-cut case, as CLI `run` cuts by bytes.
+    /// The summary lines. @param cut: the lines that the reply leaves out, the first and the last of them, counted from 1: only from these are any quoted.
+    /// With `None` every quoted line is shown: the byte-cut case, as CLI `run` cuts by bytes.
     pub(crate) fn render(mut self, cut: Option<(u64, u64)>) -> String {
         if !self.over && !self.partial.is_empty() {
             let line = std::mem::take(&mut self.partial);
             self.read += line.len() as u64 + 1;
-            self.count(&line);
+            self.count_line(&line);
         }
         let scope = if self.over { format!(" (first {} bytes read)", self.read) } else { String::new() };
         // Errors first; warnings fill only the slots errors leave (#54).
-        let mut quoted = spread(self.error_lines, cut, QUOTED);
-        let mut warning_lines = spread(self.warning_lines, cut, QUOTED - quoted.len());
-        quoted.append(&mut warning_lines);
-        quoted.sort_unstable_by_key(|&(number, _)| number);
+        let mut quotes = spread(self.error_lines, cut, QUOTED);
+        let mut warning_lines = spread(self.warning_lines, cut, QUOTED - quotes.len());
+        quotes.append(&mut warning_lines);
+        quotes.sort_unstable_by_key(|&(number, _)| number);
         let mut out = String::new();
         // One file is enough: a cut output whose lines mostly name a
         // single file (one-file grep, one-file compiler run) still names
@@ -2807,7 +2989,7 @@ impl Summary {
             let kinds = [(errors, "error"), (warnings, "warning")];
             let counts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|&(n, w)| count(n, w)).collect();
             out.push_str(&format!("[summary: {}{scope}]\n", counts.join(", ")));
-            out.extend(quoted.into_iter().map(|(number, shown)| format!("[line {number}: {shown}]\n")));
+            out.extend(quotes.into_iter().map(|(number, line)| format!("[line {number}: {}]\n", quoted(&line))));
         }
         out
     }
@@ -2854,19 +3036,33 @@ fn spread(quotes: Vec<Quote>, cut: Option<(u64, u64)>, limit: usize) -> Vec<Quot
     chosen.into_iter().map(|i| pool[i].clone()).collect()
 }
 
+/// What is quoted of a line. @param line: the line.
+fn quoted(line: &[u8]) -> String {
+    String::from_utf8_lossy(line).trim().chars().take(160).collect()
+}
+
 /// The file a line starts with, as in `src/a.rs:12:…`: a name with no spaces holding a `.` or `/`, before a `:`; a drive letter's colon is part of the name. @param line: the line.
 /// A name whose segment after the last `.` is all ASCII digits is not a file: it is an IP address (`192.168.1.1`), a dotted date (`2026.12.13`) or a version (`1.2.3`). Real files with an all-digit last segment (`data.001`, `libfoo.so.1`) are refused too: rare in grep and compiler output, and far cheaper than summarising every one-server log as "1 file". A hostname still passes (`server01.example.com`, segment `com` is not digits): this rule does not fix hostnames.
 pub(crate) fn file_named(line: &[u8]) -> Option<&[u8]> {
-    // @param from: where to look from.
-    let colon = |from: usize| memchr(b':', &line[from..]).map(|i| from + i);
+    let mut is_path = false;
+    // @param from: where to look from. @returns where the first word from there ends, if it ends with a colon: a name has no spaces.
+    let mut colon = |from: usize| {
+        for (end, byte) in line.iter().enumerate().skip(from) {
+            match byte {
+                b':' => return Some(end),
+                b' ' | b'\t' => return None,
+                b'.' | b'/' | b'\\' => is_path = true,
+                _ => {}
+            }
+        }
+        None
+    };
     let mut end = colon(0)?;
     if end == 1 && matches!(line.get(2), Some(b'/' | b'\\')) {
         end = colon(2)?;
     }
     let name = &line[..end];
-    let spaced = name.iter().any(|&b| b == b' ' || b == b'\t');
-    let plain = !name.is_empty() && !spaced && name.iter().any(|&b| matches!(b, b'.' | b'/' | b'\\'));
-    if !plain {
+    if !is_path {
         return None;
     }
     // The segment after the last dot: all digits means an address, a date
@@ -2898,6 +3094,11 @@ fn level_at(line: &[u8], i: usize, level: &[u8]) -> bool {
 /// Whether a line reports an error (`Some(true)`) or a warning (`Some(false)`), as compilers, test runners, tools and logs print them.
 /// A line holding both is an error; a name such as `error::Kind` is neither. @param line: the line.
 pub(crate) fn issue(line: &[u8]) -> Option<bool> {
+    issue_at(line, 0..line.len())
+}
+
+/// As [`issue`]. @param line: the line. @param places: where a word that tells may begin.
+fn issue_at(line: &[u8], places: impl Iterator<Item = usize>) -> Option<bool> {
     // @param i: where to look. @param words: what may stand there, in either case.
     let any = |i: usize, words: [&[u8]; 2]| {
         words.iter().any(|word| {
@@ -2906,8 +3107,8 @@ pub(crate) fn issue(line: &[u8]) -> Option<bool> {
         })
     };
     let mut warns = false;
-    for (i, b) in line.iter().enumerate() {
-        match b {
+    for i in places {
+        match line[i] {
             b'e' | b'E' if any(i, [b"error:", b"error["]) || level_at(line, i, b"ERROR") => return Some(true),
             b'p' | b'P' if any(i, [b"panicked at"; 2]) => return Some(true),
             b'f' | b'F' if any(i, [b"fatal:"; 2]) || line[i..].starts_with(b"FAILED") => return Some(true),
@@ -2995,7 +3196,15 @@ struct Cleaner {
 
 impl Cleaner {
     /// @param bytes: the next output bytes.
-    fn feed(&mut self, mut bytes: &[u8]) -> Vec<u8> {
+    fn feed<'a>(&mut self, mut bytes: &'a [u8]) -> Cow<'a, [u8]> {
+        if self.escape == Escape::None && !self.cr && self.line.is_empty() && memchr2(0x1b, b'\r', bytes).is_none() {
+            let whole = memrchr(b'\n', bytes).map_or(0, |i| i + 1);
+            if bytes.len() - whole > LINE_HOLD {
+                return Cow::Borrowed(bytes);
+            }
+            self.line.extend_from_slice(&bytes[whole..]);
+            return Cow::Borrowed(&bytes[..whole]);
+        }
         let mut out = Vec::new();
         loop {
             if self.escape == Escape::None && !self.cr {
@@ -3016,7 +3225,7 @@ impl Cleaner {
             out.extend_from_slice(&self.line);
             self.line.clear();
         }
-        out
+        Cow::Owned(out)
     }
 
     /// @param b: one byte; @param out: cleaned bytes so far.
@@ -3699,6 +3908,95 @@ mod tests {
         let _ = std::fs::remove_dir_all(&files.dir);
     }
 
+    /// Texts of words, signs, keys and secrets behind one another in no order. @param seed: which text. @param words: what it is made of.
+    fn mixed(seed: u64, words: &[&str]) -> String {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut text = String::new();
+        for _ in 0..400 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            text.push_str(words[usize::try_from(state % words.len() as u64).unwrap()]);
+        }
+        text
+    }
+
+    /// 64 bytes at a time as one by one, and at once as in pieces.
+    #[test]
+    fn secrets_are_found_wherever_they_stand_in_a_block() {
+        let tokens: Vec<String> =
+            PREFIXES.iter().map(|(prefix, ..)| String::from_utf8_lossy(prefix).into_owned() + &"A1B2C3D4".repeat(5)).collect();
+        let mut words: Vec<&str> = tokens.iter().map(String::as_str).collect();
+        words.extend(
+            "a|the|Basic |bearer |Authorization: |status=200|ms=9|user=u1| password = |\"api_key\": \"|token=|q9Zx7Lm2Pq8Rt5Vw3|--token |--|-----|-|/|//|https://me:pw12345@host/|<password>|</password>|<b>|\n|\n| | |,|\"|'|\\|:|::|=|==|é"
+                .split('|'),
+        );
+        for seed in 1..300 {
+            let text = mixed(seed, &words);
+            let bytes = text.as_bytes();
+            let mut from = 0;
+            for at in (0..bytes.len()).filter(|&at| may_start(bytes, None, at)).chain([bytes.len()]) {
+                assert_eq!(next_start(bytes, None, from, bytes.len()), at, "{from}: {text}");
+                from = at + 1;
+            }
+            let mut redact = Redactor { pending: bytes.to_vec(), ..Redactor::default() };
+            for at in (0..bytes.len()).filter(|&at| !may_start(bytes, None, at)) {
+                for last in [false, true] {
+                    assert!(matches!(redact.hit(at, last), Hit::No), "{at}: {text}");
+                }
+            }
+        }
+        for token in &tokens {
+            let text = format!("{}{token} {}", " .".repeat(50), " .".repeat(50));
+            assert!(redact_text(&text, true).contains("[redacted]"), "{token}");
+        }
+    }
+
+    /// The file of a long output holds all of it in order, whoever writes it.
+    #[test]
+    fn a_long_output_is_kept_whole() {
+        let files = files_in("kept_whole");
+        // @param number: which line it is.
+        let line = |number: usize| format!("line {number} of many, and some more of it\n");
+        let text: String = (0..150_000).map(line).collect();
+        let mut stream = Capped::with_files(Room::new(4000), &files);
+        for piece in text.as_bytes().chunks(65_536) {
+            stream.push(piece);
+        }
+        let (shown, kept) = stream.finish_kept();
+        let kept = kept.unwrap();
+        assert!(kept.whole && kept.cut && shown.contains("of 150000 cut"), "{shown}");
+        assert!(std::fs::read(&kept.path).unwrap() == text.as_bytes());
+        forget(&kept.path);
+        std::fs::remove_dir_all(&files.dir).unwrap();
+    }
+
+    /// The lines of a text told at once are those told one by one.
+    #[test]
+    fn reports_are_counted_wherever_they_stand_in_a_block() {
+        let words: Vec<&str> =
+            "error: |error::|ERROR |ERROR=0 |x error[E1]|Fatal: |FAILED|panicked at|warning: |WARN |WARNING|warned|err|we|parse|src/a.rs:1: |a b:|C:/x.c:2: |10.0.0.1: |\r\n|\n|\n|\n| ok |"
+                .split('|')
+                .collect();
+        for seed in 1..300 {
+            let text = mixed(seed, &words);
+            let (mut at_once, mut one_by_one, mut in_pieces) = (Summary::new(), Summary::new(), Summary::new());
+            at_once.feed(text.as_bytes());
+            for line in text.split_inclusive('\n') {
+                match line.strip_suffix('\n') {
+                    Some(line) => one_by_one.count_line(line.as_bytes()),
+                    None => one_by_one.partial = line.as_bytes().to_vec(),
+                }
+            }
+            for piece in text.as_bytes().chunks(33) {
+                in_pieces.feed(piece);
+            }
+            let at_once = at_once.render(None);
+            assert_eq!(at_once, one_by_one.render(None), "{text}");
+            assert_eq!(at_once, in_pieces.render(None), "{text}");
+        }
+    }
+
     /// #54: kept files survive the server; a later sweep removes ones older
     /// than a day and, past the total cap, the oldest first, but never one
     /// that is not lajush's.
@@ -3890,12 +4188,12 @@ mod tests {
         let text = "password: string\nAuthorization: Bearer authentication\nBasic authentication is required\nBasic configuration guide\nBearer authentication is required\ntoken=abc123\nmonkey=Abc123456789\nhttps://example.com:8080/path@other.example\nhttps://example.com/@user\ngit@github.com:org/repo.git\nlet password = get_password();\nlet password = user_password;\nlet token = access_token_value;\nsecret: required\nsession=abc\n";
         assert_eq!(redacted(&[text.as_bytes()]), text);
         let mut redact = Redactor::default();
-        assert_eq!(redact.feed(b"hello-world"), b"");
-        assert_eq!(redact.feed(b" hello\n"), b"hello-world hello\n");
+        assert_eq!(*redact.feed(b"hello-world"), b""[..]);
+        assert_eq!(*redact.feed(b" hello\n"), b"hello-world hello\n"[..]);
         let mut redact = Redactor::default();
-        assert_eq!(redact.feed(b"API_KEY"), b"");
+        assert_eq!(*redact.feed(b"API_KEY"), b""[..]);
         let out = redact.feed(b"=Abc123456789xyz\n");
-        assert_eq!(String::from_utf8(out).unwrap(), "API_KEY=[redacted]\n");
+        assert_eq!(String::from_utf8_lossy(&out), "API_KEY=[redacted]\n");
     }
 
     #[test]

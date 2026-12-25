@@ -1,11 +1,11 @@
 //! 64 bytes compared at once, as every 64-bit ARM processor can.
 
 use std::arch::aarch64::{
-    uint8x16_t, vandq_u8, vceqq_u8, vcleq_u8, vdupq_n_u8, vgetq_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8, vpaddq_u8, vreinterpretq_u64_u8,
-    vsubq_u8,
+    uint8x16_t, vandq_u8, vceqq_u8, vcleq_u8, vdupq_n_u8, vgetq_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8, vpaddq_u8, vqtbl1q_u8,
+    vreinterpretq_u64_u8, vshrq_n_u8, vsubq_u8,
 };
 
-use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Place, Row, TAIL, Test};
+use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Pairs, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = uint8x16_t;
@@ -81,4 +81,19 @@ fn bits(parts: [Many; PARTS]) -> u64 {
     let part = |number: usize| vandq_u8(parts[number], bits);
     let halves = vpaddq_u8(vpaddq_u8(part(0), part(1)), vpaddq_u8(part(2), part(3)));
     vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(halves, halves)))
+}
+
+/// @param table: sixteen bytes to look up from.
+#[target_feature(enable = "neon")]
+#[inline]
+fn wide(table: &[u8; 16]) -> Many {
+    // SAFETY: the table has these 16 bytes.
+    unsafe { vld1q_u8(table.as_ptr()) }
+}
+
+/// What two tables have in common for each byte: one by its lower four bits, the other by its upper ones. @param bytes: the bytes. @param low: the one table. @param high: the other.
+#[target_feature(enable = "neon")]
+#[inline]
+fn looked_up(bytes: Many, low: Many, high: Many) -> Many {
+    vandq_u8(vqtbl1q_u8(low, vandq_u8(bytes, all(15))), vqtbl1q_u8(high, vshrq_n_u8::<4>(bytes)))
 }

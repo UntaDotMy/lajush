@@ -100,7 +100,7 @@ impl Fresh {
 /// The next state of any volume.
 static STATES: AtomicU64 = AtomicU64::new(0);
 
-/// What a search for a program looks at on a volume, by the numbers that all of that has there.
+/// What a search for a program looks at on a volume, or one for files of rules, by the numbers that all of that has there.
 #[derive(Default)]
 pub(super) struct Way {
     /// All that is on the way to the folders of `PATH`.
@@ -109,20 +109,24 @@ pub(super) struct Way {
     pub(super) folders: HashSet<Id, FixedState>,
     /// The last that is there on the way to one that is not.
     pub(super) gaps: HashSet<Id, FixedState>,
+    /// The same where the name that is not there begins with a dot: other names do not matter.
+    pub(super) dotted: HashSet<Id, FixedState>,
 }
 
 impl Way {
     /// Whether a search may find something else after a change. @param change: what the journal says.
     fn is_hit(&self, change: &Change) -> bool {
+        let is_new = change.reason & (reason::MADE | reason::RENAMED) != 0;
         self.ids.contains(&change.id)
             || self.folders.contains(&change.parent)
-            || (change.reason & (reason::MADE | reason::RENAMED) != 0 && self.gaps.contains(&change.parent))
-            || (change.reason & reason::NAMES != 0 && !self.folders.is_empty())
+            || (is_new && self.gaps.contains(&change.parent))
+            || (is_new && change.is_dotted && self.dotted.contains(&change.parent))
+            || (change.reason & reason::NAMES != 0 && !(self.folders.is_empty() && self.gaps.is_empty() && self.dotted.is_empty()))
     }
 
     /// @param id: something on the volume.
     fn holds(&self, id: Id) -> bool {
-        [&self.ids, &self.folders, &self.gaps].iter().any(|all| all.contains(&id))
+        [&self.ids, &self.folders, &self.gaps, &self.dotted].iter().any(|all| all.contains(&id))
     }
 
     /// @param other: what counts too.
@@ -130,6 +134,7 @@ impl Way {
         self.ids.extend(other.ids);
         self.folders.extend(other.folders);
         self.gaps.extend(other.gaps);
+        self.dotted.extend(other.dotted);
     }
 }
 

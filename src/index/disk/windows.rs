@@ -346,16 +346,20 @@ fn records(from: &[u8], each: &mut dyn FnMut(Change)) -> Option<()> {
     let mut at = size_of::<i64>();
     while at < from.len() {
         let head: USN_RECORD_COMMON_HEADER = plain(from, at)?;
+        // @param offset: where the name is in the record. @param length: how long it is.
+        let is_dotted =
+            |offset: u16, length: u16| length >= 2 && from.get(at + usize::from(offset)..).is_some_and(|name| name.starts_with(b".\0"));
         let change = match head.MajorVersion {
             2 => {
                 let record: USN_RECORD_V2 = plain(from, at)?;
-                Change { id: record.FileReferenceNumber.into(), parent: record.ParentFileReferenceNumber.into(), reason: record.Reason }
+                let [id, parent] = [record.FileReferenceNumber, record.ParentFileReferenceNumber].map(Id::from);
+                Change { id, parent, reason: record.Reason, is_dotted: is_dotted(record.FileNameOffset, record.FileNameLength) }
             }
             3 => {
                 let record: USN_RECORD_V3 = plain(from, at)?;
                 let [id, parent] =
                     [record.FileReferenceNumber, record.ParentFileReferenceNumber].map(|id| Id::from_le_bytes(id.Identifier));
-                Change { id, parent, reason: record.Reason }
+                Change { id, parent, reason: record.Reason, is_dotted: is_dotted(record.FileNameOffset, record.FileNameLength) }
             }
             _ => return None,
         };

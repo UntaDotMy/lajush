@@ -424,7 +424,10 @@ fn find<SE: ShellExtensions>(
             }
             !is_out
         };
-        let below = crate::walk::below(&root.path, Some(data), &how, Plan { threads, want: Want::All, prune: false }, wanted);
+        // @param book: a file. @returns whether it holds nothing of what is looked for, once it is known that any was passed over for that: rules need not be asked of such a file then.
+        let is_out = |book: &Book| needed.is_some_and(|needed| passed_over.load(Ordering::Relaxed) && book.lacks(needed));
+        let plan = Plan { threads, want: Want::All, prune: false };
+        let below = crate::walk::below_but(&root.path, Some(data), &how, plan, wanted, is_out);
         for (minor, e) in &below.errors {
             found.errored |= !minor;
             if !o.no_messages && !(*minor && o.no_ignore_messages) {

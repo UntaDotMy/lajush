@@ -1,11 +1,11 @@
 //! 64 bytes compared at once, as most x86-64 processors can.
 
 use std::arch::x86_64::{
-    __m256i, _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_min_epu8, _mm256_movemask_epi8, _mm256_or_si256,
-    _mm256_set1_epi8, _mm256_sub_epi8,
+    __m256i, _mm_loadu_si128, _mm256_and_si256, _mm256_broadcastsi128_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_min_epu8,
+    _mm256_movemask_epi8, _mm256_or_si256, _mm256_set1_epi8, _mm256_shuffle_epi8, _mm256_srli_epi16, _mm256_sub_epi8,
 };
 
-use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Place, Row, TAIL, Test};
+use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Pairs, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = __m256i;
@@ -76,4 +76,21 @@ fn bits(parts: [Many; PARTS]) -> u64 {
     // @param number: which part of the block.
     let part = |number: usize| u64::from(_mm256_movemask_epi8(parts[number]).cast_unsigned()) << (32 * number);
     part(0) | part(1)
+}
+
+/// @param table: sixteen bytes to look up from.
+#[target_feature(enable = "avx2")]
+#[inline]
+fn wide(table: &[u8; 16]) -> Many {
+    // SAFETY: the table has these 16 bytes, which need not be aligned.
+    _mm256_broadcastsi128_si256(unsafe { _mm_loadu_si128(table.as_ptr().cast()) })
+}
+
+/// What two tables have in common for each byte: one by its lower four bits, the other by its upper ones. @param bytes: the bytes. @param low: the one table. @param high: the other.
+#[target_feature(enable = "avx2")]
+#[inline]
+fn looked_up(bytes: Many, low: Many, high: Many) -> Many {
+    let four = all(15);
+    let upper = _mm256_and_si256(_mm256_srli_epi16::<4>(bytes), four);
+    _mm256_and_si256(_mm256_shuffle_epi8(low, _mm256_and_si256(bytes, four)), _mm256_shuffle_epi8(high, upper))
 }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::block::Filling;
-use super::routes::{Routes, recall};
+use super::routes::{Routes, recall, remembered_on};
 use super::volume::reason;
 use super::*;
 use brush_core::pathsearch::{Outcome, Wanted};
@@ -37,7 +37,8 @@ impl Disk for Fake {
     fn step(&self, path: &Path) -> Option<Step> {
         let told = locked(self.0);
         let link = told.links.get(path).map(|(id, target)| Step::Link(7, *id, target.clone()));
-        Some(link.or_else(|| told.folders.get(path).map(|(id, _)| Step::Here(7, *id))).unwrap_or(Step::Nothing))
+        let id = told.folders.get(path).map(|(id, _)| id).or_else(|| told.files.get(path).map(|(id, _)| id));
+        Some(link.or_else(|| id.map(|id| Step::Here(7, *id))).unwrap_or(Step::Nothing))
     }
 
     /// @param _folder: any on it.
@@ -111,7 +112,7 @@ fn search(disk: &'static Fake, volumes: &Volumes, meanwhile: impl FnOnce()) -> (
 
 /// Has the journal tell of a change. @param disk: the disk. @param id: what changed. @param parent: where it is. @param reason: how.
 fn tell(disk: &Fake, id: Id, parent: Id, reason: u32) {
-    locked(disk.0).changes.push(Change { id, parent, reason });
+    locked(disk.0).changes.push(Change { id, parent, reason, is_dotted: false });
 }
 
 #[test]
@@ -428,4 +429,58 @@ fn what_is_found_while_something_changes_is_not_kept() {
     assert_eq!(shell.needed(&["one"]), 1);
     locked(shell.disk.0).is_gone = true;
     assert_eq!(shell.needed(&["one"]), 2);
+}
+
+#[test]
+fn what_comes_of_files_is_kept_until_one_of_them_changes() {
+    let shell = Shell::new();
+    locked(shell.disk.0).files.insert(Shell::path("two/.rules"), (8, "text"));
+    let files = ["two/.rules", "two/bin/.rules", "three/none", "three/none/.rules", "now/.rules"];
+    let memos = Mutex::default();
+    // @param key: what else it depends on. @param is_lasting: whether it may be kept. @returns how often it is made until it is kept, of ten times.
+    let made = |key: u8, is_lasting: bool| {
+        let made = std::cell::Cell::new(0);
+        for turn in 1..=10 {
+            let paths = || files.iter().map(|at| Shell::path(at)).collect();
+            // @param _is_kept: whether it is wanted for longer.
+            let make = |_is_kept: bool| {
+                made.set(turn);
+                ("rules", is_lasting)
+            };
+            assert_eq!(remembered_on(shell.disk, &shell.volumes, &memos, key, paths, make), "rules");
+        }
+        made.get()
+    };
+    assert_eq!((made(1, true), made(1, true), made(2, true), made(1, true)), (2, 0, 2, 0));
+    assert_eq!((made(3, false), made(3, false)), (10, 10));
+    // @param change: what the journal says, and whether the name begins with a dot. @returns whether it is made again.
+    let is_heard = |change: (Id, Id, u32, bool)| {
+        let (id, parent, reason, is_dotted) = change;
+        locked(shell.disk.0).changes.push(Change { id, parent, reason, is_dotted });
+        let needed = made(1, true);
+        assert!(needed <= 2, "{needed}");
+        needed > 0
+    };
+    for change in [
+        (8, 3, reason::TEXT, true),
+        (8, 3, reason::REMOVED, true),
+        (3, 1, reason::RENAMED, false),
+        (6, 1, reason::LINK, false),
+        (90, 4, reason::MADE, true),
+        (90, 4, reason::RENAMED, true),
+        (90, 5, reason::MADE, false),
+        (90, 91, reason::NAMES, false),
+    ] {
+        assert!(is_heard(change), "{change:?}");
+    }
+    for change in [
+        (90, 4, reason::MADE, false),
+        (90, 4, reason::TEXT, true),
+        (90, 3, reason::MADE, true),
+        (90, 2, reason::MADE, true),
+        (90, 1, reason::MADE, true),
+        (90, 5, reason::TEXT, false),
+    ] {
+        assert!(!is_heard(change), "{change:?}");
+    }
 }

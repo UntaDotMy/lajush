@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use block::{Bytes, Filling};
 use routes::Step;
+pub(crate) use routes::{Memo, remembered};
 pub(crate) use shelf::{Book, Names, Shelf, number};
 use sign::Sign;
 pub(crate) use sign::needed;
@@ -207,6 +208,8 @@ struct Change {
     id: Id,
     parent: Id,
     reason: u32,
+    /// Whether its name begins with a dot.
+    is_dotted: bool,
 }
 
 /// The change journal of a volume, from some place on.

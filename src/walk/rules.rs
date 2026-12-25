@@ -5,10 +5,12 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 use ignore::overrides::Override;
 use ignore::types::Types;
 use ignore::{Error, Match, WalkBuilder};
+
+use crate::index::{Memo, remembered};
 
 /// Says of a folder that nothing in it is wanted, nor the folder itself.
 type Skip = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
@@ -122,6 +124,13 @@ impl How {
             walk.add_ignore(file);
         }
         walk
+    }
+
+    /// Reads the user's own rules, if there are any.
+    fn global(&self) -> Option<Arc<Gitignore>> {
+        let mut builder = GitignoreBuilder::new(&self.cwd);
+        let _ = builder.case_insensitive(self.ignore_case);
+        Some(builder.build_global().0).filter(|rules| !rules.is_empty()).map(Arc::new)
     }
 
     /// Reads one file of rules. @param dir: the folder that they are for. @param file: the file. @param faults: gets what is wrong with it. @returns the rules, if there are any.
@@ -302,8 +311,98 @@ pub(super) struct Common<'a> {
     /// The folder that is walked, and where it really is: that is what the rules above it are for.
     root: &'a Path,
     real: Option<PathBuf>,
+    /// The rules in the folder that is walked, if they are known already.
+    own: Option<Arc<Level>>,
     /// The user's own rules, read once a repository is there that they count in.
     global: OnceLock<Option<Arc<Gitignore>>>,
+}
+
+/// What the rules in and above a folder come from besides the files that hold them.
+#[derive(Clone, PartialEq, Eq)]
+struct Ground {
+    root: PathBuf,
+    cwd: PathBuf,
+    named: Option<&'static str>,
+    /// Those of [`How`], in its order.
+    flags: [bool; 7],
+}
+
+/// The rules in and above a folder, and the user's own.
+#[derive(Clone, Default)]
+struct Above {
+    real: Option<PathBuf>,
+    level: Option<Arc<Level>>,
+    own: Option<Arc<Level>>,
+    global: Option<Option<Arc<Gitignore>>>,
+    fault: Option<Error>,
+}
+
+/// These for the folders that were walked last.
+static GROUNDS: Mutex<Vec<Memo<Ground, Above>>> = Mutex::new(Vec::new());
+
+impl Above {
+    /// Reads the rules above a folder. @param how: how to walk. @param root: the folder.
+    fn read(how: &How, root: &Path) -> Self {
+        let real = root.canonicalize().ok();
+        let mut faults = Faults::default();
+        let mut level = None;
+        for above in real.iter().flat_map(|real| real.ancestors().skip(1)).collect::<Vec<_>>().into_iter().rev() {
+            let (mut next, fault) = Level::read(how, above, Signs::above(above, how), level.as_ref());
+            faults.add(fault);
+            next.is_above = true;
+            next.has_git &= how.git;
+            level = Some(Arc::new(next));
+        }
+        Self { real, level, own: None, global: None, fault: faults.whole() }
+    }
+
+    /// The same with those in the folder and the user's own, unless they are known and still so. @param how: how to walk. @param root: the folder.
+    fn known(how: &How, root: &Path) -> Self {
+        if how.named.is_some_and(|named| !named.starts_with('.')) {
+            return Self::read(how, root);
+        }
+        let flags = [how.dot, how.parents, how.git, how.exclude, how.global, how.ignore_case, how.require_git];
+        let ground = Ground { root: root.to_owned(), cwd: how.cwd.clone(), named: how.named, flags };
+        let folders = || root.canonicalize().map_or_else(|_| Vec::new(), |real| real.ancestors().map(Path::to_owned).collect());
+        // @returns the files that count, whether they are there or not.
+        let files = || {
+            let folders: Vec<PathBuf> = folders();
+            let names = [".ignore", ".gitignore", ".git", ".git/info/exclude", ".jj"].into_iter().chain(how.named);
+            let mut files: Vec<_> = names.flat_map(|name| folders.iter().map(move |folder| folder.join(name))).collect();
+            files.push(root.to_owned());
+            if how.global {
+                files.extend(settings());
+            }
+            files
+        };
+        // @param is_kept: whether they are wanted for longer. @returns them, and whether they may be kept: not where something is wrong with them, nor where `.git` is a file that names another folder.
+        let make = |is_kept: bool| {
+            let mut all = Self::read(how, root);
+            if !is_kept {
+                return (all, false);
+            }
+            let (own, fault) = Level::read(how, root, Signs::UNKNOWN, all.level.as_ref());
+            let is_plain = !folders().iter().any(|folder| folder.join(".git").is_file());
+            let is_lasting = is_plain && all.fault.is_none() && fault.is_none();
+            if is_lasting {
+                all.own = Some(Arc::new(own));
+                all.global = how.global.then(|| how.global());
+            }
+            (all, is_lasting)
+        };
+        remembered(&GROUNDS, ground, files, make)
+    }
+}
+
+/// The files that git's own settings may say in which file the user's rules are, and that file, wherever they are given: as the `ignore` crate looks for them.
+fn settings() -> Vec<PathBuf> {
+    // @param name: a variable. @returns the path that it holds.
+    let given = |name: &str| std::env::var_os(name).filter(|path| !path.is_empty()).map(PathBuf::from);
+    let home = std::env::home_dir();
+    let own = given("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|home| home.join(".config")));
+    let system = given("GIT_CONFIG_SYSTEM").unwrap_or_else(|| PathBuf::from("/etc/gitconfig"));
+    let files = [given("GIT_CONFIG_GLOBAL"), home.map(|home| home.join(".gitconfig")), own.map(|own| own.join("git/config")), Some(system)];
+    files.into_iter().flatten().chain(gitconfig_excludes_path()).map(|file| std::path::absolute(&file).unwrap_or(file)).collect()
 }
 
 /// Rules that count for what is in a folder, those first that count first; the flag says of which they come from above the walk.
@@ -316,29 +415,15 @@ impl<'a> Common<'a> {
     /// Reads the rules above a folder. @param how: how to walk. @param root: the folder. @returns with them, and with what is wrong with their files.
     pub(super) fn new(how: &'a How, root: &'a Path) -> (Self, Rules, Option<Error>) {
         let is_deaf = !(how.parents || how.git || how.exclude || how.global);
-        let real = if is_deaf { None } else { root.canonicalize().ok() };
-        let mut faults = Faults::default();
-        let mut level = None;
-        for above in real.iter().flat_map(|real| real.ancestors().skip(1)).collect::<Vec<_>>().into_iter().rev() {
-            let (mut next, fault) = Level::read(how, above, Signs::above(above, how), level.as_ref());
-            faults.add(fault);
-            next.is_above = true;
-            next.has_git &= how.git;
-            level = Some(Arc::new(next));
-        }
-        let common = Self { how, root, real, global: OnceLock::new() };
+        let Above { real, level, own, global, fault } = if is_deaf { Above::default() } else { Above::known(how, root) };
+        let common = Self { how, root, real, own, global: global.map_or_else(OnceLock::new, OnceLock::from) };
         let rules = common.rules(level);
-        (common, rules, faults.whole())
+        (common, rules, fault)
     }
 
     /// The user's own rules, if there are any.
     fn global(&self) -> Option<&Arc<Gitignore>> {
-        let read = || {
-            let mut builder = GitignoreBuilder::new(&self.how.cwd);
-            let _ = builder.case_insensitive(self.how.ignore_case);
-            self.how.global.then(|| builder.build_global().0).filter(|rules| !rules.is_empty()).map(Arc::new)
-        };
-        self.global.get_or_init(read).as_ref()
+        self.global.get_or_init(|| self.how.global.then(|| self.how.global()).flatten()).as_ref()
     }
 
     /// The rules in a folder and in those around it, in one row. @param level: the folder's.
@@ -368,6 +453,9 @@ impl<'a> Common<'a> {
     pub(super) fn below(&self, outer: &Rules, dir: &Path, signs: Signs) -> (Option<Rules>, Option<Error>) {
         if signs.is_empty() {
             return (None, None);
+        }
+        if let Some(own) = self.own.as_ref().filter(|_| dir == self.root) {
+            return (Some(self.rules(Some(Arc::clone(own)))), None);
         }
         let (level, fault) = Level::read(self.how, dir, signs, outer.level.as_ref());
         (Some(self.rules(Some(Arc::new(level)))), fault)

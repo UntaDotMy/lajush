@@ -1,10 +1,11 @@
-//! Where the programs of `PATH` were found, kept for as long as nothing changes in its folders nor on the way to them. To look for one takes a question for each folder: on Windows a millisecond, as often as a program starts.
+//! Where the programs of `PATH` were found, kept for as long as nothing changes in its folders nor on the way to them, and in the same way whatever else comes from some files. To look for a program takes a question for each folder: on Windows a millisecond, as often as one starts.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use brush_core::pathsearch::{Memory, Outcome, Wanted};
+use brush_core::sys::fs::split_paths;
 
 use super::volume::Way;
 use super::*;
@@ -115,7 +116,7 @@ pub(super) fn recall(
         }
     };
     let is_new = signs.is_none();
-    let signs = signs.or_else(|| survey(disk, volumes, path));
+    let signs = signs.or_else(|| survey(disk, volumes, &split_paths(path).collect::<Vec<_>>(), Goal::Folders));
     let Outcome { path: found, is_lasting } = search();
     let mut routes = locked(routes);
     let route = latest(&mut routes, path);
@@ -150,16 +151,100 @@ fn latest<'a>(routes: &'a mut Vec<Route>, path: &str) -> &'a mut Route {
     &mut routes[last]
 }
 
-/// Has the volumes watch all that a search looks at. @param disk: the system. @param volumes: what is known of its volumes. @param path: the value of `PATH`. @returns nothing where a part of it can't be watched.
-fn survey(disk: &'static dyn Disk, volumes: &Volumes, path: &str) -> Option<Signs> {
-    let folders: Vec<PathBuf> = brush_core::sys::fs::split_paths(path).collect();
+/// What some paths are watched for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    /// All that is in these folders.
+    Folders,
+    /// What these files hold, or whether they are there at all.
+    Files,
+}
+
+/// Something that comes from some files, kept for as long as none of them changes.
+pub(crate) struct Memo<K, T> {
+    key: K,
+    known: Option<(Signs, T)>,
+    /// As in [`Route`].
+    wait: u32,
+    patience: u32,
+}
+
+/// So many are kept in one place.
+const MEMOS: usize = 16;
+
+/// What comes from some files, unless it is known and still so. @param memos: what is kept. @param key: what it depends on besides the files. @param files: which may count, whether they are there or not. @param make: reads them, and is told whether that is to be kept; says too whether it may be.
+pub(crate) fn remembered<K: PartialEq, T: Clone>(
+    memos: &Mutex<Vec<Memo<K, T>>>,
+    key: K,
+    files: impl FnOnce() -> Vec<PathBuf>,
+    make: impl FnOnce(bool) -> (T, bool),
+) -> T {
+    match disk::system().filter(|_| KEEPS.load(Relaxed)) {
+        Some(disk) => remembered_on(disk, &VOLUMES, memos, key, files, make),
+        None => make(false).0,
+    }
+}
+
+/// The same on some system. @param disk: it. @param volumes: what is known of its volumes. @param memos: as there. @param key: as there. @param files: as there. @param make: as there.
+pub(super) fn remembered_on<K: PartialEq, T: Clone>(
+    disk: &'static dyn Disk,
+    volumes: &Volumes,
+    memos: &Mutex<Vec<Memo<K, T>>>,
+    key: K,
+    files: impl FnOnce() -> Vec<PathBuf>,
+    make: impl FnOnce(bool) -> (T, bool),
+) -> T {
+    let mut memo = {
+        let mut memos = locked(memos);
+        let at = memos.iter().position(|memo| memo.key == key);
+        at.map_or(Memo { key, known: None, wait: 1, patience: 1 }, |at| memos.remove(at))
+    };
+    // @param memo: what is kept from now on.
+    let keep = |memo: Memo<K, T>| {
+        let mut memos = locked(memos);
+        memos.retain(|other| other.key != memo.key);
+        if memos.len() >= MEMOS {
+            memos.remove(0);
+        }
+        memos.push(memo);
+    };
+    match memo.known.take() {
+        Some((signs, made)) if signs.are_true(disk, volumes) => {
+            memo.patience = 1;
+            memo.known = Some((signs, made.clone()));
+            keep(memo);
+            return made;
+        }
+        Some(_) => {
+            memo.wait = memo.patience;
+            memo.patience = (memo.patience * 2).min(SOON);
+        }
+        None => {}
+    }
+    if memo.wait > 0 {
+        memo.wait -= 1;
+        keep(memo);
+        return make(false).0;
+    }
+    let signs = survey(disk, volumes, &files(), Goal::Files);
+    let (made, is_lasting) = make(true);
+    match signs.filter(|_| is_lasting) {
+        Some(signs) => memo.known = Some((signs, made.clone())),
+        None => memo.wait = HOPELESS,
+    }
+    keep(memo);
+    made
+}
+
+/// Has the volumes watch all that a search looks at. @param disk: the system. @param volumes: what is known of its volumes. @param paths: where it looks. @param goal: for what. @returns nothing where a part of it can't be watched.
+fn survey(disk: &'static dyn Disk, volumes: &Volumes, paths: &[PathBuf], goal: Goal) -> Option<Signs> {
     let mut views: Vec<(u64, Arc<View>)> = Vec::new();
-    for root in folders.iter().map(|folder| root(folder)) {
+    for root in paths.iter().map(|path| root(path)) {
         see(disk, volumes, &mut views, &root?)?;
     }
     loop {
-        let mut survey = Survey { disk, roots: Vec::new(), ways: Vec::new(), steps: HashMap::new() };
-        folders.iter().try_for_each(|folder| survey.walk(folder))?;
+        let mut survey = Survey { disk, goal, roots: Vec::new(), ways: Vec::new(), steps: HashMap::new() };
+        paths.iter().try_for_each(|path| survey.walk(path))?;
         let Survey { roots, ways, .. } = survey;
         let has_all = views.len();
         for (serial, place, _) in &ways {
@@ -206,9 +291,10 @@ fn names(path: &Path) -> Option<Vec<OsString>> {
     Some(names)
 }
 
-/// What is on the ways to some folders.
+/// What is on the ways to some folders or files.
 struct Survey<'a> {
     disk: &'a dyn Disk,
+    goal: Goal,
     roots: Vec<(PathBuf, (u64, Id))>,
     /// Each volume, a folder on it, and what counts there.
     ways: Vec<(u64, PathBuf, Way)>,
@@ -216,11 +302,12 @@ struct Survey<'a> {
 }
 
 impl Survey<'_> {
-    /// Goes to a folder, link by link. @param folder: where it is. @returns nothing where that can't be told.
-    fn walk(&mut self, folder: &Path) -> Option<()> {
-        let mut at = root(folder)?;
-        let (mut last, mut rest, mut links) = (self.begin(&at)?, names(folder)?, 0);
+    /// Goes to a folder or a file, link by link. @param path: where it is. @returns nothing where that can't be told.
+    fn walk(&mut self, path: &Path) -> Option<()> {
+        let mut at = root(path)?;
+        let (mut last, mut rest, mut links) = (self.begin(&at)?, names(path)?, 0);
         while let Some(name) = rest.pop() {
+            let is_dotted = name.as_encoded_bytes().first() == Some(&b'.');
             let next = at.join(name);
             let step = match self.steps.get(&next) {
                 Some(step) => step.clone(),
@@ -229,7 +316,8 @@ impl Survey<'_> {
             self.steps.insert(next.clone(), step.clone());
             match step {
                 Step::Nothing => {
-                    self.way(last.0, &at).gaps.insert(last.1);
+                    let way = self.way(last.0, &at);
+                    if is_dotted { &mut way.dotted } else { &mut way.gaps }.insert(last.1);
                     return Some(());
                 }
                 Step::Here(serial, id) => {
@@ -252,7 +340,9 @@ impl Survey<'_> {
                 }
             }
         }
-        self.way(last.0, &at).folders.insert(last.1);
+        if self.goal == Goal::Folders {
+            self.way(last.0, &at).folders.insert(last.1);
+        }
         Some(())
     }
 

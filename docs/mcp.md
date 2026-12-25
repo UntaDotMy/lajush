@@ -55,26 +55,26 @@ default, as command output is; `LAJUSH_REDACT_SECRETS=off` restores the
 exact header. The call is an
 error only when no command exited 0. The summary carries the batch elapsed time; a part's exit status omits that command's own elapsed time.
 
-## Linux: the warm MCP path is the fast path
+## Linux: the server is the fast path
 
-On Linux, agents should run commands through the MCP `run` and
-`run_batch` tools, not by starting `lajush run` for each command. The
-MCP server stays resident, so a call pays no process start; each
-`lajush run` CLI call starts a fresh process and a fresh shell.
+Agents should run commands through the MCP `run` and `run_batch` tools, not by
+starting `lajush run` for each: the server stays, so a call starts no process and
+no shell.
 
-Measured on one Linux virtual machine with lajush 0.0.10 (n=50 per
-case, interleaved with native bash, machine under load, so treat the
-absolute values as indicative, not a guarantee): MCP warm `true`
-median 0.15 ms and `echo hello` median 0.10 ms, against `lajush run`
-cold medians of about 6.3 ms and 6.0 ms and `bash -c` medians of about
-3.1 ms. The cold CLI therefore costs roughly 3 ms more per command
-than a new native bash, while the warm MCP path is roughly an order
-of magnitude faster than either cold path for small commands. Large
-commands are dominated by their own work and the difference matters
-less. The Linux benchmark gate in CI (`bench-linux.yml`, see
-[Benchmark](benchmark.md)) re-measures cold CLI, MCP warm, `run_batch`,
-resident memory and reply bytes against native bash on every change
-to `dev`, so these numbers are checked rather than assumed.
+Measured with 0.0.11 on a virtual machine with four processors, in milliseconds
+(the median of 200 calls in the server, and of 15 starts for the others):
+
+| Command | MCP `run` | over HTTP | `lajush run` | lajush as `bash -c` | bash 5.2 `-c` |
+|---|---:|---:|---:|---:|---:|
+| `echo hello` | 0.10 | 0.27 | 1.1 | 0.85 | 1.7 |
+| `grep -c word3 t.txt` | 0.12 | 0.42 | 1.4 | 1.1 | 2.8 |
+| `sort … \| uniq -c \| head` | 0.92 | – | 2.6 | 2.2 | 4.6 |
+| a loop of 20,000 steps | 8.7 | 9.1 | 11.3 | 11.3 | 41.6 |
+| `/bin/echo x`, a program | 1.6 | 1.9 | 2.1 | 1.6 | 2.5 |
+
+The first call after a pause of a second takes 0.4 ms. The Linux gate in CI
+(`bench-linux.yml`, see [Benchmark](benchmark.md)) measures starts, warm calls,
+`run_batch`, memory and the bytes of replies against bash on every change to `dev`.
 
 ## Concurrency and output
 

@@ -439,3 +439,60 @@ fn a_program_is_found_where_it_is_now() {
         check("link made", Some(&way));
     }
 }
+
+#[test]
+fn rules_are_those_that_stand_there_now() {
+    let Some(place) = Place::new("rules") else { return };
+    let memos = Mutex::default();
+    let inner = place.folder.join("inner");
+    fs::create_dir(&inner).unwrap();
+    let files: Vec<_> = [&place.folder, &inner].iter().flat_map(|folder| [".rules", ".more/rules"].map(|name| folder.join(name))).collect();
+    let has_read = std::cell::Cell::new(false);
+    // @returns what the files hold.
+    let read = || {
+        has_read.set(false);
+        crate::index::routes::remembered_on(
+            &Windows,
+            &place.volumes,
+            &memos,
+            (),
+            || files.clone(),
+            |_| {
+                has_read.set(true);
+                (files.iter().map(|file| fs::read_to_string(file).unwrap_or_default()).collect::<Vec<_>>().join("|"), true)
+            },
+        )
+    };
+    // @param expected: what they hold now.
+    let check = |expected: &str| {
+        let (mut spared, begun) = (0, Instant::now());
+        while spared < 20 {
+            assert_eq!(read(), expected);
+            spared = if has_read.get() { 0 } else { spared + 1 };
+            assert!(begun.elapsed() < Duration::from_secs(20), "{expected}");
+        }
+    };
+    check("|||");
+    fs::write(&files[0], "a").unwrap();
+    check("a|||");
+    fs::write(&files[0], "b").unwrap();
+    check("b|||");
+    fs::write(place.folder.join("new"), "c").unwrap();
+    assert_eq!((read().as_str(), has_read.get()), ("b|||", false));
+    fs::rename(place.folder.join("new"), &files[2]).unwrap();
+    check("b||c|");
+    fs::rename(place.folder.join(".rules"), &files[2]).unwrap();
+    check("||b|");
+    fs::create_dir(inner.join(".more")).unwrap();
+    check("||b|");
+    fs::write(&files[3], "d").unwrap();
+    check("||b|d");
+    fs::hard_link(&files[3], &files[0]).unwrap();
+    check("d||b|d");
+    fs::remove_dir_all(inner.join(".more")).unwrap();
+    check("d||b|");
+    fs::rename(&inner, place.folder.join("other")).unwrap();
+    check("d|||");
+    fs::rename(place.folder.join("other"), &inner).unwrap();
+    check("d||b|");
+}
