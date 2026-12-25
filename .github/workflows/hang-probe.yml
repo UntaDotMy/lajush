@@ -21,7 +21,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           gh run download 51843286421 -R ${{ github.repository }} -n lajush-windows --dir built
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem -Recurse built
           $want = '3623fb92307a8c8a8ccd74666a30551531201717bc58008f7e88824d9c90a809'
           New-Item -ItemType Directory fastsh | Out-Null
           gh release download v2.0.3 -R QwinkleTee/fastsh --dir fastsh --pattern fastsh-windows-x86_64.exe
@@ -29,4 +28,10 @@ jobs:
           $got = (Get-FileHash fastsh/fastsh-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $want) { throw "fastsh v2.0.3 checksum mismatch: $got vs $want" }
           $exe = (Get-ChildItem -Recurse built -Filter lajush.exe | Select-Object -First 1).FullName
+          Get-Volume | Format-Table -AutoSize | Out-String -Width 200
+          "C:"; fsutil usn queryjournal C:
+          "D:"; fsutil usn queryjournal D:
+          python -B probe/stale.py $exe fastsh/fastsh-windows-x86_64.exe
+          fsutil usn createjournal m=33554432 a=8388608 D:
+          fsutil usn queryjournal D:
           python -B probe/rgp.py $exe fastsh/fastsh-windows-x86_64.exe

@@ -423,13 +423,26 @@ pub(crate) fn order(a: &Path, b: &Path, root: usize) -> Ordering {
 /// Finds what is below a folder. @param root: the folder. @param data: what the system says of it, if it was asked. @param how: how to walk it, and what to leave out. @param plan: how to look.
 /// @param keep: whether an entry is wanted; it is asked of every one that is not left out, folders too.
 pub(crate) fn below(root: &Path, data: Option<Metadata>, how: &How, plan: Plan, keep: impl Fn(&Entry) -> bool + Sync) -> Found {
+    below_but(root, data, how, plan, keep, |_| false)
+}
+
+/// The same, but passes over files that the index tells apart sooner than the rules do. @param root: as there. @param data: as there. @param how: as there. @param plan: as there. @param keep: as there.
+/// @param is_out: whether a file is not wanted, whatever the rules say.
+pub(crate) fn below_but(
+    root: &Path,
+    data: Option<Metadata>,
+    how: &How,
+    plan: Plan,
+    keep: impl Fn(&Entry) -> bool + Sync,
+    is_out: impl Fn(&Book) -> bool + Sync,
+) -> Found {
     if how.follow || how.one_file_system {
         return linked(root, how, plan, keep);
     }
-    with(View::of(root), root, data, how, plan, keep)
+    with(View::of(root), root, data, how, plan, keep, is_out)
 }
 
-/// Does the same, but for links and file systems. @param view: what the index has, and the folder's number there. @param root: the folder. @param data: what the system says of it, if it was asked. @param how: how to walk it. @param plan: how to look. @param keep: whether an entry is wanted.
+/// Does the same, but for links and file systems. @param view: what the index has, and the folder's number there. @param root: the folder. @param data: what the system says of it, if it was asked. @param how: how to walk it. @param plan: how to look. @param keep: whether an entry is wanted. @param is_out: as in [`below_but`].
 fn with(
     view: Option<(Arc<View>, Id)>,
     root: &Path,
@@ -437,6 +450,7 @@ fn with(
     how: &How,
     plan: Plan,
     keep: impl Fn(&Entry) -> bool + Sync,
+    is_out: impl Fn(&Book) -> bool + Sync,
 ) -> Found {
     let (common, rules, fault) = Common::new(how, root);
     let first = Job { path: root.to_owned(), depth: 0, rules: Arc::new(rules), book: None };
@@ -451,6 +465,7 @@ fn with(
     let crew = Crew {
         common,
         keep,
+        is_out,
         plan,
         view,
         jobs: Mutex::new(Jobs { waiting: vec![(0, first)], next: 1, ..Jobs::default() }),
@@ -531,9 +546,10 @@ struct Jobs {
 }
 
 /// What the threads of one walk share.
-struct Crew<'a, K> {
+struct Crew<'a, K, O> {
     common: Common<'a>,
     keep: K,
+    is_out: O,
     plan: Plan,
     /// What the index has, and the number of the first folder there.
     view: Option<(Arc<View>, Id)>,
@@ -542,7 +558,7 @@ struct Crew<'a, K> {
     lists: Mutex<Vec<(usize, Vec<Step>)>>,
 }
 
-impl<K: Fn(&Entry) -> bool> Crew<'_, K> {
+impl<K: Fn(&Entry) -> bool, O: Fn(&Book) -> bool> Crew<'_, K, O> {
     fn jobs(&self) -> MutexGuard<'_, Jobs> {
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -638,12 +654,16 @@ impl<K: Fn(&Entry) -> bool> Crew<'_, K> {
         steps.extend(wrong.map(|e| Step::Fault(true, e)));
         let mut below = Vec::new();
         for line in &lines {
-            let path = inside(&job.path, line.name());
-            let entry = match line {
-                Line::Read(_, entry) => Entry::of(entry, path, job.depth + 1),
-                Line::Known(_, at) => shelf
-                    .as_ref()
-                    .map_or_else(|| Err(io::ErrorKind::NotFound.into()), |shelf| Entry::listed(shelf.book(*at), path, job.depth + 1)),
+            let entry = match (line, &shelf) {
+                (Line::Read(_, entry), _) => Entry::of(entry, inside(&job.path, line.name()), job.depth + 1),
+                (Line::Known(item, at), Some(shelf)) => {
+                    let book = shelf.book(*at);
+                    if item.kind == Listed::File && (self.is_out)(&book) {
+                        continue;
+                    }
+                    Entry::listed(book, inside(&job.path, line.name()), job.depth + 1)
+                }
+                (Line::Known(..), None) => Err(io::ErrorKind::NotFound.into()),
             };
             let entry = match entry {
                 Ok(entry) => entry,

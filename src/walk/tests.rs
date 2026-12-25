@@ -157,7 +157,7 @@ fn a_walk_leaves_out_what_the_crate_does() {
             }
         }
         for (threads, want) in [(1, Want::All), (4, Want::All), (4, Want::First(5)), (1, Want::First(usize::MAX))] {
-            let found = with(View::of_test(&root), &root, None, &how, Plan { threads, want, prune: false }, |_| true);
+            let found = with(View::of_test(&root), &root, None, &how, Plan { threads, want, prune: false }, |_| true, |_| false);
             let own: Vec<_> =
                 found.entries.into_iter().map(|entry| (entry.path().to_owned(), entry.depth(), entry.kind().is_dir())).collect();
             let most = if let Want::First(most) = want { most.min(entries.len()) } else { entries.len() };
