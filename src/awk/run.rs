@@ -5321,7 +5321,7 @@ fn escaped(chars: &[char], at: usize) -> Option<(char, usize)> {
     Some((c, at + 1))
 }
 
-/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_as`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
+/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_awk`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
 /// @param src: the expression.
 pub(super) fn gnu_text(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
@@ -5394,7 +5394,9 @@ fn copy_bracket(chars: &[char], at: usize, out: &mut String) -> usize {
             c => out.push(c),
         }
     }
-    out.push(']');
+    if i < chars.len() {
+        out.push(']');
+    }
     i + 1
 }
 

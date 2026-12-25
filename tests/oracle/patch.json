@@ -3,7 +3,7 @@
     "version": "GNU patch 2.8.1",
     "path": "/home/runner/work/_temp/gnu/patch-2.8.1/src/patch",
     "locale": "C.UTF-8",
-    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
+    "commit": "af7c5d18c98fa32557f12c8bdeda4876c1261f7a"
   },
   "cases": [
     {

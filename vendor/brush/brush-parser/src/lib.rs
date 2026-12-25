@@ -15,6 +15,7 @@ pub mod word;
 mod error;
 mod kept;
 mod parser;
+mod plain;
 mod printer;
 mod program_reader;
 mod source;

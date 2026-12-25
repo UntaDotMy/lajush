@@ -130,6 +130,7 @@ pub mod sed;
 pub mod self_exe;
 pub mod seq;
 pub mod session;
+mod shortest;
 pub mod single_process;
 pub mod sleep;
 pub mod sort;

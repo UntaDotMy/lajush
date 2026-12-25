@@ -110,6 +110,8 @@ pub(crate) struct Lines {
     file: OpenFile,
     kind: InputKind,
     peeker: sys::poll::Peeker,
+    /// Whether all that was in the pipe has been taken: more is waited for then, and not looked for.
+    is_drained: bool,
 }
 
 impl Lines {
@@ -123,6 +125,7 @@ impl Lines {
             kind: sys::poll::kind_of(&file),
             peeker: sys::poll::Peeker::default(),
             file,
+            is_drained: false,
         }
     }
 }
@@ -139,9 +142,11 @@ impl Read for Lines {
         }
         let mut most = room.min(1);
         if self.kind == InputKind::Pipe
+            && !std::mem::take(&mut self.is_drained)
             && let Some(count @ 1..) = sys::poll::peek(&mut self.peeker, &self.file, into)
         {
             most = line_of(into, 0, count).map_or(count, |line| line + 1);
+            self.is_drained = most == count && count < room;
         }
         self.file.read(into.get_mut(..most).unwrap_or_default())
     }

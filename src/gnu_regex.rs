@@ -1366,20 +1366,22 @@ mod tests {
         let said = |read: Result<Parsed, String>| read.err().unwrap_or_default();
         let content = "Invalid content of \\{\\}";
         for (pattern, of_sed, of_posix, of_awk) in [
-            ("a{1", "Unmatched \\{", "Unmatched \\{", ""),
-            ("a{1,x", "Unmatched \\{", "Unmatched \\{", ""),
+            ("a{1", "Unmatched \\{", "Unmatched \\{", "Unmatched \\{"),
+            ("a{1,x", "Unmatched \\{", "Unmatched \\{", content),
             ("a{ 1}", content, content, ""),
-            ("a{1,2,3}", content, content, ""),
+            ("a{1,2,3}", content, content, content),
             ("a{2,1}", content, content, content),
             ("a{,2}b{3,}c{4}", "", "", ""),
-            ("a{32768}", "Regular expression too big", "Regular expression too big", "Regular expression too big"),
+            ("a{32768}", "Regular expression too big", "Regular expression too big", content),
             ("a)", "Unmatched ) or \\)", "", ""),
-            ("a|*b", "Invalid preceding regular expression", "Invalid preceding regular expression", ""),
-            ("x$+", "Invalid preceding regular expression", "Invalid preceding regular expression", ""),
-            ("^{", "Invalid preceding regular expression", "Invalid preceding regular expression", ""),
+            ("a|*b", NOTHING, NOTHING, NOTHING),
+            ("x$+", NOTHING, NOTHING, ""),
+            ("^{", NOTHING, NOTHING, ""),
             ("[a-c-e]", BACKWARDS, BACKWARDS, BACKWARDS),
-            ("[[:alnum:]-_]", BACKWARDS, BACKWARDS, BACKWARDS),
+            ("[[:alnum:]-_]", BACKWARDS, BACKWARDS, ""),
             ("[ -[:digit:]]", BACKWARDS, BACKWARDS, BACKWARDS),
+            ("[[:nothing:]]", NO_CLASS, NO_CLASS, NO_CLASS),
+            ("[[=ab=]]", NO_ELEMENT, NO_ELEMENT, NO_ELEMENT),
             ("[-a-c][]-a][a-c-]", "", "", ""),
         ] {
             // @param dialect: who reads it.

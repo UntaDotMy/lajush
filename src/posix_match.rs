@@ -10,6 +10,7 @@ use regex_syntax::hir::{Class, Hir, HirKind, Look};
 use crate::backtrack::Backtrack;
 use crate::gnu_regex;
 use crate::line_search;
+use crate::shortest::Shortest;
 use crate::utf8::Chars;
 
 /// How many bytes an automaton may take: enough for `.{0,32767}`, the longest repetition there is.
@@ -59,6 +60,8 @@ struct Automata {
     asked: u32,
     /// Built when it is first worth it.
     longest: Option<Longest>,
+    /// For a pattern with repetitions that take as little as they can: tells where the match ends that the others find.
+    shortest: Option<Shortest>,
 }
 
 /// How many places a match is tried at before the whole text is searched.
@@ -348,6 +351,7 @@ impl Regex {
                         starts: Starts::of(&parsed.hir),
                         asked: 0,
                         longest: None,
+                        shortest: Shortest::of(&parsed.hir, parsed.groups as usize, parsed.chars),
                     })),
                 },
             }
@@ -395,6 +399,19 @@ impl Regex {
 
     /// The leftmost-longest match at or after `from`. @param hay: the text. @param from: from which byte.
     pub(crate) fn find(&mut self, hay: &[u8], from: usize) -> Result<Option<(usize, usize)>, String> {
+        let longest = self.find_longest(hay, from)?;
+        let (Some((start, end)), Some(shortest)) = (longest, self.shortest()) else { return Ok(longest) };
+        let end = shortest.at(hay, start, false).and_then(|slots| slots[1]).unwrap_or(end);
+        Ok(Some((start, end)))
+    }
+
+    /// What tells where a match ends, for a pattern with repetitions that take as little as they can.
+    fn shortest(&self) -> Option<&Shortest> {
+        if let Engine::Automata(automata) = &self.engine { automata.shortest.as_ref() } else { None }
+    }
+
+    /// [`Self::find`] as if every repetition took all it can. @param hay: the text. @param from: from which byte.
+    fn find_longest(&mut self, hay: &[u8], from: usize) -> Result<Option<(usize, usize)>, String> {
         let automata = match &mut self.engine {
             Engine::Text(text) => return Ok(text.find(&hay[from..]).map(|i| (from + i, from + i + text.needle().len()))),
             Engine::Bound { text, at_start, at_end } => return Ok(find_bound(text, *at_start, *at_end, hay, from)),
@@ -433,8 +450,12 @@ impl Regex {
             regs.extend((0..count).map(|g| slots.get(2 * g).copied().flatten().zip(slots.get(2 * g + 1).copied().flatten())));
             return Ok(true);
         }
-        let Some((start, end)) = self.find(hay, from)? else { return Ok(false) };
+        let Some((start, end)) = self.find_longest(hay, from)? else { return Ok(false) };
         regs.clear();
+        if let Some(slots) = self.shortest().and_then(|shortest| shortest.at(hay, start, groups)) {
+            regs.extend(slots.chunks_exact(2).map(|slot| slot[0].zip(slot[1])));
+            return Ok(true);
+        }
         regs.push(Some((start, end)));
         if count > 1
             && let Engine::Automata(automata) = &mut self.engine

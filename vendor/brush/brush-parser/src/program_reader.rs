@@ -5,6 +5,7 @@ use std::io::BufRead;
 use std::sync::Arc;
 
 use crate::parser::{ParserOptions, peg};
+use crate::plain;
 use crate::source::{SourcePosition, SourceSpan};
 use crate::tokenizer::{Subscripts, Token, TokenEndReason, Tokenizer, TokenizerError, Tokens};
 use crate::{ParseError, ast};
@@ -93,6 +94,10 @@ impl<R: BufRead> ProgramReader<R> {
         self.lines.start = self.lines.end;
         self.apply(options, aliases);
         self.forget_parsed();
+        if let Some(command) = self.read_plain_command() {
+            self.lines.end = self.at.byte_offset;
+            return Some(Ok(command));
+        }
         let command = self.read_command();
         let end = match &command {
             Some(Ok(_)) => self.end_of_line(self.next),
@@ -135,6 +140,33 @@ impl<R: BufRead> ProgramReader<R> {
             }
             None => self.at.byte_offset,
         }
+    }
+
+    /// Reads the next command where it's a line that needs no grammar, and passes over the empty
+    /// lines before it. Returns nothing where it isn't, with nothing of the line taken.
+    fn read_plain_command(&mut self) -> Option<ast::Program> {
+        let is_between_lines = self.aliases.is_empty()
+            && self.end.is_none()
+            && self.names.open == 0
+            && self.tokens[self.next..].iter().all(is_newline);
+        while is_between_lines {
+            let end = self.source.line_from(self.at.byte_offset)?;
+            let line = self.at.byte_offset - self.source.start..end - self.source.start;
+            let read = plain::read(&self.source.text[line], &self.at, &self.options)?;
+            self.next = self.tokens.len();
+            self.at = SourcePosition {
+                byte_offset: end + 1,
+                line: self.at.line + 1,
+                column: 1,
+            };
+            if let plain::Line::Commands(command) = read {
+                return Some(ast::Program {
+                    complete_commands: vec![command],
+                    unended_here_docs: vec![],
+                });
+            }
+        }
+        None
     }
 
     /// Reads and parses the next complete command.
@@ -777,6 +809,27 @@ impl<R> Source<R> {
     }
 }
 
+impl<R: BufRead> Source<R> {
+    /// Reads up to the end of a line, and returns where that is; nothing if the text ends before,
+    /// or can't be read.
+    ///
+    /// # Arguments
+    ///
+    /// * `start` - Where the line starts.
+    fn line_from(&mut self, start: usize) -> Option<usize> {
+        self.read = start;
+        loop {
+            let from = self.read;
+            let more = self.fill_buf().ok().filter(|more| !more.is_empty())?;
+            let newline = more.iter().position(|&byte| byte == b'\n');
+            if let Some(newline) = newline {
+                return Some(from + newline);
+            }
+            self.read = from + more.len();
+        }
+    }
+}
+
 impl<R: BufRead> std::io::Read for Source<R> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         let count = self.fill_buf()?.read(into)?;
@@ -839,6 +892,62 @@ mod tests {
         ] {
             assert_eq!(read(text, &[]), commands, "{text}");
         }
+    }
+
+    /// Lines that need no grammar are read as it reads them, by the same trees, places included.
+    #[test]
+    fn plain_lines_are_what_the_grammar_makes_of_them() {
+        let options = ParserOptions::default();
+        let start = SourcePosition {
+            byte_offset: 0,
+            line: 1,
+            column: 1,
+        };
+        // Two texts that differ are told by the line.
+        let check = |line: &str| {
+            let plain = plain::read(line.as_bytes(), &start, &options)?;
+            let mut reader = ProgramReader::new(line.as_bytes());
+            let by_grammar = match reader.read_command() {
+                None => None,
+                Some(Ok(mut program)) => program.complete_commands.pop(),
+                Some(Err(error)) => return Some(format!("{line:?} is wrong: {error:?}")),
+            };
+            let plain = match plain {
+                plain::Line::Empty => None,
+                plain::Line::Commands(commands) => Some(commands),
+            };
+            (plain != by_grammar).then(|| format!("{line:?}: {plain:?} != {by_grammar:?}"))
+        };
+        let pieces = [
+            "echo", "a", "if", "}", "time", "x=1", "a+=b", "$x", "\"$x y\"", "'q s'", "\\;", "[", "]", "a[1]",
+            "${x}", "${#x}", "${a[0]:-b}", "\"${x%.*}\"", "$?", "$", "$$", ";", "&&", "||", "|", "#c", " ", "\t", "  ",
+            "*.txt", "~/a", "-n", "=", "!", "{a,b}", "\"\\\"\"", "1", "a#b", "%s", "''", "\"\"", "&", ">f", "$(", "\\", "[[", "é",
+        ];
+        // Every line of up to three pieces, and longer ones that a simple sequence of numbers picks.
+        let mut lines: Vec<String> = pieces.iter().map(|&piece| piece.to_owned()).collect();
+        for first in pieces {
+            for second in pieces {
+                lines.push(format!("{first}{second}"));
+                lines.push(format!("{first} {second}"));
+                for third in pieces {
+                    lines.push(format!("{first} {second}{third}"));
+                }
+            }
+        }
+        let mut number = 1_usize;
+        for _ in 0..20_000 {
+            let mut line = String::new();
+            for _ in 0..12 {
+                number = number.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                line.push_str(pieces[(number >> 33) % pieces.len()]);
+                line.push_str(if number >> 60 < 9 { " " } else { "" });
+            }
+            lines.push(line);
+        }
+        let wrong: Vec<String> = lines.iter().filter_map(|line| check(line)).take(5).collect();
+        assert_eq!(wrong, Vec::<String>::new());
+        let plain = lines.iter().filter(|line| plain::read(line.as_bytes(), &start, &options).is_some());
+        assert!(plain.count() > 10_000);
     }
 
     #[test]

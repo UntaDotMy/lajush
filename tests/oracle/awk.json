@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
+    "commit": "af7c5d18c98fa32557f12c8bdeda4876c1261f7a"
   },
   "cases": [
     {
@@ -1737,6 +1737,72 @@
     {
       "cmd": "echo 'éÉ' | awk '{ print match($0, /[[=é=]]/), gsub(/[[=É=]]/, \"x\") }'",
       "stdout": "1 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { for (i = 33; i < 127; i++) x = \"x\" ~ (\"a\\\\\" sprintf(\"%c\", i)) }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\!' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\\"' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\#' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\%' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\&' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\,' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: regexp escape sequence `\\9' treated as plain `9'\nawk: cmd. line:1: warning: regexp escape sequence `\\:' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\;' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\=' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\@' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\A' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\C' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\D' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\E' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\F' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\G' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\H' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\I' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\J' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\K' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\L' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\M' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\N' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\O' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\P' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\R' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\T' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\U' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\V' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\X' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Y' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\_' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\c' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\d' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\e' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\g' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\h' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\i' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\j' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\k' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\l' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\m' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\o' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\p' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\x' escape sequence\nawk: cmd. line:1: warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\~' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { for (i = 33; i < 127; i++) x = \"x\" ~ (\"[a\\\\\" sprintf(\"%c\", i) \"]\") }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\!' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\\"' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\#' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\%' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\&' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\,' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: regexp escape sequence `\\9' treated as plain `9'\nawk: cmd. line:1: warning: regexp escape sequence `\\:' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\;' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\=' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\@' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\A' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\C' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\D' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\E' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\F' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\G' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\H' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\I' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\J' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\K' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\L' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\M' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\N' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\O' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\P' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\R' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\T' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\U' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\V' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\X' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Y' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\_' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\c' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\d' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\e' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\g' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\h' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\i' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\j' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\k' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\l' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\m' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\o' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\p' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\x' escape sequence\nawk: cmd. line:1: warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\~' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { for (i = 0; i < 3; i++) x = \"x\" ~ (\"\\\\q\" i); x = \"x\" ~ \"[:alpha:]\"; x = \"y\" ~ \"a[:alpha:]b\"; x = \"y\" ~ \"[:digit:]\"; x = \"y\" ~ \"[[:digit:]][:space:]\"; x = \"y\" ~ \"[a[:punct:]]\" }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\nawk: cmd. line:1: warning: regexp component `[:digit:]' should probably be `[[:digit:]]'\nawk: cmd. line:1: warning: regexp component `[:space:]' should probably be `[[:space:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/\\q/ { print } /a\\q/ { print } /[:upper:]/ { print } /b[:upper:]/ { print }' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n  nine\n",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp component `[:upper:]' should probably be `[[:upper:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'aqb' | awk -F '\\q' '{ print $1 }'; echo 'aqb' | awk -F 'a(' '{ print $1 }'; echo 'aqb' | awk -v 'FS=a(' '{ print $1 }'; echo 'aqb' | awk '{ print $1 }' 'FS=a(' -",
+      "stdout": "a\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: fatal: invalid regexp: unbalanced (: /a(/\nawk: fatal: invalid regexp: unbalanced (: /a(/\nawk: fatal: invalid regexp: unbalanced (: /a(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'aqb' | awk 'BEGIN { FS = \"a(\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { RS = \"a(\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FPAT = \"a(\"; print \"set\" } { print $1 }'; echo 'aqb' | awk '{ print split($0, x, \"a(\") }'; echo 'aqb' | awk '{ FS = \"a(\"; print \"set\"; print $1 }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: unbalanced (: /a(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "awk 'BEGIN { print \"\\u0041\\u00e9\\u20ac\\u1F600x\"; print \"é\" ~ /\\u00e9/, \"é\" ~ \"^\\\\u00e9$\", \"A\" ~ /[\\u0041]/; print \"\\u\", \"\\ug\"; print length(\"\\u000000e91\") }'",
+      "stdout": "Aé€😀x\n1 1 1\nu ug\n2\n",
+      "stderr": "awk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { print \"\\U0041\", \"\\u{41}\", \"\\x41g\", \"\\x\", \"\\8\", \"\\q\" }'",
+      "stdout": "U0041 u{41} Ag x 8 q\n",
+      "stderr": "awk: cmd. line:1: warning: escape sequence `\\U' treated as plain `U'\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\x' escape sequence\nawk: cmd. line:1: warning: escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: escape sequence `\\q' treated as plain `q'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { t = \"aaaabbbab\"; for (i = split(\"(a+?)? (a*?|b)+ a*?$ a+?a* a*a+? a??a* (a??a)* (a|b+?)* (aa)+?a* a+?b+? a*b+? (a|b)*?b (a|b)+?ba a+?|b+ a+|a+? (a+?|a+) (a?|b)*? .+?bb* .*?a$ a{2,}? (a{1,2}?)* (a{1,2}?){2} b+?.*b ((a+?)b)* a??b??a+ (a??b)+ [ab]*?bb a*?.*\", r, \" \"); i > 0; i--) { match(t, r[i]); print r[i], RSTART, RLENGTH } }'",
+      "stdout": "a*?.* 1 9\n[ab]*?bb 1 6\n(a??b)+ 4 4\na??b??a+ 1 4\n((a+?)b)* 1 5\nb+?.*b 5 5\n(a{1,2}?){2} 1 2\n(a{1,2}?)* 1 1\na{2,}? 1 2\n.*?a$ 0 -1\n.+?bb* 1 7\n(a?|b)*? 1 0\n(a+?|a+) 1 4\na+|a+? 1 4\na+?|b+ 1 1\n(a|b)+?ba 1 8\n(a|b)*?b 1 5\na*b+? 1 5\na+?b+? 1 5\n(aa)+?a* 1 4\n(a|b+?)* 1 5\n(a??a)* 1 4\na??a* 1 4\na*a+? 1 4\na+?a* 1 4\na*?$ 10 0\n(a*?|b)+ 1 0\n(a+?)? 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { t = \"aaaabbbab\"; for (i = split(\"(a+?)(a*) (a*?)(a*)(b*) (a*)(a*?)(b) (a+?)(b+?) (a??)(a?)(a+) (a*?|b)+(b) (a|ab)(b*?)(b+) (.*?)(b+)(.*) (.+?)(b)(.*?)(a) ((a??)a)* ((a+?)b*?)*\", r, \" \"); i > 0; i--) { print r[i], match(t, r[i], m), \"|\" m[0] \"|\" m[1] \"|\" m[2] \"|\" m[3] \"|\" m[4] \"|\" } }'",
+      "stdout": "((a+?)b*?)* 1 |a|a|a|||\n((a??)a)* 1 |aaaa|a||||\n(.+?)(b)(.*?)(a) 1 |aaaabbba|aaaabb|b||a|\n(.*?)(b+)(.*) 1 |aaaabbbab|aaaa|bbb|ab||\n(a|ab)(b*?)(b+) 4 |abbb|ab||bb||\n(a*?|b)+(b) 1 |aaaabbb|b|b|||\n(a??)(a?)(a+) 1 |aaaa||a|aaa||\n(a+?)(b+?) 1 |aaaab|aaaa|b|||\n(a*)(a*?)(b) 1 |aaaab|aaaa||b||\n(a*?)(a*)(b*) 1 |aaaabbb||aaaa|bbb||\n(a+?)(a*) 1 |aaaa|a|aaa|||\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { s = \"x=\\\"a\\\" y=\\\"b c\\\" z=\\\"\\\"\"; n = gsub(/\"[^\"]*?\"/, \"Q\", s); print n, s; s = \"aaa\"; print gsub(/a*?/, \"-\", s), s; s = \"aXbX\"; print gsub(/X??/, \"-\", s), s; s = \"f(a)g(b)\"; print gsub(/\\(.*?\\)/, \"\", s), s; print gensub(/(.*?)=(.*?);/, \"\\\\2:\\\\1 \", \"g\", \"k=v;l=w;\") }'",
+      "stdout": "3 x=Q y=Q z=Q\n4 -a-a-a-\n5 -a-X-b-X-\n2 fg\nv:k w:l \n",
       "stderr": "",
       "status": 0
     }
