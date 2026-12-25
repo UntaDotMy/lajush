@@ -40,8 +40,9 @@ that gap is the cost of the bundled command set, not overhead
 that trimming alone removes.
 
 The Linux programs are static since 0.0.11 (musl), and run on every
-distribution. The measuring ran in CI, as the artifact of that time
-needed the C library of `ubuntu-latest`.
+distribution, so nothing of the breakdown above that has to do with
+linking at the start is there any more. The measuring ran in CI, as the
+artifact of that time needed the C library of `ubuntu-latest`.
 
 ## Approved budget (owner decision, 20 December 2026)
 

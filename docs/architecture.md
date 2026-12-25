@@ -29,6 +29,13 @@ A program that agents start for each command is to be there at once. A shell (la
 - **A copy in place of a second start.** `lajush run` keeps the command apart from itself, to see to its time and to whatever it leaves behind. It did that with a worker, a second start of the program; now it copies its own process, which holds little yet, and the shell starts in the copy at once ([`src/forked.rs`](../src/forked.rs)). `lajush run 'echo hello'` takes less time than `bash -c 'echo hello'`. `lajush run_batch` makes one copy for each command in the same way ([`src/forked/batch.rs`](../src/forked/batch.rs)).
 - **No second thread until something is waited for.** The shell runs on the thread it starts with. What sees to its input, output and times gets a thread ([`src/driver.rs`](../src/driver.rs)) only when a command waits or a part of it runs beside the rest, and most short commands are over before.
 
+- **Simple lines need no grammar.** Most lines of a script are commands of words, quotes and `$name`, joined by `;`, `&&`, `||` or `|`. Those are read in one pass, character by character ([`plain.rs`](../vendor/brush/brush-parser/src/plain.rs)), into what the grammar would make of them; a test compares the two over tens of thousands of lines. Whatever else a line holds goes to the grammar. A script of 200,000 lines takes half of bash's time when it comes through a pipe, and as long as bash's from a file.
+- **A pipe is read as far as the line goes.** What stands behind the line belongs to the commands that the line starts. On Linux lajush looks at what is in the pipe without taking it, and takes one line ([`reading.rs`](../vendor/brush/brush-core/src/reading.rs)); bash reads a byte at a time.
+
+### The end on Windows
+
+Windows' own way to end a process stops its other threads wherever they are, and then has every library tidy up behind them. One that was stopped in the middle of the heap's work can leave that waiting for ever: about one `lajush run` in 10,000 had given its answer and did not end. lajush writes what is left in its buffers and then ends its process at once ([`src/ending.rs`](../src/ending.rs)); the system takes back all that it held, as it does anyway.
+
 ### Programs that the shell starts
 
 - **The environment is made once.** What a program gets is kept from one start to the next, and only what has changed since is put in anew ([`handed.rs`](../vendor/brush/brush-core/src/handed.rs)). A script with 200 exported variables does not list them for each of its programs.

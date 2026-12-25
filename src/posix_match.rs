@@ -453,7 +453,7 @@ impl Regex {
         let Some((start, end)) = self.find_longest(hay, from)? else { return Ok(false) };
         regs.clear();
         if let Some(slots) = self.shortest().and_then(|shortest| shortest.at(hay, start, groups)) {
-            regs.extend(slots.chunks_exact(2).map(|slot| slot[0].zip(slot[1])));
+            regs.extend(slots.as_chunks::<2>().0.iter().map(|[start, end]| start.zip(*end)));
             return Ok(true);
         }
         regs.push(Some((start, end)));

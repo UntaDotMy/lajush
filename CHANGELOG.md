@@ -734,8 +734,12 @@ the numbers.
 - `lajush run` that is killed no longer lets its shell go on to the next command.
 - A search with the index on Windows could make the server wait for itself for
   ever, after another program had refused it a file.
+- On Windows about one `lajush run` in 10,000 gave its answer and then did not end
+  (`docs/architecture.md`, "The end on Windows").
 - A program that reads commands from a pipe (`bash -s`, `… | bash`) is given a line at
-  a time, not a byte at a time, so a shell that is left open answers sooner.
+  a time, not a byte at a time, so a shell that is left open answers sooner. Lines of
+  simple commands are read without the full grammar: a script of 200,000 lines takes
+  half of bash's time through a pipe.
 - On Windows, what nests deep (3,000 brackets in `[[ … ]]`) could now and then end
   lajush with a stack overflow. The first new piece of stack could leave its own
   limit behind as that of the thread, which then seemed to have room without end.
@@ -769,7 +773,14 @@ the numbers.
   - `length(NF)` was 0;
   - `\x1b` and `\033` in a pattern are the character, so
     `gsub(/\x1b\[[0-9;]*m/, "")` takes colours out. As in gawk, a special
-    character written so stays special: `/a\x2eb/` is `/a.b/`.
+    character written so stays special: `/a\x2eb/` is `/a.b/`;
+  - patterns are those of gawk 5.4: `.*?` and the like take as little as they can,
+    `\u` names a character, and what is wrong with a pattern, `-F`, `-v` or `FS` is
+    said where gawk says it, in its words.
+- The checksum commands name files as GNU coreutils 9.12 does, also in their
+  messages, and commands that write quote a name that holds a colon.
+- `ls`, `dir` and `vdir` give columns GNU's widths, and warn of `COLUMNS`, `TABSIZE`
+  and `LS_COLORS` that they cannot read.
 - `ls` on Linux: `+` for an access control list, link targets with `\`, the mark
   behind a link under `-lF`, pipes and sockets under `--file-type`; `-q` shows
   every character that cannot be printed as `?`.
