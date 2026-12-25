@@ -544,10 +544,12 @@ impl DeclareCommand {
             let error = problem.into_error(&declared.name);
             return Err(brush_core::Error::from(error).abandoning_command());
         }
-        refuse(
-            context,
-            &format!("{}: {}", declared.name, problem.message()),
-        )
+        let message = format!("{}: {}", declared.name, problem.message());
+        if is_readonly && matches!(problem, Problem::Readonly) {
+            writeln!(context.complaint(), "{message}")?;
+            return Ok(false);
+        }
+        refuse(context, &message)
     }
 
     /// Goes on after a subscript that nothing can be declared under, if the command can.
@@ -1081,7 +1083,7 @@ impl Problem {
         }
     }
 
-    /// Returns the problem as an error about the variable of the given name.
+    /// Returns the problem as an error about the variable of the given name, or that of its array.
     fn into_error(self, name: &str) -> ErrorKind {
         match self {
             Self::Readonly => ErrorKind::ReadonlyVariable(name.to_owned()),

@@ -474,6 +474,7 @@ fn run_on<'a>(
                     let end = End {
                         checks_failure: !is_condition,
                         had_err_trap: true,
+                        ends_in_subshell: false,
                     };
                     let mut params = shell.next_params(params);
                     params.suppress_errexit = is_condition;
@@ -507,7 +508,11 @@ async fn run_lone_compound(
     let end = End {
         checks_failure: !is_condition && !is_checked_by_its_commands(compound),
         had_err_trap: shell.traps().handles(TrapSignal::Err),
+        ends_in_subshell: false,
     };
+    if is_subshell(command) {
+        shell.note_subshell(command, false);
+    }
     let mut params = shell.next_params(params);
     params.suppress_errexit = is_condition;
     params.pipes.begin_command();
@@ -551,6 +556,7 @@ async fn run_call(
     let end = End {
         checks_failure: !is_condition,
         had_err_trap: shell.traps().handles(TrapSignal::Err),
+        ends_in_subshell: false,
     };
     let mut call_params = shell.next_params(params);
     call_params.suppress_errexit = is_condition;
@@ -582,6 +588,9 @@ struct End {
     /// Whether there was an `ERR` trap before it. Bash asks before a command whether its failure
     /// runs the trap: one that the command sets isn't for itself.
     had_err_trap: bool,
+    /// Whether it's more than one command and the last is `( … )`: bash runs the trap for that
+    /// one, and for the whole.
+    ends_in_subshell: bool,
 }
 
 impl End {
@@ -648,7 +657,9 @@ async fn conclude(
     // hasn't failed; its status is the one it leaves with. Only a stage run in this
     // shell can leave it: a stage in a shell of its own ended as a subshell, so
     // `: | exit 3` comes back here as a plain failed status.
-    if !result.is_success()
+    let is_over = shell.options().exit_on_nonzero_command_exit;
+    let mut runs_again = end.ends_in_subshell && !is_over;
+    while !result.is_success()
         && result.is_normal_flow()
         && end.checks_failure
         && end.had_err_trap
@@ -664,6 +675,9 @@ async fn conclude(
             shell.set_last_exit_status(result.exit_code.into());
         } else {
             result.next_control_flow = trap_result.next_control_flow;
+        }
+        if !std::mem::replace(&mut runs_again, false) {
+            break;
         }
     }
 
@@ -746,7 +760,10 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     params: &ExecutionParameters,
 ) -> &'a jobs::Job {
     // Clone the inputs.
-    let mut cloned_shell = shell.to_subshell_without_jobs();
+    let mut cloned_shell = match ao_list.first.seq.as_slice() {
+        [only] if ao_list.additional.is_empty() && has_substitution(only) => shell.to_subshell(),
+        _ => shell.to_subshell_without_jobs(),
+    };
     let mut cloned_params = shell.next_params(params);
     let mut cloned_ao_list = ao_list.clone();
     let command_line: Arc<str> = ao_list.job_text().into();
@@ -1026,6 +1043,9 @@ impl Execute for ast::Pipeline {
         // command sets isn't for itself.
         let had_err_trap = shell.traps().handles(crate::traps::TrapSignal::Err);
 
+        let ends_in_subshell = matches!(self.seq.as_slice(), [_, .., last] if is_subshell(last));
+        let is_exempt = params.suppress_errexit;
+
         // If this pipeline is negated, suppress errexit for commands within it
         if self.bang {
             params.suppress_errexit = true;
@@ -1059,6 +1079,17 @@ impl Execute for ast::Pipeline {
             }
         }
 
+        // A last `( … )` has the ERR trap run for itself, whatever the pipeline comes to.
+        let is_checked = !is_exempt && !shell.options().exit_on_nonzero_command_exit;
+        if self.bang && ends_in_subshell && is_checked {
+            let end = End {
+                checks_failure: true,
+                had_err_trap,
+                ends_in_subshell: false,
+            };
+            result = end_quickly_or(result, end, shell, &params).await?;
+        }
+
         // Invert the exit code if requested.
         if self.bang && !result.is_return_or_exit() {
             result.exit_code = ExecutionExitCode::from(if result.is_success() { 1 } else { 0 });
@@ -1073,6 +1104,7 @@ impl Execute for ast::Pipeline {
                 && !self.bang
                 && (never_ran || !is_checked_by_its_own_commands(self)),
             had_err_trap,
+            ends_in_subshell,
         };
         let result = end_quickly_or(result, end, shell, &params).await?;
 
@@ -1138,6 +1170,18 @@ const fn is_checked_by_its_commands(command: &ast::CompoundCommand) -> bool {
     }
 }
 
+/// Whether a command is `( … )`.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+const fn is_subshell(command: &ast::Command) -> bool {
+    matches!(
+        command,
+        ast::Command::Compound(ast::CompoundCommand::Subshell(_), _)
+    )
+}
+
 /// Returns the subshell for a command of a pipeline: it knows the jobs of its shell only if the
 /// command lists them.
 ///
@@ -1153,6 +1197,28 @@ fn subshell_for<SE: extensions::ShellExtensions>(
         shell.to_subshell()
     } else {
         shell.to_subshell_without_jobs()
+    }
+}
+
+/// Notes for `$LINENO` and `$BASH_COMMAND` which stage of a pipeline is about to start.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `command` - The stage.
+/// * `is_last` - Whether it's the last one.
+/// * `is_negated` - Whether a `!` stands before it, as its pipeline's only stage.
+fn note_stage(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    command: &ast::Command,
+    is_last: bool,
+    is_negated: bool,
+) {
+    if matches!(command, ast::Command::Simple(_)) || is_subshell(command) {
+        shell.set_current_cmd(command);
+    }
+    if is_last && is_subshell(command) {
+        shell.note_subshell(command, is_negated);
     }
 }
 
@@ -1213,12 +1279,8 @@ async fn spawn_pipeline_processes(
 
         // A stage in a shell of its own is where this one is too, unless it's a compound command
         // that others are in.
-        if matches!(
-            command,
-            ast::Command::Simple(_) | ast::Command::Compound(ast::CompoundCommand::Subshell(_), _)
-        ) {
-            shell.set_current_cmd(command);
-        }
+        let is_last = current_pipeline_index == pipeline_len - 1;
+        note_stage(shell, command, is_last, pipeline.bang && pipeline_len == 1);
         if let ast::Command::Simple(simple) = command
             && !shell.options().do_not_execute_commands
         {
@@ -1245,6 +1307,9 @@ async fn spawn_pipeline_processes(
 
             let mut target = subshell_for(command, shell);
             target.is_in_parentheses = false;
+            if matches!(command, ast::Command::Simple(_)) {
+                target.count_level_later();
+            }
             if is_in_job {
                 target.traps_mut().ignore_interrupts();
             }
@@ -1800,6 +1865,16 @@ impl Execute for ast::CoprocessCommand {
         shell.task_spawner().clone().job_begins(shell, params, &job);
         shell.jobs_mut().add_as_current(job);
 
+        if shell
+            .env()
+            .get(name.as_ref())
+            .is_some_and(|(_, var)| var.is_readonly())
+        {
+            let err = error::ErrorKind::ReadonlyVariable(name.into_owned()).into();
+            let _ = shell.display_error(&mut params.stderr(shell), &err);
+            return Ok(ExecutionResult::success());
+        }
+
         // Fill out the fd variable.
         let arr_value = ShellValue::from(vec![stdout_fd.to_string(), stdin_fd.to_string()]);
         shell
@@ -1942,10 +2017,14 @@ async fn set_loop_variable(
     } else {
         places::assign(shell, params, name, None, ShellValueLiteral::Scalar(value)).await
     };
-    if let Err(err) = &set {
-        let _ = shell.display_error(&mut params.stderr(shell), err);
+    let Err(err) = set else {
+        return Ok(true);
+    };
+    if shell.options().posix_mode {
+        return Err(err.into_fatal());
     }
-    Ok(set.is_ok())
+    let _ = shell.display_error(&mut params.stderr(shell), &err);
+    Ok(false)
 }
 
 #[async_trait::async_trait]
@@ -2455,6 +2534,8 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
         let mut assignments = vec![];
         let mut args: Vec<CommandArg> = vec![];
         let mut redirects = vec![];
+        // Whether the words up to now may yet be followed by that of a declaration.
+        let mut is_name_due = true;
         let mut command_takes_assignments = false;
         let ends_shell = std::mem::take(&mut params.ends_shell);
         let in_place = std::mem::take(&mut params.in_place);
@@ -2482,7 +2563,20 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                         // scoped assignment. Add it to the list we're accumulating.
                         assignments.push(assignment);
                     } else {
-                        if command_takes_assignments {
+                        let of_function =
+                            matches!(assignment.value, ast::AssignmentValue::Array(_))
+                                && args.first().is_some_and(|name| {
+                                    let name = name.to_string();
+                                    context.shell.funcs().get(&name).is_some()
+                                });
+                        if command_takes_assignments && of_function {
+                            // As in bash, only the name of an array is left to a function.
+                            let name = match &assignment.name {
+                                ast::AssignmentName::VariableName(name)
+                                | ast::AssignmentName::ArrayElementName(name, _) => name.clone(),
+                            };
+                            args.push(CommandArg::String(name));
+                        } else if command_takes_assignments {
                             // This looks like an assignment, and the command being invoked is a
                             // well-known builtin that takes arguments that need to function like
                             // assignments (but which are processed by the builtin).
@@ -2523,16 +2617,15 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                         *only = kept;
                     }
 
-                    if args.is_empty() {
-                        if let Some(cmd_name) = next_args.first() {
-                            // Check if we're going to be invoking a special declaration builtin.
-                            // That will change how we parse and process args.
-                            let builtin = context.shell.builtins().get(cmd_name.as_str());
-                            command_takes_assignments = builtin.is_some_and(|r| {
-                                r.is_enabled()
-                                    && r.declaration_role() == builtins::DeclarationRole::Utility
-                            });
-                        }
+                    // As in bash, how a declaration's words are expanded depends on what is
+                    // written: not on what it expands to, nor on anything quoted.
+                    if is_name_due {
+                        is_name_due = arg.value == "command" && context.shell.options().posix_mode;
+                        let builtin = context.shell.builtins().get(arg.value.as_str());
+                        command_takes_assignments = builtin.is_some_and(|r| {
+                            r.is_enabled()
+                                && r.declaration_role() == builtins::DeclarationRole::Utility
+                        });
                     }
 
                     let mut next_args = next_args.into_iter().map(CommandArg::String).collect();
@@ -2753,6 +2846,7 @@ async fn execute_command(
         }
     };
 
+    let is_special = is_special_in_posix(&shell, &cmd_name);
     for assignment in assignments {
         if let ast::AssignmentName::ArrayElementName(name, subscript) = &assignment.name {
             shell.complain(
@@ -2772,7 +2866,16 @@ async fn execute_command(
             EnvironmentScope::Command,
         ))
         .await
-        .map_err(error::Error::abandoning_command)?;
+        .map_err(|err| {
+            let is_readonly = matches!(err.kind(), error::ErrorKind::ReadonlyVariable(_));
+            let err = err.abandoning_command();
+            // It ends a shell in POSIX mode only before a special builtin.
+            if is_readonly && !is_special {
+                err.sparing_shell()
+            } else {
+                err
+            }
+        })?;
     }
     shell.follow_variables();
 
@@ -2812,6 +2915,7 @@ async fn execute_command(
         }
         *stderr = params.try_stderr(&shell);
     }
+    // One of the variables may have turned POSIX mode on.
     let outlast = !assignments.is_empty() && is_special_in_posix(&shell, &cmd_name);
 
     // Construct the command struct.
@@ -3588,7 +3692,51 @@ const fn get_default_fd_for_redirect_kind(kind: &ast::IoFileRedirectKind) -> She
     }
 }
 
-/// Returns whether a stage of a pipeline is the `jobs` command, by itself or after `command`.
+/// Returns whether a word as it's written has a `$( … )` or a backquoted command in it.
+///
+/// # Arguments
+///
+/// * `word` - The word.
+fn has_substitution_in(word: &str) -> bool {
+    let (mut is_quoted, mut is_literal, mut before) = (false, false, ' ');
+    for c in word.chars() {
+        let last = std::mem::replace(&mut before, c);
+        match c {
+            '\'' if !is_quoted => is_literal = !is_literal,
+            _ if is_literal => (),
+            _ if last == '\\' => before = ' ',
+            '"' => is_quoted = !is_quoted,
+            '`' => return true,
+            '(' if last == '$' => return true,
+            _ => (),
+        }
+    }
+    false
+}
+
+/// Returns whether a substitution stands in one of a simple command's words.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+fn has_substitution(command: &ast::Command) -> bool {
+    let ast::Command::Simple(command) = command else {
+        return false;
+    };
+    let before = command.prefix.iter().flat_map(|prefix| &prefix.0);
+    let after = command.suffix.iter().flat_map(|suffix| &suffix.0);
+    before.chain(after).any(|item| match item {
+        ast::CommandPrefixOrSuffixItem::Word(word)
+        | ast::CommandPrefixOrSuffixItem::AssignmentWord(_, word)
+        | ast::CommandPrefixOrSuffixItem::IoRedirect(ast::IoRedirect::HereString(_, word)) => {
+            has_substitution_in(&word.value)
+        }
+        ast::CommandPrefixOrSuffixItem::IoRedirect(_) => false,
+    })
+}
+
+/// Returns whether a stage of a pipeline may list the jobs of the shell that it's a subshell of: it's
+/// the `jobs` command, by itself or after `command`, or a substitution stands in one of its words.
 ///
 /// # Arguments
 ///
@@ -3597,6 +3745,9 @@ fn lists_jobs(stage: &ast::Command) -> bool {
     let ast::Command::Simple(command) = stage else {
         return false;
     };
+    if has_substitution(stage) {
+        return true;
+    }
     match command.word_or_name.as_ref().map(|word| word.value.as_str()) {
         Some("jobs") => true,
         Some("command") => command.suffix.as_ref().is_some_and(|suffix| {

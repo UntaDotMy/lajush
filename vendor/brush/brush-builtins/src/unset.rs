@@ -72,6 +72,13 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UnsetCommand {
                 continue;
             }
 
+            if (unspecified || is_variable) && OF_THE_CALL_STACK.contains(&name.as_str()) {
+                let command = &context.command_name;
+                writeln!(context.complaint(), "{command}: {name}: cannot unset")?;
+                result = ExecutionResult::general_error();
+                continue;
+            }
+
             if unspecified || self.name_interpretation.shell_variables {
                 // Try to parse the name as a parameter. If we can't, don't bail; it may not be a
                 // valid variable name/parameter but could still be a function name.
@@ -121,6 +128,9 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UnsetCommand {
         Ok(result)
     }
 }
+
+/// The variables that show the calls the shell is in, and can't be unset.
+const OF_THE_CALL_STACK: [&str; 4] = ["BASH_SOURCE", "BASH_LINENO", "BASH_ARGV", "BASH_ARGC"];
 
 /// Says why something can't be unset.
 ///

@@ -140,6 +140,9 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// The current working directory.
     working_dir: PathBuf,
 
+    /// What the shell's working directory is where its path doesn't lead to it any more.
+    place: crate::sys::fs::Place,
+
     /// What the shell holds the programs it starts to.
     #[cfg_attr(feature = "serde", serde(skip))]
     limits: crate::limits::Limits,
@@ -174,6 +177,13 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
 
     /// Clone depth from the original ancestor shell.
     depth: usize,
+
+    /// How many of those copies bash doesn't count: `$BASH_SUBSHELL` leaves them out.
+    uncounted: usize,
+
+    /// Whether the shell counts once it runs a function or builtin: a simple command that is a
+    /// stage of a pipeline has its words expanded before that.
+    is_level_due: bool,
 
     /// The number the `\#` prompt escape shows: how many commands the shell has read itself.
     command_number: usize,
@@ -282,6 +292,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
+            place: self.place.clone(),
             limits: self.limits.clone(),
             env: self.env.clone(),
             funcs: self.funcs.clone(),
@@ -320,7 +331,27 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             key_bindings: self.key_bindings.clone(),
             history: self.history.clone(),
             depth: self.depth + 1,
+            uncounted: self.uncounted,
+            is_level_due: false,
             command_number: self.command_number,
+        }
+    }
+
+    /// Has a new subshell not count as one.
+    pub(crate) const fn leave_level_uncounted(&mut self) {
+        self.uncounted += 1;
+    }
+
+    /// Has a new subshell count as one only from [`Self::count_level`] on.
+    pub(crate) const fn count_level_later(&mut self) {
+        self.leave_level_uncounted();
+        self.is_level_due = true;
+    }
+
+    /// Counts the shell's own level, if that was put off.
+    pub(crate) const fn count_level(&mut self) {
+        if std::mem::replace(&mut self.is_level_due, false) {
+            self.uncounted -= 1;
         }
     }
 
@@ -329,7 +360,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     #[must_use]
     pub fn to_main_shell(&self) -> Self {
         let mut shell = self.clone();
-        shell.depth = 0;
+        (shell.depth, shell.uncounted) = (0, 0);
         shell.call_stack.stand_alone();
         shell.traps = self.traps.for_main_shell();
         shell
@@ -370,6 +401,11 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         let runtime_options = RuntimeOptions::defaults_from(&options);
 
         let has_no_dir = options.working_dir.is_none();
+        let place = if has_no_dir {
+            crate::sys::fs::Place::own()
+        } else {
+            crate::sys::fs::Place::default()
+        };
 
         // Instantiate the shell with some defaults.
         let mut shell = Self {
@@ -386,6 +422,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             working_dir: crate::sys::fs::shell_path(
                 options.working_dir.map_or_else(std::env::current_dir, Ok)?,
             ),
+            place,
             builtins: options.builtins,
             parser_impl: options.parser,
             key_bindings: options.key_bindings,
@@ -828,9 +865,10 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         self.name = Some(name);
     }
 
-    /// Returns the current subshell depth; 0 is returned if this shell is not a subshell.
+    /// Returns the current subshell depth, as `$BASH_SUBSHELL` has it; 0 is returned if this shell
+    /// is not a subshell.
     pub fn depth(&self) -> usize {
-        self.depth
+        self.depth - self.uncounted
     }
 
     /// Returns the call stack for the shell.

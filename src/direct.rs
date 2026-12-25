@@ -30,6 +30,7 @@ impl Direct {
         let dir = std::env::current_dir().ok()?;
         let program = lone::find(name, &dir)?;
         let env = lone::environment(std::env::vars_os(), &program, &dir)?;
+        // @param text: a word or variable.
         let text = |text: std::ffi::OsString| CString::new(text.into_vec()).ok();
         Some(Self {
             program: text(program.into_os_string())?,

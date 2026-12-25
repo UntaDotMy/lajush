@@ -36,6 +36,10 @@ pub enum EvalError {
     #[error("{0}")]
     AssignmentFailed(String),
 
+    /// The variable to assign to can't be changed.
+    #[error("{0}: readonly variable")]
+    Readonly(String),
+
     /// Failed to parse an arithmetic expression.
     #[error("{text}", text = syntax_error(.0))]
     ParseError(String),
@@ -112,7 +116,8 @@ impl EvalError {
     }
 }
 
-/// Has an error in an expression say in which command it is, as bash does for a `((…))`.
+/// Has an error in an expression say in which command it is, as bash does for a `((…))`; it doesn't
+/// where a variable can't be changed.
 ///
 /// # Arguments
 ///
@@ -123,6 +128,7 @@ pub(crate) fn in_command(
     error: error::Error,
 ) -> error::Error {
     match error.into_eval_error() {
+        Ok(error @ EvalError::Readonly(_)) => error.into(),
         Ok(error) => EvalError::InCommand(command.into(), Box::new(error)).into(),
         Err(error) => error,
     }
@@ -857,7 +863,10 @@ fn assign(
         )
     };
 
-    assigned.map_err(|err| EvalError::AssignmentFailed(err.to_string()))?;
+    assigned.map_err(|err| match err.kind() {
+        error::ErrorKind::ReadonlyVariable(name) => EvalError::Readonly(name.clone()),
+        _ => EvalError::AssignmentFailed(err.to_string()),
+    })?;
     Ok(value)
 }
 

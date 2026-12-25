@@ -339,7 +339,7 @@ impl Drop for View {
     }
 }
 
-/// Signs what searches find, and has their memory rest whenever they pause, until all of it is forgotten.
+/// Signs what searches find, and has their memory rest whenever they pause, until all of it is forgotten. A search that ends just as the memory is put to rest found this thread waiting and did not wake it, so it looks for one afterwards.
 fn watch() {
     disk::step_back();
     let mut before = None;
@@ -354,7 +354,6 @@ fn watch() {
                 rest(&VOLUMES);
                 before = None;
                 IS_WAITING.store(false, SeqCst);
-                // One that has ended meanwhile found this thread waiting.
                 if SEARCHES.load(SeqCst) != searches {
                     IS_WAITING.store(true, SeqCst);
                 }

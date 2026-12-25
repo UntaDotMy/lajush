@@ -21,6 +21,9 @@ pub struct Error {
     abandons_command: bool,
     /// Whether it's been shown, where the command it happened in writes its errors.
     is_reported: bool,
+
+    /// Whether it ends no more than the line where a shell in POSIX mode would end.
+    spares_shell: bool,
 }
 
 /// Monolithic error type for the shell
@@ -488,7 +491,11 @@ impl BuiltinError for Error {
                 | ErrorKind::ParseError(..)
                 | ErrorKind::AssigningListToArrayMember(_)
                 | ErrorKind::BadArraySubscript(_)
-                | ErrorKind::EvalError(crate::arithmetic::EvalError::InSubscript(_))
+                | ErrorKind::ReadonlyVariable(_)
+                | ErrorKind::EvalError(
+                    crate::arithmetic::EvalError::InSubscript(_)
+                        | crate::arithmetic::EvalError::Readonly(_)
+                )
         )
     }
 
@@ -562,6 +569,7 @@ where
             fatal: false,
             abandons_command: is_in_subscript,
             is_reported: false,
+            spares_shell: false,
         }
     }
 }
@@ -674,6 +682,18 @@ impl Error {
                 | ErrorKind::InvalidVariableName(_)
                 | ErrorKind::NoMatch(_)
         )
+    }
+
+    /// Marks this error as one that ends no more than the line, in POSIX mode too.
+    #[must_use]
+    pub(crate) const fn sparing_shell(mut self) -> Self {
+        self.spares_shell = true;
+        self
+    }
+
+    /// Returns whether the error ends no more than the line, in POSIX mode too.
+    pub(crate) const fn spares_shell(&self) -> bool {
+        self.spares_shell
     }
 
     /// Returns whether or not this error is fatal.

@@ -35,17 +35,44 @@ pub(crate) const fn problem(word: &str) -> &'static str {
     }
 }
 
-/// Returns the arguments of an invocation as they are: `-1` is a number here, not an option.
+/// Returns the letter of the option that the first of some arguments is, for a builtin that has
+/// none.
+///
+/// # Arguments
+///
+/// * `args` - The arguments.
+pub(crate) fn option(args: &[String]) -> Option<char> {
+    let letters = args.first()?.strip_prefix('-')?;
+    letters.chars().next().filter(|_| letters != "-")
+}
+
+/// Returns the arguments of an invocation as they are: `-1` is a number here, not an option. The
+/// only option is `--help`.
 ///
 /// # Arguments
 ///
 /// * `invocation` - The command line.
-pub(crate) fn args(invocation: builtins::Invocation<'_>) -> Vec<String> {
-    invocation
+///
+/// # Errors
+///
+/// Returns the help of the builtin `B` where that is asked for.
+pub(crate) fn args<B: builtins::ParseArgs>(
+    invocation: builtins::Invocation<'_>,
+) -> Result<Vec<String>, builtins::UsageError> {
+    let name = invocation.name();
+    let args: Vec<String> = invocation
         .into_args()
         .into_iter()
         .map(String::from)
-        .collect()
+        .collect();
+    if args.first().is_some_and(|first| first == "--help") {
+        let kind = builtins::ContentType::DetailedHelp;
+        let help = B::content(name, kind, &builtins::ContentOptions::default());
+        return Err(builtins::UsageError::help(
+            help.unwrap_or_default().trim_end(),
+        ));
+    }
+    Ok(args)
 }
 
 /// What the arguments of a command that takes one number at most say.

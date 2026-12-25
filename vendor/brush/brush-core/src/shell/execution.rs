@@ -755,8 +755,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 }
                 // What only drops a line otherwise, as an error in an assignment does, ends a
                 // shell in POSIX mode. As in bash, one in a subscript also ends one with `-c`.
-                let ends_shell =
-                    self.options.posix_mode || (err.leaves_texts() && self.runs_command_string());
+                let ends_shell = (self.options.posix_mode && !err.spares_shell())
+                    || (err.leaves_texts() && self.runs_command_string());
                 let err = if ends_shell { err.into_fatal() } else { err };
                 err.into_result(self)
             }

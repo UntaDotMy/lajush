@@ -136,6 +136,28 @@ fn settle() {
     }
 }
 
+/// The same after this process was stopped and has been told to go on: the threads all wake up then, and one that takes a signal is awake until it has handed it over.
+#[cfg(target_os = "linux")]
+pub(crate) fn go_on() {
+    let started = std::time::Instant::now();
+    while is_another_awake() && started.elapsed() < SETTLING {
+        std::thread::sleep(std::time::Duration::from_micros(50));
+    }
+    settle();
+}
+
+/// Whether another thread of this process is running, or could.
+#[cfg(target_os = "linux")]
+fn is_another_awake() -> bool {
+    // SAFETY: takes nothing.
+    let own = unsafe { libc::gettid() }.to_string();
+    let Ok(threads) = std::fs::read_dir("/proc/self/task") else { return false };
+    threads.flatten().filter(|thread| thread.file_name() != *own).any(|thread| {
+        let line = std::fs::read_to_string(thread.path().join("stat")).unwrap_or_default();
+        line.rsplit_once(") ").is_some_and(|(_, after)| after.starts_with('R'))
+    })
+}
+
 /// Whether the system has a signal for this process that no thread has taken yet.
 fn is_coming() -> bool {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();

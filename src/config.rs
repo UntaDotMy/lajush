@@ -224,10 +224,7 @@ impl Config {
         Self::frame_limit_from_lookup(env_var)
     }
 
-    /// The shell task cap from the environment alone
-    /// (`LAJUSH_MAX_SHELL_TASKS`), for a caller that builds a shell
-    /// without the whole config: `lajush bash` and the standalone engine.
-    /// Same validation as [`Config::from_env`].
+    /// The shell task cap from the environment alone (`LAJUSH_MAX_SHELL_TASKS`), for a caller that builds a shell without the whole config: `lajush bash` and the standalone engine. Same validation as [`Config::from_env`].
     pub fn max_shell_tasks_from_env() -> Result<usize, ConfigError> {
         Self::max_shell_tasks_from_lookup(env_var)
     }

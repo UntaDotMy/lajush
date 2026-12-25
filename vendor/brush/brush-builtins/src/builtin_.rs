@@ -15,7 +15,7 @@ pub(crate) struct BuiltinCommand {
     args: Vec<brush_core::CommandArg>,
 }
 
-brush_winnow_args_adapter::impl_parse_args!(BuiltinCommand, declarations = args);
+brush_winnow_args_adapter::impl_parse_args!(BuiltinCommand, operands = args);
 
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for BuiltinCommand {
     type Error = brush_core::Error;

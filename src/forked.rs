@@ -387,7 +387,7 @@ impl Forked {
         self.drained = self.deadline.min(now + self.drain);
     }
 
-    /// Looks whether a program that has no shell is over. @param parent: what this process knows of itself. @param chunk: holds what is read. @param sink: takes the output.
+    /// Looks whether a program that has no shell is over: first whether what waits for it is gone, which says before how the program ended. @param parent: what this process knows of itself. @param chunk: holds what is read. @param sink: takes the output.
     fn look_at_program(&mut self, parent: &mut Parent, chunk: &mut [u8], sink: &mut dyn FnMut(Stream, &[u8])) -> News {
         if self.exit.is_some() {
             return News::Some;
@@ -399,7 +399,6 @@ impl Forked {
             return News::Some;
         }
         let Some(room) = &self.room else { return News::Some };
-        // Asked in this order, as it says how the program ended before it ends itself.
         let is_gone = over(libc::P_PID, self.shell.cast_unsigned(), libc::WNOHANG).is_some();
         match room.ended() {
             Some(how) => {
@@ -614,8 +613,8 @@ fn left(others: &[u32]) -> Vec<u32> {
 
 /// Waits for the end of a child, which mostly is about to come. @param child: its number.
 fn wait_for(child: libc::pid_t) {
-    // @param options: whether to wait. @returns whether the child still runs.
     // SAFETY: the status is not asked for.
+    // @param options: whether to wait. @returns whether the child still runs.
     let runs = |options| unsafe { libc::waitpid(child, std::ptr::null_mut(), options) == 0 };
     let began = Instant::now();
     while began.elapsed() < SOON {
@@ -922,6 +921,7 @@ mod tests {
 
     #[test]
     fn an_end_is_what_the_system_says() {
+        // @param how: the status as the system gives it.
         let told = |how| (ending(how).status, ending(how).signal, ending(how).has_dumped_core);
         assert_eq!(
             [told(0), told(7 << 8), told(9), told(11 | 0x80)],

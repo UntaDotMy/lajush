@@ -8,11 +8,16 @@ use crate::numeric;
 #[arg(disable_help_short, disable_version_flag, disable_help_subcommand)]
 pub(crate) struct CallerCommand {
     /// The number of call frames to go back.
-    #[arg(positional)]
-    expr: Option<String>,
+    #[arg(positional, value_name = "EXPR")]
+    args: Vec<String>,
 }
 
-brush_winnow_args_adapter::impl_parse_args!(CallerCommand);
+brush_winnow_args_adapter::impl_parse_args!(
+    CallerCommand,
+    parse = |invocation| Ok(Self {
+        args: numeric::args::<Self>(invocation)?
+    })
+);
 
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CallerCommand {
     type Error = brush_core::Error;
@@ -28,7 +33,17 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CallerCommand {
         // the functions and scripts, and is itself the next of them.
         let mut calls = context.shell.call_stack().calls();
         let is_called = context.shell.call_stack().calls().next().is_some();
-        let expr = self.expr.as_deref().filter(|_| is_called);
+        if let Some(letter) = numeric::option(&self.args).filter(|_| is_called) {
+            writeln!(context.complaint(), "caller: -{letter}: invalid option")?;
+            writeln!(context.stderr(), "caller: usage: caller [expr]")?;
+            return builtins::misused(&context);
+        }
+        let args = match self.args.as_slice() {
+            [first, rest @ ..] if first == "--" => rest,
+            args => args,
+        };
+        let given = args.first().map(String::as_str);
+        let expr = given.filter(|_| is_called);
         // Signed as in bash: a number too large for i64 is invalid, not just a missing frame.
         let Some(at) = expr.map_or(Some(0), numeric::whole) else {
             let word = expr.unwrap_or_default();
@@ -44,10 +59,10 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CallerCommand {
         // When the expr is provided, we display "LINE FUNCTION_NAME FILENAME".
         // When the expr is omitted, we only display "LINE FILENAME", also where nothing calls.
         let line = match (called, caller) {
-            (Some(called), Some(caller)) if self.expr.is_some() => {
+            (Some(called), Some(caller)) if given.is_some() => {
                 std::format!("{} {} {}", called.line, caller.name, caller.source)
             }
-            (Some(called), caller) if self.expr.is_none() => {
+            (Some(called), caller) if given.is_none() => {
                 let source = caller.map_or(NO_SOURCE, |caller| caller.source);
                 std::format!("{} {source}", called.line)
             }

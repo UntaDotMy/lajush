@@ -66,7 +66,7 @@ brush_winnow_args_adapter::impl_parse_args!(MapFileCommand);
 impl MapFileCommand {
     /// Reads the counts given with options: of lines at most and to pass over, the first index, and
     /// how many lines a callback is for. Every value given is checked, and the last one is used.
-    /// Returns nothing once it has told of a wrong one.
+    /// As in bash, they are of 32 bits. Returns nothing once it has told of a wrong one.
     ///
     /// # Arguments
     ///
@@ -75,16 +75,22 @@ impl MapFileCommand {
         &self,
         context: &ExecutionContext<'_, impl ShellExtensions>,
     ) -> Result<Option<[Option<usize>; 4]>, brush_core::Error> {
+        /// The largest number of 32 bits.
+        const MOST: usize = 0xffff_ffff;
         let mut counts = [None; 4];
         let asked = [
-            (&self.max_count, 0, "invalid line count"),
-            (&self.skip_count, 0, "invalid line count"),
-            (&self.origin, 0, "invalid array origin"),
-            (&self.callback_group_size, 1, "invalid callback quantum"),
+            (&self.max_count, 0..=MOST, "invalid line count"),
+            (&self.skip_count, 0..=MOST, "invalid line count"),
+            (&self.origin, 0..=MOST, "invalid array origin"),
+            (
+                &self.callback_group_size,
+                1..=MOST,
+                "invalid callback quantum",
+            ),
         ];
-        for (count, (words, least, problem)) in counts.iter_mut().zip(asked) {
+        for (count, (words, range, problem)) in counts.iter_mut().zip(asked) {
             for word in words {
-                *count = numeric::count(word).filter(|count| *count >= least);
+                *count = numeric::count(word).filter(|count| range.contains(count));
                 if count.is_none() {
                     let command = &context.command_name;
                     writeln!(context.complaint(), "{command}: {word}: {problem}")?;

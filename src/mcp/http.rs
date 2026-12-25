@@ -512,6 +512,7 @@ mod tests {
     struct Pieces(Vec<Vec<u8>>);
 
     impl Write for Pieces {
+        /// @param piece: what is written.
         fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
             self.0.push(piece.to_vec());
             Ok(piece.len())

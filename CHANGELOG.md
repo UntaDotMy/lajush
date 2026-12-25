@@ -11,7 +11,7 @@ published version.
 In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
 
-- **Right answers.** The shell is held against 8,541 recorded answers of bash, and
+- **Right answers.** The shell is held against 9,092 recorded answers of bash, and
   72 tools against 6,924 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
   `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
   bytes are lajush's own now, in place of bundled copies.
@@ -525,7 +525,8 @@ the numbers.
   whatever its C library, and starts faster than bash. `bash -c true` with
   lajush as `bash` takes 0.9 to 1.1 ms (bash 5.2: 1.7 to 2.2), `lajush run` 1.8
   (v0.0.10: 5.8), and ten commands with `lajush run_batch` 4.3 (v0.0.10: 32,
-  a `bash -c` for each: 10).
+  a `bash -c` for each: 10). A command that is only a program is started at once,
+  without a shell in between, and gets what a shell would have handed on.
 - The shell's own work is faster than bash's: loops with `$((…))`, `[ … ]`,
   `[[ … ]]`, `case`, `read`, arrays, `=~`, `{1..n}` and functions 1.3 to 3.4
   times, starting thousands of jobs 3 to 5 times and waiting for them 2 to 5
@@ -533,9 +534,10 @@ the numbers.
   `bash -c` takes the shell's place, as with bash.
 - A folder that is searched in the MCP server again and again is kept in mind on
   Windows, with the system's own change journal to say what is no longer so:
-  `rg`, `grep -r` and `find` over a repository answer in 1 to 5 ms there, where
-  they took 21 to 46. Each answer is checked against the journal first, so it is
-  never an old one (`docs/architecture.md`).
+  `grep -r` and `find` over a repository answer in 1 to 7 ms there, where they took
+  21 to 46. Each answer is checked against the journal first, so it is never an old
+  one, and between searches the memory for it is given back to the system
+  (`docs/architecture.md`).
 - Warm MCP calls hand over between two threads instead of six: `true` takes 0.32
   ms on Linux instead of 0.44, and work that a call leaves in the background goes
   on until the server ends, whichever call comes next.
@@ -740,6 +742,28 @@ the numbers.
 - Programs that a signal ended are told of in bash's words, with its line numbers
   and its silence where it keeps silent (`$(…)`, `PIPE`, a job that `INT` ended).
 - `ulimit -t` and `ulimit -f` hold for the shell itself in `bash -c` and scripts.
+- A `bash` or `sh` that stops itself under `set -m`, or is stopped, no longer keeps
+  the shell that started it from going on: `jobs` lists it and `fg` wakes it.
+- A session that is killed takes every program along, also one that its shell was
+  only just starting.
+- Programs still start where the folder that the shell is in has been removed, as
+  in a script that ends with `trap 'rm -r "$tmp"; docker stop x' EXIT`, and `cd ..`
+  leads out of it.
+- What a shell takes from its environment and hands on is what bash does: `SHLVL`
+  in nested shells and with `exec`, `PWD` where its folder has two names,
+  `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT` and `POSIXLY_CORRECT` as given, and
+  `HOSTNAME`, `OLDPWD` and `UID` only for programs that would get them from bash.
+- `declare`, `export`, `readonly` and `local` keep the words of `x=$v` together only
+  where bash does (not as `"declare"`, `$cmd` or `builtin declare`), list variables
+  in bash's form for every option, and `alias x=$v` keeps them together too.
+- `set` reads its options as bash does: `set -oeu pipefail`, which listed the
+  options, `set + …`, `set -o -e` and names that are empty. `getopts --`, `caller`,
+  `break --help`, `mapfile -n` and `alias` take and refuse what bash's do.
+- A read-only variable is refused in bash's words and with its outcome in every
+  command that sets one; in POSIX mode a script goes on with its next line where
+  bash's does.
+- `$BASH_SUBSHELL`, `$BASH_COMMAND` and the `ERR` trap have bash's values in and
+  after `( … )`, pipelines and jobs.
 - `tail -f` follows devices and named pipes: `tail -f /dev/null` ended at once,
   where scripts wait with it. With `-n 0` it shows nothing that was there before.
 - Every call over `lajush mcp --http` took 44 ms: the server wrote its answer in two
@@ -927,9 +951,9 @@ the numbers.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 8,541
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,283
-  are answered as by bash, the other 258 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 9,092
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,892
+  are answered as by bash, the other 200 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

@@ -331,6 +331,7 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
             .collect(),
         env,
         working_dir: context.shell.working_dir().to_owned(),
+        place: context.shell.dir_place().clone(),
         open_files: context.iter_fds().into(),
         ignored_signals: context
             .shell
@@ -626,11 +627,12 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             ShellForCommand::OwnedShell { target, .. } => target,
             ShellForCommand::ParentShell(shell) => {
                 let mut subshell = shell.to_subshell_without_jobs();
+                subshell.leave_level_uncounted();
                 subshell.leave_loops();
                 subshell
             }
         };
-        Self::execute_via_function_in_owned_shell(
+        Self::run_function_in_owned_shell(
             subshell,
             self.params,
             handler,
@@ -675,6 +677,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         command_name: String,
         args: Vec<CommandArg>,
     ) -> impl Future<Output = ExecutionSpawnResult> + use<SE> {
+        shell.count_level();
         let last_arg = Self::take_last_arg(&args);
         // Builtins may block (e.g., reading input), so keep them from holding up the
         // rest of the pipeline.
@@ -727,8 +730,9 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         func_registration: functions::Registration,
     ) -> Result<ExecutionSpawnResult, error::Error> {
         match self.shell {
-            ShellForCommand::OwnedShell { target, .. } => {
-                Ok(Self::execute_via_function_in_owned_shell(
+            ShellForCommand::OwnedShell { mut target, .. } => {
+                target.count_level();
+                Ok(Self::run_function_in_owned_shell(
                     target,
                     self.params,
                     func_registration,
@@ -759,7 +763,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     // line $i; done; }; f | cat` hangs indefinitely. Real bash always runs
     // every pipeline stage as its own concurrently-running process, so this
     // case never arises there.
-    fn execute_via_function_in_owned_shell(
+    fn run_function_in_owned_shell(
         mut shell: Box<Shell<SE>>,
         params: ExecutionParameters,
         func_registration: functions::Registration,

@@ -150,8 +150,7 @@ pub(super) fn tell_of_change(number: &AtomicI32) {
 }
 
 /// Waits for the last program of a copy where its shell would, which has nothing else to do then, and says how it ended. Until then what the shell used is given back, which would hold up the end of the copy otherwise. Late word of the end of a process that stood for a part of this one is nothing to it.
-/// @param program: the program, a child of this process. @param word: where to say it.
-/// # Safety: [`is_alone`] has said so.
+/// @param program: the program, a child of this process. @param word: where to say it. # Safety: [`is_alone`] has said so.
 pub(super) unsafe fn stand_by(program: libc::pid_t, word: libc::c_int) -> ! {
     close_all_but([word, -1]);
     for signal in (1..=libc::SIGRTMAX()).filter(|&signal| signal != super::PARENT_GONE) {

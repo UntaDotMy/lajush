@@ -22,9 +22,14 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `target_dir` - The path to set as the working directory.
     pub fn set_working_dir(&mut self, target_dir: impl AsRef<Path>) -> Result<(), error::Error> {
         let target_dir = target_dir.as_ref();
-        let abs_path = written_path_in(self.working_dir(), target_dir);
+        let mut abs_path = written_path_in(self.working_dir(), target_dir);
 
-        let dir = self.absolute_path(target_dir);
+        let mut dir = self.absolute_path(target_dir);
+        // As in bash, the way out of a folder that's gone is the one that was written.
+        if !self.working_dir().is_dir() && abs_path.normalize().is_dir() {
+            abs_path = abs_path.normalize();
+            dir.clone_from(&abs_path);
+        }
         let problem = match std::fs::metadata(&dir) {
             Ok(m) if !m.is_dir() => Some(std::io::ErrorKind::NotADirectory.into()),
             Ok(_) if !abs_path.enterable() => Some(std::io::ErrorKind::PermissionDenied.into()),
@@ -41,25 +46,36 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let cleaned_path = crate::sys::fs::shell_path(abs_path.normalize());
 
         let pwd = path_text(&cleaned_path).into_owned();
-
-        self.env.update_or_add(
-            "PWD",
-            variables::ShellValueLiteral::Scalar(pwd),
-            |_| Ok(()),
-            EnvironmentLookup::Anywhere,
-            EnvironmentScope::Global,
-        )?;
+        self.place = crate::sys::fs::Place::of(&cleaned_path);
         let oldpwd = std::mem::replace(self.working_dir_mut(), cleaned_path);
+        let oldpwd = path_text(&oldpwd).into_owned();
 
+        // The shell is there also where a variable can't say so.
+        let is_oldpwd_set = self.note_dir("OLDPWD", oldpwd);
+        self.note_dir("PWD", pwd)?;
+        is_oldpwd_set
+    }
+
+    /// Returns what the shell's current working directory is where its path doesn't lead to it any
+    /// more.
+    pub const fn dir_place(&self) -> &crate::sys::fs::Place {
+        &self.place
+    }
+
+    /// Sets a variable that has a folder of the shell's.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name.
+    /// * `dir` - The folder.
+    fn note_dir(&mut self, name: &str, dir: String) -> Result<(), error::Error> {
         self.env.update_or_add(
-            "OLDPWD",
-            variables::ShellValueLiteral::Scalar(path_text(&oldpwd).into_owned()),
+            name,
+            variables::ShellValueLiteral::Scalar(dir),
             |_| Ok(()),
             EnvironmentLookup::Anywhere,
             EnvironmentScope::Global,
-        )?;
-
-        Ok(())
+        )
     }
 
     /// Tilde-shortens the given string, replacing the user's home directory with a tilde.

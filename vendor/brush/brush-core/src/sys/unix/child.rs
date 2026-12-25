@@ -30,6 +30,7 @@ use crate::{
     sys::{
         self,
         actions::{self, Action},
+        fs::Place,
         process::ProcessId,
     },
 };
@@ -56,6 +57,8 @@ struct Descriptor {
 struct Plan<'a> {
     program: &'a CStr,
     working_dir: &'a CStr,
+    /// What to be in if that fails.
+    place: &'a Place,
     /// The arguments, the name it's called by first, and a null pointer.
     args: &'a [*const c_char],
     /// The environment, and a null pointer.
@@ -87,10 +90,9 @@ impl Plan<'_> {
     /// Becomes the program, in the child. Returns only if that fails, with the system's number
     /// for why.
     fn become_program(&self) -> Result<std::convert::Infallible, c_int> {
+        self.enter_dir()?;
         self.arrange_descriptors()?;
         self.enter_group()?;
-        // SAFETY: the path ends with a NUL.
-        check(unsafe { libc::chdir(self.working_dir.as_ptr()) })?;
         self.reset_signals()?;
         // Last, as what is done before may need more than they allow.
         for (resource, limit) in self.limits {
@@ -102,6 +104,24 @@ impl Plan<'_> {
             libc::execve(self.program.as_ptr(), self.args.as_ptr(), self.env.as_ptr())
         })?;
         Err(libc::EINVAL)
+    }
+
+    /// Goes to the program's folder, while the shell's descriptors are where they were.
+    fn enter_dir(&self) -> Result<(), c_int> {
+        // SAFETY: the path ends with a NUL.
+        let entered = check(unsafe { libc::chdir(self.working_dir.as_ptr()) });
+        match self.place {
+            Place::Held(dir) if entered.is_err() => {
+                // SAFETY: the shell keeps it open.
+                check(unsafe { libc::fchdir(dir.as_raw_fd()) })?;
+            }
+            // The child begins there.
+            Place::Own => (),
+            _ => {
+                entered?;
+            }
+        }
+        Ok(())
     }
 
     fn arrange_descriptors(&self) -> Result<(), c_int> {
@@ -326,6 +346,7 @@ impl Child {
         let plan = Plan {
             program: &text(request.program.into_os_string())?,
             working_dir: &text(request.working_dir.into_os_string())?,
+            place: &request.place,
             args: &pointers(&args),
             env: &request.env.pointers()?,
             descriptors: &descriptors,
@@ -468,6 +489,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             working_dir: PathBuf::from("/"),
+            place: Place::default(),
             open_files: OpenFiles::default(),
             process_group: ProcessGroup::Inherit,
             ignored_signals: vec![],
@@ -504,6 +526,16 @@ mod tests {
 
         let (_, status) = run(request("kill -INT $$; exit 7")).await;
         assert_eq!(status.signal(), Some(libc::SIGINT));
+    }
+
+    #[tokio::test]
+    async fn a_program_starts_in_a_folder_that_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut given = request("stat -c %h .; echo $0");
+        given.working_dir = dir.path().to_owned();
+        given.place = Place::of(dir.path());
+        dir.close().unwrap();
+        assert_eq!(run(given).await.0, "0\na name\n");
     }
 
     #[tokio::test]

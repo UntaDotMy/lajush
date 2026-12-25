@@ -83,7 +83,7 @@ pub(crate) fn is_shim(name: &str) -> bool {
     SHIMS.iter().any(|&(shim, _)| shim == name)
 }
 
-/// Whether [`dispatch`] runs `name` as a bundled command.
+/// Whether [`dispatch`] runs this name as a bundled command. @param name: the name.
 pub fn is_bundled(name: &str) -> bool {
     !crate::SUBCOMMANDS.contains(&name) && registry().contains_key(name)
 }
@@ -203,7 +203,8 @@ impl ParseArgs for Shim {
         })
     }
 
-    fn parse(_: Invocation<'_>) -> Result<Self, UsageError> {
+    /// @param _here: what it is called with, which the program reads.
+    fn parse(_here: Invocation<'_>) -> Result<Self, UsageError> {
         Ok(Self)
     }
 }
@@ -230,7 +231,8 @@ pub(crate) fn successor<SE: ShellExtensions>(shell: &mut Shell<SE>, args: &[Comm
     Some(Successor { shell: None, args, argv0: Some(name) })
 }
 
-/// The command line that starts this binary again for a command of its own. @param shell: the shell. @param name: the command's name. @param args: that and its arguments.
+/// The command line that starts this binary again for a command of its own. On Unix the child keeps the path as `argv[0]`: named `sh` or `bash` there, it would read its first argument as a script when a file of that name is in the folder.
+/// @param shell: the shell. @param name: the command's name. @param args: that and its arguments.
 pub(crate) fn itself<SE: ShellExtensions>(shell: &Shell<SE>, name: String, args: &[CommandArg]) -> Option<Successor<SE>> {
     let exe = crate::self_exe::path().ok()?;
     let path = brush_core::rawbytes::path_text(&exe);
@@ -243,7 +245,6 @@ pub(crate) fn itself<SE: ShellExtensions>(shell: &Shell<SE>, name: String, args:
     } else {
         line.extend(given);
     }
-    // On Unix the child keeps this program's path as argv[0], as it does on Windows (which has no separate argv[0]): named `sh` or `bash` there, it would read its first argument as a script when a file of that name is in the folder.
     Some(Successor { shell: None, args: line, argv0: cfg!(windows).then_some(name) })
 }
 

@@ -717,11 +717,10 @@ fn a_program_alone_starts_as_a_shell_starts_it() {
                         .expect("run lajush");
                     let _ = child.stdin.take().unwrap().write_all(b"given\n");
                     let ran = child.wait_with_output().unwrap();
-                    // @param bytes: what was written.
+                    // @param bytes: what was written, in whose lines the order of the variables says nothing.
                     let plain = |bytes: &[u8]| {
                         let text = String::from_utf8_lossy(&normalized(bytes)).into_owned();
                         let mut lines: Vec<_> = text.lines().filter(|line| !line.starts_with("[1] ")).map(str::to_owned).collect();
-                        // The order of the variables says nothing.
                         lines.sort_unstable();
                         lines
                     };

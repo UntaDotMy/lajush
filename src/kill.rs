@@ -10,6 +10,7 @@ use brush_core::signals::Signals;
 use brush_core::traps::TrapSignal;
 
 use crate::engine::{Extensions, Shell};
+use crate::jobs::Target;
 
 /// The signals' names, by number from 1.
 const SIGNALS: &[&str] = &[
@@ -21,7 +22,9 @@ const REAL_TIME: [i32; 2] = [34, 64];
 const NAMED_AFTER_FIRST: i32 = 15;
 
 const SYNOPSIS: &str = "kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]";
+const HUP: i32 = 1;
 const TERM: i32 = 15;
+const CONT: i32 = 18;
 /// Signals that the system must act on itself, whatever the shell has a `trap` for: `KILL`, and `STOP`, `TSTP`, `TTIN` and `TTOU`.
 const NOT_ENDING: [i32; 5] = [KILL, 19, 20, 21, 22];
 const KILL: i32 = 9;
@@ -201,19 +204,22 @@ fn list<'a>(specs: &[&'a str], out: &mut impl Write) -> Vec<&'a str> {
 /// @param signal: the signal; 0 only asks whether it could be sent.
 fn send(shell: &mut Shell, target: &str, signal: i32) -> Result<(), String> {
     if target.starts_with('%') {
-        let (place, work) = crate::jobs::target(shell, target)?;
-        let done = if let Some(work) = work {
-            if work.is_known(shell.signals()) && work.is_group() {
-                return Err(format!("({}) - No such process", work.id_now()));
+        let done = match crate::jobs::target(shell, target)? {
+            Target::Work(work) => {
+                if work.is_known(shell.signals()) && work.is_group() {
+                    return Err(format!("({}) - No such process", work.id_now()));
+                }
+                work.is_over() || work.signal(signal, work.is_group(), deliver).is_ok() || work.is_over()
             }
-            work.is_over() || work.signal(signal, work.is_group(), deliver).is_ok() || work.is_over()
-        } else {
-            let job = &mut shell.jobs_mut().jobs[place];
-            match TrapSignal::try_from(signal) {
-                Ok(TrapSignal::Exit) => job.check_signalable().is_ok(),
-                Ok(signal) => job.kill(signal).is_ok(),
-                Err(_) => false,
+            Target::Programs(place) => {
+                let job = &mut shell.jobs_mut().jobs[place];
+                match TrapSignal::try_from(signal) {
+                    Ok(TrapSignal::Exit) => job.check_signalable().is_ok(),
+                    Ok(signal) => job.kill(signal).is_ok(),
+                    Err(_) => false,
+                }
             }
+            Target::Theirs(id) => deliver(id, signal).is_ok() && (![HUP, TERM].contains(&signal) || deliver(id, CONT).is_ok()),
         };
         return if done { Ok(()) } else { Err(format!("{target}: no such job")) };
     }
@@ -281,12 +287,19 @@ pub(crate) fn tell(signals: &Signals, signal: i32) {
     }
 }
 
-/// @param id: a process, or a group as a negative number. @param signal: the signal.
+/// Sends a signal. If it stops this process, what is sent to it while it is stopped comes before the shell's next command, as with bash. @param id: a process, or a group as a negative number. @param signal: the signal.
 #[cfg(unix)]
 pub(crate) fn deliver(id: i64, signal: i32) -> io::Result<()> {
     let id = libc::pid_t::try_from(id).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: plain numbers.
-    if unsafe { libc::kill(id, signal) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    if unsafe { libc::kill(id, signal) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    #[cfg(target_os = "linux")]
+    if [libc::SIGSTOP, libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU].contains(&signal) && u32::try_from(id) == Ok(std::process::id()) {
+        crate::os_signals::go_on();
+    }
+    Ok(())
 }
 
 /// Ends a process with 128 plus the signal as its status, for Windows has no signals. @param id: the process. @param signal: the signal.

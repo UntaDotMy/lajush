@@ -226,6 +226,20 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
     }
 
+    /// Notes a `( … )` that the shell is about to run, as [`Self::note_command`] does: bash's
+    /// `$BASH_COMMAND` is that only with a trap for `ERR`.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The command.
+    /// * `is_negated` - Whether a `!` stands before its pipeline.
+    pub(crate) fn note_subshell(&mut self, command: &brush_parser::ast::Command, is_negated: bool) {
+        if self.traps.has_trap(TrapSignal::Err) {
+            let sign = if is_negated { "! " } else { "" };
+            self.note_command(format_args!("{sign}{command:#}"));
+        }
+    }
+
     /// Notes the command the shell is about to run, as [`Self::note_command`] does, by its text.
     ///
     /// # Arguments

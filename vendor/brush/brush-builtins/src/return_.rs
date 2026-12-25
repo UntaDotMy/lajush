@@ -16,7 +16,7 @@ pub(crate) struct ReturnCommand {
 brush_winnow_args_adapter::impl_parse_args!(
     ReturnCommand,
     parse = |invocation| Ok(Self {
-        args: numeric::args(invocation)
+        args: numeric::args::<Self>(invocation)?
     })
 );
 

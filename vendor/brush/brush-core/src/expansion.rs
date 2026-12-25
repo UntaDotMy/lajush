@@ -2817,14 +2817,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             Ok(self.try_resolve_parameter_to_variable_without_indirect(parameter))
         } else {
             let expansion = self.expand_parameter(parameter, false, context).await?;
-            if expansion.undefined {
-                return Err(
-                    error::ErrorKind::InvalidIndirectExpansion(plain_name(parameter)).into(),
-                );
-            }
-            let name: String = self.fields_to_string(expansion);
-            let inner_parameter = brush_parser::word::parse_parameter(&name, &self.parser_options)
-                .map_err(|_err| error::ErrorKind::InvalidVariableName(name))?;
+            let Some(inner_parameter) = self.parameter_named_by(parameter, expansion)? else {
+                return Ok((None, None, None));
+            };
             Ok(self.try_resolve_parameter_to_variable_without_indirect(&inner_parameter))
         }
     }
@@ -2910,18 +2905,43 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         if !indirect {
             Ok(expansion)
         } else {
-            if expansion.undefined {
-                return Err(
-                    error::ErrorKind::InvalidIndirectExpansion(plain_name(parameter)).into(),
-                );
-            }
-            let name: String = self.fields_to_string(expansion);
-            let inner_parameter = brush_parser::word::parse_parameter(&name, &self.parser_options)
-                .map_err(|_err| error::ErrorKind::InvalidVariableName(name))?;
-
+            let Some(inner_parameter) = self.parameter_named_by(parameter, expansion)? else {
+                return Ok(Expansion::undefined());
+            };
             self.expand_parameter_without_indirect(&inner_parameter, allow_unset_vars, context)
                 .await
         }
+    }
+
+    /// Returns the parameter that the value of another one names, as in `${!name}`; none if that
+    /// one is a whole array, or all arguments, without an element.
+    ///
+    /// # Arguments
+    ///
+    /// * `parameter` - The parameter that is written.
+    /// * `value` - What it holds.
+    fn parameter_named_by(
+        &self,
+        parameter: &brush_parser::word::Parameter,
+        value: Expansion,
+    ) -> Result<Option<brush_parser::word::Parameter>, error::Error> {
+        if value.undefined {
+            return Err(error::ErrorKind::InvalidIndirectExpansion(plain_name(parameter)).into());
+        }
+        let has_elements = matches!(
+            parameter,
+            brush_parser::word::Parameter::NamedWithAllIndices { .. }
+                | brush_parser::word::Parameter::Special(
+                    brush_parser::word::SpecialParameter::AllPositionalParameters { .. }
+                )
+        );
+        if has_elements && value.fields.is_empty() {
+            return Ok(None);
+        }
+        let name: String = self.fields_to_string(value);
+        brush_parser::word::parse_parameter(&name, &self.parser_options)
+            .map(Some)
+            .map_err(|_err| error::ErrorKind::InvalidVariableName(name).into())
     }
 
     /// Expands `${!name}` for a name reference: to what it refers to, not to a value.

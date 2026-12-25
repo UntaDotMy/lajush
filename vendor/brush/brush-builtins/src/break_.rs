@@ -23,7 +23,7 @@ impl builtins::ParseArgs for BreakCommand {
 
     fn parse(invocation: builtins::Invocation<'_>) -> Result<Self, builtins::UsageError> {
         Ok(Self {
-            args: numeric::args(invocation),
+            args: numeric::args::<Self>(invocation)?,
         })
     }
 }

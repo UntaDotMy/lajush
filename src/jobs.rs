@@ -7,7 +7,7 @@ use std::time::Instant;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::env::{split_element, valid_reference_target};
-use brush_core::jobs::{Job, JobManager, JobState, Seen};
+use brush_core::jobs::{InheritedWork, Job, JobManager, JobState, Seen};
 use brush_core::places;
 use brush_core::sys::signal::Signal;
 use brush_core::traps::TrapSignal;
@@ -66,6 +66,11 @@ enum Kind {
     Work(Arc<Work>),
     /// Programs under job control.
     Programs,
+    /// Such programs of the shell that this one is a subshell of: their process group, or else the first of them.
+    Theirs {
+        id: i64,
+        is_group: bool,
+    },
     /// Such programs, now over.
     Over(Arc<Result<ExecutionResult, brush_core::Error>>),
 }
@@ -371,25 +376,31 @@ fn listed(shell: &mut Shell) -> Vec<Row> {
     let jobs = shell.jobs();
     let is_script = !jobs.is_substitution() && !tells_all(shell);
     let parent_s = jobs.inherited().iter().enumerate().filter_map(|(at, job)| {
-        let work = background::work_of(&job.info).filter(|work| !work.is_disowned() && job.told.is_none())?;
-        let stays = is_script || job.is_kept && jobs.is_substitution() && jobs.is_last_background(&job.info);
-        if !stays && work.is_old(shell.signals()) {
-            return None;
-        }
-        let is_over = work.is_known(shell.signals());
-        let stopped_by = work.stopped_by().filter(|_| control);
-        let text = job.command_line.clone();
-        Some(Row {
+        // @param kind: what the job is. @param is_over: whether the shell knows that it is over. @param stopped_by: what stopped it.
+        let row = |kind, is_over, stopped_by: Option<i32>| Row {
             place: usize::MAX,
             parent_s: Some(at),
             id: job.id,
-            text,
-            kind: Kind::Work(work),
+            text: job.command_line.clone(),
+            kind,
             is_over,
-            stopped_by,
+            stopped_by: stopped_by.filter(|_| control),
             told: None,
             is_unmarked: false,
-        })
+        };
+        let info = match &job.work {
+            InheritedWork::Known(info) => info,
+            InheritedWork::Programs { id, is_group, stopped_by } => {
+                return Some(row(Kind::Theirs { id: i64::from(*id), is_group: *is_group }, false, *stopped_by));
+            }
+        };
+        let work = background::work_of(info).filter(|work| !work.is_disowned() && job.told.is_none())?;
+        let stays = is_script || job.is_kept && jobs.is_substitution() && jobs.is_last_background(info);
+        if !stays && work.is_old(shell.signals()) {
+            return None;
+        }
+        let (is_over, stopped_by) = (work.is_known(shell.signals()), work.stopped_by());
+        Some(row(Kind::Work(work), is_over, stopped_by))
     });
     parent_s.chain(own).collect()
 }
@@ -427,15 +438,24 @@ fn find(rows: &[Row], spec: &str) -> Result<Option<usize>, String> {
     }
 }
 
-/// The job `kill` is to signal. @param shell: the shell. @param spec: the job spec.
-/// @returns its place in the list and its work, if it has any, or why there is none.
-pub(crate) fn target(shell: &mut Shell, spec: &str) -> Result<(usize, Option<Arc<Work>>), String> {
+/// What `kill` sends a signal to for a job spec.
+pub(crate) enum Target {
+    Work(Arc<Work>),
+    /// Programs of the shell, by the job's place on its list.
+    Programs(usize),
+    /// Programs of the shell that this one is a subshell of: a process, or a process group as a negative number.
+    Theirs(i64),
+}
+
+/// The job `kill` is to signal. @param shell: the shell. @param spec: the job spec. @returns the job, or why there is none.
+pub(crate) fn target(shell: &mut Shell, spec: &str) -> Result<Target, String> {
     let rows = listed(shell);
     let missing = || format!("{spec}: no such job");
     let row = &rows[find(&rows, spec)?.ok_or_else(missing)?];
     match &row.kind {
-        Kind::Work(work) => Ok((row.place, Some(Arc::clone(work)))),
-        Kind::Programs => Ok((row.place, None)),
+        Kind::Work(work) => Ok(Target::Work(Arc::clone(work))),
+        Kind::Programs => Ok(Target::Programs(row.place)),
+        Kind::Theirs { id, is_group } => Ok(Target::Theirs(if *is_group { -id } else { *id })),
         Kind::Over(_) => Err(missing()),
     }
 }
@@ -772,6 +792,7 @@ fn named(context: &ExecutionContext<'_, Extensions>, rows: &[Row], spec: &str) -
 async fn id_of(shell: &Shell, row: &Row) -> i64 {
     match &row.kind {
         Kind::Work(work) => work.id().await,
+        Kind::Theirs { id, .. } => *id,
         _ => shell.jobs().jobs.get(row.place).and_then(brush_core::jobs::Job::process_group_id).map_or(0, i64::from),
     }
 }

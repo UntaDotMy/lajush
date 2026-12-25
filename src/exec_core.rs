@@ -122,9 +122,8 @@ pub fn background_work(async_tasks: usize, spawner: &crate::spawner::ShellTaskSp
     async_tasks.saturating_add(spawner.active_count())
 }
 
-/// Whether anything besides this process's own idle state is running: an
-/// in-process task, or a process in its job that was not there before any
-/// command ran. Unknown counts as yes.
+/// Whether anything besides this process's own idle state is running: an in-process task, or a process in its job that was not there before any command ran. Unknown counts as yes.
+/// @param others: how to look for processes. @param spawner: what counts the tasks.
 fn others_running(others: &Others<'_>, spawner: &crate::spawner::ShellTaskSpawner) -> bool {
     if background_work(tokio::runtime::Handle::current().metrics().num_alive_tasks(), spawner) > 0 {
         return true;

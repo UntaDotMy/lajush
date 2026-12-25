@@ -280,7 +280,7 @@ pub fn end_own_session() -> ! {
 }
 
 /// Kills every process of a session but this one, and those below them that left it, and waits until all are gone or [`TERMINATE_FOR`] has passed.
-/// All of them are stopped first, so that none sees another's end and goes on to its next step, and until a look finds no other: one that was just starting a process may have done so after it was seen. A process that is stopped starts none, and stays the parent by which what left the session is found. @param session: its number.
+/// All of them are stopped first, so that none sees another's end and goes on to its next step, and until a look finds no other: one that was just starting a process may have done so after it was seen. A process that is stopped starts none, and stays the parent by which what left the session is found. One that is killed is gone within microseconds, so the wait begins with a short turn. @param session: its number.
 fn end_session(session: i32) {
     // SAFETY: no preconditions.
     let (me, is_in_it) = unsafe { (std::process::id(), libc::getpgid(0) == session) };
@@ -310,7 +310,6 @@ fn end_session(session: i32) {
         return;
     }
     send(&known, libc::SIGKILL);
-    // One that is killed is gone within microseconds, so it is worth a short turn before the first sleep.
     let turn_until = Instant::now() + Duration::from_micros(100);
     let mut wait = FIRST_LOOK;
     while !known.iter().all(|&pid| pid_gone(pid)) && Instant::now() < until {
@@ -322,9 +321,7 @@ fn end_session(session: i32) {
     }
 }
 
-/// Whether `pid` is gone: no such process, or ended and not yet waited
-/// for. A zombie is gone for our purpose — it holds nothing and runs
-/// nothing; its parent reaps it.
+/// Whether a process is gone: there is none, or it ended and is not yet waited for. A zombie is gone for our purpose: it holds nothing and runs nothing; its parent reaps it. @param pid: the process.
 fn pid_gone(pid: u32) -> bool {
     proc_stat_light(pid).is_none_or(|s| s.zombie)
 }

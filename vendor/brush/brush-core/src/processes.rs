@@ -266,6 +266,8 @@ pub struct LaunchRequest {
     pub env: Handed,
     /// The working directory the process should start in.
     pub working_dir: PathBuf,
+    /// What that directory is if its path doesn't lead to it any more.
+    pub place: sys::fs::Place,
     /// The process's file descriptors. A standard stream (0, 1, or 2) that isn't
     /// among them is closed; a launcher that can't start a process with one closed
     /// gives it the null device, as the default launcher does, never one of the
