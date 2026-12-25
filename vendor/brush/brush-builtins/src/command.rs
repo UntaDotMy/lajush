@@ -61,7 +61,7 @@ impl CommandCommand {
                 .next()
             else {
                 if self.print_verbose_description {
-                    writeln!(context.stderr(), "command: {name}: not found")?;
+                    writeln!(context.complaint(), "command: {name}: not found")?;
                 }
                 continue;
             };
@@ -139,16 +139,20 @@ impl CommandCommand {
     }
 }
 
-/// Finds the program that `command` becomes, given its name and arguments: what else it does, it
-/// does itself.
+/// Finds the program that `command` becomes, given its name and arguments, or the builtin that is
+/// one in bash: what else it does, it does itself.
 pub(crate) fn successor<SE: brush_core::ShellExtensions>(
     shell: &mut Shell<SE>,
     args: &[CommandArg],
 ) -> Option<builtins::Successor<SE>> {
     let rest = args.get(1..)?;
     let name = rest.first()?.to_string();
-    let is_own = shell.builtins().get(&name).is_some_and(|b| b.is_enabled());
-    if name.starts_with('-') || is_own || shell.resolve_external_command(&name).is_none() {
+    let own = shell.builtins().get(&name).filter(|own| own.is_enabled());
+    let is_program = match own {
+        Some(own) => own.is_program(),
+        None => shell.resolve_external_command(&name).is_some(),
+    };
+    if name.starts_with('-') || !is_program {
         return None;
     }
     Some(builtins::Successor {
@@ -166,7 +170,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CommandCommand {
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
         if self.use_default_path && context.shell.options().restricted_shell {
-            writeln!(context.stderr(), "{}: -p: restricted", context.command_name)?;
+            writeln!(
+                context.complaint(),
+                "{}: -p: restricted",
+                context.command_name
+            )?;
             return Ok(ExecutionResult::general_error());
         }
         if self.print_description || self.print_verbose_description {

@@ -183,10 +183,10 @@ pub(crate) fn let_<SE: ShellExtensions>(
     let read = |arg: &String| brush_parser::arithmetic::parse(arg).ok();
     let exprs = args.iter().map(read).collect::<Option<Vec<_>>>()?;
     let mut last = 0;
-    for expr in &exprs {
+    for (expr, arg) in exprs.iter().zip(args) {
         match expr.eval(shell) {
             Ok(value) => last = value,
-            Err(error) => return Some(Err(error.into())),
+            Err(error) => return Some(Err(error.within(arg).into())),
         }
     }
     Some(Ok(ExecutionResult::new((last == 0).into())))

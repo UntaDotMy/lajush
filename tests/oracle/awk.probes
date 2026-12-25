@@ -232,3 +232,104 @@ printf 'a\nb\n' | awk 'BEGIN{system("cat"); print "end"}'
 printf 'a\nb\n' | awk 'BEGIN{while (("cat" | getline l) > 0) print "<" l ">"}'
 awk 'BEGIN{while (("yes" | getline x) > 0 && ++n < 3) print n, x; close("yes"); print "done"}'
 awk '{print length(NF), length($2), length(NR)}' kv.txt
+echo 'a)b' | awk '/)/'
+echo 'a{1' | awk '/a{1/'
+echo 'a{}' | awk '/a{}/'
+echo '{x' | awk '/{/'
+printf 'a\n*a\n' | awk '/*a/'
+printf 'a\n+a\n' | awk '/+a/'
+printf 'a\n^*\n*\n' | awk '/^*/'
+printf 'a\nb\n*b\n' | awk '/a|*b/'
+printf 'a\nb\n-\ne\nd\n' | awk '/[a-c-e]/'
+printf 'a\n:\nx\n' | awk '/[:a:]/'
+printf 'a\n]\nx\n' | awk '/[]a]/; /[^]a]/'
+printf 'aa\na{2}\na{2,1}\n' | awk '/a{2}/; /a{,2}/'
+printf 'ab\nb\n' | awk '/(a|)b/; /()b/; /a**b/; /a+*b/; /a?+b/'
+echo x | awk '/(/'
+echo x | awk '/[/'
+echo x | awk '/a{2,1}/'
+echo x | awk '/[b-a]/'
+echo x | awk '/[[:foo:]]/'
+echo 'a\b' | awk '/\\/; /a\b/; /[\\]/; /a[\]b]/'
+printf 'a.b\naxb\n' | awk '/a\.b/; $0 ~ "a\.b"; $0 ~ "a\\.b"'
+printf 'foo bar\nfoobar\n' | awk '/\<bar/; /foo\>/; /\ybar/; /\Bbar/; /\sbar/; /\S\S\S\S/; /\w\W\w/'
+printf 'a/b\n' | awk '/a\/b/; /[/]/'
+printf 'a\nA\n' | awk 'BEGIN { IGNORECASE = 1 } /a/'
+printf 'ab\n' | awk '{ gsub(/x*/, "-"); print } { gsub(/b*$/, "e"); print } { gsub(/^/, "s"); print }'
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in 'a{' 'a{1' 'a{1,' 'a{1,2' 'a{,2}' 'a{,}' 'a{}' 'a{x}' 'a{1x}' 'a{1,x}' 'a{ 1}' 'a{1 }' '{' '{1}' '{1}a' '{,2}' '}' 'a}'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in 'a{' 'a{1' 'a{1,' 'a{1,2' 'a{,2}' 'a{,}' 'a{}' 'a{x}' 'a{1x}' 'a{1,x}' 'a{ 1}' 'a{1 }' '{' '{1}' '{1}a' '{,2}' '}' 'a}'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in 'a{0}' 'a{0,0}' 'a{1}' 'a{1,}' 'a{1,2}' 'a{2,1}' 'a{1}{2}' 'a{2}*' 'a{2}+' 'a{2}?' '(a){2}' '(a{2}){1}' 'a{255}' 'a{256}' 'a{32767}' 'a{32768}' 'a{99999}' 'a{1000,}'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in 'a{0}' 'a{0,0}' 'a{1}' 'a{1,}' 'a{1,2}' 'a{2,1}' 'a{1}{2}' 'a{2}*' 'a{2}+' 'a{2}?' '(a){2}' '(a{2}){1}' 'a{255}' 'a{256}' 'a{32767}' 'a{32768}' 'a{99999}' 'a{1000,}'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '*' '*a' '+' '+a' '?' '?a' 'a|*' 'a|*b' 'a|+b' 'a|?b' '(*a)' '(+a)' '(?a)' '(*)' 'a**' 'a*+' 'a+*' 'a?*' 'a??' 'a++' 'a*{2}' 'a{2}{3}'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '*' '*a' '+' '+a' '?' '?a' 'a|*' 'a|*b' 'a|+b' 'a|?b' '(*a)' '(+a)' '(?a)' '(*)' 'a**' 'a*+' 'a+*' 'a?*' 'a??' 'a++' 'a*{2}' 'a{2}{3}'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '^*' '^*a' '^+' '^?' '^{2}' '^{1}a' '$*' '$+' '$?' '$a' 'a^' 'a^b' 'a$b' '^^' '$$' '^$' '(^a)' '(a$)' '(^*a)' 'a|^b' 'a$|b'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '^*' '^*a' '^+' '^?' '^{2}' '^{1}a' '$*' '$+' '$?' '$a' 'a^' 'a^b' 'a$b' '^^' '$$' '^$' '(^a)' '(a$)' '(^*a)' 'a|^b' 'a$|b'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '|' 'a|' '|a' 'a||b' '(|a)' '(a|)' '(a||b)' '()' '()a' 'a()' '(())' 'a|()' '(a|b|)' '()*' '(a*)*' '(a*)+' '(^)*' '(a|)*b'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '|' 'a|' '|a' 'a||b' '(|a)' '(a|)' '(a||b)' '()' '()a' 'a()' '(())' 'a|()' '(a|b|)' '()*' '(a*)*' '(a*)+' '(^)*' '(a|)*b'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '(' '(a' 'a(' '((a)' ')' 'a)' '(a))' ')a' '())'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '(' '(a' 'a(' '((a)' ')' 'a)' '(a))' ')a' '())'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '[' '[a' '[]' '[]a' '[^' '[^]' '[a-' '[a-]' '[]a]' '[^]a]' '[a-c-e]' '[a-c-]' '[-a]' '[--a]' '[b-a]' '[a-a]' '[+--]' '[*-,]'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '[' '[a' '[]' '[]a' '[^' '[^]' '[a-' '[a-]' '[]a]' '[^]a]' '[a-c-e]' '[a-c-]' '[-a]' '[--a]' '[b-a]' '[a-a]' '[+--]' '[*-,]'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '[[:alpha:]]' '[[:foo:]]' '[:alpha:]' '[:a:]' '[[:alpha:]' '[[:alpha' '[[.a.]]' '[[.ab.]]' '[[.hyphen.]]' '[[=a=]]' '[[=ab=]]' '[[.a.]-b]' '[a-[.b.]]' '[[:alpha:]-z]' '[a-[:alpha:]]' '[[.].]]' '[[.-.]]'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '[[:alpha:]]' '[[:foo:]]' '[:alpha:]' '[:a:]' '[[:alpha:]' '[[:alpha' '[[.a.]]' '[[.ab.]]' '[[.hyphen.]]' '[[=a=]]' '[[=ab=]]' '[[.a.]-b]' '[a-[.b.]]' '[[:alpha:]-z]' '[a-[:alpha:]]' '[[.].]]' '[[.-.]]'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '\\' '\a' '\.' '\*' '\{' '\}' '\(' '\)' '\[' '\]' '\|' '\^' '\$' '\+' '\?' '\-'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '\\' '\a' '\.' '\*' '\{' '\}' '\(' '\)' '\[' '\]' '\|' '\^' '\$' '\+' '\?' '\-'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '\<a' 'a\>' '\ya' 'a\y' '\Ba' 'a\B' '\w' '\W' '\s' '\S' '\`a' 'a\'\''' '\<*a' '\y*a' '\B+a' '\<{2}a' '(\<)*a' '\y\y'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '\<a' 'a\>' '\ya' 'a\y' '\Ba' 'a\B' '\w' '\W' '\s' '\S' '\`a' 'a\'\''' '\<*a' '\y*a' '\B+a' '\<{2}a' '(\<)*a' '\y\y'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '\q' '\d' '\z' '\%' '\1' '(a)\1' '\060' '\x41' '\x4' '\u0041' '\n' '\t' 'a\b' '[\]]' '[\\]' '[\w]' '[\d]' '[a\-z]'; do echo "$r"; awk "/$r/ { printf \"%d \", NR } END { print \"\" }" RX; echo $?; done
+printf 'a\naa\naaa\nb\nab\n*\n*a\n+\n?\n^\n^*\n^a\n$\n$*\na$\n{\n}\na{\na{1\na{,2}\na{1,\na{1,2}\na{x}\na{}\n{1}\n{1}a\n(\n)\na)\n()\n[\n]\n[]\n|\na|b\n\\\n\n.\n-\n:\nA\nab ab\n' > RX; for r in '\q' '\d' '\z' '\%' '\1' '(a)\1' '\060' '\x41' '\x4' '\u0041' '\n' '\t' 'a\b' '[\]]' '[\\]' '[\w]' '[\d]' '[a\-z]'; do echo "$r"; R="$r" awk '$0 ~ ENVIRON["R"] { printf "%d ", NR } END { print "" }' RX; echo $?; done
+echo ab | awk '{ print match($0, "(") }'
+echo ab | awk '{ n = split($0, x, "["); print n }'
+echo ab | awk -F '(' '{ print $1 }'
+echo ab | awk -F 'a(' '{ print $1 }'
+echo ab | awk -v 'RS=a(' '{ print $1 }'
+echo ab | awk '{ sub(/*/, "x"); print }'
+echo ab | awk '{ gsub("+", "x"); print }'
+echo ab | awk 'BEGIN { r = "a{2,1}" } $0 ~ r'
+echo 'a+b' | awk -F + '{ print $2 }'; echo 'a|b' | awk -F '|' '{ print $2 }'; echo 'a{b' | awk -F '{' '{ print $2 }'
+awk 1 a:b
+echo aaab | awk '{ for (i = split("a+? a*? a?? a*?b a{2,3}? a{2}? a+?b a+?$ (a|ab)+? x*?|aaa .*?b (ab??)* a+?a a*?a+? (a*?)* (a+?)+ a+??", r, " "); i > 0; i--) { match($0, r[i]); print r[i], RSTART, RLENGTH } }'
+echo aaab | awk '{ match($0, /(a+?)(a*)b/, m); print m[1] "|" m[2]; match($0, /(a*?)(a*)/, m); print m[0] "|" m[1] "|" m[2]; match($0, /(.*?)(a)(.*)/, m); print m[1] "|" m[2] "|" m[3] }'
+echo '<b>x</b><b>y</b>' | awk '{ s = $0; gsub(/<.*?>/, "", s); print s; s = $0; sub(/<.*?>/, "", s); print s; s = $0; sub(/<b>.*?<\/b>/, "", s); print s; print gensub(/<b>(.*?)<\/b>/, "[\\1]", "g") }'
+echo 'k="a b" l="c"' | awk '{ match($0, /".*?"/); print substr($0, RSTART, RLENGTH); n = split($0, x, /".+?"/); print n, x[1], x[2] }'
+echo 'a,,b,,,c' | awk -F ',+?' '{ print NF; print $2 }'
+echo 'aXbXXc' | awk 'BEGIN { RS = "X+?" } { print }'
+echo 'abcabcd' | awk '{ match($0, /(a|ab)(c|bcd)?/); print RLENGTH; match($0, /(a|ab)(c|bcd)*/); print RLENGTH; match($0, /(a|ab)(c|bcd)*?/); print RLENGTH; match($0, /(a|ab)(c|bcd)*?d/); print RLENGTH }'
+echo 'xay' | awk '$0 ~ "a\\"'
+echo 'xay' | awk '/a[[.x/; $0 ~ "[[.x"'
+echo 'xay' | awk '$0 ~ "[[=x"'
+echo 'éÉ' | awk '{ print match($0, /[[=é=]]/), gsub(/[[=É=]]/, "x") }'
+awk 'BEGIN { for (i = 33; i < 127; i++) x = "x" ~ ("a\\" sprintf("%c", i)) }'
+awk 'BEGIN { for (i = 33; i < 127; i++) x = "x" ~ ("[a\\" sprintf("%c", i) "]") }'
+awk 'BEGIN { for (i = 0; i < 3; i++) x = "x" ~ ("\\q" i); x = "x" ~ "[:alpha:]"; x = "y" ~ "a[:alpha:]b"; x = "y" ~ "[:digit:]"; x = "y" ~ "[[:digit:]][:space:]"; x = "y" ~ "[a[:punct:]]" }'
+awk '/\q/ { print } /a\q/ { print } /[:upper:]/ { print } /b[:upper:]/ { print }' words.txt
+echo 'aqb' | awk -F '\q' '{ print $1 }'; echo 'aqb' | awk -F 'a(' '{ print $1 }'; echo 'aqb' | awk -v 'FS=a(' '{ print $1 }'; echo 'aqb' | awk '{ print $1 }' 'FS=a(' -
+echo 'aqb' | awk 'BEGIN { FS = "a("; print "set" } { print $1 }'; echo 'aqb' | awk 'BEGIN { RS = "a("; print "set" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FPAT = "a("; print "set" } { print $1 }'; echo 'aqb' | awk '{ print split($0, x, "a(") }'; echo 'aqb' | awk '{ FS = "a("; print "set"; print $1 }'
+awk 'BEGIN { print "\u0041\u00e9\u20ac\u1F600x"; print "é" ~ /\u00e9/, "é" ~ "^\\u00e9$", "A" ~ /[\u0041]/; print "\u", "\ug"; print length("\u000000e91") }'
+awk 'BEGIN { print "\U0041", "\u{41}", "\x41g", "\x", "\8", "\q" }'
+awk 'BEGIN { t = "aaaabbbab"; for (i = split("(a+?)? (a*?|b)+ a*?$ a+?a* a*a+? a??a* (a??a)* (a|b+?)* (aa)+?a* a+?b+? a*b+? (a|b)*?b (a|b)+?ba a+?|b+ a+|a+? (a+?|a+) (a?|b)*? .+?bb* .*?a$ a{2,}? (a{1,2}?)* (a{1,2}?){2} b+?.*b ((a+?)b)* a??b??a+ (a??b)+ [ab]*?bb a*?.*", r, " "); i > 0; i--) { match(t, r[i]); print r[i], RSTART, RLENGTH } }'
+awk 'BEGIN { t = "aaaabbbab"; for (i = split("(a+?)(a*) (a*?)(a*)(b*) (a*)(a*?)(b) (a+?)(b+?) (a??)(a?)(a+) (a*?|b)+(b) (a|ab)(b*?)(b+) (.*?)(b+)(.*) (.+?)(b)(.*?)(a) ((a??)a)* ((a+?)b*?)*", r, " "); i > 0; i--) { print r[i], match(t, r[i], m), "|" m[0] "|" m[1] "|" m[2] "|" m[3] "|" m[4] "|" } }'
+awk 'BEGIN { s = "x=\"a\" y=\"b c\" z=\"\""; n = gsub(/"[^"]*?"/, "Q", s); print n, s; s = "aaa"; print gsub(/a*?/, "-", s), s; s = "aXbX"; print gsub(/X??/, "-", s), s; s = "f(a)g(b)"; print gsub(/\(.*?\)/, "", s), s; print gensub(/(.*?)=(.*?);/, "\\2:\\1 ", "g", "k=v;l=w;") }'
+awk 'BEGIN { print "\q" "\q" "\d"; print "\8\8" "\/a\/" } END { print "\q" }' /dev/null
+awk 'BEGIN { printf "%s|%s|%s|%s\n", "\u110000", "\ud800", "\uffffffff", "\u0000a" }' | cat -v
+awk -v 'x=\q\q' -v 'y=\u00e9\u' -v 'z=\x' 'BEGIN { print x, y, z }'
+awk '{ print x, $1 }' 'x=\q' words.txt 'x=\d' words.txt 'x=\q' nums.txt
+awk -v 'x=\q' 'BEGIN { print x; print "\q"; print "a" ~ /\q/; print "a" ~ "\\q" }'
+awk -v 'FS=a(' 'BEGIN { print ('; awk -F 'a(' 'BEGIN { print ('; awk -v 'x=\q' 'BEGIN { print ('
+awk -v '1x=3' 'BEGIN { print 1 }'; awk -v '1x=3' 'BEGIN { print ('; awk -v 'x' 'BEGIN { print 1 }'; awk -v 'NR=3' -v 'f=3' 'function f() { return 1 } BEGIN { print NR }'
+echo 'a(b|c[d' | awk -F '(' '{ print $2 }'; echo 'a(b|c[d' | awk -F '|' '{ print $2 }'; echo 'a(b|c[d' | awk -F '[' '{ print $2 }'; echo 'a(b|c[d' | awk -F '\(' '{ print $2 }'; echo 'a(b|c[d' | awk -F '\\(' '{ print $2 }'
+echo 'a(b|c[d' | awk 'BEGIN { FS = "\\" } { print NF }'; echo 'a\b' | awk -F '\\' '{ print NF, $2 }'; echo 'a\b' | awk -F '\' '{ print NF, $2 }'; echo 'a.b' | awk -F '\.' '{ print NF, $2 }'
+echo 'aqb' | awk 'BEGIN { FS = "+x"; print "set" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FS = "[a"; print "set" } { print $1 }'; echo 'aqb' | awk 'BEGIN { RS = "["; print "set" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FPAT = "("; print "set" } { print $1 }'
+echo 'aqb' | awk 'BEGIN { FS = "\\qx"; RS = "\\zx"; FPAT = "[:alpha:]x"; print "set" } { print $1 }'
+awk 'BEGIN { print length("a") } /a(/ { print } BEGIN { print ( }'; awk '/\q/ { print ( }'; awk 'BEGIN { print "\q" ( }'
+awk 'BEGIN { print match("a[b", /[[]b/), match("a]b", /[]]b/), match("a-b", /[a\]-]b/), "\\" ~ /[\\]/, "b" ~ /[\y]/, "y" ~ /[\y]/, "/" ~ /[/]/, "/" ~ /[\/]/ }'
+awk '/[]a[:alpha:]]/ { print "1", $1 } /[^]a[:alpha:]]/ { print "2", $1 } /[:alpha:]+/ { print "3", $1 } /[[:alpha:][:digit:]]x[:digit:]/ { print "4", $1 }' words.txt
+awk '/[:blank:]/ { n++ } /[:cntrl:]/ { n++ } /[:graph:]/ { n++ } /[:lower:]/ { n++ } /[:print:]/ { n++ } /[:punct:]/ { n++ } /[:xdigit:]/ { n++ } /[:alnum:]/ { n++ } /[:word:]/ { n++ } END { print n }' words.txt
+awk 'BEGIN { n = split("(a|ab)(c|bcd)(d*) abcd (a|ab)(bcd|c)(d*) abcd (ab|a)(c|bcd)(d*) abcd (a*)(b|abc)(c*) abc (a*)(ab)*(b*) aabb (a|ab)(c|bcd)*(d*) abcdcd (a*)* aa (a*)+ aa (a|b)* ab (ab|a)(bc)? abc (a)|b b ()(a) a (a|)+ aa (a*)(b*)* aabb ((a)|(b))* ab (a(b)?)+ aba ((a*)(b)?)* aabab (.*)(.*) ab (.*)-(.*) a-b-c ([a-z]+)([0-9]*) ab12 (a+)(a+) aaa (a{1,2})(a{1,2}) aaa (x*)(a|aa)(a*) aaa (foo|foobar)(bar|)(.*) foobarbaz ((foo)|(bar))* foobar (a|ab|c|bcd)*(d*) abcd (a*)(a|aa) aaaa (a|(ab))(c|(bcd))(d*) abcd ((a|b)*c)* abcbc", r, " "); for (i = 1; i < n; i += 2) { print r[i], match(r[i + 1], r[i], m), "|" m[0] "|" m[1] "|" m[2] "|" m[3] "|" m[4] "|", (1 in m) (2 in m) (3 in m), m[1, "start"], m[2, "start"], m[3, "start"] } }'
+awk 'BEGIN { n = split("(a|ab)*?(bcd|c)(d*) abcd (a*)(b*?)(b|bc) abbbc (a|b)*?(b) abab ((a|b)+?)(.*) abab (a??)(b|ab) ab (a*?)(a*?)(b) aab (a+)(a+?) aaaa (a+?)(a+?)$ aaaa (.*?)(a|ab)(.*) xabab (.*)(a+?)b aabaab (a*?)(a|aa)(a*?)$ aaaa ((a)|(b))+?$ abab (a(b)??)+ aba ((a*?)(b)?)* aabab (.*?)-(.*) a-b-c (.*)-(.*?) a-b-c (x+?|y+)(x|y)* xxyy (a|b|c+?)*(c) abcc (a{2,}?)(a*) aaaaa (a{1,3}?)(a{1,3}) aaaaa (a{1,3})(a{1,3}?) aaaaa", r, " "); for (i = 1; i < n; i += 2) { print r[i], match(r[i + 1], r[i], m), "|" m[0] "|" m[1] "|" m[2] "|" m[3] "|" m[4] "|", (1 in m) (2 in m) (3 in m) } }'
+for p in 'BEGIN { print (' 'BEGIN { print (1' 'BEGIN { print $1' 'BEGIN { print f(' 'BEGIN { print f(1,' 'BEGIN { x[1' 'BEGIN { x[' 'BEGIN { if (1' 'BEGIN { if (1)' 'BEGIN { while (1)' 'BEGIN { for (i = 1;' 'BEGIN { for (;;)' 'BEGIN { x = ' 'BEGIN { print 1 +' 'BEGIN {' 'BEGIN' 'BEGIN { print 1,' 'BEGIN { print "a"' 'BEGIN { a && ' 'BEGIN { a ? 1 :' 'function f(' 'function f(a,' 'function f(a)' 'function' 'BEGIN { do {} ' 'BEGIN { do {} while (' '/a/,' '!' '(' '$'; do awk "$p"; done; true
+for p in 'BEGIN { print "a' 'BEGIN { print /a' 'BEGIN { print ) }' 'BEGIN { print 1 2) }' 'BEGIN { if (1) else 2 }' 'BEGIN { x = = 1 }' 'BEGIN { print 1; ; }}' '} BEGIN {' 'BEGIN { else }' 'BEGIN { getline < }' 'BEGIN { print > }' 'BEGIN { return }' 'BEGIN { next }' 'function f() { next } BEGIN { f() }' 'BEGIN { break }' 'BEGIN { continue }' 'BEGIN { nextfile }' 'END { next }' 'BEGIN { @ }' 'BEGIN { 1 = 2 }' 'BEGIN { f() = 2 }' 'BEGIN { x++++ }' 'BEGIN { ++x++ }' 'BEGIN { print a b c d( }' 'BEGIN { ` }' 'BEGIN { $ }' 'a b { print }' 'BEGIN print 1' 'END' 'BEGIN { delete }' 'BEGIN { delete f() }' 'BEGIN { print length }' 'BEGIN { print substr("a") }' 'BEGIN { print substr("a", 1, 2, 3) }' 'BEGIN { print index("a") }' 'BEGIN { print nosuch(1) }'; do awk "$p"; done; true
+for p in 'BEGIN { f = 1 } function f() { return 1 }' 'function f() { return 1 } BEGIN { f = 1 }' 'function f(f) { return 1 }' 'function f(a, b, a) { return 1 }' 'function f(NR) { return 1 }' 'function NR() { return 1 }' 'function length() { return 1 }' 'function f() { return 1 } function f() { return 2 }' 'function f(a) { return a() }' 'function f(a) { return 1 } BEGIN { print f (1) }' 'function f(a) { return 1 } BEGIN { print f(1, 2) }' 'function f(a) { a[1] = 1 } BEGIN { x = 1; f(x) }' 'function f(a) { return a } BEGIN { x[1] = 1; print f(x) }' 'BEGIN { x[1] = 1; print x }' 'BEGIN { x = 1; x[1] = 1 }' 'BEGIN { x[1] = 1; x = 1 }' 'BEGIN { print f }  function f() { return 1 }' 'function f(a) { f = 1 }' 'BEGIN { split("a", x); print x + 1 }' 'BEGIN { NR[1] = 1 }' 'BEGIN { print length(x); x[1] = 1; print length(x) }' 'func f(x) { return x * 2 } BEGIN { print f(2) }'; do echo "$p"; awk "$p"; done; true
+awk -v x=1 'BEGIN { print ('; awk -v x=1 'BEGIN { print $1'; awk -v x=1 'function x() { return 1 }'; awk -v 'f=3' 'function g(f) { return f } BEGIN { print g(1), f }'; printf 'BEGIN {\n  x = (1\n' > p1; awk -f p1; printf 'BEGIN {\n  x = 1' > p2; awk -f p2; printf 'BEGIN {\n  x = (1' > p3; awk -f p3; printf 'BEGIN {\n  x = 1 }\n}\n' > p4; awk -f p4; printf 'BEGIN {\n  x = "a\n  y = 2 }\n' > p5; awk -f p5
+awk 'BEGIN { print "\u1fffff" "|" "\u200000" "|" "\u3ffffff" "|" "\u7fffffff" "|" "\udfff" "|" "\ue000" "|" "\u10ffff" }' | cat -v
+awk '{ print $1 }' x=1 words.txt; awk '{ print $1 }' words.txt x=1 missing; awk '{ print $1 }' words.txt 'x y=1'; awk 'END { print x }' x=1 words.txt x=2; awk 'BEGIN { print x } END { print x }' x=1 < words.txt; awk '{ print $1 }' x=1 missing; awk '{ print $1 }' 'FS=[' words.txt; awk '{ print $1 }' words.txt 'FS=[' words.txt

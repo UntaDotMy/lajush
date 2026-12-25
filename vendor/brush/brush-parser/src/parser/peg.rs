@@ -1,7 +1,7 @@
 //! PEG-based parser implementation for shell scripts.
 
 use crate::ast::{self, SeparatorOperator, SourceLocation, maybe_location};
-use crate::error::ParseError;
+use crate::error::{ParseError, begins_assignment, is_array_name, split_arithmetic};
 use crate::stack::{self, Branch};
 use crate::tokenizer::Token;
 use crate::word;
@@ -51,27 +51,41 @@ peg::parser! {
             specific_operator("&&") { ast::AndOr::And } /
             specific_operator("||") { ast::AndOr::Or }
 
+        // As in bash, `!` and `time` can stand in front of a pipeline in any number and order. Without
+        // one, they can only stand at the end of a line, or before a `;`.
         rule pipeline() -> ast::Pipeline =
-            timed:pipeline_timed()? bang:bang()* seq:pipe_sequence() {?
-                if timed.is_none() && bang.is_empty() && seq.is_empty() {
-                    Err("empty pipeline")
+            before:pipeline_prefix()* seq:pipe_sequence() end:(&pipeline_end())? {?
+                if seq.is_empty() && (before.is_empty() || end.is_none()) {
+                    Err("command")
                 } else {
-                    let invert = bang.len() % 2 == 1;
-                    Ok(ast::Pipeline { timed, bang: invert, seq, kept: Kept::default() })
+                    let bang = before.iter().filter(|prefix| prefix.is_none()).count() % 2 == 1;
+                    let timed = before.into_iter().flatten().reduce(|timed, next| {
+                        if timed.is_posix_output() { timed } else { next }
+                    });
+                    Ok(ast::Pipeline { timed, bang, seq, kept: Kept::default() })
                 }
             }
 
+        rule pipeline_prefix() -> Option<ast::PipelineTimed> =
+            timed:pipeline_timed() { Some(timed) } /
+            specific_word("!") { None }
+
+        rule pipeline_end() -> () = quiet! {
+            specific_operator(";") {} /
+            newline() /
+            ![_]
+        }
+
         rule pipeline_timed() -> ast::PipelineTimed =
-            non_posix_extensions_enabled() s:specific_word("time") posix_output:specific_word("-p")? {
+            non_posix_extensions_enabled() s:specific_word("time") posix_output:specific_word("-p")? end:specific_word("--")? {
+                // As in bash, `--` alone has the times written as `-p` does.
                 let start = s.location();
-                if let Some(end) = posix_output {
+                if let Some(end) = end.or(posix_output) {
                     ast::PipelineTimed::TimedWithPosixOutput(SourceSpan::within(start, end.location()))
                 } else {
                     ast::PipelineTimed::Timed(start.to_owned())
                 }
             }
-
-        rule bang() -> bool = specific_word("!") { true }
 
         pub(crate) rule pipe_sequence() -> Vec<ast::Command> =
             c:(c:command() r:&pipe_extension_redirection()? {? // check for `|&` without consuming the stream.
@@ -118,28 +132,33 @@ peg::parser! {
             expected!("compound command")
 
         pub(crate) rule arithmetic_command() -> ast::ArithmeticCommand =
-            start:touching_operators("(", "(") expr:arithmetic_expression() end:touching_operators(")", ")") {
+            // N.B. If it isn't one, what's wrong is what's wrong with the nested subshells then.
+            quiet! { start:touching_operators("(", "(") expr:arithmetic_expression() end:touching_operators(")", ")") {
                 let loc = SourceSpan::within(
                     start.0.location(),
                     end.1.location()
                 );
                 ast::ArithmeticCommand { expr, loc }
-            }
+            } }
 
         // As in bash, `((` and `))` only form an arithmetic command when each pair of
         // parentheses touch. Otherwise (e.g., `( (cmd) )`) we decline before reading any further,
         // and the text is read as nested subshells instead.
         rule touching_operators(first: &str, second: &str) -> (&'input Token, &'input Token) =
-            a:specific_operator(first) b:specific_operator(second) {?
+            quiet! { a:specific_operator(first) b:specific_operator(second) {?
                 if locations_are_contiguous(a.location(), b.location()) {
                     Ok((a, b))
                 } else {
                     Err("touching operators")
                 }
-            }
+            } }
 
-        pub(crate) rule arithmetic_expression() -> ast::UnexpandedArithmeticExpr =
-            raw_expr:$(arithmetic_expression_piece()*) { ast::UnexpandedArithmeticExpr { value: raw_expr } }
+        /// What stands between `((` and `))`, which the tokenizer returns as one word.
+        rule arithmetic_expression() -> ast::UnexpandedArithmeticExpr =
+            text:[Token::Word(..)]? {
+                let value = text.map_or_else(String::new, |text| text.to_str().to_owned());
+                ast::UnexpandedArithmeticExpr { value }
+            }
 
         /// Goes down one more level; see `stack::reading`.
         rule level() = #{|_input, pos| {
@@ -149,25 +168,6 @@ peg::parser! {
                 peg::RuleResult::Failed
             }
         }}
-
-        rule arithmetic_expression_piece() =
-            // Allow a parenthesized expression (with matching opening and closing parens).
-            specific_operator("(") level() (!specific_operator(")") arithmetic_expression_piece())* specific_operator(")") {} /
-            // Otherwise consume any token that's neither the normal end of the entire arithmetic expression, nor an
-            // unexpected mismatched parenthesis. In the latter case, it may be that this really was never an
-            // arithmetic expression in the first place and we need to backtrack and instead try parsing as a subshell
-            // command instead.
-            !arithmetic_end() !specific_operator(")") !specific_operator("(") [_] {}
-
-        // The tokenizer reads `;;` as a single operator, so in the header of an arithmetic for
-        // loop, an expression must also stop in front of `;;`.
-        rule arithmetic_for_expression() -> ast::UnexpandedArithmeticExpr =
-            raw_expr:$((!specific_operator(";;") arithmetic_expression_piece())*) { ast::UnexpandedArithmeticExpr { value: raw_expr } }
-
-        // TODO(arithmetic): evaluate arithmetic end; the semicolon is used in arithmetic for loops.
-        rule arithmetic_end() -> () =
-            specific_operator(")") specific_operator(")") {} /
-            specific_operator(";") {}
 
         rule subshell() -> ast::SubshellCommand =
             start:specific_operator("(") list:compound_list() end:specific_operator(")") {
@@ -211,28 +211,23 @@ peg::parser! {
         // N.B. The arithmetic for loop is a non-sh extension.
         rule arithmetic_for_clause() -> ast::ArithmeticForClauseCommand =
             s:specific_word("for")
-            specific_operator("(") specific_operator("(")
-                initializer:arithmetic_for_expression()?
-                condition:arithmetic_for_condition()
-                updater:arithmetic_for_expression()?
-            specific_operator(")") specific_operator(")")
+            touching_operators("(", "(")
+            header:arithmetic_expression()
+            touching_operators(")", ")")
+            parts:({? <[&str; 3]>::try_from(split_arithmetic(&header.value)).or(Err("three expressions")) })
             body:arithmetic_for_body() {
                 let start = s.location();
                 let end = &body.loc;
                 let loc = SourceSpan::within(start, end);
+                let [initializer, condition, updater] = parts.map(|part| {
+                    Some(ast::UnexpandedArithmeticExpr { value: part.trim_start().to_owned() })
+                });
                 ast::ArithmeticForClauseCommand { initializer, condition, updater, body, loc, kept: Kept::default() }
             }
 
-        // The condition of an arithmetic for loop, along with the `;` on each side of it. When the
-        // condition is empty and there is no space between the semicolons, the tokenizer has
-        // already combined them into a single `;;` operator.
-        rule arithmetic_for_condition() -> Option<ast::UnexpandedArithmeticExpr> =
-            specific_operator(";") condition:arithmetic_expression()? specific_operator(";") { condition } /
-            specific_operator(";;") { Some(ast::UnexpandedArithmeticExpr { value: String::new() }) }
-
         rule arithmetic_for_body() -> ast::DoGroupCommand =
             sequential_sep()? body:do_group() { body } /
-            body:brace_group() { ast::DoGroupCommand { list: body.list, loc: body.loc } }
+            sequential_sep()? body:brace_group() { ast::DoGroupCommand { list: body.list, loc: body.loc } }
 
         // As in bash, a loop's body may stand in braces.
         rule loop_body() -> ast::DoGroupCommand =
@@ -264,9 +259,9 @@ peg::parser! {
         rule extended_test_term() -> ast::ExtendedTestExpr =
             specific_word("!") level() linebreak() e:extended_test_term() { ast::ExtendedTestExpr::Not(Branch::new(e)) } /
             specific_operator("(") level() linebreak() e:extended_test_expression() specific_operator(")") linebreak() { ast::ExtendedTestExpr::Parenthesized(Branch::new(e)) } /
-            !extended_unary_predicate() e:extended_test_binary_predicate() linebreak() { e } /
-            p:extended_unary_predicate() f:extended_unary_operand() linebreak() { ast::ExtendedTestExpr::UnaryTest(p, ast::Word::from(f)) } /
-            !extended_unary_predicate() w:word() { ast::ExtendedTestExpr::UnaryTest(ast::UnaryPredicate::StringHasNonZeroLength, ast::Word::from(w)) }
+            !specific_word("!") !extended_unary_predicate() e:extended_test_binary_predicate() linebreak() { e } /
+            p:extended_unary_predicate() f:test_word() linebreak() { ast::ExtendedTestExpr::UnaryTest(p, ast::Word::from(f)) } /
+            !specific_word("!") !extended_unary_predicate() w:test_word() { ast::ExtendedTestExpr::UnaryTest(ast::UnaryPredicate::StringHasNonZeroLength, ast::Word::from(w)) }
 
         // An unquoted unary operator (e.g. `-z`) at the start of a test is always read as that
         // operator, never as the left side of a binary test or as a bare string; this is why the
@@ -274,36 +269,30 @@ peg::parser! {
         // as its operand, even when that word looks like an operator itself (`[[ -z == ]]` tests
         // the string "=="). Only the closing `]]` and operator tokens (`&&`, `)`, `<`, ...) can't
         // be the operand; in those cases, the expression is a syntax error.
-        rule extended_unary_operand() -> &'input Token =
+        rule test_word() -> &'input Token =
             !specific_word("]]") w:word() { w }
 
         rule extended_test_binary_predicate() -> ast::ExtendedTestExpr =
             // Arithmetic operators
-            left:word() specific_word("-eq") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("-ne") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticNotEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("-lt") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticLessThan, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("-le") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticLessThanOrEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("-gt") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticGreaterThan, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("-ge") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticGreaterThanOrEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-eq") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-ne") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticNotEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-lt") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticLessThan, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-le") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticLessThanOrEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-gt") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticGreaterThan, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-ge") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::ArithmeticGreaterThanOrEqualTo, ast::Word::from(left), ast::Word::from(right)) } /
             // Non-arithmetic binary operators
-            left:word() specific_word("-ef") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::FilesReferToSameDeviceAndInodeNumbers, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("-nt") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftFileIsNewerOrExistsWhenRightDoesNot, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("-ot") right:word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftFileIsOlderOrDoesNotExistWhenRightDoes, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() (specific_word("==") / specific_word("=")) right:word()  { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringExactlyMatchesPattern, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("!=") right:word()  { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringDoesNotExactlyMatchPattern, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_word("=~") right:regex_word()  {
-                if right.value.starts_with(['\'', '\"']) {
-                    // TODO(test): Confirm it ends with that too?
-                    ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringContainsSubstring, ast::Word::from(left), right)
-                } else {
-                    ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringMatchesRegex, ast::Word::from(left), right)
-                }
-            } /
-            left:word() specific_operator("<") right:word()   { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftSortsBeforeRight, ast::Word::from(left), ast::Word::from(right)) } /
-            left:word() specific_operator(">") right:word()   { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftSortsAfterRight, ast::Word::from(left), ast::Word::from(right)) }
+            left:test_word() specific_word("-ef") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::FilesReferToSameDeviceAndInodeNumbers, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-nt") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftFileIsNewerOrExistsWhenRightDoesNot, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("-ot") right:test_word() { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftFileIsOlderOrDoesNotExistWhenRightDoes, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("==") right:test_word()  { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringExactlyMatchesPattern, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("=") right:test_word()  { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringExactlyMatchesPatternWrittenShort, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("!=") right:test_word()  { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringDoesNotExactlyMatchPattern, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_word("=~") right:test_word()  { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::StringMatchesRegex, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_operator("<") right:test_word()   { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftSortsBeforeRight, ast::Word::from(left), ast::Word::from(right)) } /
+            left:test_word() specific_operator(">") right:test_word()   { ast::ExtendedTestExpr::BinaryTest(ast::BinaryPredicate::LeftSortsAfterRight, ast::Word::from(left), ast::Word::from(right)) }
 
         rule extended_unary_predicate() -> ast::UnaryPredicate =
-            specific_word("-a") { ast::UnaryPredicate::FileExists } /
+            specific_word("-a") { ast::UnaryPredicate::FileExistsWrittenA } /
             specific_word("-b") { ast::UnaryPredicate::FileExistsAndIsBlockSpecialFile } /
             specific_word("-c") { ast::UnaryPredicate::FileExistsAndIsCharSpecialFile } /
             specific_word("-d") { ast::UnaryPredicate::FileExistsAndIsDir } /
@@ -324,27 +313,11 @@ peg::parser! {
             specific_word("-x") { ast::UnaryPredicate::FileExistsAndIsExecutable } /
             specific_word("-z") { ast::UnaryPredicate::StringHasZeroLength } /
             specific_word("-G") { ast::UnaryPredicate::FileExistsAndOwnedByEffectiveGroupId } /
-            specific_word("-L") { ast::UnaryPredicate::FileExistsAndIsSymlink } /
+            specific_word("-L") { ast::UnaryPredicate::FileExistsAndIsSymlinkWrittenL } /
             specific_word("-N") { ast::UnaryPredicate::FileExistsAndModifiedSinceLastRead } /
             specific_word("-O") { ast::UnaryPredicate::FileExistsAndOwnedByEffectiveUserId } /
             specific_word("-R") { ast::UnaryPredicate::ShellVariableIsSetAndNameRef } /
             specific_word("-S") { ast::UnaryPredicate::FileExistsAndIsSocket }
-
-        // N.B. For some reason we seem to need to allow a select subset
-        // of unescaped operators in regex words.
-        rule regex_word() -> ast::Word =
-            value:$((!specific_word("]]") regex_word_piece())+) {
-                ast::Word::from(value)
-            }
-
-        rule regex_word_piece() =
-            word() {} /
-            specific_operator("|") {} /
-            specific_operator("(") level() parenthesized_regex_word()* specific_operator(")") {}
-
-        rule parenthesized_regex_word() =
-            regex_word_piece() /
-            !specific_operator(")") !specific_operator("]]") [_]
 
         rule name() -> &'input str =
             w:[Token::Word(_, _)] { w.to_str() }
@@ -455,7 +428,7 @@ peg::parser! {
 
         // N.B. Coproc is a bash extension.
         rule coproc_clause() -> ast::CoprocessCommand =
-            s:specific_word("coproc") level() linebreak() name:coproc_name()? body:command() {
+            s:specific_word("coproc") level() name:coproc_name()? body:command() {
                 let start = s.location();
                 let loc = body.location().unwrap_or_else(|| start.clone());
 
@@ -464,7 +437,7 @@ peg::parser! {
 
         // N.B. The name must be followed by a compound command start ({ or ()
         rule coproc_name() -> ast::Word =
-            w:fname() linebreak() &(specific_word("{") / specific_operator("(")) {
+            w:fname() &(specific_word("{") / specific_operator("(")) {
                 w
             }
 
@@ -498,7 +471,7 @@ peg::parser! {
             w:[Token::Word(word, l) if !word.ends_with('=')] { ast::Word::with_location(word, l) }
 
         rule non_reserved_fname() -> ast::Word =
-            !reserved_word() w:fname() { w }
+            !reserved_word() w:[Token::Word(word, l) if !begins_assignment(word)] { ast::Word::with_location(word, l) }
 
         rule brace_group() -> ast::BraceGroupCommand =
             start:specific_word("{") list:compound_list() end:specific_word("}") {
@@ -513,7 +486,7 @@ peg::parser! {
             }
 
         rule simple_command() -> ast::SimpleCommand =
-            prefix:cmd_prefix() word_and_suffix:(word_or_name:cmd_word() suffix:cmd_suffix()? { (word_or_name, suffix) })? {
+            prefix:cmd_prefix() word_and_suffix:(word_or_name:cmd_word() suffix:cmd_suffix(word_or_name)? { (word_or_name, suffix) })? {
                 match word_and_suffix {
                     Some((word_or_name, suffix)) => {
                         ast::SimpleCommand { prefix: Some(prefix), word_or_name: Some(ast::Word::from(word_or_name)), suffix }
@@ -523,7 +496,7 @@ peg::parser! {
                     }
                 }
             } /
-            word_or_name:cmd_name() suffix:cmd_suffix()? {
+            word_or_name:cmd_name() suffix:cmd_suffix(word_or_name)? {
                 ast::SimpleCommand { prefix: None, word_or_name: Some(ast::Word::from(word_or_name)), suffix } } /
             expected!("simple command")
 
@@ -542,19 +515,38 @@ peg::parser! {
                 }
             )+ { ast::CommandPrefix(p) }
 
-        rule cmd_suffix() -> ast::CommandSuffix =
-            s:(
-                i:io_redirect() {
-                    ast::CommandPrefixOrSuffixItem::IoRedirect(i)
-                } /
-                assignment_and_word:assignment_word() {
-                    let (assignment, word) = assignment_and_word;
-                    ast::CommandPrefixOrSuffixItem::AssignmentWord(assignment, word)
-                } /
-                w:word() {
-                    ast::CommandPrefixOrSuffixItem::Word(ast::Word::from(w))
-                }
-            )+ { ast::CommandSuffix(s) }
+        // As in bash, an array can only be an argument of what assigns variables, and there only
+        // before any redirection.
+        rule cmd_suffix(name: &Token) -> ast::CommandSuffix =
+            takes_arrays(name) first:(array_argument() / plain_argument())+ rest:argument()* {
+                let mut items = first;
+                items.extend(rest);
+                ast::CommandSuffix(items)
+            } /
+            s:argument()+ { ast::CommandSuffix(s) }
+
+        rule takes_arrays(name: &Token) =
+            quiet! { &[_] {?
+                let takes_arrays = matches!(
+                    name.to_str(),
+                    "alias" | "declare" | "eval" | "export" | "let" | "local" | "readonly" | "typeset"
+                );
+                if takes_arrays { Ok(()) } else { Err("array") }
+            } }
+
+        rule array_argument() -> ast::CommandPrefixOrSuffixItem =
+            a:array_assignment() { ast::CommandPrefixOrSuffixItem::AssignmentWord(a.0, a.1) }
+
+        rule argument() -> ast::CommandPrefixOrSuffixItem =
+            i:io_redirect() { ast::CommandPrefixOrSuffixItem::IoRedirect(i) } /
+            word_argument()
+
+        rule plain_argument() -> ast::CommandPrefixOrSuffixItem =
+            !io_redirect() a:word_argument() { a }
+
+        rule word_argument() -> ast::CommandPrefixOrSuffixItem =
+            a:scalar_assignment() { ast::CommandPrefixOrSuffixItem::AssignmentWord(a.0, a.1) } /
+            w:word() { ast::CommandPrefixOrSuffixItem::Word(ast::Word::from(w)) }
 
         rule redirect_list() -> ast::RedirectList =
             r:io_redirect()+ { ast::RedirectList(r) } /
@@ -688,8 +680,13 @@ peg::parser! {
         }
 
         pub(crate) rule assignment_word() -> (ast::Assignment, ast::Word) =
-            non_posix_extensions_enabled() [Token::Word(w, l)] specific_operator("(") elements:array_elements() end:specific_operator(")") {?
-                let mut parsed = word::parse_array_assignment(w.as_str(), elements.as_slice(), parser_options)?;
+            array_assignment() /
+            scalar_assignment()
+
+        rule array_assignment() -> (ast::Assignment, ast::Word) =
+            non_posix_extensions_enabled() word:array_start() elements:array_elements() end:specific_operator(")") {?
+                let (w, l) = (word.to_str(), word.location());
+                let mut parsed = word::parse_array_assignment(w, elements.as_slice(), parser_options)?;
 
                 let mut all_as_word = w.to_owned();
                 all_as_word.push('(');
@@ -704,12 +701,26 @@ peg::parser! {
                 let loc = SourceSpan::within(l, end.location());
                 parsed.loc = loc.clone();
                 Ok((parsed, ast::Word::with_location(&all_as_word, &loc)))
-            } /
-            [Token::Word(w, l)] {?
+            }
+
+        // The name of an array and the parenthesis right behind it.
+        rule array_start() -> &'input Token = quiet! {
+            w:[Token::Word(word, _) if is_array_name(word)] open:specific_operator("(") {?
+                if locations_are_contiguous(w.location(), open.location()) {
+                    Ok(w)
+                } else {
+                    Err("array")
+                }
+            }
+        }
+
+        rule scalar_assignment() -> (ast::Assignment, ast::Word) =
+            // N.B. What's wrong with a token that has been taken isn't an error at the next one.
+            quiet! { [Token::Word(w, l)] {?
                 let mut parsed = word::parse_scalar_assignment(w.as_str(), parser_options).map_err(|_| "not assignment word")?;
                 parsed.loc = l.clone();
                 Ok((parsed, ast::Word::with_location(w, l)))
-            }
+            } }
 
         // A standalone compound assignment value, i.e. the `(...)` half of an array assignment.
         // Used to reinterpret text that only became recognizable as a compound value after
@@ -845,42 +856,5 @@ impl<'a> peg::ParseElem<'a> for Tokens<'a> {
             Some(c) => peg::RuleResult::Matched(pos + 1, c),
             None => peg::RuleResult::Failed,
         }
-    }
-}
-
-impl<'a> peg::ParseSlice<'a> for Tokens<'a> {
-    type Slice = String;
-
-    /// Reconstructs a source string from a slice of tokens.
-    ///
-    /// Uses each token's source position to detect whether whitespace existed
-    /// between adjacent tokens in the original source, preserving it as a
-    /// single space. This matters for constructs like `[[ x =~ (a| *) ]]`
-    /// where the space inside the regex group is significant.
-    ///
-    /// N.B. This relies on tokens having accurate, contiguous source
-    /// positions. All tokens produced by the normal tokenizer path satisfy
-    /// this. If positions are missing or non-monotonic (as can happen with
-    /// synthetic here-document end-tag tokens), the gap check evaluates
-    /// false and no space is inserted — a safe degradation to the previous
-    /// behavior, which also omitted spaces between non-word tokens.
-    fn parse_slice(&'a self, start: usize, end: usize) -> Self::Slice {
-        let mut result = String::new();
-        let mut prev_end_index: Option<usize> = None;
-
-        for token in &self.tokens[start..end] {
-            let loc = token.location();
-
-            if let Some(prev_end) = prev_end_index {
-                if loc.start.byte_offset > prev_end {
-                    result.push(' ');
-                }
-            }
-
-            result.push_str(token.to_str());
-            prev_end_index = Some(loc.end.byte_offset);
-        }
-
-        result
     }
 }

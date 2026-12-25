@@ -562,3 +562,4 @@ date -u -d @0 --help=x
 date --version | head -1 | grep -c date
 date -d '2020-01-02' -d
 export POSIXLY_CORRECT=1; date -u -d @0 +%Y -R
+date -r a:b

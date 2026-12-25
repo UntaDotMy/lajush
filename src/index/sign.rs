@@ -7,21 +7,22 @@ const MANY: usize = 64;
 /// A shorter string says nothing.
 const SHORT: usize = 3;
 
-/// One bit for some of the threes of a text; how many there are is a power of two.
+/// One bit for some of the threes of some texts; how many there are is a power of two.
+#[derive(Clone)]
 pub(super) struct Sign(Box<[u64]>);
 
 impl Sign {
-    /// @param text: all of it.
-    pub(super) fn of(text: &[u8]) -> Self {
-        let mut words = vec![0_u64; (text.len() / 128).next_power_of_two().min(1 << 13)];
+    /// @param size: how long the texts are together. @param texts: all of them.
+    pub(super) fn of<'a>(size: usize, texts: impl IntoIterator<Item = &'a [u8]>) -> Self {
+        let mut words = vec![0_u64; (size / 128).next_power_of_two().min(1 << 13)];
         let last = words.len() - 1;
-        for three in Threes::of(text) {
+        for three in texts.into_iter().flat_map(Threes::of) {
             words[(three >> 6) as usize & last] |= 1 << (three & 63);
         }
         Self(words.into())
     }
 
-    /// Whether the text may hold a string; it does not where this is false. @param string: at least three bytes.
+    /// Whether one of the texts may hold a string; none does where this is false. @param string: at least three bytes.
     pub(super) fn may_hold(&self, string: &[u8]) -> bool {
         let last = self.0.len() - 1;
         Threes::of(string).all(|three| self.0[(three >> 6) as usize & last] >> (three & 63) & 1 == 1)

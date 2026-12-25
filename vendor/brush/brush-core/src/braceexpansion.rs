@@ -1,4 +1,8 @@
+use std::fmt::Write as _;
+
 use brush_parser::{stack, word};
+
+use crate::quick;
 
 /// The words that a word with braces stands for. There may be more of them than fit into memory, so
 /// that each is made only when it's asked for.
@@ -124,6 +128,21 @@ impl Braces {
         }
     }
 
+    /// Returns whether each of the words stands for itself.
+    pub(crate) fn stand_for_themselves(&self) -> bool {
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || "_-+.,/:=%@^".contains(c);
+        self.words
+            .iter()
+            .flat_map(|word| &word.parts)
+            .all(|part| match part {
+                Part::Text(text) => text.chars().all(is_plain),
+                Part::Choice { members, .. } => members.iter().all(|(_, member)| match member {
+                    Member::Chars(chars) => chars.iter().all(|c| is_plain(*c)),
+                    Member::Numbers { .. } | Member::Word(_) => true,
+                }),
+            })
+    }
+
     /// Returns the words, those of the last braces changing the fastest. Some may be empty.
     pub(crate) fn words(&self) -> impl Iterator<Item = String> + '_ {
         let whole = self.words.len().saturating_sub(1);
@@ -162,11 +181,13 @@ impl Braces {
                     // A bound written with a leading zero asks for every member to be padded out to
                     // the width of the longer bound, so `{01..10}` counts `01 02 ...` and not
                     // `1 2 ...`. The sign takes one of those columns.
-                    let number = match *width {
-                        Some(width) => std::format!("{n:0width$}"),
-                        None => n.to_string(),
-                    };
-                    text.push_str(&number);
+                    match (*width, i64::try_from(n)) {
+                        (None, Ok(number)) => quick::push_number(text, number),
+                        (None, Err(_)) => text.push_str(&n.to_string()),
+                        (Some(width), _) => {
+                            let _ = write!(text, "{n:0width$}");
+                        }
+                    }
                 }
                 Member::Chars(chars) => {
                     text.extend(usize::try_from(nth).ok().and_then(|nth| chars.get(nth)));

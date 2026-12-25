@@ -7,7 +7,7 @@ use memchr::{memmem, memrchr};
 
 use crate::builtin_io::{Failure, maybe_quote, os_error_text, quote};
 use crate::getopt::{Item, Spec, scan};
-use crate::gnu_regex::parse_tac;
+use crate::gnu_regex::{from_emacs, parse_tac};
 use crate::input::Source;
 use crate::posix_match::Regex;
 use crate::text::cannot_write;
@@ -85,62 +85,8 @@ fn separator(text: &str, is_pattern: bool, chars: Chars) -> Result<Separator, St
     if text.is_empty() {
         return Err("separator cannot be empty".to_owned());
     }
-    let parsed = parse_tac(&basic(text)?, chars)?;
+    let parsed = parse_tac(&from_emacs(text)?, chars)?;
     Regex::new(parsed, bytes.into_owned(), false, true).map(|regex| Separator::Pattern(Box::new(regex)))
-}
-
-/// A pattern of the kind that `tac` reads, Emacs's, written as a basic one. `+` and `?` are operators there and `\+` and `\?` are not, and neither counts in braces nor classes by name are known.
-/// @param pattern: it.
-fn basic(pattern: &str) -> Result<String, String> {
-    let mut out = String::with_capacity(pattern.len() + 8);
-    let mut rest = pattern.chars().peekable();
-    let mut is_start = true;
-    while let Some(c) = rest.next() {
-        match c {
-            '\\' => match rest.next() {
-                Some(c @ ('+' | '?' | '{' | '}')) => {
-                    out.push(c);
-                    is_start = false;
-                }
-                Some(c) => {
-                    out.extend(['\\', c]);
-                    is_start = matches!(c, '(' | '|') || is_start && matches!(c, '<' | '>' | 'b' | 'B' | '`' | '\'');
-                }
-                None => out.push('\\'),
-            },
-            '+' | '?' if !is_start => out.extend(['\\', c]),
-            '[' => {
-                let negated = rest.next_if_eq(&'^').is_some();
-                if rest.peek().is_none() {
-                    return Err("Invalid regular expression".to_owned());
-                }
-                out.push_str(if negated { "[^" } else { "[" });
-                set(&mut rest, &mut out);
-                is_start = false;
-            }
-            c => {
-                out.push(c);
-                is_start &= matches!(c, '^' | '$');
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Copies what a bracket expression holds, up to its end. A `[` before a colon begins no name of a class there, so it goes to the end. @param rest: the pattern behind the `[`. @param out: gets it.
-fn set(rest: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
-    let (mut is_first, mut holds_bracket) = (true, false);
-    while let Some(c) = rest.next() {
-        match c {
-            ']' if !is_first => {
-                out.push_str(if holds_bracket { "[]" } else { "]" });
-                return;
-            }
-            '[' if rest.peek() == Some(&':') => holds_bracket = true,
-            c => out.push(c),
-        }
-        is_first = false;
-    }
 }
 
 /// The last match that begins before an end. @param regex: the pattern. @param held: the text. @param end: where the text ends for it.

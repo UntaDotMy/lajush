@@ -3,7 +3,7 @@
     "version": "wc (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/wc",
     "locale": "C.UTF-8",
-    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -797,6 +797,12 @@
       "stdout": "1 2 4 p1\n1 2 4 total\n[1]\n",
       "stderr": "wc: -w: No such file or directory\n",
       "status": 0
+    },
+    {
+      "cmd": "wc a:b words.txt",
+      "stdout": " 5  9 50 words.txt\n 5  9 50 total\n",
+      "stderr": "wc: 'a:b': No such file or directory\n",
+      "status": 1
     }
   ]
 }

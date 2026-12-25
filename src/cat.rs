@@ -7,6 +7,8 @@
 //! file, a directory or an input that is the (non-empty) output file is
 //! reported and skipped; the status is then 1.
 
+mod shown;
+
 use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
@@ -125,11 +127,16 @@ pub(crate) struct Lines {
     pending_cr: bool,
     /// A blank line was just printed (for `-s`).
     blank_kept: bool,
+    /// How each byte is shown, where no line counts for another.
+    each: Option<Box<shown::Bytes>>,
 }
 
 impl Lines {
+    /// What prints one file after another. @param show: what is to be shown.
     pub(crate) fn new(show: Show) -> Self {
-        Lines { show, number: 1, at_line_start: true, pending_cr: false, blank_kept: false }
+        let is_by_byte = show.nonprinting && show.number == Numbering::None && !show.squeeze_blank;
+        let each = is_by_byte.then(|| Box::new(shown::Bytes::new(show)));
+        Lines { show, number: 1, at_line_start: true, pending_cr: false, blank_kept: false, each }
     }
 
     fn write_number(&mut self, out: &mut impl Write) -> io::Result<()> {
@@ -142,8 +149,11 @@ impl Lines {
         if self.show.ends { b"$\n" } else { b"\n" }
     }
 
-    /// Prints one buffer of input.
+    /// Prints one buffer of input. @param input: it. @param out: where to.
     pub(crate) fn feed(&mut self, input: &[u8], out: &mut impl Write) -> io::Result<()> {
+        if let Some(each) = &mut self.each {
+            return out.write_all(each.of(input));
+        }
         let mut pos = 0;
         while pos < input.len() {
             if input[pos] == b'\n' {
@@ -203,23 +213,15 @@ impl Lines {
         Ok(())
     }
 
-    /// Writes `input` up to the line end (or, unless showing nonprinting
-    /// characters, a carriage return); returns how many bytes it covered.
+    /// Writes `input` up to the line end (or, unless showing nonprinting characters, a carriage return); returns how many bytes it covered. @param input: the bytes. @param out: where to.
     fn write_to_end(&self, input: &[u8], out: &mut impl Write) -> io::Result<usize> {
         if self.show.nonprinting {
             let end = memchr::memchr(b'\n', input).unwrap_or(input.len());
-            let tab: &[u8] = if self.show.tabs { b"^I" } else { b"\t" };
+            let mut shown = Vec::with_capacity(2 * end);
             for &byte in &input[..end] {
-                match byte {
-                    9 => out.write_all(tab),
-                    0..=8 | 10..=31 => out.write_all(&[b'^', byte + 64]),
-                    32..=126 => out.write_all(&[byte]),
-                    127 => out.write_all(b"^?"),
-                    128..=159 => out.write_all(&[b'M', b'-', b'^', byte - 64]),
-                    160..=254 => out.write_all(&[b'M', b'-', byte - 128]),
-                    255 => out.write_all(b"M-^?"),
-                }?;
+                shown::push(byte, self.show.tabs, &mut shown);
             }
+            out.write_all(&shown)?;
             return Ok(end);
         }
         let end = memchr::memchr2(b'\n', b'\r', input).unwrap_or(input.len());

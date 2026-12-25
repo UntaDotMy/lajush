@@ -1,0 +1,11 @@
+vdir --time-style=+T -g -G sub
+vdir --time-style=+T -g -G "a b.txt" zt.txt
+vdir -1 sub
+vdir -C sub
+vdir -m sub
+vdir -Q --time-style=+T -g -G sub
+vdir nofile
+vdir --foo
+mkdir e; cd e; touch "$(printf 'a\tb')" "$(printf 'c\nd')" 'x y'; vdir --time-style=+T -g -G; vdir -N --time-style=+T -g -G
+vdir --time-style=+T -g -G -h bytes.txt
+vdir --time-style=foo

@@ -101,8 +101,8 @@ enum Kind {
 enum Value {
     /// A variable's value.
     Variable(String),
-    /// An element of an indexed array.
-    Element(String, Expr),
+    /// An element of an array.
+    Element(String, Subscript),
     /// How many elements an array has.
     ElementCount(String),
     /// `$1` and so on.
@@ -489,7 +489,7 @@ fn lower_value(parameter: &Parameter, options: &ParserOptions) -> Option<Value> 
     Some(match parameter {
         Parameter::Named(name) => Value::Variable(name.clone()),
         Parameter::NamedWithIndex { name, index } => {
-            Value::Element(name.clone(), Expr::read(index, options)?)
+            Value::Element(name.clone(), Subscript::read(index, options)?)
         }
         Parameter::Positional(number @ 1..) => Value::Argument(usize::try_from(*number).ok()?),
         Parameter::Special(SpecialParameter::PositionalParameterCount) => Value::ArgumentCount,
@@ -653,6 +653,19 @@ impl Piece {
         Some(())
     }
 
+    /// Returns what the piece comes to, and whether it stands for itself in a pattern. Returns
+    /// nothing if that can't be known here.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    pub(super) fn part<'a>(
+        &'a self,
+        shell: &'a Shell<impl extensions::ShellExtensions>,
+    ) -> Option<(Cow<'a, str>, bool)> {
+        Some((self.text(shell)?, self.is_quoted))
+    }
+
     /// Returns what the piece comes to, or nothing if that can't be known here.
     ///
     /// # Arguments
@@ -694,27 +707,114 @@ fn absent<'a>(shell: &Shell<impl extensions::ShellExtensions>) -> Option<Cow<'a,
     (!shell.options().treat_unset_variables_as_error).then_some(Cow::Borrowed(""))
 }
 
-/// Returns an element of an indexed array, which is empty if there is none. Returns nothing if
-/// that can't be known here.
+/// What stands between the brackets behind an array's name. Which of the two it is, is up to the
+/// array.
+pub(super) struct Subscript {
+    /// The element's place, if it's worked out here.
+    place: Option<Expr>,
+    /// The element's key, if it's expanded here.
+    key: Option<Vec<Piece>>,
+}
+
+impl Subscript {
+    /// Reads one. Returns nothing for one that always takes the long way.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - It, as it's written.
+    /// * `options` - How words are read.
+    pub(super) fn read(text: &str, options: &ParserOptions) -> Option<Self> {
+        if matches!(text.trim(), "" | "@" | "*") {
+            return None;
+        }
+        let place = Expr::read(text, options);
+        // What these do is up to the quotes around the whole.
+        let is_plain = !text.contains(['\'', '\\']);
+        let key = if is_plain {
+            read_text(text, options)
+        } else {
+            None
+        };
+        (place.is_some() || key.is_some()).then_some(Self { place, key })
+    }
+
+    /// Returns the place it names, or nothing if that can't be known here.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    pub(super) fn place(&self, shell: &Shell<impl extensions::ShellExtensions>) -> Option<u64> {
+        u64::try_from(self.place.as_ref()?.value(shell)?).ok()
+    }
+
+    /// Returns the key it is, or nothing if that can't be known here.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    pub(super) fn key<'a>(
+        &'a self,
+        shell: &'a Shell<impl extensions::ShellExtensions>,
+    ) -> Option<Cow<'a, str>> {
+        whole(self.key.as_ref()?, shell).filter(|key| !matches!(&**key, "" | "@" | "*"))
+    }
+}
+
+/// Says that something can't be known here.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Unknown;
+
+/// Returns an element of an array, or nothing if there is none.
 ///
 /// # Arguments
 ///
 /// * `shell` - The shell.
 /// * `name` - The array.
-/// * `index` - The element's place.
-pub(super) fn element<'a>(
+/// * `place` - Gives the element's place, if the array is an indexed one.
+/// * `key` - Gives the element's key, if the array is an associative one.
+pub(super) fn element<'a, 'k>(
     shell: &'a Shell<impl extensions::ShellExtensions>,
     name: &str,
-    index: i64,
-) -> Option<&'a str> {
-    let index = u64::try_from(index).ok()?;
-    match shell.env().get_own(name)?.1.value() {
-        ShellValue::IndexedArray(elements) => match elements.get(index) {
-            Some(element) => Some(element),
-            None => (!shell.options().treat_unset_variables_as_error).then_some(""),
-        },
-        _ => None,
+    place: impl FnOnce() -> Option<u64>,
+    key: impl FnOnce() -> Option<Cow<'k, str>>,
+) -> Result<Option<&'a str>, Unknown> {
+    let element = match shell.env().get_own(name).ok_or(Unknown)?.1.value() {
+        ShellValue::IndexedArray(elements) => elements.get(place().ok_or(Unknown)?),
+        ShellValue::AssociativeArray(elements) => elements.get(&key().ok_or(Unknown)?),
+        _ => return Err(Unknown),
+    };
+    Ok(element.map(String::as_str))
+}
+
+/// Returns an element of an array, to be changed; it's made, and empty, if there is none. Returns
+/// nothing if that can't be done here.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `name` - The array.
+/// * `place` - Gives the element's place, if the array is an indexed one.
+/// * `key` - Gives the element's key, if the array is an associative one.
+pub(super) fn element_mut<'a, SE: extensions::ShellExtensions>(
+    shell: &'a mut Shell<SE>,
+    name: &str,
+    place: impl FnOnce(&Shell<SE>) -> Option<u64>,
+    key: impl FnOnce(&Shell<SE>) -> Option<String>,
+) -> Option<&'a mut String> {
+    if matches!(
+        shell.env().get_own(name)?.1.value(),
+        ShellValue::AssociativeArray(_)
+    ) {
+        let key = key(shell)?;
+        let elements = shell.env_mut().plain_keyed_elements(name)?;
+        return Some(elements.get_or_default(key));
     }
+    let place = place(shell)?;
+    let elements = shell.env_mut().plain_elements(name)?;
+    if elements.get(place).is_none() {
+        elements.insert(place, String::new());
+    }
+    elements.get_mut(place)
 }
 
 /// What a value is.
@@ -750,7 +850,8 @@ impl Value {
                 }
             }
             Self::Element(name, index) => {
-                Some(Cow::Borrowed(element(shell, name, index.value(shell)?)?))
+                let text = element(shell, name, || index.place(shell), || index.key(shell)).ok()?;
+                text.map(Cow::Borrowed)
             }
             Self::ElementCount(name) => {
                 let count = match shell.env().get_own(name)?.1.value() {

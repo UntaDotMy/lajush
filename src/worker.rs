@@ -42,6 +42,7 @@ struct Replies {
 }
 
 impl Replies {
+    /// @param reply: what to send.
     fn send(&self, reply: Reply) {
         let sent = match self.frames.lock() {
             Ok(mut frames) => write_frame(&mut *frames, &reply.encode(), self.limit).is_ok(),
@@ -49,7 +50,7 @@ impl Replies {
         };
         if !sent {
             // The server is gone; nobody is left to report to.
-            std::process::exit(1);
+            crate::ending::end_now(1);
         }
     }
 }

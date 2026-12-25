@@ -38,3 +38,4 @@ realpath --c; echo $?
 mkdir t; cd t; r() { realpath "$@" | sed "s|^$PWD|.|"; echo ${PIPESTATUS[0]}; }; realpath -z . x | sed 's|[^\x00]*/||g' | tr '\0' '\n'; r -- -x; r --canonicalize-ex x; r --str x --phy; cd ..; rm -rf t
 # POSIXLY_CORRECT, and variables that are not exported
 mkdir p; cd p; POSIXLY_CORRECT=1 realpath . -z | sed 's|.*/p|p|'; cd ..; rm -r p
+realpath -e a:b no:dir/x

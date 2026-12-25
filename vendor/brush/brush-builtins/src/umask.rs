@@ -39,7 +39,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UmaskCommand {
 
                 let Some(parsed) = parsed else {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{}: {mode}: octal number out of range",
                         context.command_name
                     )?;
@@ -51,7 +51,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UmaskCommand {
                 match apply_symbolic_mode(mode, mask) {
                     Ok(mask) => context.shell.limits_mut().set_file_mask(mask),
                     Err(message) => {
-                        writeln!(context.stderr(), "{}: {message}", context.command_name)?;
+                        writeln!(context.complaint(), "{}: {message}", context.command_name)?;
                         return Ok(ExecutionResult::general_error());
                     }
                 }

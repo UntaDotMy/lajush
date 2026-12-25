@@ -17,48 +17,27 @@ test = false
 
 [dependencies]
 base64 = { version = "0.23", default-features = false, features = ["std"] }
+blake2b_simd = { version = "1.0", default-features = false, features = ["std"] }
 brush-builtins = { path = "vendor/brush/brush-builtins", version = "0.3" }
 brush-core = { path = "vendor/brush/brush-core", version = "0.6" }
 brush-coreutils-builtins = { path = "vendor/brush/brush-coreutils-builtins", version = "0.2", features = [
-    # Every bundled command except those now built in natively (wc, tail, uniq).
-    "coreutils.basename",
-    "coreutils.cat",
-    "coreutils.cksum",
-    "coreutils.b2sum",
-    "coreutils.md5sum",
-    "coreutils.sha1sum",
-    "coreutils.sha224sum",
-    "coreutils.sha256sum",
-    "coreutils.sha384sum",
-    "coreutils.sha512sum",
     "coreutils.csplit",
     "coreutils.dd",
-    "coreutils.dir",
     "coreutils.dircolors",
-    "coreutils.dirname",
-    "coreutils.echo",
-    "coreutils.expr",
     "coreutils.factor",
-    "coreutils.false",
-    "coreutils.head",
     "coreutils.numfmt",
     "coreutils.pr",
-    "coreutils.printf",
     "coreutils.ptx",
-    "coreutils.pwd",
-    "coreutils.seq",
     "coreutils.shred",
     "coreutils.sleep",
     "coreutils.sync",
-    "coreutils.test",
-    "coreutils.true",
     "coreutils.tsort",
-    "coreutils.vdir",
 ]}
 
 brush-parser = { path = "vendor/brush/brush-parser", version = "0.5" }
 bytes = "1"
 bzip2 = "0.6.1"
+crc32fast = "1.5"
 encoding_rs = "0.8.44"
 fancy-regex = { version = "0.20.2", features = ["leftmost_longest"] }
 flate2 = { version = "1.1.11", features = ["zlib-rs"] }
@@ -75,7 +54,7 @@ ignore = "0.4.35"
 jiff = "0.2.46"
 lexopt = "0.3"
 libm = "0.2"
-lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "optimization", "xz"] }
 memchr = "2"
 num-bigint = "0.4"
 pcre2-sys = "0.2.10"
@@ -84,7 +63,9 @@ regex-syntax = "0.8"
 same-file = "1.0.6"
 serde_json = "1"
 # Checks downloaded updates (crate::update); already in the tree through uucore.
-sha2 = { version = "0.11", default-features = false }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false, features = ["alloc"] }
+sha3 = { version = "0.12", default-features = false }
 termcolor = "1.4"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time"] }
 unicode-width = "0.2"
@@ -120,10 +101,8 @@ clap_lex.opt-level = "s"
 fluent-bundle.opt-level = "s"
 fluent-syntax.opt-level = "s"
 http.opt-level = "s"
-icu_collator.opt-level = "s"
 icu_decimal.opt-level = "s"
 icu_locale_core.opt-level = "s"
-icu_normalizer.opt-level = "s"
 jiff.opt-level = "s"
 jiff-core.opt-level = "s"
 num-prime.opt-level = "s"
@@ -139,7 +118,6 @@ uu_dircolors.opt-level = "s"
 uu_pr.opt-level = "s"
 uu_ptx.opt-level = "s"
 uu_shred.opt-level = "s"
-uu_test.opt-level = "s"
 winnow.opt-level = "s"
 yaml-rust2.opt-level = "s"
 
@@ -160,4 +138,4 @@ dlmalloc = { version = "0.2.14", default-features = false }
 memmap2 = "0.9"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }

@@ -14,6 +14,7 @@ COMMANDS = [
     ("bash", ["-c", ":"]),
     ("bash", ["-c", "echo hello"]),
     ("lajush", ["run", "echo hello"]),
+    ("lajush", ["run", "cd / && /bin/true"]),
     ("bash", ["-c", "x=$(printf '%s\\n' b a | sort | head -n 1); [ \"$x\" = a ] && /bin/true"]),
     ("lajush", ["run", "ls -l / | grep -c e; cat /dev/null; for i in 1 2; do echo $((i + 1)); done"]),
     ("lajush", ["mcp"]),

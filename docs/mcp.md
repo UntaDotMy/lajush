@@ -85,7 +85,7 @@ Concurrent calls are bounded by `LAJUSH_MAX_CALLS`, defaulting to four per logic
 An agent that gets half an answer asks again, and every further turn costs more than the bytes the cut saved. So a reply is meant to be enough (before v0.0.11 every stream past 4096 bytes was cut to that size):
 
 - **A stream of up to 30,000 bytes comes back whole.** That is as much as Claude Code's own shell tool shows. `LAJUSH_OUTPUT_CAP` sets another size.
-- **A longer one comes back as at most 8000 bytes**: its first and last lines, a `[summary: …]` of the files its lines name and of its error and warning lines, and one line that says what was cut and how to read on:
+- **A longer one comes back as at most 6000 bytes**: its first and last lines, a `[summary: …]` of the files its lines name and of its error and warning lines, and one line that says what was cut and how to read on:
 
   ```text
   [... lines 104-2816 of 2931 cut, 104-798 next: sed -n '104,798p' "/tmp/lajush-output/lajush-output-7-0.txt" ...]

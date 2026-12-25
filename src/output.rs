@@ -1329,6 +1329,9 @@ impl Redactor {
             return Hit::No;
         }
         pos += spaces;
+        if self.is_working_dir(key_start, key_end, pos) {
+            return Hit::No;
+        }
         let context = if self.pending[i] == b':' && sep_len == 1 {
             if spaces > 0 { ValueContext::Typed } else { ValueContext::Strict }
         } else if spaces_before > 0 || spaces > 0 {
@@ -1337,6 +1340,18 @@ impl Redactor {
             ValueContext::Strict
         };
         self.value_at(key_start, pos, explicit, context, last)
+    }
+
+    /// Whether an assignment is a shell's `PWD`, which every list of variables has: a program's working directory, by its whole path. A database's `UID=sa;PWD=…` is not. @param key_start: where the key begins. @param key_end: where it ends. @param pos: where the value begins.
+    fn is_working_dir(&self, key_start: usize, key_end: usize, pos: usize) -> bool {
+        let before = key_start.checked_sub(1).map_or(self.prev, |at| Some(self.pending[at]));
+        if &self.pending[key_start..key_end] != b"PWD" || before == Some(b';') {
+            return false;
+        }
+        let value = &self.pending[pos..];
+        let value = value.strip_prefix(b"\\").unwrap_or(value);
+        let value = value.strip_prefix(b"\"").or_else(|| value.strip_prefix(b"'")).unwrap_or(value);
+        matches!(value, [b'/', ..]) || matches!(value, [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
     }
 
     /// @param key_start: match start for holding; @param pos: first value byte; @param explicit: password-named key; @param context: how the value was introduced; @param last: no more bytes will come.
@@ -2237,7 +2252,7 @@ pub struct Room {
 }
 
 /// Most bytes a reply shows of a stream too long to be shown whole.
-pub const CUT: usize = 8000;
+pub const CUT: usize = 6000;
 
 /// Most bytes of a stream shown just as it is; past it, runs of routine lines are folded ([`crate::fold`]).
 const PLAIN: usize = 4096;
@@ -3217,7 +3232,7 @@ mod tests {
         }
         let long = text(99_990);
         let (out, kept) = show(&long);
-        assert!(kept.is_some_and(|k| k.whole && k.cut) && (7000..=CUT + 300).contains(&out.len()), "{}", out.len());
+        assert!(kept.is_some_and(|k| k.whole && k.cut) && (5000..=CUT + 300).contains(&out.len()), "{}", out.len());
         let [first, end, all, from, to] = cut_range(&out);
         assert_eq!((all, from), (9999, first));
         let next = lines(&long, from, to);
@@ -3798,6 +3813,16 @@ mod tests {
     fn ordinary_output_is_not_redacted() {
         let text = "token_count=123456789012\npassword: string\ntoken=abc123\nsha256=abcdef1234567890abcdef1234567890\nid=550e8400-e29b-41d4-a716-446655440000\ncommit da39a3ee5e6b4b0d3255bfef95601890afd80709\nBearer authentication is required\npk_live_1234567890abcdef\npassword = example123456\nhttps://example.com:8080/path\ngit@github.com:org/repo.git\nlet password = get_password();\nAuthorization: Bearer short\nmonkey=Abc123456789\nsession=abc\nerror: something failed\n";
         assert_eq!(redacted(&[text.as_bytes()]), text);
+    }
+
+    #[test]
+    fn the_working_directory_is_no_password() {
+        let text = "PWD=/home/user/project\nOLDPWD=/tmp/some/where\ndeclare -x PWD=\"/home/user/a b\"\n'PWD': '/usr/bin'\n{\\\"PWD\\\": \\\"/usr/share\\\"}\nPWD=C:/Users/someone\nPWD=C:\\Users\\someone\n";
+        assert_eq!(redacted(&[text.as_bytes()]), text);
+        assert_eq!(redacted(&text.as_bytes().chunks(1).collect::<Vec<_>>()), text);
+        for text in ["PWD=hunter2/secret", "UID=sa;PWD=/hunter2/secret;", "DB_PWD=/hunter2/secret", "pwd=/hunter2/secret"] {
+            assert!(!redacted(&[text.as_bytes()]).contains("hunter2"), "{text}");
+        }
     }
 
     #[test]

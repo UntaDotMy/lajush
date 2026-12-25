@@ -1,18 +1,21 @@
 //! The names and texts below the folders that were searched, kept in the server so that the next search need not ask the disk for them again.
 //! Only on Windows, where to open a file costs most; its change journal says before each search what is no longer so. See docs/architecture.md.
 
+mod block;
 mod disk;
 mod sign;
 mod volume;
 
 use std::ffi::OsString;
-use std::fs::FileType;
+use std::fs::File;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::{Relaxed, SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::thread;
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
+use block::{Bytes, Filling};
 use sign::Sign;
 pub(crate) use sign::needed;
 use volume::{Fresh, Known, Volume};
@@ -24,8 +27,15 @@ type Volumes = Mutex<Vec<(u64, Arc<Mutex<Volume>>)>>;
 static KEEPS: AtomicBool = AtomicBool::new(false);
 /// What is known of each volume.
 static VOLUMES: Volumes = Mutex::new(Vec::new());
-/// Whether a thread waits to forget what nobody asks for.
-static IS_WATCHED: AtomicBool = AtomicBool::new(false);
+/// The thread that signs what searches found, and forgets what nobody asks for.
+static WATCHER: Mutex<Option<Thread>> = Mutex::new(None);
+/// Whether that thread has to look at what searches found, and whether it waits for the searches to pause.
+static HAS_NEWS: AtomicBool = AtomicBool::new(false);
+static IS_WAITING: AtomicBool = AtomicBool::new(false);
+/// How many searches there were.
+static SEARCHES: AtomicUsize = AtomicUsize::new(0);
+/// So long nobody searches before the memory of the texts is left to the system.
+const PAUSE: Duration = Duration::from_millis(200);
 /// How long what nobody asks for is kept.
 const IDLE: Duration = Duration::from_secs(300);
 /// So many bytes of texts are kept of a volume, and a larger text is always read from the disk.
@@ -46,33 +56,115 @@ pub(crate) enum Kind {
 
 /// A name in a folder.
 #[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows' disks are asked"))]
 pub(crate) struct Item {
     pub(crate) name: OsString,
     pub(crate) id: Id,
     pub(crate) kind: Kind,
+    /// How long the file was said to be, which need not be so any more.
+    pub(crate) size: u64,
 }
 
 /// What a folder holds, in the order the disk lists it.
 pub(crate) type Folder = Vec<Item>;
 
+/// Something to read, and where it is.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows' disks are asked"))]
+pub(crate) enum Spot<'a> {
+    /// By its path.
+    At(&'a Path),
+    /// By the name that an open folder lists it with. It opens faster from there, and whoever took its name since is told by the journal.
+    In(&'a File, &'a Item),
+}
+
+/// A folder as the disk has it: its volume and its number there, what it holds, and, while it is open, itself.
+struct Listing {
+    serial: u64,
+    id: Id,
+    items: Folder,
+    open: Option<File>,
+}
+
+/// A folder as a search has it.
+#[derive(Clone)]
+pub(crate) struct Seen {
+    pub(crate) items: Arc<Folder>,
+    /// It itself, where this search has listed it.
+    open: Option<Arc<File>>,
+}
+
+impl Seen {
+    /// Something that the folder holds. @param item: which. @returns nothing where only its path tells where it is.
+    pub(crate) fn spot<'a>(&'a self, item: &'a Item) -> Option<Spot<'a>> {
+        self.open.as_deref().map(|folder| Spot::In(folder, item))
+    }
+
+    /// Whether another search had listed it.
+    pub(crate) const fn is_known(&self) -> bool {
+        self.open.is_none()
+    }
+}
+
 /// What a file holds.
 pub(crate) struct Text {
-    pub(crate) bytes: Box<[u8]>,
-    sign: Sign,
+    bytes: Bytes,
+    /// Whether a byte of it is 0.
+    pub(crate) has_nul: bool,
+    /// Made once the search that read the file is over.
+    sign: OnceLock<Sign>,
     /// When it was last asked for, in searches of its volume.
     used: AtomicU64,
+    /// The folder whose [`Digest`] covers it.
+    home: OnceLock<Id>,
 }
 
 impl Text {
     /// @param bytes: what the file holds.
-    fn new(bytes: Vec<u8>) -> Self {
-        Self { sign: Sign::of(&bytes), bytes: bytes.into(), used: AtomicU64::new(0) }
+    fn new(bytes: Bytes) -> Self {
+        let has_nul = memchr::memchr(0, &bytes).is_some();
+        Self { bytes, has_nul, sign: OnceLock::new(), used: AtomicU64::new(0), home: OnceLock::new() }
+    }
+
+    /// What the file holds.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The same text elsewhere. @param to: where.
+    fn moved(&self, to: &mut Filling) -> Self {
+        let used = AtomicU64::new(self.used.load(Relaxed));
+        Self { bytes: to.copy(&self.bytes), has_nul: self.has_nul, sign: self.sign.clone(), used, home: self.home.clone() }
+    }
+
+    /// Notes what it holds, for [`Text::may_hold`].
+    fn sign(&self) {
+        self.sign.get_or_init(|| Sign::of(self.bytes.len(), [&*self.bytes]));
     }
 
     /// Whether it may hold one of some strings. @param any: the strings, as [`needed`] gives them.
     pub(crate) fn may_hold(&self, any: &[Vec<u8>]) -> bool {
-        any.iter().any(|one| self.sign.may_hold(one))
+        self.sign.get().is_none_or(|sign| any.iter().any(|one| sign.may_hold(one)))
     }
+}
+
+/// Why a file is not read to be kept.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows' disks are asked"))]
+pub(crate) enum Unread {
+    /// Somebody else has it for a moment: this search itself, perhaps, which came to it by another of its names. That is its number.
+    Busy(Id),
+    /// It is too large, not to be read, or used by another program.
+    Never,
+}
+
+/// What the files of a folder hold between them, so that one look tells that none of them holds what is looked for.
+struct Digest {
+    sign: Sign,
+    /// How much they hold.
+    bytes: usize,
+    /// As in [`Text`].
+    used: AtomicU64,
 }
 
 /// What a volume's change journal says of one file or folder: its number, that of the folder it is in, and Windows' reasons for the record.
@@ -95,11 +187,14 @@ trait Disk: Sync {
     fn place(&self, folder: &Path) -> Option<(u64, Id)>;
     /// The journal of the volume that a folder is on, from now on. @param folder: where it is.
     fn journal(&self, folder: &Path) -> Option<Box<dyn Journal>>;
-    /// What a folder holds. @param folder: where it is. @returns the volume, its number there, and the names.
-    fn list(&self, folder: &Path) -> Option<(u64, Id, Folder)>;
-    /// What a file holds that nobody else has open or mapped, as it can change without a word else. @param file: where it is. @param most: a larger one is left.
+    /// What a folder holds. @param folder: where it is. @param serial: the volume of the open folder that lists it, if one does.
+    fn list(&self, folder: Spot<'_>, serial: u64) -> Option<Listing>;
+    /// What a file holds that nobody else has open or mapped, as it can change without a word else. @param file: where it is. @param serial: the volume of the open folder that lists it, if one does. @param most: a larger one is left.
     /// @returns the volume, its number there, and the bytes.
-    fn read(&self, file: &Path, most: usize) -> Option<(u64, Id, Vec<u8>)>;
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Bytes), Unread>;
+
+    /// Is told that a search is over.
+    fn rest(&self) {}
 }
 
 /// Has this process keep what it finds.
@@ -153,17 +248,18 @@ impl View {
         ))
     }
 
-    /// What a folder holds. @param id: its number. @param path: where it is. @returns nothing where the disk is to be asked as it always was.
-    pub(crate) fn folder(&self, id: Id, path: &Path) -> Option<Arc<Folder>> {
+    /// What a folder holds. @param id: its number. @param spot: where it is. @returns nothing where the disk is to be asked as it always was.
+    pub(crate) fn folder(&self, id: Id, spot: Spot<'_>) -> Option<Seen> {
         if let Some(folder) = self.known.as_ref()?.folders.get(&id) {
-            return Some(Arc::clone(folder));
+            return Some(Seen { items: Arc::clone(folder), open: None });
         }
-        let (serial, id, folder) = self.disk.list(path)?;
-        let folder = Arc::new(folder);
-        if serial == self.serial {
-            locked(&self.fresh).folders.push((id, Arc::clone(&folder)));
+        let Listing { serial, id, items, open } = self.disk.list(spot, self.serial)?;
+        let items = Arc::new(items);
+        let is_here = serial == self.serial;
+        if is_here {
+            locked(&self.fresh).folders.push((id, Arc::clone(&items)));
         }
-        Some(folder)
+        Some(Seen { items, open: open.filter(|_| is_here).map(Arc::new) })
     }
 
     /// What a file is known to hold. @param id: its number.
@@ -175,13 +271,31 @@ impl View {
         Some(Arc::clone(text))
     }
 
-    /// Reads a file to keep what it holds. @param path: where it is. @returns nothing where it is to be read as it always was.
-    pub(crate) fn read(&self, path: &Path) -> Option<Arc<Text>> {
+    /// Whether no file of a folder holds what is looked for, as far as one look tells. @param id: the folder's number. @param needed: strings of which a match holds one, as [`needed`] gives them.
+    pub(crate) fn holds_none(&self, id: Id, needed: &[Vec<u8>]) -> bool {
+        let Some(digest) = self.known.as_ref().and_then(|known| known.digests.get(&id)) else { return false };
+        if needed.iter().any(|one| digest.sign.may_hold(one)) {
+            return false;
+        }
+        if digest.used.swap(self.start, Relaxed) != self.start {
+            self.take_room(digest.bytes);
+        }
+        true
+    }
+
+    /// Reads a file to keep what it holds. @param spot: where it is. @returns nothing where it is to be read as it always was.
+    pub(crate) fn read(&self, spot: Spot<'_>) -> Option<Arc<Text>> {
         let room = self.room.load(Relaxed);
         if room == 0 {
             return None;
         }
-        let (serial, id, bytes) = self.disk.read(path, room.min(LARGE))?;
+        let (serial, id, bytes) = match self.disk.read(spot, self.serial, room.min(LARGE)) {
+            Ok(read) => read,
+            Err(Unread::Busy(id)) => {
+                return locked(&self.fresh).texts.iter().find(|(other, _)| *other == id).map(|(_, text)| Arc::clone(text));
+            }
+            Err(Unread::Never) => return None,
+        };
         let text = Text::new(bytes);
         text.used.store(self.start, Relaxed);
         let text = Arc::new(text);
@@ -200,19 +314,92 @@ impl View {
 
 impl Drop for View {
     fn drop(&mut self) {
+        self.disk.rest();
         self.known = None;
         let fresh = std::mem::take(&mut *locked(&self.fresh));
-        let is_more = !fresh.is_empty();
+        let is_new = !fresh.is_empty();
         locked(&self.volume).end(self.start, fresh);
-        if is_more && KEEPS.load(Relaxed) && !IS_WATCHED.swap(true, Relaxed) {
-            let watch = || {
-                while !forget(&VOLUMES, Instant::now(), IDLE, || IS_WATCHED.store(false, Relaxed)) {
-                    thread::sleep(IDLE / 5)
+        if !KEEPS.load(Relaxed) {
+            return;
+        }
+        if is_new {
+            HAS_NEWS.store(true, SeqCst);
+        }
+        SEARCHES.fetch_add(1, SeqCst);
+        if !IS_WAITING.swap(true, SeqCst) || is_new {
+            let mut watcher = locked(&WATCHER);
+            match &*watcher {
+                Some(watcher) => watcher.unpark(),
+                None => {
+                    let thread = thread::Builder::new().name("lajush-index".into()).stack_size(64 << 10).spawn(watch);
+                    *watcher = thread.ok().map(|thread| thread.thread().clone());
                 }
-            };
-            if thread::Builder::new().name("lajush-index".into()).stack_size(64 << 10).spawn(watch).is_err() {
-                IS_WATCHED.store(false, Relaxed);
             }
+        }
+    }
+}
+
+/// Signs what searches find, and has their memory rest whenever they pause, until all of it is forgotten. A search that ends just as the memory is put to rest found this thread waiting and did not wake it, so it looks for one afterwards.
+fn watch() {
+    disk::step_back();
+    let mut before = None;
+    loop {
+        if HAS_NEWS.swap(false, SeqCst) {
+            sign(&VOLUMES);
+            tidy(&VOLUMES);
+        }
+        if IS_WAITING.load(SeqCst) {
+            let searches = SEARCHES.load(SeqCst);
+            if before.replace(searches) == Some(searches) {
+                rest(&VOLUMES);
+                before = None;
+                IS_WAITING.store(false, SeqCst);
+                if SEARCHES.load(SeqCst) != searches {
+                    IS_WAITING.store(true, SeqCst);
+                }
+            }
+        }
+        thread::park_timeout(if IS_WAITING.load(SeqCst) { PAUSE } else { IDLE / 5 });
+        if forget(&VOLUMES, Instant::now(), IDLE, || *locked(&WATCHER) = None) {
+            return;
+        }
+    }
+}
+
+/// Leaves the memory of all texts to the system until somebody looks at them again. @param volumes: what is known.
+fn rest(volumes: &Volumes) {
+    for volume in all(volumes) {
+        let memory = locked(&volume).memory();
+        memory.iter().for_each(block::Lent::rest);
+    }
+}
+
+/// The volumes that something is known of. @param volumes: these.
+fn all(volumes: &Volumes) -> Vec<Arc<Mutex<Volume>>> {
+    locked(volumes).iter().map(|(_, volume)| Arc::clone(volume)).collect()
+}
+
+/// Signs the texts that are not signed yet, and then the folders that have all of theirs signed. @param volumes: what is known.
+fn sign(volumes: &Volumes) {
+    for volume in all(volumes) {
+        let texts = locked(&volume).unsigned();
+        texts.iter().for_each(|text| text.sign());
+        let folders = locked(&volume).undigested();
+        for whole in folders {
+            let digest = whole.digest();
+            locked(&volume).digest(whole, digest);
+        }
+    }
+}
+
+/// Puts texts together that are the last of much memory, so that the rest of it is free again. @param volumes: what is known.
+fn tidy(volumes: &Volumes) {
+    for volume in all(volumes) {
+        let scattered = locked(&volume).scattered();
+        let mut together = Filling::of(scattered.iter().map(|(_, text)| text.bytes.len()).sum());
+        for (id, text) in scattered {
+            let moved = Arc::new(text.moved(&mut together));
+            locked(&volume).replace(id, &text, moved);
         }
     }
 }
@@ -229,46 +416,6 @@ fn forget(volumes: &Volumes, now: Instant, idle: Duration, at_last: impl FnOnce(
     drop(all);
     drop(gone);
     is_empty
-}
-
-/// What a search is given of a file it comes to: who that is, and what is known.
-pub(crate) struct Kept {
-    view: Arc<View>,
-    text: Option<Arc<Text>>,
-}
-
-impl Kept {
-    /// @param view: what is known. @param text: what the file is known to hold.
-    pub(crate) const fn new(view: Arc<View>, text: Option<Arc<Text>>) -> Self {
-        Self { view, text }
-    }
-
-    /// How long the file is known to be.
-    pub(crate) fn len(&self) -> Option<u64> {
-        self.text.as_ref().map(|text| text.bytes.len() as u64)
-    }
-
-    /// What the file holds. @param path: where it is. @returns nothing where it is to be read as it always was.
-    pub(crate) fn text(&self, path: &Path) -> Option<Arc<Text>> {
-        self.text.clone().or_else(|| self.view.read(path))
-    }
-}
-
-/// The system's kind for a file or a folder that the index lists. @param kind: which. @returns nothing for others, which only the disk can tell.
-pub(crate) fn file_type(kind: Kind) -> Option<FileType> {
-    /// A file's, and a folder's.
-    static KINDS: OnceLock<Option<[FileType; 2]>> = OnceLock::new();
-    let [file, folder] = (*KINDS.get_or_init(|| {
-        let program = crate::self_exe::path().ok()?;
-        // @param path: something of that kind.
-        let kind = |path: &Path| path.metadata().ok().map(|meta| meta.file_type());
-        Some([kind(&program)?, kind(program.parent()?)?])
-    }))?;
-    match kind {
-        Kind::File => Some(file),
-        Kind::Folder => Some(folder),
-        Kind::Other => None,
-    }
 }
 
 #[cfg(test)]

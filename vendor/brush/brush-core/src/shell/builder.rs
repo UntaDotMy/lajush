@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::PathBuf};
 pub use shell_builder::State as ShellBuilderState;
 
 use super::{IgnoredFiles, Shell};
+use crate::aliases::Aliases;
 use crate::{
     ProfileLoadBehavior, RcLoadBehavior, ShellFd, ShellVariable, builtins, callstack, completion,
     env, error, extensions, functions, jobs, openfiles, options, pathcache,
@@ -90,6 +91,16 @@ impl<SE: extensions::ShellExtensions, S: shell_builder::State> ShellBuilder<SE, 
     /// (see [`builtins::Registry::register`]).
     pub fn builtin(mut self, name: impl Into<String>, reg: builtins::Registration<SE>) -> Self {
         self.builtins.register(name, reg);
+        self
+    }
+
+    /// Has the shell start with the builtins of a table, instead of any registered so far.
+    ///
+    /// # Arguments
+    ///
+    /// * `table` - The table.
+    pub fn builtin_table(mut self, table: &'static builtins::Table<SE>) -> Self {
+        self.builtins = builtins::Registry::of(table);
         self
     }
 
@@ -260,23 +271,28 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
+            misread_elements: Vec::new(),
             status_before_return: 0,
             status_when_ended: None,
             has_logged_out: false,
             is_starting: false,
+            is_in_parentheses: false,
             status_before_trap: None,
             open_files: openfiles::OpenFiles::default(),
             working_dir: PathBuf::default(),
+            place: crate::sys::fs::Place::default(),
             limits: crate::limits::Limits::default(),
             env: env::ShellEnvironment::default(),
             funcs: functions::FunctionEnv::default(),
             options: options::RuntimeOptions::default(),
             jobs: jobs::JobManager::default(),
-            aliases: HashMap::default().into(),
+            aliases: Aliases::default().into(),
             last_exit_status: 0,
             last_exit_status_change_count: 0,
             last_pipeline_statuses: vec![],
             depth: 0,
+            uncounted: 0,
+            is_level_due: false,
             command_number: 0,
             name: None,
             args: vec![].into(),

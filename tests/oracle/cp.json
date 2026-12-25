@@ -3,7 +3,7 @@
     "version": "cp (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cp",
     "locale": "C.UTF-8",
-    "commit": "12c5900157aa35c19155cc2e82765e199f9a4ac8"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -217,8 +217,8 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; echo 1 > d/f; touch -d 2001-02-03 d/f d; r cp -a d x; date -u -r x +%F; date -u -r x/f +%F; r cp -r d y; [ y -nt d ] && echo later; r cp -rp d y; date -u -r y/f +%F; ls y; date -u -r y/d +%F; cd ../..; rm -rf t",
-      "stdout": "[0]\n2001-02-03\n2001-02-03\n[0]\nlater\n[0]\n2026-12-24\nd\nf\n2001-02-03\n",
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir d; echo 1 > d/f; touch -d 2001-02-03 d/f d; r cp -a d x; date -u -r x +%F; date -u -r x/f +%F; r cp -r d y; [ y -nt d ] && echo later; r cp -rp d y; [ y/f -nt d ] && echo later; ls y; date -u -r y/d +%F; cd ../..; rm -rf t",
+      "stdout": "[0]\n2001-02-03\n2001-02-03\n[0]\nlater\n[0]\nlater\nd\nf\n2001-02-03\n",
       "stderr": "",
       "status": 0
     },
@@ -299,6 +299,12 @@
       "stdout": "[1]\nf\ng\n[0]\n1\ncp: target 'g': Not a directory\n[1]\nf\ng\nn\nno\n",
       "stderr": "cp: target 'g': Not a directory\n",
       "status": 0
+    },
+    {
+      "cmd": "cp a:b x; mkdir s; cp s t:u; cp words.txt no:dir/x",
+      "stdout": "",
+      "stderr": "cp: cannot stat 'a:b': No such file or directory\ncp: -r not specified; omitting directory 's'\ncp: cannot create regular file 'no:dir/x': No such file or directory\n",
+      "status": 1
     }
   ]
 }

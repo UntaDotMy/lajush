@@ -11,8 +11,8 @@ published version.
 In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
 
-- **Right answers.** The shell is held against 6,849 recorded answers of bash, and
-  61 tools against 6,284 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
+- **Right answers.** The shell is held against 9,092 recorded answers of bash, and
+  72 tools against 6,924 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
   `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
   bytes are lajush's own now, in place of bundled copies.
 - **Whole answers.** An output of up to 30,000 bytes comes back whole, not cut at
@@ -521,6 +521,41 @@ the numbers.
 
 ### Changed
 
+- On Linux lajush is one program without needs: it runs on every distribution,
+  whatever its C library, and starts faster than bash. `bash -c true` with
+  lajush as `bash` takes 0.9 to 1.1 ms (bash 5.2: 1.7 to 2.2), `lajush run` 1.8
+  (v0.0.10: 5.8), and ten commands with `lajush run_batch` 4.3 (v0.0.10: 32,
+  a `bash -c` for each: 10). A command that is only a program is started at once,
+  without a shell in between, and gets what a shell would have handed on.
+- The shell's own work is faster than bash's: loops with `$((…))`, `[ … ]`,
+  `[[ … ]]`, `case`, `read`, arrays, `=~`, `{1..n}` and functions 1.3 to 3.4
+  times, starting thousands of jobs 3 to 5 times and waiting for them 2 to 5
+  times, `mapfile` 2 times from a file and 40 from a pipe. The last program of
+  `bash -c` takes the shell's place, as with bash.
+- A folder that is searched in the MCP server again and again is kept in mind on
+  Windows, with the system's own change journal to say what is no longer so:
+  `grep -r` and `find` over a repository answer in 1 to 7 ms there, where they took
+  21 to 46. Each answer is checked against the journal first, so it is never an old
+  one, and between searches the memory for it is given back to the system
+  (`docs/architecture.md`).
+- Warm MCP calls hand over between two threads instead of six: `true` takes 0.32
+  ms on Linux instead of 0.44, and work that a call leaves in the background goes
+  on until the server ends, whichever call comes next.
+- The tools for large files are lajush's own now and look at 32 to 64 bytes at a
+  time where the processor can: `grep`, `sed`, `awk`, `wc`, `cat -A`, `split`,
+  `base64`, the checksums (`md5sum`, `sha*sum`, `b2sum`, `cksum` and `sum`) and
+  `sort`. Several files are read by several threads: `sha256sum` over many small
+  files takes a third of GNU's time.
+- `gzip`, `bzip2` and `xz` pack with every processor and write what the original
+  programs write, `xz` and `tar -c` to the last bit: `gzip` 3 to 7 times as fast
+  as GNU's, `bzip2` 2 to 3 times, `xz` 1.2 to 4.7 times at every level, and
+  `tar -cz` 5 times. `bzip2 -d` uses every processor too.
+- `find`, `ls -R`, `du` and `grep -r` read folders ahead with several threads, and
+  answer in the order the original programs do: about twice as fast as GNU's.
+- `file` is lajush's own and starts the system's program only for kinds it does
+  not know. Over 1,500 files it gives the same answers, in a fifth of the time.
+- On Linux the programs of coreutils that lajush does not have itself are the
+  system's own; the bundled copies are gone but for eleven.
 - `awk` reads its input and keeps its values another way. Of 37 programs over a
   10 MB file on Linux, 30 take less time than with `mawk`; with v0.0.10 it was 5.
   In milliseconds, v0.0.10, now and `mawk`: `/word1/` 69, 18 and 27,
@@ -530,9 +565,6 @@ the numbers.
 - `find` asks for a file's status only where a test or an action needs it: over
   `/usr/share`, `find -name '*.txt'` takes 27 ms where v0.0.10 took 66 and GNU's
   `find` takes 33. `ls -la /usr/bin` takes 8 ms instead of 12 (GNU: 7).
-- Loops and functions of the shell cost less: 20,000 rounds of
-  `while [ $i -lt 20000 ]; do i=$((i+1)); done` take 76 ms instead of 149
-  (bash: 42).
 - On Linux the shell starts a program in 1.3 ms instead of 1.8 (bash: 1.2), and
   40 programs with `&` in 7 ms instead of 45 (bash: 5). It copied its whole
   memory table for each, which cost more the more jobs there were; now it
@@ -550,9 +582,10 @@ the numbers.
   3,463 hits 37, 12 and 19, `grep -rl TODO` 24, 11 and 14, `grep -rn` with
   `'let [a-z]*_1 = '` 56, 16 and 39. Under `-z` the `--` between two groups ends
   with a line end, as GNU's does, and not with a NUL byte.
-- A command that leaves a program behind in the background answers 100 ms after
-  its own end instead of 200 (`LAJUSH_DRAIN_MS`), and up to four commands per
-  processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
+- A command that leaves work behind in the background waits for it only while it is
+  at work: `sleep 5 & echo done` answers after 30 ms instead of 200, and what goes
+  on working gets 100 ms to say something (`LAJUSH_DRAIN_MS`). Up to four commands
+  per processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
   16: what an agent starts mostly waits for something. More than one per
   processor run only while those that run take longer than 10 ms, so short
   commands still share the shells there are. On four processors ten commands
@@ -573,7 +606,7 @@ the numbers.
 - A reply is meant to be enough, so that an agent need not ask again for what
   was cut (`docs/mcp.md`, "What a reply shows"):
   - An output stream of up to 30,000 bytes comes back whole; it was cut past
-    4096. Of a longer one 8000 bytes come, with the command that prints the
+    4096. Of a longer one 6000 bytes come, with the command that prints the
     next part, and that part is no longer cut again. Of the 2,930 command
     outputs of one long session, 1 is cut now, where 1,183 were.
   - In a stream past 4096 bytes, runs of lines that only say that a step went
@@ -686,6 +719,67 @@ the numbers.
 
 ### Fixed
 
+- What the shell says about errors is what bash says, with its `name: line N: ` in
+  front: syntax errors, `test`, arithmetic and all built-in commands. Of 812 wrong
+  scripts 792 get bash's words and all get its status. A command whose `$(…)`
+  cannot be read no longer runs, `for 1a in …` and `[[ a =~ b c ]]` are refused,
+  and arrays are allowed only where bash allows them.
+- `=~` finds the longest match, as POSIX says, takes quoted parts as they are
+  (`[[ $x =~ "a"b.* ]]`), and fills `BASH_REMATCH` also where a variable of that
+  name was read-only or typed. `sed`, `awk`, `find -regex`, `nl`, `expr` and `=~`
+  read regular expressions through one reader, by the rules of each program.
+- Variables set for one command (`x=1 f`, `x=1 export x`, `x=1 eval …`), a
+  function's `local` of an exported variable, name references to elements and the
+  order of associative arrays are as in bash, and `set -x` writes what bash writes.
+- `lajush run` that is killed no longer lets its shell go on to the next command.
+- On Linux a list, loop or function in the background is a process of its own to the
+  rest of the system, as with bash: `$!` names it, and `ps`, `kill`, `pkill -P $$`
+  and `tail --pid` find it. It also goes on after `bash -c`, a script or
+  `lajush run` has ended, where it was ended with it.
+- Programs that a signal ended are told of in bash's words, with its line numbers
+  and its silence where it keeps silent (`$(…)`, `PIPE`, a job that `INT` ended).
+- `ulimit -t` and `ulimit -f` hold for the shell itself in `bash -c` and scripts.
+- A `bash` or `sh` that stops itself under `set -m`, or is stopped, no longer keeps
+  the shell that started it from going on: `jobs` lists it and `fg` wakes it.
+- Jobs that are stopped, and those that a command of a pipeline or in the background
+  asks for, are seen where bash sees them: in `$(jobs)`, `kill $(jobs -p)` and
+  `echo "$(jobs -s)" | cat`. A shell that is stopped takes the signals sent to it
+  meanwhile when it goes on, before its next command.
+- `${!list[@]-word}` of an array without elements is the word, where it ended the
+  line with an error, and `unset BASH_SOURCE` is refused as in bash.
+- A session that is killed takes every program along, also one that its shell was
+  only just starting.
+- Programs still start where the folder that the shell is in has been removed, as
+  in a script that ends with `trap 'rm -r "$tmp"; docker stop x' EXIT`, and `cd ..`
+  leads out of it.
+- What a shell takes from its environment and hands on is what bash does: `SHLVL`
+  in nested shells and with `exec`, `PWD` where its folder has two names,
+  `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT` and `POSIXLY_CORRECT` as given, and
+  `HOSTNAME`, `OLDPWD` and `UID` only for programs that would get them from bash.
+- `declare`, `export`, `readonly` and `local` keep the words of `x=$v` together only
+  where bash does (not as `"declare"`, `$cmd` or `builtin declare`), list variables
+  in bash's form for every option, and `alias x=$v` keeps them together too.
+- `set` reads its options as bash does: `set -oeu pipefail`, which listed the
+  options, `set + …`, `set -o -e` and names that are empty. `getopts --`, `caller`,
+  `break --help`, `mapfile -n` and `alias` take and refuse what bash's do.
+- A read-only variable is refused in bash's words and with its outcome in every
+  command that sets one; in POSIX mode a script goes on with its next line where
+  bash's does.
+- `$BASH_SUBSHELL`, `$BASH_COMMAND` and the `ERR` trap have bash's values in and
+  after `( … )`, pipelines and jobs.
+- `tail -f` follows devices and named pipes: `tail -f /dev/null` ended at once,
+  where scripts wait with it. With `-n 0` it shows nothing that was there before.
+- Every call over `lajush mcp --http` took 44 ms: the server wrote its answer in two
+  pieces, and the second waited until the client's system had confirmed the first.
+  It takes 0.2 ms now.
+- A search with the index on Windows could make the server wait for itself for
+  ever, after another program had refused it a file.
+- On Windows about one `lajush run` in 10,000 gave its answer and then did not end
+  (`docs/architecture.md`, "The end on Windows").
+- A program that reads commands from a pipe (`bash -s`, `… | bash`) is given a line at
+  a time, not a byte at a time, so a shell that is left open answers sooner. Lines of
+  simple commands are read without the full grammar: a script of 200,000 lines takes
+  half of bash's time through a pipe.
 - On Windows, what nests deep (3,000 brackets in `[[ … ]]`) could now and then end
   lajush with a stack overflow. The first new piece of stack could leave its own
   limit behind as that of the thread, which then seemed to have room without end.
@@ -719,7 +813,14 @@ the numbers.
   - `length(NF)` was 0;
   - `\x1b` and `\033` in a pattern are the character, so
     `gsub(/\x1b\[[0-9;]*m/, "")` takes colours out. As in gawk, a special
-    character written so stays special: `/a\x2eb/` is `/a.b/`.
+    character written so stays special: `/a\x2eb/` is `/a.b/`;
+  - patterns are those of gawk 5.4: `.*?` and the like take as little as they can,
+    `\u` names a character, and what is wrong with a pattern, `-F`, `-v` or `FS` is
+    said where gawk says it, in its words.
+- The checksum commands name files as GNU coreutils 9.12 does, also in their
+  messages, and commands that write quote a name that holds a colon.
+- `ls`, `dir` and `vdir` give columns GNU's widths, and warn of `COLUMNS`, `TABSIZE`
+  and `LS_COLORS` that they cannot read.
 - `ls` on Linux: `+` for an access control list, link targets with `\`, the mark
   behind a link under `-lF`, pipes and sockets under `--file-type`; `-q` shows
   every character that cannot be printed as `?`.
@@ -739,7 +840,7 @@ the numbers.
   - `x/..` names nothing where there is no folder `x`: `rm -rf x/../dir`
     removed `dir`. `link/..` is the folder of what the link leads to;
   - `tar` reads member names such as `/c/dir/f` as the file they name.
-- `touch` is lajush's own, compared with GNU's: every CI run replays 88
+- `touch` is lajush's own, compared with GNU's: every CI run replays 90
   answers recorded from coreutils 9.12. The bundled copy read `-d 'DATE TIME'`
   as UTC, on Linux too, and left out the files after one that failed (#166).
 - `realpath`, `readlink` and `mktemp` are lajush's own too, compared with GNU's
@@ -853,9 +954,9 @@ the numbers.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,849
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,596
-  are answered as by bash, the other 253 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 9,092
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,861
+  are answered as by bash, the other 231 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

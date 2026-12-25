@@ -49,3 +49,4 @@ yes | head -c 200001 | sum -
 printf x | sum
 printf x | sum -s
 printf '\377\377\377' | sum -s
+sum a:b

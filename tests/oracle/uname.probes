@@ -1,7 +1,7 @@
 [ "$(uname)" = "$(uname -s)" ] && echo same
 [ "$(uname -m)" = "$(arch)" ] && echo same
 [ "$(uname -sm)" = "$(uname -s) $(uname -m)" ] && echo same
-[ "$(uname -a)" = "$(uname -snrvmo)" ] && echo same
+[[ "$(uname -a)" = "$(uname -snrvm) "*"$(uname -o)" ]] && echo same
 [ "$(uname -o)" = "$(uname --operating-system)" ] && echo same
 uname -s -s | wc -w
 uname a; echo $?

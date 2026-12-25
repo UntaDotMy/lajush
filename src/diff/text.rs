@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use crate::line_search::Finder;
 use crate::posix_match::Regex;
 use crate::utf8::{blank, step};
 
@@ -168,7 +169,10 @@ impl<'a> Text<'a> {
     pub fn new(bytes: Cow<'a, [u8]>) -> Self {
         let mut starts = Vec::with_capacity(bytes.len() / 32 + 2);
         starts.push(0);
-        starts.extend(memchr::memchr_iter(b'\n', &bytes).map(|at| at + 1));
+        match Finder::new(&[(b'\n', b'\n')]) {
+            Some(newlines) => newlines.each(&bytes, &mut |at| starts.push(at + 1)),
+            None => starts.extend(memchr::memchr_iter(b'\n', &bytes).map(|at| at + 1)),
+        }
         if starts[starts.len() - 1] != bytes.len() {
             starts.push(bytes.len());
         }

@@ -78,3 +78,4 @@ head --q words.txt; echo $?
 # Not probed: > /dev/full, which Windows does not have.
 # POSIXLY_CORRECT, and variables that are not exported
 printf 'a\nb\n' > p1; POSIXLY_CORRECT=1 head p1 -n1; echo "[$?]"; rm p1
+head -n1 a:b words.txt

@@ -9,9 +9,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, is_separator, move_over, os_error_text, remove};
 use crate::clock;
 use crate::tool::{Io, broken_pipe, tool};
+use crate::xz;
 use brush_core::{rawbytes, stack};
 use packer::Packer;
 
+pub(crate) mod blocks;
+mod crew;
 pub(crate) mod packer;
 
 tool!(Gzip, "gzip", "compress or expand files", run_gzip);
@@ -94,16 +97,21 @@ struct Options {
     test: bool,
     list: bool,
     recursive: bool,
+    /// The name the command runs by.
+    called: &'static str,
     /// `-N` (`true`) or `-n`: whether name and time go in and come out.
     names: Option<bool>,
     suffix: Option<String>,
     level: Option<u32>,
+    /// `-e` of `xz`: whether to try harder still than the level says.
+    is_extreme: bool,
+    /// `-T` of `xz`: how many threads there are to be, 0 for as many as there are processors.
+    threads: Option<u32>,
     files: Vec<String>,
 }
 
-/// Reads the options; `Err` says what is wrong with them.
-/// @param args: the command line.
-fn parse(args: &[&str]) -> Result<Options, String> {
+/// Reads the options; `Err` says what is wrong with them. @param args: the command line. @param is_xz: whether it is one of `xz`.
+fn parse(args: &[&str], is_xz: bool) -> Result<Options, String> {
     let mut o = Options::default();
     let mut options = true;
     let mut i = 0;
@@ -129,6 +137,8 @@ fn parse(args: &[&str]) -> Result<Options, String> {
             "--no-name" => o.names = Some(false),
             "--fast" => o.level = Some(1),
             "--best" => o.level = Some(9),
+            "--extreme" if is_xz => o.is_extreme = true,
+            _ if is_xz && a.starts_with("--threads=") => o.threads = Some(a["--threads=".len()..].parse().map_err(|_| a.to_owned())?),
             _ if a.starts_with("--suffix=") => o.suffix = Some(a["--suffix=".len()..].to_owned()),
             _ if a.starts_with("--") => return Err(format!("unrecognized option '{a}'")),
             _ => {
@@ -145,7 +155,17 @@ fn parse(args: &[&str]) -> Result<Options, String> {
                         'r' => o.recursive = true,
                         'N' => o.names = Some(true),
                         'n' => o.names = Some(false),
+                        '0' if is_xz => o.level = Some(0),
                         '1'..='9' => o.level = c.to_digit(10),
+                        'e' if is_xz => o.is_extreme = true,
+                        'z' if is_xz => o.decompress = false,
+                        'T' if is_xz => {
+                            let inline = &a[at + 1..];
+                            i += usize::from(inline.is_empty());
+                            let count = if inline.is_empty() { args.get(i - 1).copied().unwrap_or_default() } else { inline };
+                            o.threads = Some(count.parse().map_err(|_| format!("option -- 'T{count}'"))?);
+                            break;
+                        }
                         'S' => {
                             let inline = &a[at + 1..];
                             let value = if inline.is_empty() {
@@ -220,6 +240,9 @@ fn gzip_fault(e: io::Error) -> Fault {
     }
 }
 
+/// How much `gzip` reads before it looks at any of it, so that whoever writes less than that to a pipe is done.
+const LOOKED_AT: u64 = 1 << 18;
+
 /// Expands every gzip member of `input` to `out`; returns the bytes written and whether something other than NUL padding follows the last one.
 /// @param input: the packed bytes. @param out: where to. @param header: filled from the first member's.
 fn gunzip(input: &mut dyn BufRead, out: &mut dyn Write, header: &mut Header) -> Result<(u64, bool), Fault> {
@@ -238,6 +261,7 @@ fn gunzip(input: &mut dyn BufRead, out: &mut dyn Write, header: &mut Header) -> 
         }
         if got < 2 || head != [0x1f, 0x8b] {
             if first {
+                io::copy(&mut input.take(LOOKED_AT), &mut io::sink()).map_err(Fault::Read)?;
                 return Err(Fault::Data(if got < 2 && head[0] == 0 { "unexpected end of file" } else { "not in gzip format" }.into()));
             }
             let mut rest = head[..got].iter().any(|&b| b != 0);
@@ -310,8 +334,15 @@ struct Done {
 }
 
 /// Compresses or expands `from` to `to`.
-/// @param c: the format; @param o: the options; @param name: the name and time to put in a gzip header. @param from: the bytes. @param to: where to.
-fn convert(c: &Codec, o: &Options, from: &mut dyn Read, to: &mut dyn Write, name: Option<(&str, u32)>) -> Result<Done, Fault> {
+/// @param c: the format; @param o: the options; @param from: the bytes. @param to: where to. @param name: the name, which may be empty, and time to put in a gzip header. @param len: how many bytes there are, if that is known.
+fn convert(
+    c: &Codec,
+    o: &Options,
+    from: &mut dyn Read,
+    to: &mut dyn Write,
+    name: Option<(&str, u32)>,
+    len: Option<u64>,
+) -> Result<Done, Fault> {
     let mut from = Counted { from, bytes: 0 };
     let mut to = Tally { to, bytes: 0, crc: flate2::Crc::new() };
     let level = o.level.unwrap_or(6);
@@ -319,21 +350,25 @@ fn convert(c: &Codec, o: &Options, from: &mut dyn Read, to: &mut dyn Write, name
         let mut header = Header { around: 18, ..Header::default() };
         match c.name {
             "gzip" => {
-                header.around += name.map_or(0, |(name, _)| name.len() as u64 + 1);
+                header.around += name.filter(|(name, _)| !name.is_empty()).map_or(0, |(name, _)| name.len() as u64 + 1);
                 let mut encoder = Packer::new(&mut to, level, name).map_err(Fault::Write)?;
                 copy(&mut from, &mut encoder, &Fault::Read)?;
                 encoder.finish().map_err(Fault::Write)?;
             }
             "xz" => {
                 header.around = 0;
-                let options = lzma_rust2::XzOptions::with_preset(level);
-                let mut encoder = lzma_rust2::XzWriter::new(&mut to, options).map_err(Fault::Write)?;
+                let blocks = match o.threads {
+                    None => xz::Blocks::AsNeeded,
+                    Some(1) => xz::Blocks::One,
+                    Some(_) => xz::Blocks::Sized,
+                };
+                let mut encoder = xz::Packer::new(&mut to, (level, o.is_extreme), blocks, len);
                 copy(&mut from, &mut encoder, &Fault::Read)?;
                 encoder.finish().map_err(Fault::Write)?;
             }
             _ => {
                 header.around = 0;
-                let mut encoder = bzip2::write::BzEncoder::new(&mut to, bzip2::Compression::new(level));
+                let mut encoder = blocks::Packer::new(&mut to, o.level.unwrap_or(9));
                 copy(&mut from, &mut encoder, &Fault::Read)?;
                 encoder.finish().map_err(Fault::Write)?;
             }
@@ -348,13 +383,12 @@ fn convert(c: &Codec, o: &Options, from: &mut dyn Read, to: &mut dyn Write, name
         copy(&mut input, &mut to, &Fault::Read)?;
     } else if c.name == "gzip" {
         (_, garbage) = gunzip(&mut input, &mut to, &mut header)?;
+    } else if c.name == "bzip2" {
+        garbage = blocks::Unpacker::new(&mut input).run(&mut to)?.ok_or_else(|| Fault::Data(blocks::OTHER.to_owned()))?;
     } else if !starts {
         return Err(Fault::Data(format!("not in {} format", c.name)));
     } else {
-        let mut decoder: Box<dyn Read> = match c.name {
-            "xz" => Box::new(lzma_rust2::XzReader::new(&mut input, true)),
-            _ => Box::new(bzip2::read::MultiBzDecoder::new(&mut input)),
-        };
+        let mut decoder = lzma_rust2::XzReader::new(&mut input, true);
         copy(&mut decoder, &mut to, &|e| Fault::Data(e.to_string()))?;
     }
     drop(input);
@@ -386,11 +420,16 @@ fn walk(io: &Io, name: &str, files: &mut Vec<String>) {
 }
 
 /// Runs one of the programs; returns the status.
-/// @param io: the command's streams. @param args: the command line. @param c: the format. @param decompress: whether it unpacks unless told otherwise. @param stdout: whether it writes to standard output.
+/// Where the system's program is to say what is wrong with a file, it gets that and those after it. @param io: the command's streams. @param args: the command line. @param c: the format. @param decompress: whether it unpacks unless told otherwise. @param stdout: whether it writes to standard output.
 fn run(io: &mut Io, args: &[&str], c: &Codec, decompress: bool, stdout: bool) -> u8 {
-    let mut o = match parse(args) {
+    let mut o = match parse(args, c.name == "xz") {
         Ok(o) => o,
         Err(message) => return io.refuse(1, &format!("{0}: {message}\nTry `{0} --help' for more information.", c.name)),
+    };
+    o.called = match (c.name, stdout, decompress) {
+        ("bzip2", true, _) => "bzcat",
+        ("bzip2", _, true) => "bunzip2",
+        (name, ..) => name,
     };
     o.decompress |= decompress || o.test || o.list;
     o.stdout |= stdout;
@@ -398,8 +437,14 @@ fn run(io: &mut Io, args: &[&str], c: &Codec, decompress: bool, stdout: bool) ->
     // @param file: a name on the command line.
     let is_ordinary = |file: &String| file == "-" || file.ends_with(".gz") || file.ends_with(".tgz");
     let is_understood = if o.decompress { o.stdout || o.files.iter().all(is_ordinary) } else { !io.out_is_tty && io.env("GZIP").is_none() };
-    let is_own = c.name == "gzip" && says_no_more && is_understood;
-    if !is_own && io.leave_to_system() {
+    let is_own = match c.name {
+        "gzip" => says_no_more && is_understood,
+        "bzip2" => says_no_more && is_plain(io, c, &o),
+        "xz" => says_no_more && is_worth_it(io, &o) && is_plain(io, c, &o),
+        _ => false,
+    };
+    let is_left = !is_own && if c.name == "xz" { io.leave_to_system_with(crewed(io, args, &o)) } else { io.leave_to_system() };
+    if is_left {
         return 1;
     }
     let mut files = std::mem::take(&mut o.files);
@@ -415,12 +460,28 @@ fn run(io: &mut Io, args: &[&str], c: &Codec, decompress: bool, stdout: bool) ->
     let mut status = 0;
     let mut sums = Sums::default();
     let count = files.len();
-    for name in files {
-        let result = if o.list { list(io, c, &o, &name, &mut sums) } else { one(io, c, &o, &name) };
+    for (at, name) in files.iter().enumerate() {
+        let result = if o.list { list(io, c, &o, name, &mut sums) } else { one(io, c, &o, name) };
         match result {
+            Err(GIVEN_BACK) => {
+                let options = args.iter().take_while(|arg| **arg != "--").filter(|arg| arg.len() > 1 && arg.starts_with('-'));
+                let rest = options.copied().chain(["--"]).chain(files[at..].iter().map(String::as_str)).map(str::to_owned);
+                io.leave_to_system_with(rest.collect());
+                return 1;
+            }
             Ok(0) => {}
             Ok(code) => status = if status == 1 || code == 1 { 1 } else { code },
-            Err(code) => return code,
+            Err(code) => {
+                if c.name == "bzip2" && code == 2 && at + 1 < count && !o.quiet {
+                    let (name, left) = (o.called, count - at - 1);
+                    let _ = writeln!(
+                        io.err,
+                        "{name}: WARNING: some files have not been processed:\n\
+                         {name}:    {count} specified on command line, {left} not processed yet.\n"
+                    );
+                }
+                return code;
+            }
         }
     }
     if o.list && count > 1 && !o.quiet {
@@ -428,6 +489,95 @@ fn run(io: &mut Io, args: &[&str], c: &Codec, decompress: bool, stdout: bool) ->
         let _ = writeln!(io.out, "{lead}{:>19} {:>19} {} (totals)", sums.file, sums.plain, ratio(sums.plain, sums.packed));
     }
     status
+}
+
+/// The status that stands for a file of which nothing was written, where the system's program is to say what is wrong with it.
+const GIVEN_BACK: u8 = u8::MAX;
+
+/// Whether more is won by packing here than by a start of the system's `xz`: unpacking is its work, and so is one block of whatever comes. @param io: the command's streams. @param o: the options.
+fn is_worth_it(io: &Io, o: &Options) -> bool {
+    /// How much goes into one block here: all of it is in memory.
+    const MOST: u64 = 64 << 20;
+    // @param name: a file. @returns whether it can be one block.
+    let is_short = |name: &String| name != "-" && std::fs::metadata(io.path(name)).is_ok_and(|meta| meta.len() <= MOST);
+    let can_be = o.threads != Some(1) || !o.files.is_empty() && o.files.iter().all(is_short);
+    !o.decompress && can_be
+}
+
+/// Whether the files of a `bzip2` or an `xz` are as nearly all are, so that nothing has to be said about them. `xz` leaves a file alone that runs as its owner, or that only its owner may remove. @param io: the command's streams. @param c: its format. @param o: the options.
+fn is_plain(io: &Io, c: &Codec, o: &Options) -> bool {
+    if o.names.is_some() || o.suffix.is_some() || ["BZIP", "BZIP2", "XZ_DEFAULTS", "XZ_OPT"].iter().any(|name| io.env(name).is_some()) {
+        return false;
+    }
+    let is_filter = o.files.is_empty() || o.files.iter().all(|file| file == "-");
+    if is_filter {
+        return if o.decompress { !io.in_is_tty } else { !io.out_is_tty };
+    }
+    // @param name: the file.
+    let is_plain = |name: &String| {
+        let Ok(meta) = std::fs::symlink_metadata(io.path(name)) else { return false };
+        #[cfg(unix)]
+        let is_alone = {
+            use std::os::unix::fs::MetadataExt;
+            meta.nlink() == 1 && meta.mode() & 0o7000 == 0
+        };
+        #[cfg(windows)]
+        let is_alone = true;
+        let ends = [&[c.suffix, ".bz"], c.tar_suffixes].concat();
+        let end = ends.iter().find(|end| name.ends_with(**end) && name.len() > end.len());
+        let target = match end {
+            _ if o.stdout => return meta.is_file() && !(io.out_is_tty && !o.decompress),
+            Some(_) if !o.decompress => return false,
+            None if o.decompress => return false,
+            None => format!("{name}{}", c.suffix),
+            Some(&".bz") => return false,
+            Some(end) => format!("{}{}", &name[..name.len() - end.len()], if *end == c.suffix { "" } else { ".tar" }),
+        };
+        meta.is_file() && is_alone && std::fs::symlink_metadata(io.path(&target)).is_err()
+    };
+    o.files.iter().all(is_plain)
+}
+
+/// The command line of an `xz` that works on several parts of a file at the same time where there are any, as those from 5.6 on do unasked; what the user says of it goes before. @param io: the command's streams. @param args: the command line. @param o: its options.
+fn crewed(io: &Io, args: &[&str], o: &Options) -> Vec<String> {
+    let is_told = ["XZ_DEFAULTS", "XZ_OPT"].iter().any(|name| io.env(name).is_some());
+    let level = o.level.unwrap_or(6);
+    // @param name: a file. @returns whether it may be more than one block.
+    let is_long =
+        |name: &String| name == "-" || std::fs::metadata(io.path(name)).is_ok_and(|meta| meta.len() > crate::xz::block_len(level));
+    let is_worth_it = o.decompress || o.files.is_empty() || o.files.iter().any(is_long);
+    let threads = if is_told || !is_worth_it { None } else { xz_threads(level) };
+    threads.into_iter().chain(args.iter().map(|arg| (*arg).to_owned())).collect()
+}
+
+/// How much memory the machine has, in bytes; 0 if it does not say.
+pub(crate) fn memory() -> u64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: asks the system for two numbers.
+        let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
+        u64::try_from(pages).unwrap_or_default() * u64::try_from(size).unwrap_or_default()
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: a structure of plain numbers, which the call fills in and whose length it is told.
+        unsafe {
+            let mut memory: MEMORYSTATUSEX = std::mem::zeroed();
+            memory.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+            if GlobalMemoryStatusEx(&raw mut memory) == 0 { 0 } else { memory.ullTotalPhys }
+        }
+    }
+}
+
+/// The option that has `xz` start threads: as many as there are processors, and as a quarter of the memory is enough for. @param level: how hard it tries.
+pub(crate) fn xz_threads(level: u32) -> Option<String> {
+    /// What a thread needs for each level, in MiB: its own state, and three times its dictionary for a block and what comes of that.
+    const NEEDS: [u64; 10] = [6, 15, 29, 56, 72, 142, 142, 282, 562, 1122];
+    let room = (memory() / 4) >> 20;
+    let most = usize::try_from(room / NEEDS[level.min(9) as usize]).unwrap_or(usize::MAX);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(most);
+    (threads > 1).then(|| format!("-T{threads}"))
 }
 
 /// The totals of `-l`.
@@ -451,11 +601,16 @@ fn found(io: &Io, c: &Codec, o: &Options, name: &str) -> String {
 }
 
 /// Reports `fault` with the file `name`; returns the status it gives.
-/// @param io: the command's streams. @param c: the format. @param name: the file. @param fault: what went wrong.
-fn report(io: &mut Io, c: &Codec, name: &str, fault: &Fault) -> Result<u8, u8> {
+/// @param io: the command's streams. @param c: the format. @param o: the options. @param name: the file. @param fault: what went wrong.
+fn report(io: &mut Io, c: &Codec, o: &Options, name: &str, fault: &Fault) -> Result<u8, u8> {
     let name = if name == "-" { "stdin" } else { name };
     let _ = io.out.flush();
     match fault {
+        Fault::Data(message) if c.name == "bzip2" => {
+            let name = if name == "stdin" { "(stdin)" } else { name };
+            let _ = io.err.write_all(blocks::complaint(o.called, name, message, o.quiet).as_bytes());
+            return if message == blocks::OTHER { Ok(2) } else { Err(2) };
+        }
         Fault::Data(message) if c.name == "gzip" => {
             let _ = writeln!(io.err, "\ngzip: {name}: {message}");
         }
@@ -473,11 +628,17 @@ fn report(io: &mut Io, c: &Codec, name: &str, fault: &Fault) -> Result<u8, u8> {
 /// The status, and a message unless `-q`, for data followed by garbage.
 /// @param io: the command's streams. @param o: the options. @param name: the file.
 fn trailing(io: &mut Io, o: &Options, name: &str) -> u8 {
+    let is_bzip2 = o.called.starts_with('b');
     if !o.quiet {
         let _ = io.out.flush();
-        let _ = writeln!(io.err, "\ngzip: {}: decompression OK, trailing garbage ignored", if name == "-" { "stdin" } else { name });
+        let _ = match name {
+            _ if is_bzip2 => {
+                writeln!(io.err, "\n{}: {}: trailing garbage after EOF ignored", o.called, if name == "-" { "(stdin)" } else { name })
+            }
+            _ => writeln!(io.err, "\ngzip: {}: decompression OK, trailing garbage ignored", if name == "-" { "stdin" } else { name }),
+        };
     }
-    2
+    if is_bzip2 { 0 } else { 2 }
 }
 
 /// `-l`: one file's sizes. `Err` holds the status to stop at.
@@ -497,12 +658,12 @@ fn list(io: &mut Io, c: &Codec, o: &Options, name: &str, sums: &mut Sums) -> Res
         }
     }
     let result = match io.open(&name) {
-        Ok(mut from) => convert(c, o, &mut from, &mut io::sink(), None),
+        Ok(mut from) => convert(c, o, &mut from, &mut io::sink(), None, None),
         Err(e) => Err(Fault::Read(e)),
     };
     let done = match result {
         Ok(done) => done,
-        Err(fault) => return report(io, c, &name, &fault),
+        Err(fault) => return report(io, c, o, &name, &fault),
     };
     if name == "-" {
         size = done.packed + done.header.around;
@@ -550,7 +711,8 @@ fn passed_over(c: &Codec, o: &Options, name: &str, meta: &Metadata) -> Option<(S
 /// @param file: the new file. @param meta: the other's metadata. @param time: the time to give it.
 fn dress(file: &File, meta: &Metadata, time: Option<SystemTime>) -> io::Result<()> {
     if let Some(time) = time.or_else(|| meta.modified().ok()) {
-        file.set_modified(time)?;
+        let times = std::fs::FileTimes::new().set_modified(time);
+        file.set_times(meta.accessed().map_or(times, |accessed| times.set_accessed(accessed)))?;
     }
     #[cfg(unix)]
     {
@@ -591,7 +753,7 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
                 return Ok(2);
             }
             Ok(m) => meta = Some(m),
-            Err(e) => return report(io, c, name, &Fault::Read(e)),
+            Err(e) => return report(io, c, o, name, &Fault::Read(e)),
         }
     }
     if let Some((message, status)) = meta.as_ref().and_then(|m| passed_over(c, o, name, m)) {
@@ -620,10 +782,12 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
         }
         return Ok(2);
     };
-    let since_1970 =
-        meta.as_ref().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok()).and_then(|d| u32::try_from(d.as_secs()).ok());
-    let base = name.rsplit(is_separator).next().unwrap_or(name);
-    let stamp = if o.names == Some(false) { None } else { meta.as_ref().map(|_| (base, since_1970.unwrap_or(0))) };
+    let piped = if name == "-" { io.stdin_file().and_then(|file| file.metadata().ok()).filter(Metadata::is_file) } else { None };
+    let stamped = meta.as_ref().or(piped.as_ref());
+    let len = stamped.map(Metadata::len);
+    let since_1970 = stamped.and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok()).and_then(|d| u32::try_from(d.as_secs()).ok());
+    let base = if meta.is_some() { name.rsplit(is_separator).next().unwrap_or(name) } else { "" };
+    let stamp = if o.names == Some(false) { None } else { stamped.map(|_| (base, since_1970.unwrap_or(0))) };
     // @param io: the command's streams. @param done: the sizes. @param what: what became of the file.
     let say = |io: &mut Io, done: &Done, what: &str| {
         let _ = io.out.flush();
@@ -632,13 +796,13 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
     let Some(mut target) = target else {
         let test = o.test;
         let result = match io.open_beside_out(name) {
-            Ok((mut from, _)) if test => convert(c, o, &mut from, &mut io::sink(), stamp),
-            Ok((mut from, out)) => convert(c, o, &mut from, out, stamp),
+            Ok((mut from, _)) if test => convert(c, o, &mut from, &mut io::sink(), stamp, len),
+            Ok((mut from, out)) => convert(c, o, &mut from, out, stamp, len),
             Err(e) => Err(Fault::Read(e)),
         };
         let done = match result {
             Ok(done) => done,
-            Err(fault) => return report(io, c, name, &fault),
+            Err(fault) => return report(io, c, o, name, &fault),
         };
         if o.verbose && test {
             let _ = writeln!(io.err, "{name}:\t OK");
@@ -647,6 +811,7 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
         }
         return Ok(if done.garbage { trailing(io, o, name) } else { 0 });
     };
+    let gives_back = c.name != "gzip" && cfg!(unix);
     let meta = meta.expect("a named file was looked at");
     let mut path = io.path(&target);
     // @param io: the command's streams. @param target: the file that is there.
@@ -660,7 +825,7 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
     let part = crate::stop::Unfinished(io.path(&format!("{target}.{}.part", std::process::id())));
     let made = match File::open(io.path(name)).map_err(Fault::Read) {
         Ok(mut from) => {
-            make(&part).map_err(Fault::Write).and_then(|mut file| convert(c, o, &mut from, &mut file, stamp).map(|done| (file, done)))
+            make(&part).map_err(Fault::Write).and_then(|mut file| convert(c, o, &mut from, &mut file, stamp, len).map(|done| (file, done)))
         }
         Err(fault) => Err(fault),
     };
@@ -668,7 +833,10 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
         Ok(made) => made,
         Err(fault) => {
             let _ = std::fs::remove_file(&*part);
-            let Fault::Write(e) = fault else { return report(io, c, name, &fault) };
+            if gives_back {
+                return Err(GIVEN_BACK);
+            }
+            let Fault::Write(e) = fault else { return report(io, c, o, name, &fault) };
             io.complain(c.name, &format!("{target}: {}", os_error_text(&e)));
             return Ok(1);
         }
@@ -693,6 +861,9 @@ fn one(io: &mut Io, c: &Codec, o: &Options, name: &str) -> Result<u8, u8> {
     });
     if let Err(e) = placed {
         let _ = remove(&part);
+        if gives_back {
+            return Err(GIVEN_BACK);
+        }
         io.complain(c.name, &format!("{target}: {}", os_error_text(&e)));
         return Ok(1);
     }
@@ -716,7 +887,7 @@ mod tests {
     /// @param c: the format. @param o: the options. @param data: the bytes. @param name: the name and time to put in the header.
     fn through(c: &Codec, o: &Options, data: &[u8], name: Option<(&str, u32)>) -> Result<(Vec<u8>, Done), String> {
         let mut out = Vec::new();
-        match convert(c, o, &mut { data }, &mut out, name) {
+        match convert(c, o, &mut { data }, &mut out, name, None) {
             Ok(done) => Ok((out, done)),
             Err(Fault::Data(message)) => Err(message),
             Err(Fault::Read(e) | Fault::Write(e)) => Err(e.to_string()),
@@ -775,9 +946,13 @@ mod tests {
 
     #[test]
     fn options_cluster() {
-        let o = parse(&["-dkc9", "a.gz", "-S", ".z", "--", "-x"]).unwrap();
+        let o = parse(&["-dkc9", "a.gz", "-S", ".z", "--", "-x"], false).unwrap();
         assert!(o.decompress && o.keep && o.stdout);
         assert_eq!((o.level, o.suffix.as_deref(), o.files), (Some(9), Some(".z"), vec!["a.gz".to_owned(), "-x".to_owned()]));
-        assert_eq!(parse(&["-S", ""]).err().as_deref(), Some("invalid suffix ''"));
+        assert_eq!(parse(&["-S", ""], false).err().as_deref(), Some("invalid suffix ''"));
+        assert!(parse(&["-e"], false).is_err());
+        let o = parse(&["-9eT0", "-T", "3", "--threads=2"], true).unwrap();
+        assert_eq!((o.level, o.is_extreme, o.threads), (Some(9), true, Some(2)));
+        assert!(parse(&["-Tx"], true).is_err());
     }
 }

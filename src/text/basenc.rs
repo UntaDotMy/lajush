@@ -1,5 +1,8 @@
 //! In-process `base64`, `base32` and `basenc`.
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
+
 use std::io::{self, Read, Write};
 
 use crate::builtin_io::{Failure, gnu_quote, maybe_quote, os_error_text, read_some};
@@ -155,7 +158,7 @@ fn run_basenc(io: &mut Io, args: &[&str]) -> u8 {
 
 /// Runs any of them. @param io: the command's streams. @param tool: its name. @param code: the code, where the name says it. @param args: its arguments. @returns the status.
 fn run(io: &mut Io, tool: &str, code: Option<Code>, args: &[&str]) -> u8 {
-    let mut o = Options { code, decodes: false, skips: false, wrap: Some(76), names: Vec::new() };
+    let mut o = Options { code, decodes: false, skips: false, wrap: Some(USUAL), names: Vec::new() };
     for item in scan(args, if code.is_some() { &SPEC } else { &CODES }) {
         match item {
             Ok(Item::Short('d', _) | Item::Long("decode", _)) => o.decodes = true,
@@ -218,13 +221,14 @@ fn encode(io: &mut Io, tool: &str, from: &mut dyn Read, code: Code, wrap: Option
     let mut room = vec![0; ROOM];
     let (mut text, mut lines, mut column) = (Vec::with_capacity(ROOM * 2), Vec::with_capacity(ROOM * 2), 0);
     let mut number = Vec::new();
+    let pairs = matches!(code, Code::Base64 | Code::Base64Url).then(|| pairs(code.alphabet()));
     loop {
         let (held, end) = fill(from, &mut room);
         let piece = &room[..held];
         text.clear();
         let is_whole = match code {
             Code::Base64 | Code::Base64Url => {
-                in_base64(piece, code.alphabet(), &mut text);
+                pairs.iter().for_each(|pairs| in_base64(piece, code.alphabet(), pairs, &mut text));
                 true
             }
             Code::Base32 | Code::Base32Hex => {
@@ -279,9 +283,26 @@ fn encode(io: &mut Io, tool: &str, from: &mut dyn Read, code: Code, wrap: Option
     }
 }
 
+/// How long a line is unless told otherwise: such lines are copied by a few instructions each.
+const USUAL: usize = 76;
+
 /// Breaks text into lines. @param text: the next of it. @param width: how long a line gets. @param column: how much the last line holds. @param to: gets the lines.
 fn wrapped(mut text: &[u8], width: usize, column: &mut usize, to: &mut Vec<u8>) {
     while !text.is_empty() {
+        if width == USUAL && [0, USUAL].contains(column) {
+            let (whole, rest) = text.as_chunks::<USUAL>();
+            for line in whole {
+                if *column == USUAL {
+                    to.push(b'\n');
+                }
+                to.extend_from_slice(line);
+                *column = USUAL;
+            }
+            text = rest;
+            if text.is_empty() {
+                return;
+            }
+        }
         if *column == width {
             to.push(b'\n');
             *column = 0;
@@ -293,16 +314,49 @@ fn wrapped(mut text: &[u8], width: usize, column: &mut usize, to: &mut Vec<u8>) 
     }
 }
 
-/// Writes bytes in base64. @param bytes: they; whole groups, but at the end of the input. @param alphabet: the characters. @param to: gets them.
-fn in_base64(bytes: &[u8], alphabet: &[u8], to: &mut Vec<u8>) {
+/// The two characters of base64 for each twelve bits.
+type Pairs = [[u8; 2]; 1 << 12];
+
+/// Makes them. @param alphabet: the characters.
+fn pairs(alphabet: &[u8]) -> Box<Pairs> {
+    Box::new(std::array::from_fn(|value| [alphabet[value >> 6], alphabet[value & 63]]))
+}
+
+/// Writes bytes in base64. Four groups are taken at a time, of which two lie in eight bytes that are read at once. @param bytes: they; whole groups, but at the end of the input. @param alphabet: the characters. @param pairs: by [`pairs`]. @param to: gets them.
+fn in_base64(bytes: &[u8], alphabet: &[u8], pairs: &Pairs, to: &mut Vec<u8>) {
+    #[cfg(target_arch = "x86_64")]
+    let bytes = if avx2::is_there() {
+        let start = to.len();
+        to.resize(start + bytes.len().div_ceil(3) * 4, 0);
+        // SAFETY: the processor has what this needs.
+        let used = unsafe { avx2::written(bytes, [alphabet[62], alphabet[63]], &mut to[start..]) };
+        to.truncate(start + used / 3 * 4);
+        &bytes[used..]
+    } else {
+        bytes
+    };
     // @param value: some bits, of which the last six count.
     let letter = |value: u32| alphabet[(value & 63) as usize];
-    let (groups, rest) = bytes.as_chunks::<3>();
+    // @param value: some bits, of which the last twelve count.
+    let pair = |value: u64| pairs[(value & 0xfff) as usize];
+    let (blocks, bytes) = bytes.as_chunks::<12>();
     let start = to.len();
-    to.resize(start + groups.len() * 4, 0);
-    for (group, text) in groups.iter().zip(to[start..].as_chunks_mut::<4>().0) {
+    to.resize(start + blocks.len() * 16, 0);
+    for (block, text) in blocks.iter().zip(to[start..].as_chunks_mut::<16>().0) {
+        let [a, b, c, d, e, f, g, h, i, j, k, l] = *block;
+        let (first, second) = (u64::from_be_bytes([0, 0, a, b, c, d, e, f]), u64::from_be_bytes([0, 0, g, h, i, j, k, l]));
+        let (left, right) = text.split_at_mut(8);
+        for (value, half) in [(first, left), (second, right)] {
+            half[0..2].copy_from_slice(&pair(value >> 36));
+            half[2..4].copy_from_slice(&pair(value >> 24));
+            half[4..6].copy_from_slice(&pair(value >> 12));
+            half[6..8].copy_from_slice(&pair(value));
+        }
+    }
+    let (groups, rest) = bytes.as_chunks::<3>();
+    for group in groups {
         let value = u32::from_be_bytes([0, group[0], group[1], group[2]]);
-        *text = [letter(value >> 18), letter(value >> 12), letter(value >> 6), letter(value)];
+        to.extend_from_slice(&[letter(value >> 18), letter(value >> 12), letter(value >> 6), letter(value)]);
     }
     match *rest {
         [a] => to.extend([letter(u32::from(a) >> 2), letter(u32::from(a) << 4), b'=', b'=']),
@@ -377,6 +431,7 @@ fn in_base58(bytes: &[u8], alphabet: &[u8], to: &mut Vec<u8>) {
 /// Writes the bytes that a text stands for. @param io: the command's streams. @param tool: its name. @param from: the text. @param code: how it was written. @param skips: whether characters the code does not know are passed over.
 fn decode(io: &mut Io, tool: &str, from: &mut dyn Read, code: Code, skips: bool) -> Result<u8, Stop> {
     let values = code.values();
+    let places = places(&values);
     let mut room = vec![0; if code == Code::Base64Url { URL_ROOM } else { ROOM }];
     let mut bytes = Vec::with_capacity(ROOM);
     let mut left = Vec::with_capacity(8);
@@ -405,7 +460,7 @@ fn decode(io: &mut Io, tool: &str, from: &mut dyn Read, code: Code, skips: bool)
                 })
         } else {
             !(code == Code::Base64Url && text.iter().any(|byte| matches!(byte, b'+' | b'/')))
-                && of_groups(text, code, &values, &mut left, &mut bytes)
+                && of_groups(text, code, (&values, &places), &mut left, &mut bytes)
                 && (!matches!(end, Some(Ok(()))) || of_rest(code, &values, &mut left, &mut bytes))
         };
         io.out.write_all(&bytes)?;
@@ -451,17 +506,58 @@ fn known<'a, const LETTERS: usize, const BYTES: usize>(
     &text[count * LETTERS..]
 }
 
-/// Reads whole groups of characters. @param text: the next of the text. @param code: how it was written. @param values: of its characters. @param left: what is left of the text before, and gets what is left of this one. @param to: gets the bytes. @returns whether all is right.
-fn of_groups(mut text: &[u8], code: Code, values: &[u8; 256], left: &mut Vec<u8>, to: &mut Vec<u8>) -> bool {
+/// What each character of base64 stands for at each of the four places of a group; [`WRONG`] and more if it is none.
+type Places = [[u32; 256]; 4];
+
+/// More than three bytes hold.
+const WRONG: u32 = 1 << 24;
+
+/// Makes them. @param values: of the characters.
+fn places(values: &[u8; 256]) -> Box<Places> {
+    // @param place: which of the four.
+    let of_place = |place: usize| values.map(|value| if value == FOREIGN { WRONG } else { u32::from(value) << (18 - 6 * place) });
+    Box::new(std::array::from_fn(of_place))
+}
+
+/// [`known`] for base64. @param text: the text. @param places: by [`places`]. @param to: gets the bytes. @returns the text from the first other group on.
+fn known_64<'a>(text: &'a [u8], places: &Places, to: &mut Vec<u8>) -> &'a [u8] {
+    // @param group: four characters.
+    let value = |group: &[u8; 4]| group.iter().zip(places).fold(0, |value, (letter, values)| value | values[usize::from(*letter)]);
+    let (blocks, _) = text.as_chunks::<8>();
+    let start = to.len();
+    to.resize(start + blocks.len() * 6, 0);
+    let mut count = 0;
+    for (block, bytes) in blocks.iter().zip(to[start..].as_chunks_mut::<6>().0) {
+        let [first, second] = [[block[0], block[1], block[2], block[3]], [block[4], block[5], block[6], block[7]]];
+        let (first, second) = (value(&first), value(&second));
+        if (first | second) >= WRONG {
+            break;
+        }
+        let [_, _, all @ ..] = (u64::from(first) << 24 | u64::from(second)).to_be_bytes();
+        *bytes = all;
+        count += 1;
+    }
+    to.truncate(start + count * 6);
+    let (groups, _) = text[count * 8..].as_chunks::<4>();
+    let mut read = count * 8;
+    for group in groups {
+        let value = value(group);
+        if value >= WRONG {
+            break;
+        }
+        to.extend_from_slice(&value.to_be_bytes()[1..]);
+        read += 4;
+    }
+    &text[read..]
+}
+
+/// Reads whole groups of characters. @param text: the next of the text. @param code: how it was written. @param values: of its characters. @param places: by [`places`]. @param left: what is left of the text before, and gets what is left of this one. @param to: gets the bytes. @returns whether all is right.
+fn of_groups(mut text: &[u8], code: Code, (values, places): (&[u8; 256], &Places), left: &mut Vec<u8>, to: &mut Vec<u8>) -> bool {
     let (_, size) = code.group();
     while !text.is_empty() {
         if left.is_empty() {
             text = match code.group() {
-                (3, 4) => known(text, values, 64, to, |all| {
-                    let [a, b, c, d] = all.map(u32::from);
-                    let [_, bytes @ ..] = (a << 18 | b << 12 | c << 6 | d).to_be_bytes();
-                    Some(bytes)
-                }),
+                (3, 4) => known_64(text, places, to),
                 (5, 8) => known(text, values, 32, to, |all: [u8; 8]| {
                     let value = all.iter().fold(0, |held, value| held << 5 | u64::from(*value));
                     let [_, _, _, bytes @ ..] = value.to_be_bytes();
@@ -614,7 +710,7 @@ mod tests {
     fn written(code: Code, bytes: &[u8]) -> String {
         let mut text = Vec::new();
         match code {
-            Code::Base64 | Code::Base64Url => in_base64(bytes, code.alphabet(), &mut text),
+            Code::Base64 | Code::Base64Url => in_base64(bytes, code.alphabet(), &pairs(code.alphabet()), &mut text),
             Code::Base32 | Code::Base32Hex => in_base32(bytes, code.alphabet(), &mut text),
             Code::Base58 => in_base58(bytes, code.alphabet(), &mut text),
             _ => assert!(in_z85(bytes, code.alphabet(), &mut text)),
@@ -625,8 +721,22 @@ mod tests {
     /// @param code: the code. @param text: what to read. @returns the bytes, and whether all was right.
     fn read(code: Code, text: &str) -> (Vec<u8>, bool) {
         let (values, mut left, mut bytes) = (code.values(), Vec::new(), Vec::new());
-        let is_right = of_groups(text.as_bytes(), code, &values, &mut left, &mut bytes) && of_rest(code, &values, &mut left, &mut bytes);
+        let is_right = of_groups(text.as_bytes(), code, (&values, &places(&values)), &mut left, &mut bytes)
+            && of_rest(code, &values, &mut left, &mut bytes);
         (bytes, is_right)
+    }
+
+    #[test]
+    fn lines_are_as_long_as_asked_for_however_the_text_comes() {
+        let text: Vec<u8> = (b'a'..=b'z').cycle().take(1000).collect();
+        for width in [1, 75, USUAL, 77, 2000] {
+            for piece in [1, 7, 76, 100, 152, 1000] {
+                let (mut lines, mut column) = (Vec::new(), 0);
+                text.chunks(piece).for_each(|piece| wrapped(piece, width, &mut column, &mut lines));
+                let asked: Vec<&[u8]> = text.chunks(width).collect();
+                assert_eq!(lines, asked.join(&b'\n'), "{width} {piece}");
+            }
+        }
     }
 
     #[test]
@@ -639,6 +749,13 @@ mod tests {
                 assert_eq!(read(code, &text), (bytes[..length].to_vec(), true), "{code:?} {length}");
                 assert_eq!(read(code, text.trim_end_matches('=')), (bytes[..length].to_vec(), true), "{code:?} {length}");
             }
+        }
+        for code in [Code::Base64, Code::Base64Url] {
+            let mut slowly = Vec::new();
+            for group in bytes.chunks(3) {
+                in_base64(group, code.alphabet(), &pairs(code.alphabet()), &mut slowly);
+            }
+            assert_eq!(written(code, &bytes).as_bytes(), slowly, "{code:?}");
         }
         for start in [0, 1, 250] {
             for length in 0..80 {

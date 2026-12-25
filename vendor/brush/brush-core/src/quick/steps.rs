@@ -1,5 +1,7 @@
 //! The three parts of `for ((…; …; …))`.
 
+use std::sync::LazyLock;
+
 use brush_parser::ParserOptions;
 use brush_parser::ast;
 
@@ -7,12 +9,30 @@ use super::Mode;
 use super::arith::Sum;
 use crate::{Shell, extensions};
 
+/// What stands for a part that isn't there.
+static NOTHING: LazyLock<ast::UnexpandedArithmeticExpr> =
+    LazyLock::new(|| ast::UnexpandedArithmeticExpr {
+        value: "1".to_owned(),
+    });
+
+/// Returns a part as it counts: as in bash, one that has nothing in it is `1`.
+///
+/// # Arguments
+///
+/// * `part` - The part, if there's one.
+pub(crate) fn written(
+    part: Option<&ast::UnexpandedArithmeticExpr>,
+) -> &ast::UnexpandedArithmeticExpr {
+    part.filter(|part| !part.value.trim().is_empty())
+        .unwrap_or(&NOTHING)
+}
+
 /// The parts, each read once.
 pub(crate) struct Steps {
     /// What they were read with.
     mode: Mode,
     /// What is before the loop, what is asked before each turn, and what is behind each.
-    parts: [Option<Step>; 3],
+    parts: [Step; 3],
 }
 
 /// One of them.
@@ -41,14 +61,14 @@ impl Steps {
             let parts = [&clause.initializer, &clause.condition, &clause.updater];
             Self {
                 mode,
-                parts: parts.map(|part| Some(Step::of(part.as_ref()?, &options))),
+                parts: parts.map(|part| Step::of(written(part.as_ref()), &options)),
             }
         });
         steps.filter(|steps| steps.mode == mode)
     }
 
     /// Returns what is before the loop, what is asked before each turn, and what is behind each.
-    pub(crate) const fn parts(&self) -> &[Option<Step>; 3] {
+    pub(crate) const fn parts(&self) -> &[Step; 3] {
         &self.parts
     }
 }

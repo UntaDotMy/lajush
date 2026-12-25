@@ -20,7 +20,7 @@ mod registry;
 mod state;
 
 pub use args::{Invocation, ParseArgs, UsageError};
-pub use registry::Registry;
+pub use registry::{Named, Registry, Table};
 pub(crate) use state::BuiltinStates;
 
 /// Type of help content, typically associated with a built-in command.
@@ -136,10 +136,16 @@ async fn invoke<SE: extensions::ShellExtensions, B: Builtin<SE>>(
     let builtin = match B::parse(Invocation::new(&name, args)) {
         Ok(builtin) => builtin,
         Err(usage) => {
+            let text = usage.to_string();
+            let is_usage_alone = text
+                .strip_prefix(name.as_str())
+                .is_some_and(|text| text.starts_with(": usage: "));
             let _ = if usage.is_help() {
-                writeln!(context.stdout(), "{usage}")
+                writeln!(context.stdout(), "{text}")
+            } else if is_usage_alone {
+                writeln!(context.stderr(), "{text}")
             } else {
-                writeln!(context.stderr(), "{usage}")
+                writeln!(context.complaint(), "{text}")
             };
             return misused(&context);
         }
@@ -171,7 +177,6 @@ pub fn misused<SE: extensions::ShellExtensions>(
 }
 
 /// Encapsulates a registration for a built-in command.
-#[derive(Clone)]
 pub struct Registration<SE: extensions::ShellExtensions> {
     /// Runs the builtin.
     execute: ExecuteFn<SE>,
@@ -224,6 +229,18 @@ pub struct Successor<SE: extensions::ShellExtensions> {
 /// arguments, its name first. There is none where the builtin has work of its own to do.
 pub type SuccessorFunc<SE> =
     fn(&mut crate::Shell<SE>, &[commands::CommandArg]) -> Option<Successor<SE>>;
+
+impl<SE: extensions::ShellExtensions> Copy for Registration<SE> {}
+
+#[expect(
+    clippy::expl_impl_clone_on_copy,
+    reason = "a derived one would ask for extensions that can be copied"
+)]
+impl<SE: extensions::ShellExtensions> Clone for Registration<SE> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 impl<SE: extensions::ShellExtensions> Registration<SE> {
     /// Returns an enabled registration for the [`Builtin`] `B`.

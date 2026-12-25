@@ -39,6 +39,12 @@ pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 /// Starts a command for its input to be written; it is given the variables beside those of the shell.
 type StartWriter<'a> = dyn Fn(&str, &[(&str, &str)]) -> Result<(io::PipeWriter, crate::popen::Running), String> + 'a;
 
+/// Starts a command whose output is read.
+type StartReader<'a> = dyn Fn(&str) -> Result<(io::PipeReader, crate::popen::Running), String> + 'a;
+
+/// The system's program that a command line is left to, and its arguments where they are others than the built-in got.
+type Left = (PathBuf, Option<Vec<String>>);
+
 /// What a command reads and writes.
 pub(crate) struct Io<'a> {
     pub out: TextOut<Box<dyn Write>>,
@@ -57,8 +63,9 @@ pub(crate) struct Io<'a> {
     pub followed: &'a dyn Fn(&str) -> PathBuf,
     env: &'a dyn Fn(&str) -> Option<String>,
     system: &'a dyn Fn() -> Option<PathBuf>,
-    /// The system's program the command line was left to.
-    left_to: Option<PathBuf>,
+    /// The system's program the command line was left to, and its arguments where they are others than the built-in got.
+    left_to: Option<Left>,
+    left_with: Option<Vec<String>>,
     /// The status when standard output cannot be written to.
     pub write_failed: u8,
     /// Whether every byte is a character, as in the `C` locale.
@@ -67,6 +74,8 @@ pub(crate) struct Io<'a> {
     pub environment: &'a dyn Fn() -> Vec<(String, String)>,
     /// Starts a shell command to write to, with more variables: see [`crate::popen::write_to`].
     pub write_to: &'a StartWriter<'a>,
+    /// Starts a shell command to read from: see [`crate::popen::read_from`].
+    pub read_from: &'a StartReader<'a>,
 }
 
 impl Io<'_> {
@@ -102,11 +111,22 @@ impl Io<'_> {
         crate::ls::time_zone(self.env("TZ").as_deref())
     }
 
+    /// The system's own program of this name, if there is one.
+    pub fn system_program(&self) -> Option<PathBuf> {
+        (self.system)()
+    }
+
     /// Leaves the command line to the system's own program of this name, before anything is read or written.
     /// @returns whether there is one: the built-in then returns at once, its status unused.
     pub fn leave_to_system(&mut self) -> bool {
-        self.left_to = (self.system)();
+        self.left_to = (self.system)().map(|program| (program, self.left_with.take()));
         self.left_to.is_some()
+    }
+
+    /// Leaves the rest of the work to the system's own program of this name. @param args: what it is to be started with. @returns as [`Io::leave_to_system`].
+    pub fn leave_to_system_with(&mut self, args: Vec<String>) -> bool {
+        self.left_with = Some(args);
+        self.leave_to_system()
     }
 
     /// Ends a command line the built-in cannot take: left to the system's program, or refused with `status` after `message` and a newline.
@@ -241,17 +261,16 @@ pub(crate) async fn run_builtin<SE: ShellExtensions>(
     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
     match run_tool(&context, &texts, run) {
         Ok(status) => Ok(ExecutionResult::new(status)),
-        Err(program) => crate::system::run(context, program, args).await,
+        Err((program, others)) => {
+            let args = others.map_or(args, |others| others.into_iter().map(CommandArg::String).collect());
+            crate::system::run(context, program, args).await
+        }
     }
 }
 
 /// The status of `run`, or the system's program it left the command line to.
 /// @param context: execution context; @param args: command arguments; @param run: command function; a closed pipe gives [`BROKEN_PIPE_STATUS`].
-fn run_tool<SE: ShellExtensions>(
-    context: &ExecutionContext<'_, SE>,
-    args: &[&str],
-    run: fn(&mut Io, &[&str]) -> u8,
-) -> Result<u8, PathBuf> {
+fn run_tool<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[&str], run: fn(&mut Io, &[&str]) -> u8) -> Result<u8, Left> {
     // @param name: the device.
     let open_device = |name: &str| named_stream(context, name);
     // @param name: a file.
@@ -288,15 +307,17 @@ fn run_tool<SE: ShellExtensions>(
         env: &env,
         system: &system,
         left_to: None,
+        left_with: None,
         write_failed: 1,
         counts_bytes: context.shell.programs_count_bytes(),
         environment: &environment,
         write_to: &write_to,
+        read_from: &|command| crate::popen::read_from(context, command),
     };
     let is_strict = io.env("POSIXLY_CORRECT").is_some();
     let status = crate::getopt::in_order(is_strict, || run(&mut io, args));
-    if let Some(program) = io.left_to.take() {
-        return Err(program);
+    if let Some(left) = io.left_to.take() {
+        return Err(left);
     }
     Ok(match io.out.flush() {
         Ok(()) => status,

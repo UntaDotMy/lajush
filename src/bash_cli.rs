@@ -32,6 +32,18 @@ enum Script {
     Stdin,
 }
 
+#[cfg(target_os = "linux")]
+impl Script {
+    /// What the shell runs, for the process that stands in front of it.
+    fn program(&self) -> crate::front::Program<'_> {
+        match self {
+            Self::Command(text) => crate::front::Program::Text(text),
+            Self::File(path) => crate::front::Program::File(Path::new(path)),
+            Self::Stdin => crate::front::Program::Input,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Invocation {
     script: Script,
@@ -240,6 +252,14 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             return 2;
         }
     };
+    #[cfg(target_os = "linux")]
+    if let Some(direct) = invocation.only_command().and_then(crate::direct::Direct::of) {
+        direct.take_place();
+    }
+    #[cfg(target_os = "linux")]
+    if !invocation.is_interactive {
+        crate::front::stand(&invocation.script.program(), invocation.is_login);
+    }
     let files = inherited_files();
     let code = crate::driver::run(async {
         let name = invocation.name.clone().or_else(|| Some(shell_name.to_owned()));
@@ -251,6 +271,10 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
                 return 2;
             }
         };
+        #[cfg(target_os = "linux")]
+        if crate::front::is_behind() {
+            crate::front::give_streams(shell.open_files_mut());
+        }
         for (fd, file) in files {
             shell.open_files_mut().set_fd(fd, file);
         }
@@ -259,7 +283,9 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
         let options = shell.options_mut();
         options.login_shell = invocation.is_login;
         options.reads_env_file = shell_name != "sh";
-        options.enable_job_control = invocation.is_interactive && std::io::stdin().is_terminal();
+        if invocation.is_interactive {
+            options.enable_job_control = std::io::stdin().is_terminal();
+        }
         options.read_commands_from_stdin = invocation.says_stdin;
         options.command_string_mode = matches!(invocation.script, Script::Command(_));
         for command in invocation.commands() {
@@ -275,7 +301,11 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
         if !invocation.lists.is_empty() {
             return 0;
         }
-        let _terminal = if shell.options().enable_job_control { brush_core::terminal::TerminalControl::acquire().ok() } else { None };
+        let _terminal = if invocation.is_interactive && shell.options().enable_job_control {
+            brush_core::terminal::TerminalControl::acquire().ok()
+        } else {
+            None
+        };
         if invocation.is_interactive && matches!(invocation.script, Script::Stdin) {
             shell.begin_session();
             crate::os_signals::begin_session();
@@ -296,14 +326,16 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             }
             Script::Stdin => shell.run_standard_input().await,
         };
-        crate::engine::end(shell).await;
-        match result {
+        let status = match result {
             Ok(result) => result.exit_code.into(),
             Err(e) => {
                 eprintln!("bash: {e}");
                 2
             }
-        }
+        };
+        drop(params);
+        crate::engine::end(shell, status).await;
+        status
     });
     code.unwrap_or_else(|e| {
         eprintln!("bash: cannot start runtime: {e}");
@@ -346,8 +378,7 @@ async fn start_up(
 #[cfg(unix)]
 pub(crate) fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
     use std::os::fd::FromRawFd;
-    let Ok(listed) = std::fs::read_dir("/proc/self/fd") else { return Vec::new() };
-    let numbers: Vec<i32> = listed.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok()).filter(|&fd| fd > 2).collect();
+    let numbers = open_numbers().into_iter().filter(|&fd| fd > 2);
     // @param fd: a descriptor.
     let is_given = |&fd: &i32| {
         // SAFETY: plain numbers; a descriptor that is closed already gives -1.
@@ -364,7 +395,22 @@ pub(crate) fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
         // SAFETY: nothing else in this process has a descriptor that programs would get.
         (fd, unsafe { std::fs::File::from_raw_fd(fd) }.into())
     };
-    numbers.into_iter().filter(is_given).map(own).collect()
+    numbers.filter(is_given).map(own).collect()
+}
+
+/// The descriptors that this process has open. The system says at once which of the first ones are and, since Linux 6.2, how many there are at all; only if those are more is every one looked for.
+#[cfg(unix)]
+fn open_numbers() -> Vec<i32> {
+    use std::os::unix::fs::MetadataExt;
+    let mut asked: [libc::pollfd; 256] = std::array::from_fn(|fd| libc::pollfd { fd: fd as i32, events: 0, revents: 0 });
+    // SAFETY: the list is as long as it says.
+    let is_answered = unsafe { libc::poll(asked.as_mut_ptr(), asked.len() as libc::nfds_t, 0) } >= 0;
+    let first: Vec<i32> = asked.iter().filter(|asked| is_answered && asked.revents & libc::POLLNVAL == 0).map(|asked| asked.fd).collect();
+    if is_answered && std::fs::metadata("/proc/self/fd").is_ok_and(|listed| listed.size() == first.len() as u64) {
+        return first;
+    }
+    let Ok(listed) = std::fs::read_dir("/proc/self/fd") else { return first };
+    listed.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok()).collect()
 }
 
 /// The files above the standard three that this process was given open: Windows numbers none.
@@ -374,6 +420,17 @@ pub(crate) fn inherited_files() -> Vec<(i32, brush_core::openfiles::OpenFile)> {
 }
 
 impl Invocation {
+    /// The command that a shell without any options is for: a program in there may be all that it takes.
+    #[cfg(target_os = "linux")]
+    fn only_command(&self) -> Option<&str> {
+        let is_plain = self.set.is_empty() && self.shopt.is_empty() && self.lists.is_empty();
+        let is_other = self.is_login || self.is_interactive || self.is_restricted || self.says_stdin || self.wants_debugger;
+        match &self.script {
+            Script::Command(text) if is_plain && !is_other && !crate::direct::is_guarded() => Some(text),
+            _ => None,
+        }
+    }
+
     /// The commands that set the options and print the lists asked for, in order.
     fn commands(&self) -> Vec<String> {
         let mut commands = Vec::new();

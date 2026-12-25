@@ -78,8 +78,8 @@ pub struct InheritedJob {
     /// The command line of the job.
     pub command_line: Arc<str>,
 
-    /// What the host knows of the job.
-    pub info: Arc<dyn tasks::JobInfo>,
+    /// What it does.
+    pub work: InheritedWork,
 
     /// See [`Job::told`].
     pub told: Option<Instant>,
@@ -87,6 +87,22 @@ pub struct InheritedJob {
     /// Whether the shell still knows of the job if `$!` names it, although it was over before
     /// the shell began.
     pub is_kept: bool,
+}
+
+/// What a job of the shell that a subshell comes from does.
+#[derive(Clone)]
+pub enum InheritedWork {
+    /// Work that the host knows of.
+    Known(Arc<dyn tasks::JobInfo>),
+    /// Programs that the shell started in the foreground and that were stopped then.
+    Programs {
+        /// The ID of their process group, or of the first of them.
+        id: sys::process::ProcessId,
+        /// Whether that's a process group's.
+        is_group: bool,
+        /// The signal that they're stopped by, if they still are.
+        stopped_by: Option<i32>,
+    },
 }
 
 /// Represents a task that is part of a job.
@@ -200,7 +216,7 @@ impl JobManager {
                 is_current: job.is_current(),
                 is_prev: job.is_prev(),
                 command_line: job.command_line.clone(),
-                info: job.info()?.clone(),
+                work: job.for_subshell()?,
                 told: job.told,
                 is_kept: true,
             })
@@ -665,6 +681,23 @@ impl Job {
         }
 
         Ok(())
+    }
+
+    /// Returns what a subshell knows of the job's work: nothing if it has neither a process nor
+    /// anything that the host knows.
+    fn for_subshell(&self) -> Option<InheritedWork> {
+        if let Some(info) = &self.info {
+            return Some(InheritedWork::Known(Arc::clone(info)));
+        }
+        let group = self.own_process_group();
+        Some(InheritedWork::Programs {
+            id: group.or_else(|| self.representative_pid())?,
+            is_group: group.is_some(),
+            stopped_by: match self.state {
+                JobState::Stopped(signal) => Some(signal),
+                _ => None,
+            },
+        })
     }
 
     /// Returns what the host knows of the job, if it said so.

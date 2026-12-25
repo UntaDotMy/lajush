@@ -3,7 +3,7 @@
     "version": "od (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/od",
     "locale": "C.UTF-8",
-    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -1097,6 +1097,12 @@
       "stdout": "1059175365 15589\n0011610   2   2  \\n   1   2   2   3  \\n   1   2   2   4  \\n   1   2   2\n0011630   5  \\n   1   2   2   6  \\n   1   2   2   7  \\n   1   2   2   8\n0011650  \\n   1   2   2   9  \\n   1   2   3   0  \\n   1   2   3   1  \\n\n0011670   1   2   3   2  \\n   1   2   3   3  \\n   1   2   3   4  \\n   1\n0011710   2   3   5  \\n   1   2   3   6  \\n   1   2   3   7  \\n   1   2\n0011730   3   8  \\n   1   2   3   9  \\n   1   2   4   0  \\n   1   2   4\n0011750   1  \\n   1   2\n0011754\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "od a:b",
+      "stdout": "",
+      "stderr": "od: 'a:b': No such file or directory\n",
+      "status": 1
     }
   ]
 }

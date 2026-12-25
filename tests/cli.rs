@@ -500,7 +500,7 @@ fn run_batch_arm_keeps_std_handles_private_like_run() {
     let main = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).expect("read src/main.rs");
     for arm in ["[\"run\", rest @ ..]", "[\"run_batch\", rest @ ..]"] {
         let start = main.find(arm).unwrap_or_else(|| panic!("{arm} arm missing from src/main.rs"));
-        let dispatch = start + main[start..].find("ExitCode::from(lajush::cli::").expect("dispatch after the arm");
+        let dispatch = start + main[start..].find("lajush::cli::").expect("dispatch after the arm");
         let body = &main[start..dispatch];
         assert!(body.contains("keep_std_handles_private"), "{arm} arm must call keep_std_handles_private before dispatching");
     }

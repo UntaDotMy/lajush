@@ -1110,7 +1110,7 @@ fn long_output_is_cut_by_lines_and_kept_whole_in_a_file() {
     assert!(left.iter().any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t == full)), "{left:?}");
 }
 
-/// By default an output of up to 30,000 bytes comes back whole. Of a longer one 8,000 bytes do, and reading on with the command its cut names takes no more calls than its size asks for.
+/// By default an output of up to 30,000 bytes comes back whole. Of a longer one 6,000 bytes do, and reading on with the command its cut names takes no more calls than its size asks for.
 #[test]
 fn an_answer_is_whole_and_so_is_every_part_asked_for_next() {
     let dir = scratch("whole");
@@ -1129,7 +1129,7 @@ fn an_answer_is_whole_and_so_is_every_part_asked_for_next() {
     }
     let text = call("cat f.txt");
     let (head, tail) = (text.split_once("[... ").unwrap().0, text.split_once(" ...]\n").unwrap().1);
-    assert!(text.len() < 8_300 && head.len() <= 4_000 && tail.len() <= 4_000, "{} bytes", text.len());
+    assert!(text.len() < 6_300 && head.len() <= 3_000 && tail.len() <= 3_000, "{} bytes", text.len());
     let (line, _) = spill_marker(&text);
     let numbers: Vec<usize> = line.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
     let (first, end, step) = (numbers[0], numbers[1], numbers[4] + 1 - numbers[3]);
@@ -1919,7 +1919,7 @@ fn a_relay_stays_when_an_update_does_not_answer() {
     let vars = [("LAJUSH_RELAY", "on"), ("LAJUSH_READY_MS", "2000")];
     let mut c = Client::start_program(&program, 0, &vars, None);
     assert_eq!(mask(&c.call(json!({"command": "echo one"})).0), "one\n[exit 0 · N ms]");
-    // Another program, written later: looked at once more.
+    std::thread::sleep(Duration::from_millis(100));
     std::fs::remove_file(dir.join("lajush.exe.update")).unwrap();
     std::fs::copy(&whoami, dir.join("lajush.exe.update")).unwrap();
     std::fs::File::options().write(true).open(dir.join("lajush.exe.update")).unwrap().set_len(1).unwrap();

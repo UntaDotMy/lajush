@@ -21,6 +21,9 @@ pub struct Error {
     abandons_command: bool,
     /// Whether it's been shown, where the command it happened in writes its errors.
     is_reported: bool,
+
+    /// Whether it ends no more than the line where a shell in POSIX mode would end.
+    spares_shell: bool,
 }
 
 /// Monolithic error type for the shell
@@ -32,8 +35,8 @@ pub enum ErrorKind {
     TildeWithoutValidHome,
 
     /// An attempt was made to assign a list to an array member
-    #[error("cannot assign list to array member")]
-    AssigningListToArrayMember,
+    #[error("{0}: cannot assign list to array member")]
+    AssigningListToArrayMember(String),
 
     /// An attempt was made to convert an associative array to an indexed array.
     #[error("cannot convert associative array to indexed array")]
@@ -72,7 +75,7 @@ pub enum ErrorKind {
     CannotAssignToSpecialParameter,
 
     /// Checked expansion error.
-    #[error("expansion error: {0}")]
+    #[error("{0}")]
     CheckedExpansionError(String),
 
     /// An expansion required a parameter that's unset or empty.
@@ -96,7 +99,7 @@ pub enum ErrorKind {
     Restricted,
 
     /// Not a builtin.
-    #[error("not a shell builtin: {0}")]
+    #[error("{0}: not a shell builtin")]
     BuiltinNotFound(String),
 
     /// The working directory does not exist.
@@ -239,7 +242,7 @@ pub enum ErrorKind {
 
     /// An invalid regular expression was provided.
     #[error("invalid regex: {0}; expression: '{1}'")]
-    InvalidRegexError(fancy_regex::Error, String),
+    InvalidRegexError(String, String),
 
     /// An I/O error occurred.
     #[error("i/o error: {0}")]
@@ -274,7 +277,7 @@ pub enum ErrorKind {
     WordParseError(#[from] crate::parser::WordParseError),
 
     /// Unable to parse a test command.
-    #[error("invalid test command")]
+    #[error(transparent)]
     TestCommandParseError(#[from] crate::parser::TestCommandParseError),
 
     /// An operand of an arithmetic comparison in a test command isn't an integer.
@@ -306,7 +309,7 @@ pub enum ErrorKind {
     OpenFileNotWritable(&'static str),
 
     /// Bad file descriptor.
-    #[error("bad file descriptor: {0}")]
+    #[error("{0}: Bad file descriptor")]
     BadFileDescriptor(ShellFd),
 
     /// Printf failure
@@ -350,7 +353,7 @@ pub enum ErrorKind {
     UnhandledKeyCode(Vec<u8>),
 
     /// An error occurred in a built-in command.
-    #[error("{1}: {text}", text = builtin_text(&**.0))]
+    #[error("{text}", text = builtin_text(&**.0, .1))]
     BuiltinError(Box<dyn BuiltinError>, String),
 
     /// Operation not supported on this platform.
@@ -425,6 +428,18 @@ pub trait BuiltinError: std::error::Error + ConvertibleToExitCode + Send + Sync 
         false
     }
 
+    /// Returns whether the error ends every text that the shell runs within another, as one in a
+    /// subscript does.
+    fn leaves_texts(&self) -> bool {
+        false
+    }
+
+    /// Returns whether the error is one that the shell itself tells of, as of a program that isn't
+    /// there: the built-in isn't named then.
+    fn is_the_shells(&self) -> bool {
+        false
+    }
+
     /// Returns whether the error ends the shell whatever the built-in is, as an unset variable does
     /// under `set -u`.
     fn ends_shell(&self) -> bool {
@@ -432,12 +447,20 @@ pub trait BuiltinError: std::error::Error + ConvertibleToExitCode + Send + Sync 
     }
 }
 
-/// What a failed built-in command says after its name. The files that it reads are named by errors
-/// of their own, so that a bare I/O error is one of what it wrote.
-fn builtin_text(error: &dyn BuiltinError) -> String {
+/// What a failed built-in command says. The files that it reads are named by errors of their own,
+/// so that a bare I/O error is one of what it wrote.
+///
+/// # Arguments
+///
+/// * `error` - What went wrong.
+/// * `name` - The command's name.
+fn builtin_text(error: &dyn BuiltinError, name: &str) -> String {
+    if error.is_the_shells() {
+        return error.to_string();
+    }
     error.as_io_error().map_or_else(
-        || error.to_string(),
-        |e| std::format!("write error: {}", crate::scripts::system_text(e)),
+        || std::format!("{name}: {error}"),
+        |e| std::format!("{name}: write error: {}", crate::scripts::system_text(e)),
     )
 }
 
@@ -452,6 +475,28 @@ impl BuiltinError for Error {
 
     fn is_reported(&self) -> bool {
         self.is_reported()
+    }
+
+    fn leaves_texts(&self) -> bool {
+        self.leaves_texts()
+    }
+
+    fn is_the_shells(&self) -> bool {
+        matches!(
+            self.kind(),
+            ErrorKind::CommandNotFound(_)
+                | ErrorKind::ProgramNotFound(..)
+                | ErrorKind::FailedToExecuteCommand(..)
+                | ErrorKind::FailedSourcingFile(..)
+                | ErrorKind::ParseError(..)
+                | ErrorKind::AssigningListToArrayMember(_)
+                | ErrorKind::BadArraySubscript(_)
+                | ErrorKind::ReadonlyVariable(_)
+                | ErrorKind::EvalError(
+                    crate::arithmetic::EvalError::InSubscript(_)
+                        | crate::arithmetic::EvalError::Readonly(_)
+                )
+        )
     }
 
     fn ends_shell(&self) -> bool {
@@ -514,11 +559,17 @@ where
     ErrorKind: From<T>,
 {
     fn from(convertible_to_kind: T) -> Self {
+        let kind = convertible_to_kind.into();
+        let is_in_subscript = matches!(
+            kind,
+            ErrorKind::EvalError(crate::arithmetic::EvalError::InSubscript(_))
+        );
         Self {
-            kind: Box::new(convertible_to_kind.into()),
+            kind: Box::new(kind),
             fatal: false,
-            abandons_command: false,
+            abandons_command: is_in_subscript,
             is_reported: false,
+            spares_shell: false,
         }
     }
 }
@@ -531,12 +582,48 @@ impl Error {
     /// * `name` - The variable's name.
     #[must_use]
     pub fn about(mut self, name: &str) -> Self {
-        if let ErrorKind::ReadonlyVariable(unnamed) = &mut *self.kind
-            && unnamed.is_empty()
-        {
-            name.clone_into(unnamed);
+        match &mut *self.kind {
+            ErrorKind::ReadonlyVariable(unnamed) if unnamed.is_empty() => {
+                name.clone_into(unnamed);
+            }
+            ErrorKind::ArrayIndexOutOfRange(index) => {
+                let element = std::format!("{name}[{index}]");
+                *self.kind = ErrorKind::BadArraySubscript(element);
+            }
+            _ => (),
         }
         self
+    }
+
+    /// Has an error about an array's element call that as it's written, not as it's evaluated.
+    ///
+    /// # Arguments
+    ///
+    /// * `array` - The array's name.
+    /// * `subscript` - The subscript as written, if there's one.
+    #[must_use]
+    pub(crate) fn about_element(mut self, array: &str, subscript: Option<&str>) -> Self {
+        if let (ErrorKind::BadArraySubscript(element), Some(subscript)) =
+            (&mut *self.kind, subscript)
+        {
+            *element = std::format!("{array}[{subscript}]");
+        }
+        self
+    }
+
+    /// Returns what's wrong in an arithmetic expression, if that's what the error is and all that
+    /// there is to it.
+    pub(crate) fn into_eval_error(self) -> Result<crate::arithmetic::EvalError, Self> {
+        if self.fatal || self.is_reported || self.abandons_command {
+            return Err(self);
+        }
+        match *self.kind {
+            ErrorKind::EvalError(error) => Ok(error),
+            kind => Err(Self {
+                kind: Box::new(kind),
+                ..self
+            }),
+        }
     }
 
     /// Marks this error as fatal.
@@ -573,6 +660,16 @@ impl Error {
             || matches!(&*self.kind, ErrorKind::BuiltinError(inner, _) if inner.abandons_command())
     }
 
+    /// Returns whether the error ends every text that the shell runs within another, as `eval`, a
+    /// sourced file and a trap's handler do: one in a subscript does, as in bash.
+    pub(crate) fn leaves_texts(&self) -> bool {
+        match &*self.kind {
+            ErrorKind::EvalError(crate::arithmetic::EvalError::InSubscript(_)) => true,
+            ErrorKind::BuiltinError(inner, _) => inner.leaves_texts(),
+            _ => false,
+        }
+    }
+
     /// Returns whether the error is one in expanding a word.
     pub const fn is_in_expansion(&self) -> bool {
         matches!(
@@ -585,6 +682,18 @@ impl Error {
                 | ErrorKind::InvalidVariableName(_)
                 | ErrorKind::NoMatch(_)
         )
+    }
+
+    /// Marks this error as one that ends no more than the line, in POSIX mode too.
+    #[must_use]
+    pub(crate) const fn sparing_shell(mut self) -> Self {
+        self.spares_shell = true;
+        self
+    }
+
+    /// Returns whether the error ends no more than the line, in POSIX mode too.
+    pub(crate) const fn spares_shell(&self) -> bool {
+        self.spares_shell
     }
 
     /// Returns whether or not this error is fatal.
@@ -666,7 +775,7 @@ impl Error {
         results::ExecutionResult {
             next_control_flow,
             exit_code,
-            ended_by: None,
+            ..results::ExecutionResult::default()
         }
     }
 }

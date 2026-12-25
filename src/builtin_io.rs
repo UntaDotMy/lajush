@@ -412,11 +412,17 @@ pub(crate) fn quote(name: &str) -> String {
 }
 
 /// A name as GNU's tools show it where quotes are optional: bare unless the shell would read it differently.
-/// On Windows a backslash alone, which stands between names there, does not call for quotes. @param name: the name.
+/// On Windows a backslash alone, which stands between names there, does not call for quotes, nor does the colon behind a drive. @param name: the name.
 pub(crate) fn maybe_quote(name: &str) -> String {
     let shown = crate::ls::quotef(name);
-    let is_path = cfg!(windows) && shown.len() > name.len() && crate::ls::quotef(&name.replace('\\', "/")).len() == name.len();
-    if is_path { name.to_owned() } else { shown }
+    if cfg!(windows) && shown.len() > name.len() {
+        let path = name.replace('\\', "/");
+        let path = path.strip_prefix(|drive: char| drive.is_ascii_alphabetic()).and_then(|path| path.strip_prefix(':')).unwrap_or(&path);
+        if !path.is_empty() && crate::ls::quotef(path) == path {
+            return name.to_owned();
+        }
+    }
+    shown
 }
 
 /// Fills a block; returns how much there was. @param from: what to read. @param block: where the bytes go.
@@ -438,6 +444,27 @@ pub(crate) fn regular_file(file: Option<OpenFile>) -> Option<File> {
     system_file(file?).filter(|file| file.metadata().is_ok_and(|meta| meta.is_file()))
 }
 
+/// Whether all that is written to a file is gone at once, for it is the null device: who asks nothing but whether there is something need find no more of it. @param file: the open file.
+pub(crate) fn is_null(file: OpenFile) -> bool {
+    system_file(file).is_some_and(|file| is_null_device(&file))
+}
+
+/// @param file: any.
+#[cfg(unix)]
+pub(crate) fn is_null_device(file: &File) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    file.metadata().is_ok_and(|meta| {
+        meta.file_type().is_char_device() && Path::new("/dev/null").metadata().is_ok_and(|null| null.rdev() == meta.rdev())
+    })
+}
+
+/// @param file: any.
+#[cfg(windows)]
+fn is_null_device(file: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    crate::job::is_null_device(file.as_raw_handle())
+}
+
 /// A handle on what an open file is to the system; none for the shell's own streams. It shares the file's position. @param file: the open file.
 pub(crate) fn system_file(file: OpenFile) -> Option<File> {
     match file {
@@ -446,6 +473,37 @@ pub(crate) fn system_file(file: OpenFile) -> Option<File> {
         OpenFile::Stdout(s) => clone_std(s),
         _ => None,
     }
+}
+
+/// Has a pipe hold more, for a command that reads all of it whatever comes: with little room the writer and it wait for each other by turns. One that may stop earlier must not ask for it: how far a writer comes before it is ended depends on the room. @param file: what is read; anything but a pipe stays as it is.
+pub(crate) fn make_room(file: &OpenFile) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        const ROOM: libc::c_int = 1 << 18;
+        let pipe = match file {
+            OpenFile::PipeReader(pipe) => pipe.as_raw_fd(),
+            OpenFile::Stdin(pipe) => pipe.as_raw_fd(),
+            OpenFile::File(pipe) => pipe.as_raw_fd(),
+            _ => return,
+        };
+        // SAFETY: plain numbers; a file that is no pipe, or may hold no more, stays as it is.
+        unsafe {
+            if (1..ROOM).contains(&libc::fcntl(pipe, libc::F_GETPIPE_SZ)) {
+                libc::fcntl(pipe, libc::F_SETPIPE_SZ, ROOM);
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = file;
+}
+
+/// Standard input, for a command that reads all of it (see [`make_room`]). @param context: the running command.
+pub(crate) fn whole_stdin<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> crate::stop::Watched<impl Read> {
+    if let Some(file) = context.try_fd(brush_core::openfiles::OpenFiles::STDIN_FD) {
+        make_room(&file);
+    }
+    crate::stop::Watched(context.stdin())
 }
 
 /// The open file that a name of a device stands for, or of what the command has open: `None` for any other name, and for a descriptor
@@ -711,6 +769,8 @@ mod tests {
             (r"C:\x\y.rs", if cfg!(windows) { r"C:\x\y.rs" } else { r"'C:\x\y.rs'" }),
             (r"a b\c", r"'a b\c'"),
             ("a b", "'a b'"),
+            ("ab:c", "'ab:c'"),
+            ("a:b", if cfg!(windows) { "a:b" } else { "'a:b'" }),
             ("a$b", "'a$b'"),
             ("it's", "\"it's\""),
             ("~x", "'~x'"),

@@ -298,7 +298,7 @@ pub fn os_text(text: &OsStr) -> Cow<'_, str> {
         use std::os::unix::ffi::OsStrExt as _;
         let bytes = text.as_bytes();
         match std::str::from_utf8(bytes) {
-            Ok(text) if !bytes.contains(&LEAD[0]) => Cow::Borrowed(text),
+            Ok(text) if bytes.is_ascii() || !bytes.contains(&LEAD[0]) => Cow::Borrowed(text),
             _ => Cow::Owned(decode(bytes)),
         }
     }

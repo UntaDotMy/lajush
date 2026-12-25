@@ -1,8 +1,11 @@
 //! Arithmetic with whole numbers and plain variables, read once and then worked out in place.
 
+use std::borrow::Cow;
+
 use brush_parser::ParserOptions;
 use brush_parser::ast::{
-    ArithmeticExpr, ArithmeticTarget, BinaryOperator, UnaryAssignmentOperator, UnaryOperator,
+    ArithmeticExpr, ArithmeticSubscript, ArithmeticTarget, BinaryOperator, UnaryAssignmentOperator,
+    UnaryOperator,
 };
 
 use super::Before;
@@ -23,7 +26,7 @@ pub(super) enum Expr {
     /// A variable that is written without a `$`.
     Variable(String),
     /// An element of an array.
-    Element(String, Box<Self>),
+    Element(String, Box<Index>),
     /// What a `$` starts, and whether a sign is right before it.
     Given(Box<Piece>, bool),
     /// An operator and its operand.
@@ -40,8 +43,8 @@ pub(super) enum Sum {
     Value(Expr),
     /// `name=…` and `name+=…`.
     Set {
-        /// The variable.
-        name: String,
+        /// What gets the number.
+        target: Target,
         /// The operator before the `=`.
         operator: Option<BinaryOperator>,
         /// What is behind it.
@@ -49,8 +52,8 @@ pub(super) enum Sum {
     },
     /// `name++` and the like.
     Step {
-        /// The variable.
-        name: String,
+        /// What gets the number.
+        target: Target,
         /// What is added to it.
         by: i64,
         /// Whether the value is the one before that.
@@ -95,8 +98,12 @@ impl Expr {
                 }
             }
             ArithmeticExpr::Reference(ArithmeticTarget::ArrayElement(name, subscript)) => {
-                let index = part(subscript.index.as_deref()?)?;
-                Self::Element(own_name(name)?, Box::new(index))
+                if subscript.key.is_empty() {
+                    return None;
+                }
+                let place = part(subscript.index.as_deref()?)?;
+                let is_key = is_key(subscript);
+                Self::Element(own_name(name)?, Box::new(Index { place, is_key }))
             }
             ArithmeticExpr::UnaryOp(operator, operand) => {
                 Self::Unary(*operator, Box::new(part(operand)?))
@@ -124,10 +131,7 @@ impl Expr {
         Some(match self {
             Self::Number(number) => *number,
             Self::Variable(name) => number_in(shell, name)?,
-            Self::Element(name, index) => {
-                let element = words::element(shell, name, index.value(shell)?)?;
-                decimal(element)?
-            }
+            Self::Element(name, index) => element(shell, name, index)?,
             Self::Given(piece, is_after_sign) => {
                 let text = piece.text(shell)?;
                 let number = decimal(&text).filter(|_| !text.is_empty())?;
@@ -196,18 +200,27 @@ impl Sum {
         if depth > MOST_NESTED {
             return None;
         }
-        let target = |target: &ArithmeticTarget| match target {
-            ArithmeticTarget::Variable(name) => own_name(name),
-            ArithmeticTarget::ArrayElement(..) => None,
+        let mut target = |target: &ArithmeticTarget| {
+            Some(match target {
+                ArithmeticTarget::Variable(name) => Target::Variable(own_name(name)?),
+                ArithmeticTarget::ArrayElement(name, subscript) => {
+                    if subscript.key.is_empty() {
+                        return None;
+                    }
+                    let place = Expr::of(subscript.index.as_deref()?, given, depth + 1)?;
+                    let is_key = is_key(subscript);
+                    Target::Element(own_name(name)?, Index { place, is_key })
+                }
+            })
         };
         Some(match expr {
             ArithmeticExpr::Assignment(name, value) => Self::Set {
-                name: target(name)?,
+                target: target(name)?,
                 operator: None,
                 value: Expr::of(value, given, depth + 1)?,
             },
             ArithmeticExpr::BinaryAssignment(operator, name, value) => Self::Set {
-                name: target(name)?,
+                target: target(name)?,
                 operator: Some(*operator),
                 value: Expr::of(value, given, depth + 1)?,
             },
@@ -218,9 +231,9 @@ impl Sum {
                     UnaryAssignmentOperator::PostfixIncrement => (1, true),
                     UnaryAssignmentOperator::PostfixDecrement => (-1, true),
                 };
-                let name = target(name)?;
+                let target = target(name)?;
                 Self::Step {
-                    name,
+                    target,
                     by,
                     gives_old,
                 }
@@ -230,6 +243,15 @@ impl Sum {
                 for part in [left, right] {
                     match Self::of(part, given, depth + 1)? {
                         Self::All(parts) => all.extend(parts),
+                        // All that an array holds would have to be kept in case a later part fails.
+                        Self::Set {
+                            target: Target::Element(..),
+                            ..
+                        }
+                        | Self::Step {
+                            target: Target::Element(..),
+                            ..
+                        } => return None,
                         part => all.push(part),
                     }
                 }
@@ -249,33 +271,34 @@ impl Sum {
         match self {
             Self::Value(value) => value.value(shell),
             Self::Set {
-                name,
+                target,
                 operator,
                 value,
             } => {
                 let mut value = value.value(shell)?;
                 if let Some(operator) = operator {
-                    value =
-                        arithmetic::calculate(*operator, number_in(shell, name)?, value).ok()?;
+                    value = arithmetic::calculate(*operator, target.number(shell)?, value).ok()?;
                 }
-                set(shell, name, value)?;
+                target.set(shell, value)?;
                 Some(value)
             }
             Self::Step {
-                name,
+                target,
                 by,
                 gives_old,
             } => {
-                let old = number_in(shell, name)?;
+                let old = target.number(shell)?;
                 let new = old.wrapping_add(*by);
-                set(shell, name, new)?;
+                target.set(shell, new)?;
                 Some(if *gives_old { old } else { new })
             }
             Self::All(parts) => {
                 let mut before = Before::default();
                 let mut last = 0;
                 for part in parts {
-                    if let Self::Set { name, .. } | Self::Step { name, .. } = part {
+                    if let Self::Set { target, .. } | Self::Step { target, .. } = part
+                        && let Target::Variable(name) = target
+                    {
                         before.note(shell, name);
                     }
                     let Some(value) = part.work(shell) else {
@@ -288,6 +311,18 @@ impl Sum {
             }
         }
     }
+}
+
+/// Returns whether what stands between brackets is just a name or a stand-in for something.
+///
+/// # Arguments
+///
+/// * `subscript` - It.
+fn is_key(subscript: &ArithmeticSubscript) -> bool {
+    matches!(
+        subscript.index.as_deref(),
+        Some(ArithmeticExpr::Reference(ArithmeticTarget::Variable(name))) if *name == subscript.key
+    )
 }
 
 /// Returns the name, unless it's a stand-in: what is given may say another one.
@@ -402,7 +437,7 @@ const DIGITS: usize = 20;
 ///
 /// * `text` - The text.
 /// * `number` - The number.
-pub(super) fn push_number(text: &mut String, number: i64) {
+pub(crate) fn push_number(text: &mut String, number: i64) {
     if number < 0 {
         text.push('-');
     }
@@ -418,16 +453,107 @@ pub(super) fn push_number(text: &mut String, number: i64) {
     text.extend(&digits[start..]);
 }
 
-/// Sets a plain variable to a number. Returns nothing, with nothing done, if it isn't plain.
+/// Returns the number in an element of an array, which is 0 if there is none. Returns nothing if it
+/// has more than a number in it, or that can't be known here.
 ///
 /// # Arguments
 ///
 /// * `shell` - The shell.
-/// * `name` - The variable.
-/// * `number` - The number.
-fn set(shell: &mut Shell<impl extensions::ShellExtensions>, name: &str, number: i64) -> Option<()> {
-    let value = shell.env_mut().plain_or_new(name)?;
-    value.clear();
-    push_number(value, number);
-    Some(())
+/// * `name` - The array.
+/// * `index` - What stands between the brackets.
+fn element(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    name: &str,
+    index: &Index,
+) -> Option<i64> {
+    let element = words::element(shell, name, || index.place(shell), || index.key(shell)).ok()?;
+    match element {
+        Some(text) => decimal(text),
+        None => (!shell.options().treat_unset_variables_as_error).then_some(0),
+    }
+}
+
+/// What a sum sets.
+pub(super) enum Target {
+    /// A variable.
+    Variable(String),
+    /// An element of an array.
+    Element(String, Index),
+}
+
+/// What stands between the brackets behind an array's name.
+pub(super) struct Index {
+    /// The place it names, in an indexed array.
+    place: Expr,
+    /// Whether it's a key too, in an associative one.
+    is_key: bool,
+}
+
+impl Index {
+    /// Returns the place, or nothing if that can't be known here.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    fn place(&self, shell: &Shell<impl extensions::ShellExtensions>) -> Option<u64> {
+        u64::try_from(self.place.value(shell)?).ok()
+    }
+
+    /// Returns the key, or nothing if that can't be known here.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    fn key<'a>(
+        &'a self,
+        shell: &'a Shell<impl extensions::ShellExtensions>,
+    ) -> Option<Cow<'a, str>> {
+        // Any other may stand for more, as the text is expanded once more.
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/');
+        let key = match &self.place {
+            Expr::Variable(name) if self.is_key => Cow::Borrowed(name.as_str()),
+            Expr::Given(piece, _) if self.is_key => piece.text(shell)?,
+            _ => return None,
+        };
+        (!key.is_empty() && key.chars().all(is_plain)).then_some(key)
+    }
+}
+
+impl Target {
+    /// Returns the number in it, as [`number_in`] and [`element`] do.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    fn number(&self, shell: &Shell<impl extensions::ShellExtensions>) -> Option<i64> {
+        match self {
+            Self::Variable(name) => number_in(shell, name),
+            Self::Element(name, index) => element(shell, name, index),
+        }
+    }
+
+    /// Sets it to a number. Returns nothing, with nothing done, if it isn't plain.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `number` - The number.
+    fn set<SE: extensions::ShellExtensions>(
+        &self,
+        shell: &mut Shell<SE>,
+        number: i64,
+    ) -> Option<()> {
+        let value = match self {
+            Self::Variable(name) => shell.env_mut().plain_or_new(name)?,
+            Self::Element(name, index) => words::element_mut(
+                shell,
+                name,
+                |shell| index.place(shell),
+                |shell| index.key(shell).map(Cow::into_owned),
+            )?,
+        };
+        value.clear();
+        push_number(value, number);
+        Some(())
+    }
 }

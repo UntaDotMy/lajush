@@ -327,3 +327,8 @@ sed -n p sub words.txt
 sed -n '$p' words.txt nofile
 # Help (lajush names itself in --version, and points nobody at GNU's bug list)
 sed --help | sed '/^GNU sed home page/,$d'
+sed 's/x*/-/g' utf8.txt | od -An -tx1 | head -n 20
+sed 's/x*/-/2' utf8.txt | od -An -tx1 | head -n 20
+sed 's/é*/-/g' utf8.txt | od -An -tx1 | head -n 20
+printf 'x\351y\303\251\n' | sed 's/x*/-/g' | od -An -tx1; printf 'x\351y\303\251\n' | sed 's/./<&>/g' | od -An -tx1; printf 'x\351y\303\251\n' | sed 's/[^a-z]/<&>/g' | od -An -tx1
+sed p a:b

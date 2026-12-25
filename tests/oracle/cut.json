@@ -3,7 +3,7 @@
     "version": "cut (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cut",
     "locale": "C.UTF-8",
-    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -1043,6 +1043,12 @@
       "stdout": "a\n[1]\n",
       "stderr": "cut: -c2: No such file or directory\n",
       "status": 0
+    },
+    {
+      "cmd": "cut -c1 a:b",
+      "stdout": "",
+      "stderr": "cut: 'a:b': No such file or directory\n",
+      "status": 1
     }
   ]
 }

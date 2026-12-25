@@ -29,6 +29,7 @@ use crate::builtin_io::{
 };
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::input::{Room, Source};
+use crate::line_search::Finder;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 use crate::utf8::{Decoded, decode};
@@ -278,11 +279,15 @@ pub(crate) struct Counter {
     line_pos: u64,
     /// The start of a character the last read ended in.
     pending: Vec<u8>,
+    /// Finds what does not take one column, for `-L`.
+    others: Option<Finder>,
 }
 
 impl Counter {
+    /// Counts nothing yet. @param want: what to count.
     pub(crate) fn new(want: Want) -> Self {
-        Self { want, counts: Counts::default(), in_word: false, line_pos: 0, pending: Vec::with_capacity(4) }
+        let others = want.max_line.then(|| Finder::new(&[(0, 31), (127, 127)])).flatten();
+        Self { want, counts: Counts::default(), in_word: false, line_pos: 0, pending: Vec::with_capacity(4), others }
     }
 
     /// Counts what comes next.
@@ -309,7 +314,8 @@ impl Counter {
                 Decoded::Invalid => self.flush_pending_invalid(),
             }
         }
-        if !self.want.max_line && self.ascii_block(data) {
+        if self.ascii_block(data) {
+            self.ascii_columns(data);
             return;
         }
         let mut at = 0;
@@ -358,9 +364,7 @@ impl Counter {
         self.counts.bytes = bytes;
     }
 
-    /// Counts text that is all ASCII, without `-L`: lines and characters by
-    /// count, words by where white space ends. Returns false, counting
-    /// nothing, when the text is not all ASCII.
+    /// Counts text that is all ASCII, but for `-L`: lines and characters by count, words by where white space ends. Returns false, counting nothing, when the text is not all ASCII. @param data: the text.
     fn ascii_block(&mut self, data: &[u8]) -> bool {
         let Some(&last) = data.last() else { return true };
         let (starts, ascii) = word_starts(data, !self.in_word);
@@ -372,6 +376,23 @@ impl Counter {
         self.counts.words += starts;
         self.in_word = !ascii_space(last);
         true
+    }
+
+    /// Finds how long the lines of a text are that is all ASCII, for `-L`. All but line ends, tabs and the like take one column each. @param data: the next of the input.
+    fn ascii_columns(&mut self, data: &[u8]) {
+        let Some(others) = self.others.take() else { return };
+        let mut from = 0;
+        others.each(data, &mut |at| {
+            self.line_pos += (at - from) as u64;
+            from = at + 1;
+            match data[at] {
+                b'\n' | b'\r' | b'\x0c' => self.end_line(),
+                b'\t' => self.line_pos += 8 - self.line_pos % 8,
+                _ => {}
+            }
+        });
+        self.line_pos += (data.len() - from) as u64;
+        self.others = Some(others);
     }
 
     /// A byte that is not UTF-8: part of a word, no column, no character.
@@ -440,6 +461,38 @@ fn count_stream(from: &mut impl Read, want: Want) -> (Counts, Option<io::Error>)
             Err(Failure::Read(e) | Failure::Write(e)) => return (counter.finish(), Some(e)),
         }
     }
+}
+
+/// Has the system throw away what comes out of a pipe, and say how much it was: nothing is copied. @param file: standard input. @returns how many bytes that were, none of anything but a pipe; whatever ended it is met again by who reads on.
+#[cfg(target_os = "linux")]
+fn passed(file: brush_core::openfiles::OpenFile) -> u64 {
+    use brush_core::openfiles::OpenFile;
+    use std::os::fd::AsRawFd;
+    const MOST: usize = 1 << 20;
+    let pipe = match &file {
+        OpenFile::PipeReader(pipe) => pipe.as_raw_fd(),
+        OpenFile::Stdin(pipe) => pipe.as_raw_fd(),
+        OpenFile::File(pipe) => pipe.as_raw_fd(),
+        _ => return 0,
+    };
+    let nowhere = std::fs::OpenOptions::new().write(true).open("/dev/null").ok().filter(crate::builtin_io::is_null_device);
+    let (Some(nowhere), mut count) = (nowhere, 0) else { return 0 };
+    loop {
+        crate::stop::check();
+        // SAFETY: both are open, and no place in either is given.
+        let moved = unsafe { libc::splice(pipe, std::ptr::null_mut(), nowhere.as_raw_fd(), std::ptr::null_mut(), MOST, 0) };
+        match u64::try_from(moved) {
+            Ok(moved) if moved > 0 => count += moved,
+            Err(_) if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
+            _ => return count,
+        }
+    }
+}
+
+/// Reading is as good elsewhere. @param _file: standard input.
+#[cfg(not(target_os = "linux"))]
+fn passed(_file: brush_core::openfiles::OpenFile) -> u64 {
+    0
 }
 
 /// Counts a regular file from where it stands; `-c` alone takes the size and moves to the end, as GNU leaves it. @param file: the file; @param want: what to count.
@@ -672,7 +725,13 @@ fn count_input<SE: ShellExtensions>(
     if name == "-" {
         let (counts, error) = match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
             Some(mut file) => count_file(&mut file, want),
-            None => count_stream(&mut crate::stop::Watched(context.stdin()), want),
+            None => {
+                let mut input = crate::builtin_io::whole_stdin(context);
+                let passed = if want.is_size_only() { context.try_fd(OpenFiles::STDIN_FD).map_or(0, passed) } else { 0 };
+                let (mut counts, error) = count_stream(&mut input, want);
+                counts.bytes += passed;
+                (counts, error)
+            }
         };
         return Ok((counts, error.map(|e| os_error_text(&e))));
     }

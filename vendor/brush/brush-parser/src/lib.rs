@@ -15,6 +15,7 @@ pub mod word;
 mod error;
 mod kept;
 mod parser;
+mod plain;
 mod printer;
 mod program_reader;
 mod source;
@@ -26,7 +27,8 @@ mod snapshot_tests;
 pub use kept::Kept;
 
 pub use error::{
-    BindingParseError, ParseError, ParseErrorLocation, TestCommandParseError, WordParseError,
+    BindingParseError, InTest, ParseError, ParseErrorLocation, TestCommandParseError,
+    UnexpectedToken, WordParseError,
 };
 
 #[cfg(feature = "diagnostics")]

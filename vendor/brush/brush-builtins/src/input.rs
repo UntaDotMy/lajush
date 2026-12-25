@@ -28,14 +28,14 @@ pub(crate) fn open(
     for word in descriptors {
         let Some(given) = numeric::count(word).and_then(|n| ShellFd::try_from(n).ok()) else {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{command}: {word}: invalid file descriptor specification"
             )?;
             return Ok(None);
         };
         if context.try_fd(given).is_none() {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{command}: {given}: invalid file descriptor: Bad file descriptor"
             )?;
             return Ok(None);
@@ -46,7 +46,7 @@ pub(crate) fn open(
     let file = context.try_fd(number);
     if file.is_none() {
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "{command}: read error: {number}: Bad file descriptor"
         )?;
     }
@@ -71,7 +71,10 @@ pub(crate) fn failed(
 ) -> Result<ExecutionResult, brush_core::Error> {
     let command = &context.command_name;
     let text = scripts::system_text(error);
-    writeln!(context.stderr(), "{command}: read error: {number}: {text}")?;
+    writeln!(
+        context.complaint(),
+        "{command}: read error: {number}: {text}"
+    )?;
     Ok(ExecutionResult::general_error())
 }
 

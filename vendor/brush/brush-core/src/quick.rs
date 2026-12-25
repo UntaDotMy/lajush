@@ -12,17 +12,19 @@ mod steps;
 mod testing;
 mod words;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use brush_parser::ast::{self, SourceLocation as _};
 use brush_parser::{ParserOptions, SourcePosition};
 
+pub(crate) use arith::push_number;
 pub(crate) use choice::Choice;
-pub(crate) use steps::{Step, Steps};
+pub(crate) use steps::{Step, Steps, written};
 
-use self::arith::{Expr, Sum};
+use self::arith::Sum;
 use self::testing::Test;
-use self::words::{Fields, Piece, Word};
+use self::words::{Fields, Piece, Subscript, Word};
 use crate::env::{EnvironmentLookup, EnvironmentScope};
 use crate::traps::TrapSignal;
 use crate::variables::{ShellValue, ShellValueUnsetType, ShellVariable};
@@ -116,8 +118,8 @@ enum Setting {
     Text(String, Vec<Piece>, bool),
     /// `name=$((…))` where what is in the brackets sets variables, too.
     Sum(String, Sum),
-    /// `name[…]=…`.
-    Element(String, Expr, Vec<Piece>),
+    /// `name[…]=…`, or `name[…]+=…`.
+    Element(String, Subscript, Vec<Piece>, bool),
     /// `name+=(…)`, or `name=(…)`.
     Elements(String, Vec<Word>, bool),
 }
@@ -178,6 +180,19 @@ impl Place {
     pub(crate) const fn go_on(&mut self, result: ExecutionResult) {
         self.link += 1;
         self.result = result;
+    }
+
+    /// Returns whether the pipeline whose turn it is is the last of a list.
+    ///
+    /// # Arguments
+    ///
+    /// * `list` - The list.
+    pub(crate) fn is_at_end_of(&self, list: &ast::CompoundList) -> bool {
+        self.item + 1 == list.0.len()
+            && list
+                .0
+                .last()
+                .is_some_and(|ast::CompoundListItem(last, _)| self.link == last.additional.len())
     }
 
     /// Goes on behind the item whose turn it was, which now runs in the background.
@@ -669,8 +684,7 @@ fn call_with(
         return None;
     }
 
-    let mut value = ShellVariable::new(text);
-    value.export();
+    let value = ShellVariable::new(text).exported();
     let env = shell.env_mut();
     env.push_scope(EnvironmentScope::Command);
     let is_set = env.add(variable, value, EnvironmentScope::Command).is_ok();
@@ -774,9 +788,10 @@ impl Setting {
             (
                 ast::AssignmentName::ArrayElementName(name, index),
                 ast::AssignmentValue::Scalar(word),
-            ) if !assignment.append && is_name(name) && !index.trim().is_empty() => {
-                let index = Expr::read(index, options)?;
-                Self::Element(name.clone(), index, words::read_text(&word.value, options)?)
+            ) if is_name(name) => {
+                let index = Subscript::read(index, options)?;
+                let pieces = words::read_text(&word.value, options)?;
+                Self::Element(name.clone(), index, pieces, assignment.append)
             }
             (ast::AssignmentName::VariableName(name), ast::AssignmentValue::Array(elements))
                 if is_name(name) =>
@@ -837,11 +852,20 @@ impl Setting {
                 arith::push_number(value, number);
                 Some(())
             }
-            Self::Element(name, index, pieces) => {
-                let index = u64::try_from(index.value(shell)?).ok()?;
+            Self::Element(name, index, pieces, is_added) => {
                 let mut text = String::new();
                 words::append_all(pieces, &mut text, shell)?;
-                shell.env_mut().plain_elements(name)?.insert(index, text);
+                let value = words::element_mut(
+                    shell,
+                    name,
+                    |shell| index.place(shell),
+                    |shell| index.key(shell).map(Cow::into_owned),
+                )?;
+                if *is_added {
+                    rawbytes::append(value, &text);
+                } else {
+                    *value = text;
+                }
                 Some(())
             }
             Self::Elements(name, words, is_added) => {

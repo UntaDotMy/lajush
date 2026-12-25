@@ -1,0 +1,45 @@
+sha256sum words.txt
+sha256sum words.txt utf8.txt empty.txt all.bin
+sha256sum < words.txt
+sha256sum - < words.txt
+sha256sum -b words.txt
+sha256sum -t words.txt
+sha256sum --tag words.txt
+sha256sum --tag -b words.txt
+sha256sum --tag -t words.txt
+sha256sum -z words.txt | od -c | tail -n 2
+sha256sum nofile words.txt
+sha256sum sub words.txt
+sha256sum "a b.txt"
+cp words.txt 'x\y'; sha256sum 'x\y'; sha256sum --tag 'x\y'; sha256sum -z 'x\y' | od -c | tail -n 2; sha256sum 'x\y' | sha256sum -c
+cp words.txt "$(printf 'n\nl')"; sha256sum n*l; sha256sum n*l | sha256sum -c; sha256sum --tag n*l | sha256sum -c
+sha256sum words.txt utf8.txt > S; sha256sum -c S; sha256sum --check S; sha256sum -c < S; sha256sum -c --quiet S; sha256sum -c --status S; echo $?
+sha256sum --tag words.txt utf8.txt > T; sha256sum -c T; sha256sum -c -w T
+sha256sum -b words.txt | sha256sum -c
+sed 's/^./0/;s/^\(.\)./\11/' S > B; sha256sum -c B; sha256sum -c --quiet B; sha256sum -c --status B; echo $?; sha256sum -c -w B
+(cat S; echo nonsense; echo; echo '# note') > M; sha256sum -c M; sha256sum -c -w M; sha256sum -c --strict M; echo $?; sha256sum -c --status M; echo $?
+sed 's/words/nowhere/' S > N; sha256sum -c N; sha256sum -c --ignore-missing N; sha256sum -c --quiet N; sha256sum -c --status N; echo $?
+sed 's/words/nowhere/;s/utf8/neither/' S > O; sha256sum -c --ignore-missing O; sha256sum -c --ignore-missing --status O; echo $?
+echo nonsense > P; sha256sum -c P; sha256sum -c --status P; echo $?; sha256sum -c empty.txt
+sha256sum -c S B M; echo $?
+sha256sum -c nofile
+sha256sum -c sub
+sha256sum --quiet words.txt
+sha256sum --status words.txt
+sha256sum --strict words.txt
+sha256sum -w words.txt
+sha256sum --ignore-missing words.txt
+sha256sum -c --tag S
+sha256sum -c -b S
+sha256sum -c -t S
+sha256sum -c -z S
+sha256sum --foo
+sha256sum -x
+sed 's/$/\r/' S > R; sha256sum -c R
+tr a-f A-F < S > U; sha256sum -c U
+sed 's/  / /' S > V; sha256sum -c V
+sed 's/^/ /' S > X; sha256sum -c X
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; sha256sum x* it* a:* a\"* '$x' t*b '~u' '#x' a=* ./words.txt $'\u00e9' c*d b\\s > S; cat S; sha256sum -c S; sha256sum --tag x* it* a:* t*b b\\s | sha256sum -c
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; sha256sum x* it* a:* a\"* '$x' t*b c*d b\\s > S; sed 's/^\(\\*\)../\100/' S > B; sha256sum -c B; sha256sum -c --quiet B
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; sha256sum x* it* a:* a\"* '$x' t*b c*d b\\s | sed 's/  /  no/' > S; sha256sum -c S; sha256sum -c --ignore-missing S; sha256sum -c --quiet S
+mkdir 'd e'; (sha256sum words.txt | sed 's/words.txt/d e/'; sha256sum words.txt | sed 's/words.txt/sub/') > S; sha256sum -c S; sha256sum nofile 'no file' 'd e' "$(printf 'n\nl')"; sha256sum -c 'no file'

@@ -52,7 +52,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         ExecutionResult {
             exit_code,
             next_control_flow: ExecutionControlFlow::ExitShell,
-            ended_by: None,
+            ..ExecutionResult::default()
         }
     }
 
@@ -174,13 +174,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &'a ExecutionParameters,
     ) -> BoxFuture<'a, Result<Option<ExecutionResult>, error::Error>> {
         Box::pin(async move {
-            use std::io::Write as _;
             const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
 
-            for line in self.signals().take_reports() {
-                if let Some(mut stderr) = params.try_stderr(self) {
-                    let _ = writeln!(stderr, "{line}");
-                }
+            for job in self.signals().take_reports() {
+                self.tell_of_ending(&job, params);
             }
 
             // The end of what the handler for children runs doesn't have it run once more, there
@@ -226,6 +223,20 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         if !self.call_stack.is_in_trap_handler() {
             self.command_text.clear();
             let _ = write!(self.command_text, "{command:#}");
+        }
+    }
+
+    /// Notes a `( … )` that the shell is about to run, as [`Self::note_command`] does: bash's
+    /// `$BASH_COMMAND` is that only with a trap for `ERR`.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The command.
+    /// * `is_negated` - Whether a `!` stands before its pipeline.
+    pub(crate) fn note_subshell(&mut self, command: &brush_parser::ast::Command, is_negated: bool) {
+        if self.traps.has_trap(TrapSignal::Err) {
+            let sign = if is_negated { "! " } else { "" };
+            self.note_command(format_args!("{sign}{command:#}"));
         }
     }
 
@@ -362,11 +373,30 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let mut params = params.clone();
         params.stay_in_process_group();
 
-        // A handler that doesn't parse says so, and changes nothing.
-        if let Err(error) = self.parse_string(handler.command.as_str()) {
-            let error = error::ErrorKind::ParseError(error, handler.source_info.clone()).into();
-            let _ = self.display_error(&mut params.stderr(self), &error);
-            return Ok(ExecutionResult::success());
+        let source_info = crate::SourceInfo {
+            source: match signal {
+                TrapSignal::Exit => "exit trap",
+                TrapSignal::Debug => "debug trap",
+                TrapSignal::Err => "error trap",
+                TrapSignal::Return => "return trap",
+                _ => "trap",
+            }
+            .to_owned(),
+            ..handler.source_info.clone()
+        };
+
+        // A handler that doesn't parse says so once what comes before has run, and changes nothing.
+        if self.parse_string(handler.command.as_str()).is_err() {
+            let result = self
+                .enter_trap_handler(signal, Some(&handler))
+                .run_string(&handler.command, &source_info, &params)
+                .await?;
+            let is_last = matches!(signal, TrapSignal::Exit);
+            return Ok(if is_last || result.is_normal_flow() {
+                ExecutionResult::success()
+            } else {
+                result
+            });
         }
 
         // The guard leaves the handler, restoring `$?`, once this finishes -- or is cancelled.

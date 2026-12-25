@@ -10,6 +10,7 @@ use brush_core::signals::Signals;
 use brush_core::traps::TrapSignal;
 
 use crate::engine::{Extensions, Shell};
+use crate::jobs::Target;
 
 /// The signals' names, by number from 1.
 const SIGNALS: &[&str] = &[
@@ -21,7 +22,9 @@ const REAL_TIME: [i32; 2] = [34, 64];
 const NAMED_AFTER_FIRST: i32 = 15;
 
 const SYNOPSIS: &str = "kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]";
+const HUP: i32 = 1;
 const TERM: i32 = 15;
+const CONT: i32 = 18;
 /// Signals that the system must act on itself, whatever the shell has a `trap` for: `KILL`, and `STOP`, `TSTP`, `TTIN` and `TTOU`.
 const NOT_ENDING: [i32; 5] = [KILL, 19, 20, 21, 22];
 const KILL: i32 = 9;
@@ -53,20 +56,22 @@ impl Builtin<Extensions> for Kill {
     async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         let texts = crate::builtin_io::arg_texts(&self.args);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        let mut err = context.stderr();
         let (signal, targets) = match Asked::of(&texts) {
             Asked::Usage => {
-                let _ = writeln!(err, "kill: usage: {SYNOPSIS}");
+                let _ = writeln!(context.stderr(), "kill: usage: {SYNOPSIS}");
                 return Ok(ExecutionResult::new(2));
             }
             Asked::Wrong(message) => {
-                let _ = writeln!(err, "kill: {message}");
+                let _ = writeln!(context.complaint(), "kill: {message}");
                 return Ok(ExecutionResult::new(1));
             }
             Asked::List(specs) => {
                 let mut out = context.stdout();
-                let known = list(&specs, &mut out, &mut err);
-                return Ok(ExecutionResult::new(u8::from(!known)));
+                let unknown = list(&specs, &mut out);
+                for spec in &unknown {
+                    let _ = writeln!(context.complaint(), "kill: {spec}: invalid signal specification");
+                }
+                return Ok(ExecutionResult::new(u8::from(!unknown.is_empty())));
             }
             Asked::Send(signal, targets) => (signal, targets),
         };
@@ -75,7 +80,7 @@ impl Builtin<Extensions> for Kill {
             match send(context.shell, target, signal) {
                 Ok(()) => sent = true,
                 Err(why) => {
-                    let _ = writeln!(err, "kill: {why}");
+                    let _ = writeln!(context.complaint(), "kill: {why}");
                 }
             }
         }
@@ -164,9 +169,9 @@ fn name(signal: i32) -> Option<String> {
     })
 }
 
-/// Lists all signals, or names some; returns whether it knew them all.
-/// @param specs: numbers, statuses above 128 and names. @param out: gets the answers. @param err: gets what it does not know.
-fn list(specs: &[&str], out: &mut impl Write, err: &mut impl Write) -> bool {
+/// Lists all signals, or names some; returns those it does not know.
+/// @param specs: numbers, statuses above 128 and names. @param out: gets the answers.
+fn list<'a>(specs: &[&'a str], out: &mut impl Write) -> Vec<&'a str> {
     if specs.is_empty() {
         let known: Vec<_> = (1..=REAL_TIME[1]).filter_map(|n| Some((n, name(n)?))).collect();
         let mut text = String::new();
@@ -178,41 +183,43 @@ fn list(specs: &[&str], out: &mut impl Write, err: &mut impl Write) -> bool {
         }
         let _ = out.write_all(text.as_bytes());
     }
-    let mut all = true;
+    let mut unknown = Vec::new();
     for spec in specs {
         let answer = match spec.parse::<i32>() {
             Ok(0) => Some("EXIT".to_owned()),
             Ok(n) => name(if n > 128 { n - 128 } else { n }),
             Err(_) => number(spec).map(|n| n.to_string()),
         };
-        let _ = match answer {
-            Some(answer) => writeln!(out, "{answer}"),
-            None => {
-                all = false;
-                writeln!(err, "kill: {spec}: invalid signal specification")
+        match answer {
+            Some(answer) => {
+                let _ = writeln!(out, "{answer}");
             }
-        };
+            None => unknown.push(*spec),
+        }
     }
-    all
+    unknown
 }
 
 /// Sends a signal; `Err` is why not. @param shell: the shell. @param target: a process, a group as `-ID`, or a job as `%N`.
 /// @param signal: the signal; 0 only asks whether it could be sent.
 fn send(shell: &mut Shell, target: &str, signal: i32) -> Result<(), String> {
     if target.starts_with('%') {
-        let (place, work) = crate::jobs::target(shell, target)?;
-        let done = if let Some(work) = work {
-            if work.is_known(shell.signals()) && work.is_group() {
-                return Err(format!("({}) - No such process", work.id_now()));
+        let done = match crate::jobs::target(shell, target)? {
+            Target::Work(work) => {
+                if work.is_known(shell.signals()) && work.is_group() {
+                    return Err(format!("({}) - No such process", work.id_now()));
+                }
+                work.is_over() || work.signal(signal, work.is_group(), deliver).is_ok() || work.is_over()
             }
-            work.is_over() || work.signal(signal, work.is_group(), deliver).is_ok() || work.is_over()
-        } else {
-            let job = &mut shell.jobs_mut().jobs[place];
-            match TrapSignal::try_from(signal) {
-                Ok(TrapSignal::Exit) => job.check_signalable().is_ok(),
-                Ok(signal) => job.kill(signal).is_ok(),
-                Err(_) => false,
+            Target::Programs(place) => {
+                let job = &mut shell.jobs_mut().jobs[place];
+                match TrapSignal::try_from(signal) {
+                    Ok(TrapSignal::Exit) => job.check_signalable().is_ok(),
+                    Ok(signal) => job.kill(signal).is_ok(),
+                    Err(_) => false,
+                }
             }
+            Target::Theirs(id) => deliver(id, signal).is_ok() && (![HUP, TERM].contains(&signal) || deliver(id, CONT).is_ok()),
         };
         return if done { Ok(()) } else { Err(format!("{target}: no such job")) };
     }
@@ -221,6 +228,8 @@ fn send(shell: &mut Shell, target: &str, signal: i32) -> Result<(), String> {
         return Err(format!("`{target}': not a pid or valid job spec"));
     }
     let Ok(id) = target.parse::<i64>() else { return Err(format!("{target}: arguments must be process or job IDs")) };
+    #[cfg(target_os = "linux")]
+    let id = crate::front::meant(id);
     let group = || crate::background::named(id.checked_neg()?).filter(|work| work.is_group());
     let done = if let Some(work) = crate::background::named(id).or_else(group) {
         let is_there = work.is_over() && !work.is_known(shell.signals());
@@ -272,18 +281,25 @@ fn is_this_shell(shell: &Shell, id: i64, signal: i32) -> bool {
 }
 
 /// Sends a signal to a shell of this process. @param signals: the shell's. @param signal: the signal.
-fn tell(signals: &Signals, signal: i32) {
+pub(crate) fn tell(signals: &Signals, signal: i32) {
     if let Some(signal) = TrapSignal::try_from(signal).ok().filter(|_| signal != 0) {
         signals.send(signal);
     }
 }
 
-/// @param id: a process, or a group as a negative number. @param signal: the signal.
+/// Sends a signal. If it stops this process, what is sent to it while it is stopped comes before the shell's next command, as with bash. @param id: a process, or a group as a negative number. @param signal: the signal.
 #[cfg(unix)]
 pub(crate) fn deliver(id: i64, signal: i32) -> io::Result<()> {
     let id = libc::pid_t::try_from(id).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: plain numbers.
-    if unsafe { libc::kill(id, signal) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    if unsafe { libc::kill(id, signal) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    #[cfg(target_os = "linux")]
+    if [libc::SIGSTOP, libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU].contains(&signal) && u32::try_from(id) == Ok(std::process::id()) {
+        crate::os_signals::go_on();
+    }
+    Ok(())
 }
 
 /// Ends a process with 128 plus the signal as its status, for Windows has no signals. @param id: the process. @param signal: the signal.

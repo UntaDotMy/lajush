@@ -3,7 +3,7 @@
     "version": "mktemp (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/mktemp",
     "locale": "C.UTF-8",
-    "commit": "3ca718cc26939747740cdc5cf5a9c467a2696894"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {

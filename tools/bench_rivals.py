@@ -243,6 +243,12 @@ def ask_after_changes(root, servers, order, rounds):
     """Asks each lane for two words before and at once after each change, as an agent does that has just edited a file.
     @param root: the repository. @param servers: a lane's server, by name. @param order: the lanes. @param rounds: how often. @returns: a list of (name, right answers by lane, a wrong one by lane)."""
     changes, results, number = Changes(root), [], 0
+
+    def ask(lane, command):
+        """The answer, or what went wrong instead of it. @param lane: whose. @param command: the command line."""
+        text, _, _, fault = timed(servers[lane].call, command)
+        return fault or text
+
     for name, change, stays in changes.steps():
         right, wrong = dict.fromkeys(order, 0), {}
         for _ in range(rounds):
@@ -252,9 +258,9 @@ def ask_after_changes(root, servers, order, rounds):
                 changes.begin(old)
                 command = f"grep -rhoE '(was|now)_{number:06}' src"
                 for _ in range(3):
-                    servers[lane].call(command)
+                    ask(lane, command)
                 change(new)
-                text = servers[lane].call(command)[0]
+                text = ask(lane, command)
                 is_new = (new in text) == (name != "a file is deleted")
                 if is_new and (old in text) == stays:
                     right[lane] += 1
@@ -271,22 +277,32 @@ def is_right(text, failed, patterns):
     return not failed and all(re.search(pattern, text, re.M) for pattern in patterns)
 
 
-def memory(exe):
-    """The memory in use by all processes of a program, in MB, and their number. Another program of the same name is none of them.
+def running(exe):
+    """The processes of a program: their numbers, those that started them, and the memory they use, in KB. Another program of the same name is none of them.
     @param exe: the program's full path."""
     if os.name == "nt":
-        wanted = "Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:BENCH_EXE | ForEach-Object WorkingSetSize"
+        wanted = "Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:BENCH_EXE | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.WorkingSetSize }"
         listed = subprocess.run(["powershell", "-NoProfile", "-Command", wanted], capture_output=True, text=True, env={**os.environ, "BENCH_EXE": exe}, check=True).stdout
-        sizes = [int(size) / 1024 for size in listed.split()]
-        return sum(sizes) / 1024, len(sizes)
-    sizes = []
+        return {int(own): (int(parent), int(size) / 1024) for own, parent, size in map(str.split, listed.splitlines())}
+    found = {}
     for status in Path("/proc").glob("[0-9]*/status"):
         try:
             if os.readlink(status.with_name("exe")) == exe:
-                sizes.append(int(re.search(r"VmRSS:\s+(\d+)", status.read_text())[1]))
+                text = status.read_text()
+                found[int(status.parent.name)] = int(re.search(r"PPid:\s+(\d+)", text)[1]), int(re.search(r"VmRSS:\s+(\d+)", text)[1])
         except (OSError, TypeError):
             continue
-    return sum(sizes) / 1024, len(sizes)
+    return found
+
+
+def memory(exe, server):
+    """The memory in use by one server, in MB, and how many processes that is: it and those of the same program that it started. Another server of that program is not counted.
+    @param exe: the program's full path. @param server: the number of the server's process."""
+    found = running(exe)
+    own = {server} & found.keys()
+    while more := {number for number, (parent, _) in found.items() if parent in own} - own:
+        own |= more
+    return sum(found[number][1] for number in own) / 1024, len(own)
 
 
 def timed(work, lane):
@@ -345,11 +361,12 @@ def main():
     order = [lane for lane in (*VERDICT_LANES, "lajush, cache on") if lane in makers]
     results = []
 
-    def compare(name, command, work, patterns):
-        """Times one row in every lane, in turns, and adds it to the results. @param name: the row. @param command: shown. @param work: runs it in a lane. @param patterns: what the answer must hold."""
+    def compare(name, command, work, patterns, tidy=lambda: None):
+        """Times one row in every lane, in turns, and adds it to the results. @param name: the row. @param command: shown. @param work: runs it in a lane. @param patterns: what the answer must hold. @param tidy: is done after each answer, and not timed."""
         cells, notes, sizes = {}, {}, {}
         for lane in order:
             text, failed, _, fault = timed(work, lane)
+            tidy()
             cells[lane] = [] if is_right(text, failed, patterns) else None
             sizes[lane] = len(text.encode("utf-8", "replace"))
             if cells[lane] is None:
@@ -359,6 +376,7 @@ def main():
                 if cells[lane] is None:
                     continue
                 text, failed, ms, fault = timed(work, lane)
+                tidy()
                 if is_right(text, failed, patterns) or lane == "lajush, cache on" and not failed:
                     cells[lane].append(ms)
                 else:
@@ -382,21 +400,25 @@ def main():
     compare("ten commands at once", "run_batch of 10 × `sleep 0.2`", batch, [rf"\b{1000 + n}\b" for n in range(10)])
     asked_again = [lane for lane in order if not lane.startswith("PowerShell")]
     after = ask_after_changes(root, servers, asked_again, args.rounds)
-    used = {lane: memory(exe) for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
+    used = {lane: memory(exe, servers[lane].child.pid) for lane, exe in (("lajush", lajush), ("lajush, cache on", lajush), ("fastsh", fastsh)) if exe}
     for server in servers.values():
         server.close()
 
-    def first_call(lane):
-        """A new server's first answer. @param lane: whose."""
-        server = makers[lane]()
-        try:
-            return server.call(rows(facts)[0][1])
-        finally:
-            server.close()
+    started = []
 
-    compare("a new server's first search", rows(facts)[0][1], first_call, rows(facts)[0][2])
+    def first_call(lane):
+        """A new server's start and first answer. @param lane: whose."""
+        started.append(makers[lane]())
+        return started[-1].call(rows(facts)[0][1])
+
+    def close_started():
+        """Ends the server that gave the last answer: nobody waits for that."""
+        while started:
+            started.pop().close()
+
+    compare("a new server's first search", rows(facts)[0][1], first_call, rows(facts)[0][2], close_started)
     time.sleep(7)
-    left = {lane: memory(exe)[1] for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
+    left = {lane: len(running(exe)) for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
 
     versions = {"lajush": version_probe([lajush, "--version"]), "bash": version_probe([args.bash, "--version"])}
     if fastsh:

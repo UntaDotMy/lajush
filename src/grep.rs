@@ -5,12 +5,14 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::OpenFiles;
 use brush_core::{rawbytes, stack};
 use regex_automata::nfa::thompson::{self, pikevm, pikevm::PikeVM};
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
 use regex_syntax::hir::{Hir, Look};
 use std::fs::{File, FileType};
 use std::io::{self, Read, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,9 +21,10 @@ use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, named_stream
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
-use crate::index::{self, Kept, Kind as Listed, Text, View};
+use crate::index::{self, Kind as Listed, Seen, Spot, Text, View};
 use crate::input::{Room, Source};
-use crate::pcre::Pcre;
+use crate::line_search::{Hits, LineSearch, Way, lines_in};
+use crate::pcre::{self, Pcre};
 use crate::text_out::TextOut;
 use crate::utf8::Chars;
 
@@ -111,6 +114,15 @@ pub(crate) enum Mode {
     FilesWithout,
     /// `-q`: nothing; the status says whether any line was selected.
     Quiet,
+    /// Whatever was asked for goes to the null device: as `-q`, but every file is searched, for one that cannot be is told of.
+    Unseen,
+}
+
+impl Mode {
+    /// Whether one selected line tells all that is asked of a file.
+    const fn is_first_enough(self) -> bool {
+        !matches!(self, Self::Lines | Self::Count)
+    }
 }
 
 /// How an input holding a NUL byte is treated (`--binary-files`).
@@ -454,6 +466,8 @@ pub(crate) struct Matcher {
     longest: Option<Longest>,
     /// Strings of which every match holds one.
     needed: Option<Arc<[Vec<u8>]>>,
+    /// Finds the lines that match, faster than `re` does, if there is one for the pattern.
+    lines: Option<LineSearch>,
 }
 
 /// What runs the patterns.
@@ -494,7 +508,9 @@ impl Matcher {
             }
             let re = Pcre::new(&rawbytes::encode(first), o.ignore_case, o.line, o.word, chars)?;
             re.find(b"", 0).map_err(|why| format!("{STDIN_NAME}: {why}"))?;
-            return Ok(Matcher { re: Engine::Perl(re), delim, longest: None, needed: None });
+            let lines = if o.word || o.null_data { None } else { pcre::of_lines(first, o.ignore_case, o.line) };
+            let lines = lines.and_then(|hir| LineSearch::in_ascii(&hir));
+            return Ok(Matcher { re: Engine::Perl(re), delim, longest: None, needed: None, lines });
         }
         let mut branches = Vec::with_capacity(patterns.len());
         let mut backrefs = false;
@@ -521,7 +537,7 @@ impl Matcher {
         }
         if backrefs {
             let re = Engine::Backtrack(Arc::new(Backtrack::new(&hir, o.ignore_case, chars)));
-            return Ok(Matcher { re, delim, longest: None, needed: None });
+            return Ok(Matcher { re, delim, longest: None, needed: None, lines: None });
         }
         let re = Engine::Automata(crate::posix_match::automata(&hir, chars)?);
         let longest = if o.only_matching {
@@ -536,7 +552,9 @@ impl Matcher {
         } else {
             None
         };
-        Ok(Matcher { re, delim, longest, needed: index::needed(&hir).map(Arc::from) })
+        let needed: Option<Arc<[Vec<u8>]>> = index::needed(&hir).map(Arc::from);
+        let lines = LineSearch::new(&hir, needed.is_none());
+        Ok(Matcher { re, delim, longest, needed, lines })
     }
 
     /// The same patterns for another thread, with room of their own to search in. @returns nothing where memory is exhausted.
@@ -546,7 +564,8 @@ impl Matcher {
             Engine::Backtrack(re) => Engine::Backtrack(Arc::clone(re)),
             Engine::Perl(re) => Engine::Perl(re.another()?),
         };
-        Some(Matcher { re, delim: self.delim, longest: self.longest.clone(), needed: self.needed.clone() })
+        let (longest, needed, lines) = (self.longest.clone(), self.needed.clone(), self.lines.clone());
+        Some(Matcher { re, delim: self.delim, longest, needed, lines })
     }
 
     /// Whether nothing in a text matches, as far as that can be told without searching it. @param text: the text.
@@ -566,7 +585,7 @@ impl Matcher {
         })
     }
 
-    /// The end of some match in the first line that has one. @param hay: what to search. @param from: the start of a line. @param to: the end of the last.
+    /// A place in the first line that has a match, or where that line ends. @param hay: what to search. @param from: the start of a line. @param to: the end of the last.
     fn first_end(&self, hay: &[u8], from: usize, to: usize) -> Result<Option<usize>, Failure> {
         Ok(match &self.re {
             Engine::Automata(re) => re.search_half(&Input::new(hay).range(from..to).earliest(true)).map(|m| m.offset()),
@@ -586,16 +605,7 @@ impl Matcher {
         })
     }
 
-    /// @param hay: what holds the line. @param from: where it starts. @param to: where it ends.
-    fn is_match(&self, hay: &[u8], from: usize, to: usize) -> Result<bool, Failure> {
-        match &self.re {
-            Engine::Automata(re) => Ok(re.is_match(Input::new(hay).range(from..to))),
-            _ => Ok(self.find(hay, (from, to), from)?.is_some()),
-        }
-    }
-
-    /// The end of the longest match starting at `start`, no later than `to`
-    /// (`end` is where the first-alternative match ends).
+    /// The end of the longest match starting at `start`, no later than `to` (`end` is where the first-alternative match ends). @param cache: what finds it, once it is made. @param hay: the text. @param start: where the match starts. @param end: where the first alternative that matches ends. @param to: how far it may go.
     fn longest_end(&self, cache: &mut Option<LongestCache>, hay: &[u8], start: usize, end: usize, to: usize) -> usize {
         let Some(longest) = &self.longest else { return end };
         let cache = cache.get_or_insert_with(|| LongestCache { dfa: longest.dfa.create_cache(), pike: longest.pike.create_cache() });
@@ -624,8 +634,25 @@ struct LongestCache {
     pike: pikevm::Cache,
 }
 
-/// Takes a file, the name it is shown with, and what is known of it; false once no more are wanted.
-type HandOn<'a> = &'a dyn Fn(&Path, &str, Option<Kept>) -> bool;
+/// Takes files to search; false once no more are wanted.
+type HandOn<'a> = &'a dyn Fn(Files) -> bool;
+
+/// Files to search.
+enum Files {
+    /// One, with the name it is shown with.
+    One(PathBuf, String),
+    /// Some that follow each other in a folder that the index has.
+    Some(Arc<Below>, Range<usize>),
+}
+
+/// A folder as the index has it.
+struct Below {
+    view: Arc<View>,
+    folder: Seen,
+    path: PathBuf,
+    /// How it is shown.
+    shown: String,
+}
 
 /// One run of `grep` over its inputs.
 struct Search<'a, W: Write> {
@@ -702,6 +729,11 @@ struct InputState {
 }
 
 impl InputState {
+    /// @param delim: what ends a line.
+    const fn new(delim: u8) -> Self {
+        Self { delim, selected: 0, binary: false, binary_selected: false, base: 0, lastout: None, pending: 0, lines: 0, counted: 0 }
+    }
+
     /// @param block: buffer. @param pos: line start offset.
     fn line_no(&mut self, block: &[u8], pos: usize) -> u64 {
         self.lines += memchr::memchr_iter(self.delim, &block[self.counted..pos]).count() as u64;
@@ -729,13 +761,20 @@ fn excluded(globs: &[(bool, Vec<char>)], name: &str, command_line: bool) -> bool
     *first_include
 }
 
-/// `name` in the directory shown as `dir` ("" for the implied `.`): one
-/// trailing `/` of `dir` is dropped, as fts does.
+/// How a directory's entry is shown: one trailing `/` of the directory is dropped, as fts does. @param dir: how the directory is shown, "" for the implied `.`. @param name: the entry.
 fn child_name(dir: &str, name: &str) -> String {
-    if dir.is_empty() {
-        return name.to_owned();
+    let mut child = String::with_capacity(dir.len() + 1 + name.len());
+    push_child_name(&mut child, dir, name);
+    child
+}
+
+/// [`child_name`] for one that has room already. @param child: gets it. @param dir: how the directory is shown. @param name: its entry.
+fn push_child_name(child: &mut String, dir: &str, name: &str) {
+    if !dir.is_empty() {
+        child.push_str(dir.strip_suffix('/').unwrap_or(dir));
+        child.push('/');
     }
-    format!("{}/{name}", dir.strip_suffix('/').unwrap_or(dir))
+    child.push_str(name);
 }
 
 impl<'a, W: Write> Search<'a, W> {
@@ -789,27 +828,54 @@ impl<'a, W: Write> Search<'a, W> {
         }
     }
 
-    /// Searches a file, or hands it on to who will. @param path: the file. @param name: shown name. @param kept: what is known of it.
-    fn next(&mut self, path: &Path, name: &str, kept: Option<Kept>) -> Result<(), Failure> {
+    /// Searches a file, or hands it on to who will. @param path: the file. @param name: shown name.
+    fn next(&mut self, path: &Path, name: &str) -> Result<(), Failure> {
         match self.hand_on {
             Some(hand_on) => {
-                self.quit = !hand_on(path, name, kept);
+                self.quit = !hand_on(Files::One(path.to_owned(), name.to_owned()));
                 Ok(())
             }
-            None => self.file(path, name, kept.as_ref()),
+            None => self.opened(Source::open(path), name),
         }
     }
 
-    /// Searches a file. @param path: the file. @param name: shown name. @param kept: what is known of it.
-    fn file(&mut self, path: &Path, name: &str, kept: Option<&Kept>) -> Result<(), Failure> {
-        let Some(text) = kept.and_then(|kept| kept.text(path)) else { return self.opened(Source::open(path), name) };
-        if !self.o.invert && self.m.is_absent(&text) {
+    /// Hands on files that follow each other in a folder. @param below: the folder. @param files: which.
+    fn hand_on(&mut self, below: &Arc<Below>, files: Range<usize>) {
+        if let Some(hand_on) = self.hand_on.filter(|_| !files.is_empty()) {
+            self.quit = !hand_on(Files::Some(Arc::clone(below), files));
+        }
+    }
+
+    /// Searches a file of a folder that the index has. @param below: the folder. @param item: the file. @param name: gets the name it is shown with.
+    fn file(&mut self, below: &Below, item: &index::Item, name: &mut String) -> Result<(), Failure> {
+        name.clear();
+        push_child_name(name, &below.shown, &rawbytes::os_text(&item.name));
+        // @returns where the file is.
+        let path = || below.path.join(&item.name);
+        // @returns what it holds, where that is to be kept.
+        let read = || match below.folder.spot(item) {
+            Some(spot) => below.view.read(spot),
+            None => below.view.read(Spot::At(&path())),
+        };
+        match below.view.text(item.id).or_else(read) {
+            Some(text) => self.text(&text, name),
+            None => self.opened(Source::open(&path()), name),
+        }
+    }
+
+    /// Searches what a file is known to hold. @param text: that. @param name: how the file is shown.
+    fn text(&mut self, text: &Text, name: &str) -> Result<(), Failure> {
+        if !self.o.invert && self.m.is_absent(text) {
             return self.finish_input(name, &InputResult { selected: 0, binary_selected: false });
         }
-        let len = text.bytes.len();
-        self.line_width = if len > 0 { len.to_string().len() } else { 19 };
+        let bytes = text.bytes();
+        self.line_width = if bytes.is_empty() { 19 } else { bytes.len().to_string().len() };
         self.waits = false;
-        self.whole_input(&mut &*text.bytes, name)
+        if text.has_nul && !self.o.null_data && self.o.binary != BinaryFiles::Text {
+            return self.whole_input(&mut &*bytes, name);
+        }
+        let result = self.whole(bytes, name);
+        self.searched(result, name)
     }
 
     /// Whether the globs leave out a file or directory. @param name: its name. @param command_line: whether the command line names it. @param is_dir: whether it is a directory.
@@ -840,19 +906,25 @@ impl<'a, W: Write> Search<'a, W> {
         match (is_dir, self.o.recursive) {
             (true, Some(_)) => {
                 let view = View::of(path);
-                self.walk(path, name, view.as_ref().map(|(view, id)| (view, *id)), &mut Vec::new())
+                self.walk(path, name, view.as_ref().map(|(view, id)| (view, *id, Spot::At(path))), &mut Vec::new())
             }
             (true, None) => {
                 self.fail(name, "Is a directory");
                 Ok(())
             }
-            (false, _) => self.next(path, name, None),
+            (false, _) => self.next(path, name),
         }
     }
 
     /// Searches the files under a directory in the order it lists them. @param dir: the directory. @param shown: how it is shown.
-    /// @param view: what is known, and the directory's number there. @param inside: for -R, the directories being walked; a link back to one is a loop.
-    fn walk(&mut self, dir: &Path, shown: &str, view: Option<(&Arc<View>, index::Id)>, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
+    /// @param known: what is known, with the directory's number there and where it is listed. @param inside: for -R, the directories being walked; a link back to one is a loop.
+    fn walk(
+        &mut self,
+        dir: &Path,
+        shown: &str,
+        known: Option<(&Arc<View>, index::Id, Spot<'_>)>,
+        inside: &mut Vec<PathBuf>,
+    ) -> Result<(), Failure> {
         let follow = self.o.recursive == Some(true);
         let depth = inside.len();
         if follow && let Ok(real) = std::fs::canonicalize(dir) {
@@ -862,17 +934,13 @@ impl<'a, W: Write> Search<'a, W> {
             }
             inside.push(real);
         }
-        if let Some((view, id)) = view
-            && let Some(folder) = view.folder(id, dir)
+        if let Some((view, id, spot)) = known
+            && let Some(folder) = view.folder(id, spot)
         {
-            for item in folder.iter() {
-                self.listed(dir, shown, view, item, inside)?;
-                if self.quit {
-                    break;
-                }
-            }
+            let below = Below { view: Arc::clone(view), folder, path: dir.to_owned(), shown: shown.to_owned() };
+            let done = self.below(&Arc::new(below), id, inside);
             inside.truncate(depth);
-            return Ok(());
+            return done;
         }
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -927,36 +995,48 @@ impl<'a, W: Write> Search<'a, W> {
         if !is_read || self.skipped(name, false, is_dir) {
             return Ok(());
         }
-        if is_dir { stack::with_room(|| self.walk(path, child, None, inside)) } else { self.next(path, child, None) }
+        if is_dir { stack::with_room(|| self.walk(path, child, None, inside)) } else { self.next(path, child) }
     }
 
-    /// Searches what a directory is known to hold, as [`Search::entry`] does; a file that is known to hold nothing of what is looked for is passed over.
-    /// @param dir: the directory. @param shown: how it is shown. @param view: what is known. @param item: the entry. @param inside: as for [`Search::walk`].
-    fn listed(&mut self, dir: &Path, shown: &str, view: &Arc<View>, item: &index::Item, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
-        crate::stop::check();
-        let is_dir = match item.kind {
-            Listed::File => false,
-            Listed::Folder => true,
-            Listed::Other => {
-                let (path, name) = (dir.join(&item.name), rawbytes::os_text(&item.name));
-                let kind = std::fs::symlink_metadata(&path).map(|meta| meta.file_type());
-                return self.entry(&path, &name, &child_name(shown, &name), kind, inside);
-            }
-        };
-        let name = rawbytes::os_text(&item.name);
-        if self.skipped(&name, false, is_dir) {
-            return Ok(());
-        }
-        if is_dir {
-            let (path, child) = (dir.join(&item.name), child_name(shown, &name));
-            return stack::with_room(|| self.walk(&path, &child, Some((view, item.id)), inside));
-        }
-        let text = view.text(item.id);
+    /// Searches what a directory is known to hold, as [`Search::entry`] does; files that are known to hold nothing of what is looked for are passed over, and the others that follow each other are handed on together.
+    /// @param below: the directory. @param id: its number. @param inside: as for [`Search::walk`].
+    fn below(&mut self, below: &Arc<Below>, id: index::Id, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
+        let Below { view, folder, path, shown } = &**below;
         let is_silent = !self.o.invert && !matches!(self.o.mode, Mode::Count | Mode::FilesWithout);
-        if is_silent && text.as_ref().is_some_and(|text| self.m.is_absent(text)) {
-            return Ok(());
+        let needed = self.m.needed.as_deref().filter(|_| is_silent && folder.is_known());
+        let is_passed_over = needed.is_some_and(|needed| view.holds_none(id, needed));
+        let mut from = 0;
+        for (at, item) in folder.items.iter().enumerate() {
+            crate::stop::turn();
+            if item.kind == Listed::File {
+                let is_left_out = is_passed_over
+                    || !self.globs.files.is_empty() && self.skipped(&rawbytes::os_text(&item.name), false, false)
+                    || needed.is_some() && view.text(item.id).is_some_and(|text| self.m.is_absent(&text));
+                if is_left_out {
+                    self.hand_on(below, from..at);
+                    from = at + 1;
+                }
+            } else {
+                self.hand_on(below, from..at);
+                from = at + 1;
+                if !self.quit {
+                    let (path, name) = (path.join(&item.name), rawbytes::os_text(&item.name));
+                    let child = child_name(shown, &name);
+                    if item.kind == Listed::Other {
+                        let kind = std::fs::symlink_metadata(&path).map(|meta| meta.file_type());
+                        self.entry(&path, &name, &child, kind, inside)?;
+                    } else if !self.skipped(&name, false, true) {
+                        let spot = folder.spot(item).unwrap_or(Spot::At(&path));
+                        stack::with_room(|| self.walk(&path, &child, Some((view, item.id, spot)), inside))?;
+                    }
+                }
+            }
+            if self.quit {
+                return Ok(());
+            }
         }
-        self.next(&dir.join(&item.name), &child_name(shown, &name), Some(Kept::new(Arc::clone(view), text)))
+        self.hand_on(below, from..folder.items.len());
+        Ok(())
     }
 
     /// Searches what was opened, or tells why it was not. @param source: the file. @param name: shown name.
@@ -987,7 +1067,13 @@ impl<'a, W: Write> Search<'a, W> {
 
     /// Searches one input and writes what follows it; a failed read is reported, any other failure ends `grep`. @param input: what to read. @param name: how it is shown.
     fn whole_input(&mut self, input: &mut impl Read, name: &str) -> Result<(), Failure> {
-        let result = match self.input(input, name) {
+        let result = self.input(input, name);
+        self.searched(result, name)
+    }
+
+    /// Writes what follows an input. @param result: what came of it. @param name: how it is shown.
+    fn searched(&mut self, result: Result<InputResult, Failure>, name: &str) -> Result<(), Failure> {
+        let result = match result {
             Ok(r) => r,
             Err(Failure::Read(e)) => {
                 self.fail(name, &os_error_text(&e));
@@ -1006,19 +1092,18 @@ impl<'a, W: Write> Search<'a, W> {
         Ok(())
     }
 
+    /// Searches an input that is there in one piece, and has no byte that would make it binary. @param text: the input. @param name: name shown in output.
+    fn whole(&mut self, text: &[u8], name: &str) -> Result<InputResult, Failure> {
+        let mut st = InputState::new(self.delim());
+        if self.o.max_count != Some(0) && !self.block(text, 0, name, &mut st)? && st.pending > 0 {
+            self.pending_to(text, text.len(), name, &mut st)?;
+        }
+        Ok(InputResult { selected: st.selected, binary_selected: st.binary_selected })
+    }
+
     /// @param input: bytes to search. @param name: name shown in output.
     fn input(&mut self, input: &mut impl Read, name: &str) -> Result<InputResult, Failure> {
-        let mut st = InputState {
-            delim: self.delim(),
-            selected: 0,
-            binary: false,
-            binary_selected: false,
-            base: 0,
-            lastout: None,
-            pending: 0,
-            lines: 0,
-            counted: 0,
-        };
+        let mut st = InputState::new(self.delim());
         if self.o.max_count == Some(0) {
             return Ok(InputResult { selected: 0, binary_selected: false });
         }
@@ -1087,6 +1172,14 @@ impl<'a, W: Write> Search<'a, W> {
     /// Looks for NUL bytes, which make an input binary; each then ends a line, as in GNU grep. @param read: what was just read. @param st: input state.
     /// @returns whether the input is to be left (`-I`).
     fn is_binary(&self, read: &mut [u8], st: &mut InputState) -> bool {
+        let o = self.o;
+        if o.mode.is_first_enough()
+            && !o.invert
+            && o.binary == BinaryFiles::Binary
+            && self.m.lines.as_ref().and_then(|lines| lines.way(|| false)).is_some_and(Way::ignores_lines)
+        {
+            return false;
+        }
         st.binary |= memchr::memchr(0, read).is_some();
         if st.binary {
             read.iter_mut().filter(|byte| **byte == 0).for_each(|byte| *byte = b'\n');
@@ -1108,45 +1201,88 @@ impl<'a, W: Write> Search<'a, W> {
             }
         }
         let hay: &[u8] = if self.o.null_data && self.o.kind != Kind::Perl { &swapped } else { block };
+        let matcher = self.m;
+        let lines = matcher.lines.as_ref().and_then(|lines| lines.way(|| hay.is_ascii()));
         let max = self.o.max_count;
         let maxed = |st: &InputState| max == Some(st.selected);
+        if self.o.mode == Mode::Count
+            && max.is_none()
+            && let Some(lines) = lines
+        {
+            let text = &hay[from..];
+            let count = lines.count(text);
+            let count = if self.o.invert { lines_in(text) - count } else { count };
+            st.selected += count;
+            st.binary_selected |= st.binary && count > 0;
+            return Ok(false);
+        }
+        let mut lines = lines.map(|way| (way, Hits::uncounted()));
+        let mut pos = from;
         if self.o.invert {
-            let mut start = from;
-            while start < block.len() && !maxed(st) {
-                let end = match memchr::memchr(self.delim(), &block[start..]) {
-                    Some(i) => start + i,
-                    None => block.len(),
-                };
-                if !self.m.is_match(hay, start, end)? && self.select(block, start, end, name, st)? {
-                    return Ok(true);
+            while pos < block.len() && !maxed(st) {
+                let next = self.next_line(&mut lines, hay, pos)?;
+                let until = next.map_or(block.len(), |(start, _)| start);
+                if self.is_plain(st) && pos < until {
+                    self.lines(&block[pos..until], st)?;
+                    st.lastout = Some(until);
+                    pos = until;
                 }
-                start = end + 1;
+                while pos < until && !maxed(st) {
+                    let end = memchr::memchr(self.delim(), &block[pos..]).map_or(block.len(), |at| pos + at);
+                    if self.select(block, pos, end, name, st)? {
+                        return Ok(true);
+                    }
+                    pos = end + 1;
+                }
+                let Some((_, end)) = next else { break };
+                if pos >= until {
+                    pos = end + 1;
+                }
             }
             return Ok(false);
         }
-        let mut pos = from;
         while pos < block.len() && !maxed(st) {
-            // The line holding a match end `e` (a non-empty match has its
-            // last character at e-1, never a line end, so e is in its line).
-            let Some(e) = self.m.first_end(hay, pos, block.len())? else { break };
-            if e == block.len() && block.last() == Some(&self.delim()) {
-                // An empty match after the last line end: no line there.
-                break;
-            }
-            let start = match memchr::memrchr(self.delim(), &block[pos..e]) {
-                Some(i) => pos + i + 1,
-                None => pos,
-            };
-            let end = match memchr::memchr(self.delim(), &block[e..]) {
-                Some(i) => e + i,
-                None => block.len(),
-            };
+            let Some((start, end)) = self.next_line(&mut lines, hay, pos)? else { break };
             if self.select(block, start, end, name, st)? {
                 return Ok(true);
             }
             pos = end + 1;
         }
         Ok(false)
+    }
+
+    /// The next line with a match: where it starts and ends. The end of a match that is not empty is behind its last character, which is no line end, and so in its line. @param lines: finds it, if there is a way, and those it found. @param hay: whole lines, which end as the patterns have it. @param from: the start of one of them.
+    fn next_line(&self, lines: &mut Option<(&Way, Hits)>, hay: &[u8], from: usize) -> Result<Option<(usize, usize)>, Failure> {
+        let delim = if self.o.kind == Kind::Perl { self.delim() } else { b'\n' };
+        let found = if let Some((way, hits)) = lines {
+            hits.next(way, hay, from, 0).map(|(place, _)| place)
+        } else {
+            self.m.first_end(hay, from, hay.len())?
+        };
+        let Some(e) = found else { return Ok(None) };
+        if e == hay.len() && hay.last() == Some(&delim) {
+            return Ok(None);
+        }
+        let start = memchr::memrchr(delim, &hay[from..e]).map_or(from, |at| from + at + 1);
+        let end = memchr::memchr(delim, &hay[e..]).map_or(hay.len(), |at| e + at);
+        Ok(Some((start, end)))
+    }
+
+    /// Whether selected lines are written as they are, with nothing before, after or between them. @param st: input state.
+    fn is_plain(&self, st: &InputState) -> bool {
+        let o = self.o;
+        o.mode == Mode::Lines
+            && !(st.binary || o.only_matching || o.line_number || o.byte_offset || self.with_filename)
+            && (o.before, o.after, o.max_count) == (0, 0, None)
+    }
+
+    /// Writes selected lines that follow each other, where [`Self::is_plain`]. @param text: whole lines. @param st: input state.
+    fn lines(&mut self, text: &[u8], st: &mut InputState) -> Result<(), Failure> {
+        st.selected += 1;
+        self.used = true;
+        self.out.write_all(text).map_err(Failure::Write)?;
+        let is_open = text.last().is_some_and(|last| *last != self.delim());
+        if is_open { self.out.write_all(&[self.delim()]).map_err(Failure::Write) } else { Ok(()) }
     }
 
     /// @param block: buffer. @param start: line start. @param end: line end. @param name: shown name. @param st: input state.
@@ -1167,7 +1303,7 @@ impl<'a, W: Write> Search<'a, W> {
                 self.write_name_line(name)?;
                 return Ok(true);
             }
-            Mode::FilesWithout => return Ok(true),
+            Mode::FilesWithout | Mode::Unseen => return Ok(true),
             Mode::Count => {}
             Mode::Lines => {
                 // GNU grep's prtext: the trailing context still owed, the
@@ -1319,7 +1455,8 @@ impl<'a, W: Write> Search<'a, W> {
             self.out.write_all(&rawbytes::encode(name)).map_err(Failure::Write)?;
             return self.out.write_all(&[0]).map_err(Failure::Write);
         }
-        writeln!(self.out, "{name}").map_err(Failure::Write)
+        let name = rawbytes::encode(name);
+        self.out.write_all(&name).and_then(|()| self.out.write_all(b"\n")).map_err(Failure::Write)
     }
 
     /// @param name: shown name. @param result: what the input gave.
@@ -1447,7 +1584,12 @@ impl<SE: ShellExtensions> Builtin<SE> for Grep {
             return Ok(ExecutionResult::new(status));
         }
         let status = match crate::builtin_io::scanned(&context, || parse(&args)) {
-            Ok(Parsed::Run(o)) => run(&context, &o),
+            Ok(Parsed::Run(mut o)) => {
+                if o.mode != Mode::Quiet && context.try_fd(OpenFiles::STDOUT_FD).is_some_and(crate::builtin_io::is_null) {
+                    o.mode = Mode::Unseen;
+                }
+                run(&context, &o)
+            }
             Ok(Parsed::Help(files)) => match check_exclude_from(&context, &files) {
                 Some(status) => status,
                 None => print(&context, HELP),

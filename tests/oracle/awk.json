@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "8896f019c38d179a9b6ed550ad5dd98f66dc06db"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -1336,6 +1336,612 @@
       "cmd": "awk '{print length(NF), length($2), length(NR)}' kv.txt",
       "stdout": "1 1 1\n1 1 1\n1 1 1\n1 1 1\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a)b' | awk '/)/'",
+      "stdout": "a)b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a{1' | awk '/a{1/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: unbalanced {: /a{1/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'a{}' | awk '/a{}/'",
+      "stdout": "a{}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo '{x' | awk '/{/'",
+      "stdout": "{x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n*a\\n' | awk '/*a/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /*a/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n+a\\n' | awk '/+a/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /+a/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n^*\\n*\\n' | awk '/^*/'",
+      "stdout": "a\n^*\n*\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n*b\\n' | awk '/a|*b/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /a|*b/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\nb\\n-\\ne\\nd\\n' | awk '/[a-c-e]/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid range endpoint: /[a-c-e]/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n:\\nx\\n' | awk '/[:a:]/'",
+      "stdout": "a\n:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n]\\nx\\n' | awk '/[]a]/; /[^]a]/'",
+      "stdout": "a\n]\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aa\\na{2}\\na{2,1}\\n' | awk '/a{2}/; /a{,2}/'",
+      "stdout": "aa\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\nb\\n' | awk '/(a|)b/; /()b/; /a**b/; /a+*b/; /a?+b/'",
+      "stdout": "ab\nab\nab\nab\nab\nb\nb\nb\nb\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo x | awk '/(/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: unbalanced (: /(/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/[/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: /[/\nawk: cmd. line:1:  ^ unterminated regexp\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/a{2,1}/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid contents of {}: /a{2,1}/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/[b-a]/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid range endpoint: /[b-a]/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/[[:foo:]]/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid character class name: /[[:foo:]]/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'a\\b' | awk '/\\\\/; /a\\b/; /[\\\\]/; /a[\\]b]/'",
+      "stdout": "a\\b\na\\b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a.b\\naxb\\n' | awk '/a\\.b/; $0 ~ \"a\\.b\"; $0 ~ \"a\\\\.b\"'",
+      "stdout": "a.b\na.b\na.b\naxb\n",
+      "stderr": "awk: cmd. line:1: warning: escape sequence `\\.' treated as plain `.'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'foo bar\\nfoobar\\n' | awk '/\\<bar/; /foo\\>/; /\\ybar/; /\\Bbar/; /\\sbar/; /\\S\\S\\S\\S/; /\\w\\W\\w/'",
+      "stdout": "foo bar\nfoo bar\nfoo bar\nfoo bar\nfoo bar\nfoobar\nfoobar\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a/b\\n' | awk '/a\\/b/; /[/]/'",
+      "stdout": "a/b\na/b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nA\\n' | awk 'BEGIN { IGNORECASE = 1 } /a/'",
+      "stdout": "a\nA\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\n' | awk '{ gsub(/x*/, \"-\"); print } { gsub(/b*$/, \"e\"); print } { gsub(/^/, \"s\"); print }'",
+      "stdout": "-a-b-\n-a-b-e\ns-a-b-e\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in 'a{' 'a{1' 'a{1,' 'a{1,2' 'a{,2}' 'a{,}' 'a{}' 'a{x}' 'a{1x}' 'a{1,x}' 'a{ 1}' 'a{1 }' '{' '{1}' '{1}a' '{,2}' '}' 'a}'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "a{\n18 19 20 21 22 23 24 \n0\na{1\n1\na{1,\n1\na{1,2\n1\na{,2}\n20 \n0\na{,}\n\n0\na{}\n24 \n0\na{x}\n23 \n0\na{1x}\n1\na{1,x}\n1\na{ 1}\n\n0\na{1 }\n1\n{\n16 18 19 20 21 22 23 24 25 26 \n0\n{1}\n1\n{1}a\n1\n{,2}\n20 \n0\n}\n17 20 22 23 24 25 26 \n0\na}\n\n0\n",
+      "stderr": "awk: cmd. line:1: error: unbalanced {: /a{1/\nawk: cmd. line:1: error: invalid contents of {}: /a{1,/\nawk: cmd. line:1: error: unbalanced {: /a{1,2/\nawk: cmd. line:1: error: invalid contents of {}: /a{1x}/\nawk: cmd. line:1: error: invalid contents of {}: /a{1,x}/\nawk: cmd. line:1: error: invalid contents of {}: /a{1 }/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /{1}/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /{1}a/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in 'a{' 'a{1' 'a{1,' 'a{1,2' 'a{,2}' 'a{,}' 'a{}' 'a{x}' 'a{1x}' 'a{1,x}' 'a{ 1}' 'a{1 }' '{' '{1}' '{1}a' '{,2}' '}' 'a}'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "a{\n18 19 20 21 22 23 24 \n0\na{1\n2\na{1,\n2\na{1,2\n2\na{,2}\n20 \n0\na{,}\n\n0\na{}\n24 \n0\na{x}\n23 \n0\na{1x}\n2\na{1,x}\n2\na{ 1}\n\n0\na{1 }\n2\n{\n16 18 19 20 21 22 23 24 25 26 \n0\n{1}\n2\n{1}a\n2\n{,2}\n20 \n0\n}\n17 20 22 23 24 25 26 \n0\na}\n\n0\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced {: /a{1/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid contents of {}: /a{1,/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced {: /a{1,2/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid contents of {}: /a{1x}/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid contents of {}: /a{1,x}/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid contents of {}: /a{1 }/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /{1}/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /{1}a/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in 'a{0}' 'a{0,0}' 'a{1}' 'a{1,}' 'a{1,2}' 'a{2,1}' 'a{1}{2}' 'a{2}*' 'a{2}+' 'a{2}?' '(a){2}' '(a{2}){1}' 'a{255}' 'a{256}' 'a{32767}' 'a{32768}' 'a{99999}' 'a{1000,}'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "a{0}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{0,0}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{1}\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na{1,}\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na{1,2}\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na{2,1}\n1\na{1}{2}\n2 3 \n0\na{2}*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{2}+\n2 3 \n0\na{2}?\n2 3 \n0\n(a){2}\n2 3 \n0\n(a{2}){1}\n2 3 \n0\na{255}\n\n0\na{256}\n\n0\na{32767}\n\n0\na{32768}\n1\na{99999}\n1\na{1000,}\n\n0\n",
+      "stderr": "awk: cmd. line:1: error: invalid contents of {}: /a{2,1}/\nawk: cmd. line:1: error: invalid contents of {}: /a{32768}/\nawk: cmd. line:1: error: invalid contents of {}: /a{99999}/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in 'a{0}' 'a{0,0}' 'a{1}' 'a{1,}' 'a{1,2}' 'a{2,1}' 'a{1}{2}' 'a{2}*' 'a{2}+' 'a{2}?' '(a){2}' '(a{2}){1}' 'a{255}' 'a{256}' 'a{32767}' 'a{32768}' 'a{99999}' 'a{1000,}'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "a{0}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{0,0}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{1}\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na{1,}\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na{1,2}\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na{2,1}\n2\na{1}{2}\n2 3 \n0\na{2}*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{2}+\n2 3 \n0\na{2}?\n2 3 \n0\n(a){2}\n2 3 \n0\n(a{2}){1}\n2 3 \n0\na{255}\n\n0\na{256}\n\n0\na{32767}\n\n0\na{32768}\n2\na{99999}\n2\na{1000,}\n\n0\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid contents of {}: /a{2,1}/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid contents of {}: /a{32768}/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid contents of {}: /a{99999}/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '*' '*a' '+' '+a' '?' '?a' 'a|*' 'a|*b' 'a|+b' 'a|?b' '(*a)' '(+a)' '(?a)' '(*)' 'a**' 'a*+' 'a+*' 'a?*' 'a??' 'a++' 'a*{2}' 'a{2}{3}'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "*\n1\n*a\n1\n+\n1\n+a\n1\n?\n1\n?a\n1\na|*\n1\na|*b\n1\na|+b\n1\na|?b\n1\n(*a)\n1\n(+a)\n1\n(?a)\n1\n(*)\n1\na**\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na*+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na+*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na?*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na??\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na++\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na*{2}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{2}{3}\n\n0\n",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /*/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /*a/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /+/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /+a/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /?/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /?a/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /a|*/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /a|*b/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /a|+b/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /a|?b/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /(*a)/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /(+a)/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /(?a)/\nawk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /(*)/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '*' '*a' '+' '+a' '?' '?a' 'a|*' 'a|*b' 'a|+b' 'a|?b' '(*a)' '(+a)' '(?a)' '(*)' 'a**' 'a*+' 'a+*' 'a?*' 'a??' 'a++' 'a*{2}' 'a{2}{3}'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "*\n2\n*a\n2\n+\n2\n+a\n2\n?\n2\n?a\n2\na|*\n2\na|*b\n2\na|+b\n2\na|?b\n2\n(*a)\n2\n(+a)\n2\n(?a)\n2\n(*)\n2\na**\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na*+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na+*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na?*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na??\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na++\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na*{2}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na{2}{3}\n\n0\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /*/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /*a/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /+/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /+a/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /?/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /?a/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /a|*/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /a|*b/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /a|+b/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /a|?b/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /(*a)/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /(+a)/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /(?a)/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /(*)/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '^*' '^*a' '^+' '^?' '^{2}' '^{1}a' '$*' '$+' '$?' '$a' 'a^' 'a^b' 'a$b' '^^' '$$' '^$' '(^a)' '(a$)' '(^*a)' 'a|^b' 'a$|b'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "^*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n^+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^?\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^{2}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^{1}a\n1 2 3 5 15 18 19 20 21 22 23 24 29 35 42 \n0\n$*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$?\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$a\n\n0\na^\n\n0\na^b\n\n0\na$b\n\n0\n^^\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$$\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^$\n37 \n0\n(^a)\n1 2 3 5 15 18 19 20 21 22 23 24 29 35 42 \n0\n(a$)\n1 2 3 7 12 26 \n0\n(^*a)\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na|^b\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na$|b\n1 2 3 4 5 7 12 26 35 42 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '^*' '^*a' '^+' '^?' '^{2}' '^{1}a' '$*' '$+' '$?' '$a' 'a^' 'a^b' 'a$b' '^^' '$$' '^$' '(^a)' '(a$)' '(^*a)' 'a|^b' 'a$|b'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "^*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n^+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^?\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^{2}\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^{1}a\n1 2 3 5 15 18 19 20 21 22 23 24 29 35 42 \n0\n$*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$?\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$a\n\n0\na^\n\n0\na^b\n\n0\na$b\n\n0\n^^\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n$$\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n^$\n37 \n0\n(^a)\n1 2 3 5 15 18 19 20 21 22 23 24 29 35 42 \n0\n(a$)\n1 2 3 7 12 26 \n0\n(^*a)\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na|^b\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na$|b\n1 2 3 4 5 7 12 26 35 42 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '|' 'a|' '|a' 'a||b' '(|a)' '(a|)' '(a||b)' '()' '()a' 'a()' '(())' 'a|()' '(a|b|)' '()*' '(a*)*' '(a*)+' '(^)*' '(a|)*b'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "|\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na|\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n|a\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na||b\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(|a)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a|)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a||b)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n()\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n()a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na()\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n(())\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na|()\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a|b|)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n()*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a*)*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a*)+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(^)*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a|)*b\n4 5 35 42 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '|' 'a|' '|a' 'a||b' '(|a)' '(a|)' '(a||b)' '()' '()a' 'a()' '(())' 'a|()' '(a|b|)' '()*' '(a*)*' '(a*)+' '(^)*' '(a|)*b'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "|\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na|\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n|a\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na||b\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(|a)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a|)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a||b)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n()\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n()a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na()\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n(())\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\na|()\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a|b|)\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n()*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a*)*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a*)+\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(^)*\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 \n0\n(a|)*b\n4 5 35 42 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '(' '(a' 'a(' '((a)' ')' 'a)' '(a))' ')a' '())'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "(\n1\n(a\n1\na(\n1\n((a)\n1\n)\n28 29 30 \n0\na)\n29 \n0\n(a))\n29 \n0\n)a\n\n0\n())\n28 29 30 \n0\n",
+      "stderr": "awk: cmd. line:1: error: unbalanced (: /(/\nawk: cmd. line:1: error: unbalanced (: /(a/\nawk: cmd. line:1: error: unbalanced (: /a(/\nawk: cmd. line:1: error: unbalanced (: /((a)/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '(' '(a' 'a(' '((a)' ')' 'a)' '(a))' ')a' '())'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "(\n2\n(a\n2\na(\n2\n((a)\n2\n)\n28 29 30 \n0\na)\n29 \n0\n(a))\n29 \n0\n)a\n\n0\n())\n28 29 30 \n0\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced (: /(/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced (: /(a/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced (: /((a)/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '[' '[a' '[]' '[]a' '[^' '[^]' '[a-' '[a-]' '[]a]' '[^]a]' '[a-c-e]' '[a-c-]' '[-a]' '[--a]' '[b-a]' '[a-a]' '[+--]' '[*-,]'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "[\n1\n[a\n1\n[]\n1\n[]a\n1\n[^\n1\n[^]\n1\n[a-\n1\n[a-]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n[]a]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 32 33 35 42 \n0\n[^]a]\n4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 33 34 35 36 38 39 40 41 42 \n0\n[a-c-e]\n1\n[a-c-]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n[-a]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n[--a]\n1 2 3 5 7 9 10 11 12 15 18 19 20 21 22 23 24 25 26 29 31 32 33 35 36 38 39 40 41 42 \n0\n[b-a]\n1\n[a-a]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[+--]\n8 20 21 22 39 \n0\n[*-,]\n6 7 8 11 14 20 21 22 \n0\n",
+      "stderr": "awk: cmd. line:1: /[/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: /[a/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: /[]/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: /[]a/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: /[^/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: /[^]/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: /[a-/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: error: invalid range endpoint: /[a-c-e]/\nawk: cmd. line:1: error: invalid range endpoint: /[b-a]/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '[' '[a' '[]' '[]a' '[^' '[^]' '[a-' '[a-]' '[]a]' '[^]a]' '[a-c-e]' '[a-c-]' '[-a]' '[--a]' '[b-a]' '[a-a]' '[+--]' '[*-,]'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "[\n2\n[a\n2\n[]\n2\n[]a\n2\n[^\n2\n[^]\n2\n[a-\n2\n[a-]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n[]a]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 32 33 35 42 \n0\n[^]a]\n4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 33 34 35 36 38 39 40 41 42 \n0\n[a-c-e]\n2\n[a-c-]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n[-a]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n[--a]\n1 2 3 5 7 9 10 11 12 15 18 19 20 21 22 23 24 25 26 29 31 32 33 35 36 38 39 40 41 42 \n0\n[b-a]\n2\n[a-a]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[+--]\n8 20 21 22 39 \n0\n[*-,]\n6 7 8 11 14 20 21 22 \n0\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[a/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[]a/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[^/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[^]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[a-/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid range endpoint: /[a-c-e]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid range endpoint: /[b-a]/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '[[:alpha:]]' '[[:foo:]]' '[:alpha:]' '[:a:]' '[[:alpha:]' '[[:alpha' '[[.a.]]' '[[.ab.]]' '[[.hyphen.]]' '[[=a=]]' '[[=ab=]]' '[[.a.]-b]' '[a-[.b.]]' '[[:alpha:]-z]' '[a-[:alpha:]]' '[[.].]]' '[[.-.]]'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "[[:alpha:]]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 41 42 \n0\n[[:foo:]]\n1\n[:alpha:]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 40 42 \n0\n[:a:]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 40 42 \n0\n[[:alpha:]\n1\n[[:alpha\n1\n[[.a.]]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[[.ab.]]\n1\n[[.hyphen.]]\n1\n[[=a=]]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 41 42 \n0\n[[=ab=]]\n1\n[[.a.]-b]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[a-[.b.]]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[[:alpha:]-z]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 41 42 \n0\n[a-[:alpha:]]\n1\n[[.].]]\n32 33 \n0\n[[.-.]]\n39 \n0\n",
+      "stderr": "awk: cmd. line:1: error: invalid character class name: /[[:foo:]]/\nawk: cmd. line:1: warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\nawk: cmd. line:1: /[[:alpha:]/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: /[[:alpha/ { printf \"%d \", NR } END { print \"\" }\nawk: cmd. line:1:  ^ unterminated regexp\nawk: cmd. line:1: error: invalid collating element: /[[.ab.]]/\nawk: cmd. line:1: error: invalid collating element: /[[.hyphen.]]/\nawk: cmd. line:1: error: invalid collating element: /[[=ab=]]/\nawk: cmd. line:1: error: invalid range endpoint: /[a-[:alpha:]]/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '[[:alpha:]]' '[[:foo:]]' '[:alpha:]' '[:a:]' '[[:alpha:]' '[[:alpha' '[[.a.]]' '[[.ab.]]' '[[.hyphen.]]' '[[=a=]]' '[[=ab=]]' '[[.a.]-b]' '[a-[.b.]]' '[[:alpha:]-z]' '[a-[:alpha:]]' '[[.].]]' '[[.-.]]'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "[[:alpha:]]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 41 42 \n0\n[[:foo:]]\n2\n[:alpha:]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 40 42 \n0\n[:a:]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 40 42 \n0\n[[:alpha:]\n2\n[[:alpha\n2\n[[.a.]]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[[.ab.]]\n2\n[[.hyphen.]]\n2\n[[=a=]]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 41 42 \n0\n[[=ab=]]\n2\n[[.a.]-b]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[a-[.b.]]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n[[:alpha:]-z]\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 41 42 \n0\n[a-[:alpha:]]\n2\n[[.].]]\n32 33 \n0\n[[.-.]]\n39 \n0\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid character class name: /[[:foo:]]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: unbalanced [: /[[:alpha:]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid character class name: /[[:alpha/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid collating element: /[[.ab.]]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid collating element: /[[.hyphen.]]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid collating element: /[[=ab=]]/\nawk: cmd. line:1: (FILENAME=RX FNR=1) fatal: invalid regexp: invalid range endpoint: /[a-[:alpha:]]/\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '\\\\' '\\a' '\\.' '\\*' '\\{' '\\}' '\\(' '\\)' '\\[' '\\]' '\\|' '\\^' '\\$' '\\+' '\\?' '\\-'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "\\\\\n36 \n0\n\\a\n\n0\n\\.\n38 \n0\n\\*\n6 7 11 14 \n0\n\\{\n16 18 19 20 21 22 23 24 25 26 \n0\n\\}\n17 20 22 23 24 25 26 \n0\n\\(\n27 30 \n0\n\\)\n28 29 30 \n0\n\\[\n31 33 \n0\n\\]\n32 33 \n0\n\\|\n34 35 \n0\n\\^\n10 11 12 \n0\n\\$\n13 14 15 \n0\n\\+\n8 \n0\n\\?\n9 \n0\n\\-\n39 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '\\\\' '\\a' '\\.' '\\*' '\\{' '\\}' '\\(' '\\)' '\\[' '\\]' '\\|' '\\^' '\\$' '\\+' '\\?' '\\-'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "\\\\\n36 \n0\n\\a\n\n0\n\\.\n38 \n0\n\\*\n6 7 11 14 \n0\n\\{\n16 18 19 20 21 22 23 24 25 26 \n0\n\\}\n17 20 22 23 24 25 26 \n0\n\\(\n27 30 \n0\n\\)\n28 29 30 \n0\n\\[\n31 33 \n0\n\\]\n32 33 \n0\n\\|\n34 35 \n0\n\\^\n10 11 12 \n0\n\\$\n13 14 15 \n0\n\\+\n8 \n0\n\\?\n9 \n0\n\\-\n39 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '\\<a' 'a\\>' '\\ya' 'a\\y' '\\Ba' 'a\\B' '\\w' '\\W' '\\s' '\\S' '\\`a' 'a\\'\\''' '\\<*a' '\\y*a' '\\B+a' '\\<{2}a' '(\\<)*a' '\\y\\y'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "\\<a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na\\>\n1 2 3 7 12 15 18 19 20 21 22 23 24 26 29 35 \n0\n\\ya\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na\\y\n1 2 3 7 12 15 18 19 20 21 22 23 24 26 29 35 \n0\n\\Ba\n2 3 \n0\na\\B\n2 3 5 42 \n0\n\\w\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 25 26 29 35 41 42 \n0\n\\W\n6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 38 39 40 42 \n0\n\\s\n42 \n0\n\\S\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 38 39 40 41 42 \n0\n\\`a\n1 2 3 5 15 18 19 20 21 22 23 24 29 35 42 \n0\na\\'\n1 2 3 7 12 26 \n0\n\\<*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n\\y*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n\\B+a\n2 3 \n0\n\\<{2}a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n(\\<)*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n\\y\\y\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 25 26 29 35 41 42 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '\\<a' 'a\\>' '\\ya' 'a\\y' '\\Ba' 'a\\B' '\\w' '\\W' '\\s' '\\S' '\\`a' 'a\\'\\''' '\\<*a' '\\y*a' '\\B+a' '\\<{2}a' '(\\<)*a' '\\y\\y'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "\\<a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na\\>\n1 2 3 7 12 15 18 19 20 21 22 23 24 26 29 35 \n0\n\\ya\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\na\\y\n1 2 3 7 12 15 18 19 20 21 22 23 24 26 29 35 \n0\n\\Ba\n2 3 \n0\na\\B\n2 3 5 42 \n0\n\\w\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 25 26 29 35 41 42 \n0\n\\W\n6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 38 39 40 42 \n0\n\\s\n42 \n0\n\\S\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 38 39 40 41 42 \n0\n\\`a\n1 2 3 5 15 18 19 20 21 22 23 24 29 35 42 \n0\na\\'\n1 2 3 7 12 26 \n0\n\\<*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n\\y*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n\\B+a\n2 3 \n0\n\\<{2}a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n(\\<)*a\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 42 \n0\n\\y\\y\n1 2 3 4 5 7 12 15 18 19 20 21 22 23 24 25 26 29 35 41 42 \n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '\\q' '\\d' '\\z' '\\%' '\\1' '(a)\\1' '\\060' '\\x41' '\\x4' '\\u0041' '\\n' '\\t' 'a\\b' '[\\]]' '[\\\\]' '[\\w]' '[\\d]' '[a\\-z]'; do echo \"$r\"; awk \"/$r/ { printf \\\"%d \\\", NR } END { print \\\"\\\" }\" RX; echo $?; done",
+      "stdout": "\\q\n\n0\n\\d\n\n0\n\\z\n\n0\n\\%\n\n0\n\\1\n\n0\n(a)\\1\n\n0\n\\060\n\n0\n\\x41\n41 \n0\n\\x4\n\n0\n\\u0041\n41 \n0\n\\n\n\n0\n\\t\n\n0\na\\b\n\n0\n[\\]]\n32 33 \n0\n[\\\\]\n36 \n0\n[\\w]\n\n0\n[\\d]\n\n0\n[a\\-z]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\d' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\%' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\d' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\naa\\naaa\\nb\\nab\\n*\\n*a\\n+\\n?\\n^\\n^*\\n^a\\n$\\n$*\\na$\\n{\\n}\\na{\\na{1\\na{,2}\\na{1,\\na{1,2}\\na{x}\\na{}\\n{1}\\n{1}a\\n(\\n)\\na)\\n()\\n[\\n]\\n[]\\n|\\na|b\\n\\\\\\n\\n.\\n-\\n:\\nA\\nab ab\\n' > RX; for r in '\\q' '\\d' '\\z' '\\%' '\\1' '(a)\\1' '\\060' '\\x41' '\\x4' '\\u0041' '\\n' '\\t' 'a\\b' '[\\]]' '[\\\\]' '[\\w]' '[\\d]' '[a\\-z]'; do echo \"$r\"; R=\"$r\" awk '$0 ~ ENVIRON[\"R\"] { printf \"%d \", NR } END { print \"\" }' RX; echo $?; done",
+      "stdout": "\\q\n\n0\n\\d\n\n0\n\\z\n\n0\n\\%\n\n0\n\\1\n\n0\n(a)\\1\n\n0\n\\060\n\n0\n\\x41\n41 \n0\n\\x4\n\n0\n\\u0041\n41 \n0\n\\n\n\n0\n\\t\n\n0\na\\b\n\n0\n[\\]]\n32 33 \n0\n[\\\\]\n36 \n0\n[\\w]\n\n0\n[\\d]\n\n0\n[a\\-z]\n1 2 3 5 7 12 15 18 19 20 21 22 23 24 26 29 35 39 42 \n0\n",
+      "stderr": "awk: cmd. line:1: (FILENAME=RX FNR=1) warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: (FILENAME=RX FNR=1) warning: regexp escape sequence `\\d' is not a known regexp operator\nawk: cmd. line:1: (FILENAME=RX FNR=1) warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: (FILENAME=RX FNR=1) warning: regexp escape sequence `\\%' is not a known regexp operator\nawk: cmd. line:1: (FILENAME=RX FNR=1) warning: regexp escape sequence `\\d' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo ab | awk '{ print match($0, \"(\") }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: unbalanced (: /(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo ab | awk '{ n = split($0, x, \"[\"); print n }'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo ab | awk -F '(' '{ print $1 }'",
+      "stdout": "ab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo ab | awk -F 'a(' '{ print $1 }'",
+      "stdout": "",
+      "stderr": "awk: fatal: invalid regexp: unbalanced (: /a(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo ab | awk -v 'RS=a(' '{ print $1 }'",
+      "stdout": "",
+      "stderr": "awk: fatal: invalid regexp: unbalanced (: /a(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo ab | awk '{ sub(/*/, \"x\"); print }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /*/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo ab | awk '{ gsub(\"+\", \"x\"); print }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /+/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo ab | awk 'BEGIN { r = \"a{2,1}\" } $0 ~ r'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: invalid contents of {}: /a{2,1}/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'a+b' | awk -F + '{ print $2 }'; echo 'a|b' | awk -F '|' '{ print $2 }'; echo 'a{b' | awk -F '{' '{ print $2 }'",
+      "stdout": "b\nb\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 1 a:b",
+      "stdout": "",
+      "stderr": "awk: fatal: cannot open file `a:b' for reading: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo aaab | awk '{ for (i = split(\"a+? a*? a?? a*?b a{2,3}? a{2}? a+?b a+?$ (a|ab)+? x*?|aaa .*?b (ab??)* a+?a a*?a+? (a*?)* (a+?)+ a+??\", r, \" \"); i > 0; i--) { match($0, r[i]); print r[i], RSTART, RLENGTH } }'",
+      "stdout": "a+?? 1 1\n(a+?)+ 1 1\n(a*?)* 1 0\na*?a+? 1 1\na+?a 1 2\n(ab??)* 1 3\n.*?b 1 4\nx*?|aaa 1 3\n(a|ab)+? 1 1\na+?$ 0 -1\na+?b 1 4\na{2}? 1 2\na{2,3}? 1 2\na*?b 1 4\na?? 1 0\na*? 1 0\na+? 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo aaab | awk '{ match($0, /(a+?)(a*)b/, m); print m[1] \"|\" m[2]; match($0, /(a*?)(a*)/, m); print m[0] \"|\" m[1] \"|\" m[2]; match($0, /(.*?)(a)(.*)/, m); print m[1] \"|\" m[2] \"|\" m[3] }'",
+      "stdout": "a|aa\naaa||aaa\n|a|aab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo '<b>x</b><b>y</b>' | awk '{ s = $0; gsub(/<.*?>/, \"\", s); print s; s = $0; sub(/<.*?>/, \"\", s); print s; s = $0; sub(/<b>.*?<\\/b>/, \"\", s); print s; print gensub(/<b>(.*?)<\\/b>/, \"[\\\\1]\", \"g\") }'",
+      "stdout": "xy\nx</b><b>y</b>\n<b>y</b>\n[x][y]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'k=\"a b\" l=\"c\"' | awk '{ match($0, /\".*?\"/); print substr($0, RSTART, RLENGTH); n = split($0, x, /\".+?\"/); print n, x[1], x[2] }'",
+      "stdout": "\"a b\"\n3 k=  l=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a,,b,,,c' | awk -F ',+?' '{ print NF; print $2 }'",
+      "stdout": "6\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'aXbXXc' | awk 'BEGIN { RS = \"X+?\" } { print }'",
+      "stdout": "a\nb\n\nc\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'abcabcd' | awk '{ match($0, /(a|ab)(c|bcd)?/); print RLENGTH; match($0, /(a|ab)(c|bcd)*/); print RLENGTH; match($0, /(a|ab)(c|bcd)*?/); print RLENGTH; match($0, /(a|ab)(c|bcd)*?d/); print RLENGTH }'",
+      "stdout": "3\n3\n2\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'xay' | awk '$0 ~ \"a\\\\\"'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: invalid trailing backslash: /a\\/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'xay' | awk '/a[[.x/; $0 ~ \"[[.x\"'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: /a[[.x/; $0 ~ \"[[.x\"\nawk: cmd. line:1:  ^ unterminated regexp\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'xay' | awk '$0 ~ \"[[=x\"'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: invalid collating element: /[[=x/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'éÉ' | awk '{ print match($0, /[[=é=]]/), gsub(/[[=É=]]/, \"x\") }'",
+      "stdout": "1 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { for (i = 33; i < 127; i++) x = \"x\" ~ (\"a\\\\\" sprintf(\"%c\", i)) }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\!' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\\"' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\#' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\%' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\&' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\,' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: regexp escape sequence `\\9' treated as plain `9'\nawk: cmd. line:1: warning: regexp escape sequence `\\:' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\;' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\=' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\@' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\A' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\C' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\D' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\E' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\F' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\G' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\H' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\I' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\J' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\K' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\L' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\M' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\N' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\O' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\P' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\R' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\T' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\U' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\V' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\X' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Y' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\_' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\c' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\d' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\e' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\g' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\h' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\i' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\j' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\k' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\l' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\m' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\o' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\p' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\x' escape sequence\nawk: cmd. line:1: warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\~' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { for (i = 33; i < 127; i++) x = \"x\" ~ (\"[a\\\\\" sprintf(\"%c\", i) \"]\") }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\!' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\\"' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\#' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\%' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\&' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\,' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: regexp escape sequence `\\9' treated as plain `9'\nawk: cmd. line:1: warning: regexp escape sequence `\\:' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\;' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\=' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\@' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\A' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\C' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\D' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\E' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\F' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\G' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\H' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\I' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\J' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\K' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\L' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\M' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\N' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\O' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\P' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\R' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\T' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\U' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\V' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\X' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Y' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\Z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\_' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\c' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\d' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\e' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\g' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\h' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\i' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\j' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\k' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\l' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\m' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\o' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\p' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\x' escape sequence\nawk: cmd. line:1: warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\~' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { for (i = 0; i < 3; i++) x = \"x\" ~ (\"\\\\q\" i); x = \"x\" ~ \"[:alpha:]\"; x = \"y\" ~ \"a[:alpha:]b\"; x = \"y\" ~ \"[:digit:]\"; x = \"y\" ~ \"[[:digit:]][:space:]\"; x = \"y\" ~ \"[a[:punct:]]\" }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\nawk: cmd. line:1: warning: regexp component `[:digit:]' should probably be `[[:digit:]]'\nawk: cmd. line:1: warning: regexp component `[:space:]' should probably be `[[:space:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/\\q/ { print } /a\\q/ { print } /[:upper:]/ { print } /b[:upper:]/ { print }' words.txt",
+      "stdout": "one two  three\n\tfour\nfive six seven eight\n  nine\n",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp component `[:upper:]' should probably be `[[:upper:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'aqb' | awk -F '\\q' '{ print $1 }'; echo 'aqb' | awk -F 'a(' '{ print $1 }'; echo 'aqb' | awk -v 'FS=a(' '{ print $1 }'; echo 'aqb' | awk '{ print $1 }' 'FS=a(' -",
+      "stdout": "a\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: fatal: invalid regexp: unbalanced (: /a(/\nawk: fatal: invalid regexp: unbalanced (: /a(/\nawk: fatal: invalid regexp: unbalanced (: /a(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'aqb' | awk 'BEGIN { FS = \"a(\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { RS = \"a(\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FPAT = \"a(\"; print \"set\" } { print $1 }'; echo 'aqb' | awk '{ print split($0, x, \"a(\") }'; echo 'aqb' | awk '{ FS = \"a(\"; print \"set\"; print $1 }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: unbalanced (: /a(/\nawk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: unbalanced (: /a(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "awk 'BEGIN { print \"\\u0041\\u00e9\\u20ac\\u1F600x\"; print \"é\" ~ /\\u00e9/, \"é\" ~ \"^\\\\u00e9$\", \"A\" ~ /[\\u0041]/; print \"\\u\", \"\\ug\"; print length(\"\\u000000e91\") }'",
+      "stdout": "Aé€😀x\n1 1 1\nu ug\n2\n",
+      "stderr": "awk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { print \"\\U0041\", \"\\u{41}\", \"\\x41g\", \"\\x\", \"\\8\", \"\\q\" }'",
+      "stdout": "U0041 u{41} Ag x 8 q\n",
+      "stderr": "awk: cmd. line:1: warning: escape sequence `\\U' treated as plain `U'\nawk: cmd. line:1: warning: no hex digits in `\\u' escape sequence\nawk: cmd. line:1: warning: no hex digits in `\\x' escape sequence\nawk: cmd. line:1: warning: escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: escape sequence `\\q' treated as plain `q'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { t = \"aaaabbbab\"; for (i = split(\"(a+?)? (a*?|b)+ a*?$ a+?a* a*a+? a??a* (a??a)* (a|b+?)* (aa)+?a* a+?b+? a*b+? (a|b)*?b (a|b)+?ba a+?|b+ a+|a+? (a+?|a+) (a?|b)*? .+?bb* .*?a$ a{2,}? (a{1,2}?)* (a{1,2}?){2} b+?.*b ((a+?)b)* a??b??a+ (a??b)+ [ab]*?bb a*?.*\", r, \" \"); i > 0; i--) { match(t, r[i]); print r[i], RSTART, RLENGTH } }'",
+      "stdout": "a*?.* 1 9\n[ab]*?bb 1 6\n(a??b)+ 4 4\na??b??a+ 1 4\n((a+?)b)* 1 5\nb+?.*b 5 5\n(a{1,2}?){2} 1 2\n(a{1,2}?)* 1 1\na{2,}? 1 2\n.*?a$ 0 -1\n.+?bb* 1 7\n(a?|b)*? 1 0\n(a+?|a+) 1 4\na+|a+? 1 4\na+?|b+ 1 1\n(a|b)+?ba 1 8\n(a|b)*?b 1 5\na*b+? 1 5\na+?b+? 1 5\n(aa)+?a* 1 4\n(a|b+?)* 1 5\n(a??a)* 1 4\na??a* 1 4\na*a+? 1 4\na+?a* 1 4\na*?$ 10 0\n(a*?|b)+ 1 0\n(a+?)? 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { t = \"aaaabbbab\"; for (i = split(\"(a+?)(a*) (a*?)(a*)(b*) (a*)(a*?)(b) (a+?)(b+?) (a??)(a?)(a+) (a*?|b)+(b) (a|ab)(b*?)(b+) (.*?)(b+)(.*) (.+?)(b)(.*?)(a) ((a??)a)* ((a+?)b*?)*\", r, \" \"); i > 0; i--) { print r[i], match(t, r[i], m), \"|\" m[0] \"|\" m[1] \"|\" m[2] \"|\" m[3] \"|\" m[4] \"|\" } }'",
+      "stdout": "((a+?)b*?)* 1 |a|a|a|||\n((a??)a)* 1 |aaaa|a||||\n(.+?)(b)(.*?)(a) 1 |aaaabbba|aaaabb|b||a|\n(.*?)(b+)(.*) 1 |aaaabbbab|aaaa|bbb|ab||\n(a|ab)(b*?)(b+) 4 |abbb|ab||bb||\n(a*?|b)+(b) 1 |aaaabbb|b|b|||\n(a??)(a?)(a+) 1 |aaaa||a|aaa||\n(a+?)(b+?) 1 |aaaab|aaaa|b|||\n(a*)(a*?)(b) 1 |aaaab|aaaa||b||\n(a*?)(a*)(b*) 1 |aaaabbb||aaaa|bbb||\n(a+?)(a*) 1 |aaaa|a|aaa|||\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { s = \"x=\\\"a\\\" y=\\\"b c\\\" z=\\\"\\\"\"; n = gsub(/\"[^\"]*?\"/, \"Q\", s); print n, s; s = \"aaa\"; print gsub(/a*?/, \"-\", s), s; s = \"aXbX\"; print gsub(/X??/, \"-\", s), s; s = \"f(a)g(b)\"; print gsub(/\\(.*?\\)/, \"\", s), s; print gensub(/(.*?)=(.*?);/, \"\\\\2:\\\\1 \", \"g\", \"k=v;l=w;\") }'",
+      "stdout": "3 x=Q y=Q z=Q\n4 -a-a-a-\n5 -a-X-b-X-\n2 fg\nv:k w:l \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { print \"\\q\" \"\\q\" \"\\d\"; print \"\\8\\8\" \"\\/a\\/\" } END { print \"\\q\" }' /dev/null",
+      "stdout": "qqd\n88/a/\nq\n",
+      "stderr": "awk: cmd. line:1: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:1: warning: escape sequence `\\d' treated as plain `d'\nawk: cmd. line:1: warning: escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: escape sequence `\\/' treated as plain `/'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { printf \"%s|%s|%s|%s\\n\", \"\\u110000\", \"\\ud800\", \"\\uffffffff\", \"\\u0000a\" }' | cat -v",
+      "stdout": "M-tM-^PM-^@M-^@|?|?|\n\n",
+      "stderr": "awk: cmd. line:1: warning: invalid `\\u' escape sequence\nawk: cmd. line:1: warning: invalid `\\u' escape sequence\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v 'x=\\q\\q' -v 'y=\\u00e9\\u' -v 'z=\\x' 'BEGIN { print x, y, z }'",
+      "stdout": "qq éu x\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: warning: no hex digits in `\\u' escape sequence\nawk: warning: no hex digits in `\\x' escape sequence\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{ print x, $1 }' 'x=\\q' words.txt 'x=\\d' words.txt 'x=\\q' nums.txt",
+      "stdout": "q one\nq four\nq five\nq \nq nine\nd one\nd four\nd five\nd \nd nine\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: warning: escape sequence `\\d' treated as plain `d'\nawk: fatal: cannot open file `nums.txt' for reading: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "awk -v 'x=\\q' 'BEGIN { print x; print \"\\q\"; print \"a\" ~ /\\q/; print \"a\" ~ \"\\\\q\" }'",
+      "stdout": "q\nq\n0\n0\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v 'FS=a(' 'BEGIN { print ('; awk -F 'a(' 'BEGIN { print ('; awk -v 'x=\\q' 'BEGIN { print ('",
+      "stdout": "",
+      "stderr": "awk: fatal: invalid regexp: unbalanced (: /a(/\nawk: fatal: invalid regexp: unbalanced (: /a(/\nawk: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:2: BEGIN { print (\nawk: cmd. line:2:                ^ unexpected newline or end of string\n",
+      "status": 1
+    },
+    {
+      "cmd": "awk -v '1x=3' 'BEGIN { print 1 }'; awk -v '1x=3' 'BEGIN { print ('; awk -v 'x' 'BEGIN { print 1 }'; awk -v 'NR=3' -v 'f=3' 'function f() { return 1 } BEGIN { print NR }'",
+      "stdout": "",
+      "stderr": "awk: fatal: `1x' is not a legal variable name\nawk: fatal: `1x' is not a legal variable name\nawk: `x' argument to `-v' not in `var=value' form\n\nUsage: awk [POSIX or GNU style options] -f progfile [--] file ...\nUsage: awk [POSIX or GNU style options] [--] 'program' file ...\nPOSIX options:\t\tGNU long options: (standard)\n\t-f progfile\t\t--file=progfile\n\t-F fs\t\t\t--field-separator=fs\n\t-v var=val\t\t--assign=var=val\nShort options:\t\tGNU long options: (extensions)\n\t-b\t\t\t--characters-as-bytes\n\t-c\t\t\t--traditional\n\t-C\t\t\t--copyright\n\t-d[file]\t\t--dump-variables[=file]\n\t-D[file]\t\t--debug[=file]\n\t-e 'program-text'\t--source='program-text'\n\t-E file\t\t\t--exec=file\n\t-g\t\t\t--gen-pot\n\t-h\t\t\t--help\n\t-i includefile\t\t--include=includefile\n\t-I\t\t\t--trace\n\t-k\t\t\t--csv\n\t-l library\t\t--load=library\n\t-L[fatal|invalid|no-ext]\t--lint[=fatal|invalid|no-ext]\n\t-M\t\t\t--bignum\n\t-N\t\t\t--use-lc-numeric\n\t-n\t\t\t--non-decimal-data\n\t-o[file]\t\t--pretty-print[=file]\n\t-O\t\t\t--optimize\n\t-p[file]\t\t--profile[=file]\n\t-P\t\t\t--posix\n\t-r\t\t\t--re-interval\n\t-s\t\t\t--no-optimize\n\t-S\t\t\t--sandbox\n\t-t\t\t\t--lint-old\n\t-V\t\t\t--version\n\nTo report bugs, use the `gawkbug' program.\nFor full instructions, see the node `Bugs' in `gawk.info'\nwhich is section `Reporting Problems and Bugs' in the\nprinted version.  This same information may be found at\nhttps://www.gnu.org/software/gawk/manual/html_node/Bugs.html.\nPLEASE do NOT try to report bugs by posting in comp.lang.awk,\nor by using a web forum such as Stack Overflow.\n\nSource code for gawk formal releases may be obtained from\nhttps://ftp.gnu.org/gnu/gawk/.\n\nSource code for gawk beta releases may be obtained from\nhttps://www.skeeve.com/gawk/.\n\nAlpha and beta releases have a version number >= 60 or that end in a letter.\n\ngawk is a pattern scanning and processing language.\nBy default it reads standard input and writes standard output.\n\nExamples:\n\tawk '{ sum += $1 }; END { print sum }' file\n\tawk -F: '{ print $1 }' /etc/passwd\nawk: cmd. line:1: error: function name `f' previously defined\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'a(b|c[d' | awk -F '(' '{ print $2 }'; echo 'a(b|c[d' | awk -F '|' '{ print $2 }'; echo 'a(b|c[d' | awk -F '[' '{ print $2 }'; echo 'a(b|c[d' | awk -F '\\(' '{ print $2 }'; echo 'a(b|c[d' | awk -F '\\\\(' '{ print $2 }'",
+      "stdout": "b|c[d\nc[d\nd\nb|c[d\nb|c[d\n",
+      "stderr": "awk: warning: escape sequence `\\(' treated as plain `('\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a(b|c[d' | awk 'BEGIN { FS = \"\\\\\" } { print NF }'; echo 'a\\b' | awk -F '\\\\' '{ print NF, $2 }'; echo 'a\\b' | awk -F '\\' '{ print NF, $2 }'; echo 'a.b' | awk -F '\\.' '{ print NF, $2 }'",
+      "stdout": "1\n2 b\n2 b\n2 b\n",
+      "stderr": "awk: warning: escape sequence `\\.' treated as plain `.'\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'aqb' | awk 'BEGIN { FS = \"+x\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FS = \"[a\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { RS = \"[\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FPAT = \"(\"; print \"set\" } { print $1 }'",
+      "stdout": "set\naqb\n",
+      "stderr": "awk: cmd. line:1: fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /+x/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced [: /[a/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced (: /(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'aqb' | awk 'BEGIN { FS = \"\\\\qx\"; RS = \"\\\\zx\"; FPAT = \"[:alpha:]x\"; print \"set\" } { print $1 }'",
+      "stdout": "set\n\n",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { print length(\"a\") } /a(/ { print } BEGIN { print ( }'; awk '/\\q/ { print ( }'; awk 'BEGIN { print \"\\q\" ( }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: unbalanced (: /a(/\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: /\\q/ { print ( }\nawk: cmd. line:1:                ^ syntax error\nawk: cmd. line:1: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:1: BEGIN { print \"\\q\" ( }\nawk: cmd. line:1:                      ^ syntax error\n",
+      "status": 1
+    },
+    {
+      "cmd": "awk 'BEGIN { print match(\"a[b\", /[[]b/), match(\"a]b\", /[]]b/), match(\"a-b\", /[a\\]-]b/), \"\\\\\" ~ /[\\\\]/, \"b\" ~ /[\\y]/, \"y\" ~ /[\\y]/, \"/\" ~ /[/]/, \"/\" ~ /[\\/]/ }'",
+      "stdout": "2 2 2 1 1 0 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/[]a[:alpha:]]/ { print \"1\", $1 } /[^]a[:alpha:]]/ { print \"2\", $1 } /[:alpha:]+/ { print \"3\", $1 } /[[:alpha:][:digit:]]x[:digit:]/ { print \"4\", $1 }' words.txt",
+      "stdout": "1 one\n2 one\n3 one\n1 four\n2 four\n1 five\n2 five\n3 five\n1 nine\n2 nine\n",
+      "stderr": "awk: cmd. line:1: warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\nawk: cmd. line:1: warning: regexp component `[:digit:]' should probably be `[[:digit:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/[:blank:]/ { n++ } /[:cntrl:]/ { n++ } /[:graph:]/ { n++ } /[:lower:]/ { n++ } /[:print:]/ { n++ } /[:punct:]/ { n++ } /[:xdigit:]/ { n++ } /[:alnum:]/ { n++ } /[:word:]/ { n++ } END { print n }' words.txt",
+      "stdout": "31\n",
+      "stderr": "awk: cmd. line:1: warning: regexp component `[:blank:]' should probably be `[[:blank:]]'\nawk: cmd. line:1: warning: regexp component `[:cntrl:]' should probably be `[[:cntrl:]]'\nawk: cmd. line:1: warning: regexp component `[:graph:]' should probably be `[[:graph:]]'\nawk: cmd. line:1: warning: regexp component `[:lower:]' should probably be `[[:lower:]]'\nawk: cmd. line:1: warning: regexp component `[:print:]' should probably be `[[:print:]]'\nawk: cmd. line:1: warning: regexp component `[:punct:]' should probably be `[[:punct:]]'\nawk: cmd. line:1: warning: regexp component `[:xdigit:]' should probably be `[[:xdigit:]]'\nawk: cmd. line:1: warning: regexp component `[:alnum:]' should probably be `[[:alnum:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { n = split(\"(a|ab)(c|bcd)(d*) abcd (a|ab)(bcd|c)(d*) abcd (ab|a)(c|bcd)(d*) abcd (a*)(b|abc)(c*) abc (a*)(ab)*(b*) aabb (a|ab)(c|bcd)*(d*) abcdcd (a*)* aa (a*)+ aa (a|b)* ab (ab|a)(bc)? abc (a)|b b ()(a) a (a|)+ aa (a*)(b*)* aabb ((a)|(b))* ab (a(b)?)+ aba ((a*)(b)?)* aabab (.*)(.*) ab (.*)-(.*) a-b-c ([a-z]+)([0-9]*) ab12 (a+)(a+) aaa (a{1,2})(a{1,2}) aaa (x*)(a|aa)(a*) aaa (foo|foobar)(bar|)(.*) foobarbaz ((foo)|(bar))* foobar (a|ab|c|bcd)*(d*) abcd (a*)(a|aa) aaaa (a|(ab))(c|(bcd))(d*) abcd ((a|b)*c)* abcbc\", r, \" \"); for (i = 1; i < n; i += 2) { print r[i], match(r[i + 1], r[i], m), \"|\" m[0] \"|\" m[1] \"|\" m[2] \"|\" m[3] \"|\" m[4] \"|\", (1 in m) (2 in m) (3 in m), m[1, \"start\"], m[2, \"start\"], m[3, \"start\"] } }'",
+      "stdout": "(a|ab)(c|bcd)(d*) 1 |abcd|a|bcd||| 111 1 2 5\n(a|ab)(bcd|c)(d*) 1 |abcd|a|bcd||| 111 1 2 5\n(ab|a)(c|bcd)(d*) 1 |abcd|a|bcd||| 111 1 2 5\n(a*)(b|abc)(c*) 1 |abc||abc||| 111 1 1 4\n(a*)(ab)*(b*) 1 |aabb|a|ab|b|| 111 1 2 4\n(a|ab)(c|bcd)*(d*) 1 |abcdcd|a|c|d|| 111 1 5 6\n(a*)* 1 |aa|aa|||| 111 1  \n(a*)+ 1 |aa|aa|||| 111 1  \n(a|b)* 1 |ab|b|||| 111 2  \n(ab|a)(bc)? 1 |abc|a|bc||| 111 1 2 \n(a)|b 1 |b||||| 111   \n()(a) 1 |a||a||| 111 1 1 \n(a|)+ 1 |aa|a|||| 111 2  \n(a*)(b*)* 1 |aabb|aa|bb||| 111 1 3 \n((a)|(b))* 1 |ab|b||b|| 111 2  2\n(a(b)?)+ 1 |aba|a|||| 111 3  \n((a*)(b)?)* 1 |aabab|ab|a|b|| 111 4 4 5\n(.*)(.*) 1 |ab|ab|||| 111 1 3 \n(.*)-(.*) 1 |a-b-c|a-b|c||| 111 1 5 \n([a-z]+)([0-9]*) 1 |ab12|ab|12||| 111 1 3 \n(a+)(a+) 1 |aaa|aa|a||| 111 1 3 \n(a{1,2})(a{1,2}) 1 |aaa|aa|a||| 111 1 3 \n(x*)(a|aa)(a*) 1 |aaa||aa|a|| 111 1 1 3\n(foo|foobar)(bar|)(.*) 1 |foobarbaz|foobar||baz|| 111 1 7 7\n((foo)|(bar))* 1 |foobar|bar||bar|| 111 4  4\n(a|ab|c|bcd)*(d*) 1 |abcd|bcd|||| 111 2 5 \n(a*)(a|aa) 1 |aaaa|aaa|a||| 111 1 4 \n(a|(ab))(c|(bcd))(d*) 1 |abcd|a||bcd|bcd| 111 1  2\n((a|b)*c)* 1 |abcbc|bc|b||| 111 4 4 \n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { n = split(\"(a|ab)*?(bcd|c)(d*) abcd (a*)(b*?)(b|bc) abbbc (a|b)*?(b) abab ((a|b)+?)(.*) abab (a??)(b|ab) ab (a*?)(a*?)(b) aab (a+)(a+?) aaaa (a+?)(a+?)$ aaaa (.*?)(a|ab)(.*) xabab (.*)(a+?)b aabaab (a*?)(a|aa)(a*?)$ aaaa ((a)|(b))+?$ abab (a(b)??)+ aba ((a*?)(b)?)* aabab (.*?)-(.*) a-b-c (.*)-(.*?) a-b-c (x+?|y+)(x|y)* xxyy (a|b|c+?)*(c) abcc (a{2,}?)(a*) aaaaa (a{1,3}?)(a{1,3}) aaaaa (a{1,3})(a{1,3}?) aaaaa\", r, \" \"); for (i = 1; i < n; i += 2) { print r[i], match(r[i + 1], r[i], m), \"|\" m[0] \"|\" m[1] \"|\" m[2] \"|\" m[3] \"|\" m[4] \"|\", (1 in m) (2 in m) (3 in m) } }'",
+      "stdout": "(a|ab)*?(bcd|c)(d*) 1 |abcd|a|bcd||| 111\n(a*)(b*?)(b|bc) 1 |ab|a||b|| 111\n(a|b)*?(b) 1 |ab|a|b||| 111\n((a|b)+?)(.*) 1 |abab|a|a|bab|| 111\n(a??)(b|ab) 1 |ab||ab||| 111\n(a*?)(a*?)(b) 1 |aab|aa||b|| 111\n(a+)(a+?) 1 |aaaa|aaa|a||| 111\n(a+?)(a+?)$ 1 |aaaa|aaa|a||| 111\n(.*?)(a|ab)(.*) 1 |xabab|x|ab|ab|| 111\n(.*)(a+?)b 1 |aabaab|aaba|a||| 111\n(a*?)(a|aa)(a*?)$ 1 |aaaa|aa|aa||| 111\n((a)|(b))+?$ 1 |abab|b||b|| 111\n(a(b)??)+ 1 |a|a|||| 111\n((a*?)(b)?)* 1 |||||| 111\n(.*?)-(.*) 1 |a-b-c|a|b-c||| 111\n(.*)-(.*?) 1 |a-b-|a-b|||| 111\n(x+?|y+)(x|y)* 1 |xxyy|x|y||| 111\n(a|b|c+?)*(c) 1 |abcc|c|c||| 111\n(a{2,}?)(a*) 1 |aaaaa|aa|aaa||| 111\n(a{1,3}?)(a{1,3}) 1 |aaaa|a|aaa||| 111\n(a{1,3})(a{1,3}?) 1 |aaaa|aaa|a||| 111\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "for p in 'BEGIN { print (' 'BEGIN { print (1' 'BEGIN { print $1' 'BEGIN { print f(' 'BEGIN { print f(1,' 'BEGIN { x[1' 'BEGIN { x[' 'BEGIN { if (1' 'BEGIN { if (1)' 'BEGIN { while (1)' 'BEGIN { for (i = 1;' 'BEGIN { for (;;)' 'BEGIN { x = ' 'BEGIN { print 1 +' 'BEGIN {' 'BEGIN' 'BEGIN { print 1,' 'BEGIN { print \"a\"' 'BEGIN { a && ' 'BEGIN { a ? 1 :' 'function f(' 'function f(a,' 'function f(a)' 'function' 'BEGIN { do {} ' 'BEGIN { do {} while (' '/a/,' '!' '(' '$'; do awk \"$p\"; done; true",
+      "stdout": "",
+      "stderr": "awk: cmd. line:2: BEGIN { print (\nawk: cmd. line:2:                ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { print (1\nawk: cmd. line:2:                 ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { print $1\nawk: cmd. line:1:                 ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { print f(\nawk: cmd. line:2:                 ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { print f(1,\nawk: cmd. line:1:                   ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { x[1\nawk: cmd. line:2:            ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { x[\nawk: cmd. line:2:           ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { if (1\nawk: cmd. line:2:              ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { if (1)\nawk: cmd. line:1:               ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { while (1)\nawk: cmd. line:1:                  ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { for (i = 1;\nawk: cmd. line:1:                    ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { for (;;)\nawk: cmd. line:1:                 ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { x = \nawk: cmd. line:2:             ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { print 1 +\nawk: cmd. line:2:                  ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN {\nawk: cmd. line:1:        ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN blocks must have an action part\nawk: cmd. line:1: BEGIN { print 1,\nawk: cmd. line:1:                 ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { print \"a\"\nawk: cmd. line:1:                  ^ unexpected newline or end of string\nawk: cmd. line:3: (END OF FILE)\nawk: cmd. line:3:           ^ source files / command-line arguments must contain complete functions or rules\nawk: cmd. line:3: (END OF FILE)\nawk: cmd. line:3:               ^ source files / command-line arguments must contain complete functions or rules\nawk: cmd. line:2: function f(\nawk: cmd. line:2:            ^ unexpected newline or end of string\nawk: cmd. line:1: function f(a,\nawk: cmd. line:1:              ^ unexpected newline or end of string\nawk: cmd. line:1: function f(a)\nawk: cmd. line:1:              ^ unexpected newline or end of string\nawk: cmd. line:2: function\nawk: cmd. line:2:         ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { do {} \nawk: cmd. line:1:               ^ unexpected newline or end of string\nawk: cmd. line:2: BEGIN { do {} while (\nawk: cmd. line:2:                      ^ unexpected newline or end of string\nawk: cmd. line:1: /a/,\nawk: cmd. line:1:     ^ unexpected newline or end of string\nawk: cmd. line:2: !\nawk: cmd. line:2:  ^ unexpected newline or end of string\nawk: cmd. line:2: (\nawk: cmd. line:2:  ^ unexpected newline or end of string\nawk: cmd. line:2: $\nawk: cmd. line:2:  ^ unexpected newline or end of string\n",
+      "status": 0
+    },
+    {
+      "cmd": "for p in 'BEGIN { print \"a' 'BEGIN { print /a' 'BEGIN { print ) }' 'BEGIN { print 1 2) }' 'BEGIN { if (1) else 2 }' 'BEGIN { x = = 1 }' 'BEGIN { print 1; ; }}' '} BEGIN {' 'BEGIN { else }' 'BEGIN { getline < }' 'BEGIN { print > }' 'BEGIN { return }' 'BEGIN { next }' 'function f() { next } BEGIN { f() }' 'BEGIN { break }' 'BEGIN { continue }' 'BEGIN { nextfile }' 'END { next }' 'BEGIN { @ }' 'BEGIN { 1 = 2 }' 'BEGIN { f() = 2 }' 'BEGIN { x++++ }' 'BEGIN { ++x++ }' 'BEGIN { print a b c d( }' 'BEGIN { ` }' 'BEGIN { $ }' 'a b { print }' 'BEGIN print 1' 'END' 'BEGIN { delete }' 'BEGIN { delete f() }' 'BEGIN { print length }' 'BEGIN { print substr(\"a\") }' 'BEGIN { print substr(\"a\", 1, 2, 3) }' 'BEGIN { print index(\"a\") }' 'BEGIN { print nosuch(1) }'; do awk \"$p\"; done; true",
+      "stdout": "0\n",
+      "stderr": "awk: cmd. line:1: BEGIN { print \"a\nawk: cmd. line:1:               ^ unterminated string\nawk: cmd. line:1: BEGIN { print /a\nawk: cmd. line:1:                ^ unterminated regexp\nawk: cmd. line:1: BEGIN { print ) }\nawk: cmd. line:1:               ^ syntax error\nawk: cmd. line:1: BEGIN { print 1 2) }\nawk: cmd. line:1:                  ^ syntax error\nawk: cmd. line:1: BEGIN { if (1) else 2 }\nawk: cmd. line:1:                ^ syntax error\nawk: cmd. line:1: BEGIN { x = = 1 }\nawk: cmd. line:1:             ^ syntax error\nawk: cmd. line:1: BEGIN { print 1; ; }}\nawk: cmd. line:1:                     ^ syntax error\nawk: cmd. line:1: } BEGIN {\nawk: cmd. line:1: ^ syntax error\nawk: cmd. line:1: BEGIN { else }\nawk: cmd. line:1:         ^ syntax error\nawk: cmd. line:1: BEGIN { getline < }\nawk: cmd. line:1:                   ^ syntax error\nawk: cmd. line:1: BEGIN { print > }\nawk: cmd. line:1:                 ^ syntax error\nawk: cmd. line:1: BEGIN { return }\nawk: cmd. line:1:         ^ `return' used outside function context\nawk: cmd. line:1: error: `next' used in BEGIN action\nawk: cmd. line:1: fatal: `next' cannot be called from a `BEGIN' rule\nawk: cmd. line:1: error: `break' is not allowed outside a loop or switch\nawk: cmd. line:1: error: `continue' is not allowed outside a loop\nawk: cmd. line:1: error: `nextfile' used in BEGIN action\nawk: cmd. line:1: error: `next' used in END action\nawk: cmd. line:1: BEGIN { @ }\nawk: cmd. line:1:           ^ syntax error\nawk: cmd. line:1: BEGIN { 1 = 2 }\nawk: cmd. line:1:           ^ syntax error\nawk: cmd. line:1: BEGIN { f() = 2 }\nawk: cmd. line:1:             ^ syntax error\nawk: cmd. line:1: BEGIN { x++++ }\nawk: cmd. line:1:               ^ syntax error\nawk: cmd. line:1: BEGIN { ++x++ }\nawk: cmd. line:1:               ^ syntax error\nawk: cmd. line:1: BEGIN { print a b c d( }\nawk: cmd. line:1:                        ^ syntax error\nawk: cmd. line:1: BEGIN { ` }\nawk: cmd. line:1:         ^ invalid char '`' in expression\nawk: cmd. line:1: BEGIN { $ }\nawk: cmd. line:1:           ^ syntax error\nawk: cmd. line:1: BEGIN print 1\nawk: cmd. line:1:       ^ syntax error\nawk: cmd. line:1: END blocks must have an action part\nawk: cmd. line:1: BEGIN { delete }\nawk: cmd. line:1:                ^ syntax error\nawk: cmd. line:1: BEGIN { delete f() }\nawk: cmd. line:1:                ^ syntax error\nawk: cmd. line:1: BEGIN { print substr(\"a\") }\nawk: cmd. line:1:                         ^ 1 is invalid as number of arguments for substr\nawk: cmd. line:1: BEGIN { print substr(\"a\", 1, 2, 3) }\nawk: cmd. line:1:                                  ^ 4 is invalid as number of arguments for substr\nawk: cmd. line:1: BEGIN { print index(\"a\") }\nawk: cmd. line:1:                        ^ 1 is invalid as number of arguments for index\nawk: cmd. line:1: fatal: function `nosuch' not defined\n",
+      "status": 0
+    },
+    {
+      "cmd": "for p in 'BEGIN { f = 1 } function f() { return 1 }' 'function f() { return 1 } BEGIN { f = 1 }' 'function f(f) { return 1 }' 'function f(a, b, a) { return 1 }' 'function f(NR) { return 1 }' 'function NR() { return 1 }' 'function length() { return 1 }' 'function f() { return 1 } function f() { return 2 }' 'function f(a) { return a() }' 'function f(a) { return 1 } BEGIN { print f (1) }' 'function f(a) { return 1 } BEGIN { print f(1, 2) }' 'function f(a) { a[1] = 1 } BEGIN { x = 1; f(x) }' 'function f(a) { return a } BEGIN { x[1] = 1; print f(x) }' 'BEGIN { x[1] = 1; print x }' 'BEGIN { x = 1; x[1] = 1 }' 'BEGIN { x[1] = 1; x = 1 }' 'BEGIN { print f }  function f() { return 1 }' 'function f(a) { f = 1 }' 'BEGIN { split(\"a\", x); print x + 1 }' 'BEGIN { NR[1] = 1 }' 'BEGIN { print length(x); x[1] = 1; print length(x) }' 'func f(x) { return x * 2 } BEGIN { print f(2) }'; do echo \"$p\"; awk \"$p\"; done; true",
+      "stdout": "BEGIN { f = 1 } function f() { return 1 }\nfunction f() { return 1 } BEGIN { f = 1 }\nfunction f(f) { return 1 }\nfunction f(a, b, a) { return 1 }\nfunction f(NR) { return 1 }\nfunction NR() { return 1 }\nfunction length() { return 1 }\nfunction f() { return 1 } function f() { return 2 }\nfunction f(a) { return a() }\nfunction f(a) { return 1 } BEGIN { print f (1) }\nfunction f(a) { return 1 } BEGIN { print f(1, 2) }\n1\nfunction f(a) { a[1] = 1 } BEGIN { x = 1; f(x) }\nfunction f(a) { return a } BEGIN { x[1] = 1; print f(x) }\nBEGIN { x[1] = 1; print x }\nBEGIN { x = 1; x[1] = 1 }\nBEGIN { x[1] = 1; x = 1 }\nBEGIN { print f }  function f() { return 1 }\nfunction f(a) { f = 1 }\nBEGIN { split(\"a\", x); print x + 1 }\nBEGIN { NR[1] = 1 }\nBEGIN { print length(x); x[1] = 1; print length(x) }\n0\nfunc f(x) { return x * 2 } BEGIN { print f(2) }\n4\n",
+      "stderr": "awk: cmd. line:1: error: function name `f' previously defined\nawk: cmd. line:1: error: function `f' called with space between name and `(',\nor used as a variable or an array\nawk: cmd. line:1: error: function `f': cannot use function name as parameter name\nawk: cmd. line:1: error: function `f': parameter #3, `a', duplicates parameter #1\nawk: cmd. line:1: error: function `f': parameter `NR': POSIX disallows using a special variable as a function parameter\nawk: cmd. line:1: error: function name `NR' previously defined\nawk: cmd. line:1: function length() { return 1 }\nawk: cmd. line:1:          ^ `length' is a built-in function, it cannot be redefined\nawk: cmd. line:1: error: function name `f' previously defined\nawk: cmd. line:1: error: attempt to use non-function `a' in function call\nawk: cmd. line:1: error: function `f' called with space between name and `(',\nor used as a variable or an array\nawk: cmd. line:1: warning: function `f' called with more arguments than declared\nawk: cmd. line:1: fatal: attempt to use scalar parameter `a' as an array\nawk: cmd. line:1: fatal: attempt to use array `a (from x)' in a scalar context\nawk: cmd. line:1: fatal: attempt to use array `x' in a scalar context\nawk: cmd. line:1: fatal: attempt to use scalar `x' as an array\nawk: cmd. line:1: fatal: attempt to use array `x' in a scalar context\nawk: cmd. line:1: error: function name `f' previously defined\nawk: cmd. line:1: error: function `f' called with space between name and `(',\nor used as a variable or an array\nawk: cmd. line:1: fatal: attempt to use array `x' in a scalar context\nawk: cmd. line:1: fatal: attempt to use scalar `NR' as an array\nawk: cmd. line:1: fatal: attempt to use scalar `x' as an array\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v x=1 'BEGIN { print ('; awk -v x=1 'BEGIN { print $1'; awk -v x=1 'function x() { return 1 }'; awk -v 'f=3' 'function g(f) { return f } BEGIN { print g(1), f }'; printf 'BEGIN {\\n  x = (1\\n' > p1; awk -f p1; printf 'BEGIN {\\n  x = 1' > p2; awk -f p2; printf 'BEGIN {\\n  x = (1' > p3; awk -f p3; printf 'BEGIN {\\n  x = 1 }\\n}\\n' > p4; awk -f p4; printf 'BEGIN {\\n  x = \"a\\n  y = 2 }\\n' > p5; awk -f p5",
+      "stdout": "1 3\n",
+      "stderr": "awk: cmd. line:2: BEGIN { print (\nawk: cmd. line:2:                ^ unexpected newline or end of string\nawk: cmd. line:1: BEGIN { print $1\nawk: cmd. line:1:                 ^ unexpected newline or end of string\nawk: cmd. line:1: error: function name `x' previously defined\nawk: p1:3:   x = (1\nawk: p1:3:         ^ unexpected newline or end of string\nawk: p2:2: (END OF FILE)\nawk: p2:2:       ^ source files / command-line arguments must contain complete functions or rules\nawk: p3:3: (END OF FILE)\nawk: p3:3:        ^ source files / command-line arguments must contain complete functions or rules\nawk: p4:3: }\nawk: p4:3: ^ syntax error\nawk: p5:2:   x = \"a\nawk: p5:2:       ^ unterminated string\n",
+      "status": 1
+    },
+    {
+      "cmd": "awk 'BEGIN { print \"\\u1fffff\" \"|\" \"\\u200000\" \"|\" \"\\u3ffffff\" \"|\" \"\\u7fffffff\" \"|\" \"\\udfff\" \"|\" \"\\ue000\" \"|\" \"\\u10ffff\" }' | cat -v",
+      "stdout": "M-wM-?M-?M-?|M-xM-^HM-^@M-^@M-^@|M-{M-?M-?M-?M-?|M-}M-?M-?M-?M-?M-?|?|M-nM-^@M-^@|M-tM-^OM-?M-?\n",
+      "stderr": "awk: cmd. line:1: warning: invalid `\\u' escape sequence\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{ print $1 }' x=1 words.txt; awk '{ print $1 }' words.txt x=1 missing; awk '{ print $1 }' words.txt 'x y=1'; awk 'END { print x }' x=1 words.txt x=2; awk 'BEGIN { print x } END { print x }' x=1 < words.txt; awk '{ print $1 }' x=1 missing; awk '{ print $1 }' 'FS=[' words.txt; awk '{ print $1 }' words.txt 'FS=[' words.txt",
+      "stdout": "one\nfour\nfive\n\nnine\none\nfour\nfive\n\nnine\none\nfour\nfive\n\nnine\n2\n\n1\none two  three\n\tfour\nfive six seven eight\n\n  nine\none\nfour\nfive\n\nnine\none two  three\n\tfour\nfive six seven eight\n\n  nine\n",
+      "stderr": "awk: fatal: cannot open file `missing' for reading: No such file or directory\nawk: fatal: cannot open file `x y=1' for reading: No such file or directory\nawk: fatal: cannot open file `missing' for reading: No such file or directory\n",
       "status": 0
     }
   ]

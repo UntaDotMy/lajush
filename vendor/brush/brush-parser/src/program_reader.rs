@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 use std::io::BufRead;
+use std::sync::Arc;
 
 use crate::parser::{ParserOptions, peg};
-use crate::source::SourcePosition;
+use crate::plain;
+use crate::source::{SourcePosition, SourceSpan};
 use crate::tokenizer::{Subscripts, Token, TokenEndReason, Tokenizer, TokenizerError, Tokens};
 use crate::{ParseError, ast};
 
@@ -77,6 +79,12 @@ impl<R: BufRead> ProgramReader<R> {
         &text[..self.lines.len().min(text.len())]
     }
 
+    /// Returns the number of the last line that was read.
+    pub const fn last_line(&self) -> usize {
+        let is_between_lines = self.at.column == 1 && self.at.line > 1;
+        self.at.line - is_between_lines as usize
+    }
+
     /// Returns the next complete command (the commands of one or more whole lines), as a program
     /// of its own; `None` at the end of the text, and after an error.
     ///
@@ -92,6 +100,10 @@ impl<R: BufRead> ProgramReader<R> {
         self.lines.start = self.lines.end;
         self.apply(options, aliases);
         self.forget_parsed();
+        if let Some(command) = self.read_plain_command() {
+            self.lines.end = self.at.byte_offset;
+            return Some(Ok(command));
+        }
         let command = self.read_command();
         let end = match &command {
             Some(Ok(_)) => self.end_of_line(self.next),
@@ -133,6 +145,35 @@ impl<R: BufRead> ProgramReader<R> {
                 self.source.start + line.map_or(0, |newline| newline + 1)
             }
             None => self.at.byte_offset,
+        }
+    }
+
+    /// Reads the next command where it's a line that needs no grammar, and passes over the empty
+    /// lines before it. Returns nothing where it isn't, with nothing of the line taken.
+    fn read_plain_command(&mut self) -> Option<ast::Program> {
+        let is_between_lines = self.aliases.is_empty()
+            && self.end.is_none()
+            && self.names.open == 0
+            && self.tokens[self.next..].iter().all(is_newline);
+        if !is_between_lines {
+            return None;
+        }
+        loop {
+            let end = self.source.line_from(self.at.byte_offset)?;
+            let line = self.at.byte_offset - self.source.start..end - self.source.start;
+            let read = plain::read(&self.source.text[line], &self.at, &self.options)?;
+            self.next = self.tokens.len();
+            self.at = SourcePosition {
+                byte_offset: end + 1,
+                line: self.at.line + 1,
+                column: 1,
+            };
+            if let plain::Line::Commands(command) = read {
+                return Some(ast::Program {
+                    complete_commands: vec![command],
+                    unended_here_docs: vec![],
+                });
+            }
         }
     }
 
@@ -195,7 +236,8 @@ impl<R: BufRead> ProgramReader<R> {
                     let end = self.end_of_line(self.next + error.location + 1);
                     // Bash reads no further than the error.
                     self.unended_here_docs.clear();
-                    let error = crate::error::convert_peg_parse_error(&error, tokens.tokens);
+                    let mut error = crate::error::convert_peg_parse_error(&error, tokens.tokens);
+                    self.show_line(&mut error);
                     let is_at_end = self.end.is_some();
                     let error = self.fail(error, end);
                     self.can_go_on = !is_at_end;
@@ -207,13 +249,53 @@ impl<R: BufRead> ProgramReader<R> {
 
             match self.end.take() {
                 None => self.read_line(),
+                // As in bash, the last line has an end, which can't stand everywhere.
+                Some(Ok(())) if !self.tokens.last().is_some_and(is_newline) => {
+                    self.end_last_line();
+                    self.end = Some(Ok(()));
+                }
                 Some(Ok(())) => {
                     let end = self.source.end_of_line();
-                    return Some(self.fail(ParseError::ParsingAtEndOfInput, end));
+                    let line = self.end_position().line;
+                    let mut error = crate::error::at_end(tokens.tokens, line);
+                    self.show_line(&mut error);
+                    return Some(self.fail(error, end));
                 }
                 Some(Err(error)) => return Some(self.fail(error, self.source.end_of_line())),
             }
         }
+    }
+
+    /// Returns where the text ends that has been read, in a line of its own.
+    fn end_position(&self) -> SourcePosition {
+        let from = self.at.byte_offset.saturating_sub(self.source.start);
+        let rest = self.source.text.get(from..).unwrap_or_default();
+        let newlines = rest.split(|&byte| byte == b'\n').count() - 1;
+        let has_open_line = rest.last().is_some_and(|&byte| byte != b'\n');
+        SourcePosition {
+            byte_offset: self.source.start + self.source.text.len(),
+            line: self.at.line + newlines + usize::from(has_open_line),
+            column: 1,
+        }
+    }
+
+    /// Adds the end of a line that the text ends without.
+    fn end_last_line(&mut self) {
+        let after = Arc::new(self.end_position());
+        let at = Arc::new(SourcePosition {
+            line: after.line.saturating_sub(1).max(1),
+            ..(*after).clone()
+        });
+        let location = SourceSpan {
+            start: Arc::clone(&at),
+            end: at,
+        };
+        self.tokens.push(Token::Operator("\n".to_owned(), location));
+    }
+
+    /// Adds the line of the text that an error is in to the error.
+    fn show_line(&self, error: &mut ParseError) {
+        error.show_line(&self.source.text, self.source.start);
     }
 
     /// Goes on with the line after the one that an error was in, as an interactive shell does.
@@ -303,6 +385,44 @@ impl<R: BufRead> ProgramReader<R> {
         self.source.forget(start.min(self.lines.start));
     }
 
+    /// Returns the error that the text can't be read as tokens for.
+    ///
+    /// # Arguments
+    ///
+    /// * `inner` - What the tokenizer says.
+    /// * `position` - Where it was by then.
+    fn tokenizing_error(
+        &self,
+        inner: TokenizerError,
+        position: Option<SourcePosition>,
+    ) -> ParseError {
+        let token = match &inner {
+            TokenizerError::MissingHereTag(token) if token != "\n" => token.clone(),
+            TokenizerError::MissingHereTag(_) | TokenizerError::MissingHereTagAtEndOfInput => {
+                "newline".to_owned()
+            }
+            TokenizerError::UnterminatedCommandSubstitution => {
+                let position = Some(self.end_position());
+                return ParseError::Tokenizing { inner, position };
+            }
+            _ => {
+                let mut error = ParseError::of_tokenizer(inner, position);
+                self.show_line(&mut error);
+                return error;
+            }
+        };
+        let position = position.unwrap_or_default();
+        let mut error = ParseError::UnexpectedToken(Box::new(crate::error::UnexpectedToken {
+            token,
+            end: position.byte_offset,
+            position,
+            line: None,
+            in_test: None,
+        }));
+        self.show_line(&mut error);
+        error
+    }
+
     /// Reads the tokens of a line, or of more where a here-document or a quotation goes on. The
     /// lines after it may be for a command to read.
     fn read_line(&mut self) {
@@ -312,6 +432,7 @@ impl<R: BufRead> ProgramReader<R> {
             &self.options.tokenizer_options(),
             self.at.clone(),
         );
+        tokenizer.check_substitutions(&self.options);
         loop {
             let read = next_token(&mut tokenizer, &self.aliases, &self.names);
             self.unended_here_docs
@@ -319,10 +440,8 @@ impl<R: BufRead> ProgramReader<R> {
             let (token, is_last) = match read {
                 Ok(read) => read,
                 Err(inner) => {
-                    self.end = Some(Err(ParseError::Tokenizing {
-                        inner,
-                        position: tokenizer.current_location(),
-                    }));
+                    let position = tokenizer.current_location();
+                    self.end = Some(Err(self.tokenizing_error(inner, position)));
                     return;
                 }
             };
@@ -363,7 +482,7 @@ pub(crate) fn read_tokens<R: ?Sized + BufRead>(
 ) -> Result<Vec<Token>, TokenizerError> {
     let mut tokens = vec![];
     loop {
-        tokenizer.expect_subscripts(names.subscripts());
+        names.tell(tokenizer);
         let result = tokenizer.next_token()?;
         if let Some(token) = result.token {
             names.pass(&token, tokens.last());
@@ -393,7 +512,7 @@ fn next_token<R: ?Sized + BufRead>(
     loop {
         let is_next_to_alias = tokenizer.leave_aliases()?;
         let used: Vec<String> = tokenizer.aliases_in_use().map(str::to_owned).collect();
-        tokenizer.expect_subscripts(names.subscripts());
+        names.tell(tokenizer);
         let result = tokenizer.next_token()?;
         let is_last = matches!(result.reason, TokenEndReason::EndOfInput);
         let Some(token) = result.token else {
@@ -448,6 +567,8 @@ pub(crate) struct CommandNames {
     is_in_array: bool,
     /// Whether the text is in a `[[ … ]]`.
     is_in_test: bool,
+    /// Whether the next word is a regular expression.
+    is_regex_next: bool,
     /// The `case` commands the text is in.
     cases: Vec<Case>,
     /// How many compound commands have begun and not ended, but for those in parentheses.
@@ -463,6 +584,7 @@ impl Default for CommandNames {
             parentheses: 0,
             is_in_array: false,
             is_in_test: false,
+            is_regex_next: false,
             cases: vec![],
             open: 0,
         }
@@ -493,6 +615,15 @@ impl CommandNames {
             && !matches!(self.cases.last(), Some(Case::Patterns))
     }
 
+    /// Whether a `((…))` can come next: a command, or what's to be done before and after each turn of
+    /// a `for`.
+    fn can_be_arithmetic(&self) -> bool {
+        self.targets == 0
+            && self.parentheses == 0
+            && !self.is_in_test
+            && !matches!(self.cases.last(), Some(Case::Subject | Case::Patterns))
+    }
+
     /// Where a subscript can stand in the next word.
     fn subscripts(&self) -> Subscripts {
         if self.is_in_array && self.parentheses > 0 {
@@ -504,6 +635,17 @@ impl CommandNames {
         }
     }
 
+    /// Tells a tokenizer what can come next.
+    ///
+    /// # Arguments
+    ///
+    /// * `tokenizer` - The tokenizer.
+    fn tell<R: ?Sized + BufRead>(&self, tokenizer: &mut Tokenizer<'_, R>) {
+        tokenizer.expect_subscripts(self.subscripts());
+        tokenizer.expect_arithmetic(self.can_be_arithmetic());
+        tokenizer.expect_regex(self.is_regex_next);
+    }
+
     /// Goes on past a token.
     ///
     /// # Arguments
@@ -511,6 +653,9 @@ impl CommandNames {
     /// * `token` - The token.
     /// * `last` - The one before it.
     fn pass(&mut self, token: &Token, last: Option<&Token>) {
+        self.is_regex_next = self.is_in_test
+            && matches!(token, Token::Word(word, _) if word == "=~")
+            && matches!(last, Some(Token::Word(word, _)) if word != "[[");
         let touching = last.filter(|last| are_adjacent(last, token));
         match token {
             Token::Operator(operator, _) => self.pass_operator(operator, touching),
@@ -573,6 +718,9 @@ impl CommandNames {
     fn pass_word(&mut self, word: &str) {
         if self.targets > 0 {
             self.targets -= 1;
+            return;
+        }
+        if self.parentheses > 0 {
             return;
         }
         if self.is_in_test {
@@ -669,6 +817,27 @@ impl<R> Source<R> {
     }
 }
 
+impl<R: BufRead> Source<R> {
+    /// Reads up to the end of a line, and returns where that is; nothing if the text ends before,
+    /// or can't be read.
+    ///
+    /// # Arguments
+    ///
+    /// * `start` - Where the line starts.
+    fn line_from(&mut self, start: usize) -> Option<usize> {
+        self.read = start;
+        loop {
+            let from = self.read;
+            let more = self.fill_buf().ok().filter(|more| !more.is_empty())?;
+            let newline = more.iter().position(|&byte| byte == b'\n');
+            if let Some(newline) = newline {
+                return Some(from + newline);
+            }
+            self.read = from + more.len();
+        }
+    }
+}
+
 impl<R: BufRead> std::io::Read for Source<R> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         let count = self.fill_buf()?.read(into)?;
@@ -733,6 +902,117 @@ mod tests {
         }
     }
 
+    /// What the lines of a test are put together from.
+    const PIECES: &[&str] = &[
+        "echo",
+        "a",
+        "if",
+        "}",
+        "time",
+        "x=1",
+        "a+=b",
+        "$x",
+        "\"$x y\"",
+        "'q s'",
+        "\\;",
+        "[",
+        "]",
+        "a[1]",
+        "${x}",
+        "${#x}",
+        "${a[0]:-b}",
+        "\"${x%.*}\"",
+        "$?",
+        "$",
+        "$$",
+        ";",
+        "&&",
+        "||",
+        "|",
+        "#c",
+        " ",
+        "\t",
+        "  ",
+        "*.txt",
+        "~/a",
+        "-n",
+        "=",
+        "!",
+        "{a,b}",
+        "\"\\\"\"",
+        "1",
+        "a#b",
+        "%s",
+        "''",
+        "\"\"",
+        "&",
+        ">f",
+        "$(",
+        "\\",
+        "[[",
+        "é",
+    ];
+
+    /// Lines that need no grammar are read as it reads them, by the same trees, places included.
+    #[test]
+    fn plain_lines_are_what_the_grammar_makes_of_them() {
+        let options = ParserOptions::default();
+        let start = SourcePosition {
+            byte_offset: 0,
+            line: 1,
+            column: 1,
+        };
+        // Two texts that differ are told by the line.
+        let check = |line: &str| {
+            let plain = plain::read(line.as_bytes(), &start, &options)?;
+            let mut reader = ProgramReader::new(line.as_bytes());
+            let by_grammar = match reader.read_command() {
+                None => None,
+                Some(Ok(mut program)) => program.complete_commands.pop(),
+                Some(Err(error)) => return Some(format!("{line:?} is wrong: {error:?}")),
+            };
+            let plain = match plain {
+                plain::Line::Empty => None,
+                plain::Line::Commands(commands) => Some(commands),
+            };
+            (plain != by_grammar).then(|| format!("{line:?}: {plain:?} != {by_grammar:?}"))
+        };
+        // Every line of up to three pieces, and longer ones that a simple sequence of numbers picks.
+        let mut lines: Vec<String> = PIECES.iter().map(|&piece| piece.to_owned()).collect();
+        for first in PIECES {
+            for second in PIECES {
+                lines.push(format!("{first}{second}"));
+                lines.push(format!("{first} {second}"));
+                for third in PIECES {
+                    lines.push(format!("{first} {second}{third}"));
+                }
+            }
+        }
+        let mut number = 1_u64;
+        for _ in 0..20_000 {
+            let mut line = String::new();
+            for _ in 0..12 {
+                number = number
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let piece = usize::try_from(number >> 33).unwrap_or(0) % PIECES.len();
+                line.push_str(PIECES[piece]);
+                line.push_str(if number >> 60 < 9 { " " } else { "" });
+            }
+            lines.push(line);
+        }
+        let wrong: Vec<String> = lines
+            .iter()
+            .filter_map(|line| check(line))
+            .take(5)
+            .collect();
+        assert_eq!(wrong, Vec::<String>::new());
+        let plain = lines
+            .iter()
+            .filter(|line| plain::read(line.as_bytes(), &start, &options).is_some());
+        assert!(plain.count() > 10_000);
+    }
+
     #[test]
     fn a_command_has_its_lines() {
         for (text, lines) in [
@@ -760,19 +1040,19 @@ mod tests {
         for (text, commands) in [
             (
                 "a\n)(\nb",
-                &["a", "error: syntax error at line 2 col 1"][..],
+                &["a", "error: syntax error near unexpected token `)'\n`)('"][..],
             ),
-            ("a; )(", &["error: syntax error at line 1 col 4"]),
+            (
+                "a; )(",
+                &["error: syntax error near unexpected token `)'\n`a; )('"],
+            ),
             (
                 "a\nif b; then c",
-                &["a", "error: syntax error at end of input"],
+                &["a", "error: syntax error: unexpected end of file"],
             ),
             (
                 "a\nb 'c",
-                &[
-                    "a",
-                    "error: unterminated single quote at 2,3 (detected near line 2 col 5)",
-                ],
+                &["a", "error: unexpected EOF while looking for matching `''"],
             ),
         ] {
             assert_eq!(read(text, &[]), commands, "{text}");

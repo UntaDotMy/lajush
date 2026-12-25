@@ -61,6 +61,41 @@ pub trait ErrorFormatter: Clone + Default + Send + Sync + 'static {
         let _ = shell;
         std::format!("error: {error:#}\n")
     }
+
+    /// Returns what stands before a message of the shell or of one of its built-ins: where it's
+    /// about, with what separates that from the message. Only a line that is given is told of,
+    /// and only in a script's file.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `line` - The line of what the shell runs, if that isn't the one of what runs now.
+    fn place(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+        line: Option<usize>,
+    ) -> String {
+        line.and_then(|line| shell.call_stack().place_of_line(line))
+            .map_or_else(String::new, |(file, line)| {
+                std::format!("{file}: line {line}: ")
+            })
+    }
+
+    /// Returns what the shell says of a command or a job that a signal ended, with what ends
+    /// the line.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `job` - The command or job.
+    fn ending(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+        job: &crate::endings::EndedJob,
+    ) -> String {
+        let _ = shell;
+        job.short_text() + "\n"
+    }
 }
 
 /// Default shell error behavior implementation.
@@ -128,6 +163,32 @@ pub trait ProcessLauncher: Clone + Default + Send + Sync + 'static {
     /// program as a child, and the shell ends after it.
     fn replaces_process(&self) -> bool {
         true
+    }
+
+    /// Returns whether the last program that the shell runs may take the shell's place in its
+    /// process, through [`Self::give_way`]. By default it may where [`Self::exec`] replaces it.
+    fn gives_way(&self) -> bool {
+        self.replaces_process()
+    }
+
+    /// Has the last program that the shell runs take the shell's place. The error is why it
+    /// couldn't; a process means that it was started as a child instead. By default this is
+    /// [`Self::exec`].
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - The program.
+    /// * `command` - The command that runs it.
+    /// * `is_asked` - Whether that is `exec`, which asks for the shell's place. A host may also
+    ///   start a program that merely is the last one as a child.
+    fn give_way(
+        &self,
+        request: LaunchRequest,
+        command: &str,
+        is_asked: bool,
+    ) -> Result<ChildProcess, std::io::Error> {
+        let _ = (command, is_asked);
+        Err(self.exec(request))
     }
 
     /// Returns whether the shell's process has work that would end with it, such as a process

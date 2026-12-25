@@ -124,3 +124,4 @@ printf '%b' 'AAAA\0AAAA' | base64 -d | od -c; echo ${PIPESTATUS[1]}
 printf '%b' 'AAAA\0AAAA' | base64 -di | od -c; echo ${PIPESTATUS[1]}
 printf '%b' 'YWJj\r\n' | base64 -d | od -c; echo ${PIPESTATUS[1]}
 printf '%b' 'YWJj\r\n' | base64 -di | od -c; echo ${PIPESTATUS[1]}
+base64 a:b

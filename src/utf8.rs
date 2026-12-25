@@ -15,6 +15,8 @@ pub(crate) enum Chars {
     Bytes,
     /// As `Utf8`, for a text that holds such bytes as stand-ins, which are characters like any other.
     Text,
+    /// As `Utf8`, for a text that holds such bytes as stand-ins.
+    Strict,
     /// As `Bytes`, for a text that holds every byte past ASCII as a stand-in.
     TextOfBytes,
 }
@@ -46,7 +48,7 @@ impl Chars {
 
     /// Whether the text searched holds stand-ins.
     pub(crate) fn stand_in(self) -> bool {
-        matches!(self, Chars::Text | Chars::TextOfBytes)
+        matches!(self, Chars::Text | Chars::Strict | Chars::TextOfBytes)
     }
 }
 

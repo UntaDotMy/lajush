@@ -254,9 +254,7 @@ pub fn prepare(command: &mut Command) {
     }
 }
 
-/// Ends this process's whole session once its parent has ended: the
-/// server that owned this process's job is gone, and on Windows closing the
-/// job would have ended everything in it. Checked every `every`.
+/// Ends this process's whole session once its parent has ended: the server that owned this process's job is gone, and on Windows closing the job would have ended everything in it. On Linux this process's other threads are over before anything is killed: a shell that goes on when its program is ended would run the next command. Checked every `every`. @param every: how often to look.
 pub fn watch_parent(every: Duration) {
     // SAFETY: no preconditions.
     let parent = unsafe { libc::getppid() };
@@ -265,9 +263,10 @@ pub fn watch_parent(every: Duration) {
             std::thread::sleep(every);
             // SAFETY: no preconditions.
             if unsafe { libc::getppid() } != parent {
-                // SAFETY: no preconditions.
-                end_session(unsafe { libc::getsid(0) });
-                std::process::exit(1);
+                #[cfg(target_os = "linux")]
+                crate::forked::end_session();
+                #[cfg(not(target_os = "linux"))]
+                end_own_session();
             }
         }
     });
@@ -280,89 +279,49 @@ pub fn end_own_session() -> ! {
     std::process::exit(1)
 }
 
-/// Kills every process of `session` but this one, again until none is left
-/// or [`TERMINATE_FOR`] has passed.
+/// Kills every process of a session but this one, and those below them that left it, and waits until all are gone or [`TERMINATE_FOR`] has passed.
+/// All of them are stopped first, so that none sees another's end and goes on to its next step, and until a look finds no other: one that was just starting a process may have done so after it was seen. A process that is stopped starts none, and stays the parent by which what left the session is found. One that is killed is gone within microseconds, so the wait begins with a short turn. @param session: its number.
 fn end_session(session: i32) {
     // SAFETY: no preconditions.
-    let (me, my_group) = unsafe { (libc::getpid(), libc::getpgid(0)) };
-    let until = Instant::now() + TERMINATE_FOR;
-    // Looked at before anything is killed: a process whose parent dies
-    // first moves to init and could no longer be found below the session.
-    // Ending the leader first broke this — its nested-session descendants
-    // were reparented out of reach before the scan ran — so the scan
-    // comes first, and only processes it saw are ended by name (the group
-    // kill may also end a process that joined the group after the scan —
-    // see `kill_session`).
-    let mut left: Vec<u32> = in_session(session).unwrap_or_default().into_iter().filter(|&p| p as i32 != me).collect();
-    if left.is_empty() {
-        return;
-    }
-    kill_session(session, my_group, &left);
-    // The kills end what the scan saw. Confirm by those pids alone: a
-    // signalled process dies within microseconds, so a brief spin
-    // usually confirms it, and the clean case costs one scan and a few
-    // stat reads — no second scan, no sleep.
-    let spin_until = Instant::now() + Duration::from_micros(100);
-    loop {
-        if left.iter().all(|&pid| pid_gone(pid)) {
-            return;
+    let (me, is_in_it) = unsafe { (std::process::id(), libc::getpgid(0) == session) };
+    // @param pids: some of the processes. @param signal: what they get, with the session's first group.
+    let send = |pids: &[u32], signal: libc::c_int| {
+        if !is_in_it {
+            // SAFETY: plain arguments; a group that is gone gives an error.
+            unsafe { libc::kill(-session, signal) };
         }
-        if Instant::now() >= spin_until {
+        for &pid in pids {
+            // SAFETY: as above.
+            unsafe { libc::kill(pid.cast_signed(), signal) };
+        }
+    };
+    let until = Instant::now() + TERMINATE_FOR;
+    let mut known: Vec<u32> = Vec::new();
+    while Instant::now() < until {
+        let mut new = in_session(session).unwrap_or_default();
+        new.retain(|pid| *pid != me && !known.contains(pid));
+        if new.is_empty() {
             break;
         }
-        std::hint::spin_loop();
+        send(&new, libc::SIGSTOP);
+        known.append(&mut new);
     }
-    // One of them may still be alive: sleep, then one bounded rescan, to
-    // catch anything created after the first scan or reparented since.
-    // What it finds is ended the same way; afterwards the known pids are
-    // checked again until they are gone or the deadline passes.
+    if known.is_empty() {
+        return;
+    }
+    send(&known, libc::SIGKILL);
+    let turn_until = Instant::now() + Duration::from_micros(100);
     let mut wait = FIRST_LOOK;
-    let mut rescanned = false;
-    loop {
-        if Instant::now() >= until {
-            return;
-        }
-        pause(&mut wait);
-        if left.iter().all(|&pid| pid_gone(pid)) {
-            return;
-        }
-        if !rescanned {
-            rescanned = true;
-            let again: Vec<u32> = in_session(session).unwrap_or_default().into_iter().filter(|&p| p as i32 != me).collect();
-            if again.is_empty() {
-                return;
-            }
-            kill_session(session, my_group, &again);
-            left.extend(again.iter().copied());
+    while !known.iter().all(|&pid| pid_gone(pid)) && Instant::now() < until {
+        if Instant::now() < turn_until {
+            std::hint::spin_loop();
+        } else {
+            pause(&mut wait);
         }
     }
 }
 
-/// Ends the session's first group (unless this process is in it) and
-/// every process `pids` names. The named pids are only ones a scan saw
-/// while the tree was intact: a leader already ended, whose id may since
-/// have been reused by another process, is not among them, so it is never
-/// ended by name. The group kill is the exception to "only what the scan
-/// saw": it also ends a process that joined the group after the scan —
-/// that process is in the session's group, so it is in the job either way.
-fn kill_session(session: i32, my_group: i32, pids: &[u32]) {
-    // The session's first group at once, unless this process is in it
-    // (it would end before the rest).
-    if my_group != session {
-        // SAFETY: plain arguments; a group that is gone gives an error.
-        unsafe { libc::kill(-session, libc::SIGKILL) };
-    }
-    for &pid in pids {
-        // SAFETY: plain arguments.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-    }
-}
-
-/// Whether `pid` is gone: no such process, or ended and not yet waited
-/// for. A zombie is gone for our purpose — it holds nothing and runs
-/// nothing; its parent reaps it. (A pid since reused by another process
-/// reads as alive here; the rescan in [`end_session`], which only counts
-/// processes below this session, is the arbiter then.)
+/// Whether a process is gone: there is none, or it ended and is not yet waited for. A zombie is gone for our purpose: it holds nothing and runs nothing; its parent reaps it. @param pid: the process.
 fn pid_gone(pid: u32) -> bool {
     proc_stat_light(pid).is_none_or(|s| s.zombie)
 }
@@ -891,12 +850,11 @@ pub fn resume_process(pid: u32) {
     }
 }
 
-/// Ends every process in `pids`.
+/// Ends every process in `pids`, once all of them are stopped: none sees another's end and goes on to its next step.
 /// @param pids: processes to end.
 pub fn kill_processes(pids: &[u32]) {
-    for &pid in pids {
-        kill_process(pid);
-    }
+    pids.iter().for_each(|&pid| stop_process(pid));
+    pids.iter().for_each(|&pid| kill_process(pid));
 }
 
 /// Running processes in `session` and their nested-session descendants.
@@ -1280,6 +1238,43 @@ pub fn with_descendants(mut found: Vec<u32>) -> Vec<u32> {
         looked_at += 1;
         let below: Vec<u32> = all.iter().filter(|(pid, above)| *above == parent && !found.contains(pid)).map(|(pid, _)| *pid).collect();
         found.extend(below);
+    }
+    found
+}
+
+/// The processor time that a process has used, in nanoseconds. @param pid: the process.
+pub(crate) fn time_used(pid: u32) -> Option<u64> {
+    let mut clock = 0;
+    // SAFETY: `clock` is writable.
+    let found = unsafe { libc::clock_getcpuclockid(pid.cast_signed(), &raw mut clock) };
+    (found == 0).then(|| time_on(clock))
+}
+
+/// The processor time that the other threads of this process have used, in nanoseconds.
+pub(crate) fn time_used_beside() -> u64 {
+    let own = time_on(libc::CLOCK_THREAD_CPUTIME_ID);
+    time_on(libc::CLOCK_PROCESS_CPUTIME_ID).wrapping_sub(own)
+}
+
+/// The time on a clock, in nanoseconds, or 0 if there is no such clock. @param clock: which.
+fn time_on(clock: libc::clockid_t) -> u64 {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `time` is writable.
+    unsafe { libc::clock_gettime(clock, &raw mut time) };
+    time.tv_sec.unsigned_abs().wrapping_mul(1_000_000_000).wrapping_add(time.tv_nsec.unsigned_abs())
+}
+
+/// The processes below this one.
+pub(crate) fn programs() -> Vec<u32> {
+    below(child_pids(std::process::id()))
+}
+
+/// Processes, and those below them. @param found: the processes.
+pub(crate) fn below(mut found: Vec<u32>) -> Vec<u32> {
+    let mut looked_at = 0;
+    while let Some(&parent) = found.get(looked_at) {
+        looked_at += 1;
+        found.extend(child_pids(parent));
     }
     found
 }

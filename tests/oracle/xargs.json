@@ -3,7 +3,7 @@
     "version": "xargs (GNU findutils) 4.11.0",
     "path": "/home/runner/work/_temp/gnu/findutils-4.11.0/xargs/xargs",
     "locale": "C.UTF-8",
-    "commit": "bb8dfae96d3fe5db1bf282cff11cde553c2b0b19"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {

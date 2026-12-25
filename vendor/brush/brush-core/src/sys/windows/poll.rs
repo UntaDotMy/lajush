@@ -121,7 +121,7 @@ pub fn poll_for_input(file: &OpenFile, timeout: Duration) -> std::io::Result<boo
 
 /// What helps to look at what is in a pipe: nothing is needed here.
 #[derive(Default)]
-pub struct Peeker;
+pub struct Peeker(());
 
 /// Copies what is in a pipe, as far as there's room, and leaves it there. Returns how much that is,
 /// or nothing if there is no looking at it.

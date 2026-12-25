@@ -63,6 +63,45 @@ pub(crate) struct MapFileCommand {
 
 brush_winnow_args_adapter::impl_parse_args!(MapFileCommand);
 
+impl MapFileCommand {
+    /// Reads the counts given with options: of lines at most and to pass over, the first index, and
+    /// how many lines a callback is for. Every value given is checked, and the last one is used.
+    /// As in bash, they are of 32 bits. Returns nothing once it has told of a wrong one.
+    ///
+    /// # Arguments
+    ///
+    /// * `context` - The command's context.
+    fn counts(
+        &self,
+        context: &ExecutionContext<'_, impl ShellExtensions>,
+    ) -> Result<Option<[Option<usize>; 4]>, brush_core::Error> {
+        /// The largest number of 32 bits.
+        const MOST: usize = 0xffff_ffff;
+        let mut counts = [None; 4];
+        let asked = [
+            (&self.max_count, 0..=MOST, "invalid line count"),
+            (&self.skip_count, 0..=MOST, "invalid line count"),
+            (&self.origin, 0..=MOST, "invalid array origin"),
+            (
+                &self.callback_group_size,
+                1..=MOST,
+                "invalid callback quantum",
+            ),
+        ];
+        for (count, (words, range, problem)) in counts.iter_mut().zip(asked) {
+            for word in words {
+                *count = numeric::count(word).filter(|count| range.contains(count));
+                if count.is_none() {
+                    let command = &context.command_name;
+                    writeln!(context.complaint(), "{command}: {word}: {problem}")?;
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(counts))
+    }
+}
+
 impl<SE: ShellExtensions> builtins::Builtin<SE> for MapFileCommand {
     type Error = brush_core::Error;
 
@@ -70,31 +109,16 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for MapFileCommand {
         self,
         mut context: ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
-        // Every value given is checked, and the last one is used.
         let command = context.command_name.clone();
-        let mut counts = [None; 4];
-        let asked = [
-            (&self.max_count, 0, "invalid line count"),
-            (&self.skip_count, 0, "invalid line count"),
-            (&self.origin, 0, "invalid array origin"),
-            (&self.callback_group_size, 1, "invalid callback quantum"),
-        ];
-        for (count, (words, least, problem)) in counts.iter_mut().zip(asked) {
-            for word in words {
-                *count = numeric::count(word).filter(|count| *count >= least);
-                if count.is_none() {
-                    writeln!(context.stderr(), "{command}: {word}: {problem}")?;
-                    return Ok(ExecutionResult::general_error());
-                }
-            }
-        }
-        let [most, skipped, origin, group] = counts;
+        let Some([most, skipped, origin, group]) = self.counts(&context)? else {
+            return Ok(ExecutionResult::general_error());
+        };
         let most = most.filter(|most| *most > 0);
         let group = group.unwrap_or(DEFAULT_GROUP);
 
         let name = self.names.first().map_or(DEFAULT_ARRAY, String::as_str);
         if name.is_empty() {
-            writeln!(context.stderr(), "{command}: empty array variable name")?;
+            writeln!(context.complaint(), "{command}: empty array variable name")?;
             return Ok(ExecutionExitCode::InvalidUsage.into());
         }
         if !env::valid_variable_name(name) {
@@ -102,7 +126,10 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for MapFileCommand {
         }
         let var = context.shell.env().get(name);
         if var.is_some_and(|(_, var)| var.value().is_associative_array()) {
-            writeln!(context.stderr(), "{command}: {name}: not an indexed array")?;
+            writeln!(
+                context.complaint(),
+                "{command}: {name}: not an indexed array"
+            )?;
             return Ok(ExecutionResult::general_error());
         }
 

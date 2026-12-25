@@ -3,7 +3,7 @@
     "version": "tail (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tail",
     "locale": "C.UTF-8",
-    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -35,6 +35,12 @@
       "stdout": "==> p1 <==\na\nb\n[1]\n",
       "stderr": "tail: cannot open '-n1' for reading: No such file or directory\n",
       "status": 0
+    },
+    {
+      "cmd": "tail -n1 a:b words.txt",
+      "stdout": "==> words.txt <==\n  nine\n",
+      "stderr": "tail: cannot open 'a:b' for reading: No such file or directory\n",
+      "status": 1
     }
   ]
 }

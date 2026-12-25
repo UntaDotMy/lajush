@@ -376,6 +376,23 @@ impl TrapHandlerConfig {
         self.handlers.is_empty()
     }
 
+    /// Returns whether any handler has commands to run, rather than only ignore its signal.
+    pub(crate) fn has_commands(&self) -> bool {
+        self.handlers
+            .values()
+            .any(|handler| !handler.command.is_empty())
+    }
+
+    /// Returns whether any handler has commands to run that may be due when a program is over, as
+    /// those of the shell's end, of a failure and of signals are.
+    pub(crate) fn has_last_commands(&self) -> bool {
+        self.handlers.iter().any(|(signal, handler)| {
+            !handler.command.is_empty()
+                && !handler.listed_only
+                && !matches!(signal, TrapSignal::Debug | TrapSignal::Return)
+        })
+    }
+
     /// Iterates over the handlers the shell lists, in bash's order; see
     /// [`Self::listed_handler`].
     pub fn iter_handlers(&self) -> impl Iterator<Item = (TrapSignal, &TrapHandler)> {
@@ -409,6 +426,16 @@ impl TrapHandlerConfig {
     /// Returns whether the shell runs a handler for the given signal, or ignores it.
     pub fn handles(&self, signal_type: TrapSignal) -> bool {
         self.get_handler(signal_type).is_some()
+    }
+
+    /// Returns whether a trap was set for the given signal, also one that ignores it.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    pub(crate) fn has_trap(&self, signal: TrapSignal) -> bool {
+        self.get_handler(signal)
+            .is_some_and(|handler| !handler.for_job)
     }
 
     /// Has the shell, a background job, ignore `INT` and `QUIT` until it sets a trap for them.

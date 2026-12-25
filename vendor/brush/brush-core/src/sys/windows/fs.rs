@@ -519,6 +519,40 @@ fn usual_path(real: PathBuf) -> PathBuf {
     }
 }
 
+/// What a shell's directory is where its path doesn't lead to it any more: nothing here.
+#[derive(Clone, Debug, Default)]
+pub struct Place(());
+
+impl Place {
+    /// Keeps hold of a directory.
+    ///
+    /// # Arguments
+    ///
+    /// * `_dir` - Its path.
+    pub(crate) const fn of(_dir: &std::path::Path) -> Self {
+        Self(())
+    }
+
+    /// Returns that of the shell's own process.
+    pub(crate) const fn own() -> Self {
+        Self(())
+    }
+}
+
+/// Returns the given path if it's one of the names of a directory. Here a path names it in a way
+/// of its own, which the shell doesn't take from others.
+///
+/// # Arguments
+///
+/// * `_given` - The path.
+/// * `_dir` - The directory.
+pub(crate) const fn same_dir_by_name(
+    _given: &std::path::Path,
+    _dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

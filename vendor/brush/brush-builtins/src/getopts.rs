@@ -2,6 +2,8 @@ use std::{collections::HashMap, io::Write};
 
 use brush_core::{ErrorKind, ExecutionResult, builtins, env, places, variables};
 
+use crate::numeric;
+
 /// Parse command options.
 #[derive(winnow_args::Args)]
 #[arg(disable_help_short, disable_version_flag, disable_help_subcommand)]
@@ -86,7 +88,38 @@ fn parse_option_spec(spec: &str) -> OptionSpec {
     }
 }
 
-brush_winnow_args_adapter::impl_parse_args!(GetOptsCommand, keep_double_dash = args);
+brush_winnow_args_adapter::impl_parse_args!(GetOptsCommand, parse = Self::read);
+
+impl GetOptsCommand {
+    /// Reads the arguments. There are no options, and what stands behind the variable's name is
+    /// for the script.
+    ///
+    /// # Arguments
+    ///
+    /// * `invocation` - The command line.
+    fn read(invocation: builtins::Invocation<'_>) -> Result<Self, builtins::UsageError> {
+        let name = invocation.name();
+        let usage = format!("{name}: usage: getopts optstring name [arg ...]");
+        let words = numeric::args::<Self>(invocation)?;
+        if let Some(letter) = numeric::option(&words) {
+            return Err(builtins::UsageError::new(format!(
+                "{name}: -{letter}: invalid option\n{usage}"
+            )));
+        }
+        let words = match words.as_slice() {
+            [first, rest @ ..] if first == "--" => rest,
+            words => words,
+        };
+        match words {
+            [options, variable, args @ ..] => Ok(Self {
+                options_string: options.clone(),
+                variable_name: variable.clone(),
+                args: args.to_vec(),
+            }),
+            _ => Err(builtins::UsageError::new(usage)),
+        }
+    }
+}
 
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for GetOptsCommand {
     type Error = brush_core::Error;
@@ -98,7 +131,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for GetOptsCommand {
         // Validate the target variable name.
         if !env::valid_variable_name(&self.variable_name) {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{}: `{}': not a valid identifier",
                 context.command_name,
                 self.variable_name
@@ -276,10 +309,7 @@ fn resolve_option_argument<SE: brush_core::ShellExtensions>(
                 (String::from(":"), Some(String::from(c)))
             } else {
                 if is_opterr_enabled(context) {
-                    writeln!(
-                        context.stderr(),
-                        "getopts: option requires an argument -- {c}"
-                    )?;
+                    complain(context, format_args!("option requires an argument -- {c}"))?;
                 }
                 (String::from("?"), None)
             };
@@ -299,6 +329,22 @@ fn resolve_option_argument<SE: brush_core::ShellExtensions>(
     }
 }
 
+/// Says what is wrong with an option. As in bash, that comes from the script, and not from
+/// `getopts`.
+///
+/// # Arguments
+///
+/// * `context` - The context of the command.
+/// * `message` - What to say.
+fn complain<SE: brush_core::ShellExtensions>(
+    context: &brush_core::ExecutionContext<'_, SE>,
+    message: std::fmt::Arguments<'_>,
+) -> Result<(), brush_core::Error> {
+    let name = context.shell.current_shell_name().unwrap_or_default();
+    writeln!(context.stderr(), "{name}: {message}")?;
+    Ok(())
+}
+
 /// Handles an unknown option character, reporting an error if appropriate.
 fn report_unknown_option<SE: brush_core::ShellExtensions>(
     context: &brush_core::ExecutionContext<'_, SE>,
@@ -306,7 +352,7 @@ fn report_unknown_option<SE: brush_core::ShellExtensions>(
     c: char,
 ) -> Result<(String, Option<String>), brush_core::Error> {
     if !spec.silent_errors && is_opterr_enabled(context) {
-        writeln!(context.stderr(), "getopts: illegal option -- {c}")?;
+        complain(context, format_args!("illegal option -- {c}"))?;
     }
 
     let optarg = if spec.silent_errors {
@@ -362,12 +408,15 @@ async fn update_variables<SE: brush_core::ShellExtensions>(
 }
 
 /// Returns whether OPTERR is enabled (i.e., getopts should print error messages).
-/// OPTERR defaults to 1; any nonzero value means errors are enabled.
+/// OPTERR defaults to 1; any nonzero value means errors are enabled, and one that is no number is
+/// zero.
 fn is_opterr_enabled<SE: brush_core::ShellExtensions>(
     context: &brush_core::ExecutionContext<'_, SE>,
 ) -> bool {
-    context
-        .shell
-        .env_str("OPTERR")
-        .is_none_or(|s| s.parse::<i64>().unwrap_or(1) != 0)
+    context.shell.env_str("OPTERR").is_none_or(|s| {
+        // As C's `atoi` has it: what stands behind the digits doesn't count.
+        let digits = s.trim_ascii_start().trim_start_matches(['-', '+']);
+        let digits = digits.bytes().take_while(u8::is_ascii_digit);
+        s.is_empty() || digits.into_iter().any(|digit| digit != b'0')
+    })
 }

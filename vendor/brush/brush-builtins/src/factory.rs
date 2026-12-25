@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::marker::PhantomData;
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[allow(unused_imports, reason = "not all builtins are used in all configs")]
-use brush_core::builtins;
+use brush_core::builtins::{self, Registration};
 
 /// Identifies well-known sets of builtins.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -15,348 +16,215 @@ pub enum BuiltinSet {
     BashMode,
 }
 
+/// The lists that [`default_builtins`] takes the built-in commands from, for a
+/// [`builtins::Table`].
+pub struct Builtins<SE>(PhantomData<SE>);
+
+impl<SE: brush_core::ShellExtensions> Builtins<SE> {
+    /// The special builtins of `sh`.
+    pub const SPECIAL: &'static builtins::Named<SE> = &[
+        #[cfg(feature = "builtin.break")]
+        (
+            "break",
+            Registration::of::<break_::BreakCommand>()
+                .special()
+                .quickly(quick::leave_loop),
+        ),
+        #[cfg(feature = "builtin.colon")]
+        (
+            ":",
+            Registration::of::<colon::ColonCommand>()
+                .special()
+                .quickly(quick::nothing),
+        ),
+        #[cfg(feature = "builtin.continue")]
+        (
+            "continue",
+            Registration::of::<continue_::ContinueCommand>()
+                .special()
+                .quickly(quick::leave_loop),
+        ),
+        #[cfg(feature = "builtin.dot")]
+        (".", Registration::of::<dot::DotCommand>().special()),
+        #[cfg(feature = "builtin.eval")]
+        ("eval", Registration::of::<eval::EvalCommand>().special()),
+        #[cfg(feature = "builtin.exec")]
+        ("exec", Registration::of::<exec::ExecCommand>().special()),
+        #[cfg(feature = "builtin.exit")]
+        ("exit", Registration::of::<exit::ExitCommand>().special()),
+        #[cfg(feature = "builtin.export")]
+        (
+            "export",
+            Registration::of::<export::ExportCommand>().special(),
+        ),
+        #[cfg(feature = "builtin.return")]
+        (
+            "return",
+            Registration::of::<return_::ReturnCommand>()
+                .special()
+                .quickly(quick::return_),
+        ),
+        #[cfg(feature = "builtin.set")]
+        ("set", Registration::of::<set::SetCommand>().special()),
+        #[cfg(feature = "builtin.shift")]
+        (
+            "shift",
+            Registration::of::<shift::ShiftCommand>()
+                .special()
+                .quickly(quick::shift),
+        ),
+        #[cfg(feature = "builtin.trap")]
+        ("trap", Registration::of::<trap::TrapCommand>().special()),
+        #[cfg(feature = "builtin.unset")]
+        ("unset", Registration::of::<unset::UnsetCommand>().special()),
+        #[cfg(feature = "builtin.declare")]
+        (
+            "readonly",
+            Registration::of::<declare::DeclareCommand>().special(),
+        ),
+        #[cfg(feature = "builtin.times")]
+        ("times", Registration::of::<times::TimesCommand>().special()),
+    ];
+
+    /// The other builtins of `sh`.
+    pub const PLAIN: &'static builtins::Named<SE> = &[
+        #[cfg(feature = "builtin.alias")]
+        ("alias", Registration::of::<alias::AliasCommand>()),
+        #[cfg(feature = "builtin.bg")]
+        ("bg", Registration::of::<bg::BgCommand>()),
+        #[cfg(feature = "builtin.cd")]
+        ("cd", Registration::of::<cd::CdCommand>()),
+        #[cfg(feature = "builtin.command")]
+        (
+            "command",
+            Registration::of::<command::CommandCommand>().making_way(command::successor),
+        ),
+        #[cfg(feature = "builtin.false")]
+        (
+            "false",
+            Registration::of::<false_::FalseCommand>().quickly(quick::nothing),
+        ),
+        #[cfg(feature = "builtin.fg")]
+        ("fg", Registration::of::<fg::FgCommand>()),
+        #[cfg(feature = "builtin.getopts")]
+        ("getopts", Registration::of::<getopts::GetOptsCommand>()),
+        #[cfg(feature = "builtin.hash")]
+        ("hash", Registration::of::<hash::HashCommand>()),
+        #[cfg(feature = "builtin.help")]
+        ("help", Registration::of::<help::HelpCommand>()),
+        #[cfg(feature = "builtin.jobs")]
+        ("jobs", Registration::of::<jobs::JobsCommand>()),
+        #[cfg(all(feature = "builtin.kill", unix))]
+        ("kill", Registration::of::<kill::KillCommand>()),
+        #[cfg(feature = "builtin.declare")]
+        ("local", Registration::of::<declare::DeclareCommand>()),
+        #[cfg(feature = "builtin.pwd")]
+        ("pwd", Registration::of::<pwd::PwdCommand>()),
+        #[cfg(feature = "builtin.read")]
+        (
+            "read",
+            Registration::of::<read::ReadCommand>().quickly(quick::read),
+        ),
+        #[cfg(feature = "builtin.true")]
+        (
+            "true",
+            Registration::of::<true_::TrueCommand>().quickly(quick::nothing),
+        ),
+        #[cfg(feature = "builtin.type")]
+        ("type", Registration::of::<type_::TypeCommand>()),
+        #[cfg(all(feature = "builtin.ulimit", unix))]
+        ("ulimit", Registration::of::<ulimit::ULimitCommand>()),
+        #[cfg(feature = "builtin.umask")]
+        ("umask", Registration::of::<umask::UmaskCommand>()),
+        #[cfg(feature = "builtin.unalias")]
+        ("unalias", Registration::of::<unalias::UnaliasCommand>()),
+        #[cfg(feature = "builtin.wait")]
+        ("wait", Registration::of::<wait::WaitCommand>()),
+        #[cfg(feature = "builtin.fc")]
+        ("fc", Registration::of::<fc::FcCommand>()),
+    ];
+
+    /// What bash has besides.
+    pub const BASH: &'static builtins::Named<SE> = &[
+        #[cfg(feature = "builtin.builtin")]
+        ("builtin", Registration::of::<builtin_::BuiltinCommand>()),
+        #[cfg(feature = "builtin.declare")]
+        ("declare", Registration::of::<declare::DeclareCommand>()),
+        #[cfg(feature = "builtin.echo")]
+        (
+            "echo",
+            Registration::of::<echo::EchoCommand>().quickly(quick::echo),
+        ),
+        #[cfg(feature = "builtin.enable")]
+        ("enable", Registration::of::<enable::EnableCommand>()),
+        #[cfg(feature = "builtin.let")]
+        (
+            "let",
+            Registration::of::<let_::LetCommand>().quickly(quick::let_),
+        ),
+        #[cfg(feature = "builtin.mapfile")]
+        ("mapfile", Registration::of::<mapfile::MapFileCommand>()),
+        #[cfg(feature = "builtin.mapfile")]
+        ("readarray", Registration::of::<mapfile::MapFileCommand>()),
+        #[cfg(feature = "builtin.printf")]
+        (
+            "printf",
+            Registration::of::<printf::PrintfCommand>().quickly(quick::printf),
+        ),
+        #[cfg(feature = "builtin.shopt")]
+        ("shopt", Registration::of::<shopt::ShoptCommand>()),
+        #[cfg(feature = "builtin.dot")]
+        ("source", Registration::of::<dot::DotCommand>().special()),
+        #[cfg(all(feature = "builtin.suspend", unix))]
+        ("suspend", Registration::of::<suspend::SuspendCommand>()),
+        #[cfg(feature = "builtin.test")]
+        (
+            "test",
+            Registration::of::<test::TestCommand>().quickly(quick::test),
+        ),
+        #[cfg(feature = "builtin.test")]
+        (
+            "[",
+            Registration::of::<test::TestCommand>().quickly(quick::test),
+        ),
+        #[cfg(feature = "builtin.declare")]
+        ("typeset", Registration::of::<declare::DeclareCommand>()),
+        #[cfg(feature = "builtin.complete")]
+        ("complete", Registration::of::<complete::CompleteCommand>()),
+        #[cfg(feature = "builtin.compgen")]
+        ("compgen", Registration::of::<complete::CompGenCommand>()),
+        #[cfg(feature = "builtin.compopt")]
+        ("compopt", Registration::of::<complete::CompOptCommand>()),
+        #[cfg(feature = "builtin.dirs")]
+        ("dirs", Registration::of::<dirs::DirsCommand>()),
+        #[cfg(feature = "builtin.popd")]
+        ("popd", Registration::of::<popd::PopdCommand>()),
+        #[cfg(feature = "builtin.pushd")]
+        ("pushd", Registration::of::<pushd::PushdCommand>()),
+        #[cfg(feature = "builtin.bind")]
+        ("bind", Registration::of::<bind::BindCommand>()),
+        #[cfg(feature = "builtin.history")]
+        ("history", Registration::of::<history::HistoryCommand>()),
+        #[cfg(feature = "builtin.caller")]
+        ("caller", Registration::of::<caller::CallerCommand>()),
+        ("disown", Registration::of::<unimp::UnimplementedCommand>()),
+        ("logout", Registration::of::<unimp::UnimplementedCommand>()),
+    ];
+}
+
 /// Returns the default set of built-in commands.
 ///
 /// # Arguments
 ///
 /// * `set` - The set of built-ins to return.
-#[allow(clippy::too_many_lines)]
 pub fn default_builtins<SE: brush_core::ShellExtensions>(
     set: BuiltinSet,
-) -> HashMap<String, builtins::Registration<SE>> {
-    let mut m = HashMap::<String, builtins::Registration<SE>>::new();
-
-    //
-    // POSIX special builtins
-    //
-    // N.B. There seems to be some inconsistency as to whether 'times'
-    // should be a special built-in.
-    //
-
-    #[cfg(feature = "builtin.break")]
-    m.insert(
-        "break".into(),
-        builtins::Registration::of::<break_::BreakCommand>()
-            .special()
-            .quickly(quick::leave_loop),
-    );
-    #[cfg(feature = "builtin.colon")]
-    m.insert(
-        ":".into(),
-        builtins::Registration::of::<colon::ColonCommand>()
-            .special()
-            .quickly(quick::nothing),
-    );
-    #[cfg(feature = "builtin.continue")]
-    m.insert(
-        "continue".into(),
-        builtins::Registration::of::<continue_::ContinueCommand>()
-            .special()
-            .quickly(quick::leave_loop),
-    );
-    #[cfg(feature = "builtin.dot")]
-    m.insert(
-        ".".into(),
-        builtins::Registration::of::<dot::DotCommand>().special(),
-    );
-    #[cfg(feature = "builtin.eval")]
-    m.insert(
-        "eval".into(),
-        builtins::Registration::of::<eval::EvalCommand>().special(),
-    );
-    #[cfg(feature = "builtin.exec")]
-    m.insert(
-        "exec".into(),
-        builtins::Registration::of::<exec::ExecCommand>().special(),
-    );
-    #[cfg(feature = "builtin.exit")]
-    m.insert(
-        "exit".into(),
-        builtins::Registration::of::<exit::ExitCommand>().special(),
-    );
-    #[cfg(feature = "builtin.export")]
-    m.insert(
-        "export".into(),
-        builtins::Registration::of::<export::ExportCommand>().special(),
-    );
-    #[cfg(feature = "builtin.return")]
-    m.insert(
-        "return".into(),
-        builtins::Registration::of::<return_::ReturnCommand>()
-            .special()
-            .quickly(quick::return_),
-    );
-    #[cfg(feature = "builtin.set")]
-    m.insert(
-        "set".into(),
-        builtins::Registration::of::<set::SetCommand>().special(),
-    );
-    #[cfg(feature = "builtin.shift")]
-    m.insert(
-        "shift".into(),
-        builtins::Registration::of::<shift::ShiftCommand>()
-            .special()
-            .quickly(quick::shift),
-    );
-    #[cfg(feature = "builtin.trap")]
-    m.insert(
-        "trap".into(),
-        builtins::Registration::of::<trap::TrapCommand>().special(),
-    );
-    #[cfg(feature = "builtin.unset")]
-    m.insert(
-        "unset".into(),
-        builtins::Registration::of::<unset::UnsetCommand>().special(),
-    );
-
-    #[cfg(feature = "builtin.declare")]
-    m.insert(
-        "readonly".into(),
-        builtins::Registration::of::<declare::DeclareCommand>().special(),
-    );
-    #[cfg(feature = "builtin.times")]
-    m.insert(
-        "times".into(),
-        builtins::Registration::of::<times::TimesCommand>().special(),
-    );
-
-    //
-    // Non-special builtins
-    //
-
-    #[cfg(feature = "builtin.alias")]
-    m.insert(
-        "alias".into(),
-        builtins::Registration::of::<alias::AliasCommand>(),
-    ); // TODO(alias): should be exec_declaration_builtin
-    #[cfg(feature = "builtin.bg")]
-    m.insert("bg".into(), builtins::Registration::of::<bg::BgCommand>());
-    #[cfg(feature = "builtin.cd")]
-    m.insert("cd".into(), builtins::Registration::of::<cd::CdCommand>());
-    #[cfg(feature = "builtin.command")]
-    m.insert(
-        "command".into(),
-        builtins::Registration::of::<command::CommandCommand>().making_way(command::successor),
-    );
-    #[cfg(feature = "builtin.false")]
-    m.insert(
-        "false".into(),
-        builtins::Registration::of::<false_::FalseCommand>().quickly(quick::nothing),
-    );
-    #[cfg(feature = "builtin.fg")]
-    m.insert("fg".into(), builtins::Registration::of::<fg::FgCommand>());
-    #[cfg(feature = "builtin.getopts")]
-    m.insert(
-        "getopts".into(),
-        builtins::Registration::of::<getopts::GetOptsCommand>(),
-    );
-    #[cfg(feature = "builtin.hash")]
-    m.insert(
-        "hash".into(),
-        builtins::Registration::of::<hash::HashCommand>(),
-    );
-    #[cfg(feature = "builtin.help")]
-    m.insert(
-        "help".into(),
-        builtins::Registration::of::<help::HelpCommand>(),
-    );
-    #[cfg(feature = "builtin.jobs")]
-    m.insert(
-        "jobs".into(),
-        builtins::Registration::of::<jobs::JobsCommand>(),
-    );
-    #[cfg(all(feature = "builtin.kill", unix))]
-    m.insert(
-        "kill".into(),
-        builtins::Registration::of::<kill::KillCommand>(),
-    );
-    #[cfg(feature = "builtin.declare")]
-    m.insert(
-        "local".into(),
-        builtins::Registration::of::<declare::DeclareCommand>(),
-    );
-    #[cfg(feature = "builtin.pwd")]
-    m.insert(
-        "pwd".into(),
-        builtins::Registration::of::<pwd::PwdCommand>(),
-    );
-    #[cfg(feature = "builtin.read")]
-    m.insert(
-        "read".into(),
-        builtins::Registration::of::<read::ReadCommand>().quickly(quick::read),
-    );
-    #[cfg(feature = "builtin.true")]
-    m.insert(
-        "true".into(),
-        builtins::Registration::of::<true_::TrueCommand>().quickly(quick::nothing),
-    );
-    #[cfg(feature = "builtin.type")]
-    m.insert(
-        "type".into(),
-        builtins::Registration::of::<type_::TypeCommand>(),
-    );
-    #[cfg(all(feature = "builtin.ulimit", unix))]
-    m.insert(
-        "ulimit".into(),
-        builtins::Registration::of::<ulimit::ULimitCommand>(),
-    );
-    #[cfg(feature = "builtin.umask")]
-    m.insert(
-        "umask".into(),
-        builtins::Registration::of::<umask::UmaskCommand>(),
-    );
-    #[cfg(feature = "builtin.unalias")]
-    m.insert(
-        "unalias".into(),
-        builtins::Registration::of::<unalias::UnaliasCommand>(),
-    );
-    #[cfg(feature = "builtin.wait")]
-    m.insert(
-        "wait".into(),
-        builtins::Registration::of::<wait::WaitCommand>(),
-    );
-
-    #[cfg(feature = "builtin.fc")]
-    m.insert("fc".into(), builtins::Registration::of::<fc::FcCommand>());
-
-    if matches!(set, BuiltinSet::BashMode) {
-        #[cfg(feature = "builtin.builtin")]
-        m.insert(
-            "builtin".into(),
-            builtins::Registration::of::<builtin_::BuiltinCommand>(),
-        );
-        #[cfg(feature = "builtin.declare")]
-        m.insert(
-            "declare".into(),
-            builtins::Registration::of::<declare::DeclareCommand>(),
-        );
-        #[cfg(feature = "builtin.echo")]
-        m.insert(
-            "echo".into(),
-            builtins::Registration::of::<echo::EchoCommand>().quickly(quick::echo),
-        );
-        #[cfg(feature = "builtin.enable")]
-        m.insert(
-            "enable".into(),
-            builtins::Registration::of::<enable::EnableCommand>(),
-        );
-        #[cfg(feature = "builtin.let")]
-        m.insert(
-            "let".into(),
-            builtins::Registration::of::<let_::LetCommand>().quickly(quick::let_),
-        );
-        #[cfg(feature = "builtin.mapfile")]
-        m.insert(
-            "mapfile".into(),
-            builtins::Registration::of::<mapfile::MapFileCommand>(),
-        );
-        #[cfg(feature = "builtin.mapfile")]
-        m.insert(
-            "readarray".into(),
-            builtins::Registration::of::<mapfile::MapFileCommand>(),
-        );
-        #[cfg(feature = "builtin.printf")]
-        m.insert(
-            "printf".into(),
-            builtins::Registration::of::<printf::PrintfCommand>().quickly(quick::printf),
-        );
-        #[cfg(feature = "builtin.shopt")]
-        m.insert(
-            "shopt".into(),
-            builtins::Registration::of::<shopt::ShoptCommand>(),
-        );
-        #[cfg(feature = "builtin.dot")]
-        m.insert(
-            "source".into(),
-            builtins::Registration::of::<dot::DotCommand>().special(),
-        );
-        #[cfg(all(feature = "builtin.suspend", unix))]
-        m.insert(
-            "suspend".into(),
-            builtins::Registration::of::<suspend::SuspendCommand>(),
-        );
-        #[cfg(feature = "builtin.test")]
-        m.insert(
-            "test".into(),
-            builtins::Registration::of::<test::TestCommand>().quickly(quick::test),
-        );
-        #[cfg(feature = "builtin.test")]
-        m.insert(
-            "[".into(),
-            builtins::Registration::of::<test::TestCommand>().quickly(quick::test),
-        );
-        #[cfg(feature = "builtin.declare")]
-        m.insert(
-            "typeset".into(),
-            builtins::Registration::of::<declare::DeclareCommand>(),
-        );
-
-        // Completion builtins
-        #[cfg(feature = "builtin.complete")]
-        m.insert(
-            "complete".into(),
-            builtins::Registration::of::<complete::CompleteCommand>(),
-        );
-        #[cfg(feature = "builtin.compgen")]
-        m.insert(
-            "compgen".into(),
-            builtins::Registration::of::<complete::CompGenCommand>(),
-        );
-        #[cfg(feature = "builtin.compopt")]
-        m.insert(
-            "compopt".into(),
-            builtins::Registration::of::<complete::CompOptCommand>(),
-        );
-
-        // Dir stack builtins
-        #[cfg(feature = "builtin.dirs")]
-        m.insert(
-            "dirs".into(),
-            builtins::Registration::of::<dirs::DirsCommand>(),
-        );
-        #[cfg(feature = "builtin.popd")]
-        m.insert(
-            "popd".into(),
-            builtins::Registration::of::<popd::PopdCommand>(),
-        );
-        #[cfg(feature = "builtin.pushd")]
-        m.insert(
-            "pushd".into(),
-            builtins::Registration::of::<pushd::PushdCommand>(),
-        );
-
-        // Input configuration builtins
-        #[cfg(feature = "builtin.bind")]
-        m.insert(
-            "bind".into(),
-            builtins::Registration::of::<bind::BindCommand>(),
-        );
-
-        // History
-        #[cfg(feature = "builtin.history")]
-        m.insert(
-            "history".into(),
-            builtins::Registration::of::<history::HistoryCommand>(),
-        );
-
-        #[cfg(feature = "builtin.caller")]
-        m.insert(
-            "caller".into(),
-            builtins::Registration::of::<caller::CallerCommand>(),
-        );
-
-        // TODO(disown): implement disown builtin
-        m.insert(
-            "disown".into(),
-            builtins::Registration::of::<unimp::UnimplementedCommand>(),
-        );
-
-        // TODO(logout): implement logout builtin
-        m.insert(
-            "logout".into(),
-            builtins::Registration::of::<unimp::UnimplementedCommand>(),
-        );
-    }
-
-    m
+) -> HashMap<String, Registration<SE>> {
+    let bash = match set {
+        BuiltinSet::ShMode => &[],
+        BuiltinSet::BashMode => Builtins::BASH,
+    };
+    let all = [Builtins::SPECIAL, Builtins::PLAIN, bash];
+    let named = all.into_iter().flatten();
+    named.map(|&(name, of)| (name.to_owned(), of)).collect()
 }

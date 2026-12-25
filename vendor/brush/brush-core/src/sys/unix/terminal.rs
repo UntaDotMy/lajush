@@ -79,9 +79,27 @@ impl Config {
     }
 }
 
+/// The parent that [`has_parent`] names, or 0.
+static PARENT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Notes whose child the shell is, if that isn't the process above this one: it runs in a copy of
+/// the process that it was started as.
+///
+/// # Arguments
+///
+/// * `pid` - The parent's ID.
+pub fn has_parent(pid: sys::process::ProcessId) {
+    PARENT.store(pid, std::sync::atomic::Ordering::Release);
+}
+
 /// Get the process ID of this process's parent.
 pub fn get_parent_process_id() -> Option<sys::process::ProcessId> {
-    Some(nix::unistd::getppid().as_raw())
+    let noted = PARENT.load(std::sync::atomic::Ordering::Acquire);
+    Some(if noted == 0 {
+        nix::unistd::getppid().as_raw()
+    } else {
+        noted
+    })
 }
 
 /// Get the process group ID for this process's process group.

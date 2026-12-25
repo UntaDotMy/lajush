@@ -1,17 +1,18 @@
 //! Path cache
 
-use crate::{error, variables};
-use std::collections::BTreeMap;
+use crate::keyed::Keyed;
 use std::path::{Path, PathBuf};
 
 /// Where the shell found programs, by name, so that it needn't search for them again.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PathCache {
     /// The programs.
-    programs: BTreeMap<String, Program>,
+    programs: Keyed<Program>,
     /// The value of `PATH` they were found with: another one leads to others.
     search_path: String,
+    /// Whether there has ever been one.
+    is_used: bool,
 }
 
 /// A program in the cache.
@@ -23,7 +24,25 @@ struct Program {
     hits: u64,
 }
 
+/// How many buckets bash's table of programs has at first.
+const BUCKETS: usize = 256;
+
+impl Default for PathCache {
+    fn default() -> Self {
+        Self {
+            programs: Keyed::with_buckets(BUCKETS),
+            search_path: String::new(),
+            is_used: false,
+        }
+    }
+}
+
 impl PathCache {
+    /// Returns whether a program has ever been in the cache.
+    pub const fn is_used(&self) -> bool {
+        self.is_used
+    }
+
     /// Clears all elements from the cache.
     pub fn reset(&mut self) {
         self.programs.clear();
@@ -60,7 +79,7 @@ impl PathCache {
         Some(program.path.clone())
     }
 
-    /// Returns the programs, sorted by name: the name and path of each, and how often it was run.
+    /// Returns the programs, in the order in which bash lists them: the name and path of each, and how often it was run.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Path, u64)> {
         let programs = self.programs.iter();
         programs.map(|(name, program)| (name.as_str(), program.path.as_path(), program.hits))
@@ -74,6 +93,7 @@ impl PathCache {
     /// * `path` - The path to associate with the name.
     pub fn set<T: Into<String>>(&mut self, name: T, path: PathBuf) {
         self.programs.insert(name.into(), Program { path, hits: 0 });
+        self.is_used = true;
     }
 
     /// Notes that a program is run.
@@ -87,17 +107,14 @@ impl PathCache {
         }
     }
 
-    /// Projects the cache into a shell value.
-    pub fn to_value(&self) -> Result<variables::ShellValue, error::Error> {
-        let pairs = self
-            .iter()
-            .map(|(name, path, _)| {
-                let path = crate::rawbytes::path_text(path);
-                (Some(name.to_owned()), path.into_owned())
-            })
-            .collect();
-
-        variables::ShellValue::associative_array_from_literals(pairs)
+    /// Returns the elements of `BASH_CMDS`.
+    pub(crate) fn to_elements(&self) -> Keyed {
+        let mut elements = Keyed::with_buckets(self.programs.buckets());
+        elements.extend(self.iter().map(|(name, path, _)| {
+            let path = crate::rawbytes::path_text(path);
+            (name.to_owned(), path.into_owned())
+        }));
+        elements
     }
 
     /// Removes the path associated with the given name, if there is one.

@@ -1,18 +1,15 @@
 //! gzip's format, written by several threads: the data is cut into blocks that are packed at the same time, each knowing what comes before it, so that
 //! the result is one ordinary member, hardly larger than one thread would make it.
 
-use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use flate2::{Compress, Compression, Crc, FlushCompress};
+
+use super::crew::Crew;
 
 /// How much is packed at a time, and how far back deflate looks.
 const BLOCK: usize = 128 * 1024;
 const WINDOW: usize = 32 * 1024;
-/// The most threads that pack one file.
-const THREADS: usize = 8;
 
 /// A block to pack.
 struct Block {
@@ -63,42 +60,6 @@ impl Press {
     }
 }
 
-/// A block for a thread, and where that says what became of it.
-type Job = (Block, SyncSender<io::Result<Packed>>);
-
-/// The threads that pack one file.
-struct Crew {
-    jobs: SyncSender<Job>,
-    /// The blocks they have, in order.
-    under_way: VecDeque<Receiver<io::Result<Packed>>>,
-    most: usize,
-}
-
-impl Crew {
-    /// Starts the threads, if the machine can do more than one thing at a time. @param level: how hard they try.
-    fn new(level: u32) -> Option<Self> {
-        let threads = std::thread::available_parallelism().map_or(1, usize::from).min(THREADS);
-        if threads < 2 {
-            return None;
-        }
-        let (jobs, queue) = sync_channel::<Job>(threads * 2);
-        let queue = Arc::new(Mutex::new(queue));
-        for _ in 0..threads {
-            let queue = Arc::clone(&queue);
-            let work = move || {
-                let mut press = Press { level, state: None };
-                loop {
-                    let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
-                    let Ok((block, answer)) = job else { break };
-                    let _gone = answer.send(press.pack(block));
-                }
-            };
-            std::thread::Builder::new().name("lajush-gzip".into()).spawn(work).ok()?;
-        }
-        Some(Self { jobs, under_way: VecDeque::new(), most: threads * 2 })
-    }
-}
-
 /// Packs what is written to it, once it is [finished](Self::finish).
 pub(crate) struct Packer<W> {
     to: W,
@@ -108,7 +69,7 @@ pub(crate) struct Packer<W> {
     bytes: Vec<u8>,
     /// Where the next block starts in it.
     from: usize,
-    crew: Option<Crew>,
+    crew: Option<Crew<Block, io::Result<Packed>>>,
     has_crew: bool,
     /// Memory of a block that is done.
     room: Vec<u8>,
@@ -143,11 +104,9 @@ impl<W: Write> Packer<W> {
     /// Writes what the threads have done of the blocks they were given first. @param most: how many they may still have after that.
     fn collect(&mut self, most: usize) -> io::Result<()> {
         while let Some(crew) = &mut self.crew
-            && crew.under_way.len() > most
-            && let Some(answer) = crew.under_way.pop_front()
+            && let Some(packed) = crew.next(most)?
         {
-            let packed = answer.recv().map_err(io::Error::other)??;
-            self.put(packed)?;
+            self.put(packed?)?;
         }
         Ok(())
     }
@@ -164,7 +123,8 @@ impl<W: Write> Packer<W> {
     fn pass_on(&mut self, is_last: bool) -> io::Result<()> {
         if !is_last && !self.has_crew {
             self.has_crew = true;
-            self.crew = Crew::new(self.press.level);
+            let level = self.press.level;
+            self.crew = Crew::new(2, move || Press { level, state: None }, Press::pack);
         }
         let mut next = std::mem::take(&mut self.room);
         next.clear();
@@ -178,9 +138,7 @@ impl<W: Write> Packer<W> {
             let packed = self.press.pack(block)?;
             return self.put(packed);
         };
-        let (answer, answered) = sync_channel(1);
-        crew.jobs.send((block, answer)).map_err(io::Error::other)?;
-        crew.under_way.push_back(answered);
+        crew.give(block)?;
         let most = if is_last { 0 } else { crew.most - 1 };
         self.collect(most)
     }

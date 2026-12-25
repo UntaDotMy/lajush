@@ -3,7 +3,7 @@
     "version": "sort (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sort",
     "locale": "C.UTF-8",
-    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -1595,6 +1595,42 @@
       "stdout": "[2]\n",
       "stderr": "sort: cannot read: -o: No such file or directory\n",
       "status": 0
+    },
+    {
+      "cmd": "for i in 20 3 100 1; do for p in a b; do echo \"a beginning that every line has $p $i\"; done; done > L; sort L; sort -r L; sort -u L; sort -k7,7 -k8,8n L; sort -k7,7r -k8n L; sort -t ' ' -k8,8g -s L",
+      "stdout": "a beginning that every line has a 1\na beginning that every line has a 100\na beginning that every line has a 20\na beginning that every line has a 3\na beginning that every line has b 1\na beginning that every line has b 100\na beginning that every line has b 20\na beginning that every line has b 3\na beginning that every line has b 3\na beginning that every line has b 20\na beginning that every line has b 100\na beginning that every line has b 1\na beginning that every line has a 3\na beginning that every line has a 20\na beginning that every line has a 100\na beginning that every line has a 1\na beginning that every line has a 1\na beginning that every line has a 100\na beginning that every line has a 20\na beginning that every line has a 3\na beginning that every line has b 1\na beginning that every line has b 100\na beginning that every line has b 20\na beginning that every line has b 3\na beginning that every line has a 1\na beginning that every line has a 3\na beginning that every line has a 20\na beginning that every line has a 100\na beginning that every line has b 1\na beginning that every line has b 3\na beginning that every line has b 20\na beginning that every line has b 100\na beginning that every line has b 1\na beginning that every line has b 3\na beginning that every line has b 20\na beginning that every line has b 100\na beginning that every line has a 1\na beginning that every line has a 3\na beginning that every line has a 20\na beginning that every line has a 100\na beginning that every line has a 1\na beginning that every line has b 1\na beginning that every line has a 3\na beginning that every line has b 3\na beginning that every line has a 20\na beginning that every line has b 20\na beginning that every line has a 100\na beginning that every line has b 100\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo \"same $i\"; echo 'same 1'; done > E; sort E; sort -u E; sort -s -k1,1 E; sort -k1,1 E; sort -r -k1,1 E; sort -rs -k1,1 E; sort -u -k1,1 E",
+      "stdout": "same 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 10\nsame 11\nsame 12\nsame 2\nsame 3\nsame 4\nsame 5\nsame 6\nsame 7\nsame 8\nsame 9\nsame 1\nsame 10\nsame 11\nsame 12\nsame 2\nsame 3\nsame 4\nsame 5\nsame 6\nsame 7\nsame 8\nsame 9\nsame 1\nsame 1\nsame 2\nsame 1\nsame 3\nsame 1\nsame 4\nsame 1\nsame 5\nsame 1\nsame 6\nsame 1\nsame 7\nsame 1\nsame 8\nsame 1\nsame 9\nsame 1\nsame 10\nsame 1\nsame 11\nsame 1\nsame 12\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 10\nsame 11\nsame 12\nsame 2\nsame 3\nsame 4\nsame 5\nsame 6\nsame 7\nsame 8\nsame 9\nsame 9\nsame 8\nsame 7\nsame 6\nsame 5\nsame 4\nsame 3\nsame 2\nsame 12\nsame 11\nsame 10\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 1\nsame 2\nsame 1\nsame 3\nsame 1\nsame 4\nsame 1\nsame 5\nsame 1\nsame 6\nsame 1\nsame 7\nsame 1\nsame 8\nsame 1\nsame 9\nsame 1\nsame 10\nsame 1\nsame 11\nsame 1\nsame 12\nsame 1\nsame 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s\\n' 1234567890123456789012345678901234567890 1234567890123456789012345678901234567891 -1234567890123456789012345678901234567890 1234567890123456789012345678901234567890.5 0.00000000000000000000000000000000000000001 0 -0 +1 1 > G; sort -n G; sort -g G; sort -rn G; sort -un G; sort -h G; sort -V G",
+      "stdout": "-1234567890123456789012345678901234567890\n+1\n-0\n0\n0.00000000000000000000000000000000000000001\n1\n1234567890123456789012345678901234567890\n1234567890123456789012345678901234567890.5\n1234567890123456789012345678901234567891\n-1234567890123456789012345678901234567890\n-0\n0\n0.00000000000000000000000000000000000000001\n+1\n1\n1234567890123456789012345678901234567890\n1234567890123456789012345678901234567890.5\n1234567890123456789012345678901234567891\n1234567890123456789012345678901234567891\n1234567890123456789012345678901234567890.5\n1234567890123456789012345678901234567890\n1\n0.00000000000000000000000000000000000000001\n0\n-0\n+1\n-1234567890123456789012345678901234567890\n-1234567890123456789012345678901234567890\n0\n0.00000000000000000000000000000000000000001\n1\n1234567890123456789012345678901234567890\n1234567890123456789012345678901234567890.5\n1234567890123456789012345678901234567891\n-1234567890123456789012345678901234567890\n+1\n-0\n0\n0.00000000000000000000000000000000000000001\n1\n1234567890123456789012345678901234567890\n1234567890123456789012345678901234567890.5\n1234567890123456789012345678901234567891\n0\n0.00000000000000000000000000000000000000001\n1\n1234567890123456789012345678901234567890\n1234567890123456789012345678901234567890.5\n1234567890123456789012345678901234567891\n+1\n-0\n-1234567890123456789012345678901234567890\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf '%s\\n' exactly-15-bytes exactly-15-byte exactly-15-byt exactly-15-bytes-and-more exactly-15-bytes-and-mor exactly-15-bytes-and-moreover > F; sort F F; sort -r F F; sort -u F F; sort -f F F; sort -k1.3 F F; sort -k1.1,1.15 F F; sort -k1.1,1.15 -s -r F F",
+      "stdout": "exactly-15-byt\nexactly-15-byt\nexactly-15-byte\nexactly-15-byte\nexactly-15-bytes\nexactly-15-bytes\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-more\nexactly-15-bytes-and-more\nexactly-15-bytes-and-moreover\nexactly-15-bytes-and-moreover\nexactly-15-bytes-and-moreover\nexactly-15-bytes-and-moreover\nexactly-15-bytes-and-more\nexactly-15-bytes-and-more\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-mor\nexactly-15-bytes\nexactly-15-bytes\nexactly-15-byte\nexactly-15-byte\nexactly-15-byt\nexactly-15-byt\nexactly-15-byt\nexactly-15-byte\nexactly-15-bytes\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-more\nexactly-15-bytes-and-moreover\nexactly-15-byt\nexactly-15-byt\nexactly-15-byte\nexactly-15-byte\nexactly-15-bytes\nexactly-15-bytes\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-more\nexactly-15-bytes-and-more\nexactly-15-bytes-and-moreover\nexactly-15-bytes-and-moreover\nexactly-15-byt\nexactly-15-byt\nexactly-15-byte\nexactly-15-byte\nexactly-15-bytes\nexactly-15-bytes\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-more\nexactly-15-bytes-and-more\nexactly-15-bytes-and-moreover\nexactly-15-bytes-and-moreover\nexactly-15-byt\nexactly-15-byt\nexactly-15-byte\nexactly-15-byte\nexactly-15-bytes\nexactly-15-bytes\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-more\nexactly-15-bytes-and-more\nexactly-15-bytes-and-moreover\nexactly-15-bytes-and-moreover\nexactly-15-bytes\nexactly-15-byte\nexactly-15-bytes-and-more\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-moreover\nexactly-15-bytes\nexactly-15-byte\nexactly-15-bytes-and-more\nexactly-15-bytes-and-mor\nexactly-15-bytes-and-moreover\nexactly-15-byt\nexactly-15-byt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sort -c E; echo $?; sort E | sort -c; echo $?; sort -C E; echo $?; sort -cu E; echo $?",
+      "stdout": "1\n0\n1\n1\n",
+      "stderr": "sort: E:4: disorder: same 1\nsort: E:2: disorder: same 1\n",
+      "status": 0
+    },
+    {
+      "cmd": "sort a:b; sort --files0-from=a:b; sort -o no:dir/x words.txt",
+      "stdout": "",
+      "stderr": "sort: cannot read: 'a:b': No such file or directory\nsort: open failed: 'a:b': No such file or directory\nsort: open failed: 'no:dir/x': No such file or directory\n",
+      "status": 2
     }
   ]
 }

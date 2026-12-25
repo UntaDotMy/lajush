@@ -57,3 +57,4 @@ unexpand -q words.txt; echo $?
 unexpand nosuch words.txt; echo $?
 unexpand sub; echo $?
 unexpand - < tabs.txt | od -c
+unexpand a:b

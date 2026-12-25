@@ -8,7 +8,7 @@ use brush_parser::ast::{BinaryPredicate, ExtendedTestExpr, UnaryPredicate};
 use super::arith::{self, Expr};
 use super::glob::Glob;
 use super::words::{self, Piece};
-use crate::{Shell, extensions};
+use crate::{Shell, extensions, regex};
 
 /// How deep a test may nest to be read here.
 const MOST_NESTED: usize = 32;
@@ -28,6 +28,9 @@ pub(super) enum Test {
     /// Whether two texts are the same. The second one is a pattern if there's anything special in
     /// a part of it that isn't quoted.
     Same(Vec<Piece>, Vec<Piece>),
+    /// Whether a regular expression matches a text. What it and its groups match is kept, so that
+    /// nothing comes after it in a test.
+    Fits(Vec<Piece>, Vec<Piece>),
     /// How two numbers compare.
     Compares(Number, fn(Ordering) -> bool, Number),
 }
@@ -65,9 +68,10 @@ impl Test {
         let part = |expr: &ExtendedTestExpr| Self::of(expr, options, depth + 1);
         let text = |word: &brush_parser::ast::Word| words::read_text(&word.value, options);
         let not = |test| Self::Not(Box::new(test));
+        let first = |expr| part(expr).filter(|test| !test.has_regex());
         Some(match expr {
-            ExtendedTestExpr::And(left, right) => Self::And(Box::new([part(left)?, part(right)?])),
-            ExtendedTestExpr::Or(left, right) => Self::Or(Box::new([part(left)?, part(right)?])),
+            ExtendedTestExpr::And(left, right) => Self::And(Box::new([first(left)?, part(right)?])),
+            ExtendedTestExpr::Or(left, right) => Self::Or(Box::new([first(left)?, part(right)?])),
             ExtendedTestExpr::Not(test) => not(part(test)?),
             ExtendedTestExpr::Parenthesized(test) => part(test)?,
             ExtendedTestExpr::UnaryTest(UnaryPredicate::StringHasZeroLength, word) => {
@@ -92,9 +96,11 @@ impl Test {
                 };
                 match predicate {
                     BinaryPredicate::StringExactlyMatchesPattern
+                    | BinaryPredicate::StringExactlyMatchesPatternWrittenShort
                     | BinaryPredicate::StringExactlyMatchesString => same()?,
                     BinaryPredicate::StringDoesNotExactlyMatchPattern
                     | BinaryPredicate::StringDoesNotExactlyMatchString => not(same()?),
+                    BinaryPredicate::StringMatchesRegex => Self::Fits(text(left)?, text(right)?),
                     BinaryPredicate::ArithmeticEqualTo => compares(Ordering::is_eq)?,
                     BinaryPredicate::ArithmeticNotEqualTo => compares(Ordering::is_ne)?,
                     BinaryPredicate::ArithmeticLessThan => compares(Ordering::is_lt)?,
@@ -107,12 +113,25 @@ impl Test {
         })
     }
 
-    /// Returns whether it holds, or nothing if that takes the long way.
+    /// Returns whether there's a regular expression in it.
+    fn has_regex(&self) -> bool {
+        match self {
+            Self::And(parts) | Self::Or(parts) => parts.iter().any(Self::has_regex),
+            Self::Not(test) => test.has_regex(),
+            Self::Fits(..) => true,
+            Self::IsEmpty(_) | Self::Matches(..) | Self::Same(..) | Self::Compares(..) => false,
+        }
+    }
+
+    /// Returns whether it holds, or nothing, with nothing done, if that takes the long way.
     ///
     /// # Arguments
     ///
     /// * `shell` - The shell.
-    pub(super) fn holds(&self, shell: &Shell<impl extensions::ShellExtensions>) -> Option<bool> {
+    pub(super) fn holds(
+        &self,
+        shell: &mut Shell<impl extensions::ShellExtensions>,
+    ) -> Option<bool> {
         Some(match self {
             Self::And(parts) => parts[0].holds(shell)? && parts[1].holds(shell)?,
             Self::Or(parts) => parts[0].holds(shell)? || parts[1].holds(shell)?,
@@ -125,6 +144,18 @@ impl Test {
             Self::Same(left, right) => {
                 let left = words::whole(left, shell)?;
                 left == words::whole_and_plain(right, shell)?
+            }
+            Self::Fits(text, pattern) => {
+                let text = words::whole(text, shell)?;
+                let pattern = regex::pattern_of(pattern.iter().map(|piece| piece.part(shell)))?;
+                if !text.is_ascii() {
+                    return None;
+                }
+                let is_caseless = shell.options().case_insensitive_conditionals;
+                let found = regex::found_in(pattern, (is_caseless, false), true, &text).ok()?;
+                let holds = found.is_some();
+                regex::keep(shell, found).ok()?;
+                holds
             }
             Self::Compares(left, holds, right) => {
                 let left = left.value(shell)?;

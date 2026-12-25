@@ -76,3 +76,4 @@ printf 'a\tb' | expand | od -c
 printf 'a\tb' > n1; expand n1 tabs.txt; rm n1
 printf '\t\t x\ty\n' | expand -i -t 2,5
 printf ' \t \t\n\n\t' | expand | od -c
+expand a:b

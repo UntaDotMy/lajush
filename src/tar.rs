@@ -9,10 +9,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::builtin_io::{About, is_separator, os_error_text, slashed};
 use crate::fnmatch::fnmatch;
 use crate::gzip::packer::Packer;
-use crate::gzip::{BZIP2, Codec, GZIP, XZ};
+use crate::gzip::{BZIP2, Codec, GZIP, XZ, blocks};
 use crate::stop::Watched;
 use crate::tool::{Io, tool};
+use crate::xz;
 use brush_core::{rawbytes, stack};
+
+mod line;
+#[cfg(target_os = "linux")]
+mod pack;
 
 tool!(Tar, "tar", "make, list and unpack archives", run);
 
@@ -644,7 +649,15 @@ fn safe(io: &mut Io, said: &mut Vec<String>, name: &str, what: &str) -> String {
 /// Runs `tar`; returns the status.
 /// @param io: the command's streams. @param args: the command line.
 fn run(io: &mut Io, args: &[&str]) -> u8 {
-    if io.leave_to_system() {
+    #[cfg(target_os = "linux")]
+    if let Some(status) = pack::packed(io, args) {
+        return status;
+    }
+    let is_left = match line::crewed(io, args) {
+        Some(args) => io.leave_to_system_with(args),
+        None => io.leave_to_system(),
+    };
+    if is_left {
         return 2;
     }
     let hint = "Try 'tar --help' or 'tar --usage' for more information.";
@@ -1062,8 +1075,8 @@ fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
 enum Sink<'a> {
     Plain(Box<dyn Write + 'a>),
     Gzip(Box<Packer<Box<dyn Write + 'a>>>),
-    Xz(Box<lzma_rust2::XzWriter<Box<dyn Write + 'a>>>),
-    Bzip2(bzip2::write::BzEncoder<Box<dyn Write + 'a>>),
+    Xz(Box<xz::Packer<Box<dyn Write + 'a>>>),
+    Bzip2(Box<blocks::Packer<Box<dyn Write + 'a>>>),
 }
 
 impl<'a> Sink<'a> {
@@ -1073,8 +1086,8 @@ impl<'a> Sink<'a> {
         Ok(match codec.map(|c| c.name) {
             None => Self::Plain(to),
             Some("gzip") => Self::Gzip(Box::new(Packer::new(to, 6, None)?)),
-            Some("xz") => Self::Xz(Box::new(lzma_rust2::XzWriter::new(to, lzma_rust2::XzOptions::with_preset(6))?)),
-            Some(_) => Self::Bzip2(bzip2::write::BzEncoder::new(to, bzip2::Compression::new(9))),
+            Some("xz") => Self::Xz(Box::new(xz::Packer::new(to, (6, false), xz::Blocks::AsNeeded, None))),
+            Some(_) => Self::Bzip2(Box::new(blocks::Packer::new(to, 9))),
         })
     }
 

@@ -129,7 +129,8 @@ fn compose_std_command(command: LaunchRequest) -> std::io::Result<std::process::
     cmd.args(command.args);
     cmd.current_dir(command.working_dir);
     cmd.env_clear();
-    cmd.envs(command.env);
+    command.env.check()?;
+    cmd.envs(command.env.iter());
     cmd.ignore_signals(command.ignored_signals);
 
     let mut open_files = command.open_files;

@@ -45,6 +45,12 @@ fn is_ignored(signal: i32) -> bool {
     actions::get(signal) == Some(libc::SIG_IGN)
 }
 
+/// Whether this process was started to ignore `SIGPIPE`.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_pipe_ignored_at_start() -> bool {
+    IGNORED_BEFORE_MAIN.load(Ordering::Acquire) != 0
+}
+
 /// The signals this process was started to ignore: its shell and the programs it runs go on ignoring them.
 pub(crate) fn ignored_at_start() -> Vec<i32> {
     // @param signal: a signal.
@@ -114,12 +120,42 @@ impl Source for Process {
     }
 }
 
+/// Waits until whoever a signal was sent to has got what came so far.
+pub(crate) fn arrive() {
+    let started = std::time::Instant::now();
+    while ARRIVED.load(Ordering::Acquire) != WRITTEN.load(Ordering::Acquire) && started.elapsed() < SETTLING {
+        std::thread::sleep(std::time::Duration::from_micros(20));
+    }
+}
+
 /// Waits until the shell has got what this process was sent so far. A signal to its whole group ends a program, which the shell may see before a thread has taken the shell's own.
 fn settle() {
     let started = std::time::Instant::now();
     while (is_coming() || ARRIVED.load(Ordering::Acquire) != WRITTEN.load(Ordering::Acquire)) && started.elapsed() < SETTLING {
         std::thread::sleep(std::time::Duration::from_micros(50));
     }
+}
+
+/// The same after this process was stopped and has been told to go on: the threads all wake up then, and one that takes a signal is awake until it has handed it over.
+#[cfg(target_os = "linux")]
+pub(crate) fn go_on() {
+    let started = std::time::Instant::now();
+    while is_another_awake() && started.elapsed() < SETTLING {
+        std::thread::sleep(std::time::Duration::from_micros(50));
+    }
+    settle();
+}
+
+/// Whether another thread of this process is running, or could.
+#[cfg(target_os = "linux")]
+fn is_another_awake() -> bool {
+    // SAFETY: takes nothing.
+    let own = unsafe { libc::gettid() }.to_string();
+    let Ok(threads) = std::fs::read_dir("/proc/self/task") else { return false };
+    threads.flatten().filter(|thread| thread.file_name() != *own).any(|thread| {
+        let line = std::fs::read_to_string(thread.path().join("stat")).unwrap_or_default();
+        line.rsplit_once(") ").is_some_and(|(_, after)| after.starts_with('R'))
+    })
 }
 
 /// Whether the system has a signal for this process that no thread has taken yet.
@@ -150,17 +186,22 @@ pub(crate) fn end_programs_first() {
 
 /// Has the shell get a signal from the system. @param signal: its number.
 fn take(signal: i32) {
-    static STARTING: Mutex<()> = Mutex::new(());
     if NEVER.contains(&signal) {
         return;
     }
-    if PIPE.load(Ordering::Acquire) < 0 {
-        let _one = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
-        if PIPE.load(Ordering::Acquire) < 0 && !listen() {
-            return;
-        }
+    if has_listener() {
+        handle(signal);
     }
-    handle(signal);
+}
+
+/// Whether there is a thread that sees to signals; starts it if not.
+fn has_listener() -> bool {
+    static STARTING: Mutex<()> = Mutex::new(());
+    if PIPE.load(Ordering::Acquire) >= 0 {
+        return true;
+    }
+    let _one = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    PIPE.load(Ordering::Acquire) >= 0 || listen()
 }
 
 /// Takes a signal from the system. @param signal: its number.
@@ -179,6 +220,10 @@ extern "C" fn note(signal: i32, info: *const libc::siginfo_t) {
     if signal == libc::SIGPIPE && unsafe { (*info).si_pid() == libc::getpid() } {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if !crate::front::is_new(signal, info) {
+        return;
+    }
     if signal == libc::SIGINT && crate::foreground::interrupt() {
         return;
     }
@@ -186,24 +231,67 @@ extern "C" fn note(signal: i32, info: *const libc::siginfo_t) {
         die_of(signal);
         return;
     }
+    write(signal);
+}
+
+/// What the handler tells the thread that sees to signals: the signal, and the process that stands for whom it was sent to, or 0 for this one.
+pub(crate) type Word = [i32; 2];
+
+/// Hands a signal to the thread that sees to them. @param signal: its number.
+fn write(signal: i32) {
+    write_for(0, signal);
+}
+
+/// The same for a part of this process. @param whose: the process that stands for that. @param signal: its number.
+pub(crate) fn write_for(whose: i32, signal: i32) {
     WRITTEN.fetch_add(1, Ordering::AcqRel);
-    let byte = signal.to_ne_bytes();
+    let word: Word = [signal, whose];
     // SAFETY: `write` may be called in a handler, and `errno` is put back.
     unsafe {
         let errno = libc::__errno_location();
         let before = *errno;
-        let _ = libc::write(PIPE.load(Ordering::Acquire), byte.as_ptr().cast(), byte.len());
+        let _ = libc::write(PIPE.load(Ordering::Acquire), word.as_ptr().cast(), size_of::<Word>());
         *errno = before;
     }
+}
+
+/// Where whoever stands for a part of this process writes the signals that it gets, each as a [`Word`], and what it counts them in; nothing if there is no thread to see to them.
+#[cfg(target_os = "linux")]
+pub(crate) fn way_in() -> Option<(i32, &'static AtomicU32)> {
+    has_listener().then(|| (PIPE.load(Ordering::Acquire), &WRITTEN))
+}
+
+/// Has the shell end as `KILL` ends it, while its work goes on. It may be called in a handler. @returns whether there is a thread to see to it.
+#[cfg(target_os = "linux")]
+pub(crate) fn pass_kill() -> bool {
+    let is_there = PIPE.load(Ordering::Acquire) >= 0;
+    if is_there {
+        write(libc::SIGKILL);
+    }
+    is_there
+}
+
+/// Takes the signals that would end the shell and what runs beside it in the process, but those that it ignores.
+#[cfg(target_os = "linux")]
+pub(crate) fn take_ending() {
+    ENDING.into_iter().filter(|&signal| !is_ignored(signal)).for_each(take);
 }
 
 /// Starts the thread that hands signals to the shell. @returns whether it runs.
 fn listen() -> bool {
     let Ok((mut reader, writer)) = std::io::pipe() else { return false };
     let read = move || {
-        let mut number = [0; size_of::<i32>()];
-        while reader.read_exact(&mut number).is_ok() {
-            let signal = i32::from_ne_bytes(number);
+        let mut word = [[0; size_of::<i32>()]; 2];
+        while reader.read_exact(word.as_flattened_mut()).is_ok() {
+            let [signal, whose] = word.map(i32::from_ne_bytes);
+            #[cfg(not(target_os = "linux"))]
+            let _ = whose;
+            #[cfg(target_os = "linux")]
+            if whose != 0 || crate::front::has_left() {
+                crate::background::signal_by_system(whose, signal);
+                ARRIVED.fetch_add(1, Ordering::AcqRel);
+                continue;
+            }
             let to = TO.lock().unwrap_or_else(PoisonError::into_inner).upgrade();
             match (to, TrapSignal::try_from(signal)) {
                 (Some(to), _) if signal == libc::SIGINT => {

@@ -7,7 +7,6 @@
 //! borrows the memory of the thread that starts it, which waits meanwhile, as in `posix_spawn`.
 
 use std::{
-    collections::BTreeMap,
     ffi::{CStr, CString, OsString},
     io,
     os::{
@@ -31,6 +30,7 @@ use crate::{
     sys::{
         self,
         actions::{self, Action},
+        fs::Place,
         process::ProcessId,
     },
 };
@@ -57,6 +57,8 @@ struct Descriptor {
 struct Plan<'a> {
     program: &'a CStr,
     working_dir: &'a CStr,
+    /// What to be in if that fails.
+    place: &'a Place,
     /// The arguments, the name it's called by first, and a null pointer.
     args: &'a [*const c_char],
     /// The environment, and a null pointer.
@@ -88,10 +90,9 @@ impl Plan<'_> {
     /// Becomes the program, in the child. Returns only if that fails, with the system's number
     /// for why.
     fn become_program(&self) -> Result<std::convert::Infallible, c_int> {
+        self.enter_dir()?;
         self.arrange_descriptors()?;
         self.enter_group()?;
-        // SAFETY: the path ends with a NUL.
-        check(unsafe { libc::chdir(self.working_dir.as_ptr()) })?;
         self.reset_signals()?;
         // Last, as what is done before may need more than they allow.
         for (resource, limit) in self.limits {
@@ -103,6 +104,24 @@ impl Plan<'_> {
             libc::execve(self.program.as_ptr(), self.args.as_ptr(), self.env.as_ptr())
         })?;
         Err(libc::EINVAL)
+    }
+
+    /// Goes to the program's folder, while the shell's descriptors are where they were.
+    fn enter_dir(&self) -> Result<(), c_int> {
+        // SAFETY: the path ends with a NUL.
+        let entered = check(unsafe { libc::chdir(self.working_dir.as_ptr()) });
+        match self.place {
+            Place::Held(dir) if entered.is_err() => {
+                // SAFETY: the shell keeps it open.
+                check(unsafe { libc::fchdir(dir.as_raw_fd()) })?;
+            }
+            // The child begins there.
+            Place::Own => (),
+            _ => {
+                entered?;
+            }
+        }
+        Ok(())
     }
 
     fn arrange_descriptors(&self) -> Result<(), c_int> {
@@ -317,14 +336,6 @@ impl Child {
         let mut args = vec![request.argv0];
         args.extend(request.args);
         let args = texts(args)?;
-        // Sorted by name, and with the last of the values for one.
-        let env: BTreeMap<_, _> = request.env.into_iter().collect();
-        let env = env.into_iter().map(|(mut variable, value)| {
-            variable.push("=");
-            variable.push(value);
-            variable
-        });
-        let env = texts(env.collect())?;
 
         let mut duplicates = vec![];
         let descriptors = descriptors(&request.open_files, &mut duplicates)?;
@@ -335,8 +346,9 @@ impl Child {
         let plan = Plan {
             program: &text(request.program.into_os_string())?,
             working_dir: &text(request.working_dir.into_os_string())?,
+            place: &request.place,
             args: &pointers(&args),
-            env: &pointers(&env),
+            env: &request.env.pointers()?,
             descriptors: &descriptors,
             past_descriptors: descriptors.iter().map(|it| it.to + 1).max().unwrap_or(0),
             closed: &closed,
@@ -472,12 +484,12 @@ mod tests {
             program: PathBuf::from("/bin/sh"),
             argv0: "a name".into(),
             args: vec!["-c".into(), script.into()],
-            env: vec![
-                ("B".into(), "2".into()),
-                ("A".into(), "1".into()),
-                ("B".into(), "3".into()),
-            ],
+            env: [("B", "2"), ("A", "1"), ("B", "3")]
+                .map(|(name, value)| (name.into(), value.into()))
+                .into_iter()
+                .collect(),
             working_dir: PathBuf::from("/"),
+            place: Place::default(),
             open_files: OpenFiles::default(),
             process_group: ProcessGroup::Inherit,
             ignored_signals: vec![],
@@ -514,6 +526,16 @@ mod tests {
 
         let (_, status) = run(request("kill -INT $$; exit 7")).await;
         assert_eq!(status.signal(), Some(libc::SIGINT));
+    }
+
+    #[tokio::test]
+    async fn a_program_starts_in_a_folder_that_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut given = request("stat -c %h .; echo $0");
+        given.working_dir = dir.path().to_owned();
+        given.place = Place::of(dir.path());
+        dir.close().unwrap();
+        assert_eq!(run(given).await.0, "0\na name\n");
     }
 
     #[tokio::test]

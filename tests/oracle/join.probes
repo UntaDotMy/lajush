@@ -59,3 +59,4 @@ printf 'k 1\nk 2\n' > n1; printf 'k a\nk b\n' > n2; join n1 n2; join -1 2 -2 2 n
 printf 'id name\n1 x\n2 y\n' > n1; printf 'id age\n1 9\n3 8\n' > n2; join --header n1 n2; join --header -a 1 -a 2 -e - -o auto n1 n2; rm n1 n2
 printf 'b 1\na 2\n' > n1; printf 'a x\nb y\n' > n2; join n1 n2; echo $?; join n2 n1; echo $?; rm n1 n2
 printf 'a 1\nb 2' > n1; printf 'b x\nc y' > n2; join n1 n2; join -a 1 -a 2 n1 n2; rm n1 n2
+join a:b words.txt

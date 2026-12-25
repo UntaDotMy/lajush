@@ -104,6 +104,54 @@ impl Ahead {
     }
 }
 
+/// Reads some input a line at a time, and nothing of the line after it: of a program that a shell
+/// gets through a pipe the rest may be for its commands to read.
+pub(crate) struct Lines {
+    file: OpenFile,
+    kind: InputKind,
+    peeker: sys::poll::Peeker,
+    /// Whether all that was in the pipe has been taken: more is waited for then, and not looked for.
+    is_drained: bool,
+}
+
+impl Lines {
+    /// Creates a reader.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - The input.
+    pub(crate) fn new(file: OpenFile) -> Self {
+        Self {
+            kind: sys::poll::kind_of(&file),
+            peeker: sys::poll::Peeker::default(),
+            file,
+            is_drained: false,
+        }
+    }
+}
+
+impl Read for Lines {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let room = into.len().min(SHORT);
+        let into = into.get_mut(..room).unwrap_or_default();
+        if self.kind == InputKind::Regular {
+            let count = self.file.read(into)?;
+            let taken = line_of(into, 0, count).map_or(count, |line| line + 1);
+            sys::poll::step_back(&self.file, count - taken)?;
+            return Ok(taken);
+        }
+        let mut most = room.min(1);
+        if self.kind == InputKind::Pipe
+            && !std::mem::take(&mut self.is_drained)
+            && let Some(count @ 1..) = sys::poll::peek(&mut self.peeker, &self.file, into)
+        {
+            most = line_of(into, 0, count).map_or(count, |line| line + 1);
+            self.is_drained = most == count && count < room;
+        }
+        self.file.read(into.get_mut(..most).unwrap_or_default())
+    }
+}
+
 /// Finds the end of a line.
 ///
 /// # Arguments
@@ -595,6 +643,36 @@ mod tests {
         let mut text = String::new();
         rest.read_to_string(&mut text)?;
         assert_eq!(text, "cdef");
+        Ok(())
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn nothing_is_read_of_the_line_after() -> std::io::Result<()> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(b"one\n\ntwo")?;
+        file.rewind()?;
+        let (reader, mut writer) = std::io::pipe()?;
+        writer.write_all(b"one\n\ntwo")?;
+        drop(writer);
+
+        for (input, mut rest) in [
+            (file.try_clone()?.into(), OpenFile::from(file)),
+            (reader.try_clone()?.into(), OpenFile::from(reader)),
+        ] {
+            let mut lines = Lines::new(input);
+            let mut line = vec![];
+            while !line.ends_with(b"\n") {
+                let mut some = [0; 16];
+                let count = lines.read(&mut some)?;
+                line.extend_from_slice(some.get(..count).unwrap_or_default());
+            }
+            assert_eq!(line, b"one\n");
+            let mut text = String::new();
+            rest.read_to_string(&mut text)?;
+            assert_eq!(text, "\ntwo");
+            assert_eq!(lines.read(&mut [0; 16])?, 0);
+        }
         Ok(())
     }
 

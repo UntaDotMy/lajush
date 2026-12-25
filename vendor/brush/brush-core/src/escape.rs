@@ -440,6 +440,22 @@ pub fn single_quote(s: &str) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
+/// Quotes a word as bash does where it shows the commands that it runs (`set -x`): what has none of
+/// the shell's special characters stands as it is, and an empty one stays empty.
+///
+/// # Arguments
+///
+/// * `s` - The word.
+pub(crate) fn quote_for_tracing(s: &str) -> Cow<'_, str> {
+    if s.contains(['\n', '\t']) || needs_quoting(s, &QuoteOptions::default()) {
+        single_quote(s)
+    } else if s.contains(needs_ansi_c_quoting) {
+        ansi_c_quote(s).into()
+    } else {
+        s.into()
+    }
+}
+
 fn double_quote(s: &str) -> String {
     let quoted = brush_parser::word::DoubleQuotedTextKind::WordInDoubleQuotes.quote(s);
     format!("\"{quoted}\"")

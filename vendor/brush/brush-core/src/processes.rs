@@ -13,6 +13,7 @@ use futures::FutureExt;
 
 use crate::{
     ExecutionResult, error,
+    handed::Handed,
     limits::Limits,
     openfiles::OpenFiles,
     signals::{Signals, Waiting},
@@ -135,8 +136,9 @@ impl ChildProcess {
         self
     }
 
-    /// Notes how the process ended.
-    fn has_ended(&mut self, result: &ExecutionResult) {
+    /// Notes how the process ended, and in the result which it was.
+    fn has_ended(&mut self, result: &mut ExecutionResult) {
+        result.pid = self.pid.map(Into::into);
         if let Some(mut waiting) = self.waiting.take() {
             waiting.child_ended(result.ended_by);
         }
@@ -199,8 +201,8 @@ impl ChildProcess {
             };
             tokio::select! {
                 output = self.exec_future.get_mut().unwrap_or_else(PoisonError::into_inner) => {
-                    let result = output?;
-                    self.has_ended(&result);
+                    let mut result = output?;
+                    self.has_ended(&mut result);
                     break Ok(ProcessWaitResult::Completed(result))
                 },
                 () = stop_key => {},
@@ -261,9 +263,11 @@ pub struct LaunchRequest {
     /// Arguments to the process, not including `argv[0]`.
     pub args: Vec<OsString>,
     /// The complete environment for the process.
-    pub env: Vec<(OsString, OsString)>,
+    pub env: Handed,
     /// The working directory the process should start in.
     pub working_dir: PathBuf,
+    /// What that directory is if its path doesn't lead to it any more.
+    pub place: sys::fs::Place,
     /// The process's file descriptors. A standard stream (0, 1, or 2) that isn't
     /// among them is closed; a launcher that can't start a process with one closed
     /// gives it the null device, as the default launcher does, never one of the

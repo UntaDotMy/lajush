@@ -141,6 +141,13 @@ pub fn to_usage_error<T: Args>(name: &str, error: &Error) -> UsageError {
                 (ErrorKind::MissingValue, Some(flag)) => {
                     format!("{flag}: option requires an argument")
                 }
+                (ErrorKind::MissingArgument, _) => {
+                    return UsageError::new(format!("{name}: usage: {}", synopsis::<T>(name)));
+                }
+                (ErrorKind::InvalidChoice, Some(flag)) if let Some(value) = error.value() => {
+                    let what = if flag == "-A" { "action" } else { "option" };
+                    return UsageError::new(format!("{name}: {value}: invalid {what} name"));
+                }
                 _ => error.message(help::Style::PLAIN),
             };
             let usage = synopsis::<T>(name);
@@ -180,6 +187,9 @@ pub fn content<T: Args>(
 /// the derive emits: short and `+` options; long options and hidden flags
 /// are left out.
 fn synopsis<T: Args>(name: &str) -> String {
+    if let Some(usage) = crate::usage::of(name) {
+        return usage.to_owned();
+    }
     let command: &help::Command = T::HELP;
     let mut out = String::from(name);
     let visible = || command.items.iter().filter(|i| !i.hide);
@@ -417,18 +427,18 @@ mod tests {
 
     #[test]
     fn an_unknown_option_is_reported_with_the_usage_line() {
-        let err = <HelpLike as ParseArgs>::parse(Invocation::new("cd", ["-x"])).unwrap_err();
+        let err = <HelpLike as ParseArgs>::parse(Invocation::new("go", ["-x"])).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "cd: -x: invalid option\ncd: usage: cd [-P] [target]"
+            "go: -x: invalid option\ngo: usage: go [-P] [target]"
         );
     }
 
     #[test]
     fn short_usage_and_description_come_from_the_help_data() {
         let options = ContentOptions::default();
-        let usage = HelpLike::content("cd", ContentType::ShortUsage, &options).unwrap();
-        assert_eq!(usage, "cd: cd [-P] [target]\n");
+        let usage = HelpLike::content("go", ContentType::ShortUsage, &options).unwrap();
+        assert_eq!(usage, "go: go [-P] [target]\n");
         let description = HelpLike::content("cd", ContentType::ShortDescription, &options).unwrap();
         assert_eq!(
             description,

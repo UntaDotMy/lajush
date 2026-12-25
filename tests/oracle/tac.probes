@@ -68,3 +68,4 @@ printf 'a' | tac | od -c
 printf 'a\nb' | tac | od -c
 tac --before --separator=e s1.txt | od -c
 tac --regex --separator='[r]' s1.txt | od -c
+tac a:b

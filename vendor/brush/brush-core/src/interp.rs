@@ -7,9 +7,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::arithmetic::ExpandAndEvaluate;
+use crate::arithmetic::{self, ExpandAndEvaluate};
 use crate::commands::{self, CommandArg};
+use crate::endings::Ending;
 use crate::env::{EnvironmentLookup, EnvironmentScope, valid_variable_name};
+use crate::escape::single_quote;
 use crate::extensions::TaskSpawner as _;
 use crate::openfiles::{OpenFile, OpenFiles};
 use crate::results::{
@@ -23,7 +25,7 @@ use crate::{
     ShellFd, builtins, error, expansion, extendedtests, extensions, ioutils, jobs, openfiles,
     places::{self, Place, Target},
     procsub,
-    quick::{self, Call, Choice, IsCondition, Place as ListPlace, Step, Steps, Stop},
+    quick::{self, Call, Choice, IsCondition, Place as ListPlace, Step, Steps, Stop, written},
     stack, sys, tasks, timing,
 };
 
@@ -33,6 +35,105 @@ struct PipelineExecutionContext<'a, SE: extensions::ShellExtensions> {
     shell: commands::ShellForCommand<'a, SE>,
     /// Process group ID for spawned processes.
     process_group_id: Option<i32>,
+}
+
+/// Whether the program of a command is one that bash starts in the place of the shell that runs
+/// it, which is then no level (`SHLVL`) above the program.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum InPlace {
+    /// It isn't.
+    #[default]
+    No,
+    /// If it ends the list, has no redirections, and no trap is left for the shell to run.
+    AtEnd,
+    /// If it ends the list, and no trap is left for the shell to run.
+    AtEndRedirected,
+    /// The command is a group that stands for a subshell, whose list is asked about.
+    InGroup,
+    /// It is.
+    Yes,
+}
+
+impl InPlace {
+    /// Returns what the list of a subshell is run with.
+    ///
+    /// # Arguments
+    ///
+    /// * `list` - The list.
+    const fn in_subshell(list: &ast::CompoundList) -> Self {
+        match list.0.as_slice() {
+            [ast::CompoundListItem(only, _)] if only.additional.is_empty() => Self::Yes,
+            _ => Self::AtEnd,
+        }
+    }
+
+    /// Returns what a pipeline of a list is run with. As in bash, one behind `&`, or in a list of
+    /// its own with `&&` behind a `;`, doesn't count as the end.
+    ///
+    /// # Arguments
+    ///
+    /// * `list` - The list.
+    /// * `place` - The place of the pipeline.
+    fn at(self, list: &ast::CompoundList, place: &ListPlace) -> Self {
+        let is_end = match list.0.as_slice() {
+            [_] => true,
+            [
+                ..,
+                ast::CompoundListItem(_, before),
+                ast::CompoundListItem(last, _),
+            ] => last.additional.is_empty() && matches!(before, ast::SeparatorOperator::Sequence),
+            [] => false,
+        };
+        if is_end && place.is_at_end_of(list) {
+            self
+        } else {
+            Self::No
+        }
+    }
+
+    /// Returns what the only command of a pipeline is run with.
+    ///
+    /// # Arguments
+    ///
+    /// * `pipeline` - The pipeline.
+    /// * `shell` - The shell.
+    fn in_pipeline(
+        self,
+        pipeline: &ast::Pipeline,
+        shell: &Shell<impl extensions::ShellExtensions>,
+    ) -> Self {
+        if self == Self::No || pipeline.timed.is_some() || pipeline.bang {
+            return Self::No;
+        }
+        let is_in_place = match pipeline.seq.as_slice() {
+            [ast::Command::Simple(command)] => match self {
+                Self::Yes => true,
+                Self::AtEnd => !is_redirected(command) && !shell.traps().has_last_commands(),
+                Self::AtEndRedirected => !shell.traps().has_last_commands(),
+                Self::No | Self::InGroup => false,
+            },
+            [ast::Command::Compound(ast::CompoundCommand::BraceGroup(_), _)]
+                if self == Self::InGroup =>
+            {
+                return self;
+            }
+            _ => false,
+        };
+        if is_in_place { Self::Yes } else { Self::No }
+    }
+}
+
+/// Returns whether a command has redirections of its own.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+fn is_redirected(command: &ast::SimpleCommand) -> bool {
+    let prefix = command.prefix.iter().flat_map(|prefix| &prefix.0);
+    let suffix = command.suffix.iter().flat_map(|suffix| &suffix.0);
+    prefix
+        .chain(suffix)
+        .any(|item| matches!(item, CommandPrefixOrSuffixItem::IoRedirect(_)))
 }
 
 /// Parameters for execution.
@@ -54,6 +155,12 @@ pub struct ExecutionParameters {
     is_in_job: bool,
     /// Whether the command is one that a background job consists of, and ignores them too.
     pub(crate) is_job_command: bool,
+    /// Whether the shell is done once these commands are.
+    pub(crate) ends_shell: bool,
+    /// Whether the command's program is one that bash starts in the shell's place.
+    pub(crate) in_place: InPlace,
+    /// Whether the shell is done once the builtin is that these are given to.
+    pub(crate) ends_with_builtin: bool,
     /// The pipes that the words of the command, and of those it's in, have the names of.
     pub(crate) pipes: procsub::Pipes,
 }
@@ -267,7 +374,7 @@ impl Execute for ast::Program {
         let mut result = ExecutionResult::success();
 
         for command in &self.complete_commands {
-            result = shell.run_complete_command(command, params).await;
+            result = shell.run_complete_command(command, params).await?;
 
             // Check if we should stop executing subsequent commands
             if !result.is_normal_flow() {
@@ -352,6 +459,8 @@ fn run_on<'a>(
                 Stop::Long(pipeline, is_condition) => {
                     let mut params = params.clone();
                     params.suppress_errexit = is_condition;
+                    params.ends_shell &= place.is_at_end_of(list);
+                    params.in_place = params.in_place.at(list, &place);
                     place.go_on(pipeline.execute(shell, &params).await?);
                 }
                 Stop::Compound(command, compound, is_condition) => {
@@ -365,6 +474,7 @@ fn run_on<'a>(
                     let end = End {
                         checks_failure: !is_condition,
                         had_err_trap: true,
+                        ends_in_subshell: false,
                     };
                     let mut params = shell.next_params(params);
                     params.suppress_errexit = is_condition;
@@ -398,7 +508,11 @@ async fn run_lone_compound(
     let end = End {
         checks_failure: !is_condition && !is_checked_by_its_commands(compound),
         had_err_trap: shell.traps().handles(TrapSignal::Err),
+        ends_in_subshell: false,
     };
+    if is_subshell(command) {
+        shell.note_subshell(command, false);
+    }
     let mut params = shell.next_params(params);
     params.suppress_errexit = is_condition;
     params.pipes.begin_command();
@@ -408,8 +522,14 @@ async fn run_lone_compound(
         Err(error) => return Err(shell.reported_to(&params, error)),
     };
     shell.set_only_pipeline_status(result.exit_code.into());
-    if let Some(signal) = result.ended_by.take() {
-        report_ended_by(signal, command, shell, &params);
+    if result.ended_by.is_some() {
+        report_ended_by(
+            &mut result,
+            std::slice::from_ref(command),
+            &[],
+            shell,
+            &params,
+        );
     }
     end_quickly_or(result, end, shell, &params).await
 }
@@ -436,6 +556,7 @@ async fn run_call(
     let end = End {
         checks_failure: !is_condition,
         had_err_trap: shell.traps().handles(TrapSignal::Err),
+        ends_in_subshell: false,
     };
     let mut call_params = shell.next_params(params);
     call_params.suppress_errexit = is_condition;
@@ -467,6 +588,9 @@ struct End {
     /// Whether there was an `ERR` trap before it. Bash asks before a command whether its failure
     /// runs the trap: one that the command sets isn't for itself.
     had_err_trap: bool,
+    /// Whether it's more than one command and the last is `( … )`: bash runs the trap for that
+    /// one, and for the whole.
+    ends_in_subshell: bool,
 }
 
 impl End {
@@ -533,7 +657,9 @@ async fn conclude(
     // hasn't failed; its status is the one it leaves with. Only a stage run in this
     // shell can leave it: a stage in a shell of its own ended as a subshell, so
     // `: | exit 3` comes back here as a plain failed status.
-    if !result.is_success()
+    let is_over = shell.options().exit_on_nonzero_command_exit;
+    let mut runs_again = end.ends_in_subshell && !is_over;
+    while !result.is_success()
         && result.is_normal_flow()
         && end.checks_failure
         && end.had_err_trap
@@ -549,6 +675,9 @@ async fn conclude(
             shell.set_last_exit_status(result.exit_code.into());
         } else {
             result.next_control_flow = trap_result.next_control_flow;
+        }
+        if !std::mem::replace(&mut runs_again, false) {
+            break;
         }
     }
 
@@ -584,8 +713,11 @@ fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
     let signals = Arc::clone(shell.signals());
     spawner.spawn_blocking(async move {
         // `( … )` runs in the stage's own shell, as in bash, not in another one.
+        let mut params = params;
         let result = match &compound {
             ast::CompoundCommand::Subshell(subshell) => {
+                shell.is_in_parentheses = true;
+                params.in_place = InPlace::in_subshell(&subshell.list);
                 signals
                     .run(subshell.list.execute(&mut shell, &params))
                     .await
@@ -628,17 +760,23 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     params: &ExecutionParameters,
 ) -> &'a jobs::Job {
     // Clone the inputs.
-    let mut cloned_shell = shell.to_subshell_without_jobs();
+    let mut cloned_shell = match ao_list.first.seq.as_slice() {
+        [only] if ao_list.additional.is_empty() && has_substitution(only) => shell.to_subshell(),
+        _ => shell.to_subshell_without_jobs(),
+    };
     let mut cloned_params = shell.next_params(params);
     let mut cloned_ao_list = ao_list.clone();
     let command_line: Arc<str> = ao_list.job_text().into();
 
     // A job that's one `( … )` runs it in the job's own shell, as in bash, not in another one.
+    cloned_shell.is_in_parentheses = false;
     if cloned_ao_list.additional.is_empty()
         && !cloned_ao_list.first.bang
         && let [ast::Command::Compound(command, _)] = cloned_ao_list.first.seq.as_mut_slice()
         && let ast::CompoundCommand::Subshell(ast::SubshellCommand { list, loc }) = command
     {
+        cloned_shell.is_in_parentheses = true;
+        cloned_params.in_place = InPlace::InGroup;
         *command = ast::CompoundCommand::BraceGroup(ast::BraceGroupCommand {
             list: list.clone(),
             loc: loc.clone(),
@@ -649,6 +787,10 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     cloned_shell.options_mut().interactive = false;
     cloned_shell.leave_loops();
     cloned_params.is_whole_shell = cloned_ao_list.additional.is_empty();
+    cloned_params.ends_shell = false;
+    if cloned_params.is_whole_shell && cloned_params.in_place == InPlace::No {
+        cloned_params.in_place = InPlace::Yes;
+    }
     if !shell.options().enable_job_control {
         cloned_shell.traps_mut().ignore_interrupts();
         // Known before the job begins, for one that's interrupted before it does.
@@ -676,15 +818,17 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     let signals = Arc::clone(cloned_shell.signals());
     let job_signals = Arc::clone(&signals);
     let parent_signals = Arc::clone(shell.signals());
-    signals.is_job_of(Arc::clone(&parent_signals), command_line.clone());
+    signals.is_job_of(
+        Arc::clone(&parent_signals),
+        command_line.clone(),
+        shell.working_dir().to_path_buf(),
+    );
     let job = async move {
         let result = signals
             .run(cloned_ao_list.execute(&mut cloned_shell, &cloned_params))
             .await;
         let result = cloned_shell.end_subshell(result, &cloned_params).await;
-        if let Some(signal) = result.ended_by {
-            signals.report_ended_by(signal);
-        }
+        signals.report_ended_by(&result);
         parent_signals.send(TrapSignal::Signal(sys::signal::Signal::SIGCHLD));
         Ok(result)
     };
@@ -884,13 +1028,23 @@ impl Execute for ast::Pipeline {
             .then(timing::start_timing)
             .transpose()?;
 
+        let ends_shell = params.ends_shell
+            && self.timed.is_none()
+            && !self.bang
+            && matches!(self.seq.as_slice(), [ast::Command::Simple(_)]);
+        let in_place = params.in_place.in_pipeline(self, shell);
         let mut params = shell.next_params(params);
+        params.ends_shell = ends_shell;
+        params.in_place = in_place;
         let is_whole_shell = std::mem::take(&mut params.is_whole_shell);
         params.is_job_command = false;
 
         // Bash asks before a command whether its failure runs the ERR trap: one that the
         // command sets isn't for itself.
         let had_err_trap = shell.traps().handles(crate::traps::TrapSignal::Err);
+
+        let ends_in_subshell = matches!(self.seq.as_slice(), [_, .., last] if is_subshell(last));
+        let is_exempt = params.suppress_errexit;
 
         // If this pipeline is negated, suppress errexit for commands within it
         if self.bang {
@@ -903,16 +1057,37 @@ impl Execute for ast::Pipeline {
         let never_ran = matches!(spawn_results.front(), Some(ExecutionSpawnResult::NotRun(_)));
 
         // Wait for the processes. This also has a side effect of updating pipeline status.
-        let ending =
-            wait_for_pipeline_processes_and_update_status(self, spawn_results, shell, &params);
+        let mut endings = vec![];
+        let ending = wait_for_pipeline_processes_and_update_status(
+            self,
+            spawn_results,
+            &mut endings,
+            shell,
+            &params,
+        );
         let mut result = Box::pin(ending).await?;
 
-        // Say which signal ended the last of them.
-        if !is_whole_shell
-            && let Some(signal) = result.ended_by.take()
-            && let Some(command) = self.seq.last()
-        {
-            report_ended_by(signal, command, shell, &params);
+        // Say which signal ended the last of them, or have the shell that waits for this one say it.
+        if result.ended_by.is_some() {
+            if is_whole_shell {
+                if let [_, _, ..] = endings.as_slice() {
+                    let commands = with_texts(&endings, &self.seq);
+                    shell.signals().note_commands(commands);
+                }
+            } else {
+                report_ended_by(&mut result, &self.seq, &endings, shell, &params);
+            }
+        }
+
+        // A last `( … )` has the ERR trap run for itself, whatever the pipeline comes to.
+        let is_checked = !is_exempt && !shell.options().exit_on_nonzero_command_exit;
+        if self.bang && ends_in_subshell && is_checked {
+            let end = End {
+                checks_failure: true,
+                had_err_trap,
+                ends_in_subshell: false,
+            };
+            result = end_quickly_or(result, end, shell, &params).await?;
         }
 
         // Invert the exit code if requested.
@@ -929,6 +1104,7 @@ impl Execute for ast::Pipeline {
                 && !self.bang
                 && (never_ran || !is_checked_by_its_own_commands(self)),
             had_err_trap,
+            ends_in_subshell,
         };
         let result = end_quickly_or(result, end, shell, &params).await?;
 
@@ -994,6 +1170,18 @@ const fn is_checked_by_its_commands(command: &ast::CompoundCommand) -> bool {
     }
 }
 
+/// Whether a command is `( … )`.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+const fn is_subshell(command: &ast::Command) -> bool {
+    matches!(
+        command,
+        ast::Command::Compound(ast::CompoundCommand::Subshell(_), _)
+    )
+}
+
 /// Returns the subshell for a command of a pipeline: it knows the jobs of its shell only if the
 /// command lists them.
 ///
@@ -1009,6 +1197,28 @@ fn subshell_for<SE: extensions::ShellExtensions>(
         shell.to_subshell()
     } else {
         shell.to_subshell_without_jobs()
+    }
+}
+
+/// Notes for `$LINENO` and `$BASH_COMMAND` which stage of a pipeline is about to start.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `command` - The stage.
+/// * `is_last` - Whether it's the last one.
+/// * `is_negated` - Whether a `!` stands before it, as its pipeline's only stage.
+fn note_stage(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    command: &ast::Command,
+    is_last: bool,
+    is_negated: bool,
+) {
+    if matches!(command, ast::Command::Simple(_)) || is_subshell(command) {
+        shell.set_current_cmd(command);
+    }
+    if is_last && is_subshell(command) {
+        shell.note_subshell(command, is_negated);
     }
 }
 
@@ -1069,12 +1279,8 @@ async fn spawn_pipeline_processes(
 
         // A stage in a shell of its own is where this one is too, unless it's a compound command
         // that others are in.
-        if matches!(
-            command,
-            ast::Command::Simple(_) | ast::Command::Compound(ast::CompoundCommand::Subshell(_), _)
-        ) {
-            shell.set_current_cmd(command);
-        }
+        let is_last = current_pipeline_index == pipeline_len - 1;
+        note_stage(shell, command, is_last, pipeline.bang && pipeline_len == 1);
         if let ast::Command::Simple(simple) = command
             && !shell.options().do_not_execute_commands
         {
@@ -1100,6 +1306,10 @@ async fn spawn_pipeline_processes(
             }
 
             let mut target = subshell_for(command, shell);
+            target.is_in_parentheses = false;
+            if matches!(command, ast::Command::Simple(_)) {
+                target.count_level_later();
+            }
             if is_in_job {
                 target.traps_mut().ignore_interrupts();
             }
@@ -1153,12 +1363,13 @@ async fn spawn_pipeline_processes(
 async fn wait_for_pipeline_processes_and_update_status(
     pipeline: &ast::Pipeline,
     mut process_spawn_results: VecDeque<ExecutionSpawnResult>,
+    endings: &mut Vec<Ending>,
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) -> Result<ExecutionResult, error::Error> {
     let mut result = ExecutionResult::success();
     let mut stopped_children = vec![];
-    let mut last_failure_exit_code: Option<ExecutionExitCode> = None;
+    let mut last_failure: Option<(ExecutionExitCode, Ending)> = None;
 
     // Clear our the pipeline status so we can start filling it out.
     shell.last_pipeline_statuses_mut().clear();
@@ -1200,8 +1411,12 @@ async fn wait_for_pipeline_processes_and_update_status(
                     .push(result.exit_code.into());
 
                 // Track the last failure for pipefail option
+                let ending = Ending::of(&result);
                 if !result.is_success() {
-                    last_failure_exit_code = Some(result.exit_code);
+                    last_failure = Some((result.exit_code, ending));
+                }
+                if !is_single {
+                    endings.push(ending);
                 }
             }
             ExecutionWaitResult::Stopped(child, signal) => {
@@ -1219,8 +1434,11 @@ async fn wait_for_pipeline_processes_and_update_status(
 
     // Apply pipefail semantics if enabled
     if shell.options().return_last_failure_from_pipeline {
-        if let Some(failure_exit_code) = last_failure_exit_code {
-            result.exit_code = failure_exit_code;
+        if let Some((exit_code, ending)) = last_failure {
+            result.exit_code = exit_code;
+            result.ended_by = ending.signal;
+            result.pid = ending.pid;
+            result.has_dumped_core = ending.has_dumped_core;
         }
     }
 
@@ -1249,56 +1467,111 @@ async fn wait_for_pipeline_processes_and_update_status(
         }
     }
 
-    // With job control, a terminal's Ctrl-C reaches only the job, so the shell ends as well. Bash
-    // goes on after a subshell.
-    let is_subshell = |command: &ast::Command| matches!(command, ast::Command::Compound(..));
-    let is_interactive = shell.options().interactive;
-    if is_interactive && is_interrupted && shell.is_subshell() && shell.options().enable_job_control
-    {
-        // Bash's subshell is in the job, too.
-        shell
-            .signals()
-            .send_to_group(TrapSignal::Signal(Signal::SIGINT));
-    } else if has_job_control
-        && is_interrupted
-        && (is_interactive || !pipeline.seq.iter().any(is_subshell))
-        && !shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
-    {
-        if is_interactive {
-            shell.signals().interrupt_command();
-            return Ok(result);
-        }
-        result = ExecutionResult::new(130);
-        result.next_control_flow = crate::ExecutionControlFlow::ExitShell;
+    if is_interrupted && let Some(ended) = end_by_interrupt(pipeline, shell) {
+        return Ok(ended);
     }
 
     Ok(result)
 }
 
+/// Has a shell with job control end after a command that `INT` ended, and returns what the pipeline
+/// leaves then. A terminal's Ctrl-C reaches only the job, so the shell does the same itself. Bash
+/// goes on after a subshell.
+///
+/// # Arguments
+///
+/// * `pipeline` - The pipeline that the command is one of.
+/// * `shell` - The shell.
+fn end_by_interrupt(
+    pipeline: &ast::Pipeline,
+    shell: &Shell<impl extensions::ShellExtensions>,
+) -> Option<ExecutionResult> {
+    if !shell.options().enable_job_control {
+        return None;
+    }
+    let is_interactive = shell.options().interactive;
+    if shell.is_subshell() {
+        if is_interactive {
+            // Bash's subshell is in the job, too.
+            shell
+                .signals()
+                .send_to_group(TrapSignal::Signal(Signal::SIGINT));
+        }
+        return None;
+    }
+    if shell.signals().handles(TrapSignal::Signal(Signal::SIGINT)) {
+        return None;
+    }
+    if is_interactive {
+        shell.signals().interrupt_command();
+        return None;
+    }
+    let is_subshell = |command: &ast::Command| matches!(command, ast::Command::Compound(..));
+    if pipeline.seq.iter().any(is_subshell) {
+        return None;
+    }
+    let mut result = ExecutionResult::new(130);
+    result.next_control_flow = crate::ExecutionControlFlow::ExitShell;
+    Some(result)
+}
+
+/// Returns how the commands of a pipeline ended, each with its text.
+///
+/// # Arguments
+///
+/// * `endings` - How they ended.
+/// * `commands` - The commands.
+fn with_texts(endings: &[Ending], commands: &[ast::Command]) -> Vec<(Ending, Arc<str>)> {
+    let texts = commands.iter().map(|command| command.to_string().into());
+    endings.iter().copied().zip(texts).collect()
+}
+
 /// Says that a signal ended a program or subshell, as bash does for any but `INT` and `PIPE`: a
 /// crash would otherwise leave nothing but its status. The command is named unless the signal is
 /// `TERM` or the shell has a trap for it. A shell that a signal ends as well says nothing any more.
+///
+/// # Arguments
+///
+/// * `result` - The result of the pipeline, which doesn't tell of the signal afterwards.
+/// * `commands` - The commands of the pipeline.
+/// * `endings` - How each of them ended, if they are several.
+/// * `shell` - The shell.
+/// * `params` - The parameters of the pipeline.
 fn report_ended_by(
-    signal: i32,
-    command: &ast::Command,
+    result: &mut ExecutionResult,
+    commands: &[ast::Command],
+    endings: &[Ending],
     shell: &Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) {
+    let ending = Ending::of(result);
+    result.take_ending();
     let signals = shell.signals();
-    if signals.ending().is_none()
-        && !signals.is_silent()
-        && !crate::signals::is_told_to_stop()
-        && let Some(description) = crate::signals::describe(signal)
-        && let Some(mut stderr) = params.try_stderr(shell)
-    {
-        let is_expected = signal == Signal::SIGTERM as i32
-            || TrapSignal::try_from(signal).is_ok_and(|signal| signals.handles(signal));
-        let _ = if is_expected {
-            writeln!(stderr, "{description}")
-        } else {
-            writeln!(stderr, "{description}: {command}")
-        };
+    let Some(signal) = ending
+        .signal
+        .filter(|signal| crate::signals::is_told(*signal))
+    else {
+        return;
+    };
+    if signals.ending().is_some() || signals.is_silent() || crate::signals::is_told_to_stop() {
+        return;
     }
+    let is_expected = signal == Signal::SIGTERM as i32
+        || TrapSignal::try_from(signal).is_ok_and(|signal| shell.traps().has_trap(signal));
+    let endings = if endings.is_empty() {
+        std::slice::from_ref(&ending)
+    } else {
+        endings
+    };
+    let commands = with_texts(endings, commands);
+    let last = commands.last().map(|(_, text)| Arc::clone(text));
+    let job = crate::endings::EndedJob {
+        commands,
+        ending,
+        command_line: last.filter(|_| !is_expected),
+        folder: None,
+    };
+    shell.tell_of_ending(&job, params);
 }
 
 #[async_trait::async_trait]
@@ -1398,6 +1671,13 @@ pub(crate) fn run_compound<'a>(
     params: &'a ExecutionParameters,
 ) -> BoxFuture<'a, Result<ExecutionResult, error::Error>> {
     match compound {
+        ast::CompoundCommand::BraceGroup(group) if params.in_place == InPlace::InGroup => {
+            Box::pin(async {
+                let mut params = params.clone();
+                params.in_place = InPlace::in_subshell(&group.list);
+                run_list(&group.list, shell, &params, false).await
+            })
+        }
         ast::CompoundCommand::BraceGroup(group) => {
             Box::pin(run_list(&group.list, shell, params, false))
         }
@@ -1439,6 +1719,10 @@ async fn run_subshell(
     // TODO(source-info): Do we need to reset the line number?
     let mut subshell = shell.to_subshell_without_jobs();
     subshell.leave_loops();
+    subshell.is_in_parentheses = true;
+    let mut params = params.clone();
+    params.in_place = InPlace::in_subshell(list);
+    let params = &params;
 
     // Handle errors within the subshell context to prevent fatal errors
     // from propagating to the parent shell.
@@ -1473,7 +1757,6 @@ async fn run_extended_test(
     if let Err(err) = &value
         && matches!(err.kind(), error::ErrorKind::InvalidRegexError(..))
     {
-        let _ = shell.display_error(&mut params.stderr(shell), err);
         return Ok(ExecutionExitCode::InvalidUsage.into());
     }
     Ok(match report_evaluation(shell, params, value)? {
@@ -1500,10 +1783,11 @@ impl Execute for ast::CoprocessCommand {
             .map_or(Cow::Borrowed("COPROC"), |w| Cow::Owned(w.to_string()));
 
         if !valid_variable_name(&name) {
-            writeln!(
-                params.stderr(shell),
-                "coproc {name}: not a valid identifier"
-            )?;
+            shell.complain(
+                params,
+                None,
+                format_args!("`{name}': not a valid identifier"),
+            );
             return Ok(ExecutionExitCode::GeneralError.into());
         }
 
@@ -1520,6 +1804,7 @@ impl Execute for ast::CoprocessCommand {
         let mut child_shell = shell.to_subshell_without_jobs();
         child_shell.options_mut().interactive = false;
         child_shell.leave_loops();
+        child_shell.is_in_parentheses = true;
         child_shell.open_files_mut().remove_fd(stdout_fd);
         child_shell.open_files_mut().remove_fd(stdin_fd);
         if !shell.options().enable_job_control {
@@ -1528,6 +1813,9 @@ impl Execute for ast::CoprocessCommand {
 
         // Setup redirection for the coprocess's shell's stdin/stdout.
         let mut child_params = params.clone();
+        if matches!(*self.body, ast::Command::Simple(_)) {
+            child_params.in_place = InPlace::Yes;
+        }
         child_params
             .open_files
             .set_fd(OpenFiles::STDIN_FD, stdin_reader.into());
@@ -1538,8 +1826,13 @@ impl Execute for ast::CoprocessCommand {
         let body = self.body.clone();
         let command_line: Arc<str> = self.to_string().into();
         let signals = Arc::clone(child_shell.signals());
-        signals.stands_apart();
+        signals.is_job_of(
+            Arc::clone(shell.signals()),
+            Arc::clone(&command_line),
+            shell.working_dir().to_path_buf(),
+        );
         let job_signals = Arc::clone(&signals);
+        let job_result_signals = Arc::clone(&signals);
         let parent_signals = Arc::clone(shell.signals());
         let job = async move {
             let end_params = child_params.clone();
@@ -1556,6 +1849,7 @@ impl Execute for ast::CoprocessCommand {
                 })
                 .await;
             let result = child_shell.end_subshell(result, &end_params).await;
+            job_result_signals.report_ended_by(&result);
             parent_signals.send(TrapSignal::Signal(sys::signal::Signal::SIGCHLD));
             Ok(result)
         };
@@ -1570,6 +1864,16 @@ impl Execute for ast::CoprocessCommand {
         );
         shell.task_spawner().clone().job_begins(shell, params, &job);
         shell.jobs_mut().add_as_current(job);
+
+        if shell
+            .env()
+            .get(name.as_ref())
+            .is_some_and(|(_, var)| var.is_readonly())
+        {
+            let err = error::ErrorKind::ReadonlyVariable(name.into_owned()).into();
+            let _ = shell.display_error(&mut params.stderr(shell), &err);
+            return Ok(ExecutionResult::success());
+        }
 
         // Fill out the fd variable.
         let arr_value = ShellValue::from(vec![stdout_fd.to_string(), stdin_fd.to_string()]);
@@ -1597,9 +1901,12 @@ impl Execute for ast::ForClauseCommand {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let mut result = ExecutionResult::success();
+        if !has_valid_name(self, shell, params)? {
+            return Ok(ExecutionResult::general_error());
+        }
         let expanded_values = loop_values(self, shell, params).await?;
 
-        let mut shell = shell.enter_loop();
+        let mut shell = shell.enter_loop(self.line());
         let shell = &mut *shell;
         let header = std::format!("{:#}", self.header());
         let position = self.location().map(|span| span.start);
@@ -1658,6 +1965,35 @@ async fn loop_values(
     }
 }
 
+/// Returns whether a `for` or `select` clause has a name that a variable can have; if not, it has
+/// said so, and the clause doesn't run.
+///
+/// # Arguments
+///
+/// * `clause` - The clause.
+/// * `shell` - The shell.
+/// * `params` - The clause's parameters.
+///
+/// # Errors
+///
+/// Returns that as an error where it ends the shell.
+fn has_valid_name(
+    clause: &ast::ForClauseCommand,
+    shell: &Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<bool, error::Error> {
+    let name = &clause.variable_name;
+    if valid_variable_name(name) {
+        return Ok(true);
+    }
+    let error = error::Error::from(error::ErrorKind::InvalidIdentifier(name.clone()));
+    if shell.options().posix_mode {
+        return Err(error.into_fatal());
+    }
+    let _ = shell.display_error(&mut params.stderr(shell), &error);
+    Ok(false)
+}
+
 /// Sets the variable of a `for` or `select` clause. Returns whether that worked; if not, it has
 /// said why, and the clause ends.
 ///
@@ -1681,10 +2017,14 @@ async fn set_loop_variable(
     } else {
         places::assign(shell, params, name, None, ShellValueLiteral::Scalar(value)).await
     };
-    if let Err(err) = &set {
-        let _ = shell.display_error(&mut params.stderr(shell), err);
+    let Err(err) = set else {
+        return Ok(true);
+    };
+    if shell.options().posix_mode {
+        return Err(err.into_fatal());
     }
-    Ok(set.is_ok())
+    let _ = shell.display_error(&mut params.stderr(shell), &err);
+    Ok(false)
 }
 
 #[async_trait::async_trait]
@@ -1695,6 +2035,9 @@ impl Execute for ast::SelectClauseCommand {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let clause = &self.0;
+        if !has_valid_name(clause, shell, params)? {
+            return Ok(ExecutionResult::general_error());
+        }
         if shell.options().print_commands_and_arguments {
             shell.trace_command(params, self.header().to_string()).await;
         }
@@ -1708,7 +2051,7 @@ impl Execute for ast::SelectClauseCommand {
             return Ok(ExecutionResult::success());
         }
 
-        let mut shell = shell.enter_loop();
+        let mut shell = shell.enter_loop(clause.line());
         let shell = &mut *shell;
         let mut result;
         let mut shows_menu = true;
@@ -1780,6 +2123,8 @@ impl Execute for ast::CaseClauseCommand {
             Cow::Borrowed(_) => expanded_value,
             Cow::Owned(value) => value,
         };
+        let mut shell = shell.enter_line(self.line());
+        let shell = &mut *shell;
         let mut result: ExecutionResult = ExecutionResult::success();
         let mut force_execute_next_case = false;
 
@@ -1906,7 +2251,7 @@ async fn run_while(
     let ast::WhileOrUntilClauseCommand(condition, body, ..) = clause;
 
     let mut result = ExecutionResult::success();
-    let mut shell = shell.enter_loop();
+    let mut shell = shell.enter_loop(None);
     let shell = &mut *shell;
     loop {
         // Execute loop condition with errexit suppressed
@@ -1961,7 +2306,11 @@ fn report_evaluation<T>(
 ) -> Result<Option<T>, error::Error> {
     match value {
         Ok(value) => Ok(Some(value)),
-        Err(err) if matches!(err.kind(), error::ErrorKind::EvalError(_)) && !err.is_fatal() => {
+        Err(err)
+            if matches!(err.kind(), error::ErrorKind::EvalError(_))
+                && !err.is_fatal()
+                && !err.abandons_command() =>
+        {
             let _ = shell.display_error(&mut params.stderr(shell), &err);
             Ok(None)
         }
@@ -1981,6 +2330,7 @@ impl Execute for ast::ArithmeticCommand {
             return Ok(result);
         }
         let value = self.expr.eval(shell, params, true).await;
+        let value = value.map_err(|error| arithmetic::in_command("((", error));
         let result = match report_evaluation(shell, params, value)? {
             None | Some(0) => ExecutionResult::general_error(),
             Some(_) => ExecutionResult::success(),
@@ -2025,10 +2375,15 @@ async fn work_step(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) -> Result<Option<i64>, error::Error> {
-    if let Some(value) = step.and_then(|step| step.work(shell)) {
+    let is_traced = shell.options().print_commands_and_arguments;
+    if let Some(value) = step
+        .filter(|_| !is_traced)
+        .and_then(|step| step.work(shell))
+    {
         return Ok(Some(value));
     }
     let value = Box::pin(expr.eval(shell, params, true)).await;
+    let value = value.map_err(|error| arithmetic::in_command("((", error));
     report_evaluation(shell, params, value)
 }
 
@@ -2041,46 +2396,40 @@ impl Execute for ast::ArithmeticForClauseCommand {
     ) -> Result<ExecutionResult, error::Error> {
         let mut result = ExecutionResult::success();
         let steps = Steps::of(self, shell).map(Steps::parts);
-        let [first, asked, last] =
-            steps.map_or([None; 3], |steps| steps.each_ref().map(Option::as_ref));
-        if let Some(initializer) = &self.initializer {
-            note_step(initializer, first, shell);
-            match shell.run_debug_trap(params).await? {
-                Some(result) if !result.is_normal_flow() => return Ok(result),
-                Some(_) => (),
-                None => {
-                    if work_step(initializer, first, shell, params)
-                        .await?
-                        .is_none()
-                    {
-                        return Ok(ExecutionResult::general_error());
-                    }
+        let [first, asked, last] = steps.map_or([None; 3], |steps| steps.each_ref().map(Some));
+        let parts = [&self.initializer, &self.condition, &self.updater];
+        let [initializer, condition, updater] = parts.map(|part| written(part.as_ref()));
+        note_step(initializer, first, shell);
+        match shell.run_debug_trap(params).await? {
+            Some(result) if !result.is_normal_flow() => return Ok(result),
+            Some(_) => (),
+            None => {
+                if work_step(initializer, first, shell, params)
+                    .await?
+                    .is_none()
+                {
+                    return Ok(ExecutionResult::general_error());
                 }
             }
         }
 
-        let mut shell = shell.enter_loop();
+        let mut shell = shell.enter_loop(None);
         let shell = &mut *shell;
         let position = self.location().map(|span| span.start);
         loop {
-            if let Some(condition) = &self.condition {
-                shell.set_current_position(position.clone(), self.line());
-                note_step(condition, asked, shell);
-                if let Some(skipped) = shell.run_debug_trap(params).await? {
-                    result = skipped;
-                    result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
+            shell.set_current_position(position.clone(), self.line());
+            note_step(condition, asked, shell);
+            if let Some(skipped) = shell.run_debug_trap(params).await? {
+                result = skipped;
+                result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
+                break;
+            }
+            match work_step(condition, asked, shell, params).await? {
+                Some(0) => break,
+                Some(_) => (),
+                None => {
+                    result = ExecutionResult::general_error();
                     break;
-                }
-                // An empty condition (e.g., `for (( ; ; ))`) means "always true".
-                if !condition.value.is_empty() {
-                    match work_step(condition, asked, shell, params).await? {
-                        Some(0) => break,
-                        Some(_) => (),
-                        None => {
-                            result = ExecutionResult::general_error();
-                            break;
-                        }
-                    }
                 }
             }
 
@@ -2097,21 +2446,19 @@ impl Execute for ast::ArithmeticForClauseCommand {
                 break;
             }
 
-            if let Some(updater) = &self.updater {
-                shell.set_current_position(position.clone(), self.line());
-                note_step(updater, last, shell);
-                if let Some(skipped) = shell.run_debug_trap(params).await? {
-                    if skipped.is_normal_flow() {
-                        continue;
-                    }
-                    result = skipped;
-                    result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
-                    break;
+            shell.set_current_position(position.clone(), self.line());
+            note_step(updater, last, shell);
+            if let Some(skipped) = shell.run_debug_trap(params).await? {
+                if skipped.is_normal_flow() {
+                    continue;
                 }
-                if work_step(updater, last, shell, params).await?.is_none() {
-                    result = ExecutionResult::general_error();
-                    break;
-                }
+                result = skipped;
+                result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
+                break;
+            }
+            if work_step(updater, last, shell, params).await?.is_none() {
+                result = ExecutionResult::general_error();
+                break;
             }
         }
 
@@ -2187,7 +2534,11 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
         let mut assignments = vec![];
         let mut args: Vec<CommandArg> = vec![];
         let mut redirects = vec![];
+        // Whether the words up to now may yet be followed by that of a declaration.
+        let mut is_name_due = true;
         let mut command_takes_assignments = false;
+        let ends_shell = std::mem::take(&mut params.ends_shell);
+        let in_place = std::mem::take(&mut params.in_place);
         // With `set -k` they're for the command wherever they stand.
         let sets_for_command = context
             .shell
@@ -2212,12 +2563,30 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                         // scoped assignment. Add it to the list we're accumulating.
                         assignments.push(assignment);
                     } else {
-                        if command_takes_assignments {
+                        let of_function =
+                            matches!(assignment.value, ast::AssignmentValue::Array(_))
+                                && args.first().is_some_and(|name| {
+                                    let name = name.to_string();
+                                    context.shell.funcs().get(&name).is_some()
+                                });
+                        if command_takes_assignments && of_function {
+                            // As in bash, only the name of an array is left to a function.
+                            let name = match &assignment.name {
+                                ast::AssignmentName::VariableName(name)
+                                | ast::AssignmentName::ArrayElementName(name, _) => name.clone(),
+                            };
+                            args.push(CommandArg::String(name));
+                        } else if command_takes_assignments {
                             // This looks like an assignment, and the command being invoked is a
                             // well-known builtin that takes arguments that need to function like
                             // assignments (but which are processed by the builtin).
-                            let expanded =
-                                expand_assignment(&mut context.shell, &params, assignment).await?;
+                            let expanded = expand_assignment(
+                                &mut context.shell,
+                                &params,
+                                assignment,
+                                declares_keyed(&args),
+                            )
+                            .await?;
                             args.push(CommandArg::Assignment(expanded));
                         } else {
                             // This *looks* like an assignment, but it's really a string we should
@@ -2237,20 +2606,26 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                     }
                 }
                 Part::Item(CommandPrefixOrSuffixItem::Word(arg)) | Part::Name(arg) => {
-                    let next_args =
+                    let mut next_args =
                         expansion::full_expand_and_split_word(&mut context.shell, &params, arg)
                             .await?;
+                    if let (Some(CommandArg::String(name)), [only]) =
+                        (args.first(), next_args.as_mut_slice())
+                        && name == "unset"
+                        && let Some(kept) = kept_element(&context.shell, &arg.value, only)
+                    {
+                        *only = kept;
+                    }
 
-                    if args.is_empty() {
-                        if let Some(cmd_name) = next_args.first() {
-                            // Check if we're going to be invoking a special declaration builtin.
-                            // That will change how we parse and process args.
-                            let builtin = context.shell.builtins().get(cmd_name.as_str());
-                            command_takes_assignments = builtin.is_some_and(|r| {
-                                r.is_enabled()
-                                    && r.declaration_role() == builtins::DeclarationRole::Utility
-                            });
-                        }
+                    // As in bash, how a declaration's words are expanded depends on what is
+                    // written: not on what it expands to, nor on anything quoted.
+                    if is_name_due {
+                        is_name_due = arg.value == "command" && context.shell.options().posix_mode;
+                        let builtin = context.shell.builtins().get(arg.value.as_str());
+                        command_takes_assignments = builtin.is_some_and(|r| {
+                            r.is_enabled()
+                                && r.declaration_role() == builtins::DeclarationRole::Utility
+                        });
                     }
 
                     let mut next_args = next_args.into_iter().map(CommandArg::String).collect();
@@ -2284,6 +2659,8 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                 process_group_id: context.process_group_id,
             };
 
+            params.ends_shell = ends_shell;
+            params.in_place = in_place;
             let command = execute_command(
                 context,
                 params,
@@ -2451,6 +2828,9 @@ async fn execute_command(
     args: Vec<CommandArg>,
     stderr: &mut Option<OpenFile>,
 ) -> Result<ExecutionSpawnResult, error::Error> {
+    let ends_shell = std::mem::take(&mut params.ends_shell);
+    let is_in_place = std::mem::take(&mut params.in_place) == InPlace::Yes;
+
     // Run the command in a new ephemeral environment scope, for its variable assignments.
     let mut scoped = None;
     let mut shell = match context.shell {
@@ -2466,7 +2846,16 @@ async fn execute_command(
         }
     };
 
+    let is_special = is_special_in_posix(&shell, &cmd_name);
     for assignment in assignments {
+        if let ast::AssignmentName::ArrayElementName(name, subscript) = &assignment.name {
+            shell.complain(
+                &params,
+                None,
+                format_args!("`{name}[{subscript}]': not a valid identifier"),
+            );
+            continue;
+        }
         // Ensure it's tagged as exported and created in the command scope.
         Box::pin(apply_assignment(
             assignment,
@@ -2477,7 +2866,16 @@ async fn execute_command(
             EnvironmentScope::Command,
         ))
         .await
-        .map_err(error::Error::abandoning_command)?;
+        .map_err(|err| {
+            let is_readonly = matches!(err.kind(), error::ErrorKind::ReadonlyVariable(_));
+            let err = err.abandoning_command();
+            // It ends a shell in POSIX mode only before a special builtin.
+            if is_readonly && !is_special {
+                err.sparing_shell()
+            } else {
+                err
+            }
+        })?;
     }
     shell.follow_variables();
 
@@ -2517,12 +2915,15 @@ async fn execute_command(
         }
         *stderr = params.try_stderr(&shell);
     }
+    // One of the variables may have turned POSIX mode on.
     let outlast = !assignments.is_empty() && is_special_in_posix(&shell, &cmd_name);
 
     // Construct the command struct.
     let mut cmd = commands::SimpleCommand::new(shell, params, cmd_name, args);
     cmd.process_group_id = context.process_group_id;
     cmd.is_given = true;
+    cmd.ends_shell = ends_shell;
+    cmd.is_in_place = is_in_place;
 
     // Execute
     // TODO(jobs): do we need to move self back to foreground on error here?
@@ -2547,12 +2948,86 @@ async fn expand_words(
     Ok(fields)
 }
 
+/// Returns an argument of `unset` that names an element of an associative array, quoted so that its
+/// key stays as it is: as in bash, `unset` expands it once more only where the word was quoted.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `written` - The word, as written.
+/// * `expanded` - What it stands for.
+fn kept_element(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    written: &str,
+    expanded: &str,
+) -> Option<String> {
+    let (name, _) = written.split_once('[')?;
+    let (array, key) = crate::env::split_element(expanded)?;
+    let is_kept = array == name
+        && key.contains(['$', '`', '\\', '\'', '"'])
+        && places::is_keyed(shell, array);
+    is_kept.then(|| {
+        let key = crate::escape::force_quote(key, crate::escape::QuoteMode::SingleQuote);
+        std::format!("{array}[{key}]")
+    })
+}
+
+/// Returns whether a declaration is one of associative arrays: whether its options have an `A`.
+///
+/// # Arguments
+///
+/// * `args` - The command's name, and its arguments up to now.
+fn declares_keyed(args: &[CommandArg]) -> bool {
+    let options = args.iter().skip(1).map_while(|arg| match arg {
+        CommandArg::String(word) => word.strip_prefix('-'),
+        CommandArg::Assignment(_) => None,
+    });
+    let mut options = options.take_while(|letters| !letters.is_empty() && *letters != "-");
+    options.any(|letters| letters.contains('A'))
+}
+
+/// Expands an assignment that a declaration is given.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The execution parameters.
+/// * `assignment` - The assignment.
+/// * `is_keyed` - Whether it's one to an associative array.
 async fn expand_assignment(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
     assignment: &ast::Assignment,
+    is_keyed: bool,
 ) -> Result<ast::Assignment, error::Error> {
-    let value = expand_assignment_value(shell, params, &assignment.value).await?;
+    let value = match &assignment.value {
+        ast::AssignmentValue::Array(elements) if is_keyed => {
+            let list = places::expand_keyed_elements(shell, params, elements).await?;
+            trace_list(shell, params, assignment, &list).await;
+            let name = assignment.name.to_string();
+            let paired = places::pair_up(shell, params, &name, list, None);
+            let elements = paired.0.into_iter();
+            ast::AssignmentValue::Array(
+                elements
+                    .map(|element| element.map(ast::Word::from))
+                    .collect(),
+            )
+        }
+        ast::AssignmentValue::Array(elements) => {
+            let list = places::expand_elements(shell, params, elements).await?;
+            trace_list(shell, params, assignment, &list).await;
+            let elements = list.0.into_iter();
+            ast::AssignmentValue::Array(
+                elements
+                    .map(|element| element.map(ast::Word::from))
+                    .collect(),
+            )
+        }
+        ast::AssignmentValue::Scalar(word) => {
+            let text = expansion::basic_expand_assignment_word(shell, params, word).await?;
+            ast::AssignmentValue::Scalar(ast::Word::from(text))
+        }
+    };
     Ok(ast::Assignment {
         name: basic_expand_assignment_name(shell, params, &assignment.name).await?,
         value,
@@ -2582,36 +3057,55 @@ async fn basic_expand_assignment_name(
     }
 }
 
-async fn expand_assignment_value(
+/// Shows the elements that a declaration gives an array, if the shell shows what it runs: each in
+/// single quotes, as in bash.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The execution parameters.
+/// * `assignment` - The declaration's assignment.
+/// * `list` - The elements, expanded.
+async fn trace_list(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
-    value: &ast::AssignmentValue,
-) -> Result<ast::AssignmentValue, error::Error> {
-    let expanded = match value {
-        ast::AssignmentValue::Scalar(s) => {
-            let expanded_word = expansion::basic_expand_assignment_word(shell, params, s).await?;
-            ast::AssignmentValue::Scalar(ast::Word::from(expanded_word))
-        }
-        ast::AssignmentValue::Array(arr) => {
-            let expanded = places::expand_elements(shell, params, arr).await?;
-            let elements = expanded.0.into_iter();
-            ast::AssignmentValue::Array(
-                elements
-                    .map(|element| element.map(ast::Word::from))
-                    .collect(),
-            )
-        }
-    };
-
-    Ok(expanded)
+    assignment: &ast::Assignment,
+    list: &crate::variables::ArrayLiteral,
+) {
+    if !shell.options().print_commands_and_arguments {
+        return;
+    }
+    let elements = list.0.iter().map(|element| {
+        let value = single_quote(&element.value);
+        element.key.as_ref().map_or_else(
+            || value.to_string(),
+            |key| {
+                let op = if element.append { "+=" } else { "=" };
+                std::format!("[{}]{op}{value}", single_quote(key))
+            },
+        )
+    });
+    let elements = elements.collect::<Vec<_>>().join(" ");
+    let op = if assignment.append { "+=" } else { "=" };
+    let text = std::format!("{}{op}({elements})", assignment.name);
+    shell.trace_command(params, text).await;
 }
 
-#[expect(clippy::too_many_lines)]
+/// Makes an assignment.
+///
+/// # Arguments
+///
+/// * `assignment` - The assignment, as written.
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that it's of.
+/// * `export` - Whether the variable is exported.
+/// * `required_scope` - The scope that it's for, if it's for just one.
+/// * `creation_scope` - The scope that a new variable goes to.
 async fn apply_assignment(
     assignment: &ast::Assignment,
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
-    mut export: bool,
+    export: bool,
     required_scope: Option<EnvironmentScope>,
     creation_scope: EnvironmentScope,
 ) -> Result<(), error::Error> {
@@ -2622,23 +3116,57 @@ async fn apply_assignment(
         ast::AssignmentName::ArrayElementName(name, index) => (name, Some(index.as_str())),
     };
 
+    // A program can't be given an array: as in bash, a list for one command is a text.
+    let is_text = required_scope.is_some() && subscript.is_none();
+    let text = matches!(assignment.value, ast::AssignmentValue::Array(_) if is_text)
+        .then(|| ast::AssignmentValue::Scalar(assignment.value.to_string().into()));
+    let written_value = text.as_ref().unwrap_or(&assignment.value);
+
+    // A list is shown as it's written, before it's expanded.
+    let is_traced = shell.options().print_commands_and_arguments;
+    if is_traced && matches!(written_value, ast::AssignmentValue::Array(_)) {
+        shell.trace_command(params, assignment.to_string()).await;
+    }
+
     // Expand the values.
-    let new_value = match &assignment.value {
+    let mut keyed_elements = None;
+    let mut new_value = match written_value {
         ast::AssignmentValue::Scalar(unexpanded_value) => {
             let value =
                 expansion::basic_expand_assignment_word(shell, params, unexpanded_value).await?;
             ShellValueLiteral::Scalar(value)
+        }
+        ast::AssignmentValue::Array(_) if subscript.is_some() => {
+            let subscript = subscript.unwrap_or_default();
+            return Err(places::list_to_member(written_name, subscript));
+        }
+        ast::AssignmentValue::Array(elements) if places::is_keyed(shell, written_name) => {
+            keyed_elements = Some(elements.as_slice());
+            ShellValueLiteral::Array(places::expand_keyed_elements(shell, params, elements).await?)
         }
         ast::AssignmentValue::Array(unexpanded_values) => ShellValueLiteral::Array(
             places::expand_elements(shell, params, unexpanded_values).await?,
         ),
     };
 
-    if shell.options().print_commands_and_arguments {
-        let op = if assignment.append { "+=" } else { "=" };
+    if let (true, ShellValueLiteral::Scalar(value)) = (is_traced, &new_value) {
+        // One for a single command is shown with all that it's then.
+        let is_whole = assignment.append && required_scope.is_some();
+        let before = is_whole
+            .then(|| shell.env_str(written_name).map(Cow::into_owned))
+            .flatten()
+            .unwrap_or_default();
+        let value = std::format!("{before}{value}");
+        let is_added = assignment.append && !is_whole;
+        let name = assignment.name.to_string();
         shell
-            .trace_command(params, std::format!("{}{op}{new_value}", assignment.name))
+            .trace_assignment(params, &name, &value, is_added)
             .await;
+    }
+
+    if let (Some(_), ShellValueLiteral::Array(list)) = (keyed_elements, &mut new_value) {
+        let list_taken = std::mem::replace(list, crate::variables::ArrayLiteral::new(vec![]));
+        *list = places::pair_up(shell, params, written_name, list_taken, keyed_elements);
     }
 
     // A variable for one command is one of that name; any other assignment goes to what the name
@@ -2655,116 +3183,168 @@ async fn apply_assignment(
     if place.is_unbound {
         return places::assign_at(shell, params, place, new_value);
     }
-    let variable_name = &place.name;
-    let array_index = place.key.clone();
     let target = Target::new(
-        variable_name,
-        shell.env().get_using_policy(variable_name, place.lookup),
+        &place.name,
+        shell.env().get_using_policy(&place.name, place.lookup),
     );
-    let new_value = places::settle(shell, params, &target, new_value, assignment.append)?;
-    if required_scope.is_none() && shell.assign_dynamic(&place, &new_value, assignment.append)? {
-        return Ok(());
-    }
+    let settled = places::settle(shell, params, &target, new_value, assignment.append)?;
+    let assigning = Assigning {
+        append: assignment.append,
+        export,
+        required_scope,
+        creation_scope,
+    };
+    assigning
+        .assign(shell, params, &place, settled.value)
+        .map_err(|error| error.about_element(written_name, subscript))?;
+    settled.failure.map_or(Ok(()), Err)
+}
 
-    // Read option before taking mutable borrow on env.
-    let export_variables_on_modification = shell.options().export_variables_on_modification;
+/// How a value is assigned.
+struct Assigning {
+    /// Whether it's added to the one there is.
+    append: bool,
+    /// Whether the variable is exported.
+    export: bool,
+    /// The scope that it's for, if it's for just one.
+    required_scope: Option<EnvironmentScope>,
+    /// The scope that a new variable goes to.
+    creation_scope: EnvironmentScope,
+}
 
-    // Like bash, a variable for one command can't override a readonly one: report that and
-    // skip this assignment. The command still runs.
-    if required_scope.is_some()
-        && shell
-            .env()
-            .get(variable_name.as_str())
-            .is_some_and(|(_, var)| var.is_readonly())
-    {
-        let err = error::Error::from(error::ErrorKind::ReadonlyVariable(variable_name.clone()));
-        if shell.options().posix_mode {
-            return Err(err);
+impl Assigning {
+    /// Assigns a value.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `params` - The parameters of the command that assigns.
+    /// * `place` - Where to assign to.
+    /// * `new_value` - The value, settled.
+    fn assign(
+        self,
+        shell: &mut Shell<impl extensions::ShellExtensions>,
+        params: &ExecutionParameters,
+        place: &Place,
+        new_value: ShellValueLiteral,
+    ) -> Result<(), error::Error> {
+        let Self {
+            append,
+            mut export,
+            required_scope,
+            creation_scope,
+        } = self;
+        let variable_name = &place.name;
+        let array_index = place.key.clone();
+        if required_scope.is_none() && shell.assign_dynamic(place, &new_value, append)? {
+            return Ok(());
         }
-        let _ = shell.display_error(&mut params.stderr(shell), &err);
-        return Ok(());
-    }
 
-    // See if we can find an existing value associated with the variable. A variable for one
-    // command (e.g. `FOO=1 cmd`) can only be one already set for that same command, in its
-    // own scope -- not one set for a command it was called from.
-    let lookup = required_scope.map_or(place.lookup, EnvironmentLookup::OnlyInCurrent);
-    let existing_value = shell
-        .env_mut()
-        .get_mut_using_policy(variable_name.as_str(), lookup);
-    if let Some(existing_value) = existing_value {
-        if let Some(array_index) = array_index {
+        // Read option before taking mutable borrow on env.
+        let export_variables_on_modification = shell.options().export_variables_on_modification;
+
+        // Like bash, a variable for one command can't override a readonly one: report that and
+        // skip this assignment. The command still runs.
+        if required_scope.is_some()
+            && shell
+                .env()
+                .get(variable_name.as_str())
+                .is_some_and(|(_, var)| var.is_readonly())
+        {
+            let err = error::Error::from(error::ErrorKind::ReadonlyVariable(variable_name.clone()));
+            if shell.options().posix_mode {
+                return Err(err);
+            }
+            let _ = shell.display_error(&mut params.stderr(shell), &err);
+            return Ok(());
+        }
+
+        // See if we can find an existing value associated with the variable. A variable for one
+        // command (e.g. `FOO=1 cmd`) can only be one already set for that same command, in its
+        // own scope -- not one set for a command it was called from.
+        let lookup = required_scope.map_or(place.lookup, EnvironmentLookup::OnlyInCurrent);
+        let existing_value = shell
+            .env_mut()
+            .get_mut_using_policy(variable_name.as_str(), lookup);
+        if let Some(existing_value) = existing_value {
+            if let Some(array_index) = array_index {
+                match new_value {
+                    ShellValueLiteral::Scalar(s) => {
+                        existing_value
+                            .assign_at_index(array_index, s, append)
+                            .map_err(|e| e.about(variable_name))?;
+                    }
+                    ShellValueLiteral::Array(_) => {
+                        return Err(places::list_to_member(variable_name, &array_index));
+                    }
+                }
+            } else {
+                if !export
+                    && export_variables_on_modification
+                    && !matches!(new_value, ShellValueLiteral::Array(_))
+                {
+                    export = true;
+                }
+
+                existing_value
+                    .assign(new_value, append)
+                    .map_err(|e| e.about(variable_name))?;
+            }
+
+            if export {
+                existing_value.export();
+            }
+
+            // That's it!
+            return Ok(());
+        }
+
+        // If we fell down here, then we need to add it.
+        let new_value = if let Some(array_index) = array_index {
             match new_value {
                 ShellValueLiteral::Scalar(s) => {
-                    existing_value
-                        .assign_at_index(array_index, s, assignment.append)
+                    let unset = ShellValue::Unset(crate::variables::ShellValueUnsetType::Untyped);
+                    let mut array = ShellVariable::new(unset);
+                    array
+                        .assign_at_index(array_index, s, append)
                         .map_err(|e| e.about(variable_name))?;
+                    array.value().clone()
                 }
                 ShellValueLiteral::Array(_) => {
-                    return Err(error::ErrorKind::AssigningListToArrayMember.into());
+                    return Err(places::list_to_member(variable_name, &array_index));
                 }
             }
         } else {
-            if !export
-                && export_variables_on_modification
-                && !matches!(new_value, ShellValueLiteral::Array(_))
-            {
-                export = true;
+            match new_value {
+                ShellValueLiteral::Scalar(s) => {
+                    export = export || shell.options().export_variables_on_modification;
+
+                    // A new variable for a command (e.g. `FOO+=x cmd`) appends to the value the
+                    // variable has where it's visible, as that variable would (e.g. adding, for
+                    // an integer); the result is a plain string.
+                    let s = match shell.env().get(variable_name.as_str()) {
+                        Some((_, visible)) if append => {
+                            let mut appended = visible.clone();
+                            appended.assign(ShellValueLiteral::Scalar(s), true)?;
+                            appended.value().to_cow_str(shell).into_owned()
+                        }
+                        _ => s,
+                    };
+                    ShellValue::String(s)
+                }
+                ShellValueLiteral::Array(values) => ShellValue::indexed_array_from_literals(values),
             }
+        };
 
-            existing_value
-                .assign(new_value, assignment.append)
-                .map_err(|e| e.about(variable_name))?;
-        }
-
+        let mut new_var = ShellVariable::new(new_value);
         if export {
-            existing_value.export();
+            new_var = new_var.exported();
         }
 
-        // That's it!
-        return Ok(());
+        shell
+            .env_mut()
+            .add(variable_name.as_str(), new_var, creation_scope)
     }
-
-    // If we fell down here, then we need to add it.
-    let new_value = if let Some(array_index) = array_index {
-        match new_value {
-            ShellValueLiteral::Scalar(s) => {
-                let element = std::iter::once((Some(array_index), s));
-                ShellValue::indexed_array_from_literals(element.collect())
-            }
-            ShellValueLiteral::Array(_) => {
-                return Err(error::ErrorKind::AssigningListToArrayMember.into());
-            }
-        }
-    } else {
-        match new_value {
-            ShellValueLiteral::Scalar(s) => {
-                export = export || shell.options().export_variables_on_modification;
-
-                // A new variable for a command (e.g. `FOO+=x cmd`) appends to the value the
-                // variable has where it's visible, as that variable would (e.g. adding, for
-                // an integer); the result is a plain string.
-                let s = match shell.env().get(variable_name.as_str()) {
-                    Some((_, visible)) if assignment.append => {
-                        let mut appended = visible.clone();
-                        appended.assign(ShellValueLiteral::Scalar(s), true)?;
-                        appended.value().to_cow_str(shell).into_owned()
-                    }
-                    _ => s,
-                };
-                ShellValue::String(s)
-            }
-            ShellValueLiteral::Array(values) => ShellValue::indexed_array_from_literals(values),
-        }
-    };
-
-    let mut new_var = ShellVariable::new(new_value);
-
-    if export {
-        new_var.export();
-    }
-
-    shell.env_mut().add(variable_name, new_var, creation_scope)
 }
 
 #[expect(clippy::too_many_lines)]
@@ -2783,7 +3363,7 @@ pub(crate) async fn setup_redirect(
             let mut expanded_fields =
                 expansion::full_expand_and_split_word(shell, params, f).await?;
             if expanded_fields.len() != 1 {
-                return Err(error::ErrorKind::InvalidRedirection.into());
+                return Err(error::ErrorKind::AmbiguousRedirection(f.value.clone()).into());
             }
 
             let expanded_file_path = expanded_fields.remove(0);
@@ -2801,7 +3381,7 @@ pub(crate) async fn setup_redirect(
                         expansion::full_expand_and_split_word(shell, params, f).await?;
 
                     if expanded_fields.len() != 1 {
-                        return Err(error::ErrorKind::InvalidRedirection.into());
+                        return Err(error::ErrorKind::AmbiguousRedirection(f.value.clone()).into());
                     }
 
                     let written_path = expanded_fields.remove(0);
@@ -2908,8 +3488,9 @@ pub(crate) async fn setup_redirect(
                     let mut expanded_fields =
                         expansion::full_expand_and_split_word(shell, params, word).await?;
 
+                    let ambiguous = || error::ErrorKind::AmbiguousRedirection(word.value.clone());
                     if expanded_fields.len() != 1 {
-                        return Err(error::ErrorKind::InvalidRedirection.into());
+                        return Err(ambiguous().into());
                     }
 
                     let mut expanded = expanded_fields.remove(0);
@@ -2927,9 +3508,7 @@ pub(crate) async fn setup_redirect(
                     } else if expanded.is_empty() {
                         // Nothing to do
                     } else if expanded.chars().all(|c: char| c.is_ascii_digit()) {
-                        let source_fd_num = expanded
-                            .parse::<ShellFd>()
-                            .map_err(|_| error::ErrorKind::InvalidRedirection)?;
+                        let source_fd_num = expanded.parse::<ShellFd>().map_err(|_| ambiguous())?;
 
                         // Reference the same open file as the source fd (shared handle; no OS-level duplication).
                         let Some(target_file) = params.try_fd(shell, source_fd_num) else {
@@ -2948,7 +3527,7 @@ pub(crate) async fn setup_redirect(
                             shell, params, &expanded, false, /* append? */
                         )?;
                     } else {
-                        return Err(error::ErrorKind::InvalidRedirection.into());
+                        return Err(ambiguous().into());
                     }
                 }
             }
@@ -3113,7 +3692,51 @@ const fn get_default_fd_for_redirect_kind(kind: &ast::IoFileRedirectKind) -> She
     }
 }
 
-/// Returns whether a stage of a pipeline is the `jobs` command, by itself or after `command`.
+/// Returns whether a word as it's written has a `$( … )` or a backquoted command in it.
+///
+/// # Arguments
+///
+/// * `word` - The word.
+fn has_substitution_in(word: &str) -> bool {
+    let (mut is_quoted, mut is_literal, mut before) = (false, false, ' ');
+    for c in word.chars() {
+        let last = std::mem::replace(&mut before, c);
+        match c {
+            '\'' if !is_quoted => is_literal = !is_literal,
+            _ if is_literal => (),
+            _ if last == '\\' => before = ' ',
+            '"' => is_quoted = !is_quoted,
+            '`' => return true,
+            '(' if last == '$' => return true,
+            _ => (),
+        }
+    }
+    false
+}
+
+/// Returns whether a substitution stands in one of a simple command's words.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+fn has_substitution(command: &ast::Command) -> bool {
+    let ast::Command::Simple(command) = command else {
+        return false;
+    };
+    let before = command.prefix.iter().flat_map(|prefix| &prefix.0);
+    let after = command.suffix.iter().flat_map(|suffix| &suffix.0);
+    before.chain(after).any(|item| match item {
+        ast::CommandPrefixOrSuffixItem::Word(word)
+        | ast::CommandPrefixOrSuffixItem::AssignmentWord(_, word)
+        | ast::CommandPrefixOrSuffixItem::IoRedirect(ast::IoRedirect::HereString(_, word)) => {
+            has_substitution_in(&word.value)
+        }
+        ast::CommandPrefixOrSuffixItem::IoRedirect(_) => false,
+    })
+}
+
+/// Returns whether a stage of a pipeline may list the jobs of the shell that it's a subshell of: it's
+/// the `jobs` command, by itself or after `command`, or a substitution stands in one of its words.
 ///
 /// # Arguments
 ///
@@ -3122,6 +3745,9 @@ fn lists_jobs(stage: &ast::Command) -> bool {
     let ast::Command::Simple(command) = stage else {
         return false;
     };
+    if has_substitution(stage) {
+        return true;
+    }
     match command.word_or_name.as_ref().map(|word| word.value.as_str()) {
         Some("jobs") => true,
         Some("command") => command.suffix.as_ref().is_some_and(|suffix| {

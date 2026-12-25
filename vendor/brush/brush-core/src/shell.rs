@@ -1,12 +1,12 @@
 //! Module defining the core shell structure and behavior.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::aliases::Aliases;
 use crate::shared::Shared;
 use crate::{
     ExecutionControlFlow, ExecutionResult, builtins, env::ShellEnvironment, error, extensions,
@@ -104,6 +104,11 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     failed_at: Option<crate::callstack::CallStack>,
 
+    /// What an expression has read or assigned to though there's no such element, to be told of
+    /// once it's evaluated.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) misread_elements: Vec<crate::arithmetic::Misread>,
+
     /// `$?` before the last `return`, which a `RETURN` trap sees.
     #[cfg_attr(feature = "serde", serde(skip))]
     status_before_return: u8,
@@ -120,6 +125,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     is_starting: bool,
 
+    /// Whether it runs a `( … )`, or a coprocess, and no other subshell in there.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) is_in_parentheses: bool,
+
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -130,6 +139,9 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
 
     /// The current working directory.
     working_dir: PathBuf,
+
+    /// What the shell's working directory is where its path doesn't lead to it any more.
+    place: crate::sys::fs::Place,
 
     /// What the shell holds the programs it starts to.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -150,7 +162,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     jobs: jobs::JobManager,
 
     /// Shell aliases.
-    aliases: Shared<HashMap<String, String>>,
+    aliases: Shared<Aliases>,
 
     /// The status of the last completed command.
     last_exit_status: u8,
@@ -165,6 +177,13 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
 
     /// Clone depth from the original ancestor shell.
     depth: usize,
+
+    /// How many of those copies bash doesn't count: `$BASH_SUBSHELL` leaves them out.
+    uncounted: usize,
+
+    /// Whether the shell counts once it runs a function or builtin: a simple command that is a
+    /// stage of a pipeline has its words expanded before that.
+    is_level_due: bool,
 
     /// The number the `\#` prompt escape shows: how many commands the shell has read itself.
     command_number: usize,
@@ -264,13 +283,16 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
+            misread_elements: Vec::new(),
             status_before_return: self.status_before_return,
             status_when_ended: None,
             has_logged_out: self.has_logged_out,
             is_starting: self.is_starting,
+            is_in_parentheses: self.is_in_parentheses,
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
+            place: self.place.clone(),
             limits: self.limits.clone(),
             env: self.env.clone(),
             funcs: self.funcs.clone(),
@@ -290,6 +312,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
                 // as already inside that handler and skip re-entrant delivery.
                 let mut cs = self.call_stack.clone();
                 cs.clear_active_trap_signals();
+                cs.go_apart();
                 cs
             },
             directory_stack: self.directory_stack.clone(),
@@ -308,7 +331,27 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             key_bindings: self.key_bindings.clone(),
             history: self.history.clone(),
             depth: self.depth + 1,
+            uncounted: self.uncounted,
+            is_level_due: false,
             command_number: self.command_number,
+        }
+    }
+
+    /// Has a new subshell not count as one.
+    pub(crate) const fn leave_level_uncounted(&mut self) {
+        self.uncounted += 1;
+    }
+
+    /// Has a new subshell count as one only from [`Self::count_level`] on.
+    pub(crate) const fn count_level_later(&mut self) {
+        self.leave_level_uncounted();
+        self.is_level_due = true;
+    }
+
+    /// Counts the shell's own level, if that was put off.
+    pub(crate) const fn count_level(&mut self) {
+        if std::mem::replace(&mut self.is_level_due, false) {
+            self.uncounted -= 1;
         }
     }
 
@@ -317,7 +360,8 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     #[must_use]
     pub fn to_main_shell(&self) -> Self {
         let mut shell = self.clone();
-        shell.depth = 0;
+        (shell.depth, shell.uncounted) = (0, 0);
+        shell.call_stack.stand_alone();
         shell.traps = self.traps.for_main_shell();
         shell
     }
@@ -356,6 +400,13 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         // Compute runtime options before moving fields out of `options`.
         let runtime_options = RuntimeOptions::defaults_from(&options);
 
+        let has_no_dir = options.working_dir.is_none();
+        let place = if has_no_dir {
+            crate::sys::fs::Place::own()
+        } else {
+            crate::sys::fs::Place::default()
+        };
+
         // Instantiate the shell with some defaults.
         let mut shell = Self {
             error_formatter: options.error_formatter,
@@ -371,6 +422,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             working_dir: crate::sys::fs::shell_path(
                 options.working_dir.map_or_else(std::env::current_dir, Ok)?,
             ),
+            place,
             builtins: options.builtins,
             parser_impl: options.parser,
             key_bindings: options.key_bindings,
@@ -387,6 +439,9 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         // If requested, seed parameters from environment.
         if !options.do_not_inherit_env {
             wellknownvars::inherit_env_vars(&mut shell)?;
+            if has_no_dir {
+                wellknownvars::keep_name_of_working_dir(&mut shell);
+            }
         }
 
         // If requested, set well-known variables.
@@ -661,12 +716,12 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
     }
 
     /// Returns the shell's aliases.
-    pub fn aliases(&self) -> &HashMap<String, String> {
+    pub fn aliases(&self) -> &Aliases {
         &self.aliases
     }
 
     /// Returns a mutable reference to the shell's aliases.
-    pub fn aliases_mut(&mut self) -> &mut HashMap<String, String> {
+    pub fn aliases_mut(&mut self) -> &mut Aliases {
         &mut self.aliases
     }
 
@@ -810,9 +865,10 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
         self.name = Some(name);
     }
 
-    /// Returns the current subshell depth; 0 is returned if this shell is not a subshell.
+    /// Returns the current subshell depth, as `$BASH_SUBSHELL` has it; 0 is returned if this shell
+    /// is not a subshell.
     pub fn depth(&self) -> usize {
-        self.depth
+        self.depth - self.uncounted
     }
 
     /// Returns the call stack for the shell.

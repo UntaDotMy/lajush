@@ -1,0 +1,436 @@
+{
+  "oracle": {
+    "version": "cksum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/cksum",
+    "locale": "C.UTF-8",
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
+  },
+  "cases": [
+    {
+      "cmd": "cksum words.txt",
+      "stdout": "3680458354 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum words.txt utf8.txt empty.txt all.bin",
+      "stdout": "3680458354 50 words.txt\n3132270774 43 utf8.txt\n4294967295 0 empty.txt\n1313719201 256 all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum < words.txt",
+      "stdout": "3680458354 50\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum - < words.txt",
+      "stdout": "3680458354 50 -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum nofile words.txt",
+      "stdout": "3680458354 50 words.txt\n",
+      "stderr": "cksum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum sub",
+      "stdout": "",
+      "stderr": "cksum: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a crc words.txt",
+      "stdout": "3680458354 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a crc32b words.txt all.bin empty.txt",
+      "stdout": "2720814674 50 words.txt\n688229491 256 all.bin\n0 0 empty.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a bsd words.txt",
+      "stdout": "13126     1 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sysv words.txt all.bin",
+      "stdout": "4229 1 words.txt\n32640 1 all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 words.txt",
+      "stdout": "MD5 (words.txt) = ba3f936f809a04046bfaa29abeb4df4d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha1 words.txt",
+      "stdout": "SHA1 (words.txt) = 1615f2103b654a5702097d437f7fd93a8571fb0d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha224 words.txt",
+      "stdout": "SHA224 (words.txt) = 2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha256 words.txt",
+      "stdout": "SHA256 (words.txt) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha384 words.txt",
+      "stdout": "SHA384 (words.txt) = 6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha512 words.txt",
+      "stdout": "SHA512 (words.txt) = aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha2 words.txt",
+      "stdout": "",
+      "stderr": "cksum: --algorithm=sha2 requires specifying --length 224, 256, 384, or 512\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a sha2 -l 256 words.txt",
+      "stdout": "SHA256 (words.txt) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha2 -l 384 --untagged words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha2 -l 100 words.txt",
+      "stdout": "",
+      "stderr": "cksum: invalid length: ‘100’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a sha3 words.txt",
+      "stdout": "",
+      "stderr": "cksum: --algorithm=sha3 requires specifying --length 224, 256, 384, or 512\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a sha3 -l 224 words.txt all.bin empty.txt",
+      "stdout": "SHA3-224 (words.txt) = aafa770b4d673a4f02c12bbfac023be5cea34fc0c12f2ad9df688877\nSHA3-224 (all.bin) = bd34c1faa03a01db5e0c3a3d5e0440d6e5e361060f3dc9d149a26812\nSHA3-224 (empty.txt) = 6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha3 -l 256 words.txt all.bin empty.txt",
+      "stdout": "SHA3-256 (words.txt) = e703be39aba6ecf2ad02120356ee63e8efca082dd2c86b3e368053146b43a6b3\nSHA3-256 (all.bin) = 9b04c091da96b997afb8f2585d608aebe9c4a904f7d52c8f28c7e4d2dd9fba5f\nSHA3-256 (empty.txt) = a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha3 -l 384 words.txt all.bin empty.txt",
+      "stdout": "SHA3-384 (words.txt) = e65c390b3a63ed214a1f13571116b2c84df44ab42594a0f5735ae2fc89024d96d3e90642c5ebdd4dc46bc224ee98487c\nSHA3-384 (all.bin) = e834031d7bab82ac00905187335595e020c5bd3220924f4f551d7485931d2cb9efe90b6574fc46b63265314781de017a\nSHA3-384 (empty.txt) = 0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha3 -l 512 words.txt all.bin empty.txt",
+      "stdout": "SHA3-512 (words.txt) = 0f0856c9cbed6118c974ac8c84fa41bcf77e4753414aca3fac2368978f2e5b2c7136424f38b8b10b9a47eaa002cb546ad466b736d417632d896cb708e57b79c3\nSHA3-512 (all.bin) = 3a843af1f872928f0bbbb513207a1a8e14e3d911269fff521292d07dbd5e2e520d6c2634292801184ffa54fd5f1e992ccfdaff8162f5c5f6d1ea79dbcae97e1d\nSHA3-512 (empty.txt) = a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha3 -l 100 words.txt",
+      "stdout": "",
+      "stderr": "cksum: invalid length: ‘100’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a blake2b words.txt",
+      "stdout": "BLAKE2b (words.txt) = 06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a blake2b -l 128 words.txt",
+      "stdout": "BLAKE2b-128 (words.txt) = 9f66b47dfed845c834089cb974d3ada9\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a blake2b -l 7 words.txt",
+      "stdout": "",
+      "stderr": "cksum: invalid length: ‘7’\ncksum: length is not a multiple of 8\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a sm3 words.txt all.bin empty.txt",
+      "stdout": "SM3 (words.txt) = e7ebe86fc47695cc361dea2e6da8b01a95de525a152eacefd8cffbc932cfa248\nSM3 (all.bin) = 59d171dbfd251d5a4cd77d6ba2b7109b7d64a4cd7fa8182beb100a016fa3ac44\nSM3 (empty.txt) = 1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a foo words.txt",
+      "stdout": "",
+      "stderr": "cksum: invalid argument ‘foo’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a sha words.txt",
+      "stdout": "",
+      "stderr": "cksum: invalid argument ‘sha’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a md5 --untagged words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 -z words.txt | od -c | tail -n 2",
+      "stdout": "0000060   4   d  \\0\n0000063\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 --base64 words.txt",
+      "stdout": "MD5 (words.txt) = uj+Tb4CaBARr+qKavrTfTQ==\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 --base64 --untagged words.txt",
+      "stdout": "uj+Tb4CaBARr+qKavrTfTQ==  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum --base64 words.txt",
+      "stdout": "3680458354 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 --raw words.txt | od -An -tx1",
+      "stdout": " ba 3f 93 6f 80 9a 04 04 6b fa a2 9a be b4 df 4d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum --raw words.txt | od -An -tx1",
+      "stdout": " db 5f 56 72\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a crc32b --raw words.txt | od -An -tx1",
+      "stdout": " a2 2c 56 52\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a bsd --raw words.txt | od -An -tx1",
+      "stdout": " 33 46\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sysv --raw words.txt | od -An -tx1",
+      "stdout": " 10 85\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 --raw words.txt utf8.txt",
+      "stdout": "",
+      "stderr": "cksum: the --raw option is not supported with multiple files\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a md5 --raw --base64 words.txt",
+      "stdout": "",
+      "stderr": "cksum: --base64 and --raw are mutually exclusive\nTry 'cksum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a md5 --tag words.txt",
+      "stdout": "MD5 (words.txt) = ba3f936f809a04046bfaa29abeb4df4d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 --untagged --tag words.txt",
+      "stdout": "MD5 (words.txt) = ba3f936f809a04046bfaa29abeb4df4d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a md5 --tag --untagged words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -l 128 words.txt",
+      "stdout": "",
+      "stderr": "cksum: --length is only supported with --algorithm blake2b, sha2, or sha3\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a md5 -l 128 words.txt",
+      "stdout": "",
+      "stderr": "cksum: --length is only supported with --algorithm blake2b, sha2, or sha3\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a md5 words.txt utf8.txt > S; cksum -c S; cksum -a md5 -c S; cksum -a sha1 -c S",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "cksum: S: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a sha256 words.txt > T; cksum -a sm3 words.txt >> T; cksum -a blake2b -l 256 utf8.txt >> T; cksum -a sha3 -l 256 utf8.txt >> T; cksum -c T",
+      "stdout": "words.txt: OK\nwords.txt: OK\nutf8.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha256 --base64 words.txt utf8.txt > U; cksum -c U; cksum -a sha256 -c U",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha256 --untagged words.txt > V; cksum -c V; cksum -a sha256 -c V; cksum -a sha512 -c V",
+      "stdout": "words.txt: OK\n",
+      "stderr": "cksum: V: no properly formatted checksum lines found\ncksum: V: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a sha3 -l 256 --untagged words.txt > W; cksum -a sha3 -c W; cksum -a sha3 -l 256 -c W",
+      "stdout": "words.txt: OK\nwords.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha2 -c T",
+      "stdout": "words.txt: OK\n",
+      "stderr": "cksum: WARNING: 3 lines are improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a crc -c S",
+      "stdout": "",
+      "stderr": "cksum: --check is not supported with --algorithm={bsd,sysv,crc,crc32b}\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -a bsd -c S",
+      "stdout": "",
+      "stderr": "cksum: --check is not supported with --algorithm={bsd,sysv,crc,crc32b}\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum words.txt | cksum -c",
+      "stdout": "",
+      "stderr": "cksum: 'standard input': no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -c nofile",
+      "stdout": "",
+      "stderr": "cksum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum -c -w S; (cat S; echo nonsense) | cksum -c -w; (cat S; echo nonsense) | cksum -c --strict; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n1\n",
+      "stderr": "cksum: 'standard input': 3: improperly formatted MD5 checksum line\ncksum: WARNING: 1 line is improperly formatted\ncksum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "cksum --quiet words.txt",
+      "stdout": "",
+      "stderr": "cksum: the --quiet option is meaningful only when verifying checksums\nTry 'cksum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum --foo",
+      "stdout": "",
+      "stderr": "cksum: unrecognized option '--foo'\nTry 'cksum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cksum --debug words.txt 2> /dev/null",
+      "stdout": "3680458354 50 words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x\\y'; cksum 'x\\y'; cksum -a md5 'x\\y'; cksum -a md5 --untagged 'x\\y'",
+      "stdout": "3680458354 50 x\\y\n\\MD5 (x\\\\y) = ba3f936f809a04046bfaa29abeb4df4d\n\\ba3f936f809a04046bfaa29abeb4df4d  x\\\\y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "for a in sha2 sha3 blake2b md5 crc sm3 shake128 shake256; do for l in 0 7 8 100 160 224 256 384 512 520 99999999999999999999 x -1 ''; do echo \"$a $l\"; cksum -a $a -l \"$l\" words.txt; done; done",
+      "stdout": "sha2 0\nsha2 7\nsha2 8\nsha2 100\nsha2 160\nsha2 224\nSHA224 (words.txt) = 2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5\nsha2 256\nSHA256 (words.txt) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\nsha2 384\nSHA384 (words.txt) = 6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191\nsha2 512\nSHA512 (words.txt) = aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1\nsha2 520\nsha2 99999999999999999999\nsha2 x\nsha2 -1\nsha2 \nsha3 0\nsha3 7\nsha3 8\nsha3 100\nsha3 160\nsha3 224\nSHA3-224 (words.txt) = aafa770b4d673a4f02c12bbfac023be5cea34fc0c12f2ad9df688877\nsha3 256\nSHA3-256 (words.txt) = e703be39aba6ecf2ad02120356ee63e8efca082dd2c86b3e368053146b43a6b3\nsha3 384\nSHA3-384 (words.txt) = e65c390b3a63ed214a1f13571116b2c84df44ab42594a0f5735ae2fc89024d96d3e90642c5ebdd4dc46bc224ee98487c\nsha3 512\nSHA3-512 (words.txt) = 0f0856c9cbed6118c974ac8c84fa41bcf77e4753414aca3fac2368978f2e5b2c7136424f38b8b10b9a47eaa002cb546ad466b736d417632d896cb708e57b79c3\nsha3 520\nsha3 99999999999999999999\nsha3 x\nsha3 -1\nsha3 \nblake2b 0\nBLAKE2b (words.txt) = 06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e\nblake2b 7\nblake2b 8\nBLAKE2b-8 (words.txt) = c3\nblake2b 100\nblake2b 160\nBLAKE2b-160 (words.txt) = ff4c509bbacdc0363741ece64a283e2dbae2ae53\nblake2b 224\nBLAKE2b-224 (words.txt) = dd4cf1c4f01bb2900ee8b3215bb6b2ed13c19765e5c59e3a9fbd720f\nblake2b 256\nBLAKE2b-256 (words.txt) = 682002bb4a978589992e135e61ce08bfd01aae17fd48cc05c08bce89fa13b273\nblake2b 384\nBLAKE2b-384 (words.txt) = d51f22a83f1603302b0956bebbb5ac3da96282ea63b83492ffd021bf25daa3776f98a5fff1933a6bced5f6a1a62298f2\nblake2b 512\nBLAKE2b (words.txt) = 06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e\nblake2b 520\nblake2b 99999999999999999999\nblake2b x\nblake2b -1\nblake2b \nmd5 0\nMD5 (words.txt) = ba3f936f809a04046bfaa29abeb4df4d\nmd5 7\nmd5 8\nmd5 100\nmd5 160\nmd5 224\nmd5 256\nmd5 384\nmd5 512\nmd5 520\nmd5 99999999999999999999\nmd5 x\nmd5 -1\nmd5 \ncrc 0\n3680458354 50 words.txt\ncrc 7\ncrc 8\ncrc 100\ncrc 160\ncrc 224\ncrc 256\ncrc 384\ncrc 512\ncrc 520\ncrc 99999999999999999999\ncrc x\ncrc -1\ncrc \nsm3 0\nSM3 (words.txt) = e7ebe86fc47695cc361dea2e6da8b01a95de525a152eacefd8cffbc932cfa248\nsm3 7\nsm3 8\nsm3 100\nsm3 160\nsm3 224\nsm3 256\nsm3 384\nsm3 512\nsm3 520\nsm3 99999999999999999999\nsm3 x\nsm3 -1\nsm3 \nshake128 0\nshake128 7\nshake128 8\nshake128 100\nshake128 160\nshake128 224\nshake128 256\nshake128 384\nshake128 512\nshake128 520\nshake128 99999999999999999999\nshake128 x\nshake128 -1\nshake128 \nshake256 0\nshake256 7\nshake256 8\nshake256 100\nshake256 160\nshake256 224\nshake256 256\nshake256 384\nshake256 512\nshake256 520\nshake256 99999999999999999999\nshake256 x\nshake256 -1\nshake256 \n",
+      "stderr": "cksum: invalid length: ‘0’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘7’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘8’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘100’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘160’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘520’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘99999999999999999999’\ncksum: digest length for ‘SHA2’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘x’\ncksum: invalid length: ‘-1’: Value too large for defined data type\ncksum: invalid length: ‘’\ncksum: invalid length: ‘0’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘7’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘8’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘100’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘160’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘520’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘99999999999999999999’\ncksum: digest length for ‘SHA3’ must be 224, 256, 384, or 512\ncksum: invalid length: ‘x’\ncksum: invalid length: ‘-1’: Value too large for defined data type\ncksum: invalid length: ‘’\ncksum: invalid length: ‘7’\ncksum: length is not a multiple of 8\ncksum: invalid length: ‘100’\ncksum: length is not a multiple of 8\ncksum: invalid length: ‘520’\ncksum: maximum digest length for ‘BLAKE2b’ is 512 bits\ncksum: invalid length: ‘99999999999999999999’\ncksum: maximum digest length for ‘BLAKE2b’ is 512 bits\ncksum: invalid length: ‘x’\ncksum: invalid length: ‘-1’: Value too large for defined data type\ncksum: invalid length: ‘’\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: invalid length: ‘x’\ncksum: invalid length: ‘-1’: Value too large for defined data type\ncksum: invalid length: ‘’\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: invalid length: ‘x’\ncksum: invalid length: ‘-1’: Value too large for defined data type\ncksum: invalid length: ‘’\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: --length is only supported with --algorithm blake2b, sha2, or sha3\ncksum: invalid length: ‘x’\ncksum: invalid length: ‘-1’: Value too large for defined data type\ncksum: invalid length: ‘’\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "for a in crc crc32b bsd sysv md5 sha1 sha224 sha256 sha384 sha512 sha2 sha3 blake2b sm3 shake128 shake256 foo ''; do echo \"$a\"; cksum -a \"$a\" words.txt; cksum -a \"$a\" --untagged words.txt; cksum -a \"$a\" --base64 words.txt; cksum -a \"$a\" -z words.txt | od -c | tail -n 2; done",
+      "stdout": "crc\n3680458354 50 words.txt\n3680458354 50 words.txt\n3680458354 50 words.txt\n0000020   r   d   s   .   t   x   t  \\0\n0000030\ncrc32b\n2720814674 50 words.txt\n2720814674 50 words.txt\n2720814674 50 words.txt\n0000020   r   d   s   .   t   x   t  \\0\n0000030\nbsd\n13126     1 words.txt\n13126     1 words.txt\n13126     1 words.txt\n0000020   s   .   t   x   t  \\0\n0000026\nsysv\n4229 1 words.txt\n4229 1 words.txt\n4229 1 words.txt\n0000020  \\0\n0000021\nmd5\nMD5 (words.txt) = ba3f936f809a04046bfaa29abeb4df4d\nba3f936f809a04046bfaa29abeb4df4d  words.txt\nMD5 (words.txt) = uj+Tb4CaBARr+qKavrTfTQ==\n0000060   4   d  \\0\n0000063\nsha1\nSHA1 (words.txt) = 1615f2103b654a5702097d437f7fd93a8571fb0d\n1615f2103b654a5702097d437f7fd93a8571fb0d  words.txt\nSHA1 (words.txt) = FhXyEDtlSlcCCX1Df3/ZOoVx+w0=\n0000060   9   3   a   8   5   7   1   f   b   0   d  \\0\n0000074\nsha224\nSHA224 (words.txt) = 2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5\n2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  words.txt\nSHA224 (words.txt) = K1AeoVo44oJPhfftGl19dJZMM7tmfPHmuWQypQ==\n0000100   c   f   1   e   6   b   9   6   4   3   2   a   5  \\0\n0000116\nsha256\nSHA256 (words.txt) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  words.txt\nSHA256 (words.txt) = 3mFX62mWkCy7Y33jrGo+smufPqgPIbRjDSFsRpLW5KM=\n0000120   6   e   4   a   3  \\0\n0000126\nsha384\nSHA384 (words.txt) = 6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191\n6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  words.txt\nSHA384 (words.txt) = bMCQGp2J7WwNuawZFrYsFiENyF6SYUnyhRDwVol0FEsAdKuHZKv5hWmapvAs3/GR\n0000160   f   f   1   9   1  \\0\n0000166\nsha512\nSHA512 (words.txt) = aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1\naade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  words.txt\nSHA512 (words.txt) = qt5VThfrMBYsxgNotXvcp/tVXjeLhyrPxWZK+Fu7fBjyVXy7cQjgdT0zSpQiFIp8wpoKZTi3gl5JUCdJOCRk0Q==\n0000220   4   6   4   d   1  \\0\n0000226\nsha2\n0000000\nsha3\n0000000\nblake2b\nBLAKE2b (words.txt) = 06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\nBLAKE2b (words.txt) = BtmflGO0IUHPZSpmd6FniGdFGvmSk28Yz7xwwGCTYdlM5io69j5fIUSdydQ/6qlipdon/q4HRFG4UW3l88h3ng==\n0000220   c   8   7   7   9   e  \\0\n0000227\nsm3\nSM3 (words.txt) = e7ebe86fc47695cc361dea2e6da8b01a95de525a152eacefd8cffbc932cfa248\ne7ebe86fc47695cc361dea2e6da8b01a95de525a152eacefd8cffbc932cfa248  words.txt\nSM3 (words.txt) = 5+vob8R2lcw2HeoubaiwGpXeUloVLqzv2M/7yTLPokg=\n0000120   4   8  \\0\n0000123\nshake128\n0000000\nshake256\n0000000\nfoo\n0000000\n\n0000000\n",
+      "stderr": "cksum: --algorithm=sha2 requires specifying --length 224, 256, 384, or 512\ncksum: --algorithm=sha2 requires specifying --length 224, 256, 384, or 512\ncksum: --algorithm=sha2 requires specifying --length 224, 256, 384, or 512\ncksum: --algorithm=sha2 requires specifying --length 224, 256, 384, or 512\ncksum: --algorithm=sha3 requires specifying --length 224, 256, 384, or 512\ncksum: --algorithm=sha3 requires specifying --length 224, 256, 384, or 512\ncksum: --algorithm=sha3 requires specifying --length 224, 256, 384, or 512\ncksum: --algorithm=sha3 requires specifying --length 224, 256, 384, or 512\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake128’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘shake256’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘foo’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘foo’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘foo’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘foo’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\ncksum: invalid argument ‘’ for ‘--algorithm’\nValid arguments are:\n  - ‘bsd’\n  - ‘sysv’\n  - ‘crc’\n  - ‘crc32b’\n  - ‘md5’\n  - ‘sha1’\n  - ‘sha224’\n  - ‘sha256’\n  - ‘sha384’\n  - ‘sha512’\n  - ‘sha2’\n  - ‘sha3’\n  - ‘blake2b’\n  - ‘sm3’\nTry 'cksum --help' for more information.\n",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha2 -l 256 words.txt > T; cksum -a sha2 -l 512 utf8.txt >> T; cat T; cksum -c T; cksum -a sha2 -c T; cksum -a sha256 -c T; cksum -a sha512 -c T; cksum -a sha224 -c T; cksum -a sha3 -c T; cksum -a sha2 -l 256 -c T",
+      "stdout": "SHA256 (words.txt) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\nSHA512 (utf8.txt) = d1e12e9f64d3fb5976aa7a2fe20cc6cf1e4c40a5f4d0a463fbee5204e397212d03c150cf455f3b73c663f4e093ca75eeda6637bb8a725f75db7d3f2c2be50ef0\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\n",
+      "stderr": "cksum: WARNING: 1 line is improperly formatted\ncksum: WARNING: 1 line is improperly formatted\ncksum: WARNING: 1 line is improperly formatted\ncksum: T: no properly formatted checksum lines found\ncksum: T: no properly formatted checksum lines found\ncksum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha2 -l 256 --untagged words.txt > V; cksum -a sha2 -l 512 --untagged utf8.txt >> V; cat V; cksum -a sha2 -c V; cksum -a sha256 -c V; cksum -a sha2 -l 256 -c V; cksum -a sha2 -l 512 -c V",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  words.txt\nd1e12e9f64d3fb5976aa7a2fe20cc6cf1e4c40a5f4d0a463fbee5204e397212d03c150cf455f3b73c663f4e093ca75eeda6637bb8a725f75db7d3f2c2be50ef0  utf8.txt\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "cksum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "cksum -a sha256 words.txt | sed 's/SHA256/SHA2-256/' > T; cksum -a sha384 words.txt | sed 's/SHA384/SHA2-384/' >> T; cksum -c T; cksum -a sha2 -c T; cksum -a sha256 -c T",
+      "stdout": "words.txt: OK\nwords.txt: OK\nwords.txt: OK\nwords.txt: OK\n",
+      "stderr": "cksum: T: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "cp words.txt 'x y'; cp words.txt \"it's\"; cp words.txt 'a:b'; cp words.txt 'a\"b'; cp words.txt '$x'; cp words.txt \"$(printf 't\\tb')\"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\\u00e9'; cp words.txt 'x[1]'; cp words.txt \"$(printf 'c\\rd')\"; cp words.txt 'b\\s'; cksum -a sha256 x* it* a:* t*b c*d b\\\\s > S; cat S; cksum -c S; cksum -a md5 --untagged x* it* a:* t*b c*d b\\\\s > U; cksum -a md5 -c U; cksum -a md5 --base64 x* t*b b\\\\s | cksum -c",
+      "stdout": "SHA256 (x y) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\nSHA256 (x[1]) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n\\SHA256 (x\\\\y) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\nSHA256 (it's) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\nSHA256 (a:b) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\nSHA256 (t\tb) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n\\SHA256 (c\\rd) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n\\SHA256 (b\\\\s) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n'x y': OK\n'x[1]': OK\n'x\\y': OK\n\"it's\": OK\n'a:b': OK\n't'$'\\t''b': OK\n'c'$'\\r''d': OK\n'b\\s': OK\n'x y': OK\n'x[1]': OK\n'x\\y': OK\n\"it's\": OK\n'a:b': OK\n't'$'\\t''b': OK\n'c'$'\\r''d': OK\n'b\\s': OK\n'x y': OK\n'x[1]': OK\n'x\\y': OK\n't'$'\\t''b': OK\n'b\\s': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cksum a:b",
+      "stdout": "3680458354 50 a:b\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

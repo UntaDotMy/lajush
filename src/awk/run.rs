@@ -15,13 +15,16 @@ use brush_core::{rawbytes, stack};
 
 use super::Builtin;
 use super::array::{Array, Key, KeyRef};
-use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, SPECIALS, Source, Stmt, StmtKind, Var};
+use super::escapes::{Told, gnu_text};
+use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, Rule, SPECIALS, Source, Stmt, StmtKind, Var};
 use super::text::Text;
 use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
-use crate::gnu_regex::{self, Syntax};
+use crate::gnu_regex;
 use crate::input;
+use crate::line_search::{Hits, LineSearch, Passed};
 use crate::posix_match::Regex;
+use crate::stop::Turns;
 use crate::utf8::Chars;
 
 /// How deep functions may call each other.
@@ -237,7 +240,39 @@ struct Reader {
     eof: bool,
     /// Whether all that is buffered is known to be ASCII, so that no record of it need be looked at for it.
     ascii: bool,
+    /// Up to where `buf` is known to be text that a record holds as it is.
+    plain: usize,
+    /// Whether it is a regular file, of which nobody can tell whether it is read to its end.
+    is_file: bool,
+    /// The lines in `buf` that are wanted: those that all of these have.
+    hits: Vec<Hits>,
+    /// The number of the line at `pos` among those in `buf`.
+    number: u64,
+    /// Where the last line in `buf` that has its end starts, and where it is over, once that is asked for.
+    last: Option<(usize, usize)>,
+    /// What the program's regular expressions match in `buf`.
+    facts: Vec<Fact>,
     chars: Chars,
+}
+
+/// The lines that a constant regular expression matches, looked for many at once.
+struct Fact {
+    /// Its number, and `IGNORECASE` then.
+    regex: (usize, bool),
+    /// How often it was asked for.
+    asked: u32,
+    /// Finds them, once it is asked for often; nothing in it if none can.
+    lines: Option<Option<LineSearch>>,
+    hits: Hits,
+}
+
+/// A line in a reader's buffer.
+#[derive(Clone, Copy)]
+struct Line {
+    from: usize,
+    to: usize,
+    /// Its number among those in the buffer.
+    number: u64,
 }
 
 /// What ended a record (`RT`).
@@ -264,7 +299,21 @@ impl Reader {
     /// @param src: the input. @param chars: what a character is.
     fn new(src: impl Read + 'static, chars: Chars) -> Reader {
         let src = Box::new(crate::stop::Watched(src));
-        Reader { src, buf: Vec::new(), pos: 0, end: 0, eof: false, ascii: true, chars }
+        Reader {
+            src,
+            buf: Vec::new(),
+            pos: 0,
+            end: 0,
+            eof: false,
+            ascii: true,
+            plain: 0,
+            is_file: false,
+            hits: Vec::new(),
+            number: 0,
+            last: None,
+            facts: Vec::new(),
+            chars,
+        }
     }
 
     /// Closes the stream: what is buffered is discarded and every
@@ -281,14 +330,113 @@ impl Reader {
         memchr::memchr(b'\n', &self.buf[self.pos..self.end]).map(|i| self.pos + i)
     }
 
-    /// Reads the next line if it lies whole in what was read. @param into: the line, in place of what it held.
+    /// Goes over the lines that were read whole, up to the next that is wanted, but not over the last of them.
+    /// They are asked in turn, until all of them, one after the other, have the line that is next. @param wanted: each finds lines, of which those are that all of them find; none are if it is empty. @param most: how many it may go over.
     #[inline]
-    fn line(&mut self, into: &mut String) -> bool {
-        let Some(end) = self.line_end() else { return false };
-        into.clear();
-        decode_into(into, &self.buf[self.pos..end], self.ascii, self.chars);
-        self.pos = end + 1;
+    fn skip(&mut self, wanted: &[LineSearch], most: u64) -> Passed {
+        let (to, _) = self.last.unwrap_or_else(|| self.last_line());
+        if self.pos >= to || !wanted.is_empty() && !self.is_plain(to) {
+            return Passed::default();
+        }
+        self.hits.resize_with(wanted.len().max(1), Hits::default);
+        let mut all = Passed::default();
+        let mut agreed = 0;
+        for at in (0..self.hits.len()).cycle() {
+            let way = match wanted.get(at) {
+                None => None,
+                Some(wanted) => {
+                    let Some(way) = wanted.way(|| self.ascii) else { break };
+                    Some(way)
+                }
+            };
+            let passed = self.hits[at].pass(way, &self.buf[..to], self.pos, self.number, most - all.count);
+            self.pos += passed.size;
+            self.number += passed.count;
+            (all.size, all.count) = (all.size + passed.size, all.count + passed.count);
+            if !passed.is_hit {
+                break;
+            }
+            agreed = if passed.count == 0 { agreed + 1 } else { 1 };
+            if agreed == wanted.len() {
+                all.is_hit = true;
+                break;
+            }
+        }
+        all
+    }
+
+    /// Where the last line that was read whole starts, and where it is over; the place of the next one where there is none.
+    #[cold]
+    fn last_line(&mut self) -> (usize, usize) {
+        let text = &self.buf[self.pos..self.end];
+        let last =
+            memchr::memrchr(b'\n', text).map_or((0, 0), |end| (memchr::memrchr(b'\n', &text[..end]).map_or(0, |at| at + 1), end + 1));
+        let last = (self.pos + last.0, self.pos + last.1);
+        self.last = Some(last);
+        last
+    }
+
+    /// Whether a record holds what was read as it is. @param to: up to where.
+    #[inline]
+    fn is_plain(&mut self, to: usize) -> bool {
+        if !self.ascii && self.plain < to {
+            if self.chars.are_bytes() || rawbytes::plain(&self.buf[self.plain..to]).is_none() {
+                return false;
+            }
+            self.plain = to;
+        }
         true
+    }
+
+    /// Goes to the line after the next, if that lies whole in what was read. @returns where the next one is.
+    #[inline]
+    fn line(&mut self) -> Option<Line> {
+        let line = Line { from: self.pos, to: self.line_end()?, number: self.number };
+        self.pos = line.to + 1;
+        self.number += 1;
+        Some(line)
+    }
+
+    /// Makes a line the record. @param line: the line. @param into: gets it, in place of what it held.
+    #[inline]
+    fn copy(&self, line: Line, into: &mut String) {
+        into.clear();
+        decode_into(into, &self.buf[line.from..line.to], self.ascii, self.chars);
+    }
+
+    /// Whether a regular expression matches a line, if its lines are looked for already. @param regex: which. @param line: as for [`Self::matches`].
+    #[inline]
+    fn told(&mut self, regex: (usize, bool), line: Line) -> Option<bool> {
+        let at = self.facts.iter().position(|fact| fact.regex == regex && fact.lines.is_some())?;
+        self.matches(at, line)
+    }
+
+    /// Counts a question for a regular expression. @param regex: which. @returns its place among the facts, if it is asked for often enough.
+    fn fact(&mut self, regex: (usize, bool)) -> Option<usize> {
+        /// So often a regular expression is tried before all lines are searched for it.
+        const FIRST: u32 = 64;
+        /// Of so many lines it is asked for one.
+        const SELDOM: u64 = 8;
+        let at = self.facts.iter().position(|fact| fact.regex == regex).unwrap_or_else(|| {
+            self.facts.push(Fact { regex, asked: 0, lines: None, hits: Hits::default() });
+            self.facts.len() - 1
+        });
+        let fact = &mut self.facts[at];
+        fact.asked = fact.asked.saturating_add(1);
+        (fact.asked >= FIRST && u64::from(fact.asked) * SELDOM >= self.number).then_some(at)
+    }
+
+    /// Whether a regular expression matches a line. @param at: its place among the facts. @param line: the line; none asked for later is before it. @returns nothing where the record itself is to be asked.
+    #[inline]
+    fn matches(&mut self, at: usize, line: Line) -> Option<bool> {
+        let (_, to) = self.last.unwrap_or_else(|| self.last_line());
+        if !self.is_plain(to) {
+            return None;
+        }
+        let Fact { lines, hits, .. } = &mut self.facts[at];
+        let way = lines.as_ref()?.as_ref()?.way(|| self.ascii)?;
+        let hit = hits.next(way, &self.buf[..to], line.from, line.number);
+        Some(hit.is_some_and(|(_, number)| number == line.number))
     }
 
     /// Reads the next record. @param rs: how records end. @param into: the record's text, in place of what it held; as it was at the end of the input.
@@ -315,8 +463,11 @@ impl Reader {
         if self.pos > 0 && self.pos * 2 >= self.end {
             self.buf.copy_within(self.pos..self.end, 0);
             self.end -= self.pos;
-            self.pos = 0;
+            (self.pos, self.plain) = (0, 0);
+            self.hits.iter_mut().for_each(Hits::forget);
+            self.facts.iter_mut().for_each(|fact| fact.hits.forget());
         }
+        self.last = None;
         let old = self.end;
         if self.buf.len() < old + READ {
             self.buf.resize(old + READ, 0);
@@ -337,23 +488,32 @@ impl Reader {
     }
 
     /// Where the next record and what ended it are in `buf`, valid until the next read. An end of one byte is looked for without a searcher, which would be built for each record.
-    /// @param rs: what ends a record.
+    /// What was looked through of a long record is not looked at again once more of it is read. @param rs: what ends a record.
     fn next_ranges(&mut self, rs: &Rs) -> io::Result<Option<(Range<usize>, Range<usize>)>> {
+        if matches!(rs, Rs::Line) {
+            self.number += 1;
+        } else {
+            self.hits.iter_mut().for_each(Hits::forget);
+        }
+        let mut seen = 0;
         match rs {
-            Rs::Line => {
-                while self.line_end().is_none() {
-                    if !self.fill()? {
-                        return Ok(self.rest());
-                    }
+            Rs::Line => loop {
+                if let Some(end) = memchr::memchr(b'\n', &self.buf[self.pos + seen..self.end]) {
+                    let (start, end) = (self.pos, self.pos + seen + end);
+                    self.pos = end + 1;
+                    return Ok(Some((start..end, end..end + 1)));
                 }
-                let (start, end) = (self.pos, self.line_end().expect("found above"));
-                self.pos = end + 1;
-                Ok(Some((start..end, end..end + 1)))
-            }
+                seen = self.end - self.pos;
+                if !self.fill()? {
+                    return Ok(self.rest());
+                }
+            },
             Rs::Text(sep) => loop {
-                let rest = &self.buf[self.pos..self.end];
+                let rest = &self.buf[self.pos + seen..self.end];
                 let found = if let [byte] = sep.as_slice() { memchr::memchr(*byte, rest) } else { memchr::memmem::find(rest, sep) };
-                if let Some(i) = found {
+                let before = seen;
+                seen = (self.end - self.pos).saturating_sub(sep.len() - 1);
+                if let Some(i) = found.map(|i| before + i) {
                     let start = self.pos;
                     self.pos += i + sep.len();
                     return Ok(Some((start..start + i, start + i..self.pos)));
@@ -373,12 +533,15 @@ impl Reader {
                 }
                 loop {
                     let rest = &self.buf[self.pos..self.end];
-                    if let Some(i) = memchr::memmem::find(rest, b"\n\n") {
+                    let before = seen;
+                    seen = rest.len().saturating_sub(1);
+                    if let Some(i) = memchr::memmem::find(&rest[before..], b"\n\n").map(|i| before + i) {
                         let mut end = i;
                         while end < rest.len() && rest[end] == b'\n' {
                             end += 1;
                         }
                         if end == rest.len() && !self.eof {
+                            seen = before;
                             self.fill()?;
                             continue;
                         }
@@ -846,6 +1009,84 @@ enum Main {
     Ended,
 }
 
+/// Which lines of the main input the rules look at.
+enum Wanted<'p> {
+    All,
+    Some {
+        /// Each finds lines by what is in them; these are the ones that all of them find.
+        lines: Vec<LineSearch>,
+        /// Conditions that hold only for the others, by their numbers.
+        numbers: Vec<&'p Expr>,
+        /// The regular expression that all found by what is in them match.
+        only: Option<usize>,
+        /// Whether these are the lines that the only rule is for, and no others.
+        is_all: bool,
+    },
+}
+
+/// What reads the main input. @param main: what that is. @param stdin: the reader of the standard input.
+const fn main_reader<'a>(main: &'a mut Option<Main>, stdin: &'a mut Option<Reader>) -> Option<&'a mut Reader> {
+    match main {
+        Some(Main::File(reader)) => Some(reader),
+        Some(Main::Stdin) => stdin.as_mut(),
+        _ => None,
+    }
+}
+
+/// The constant expressions of which one has to match for a condition to hold, if there are such; else nothing. It does nothing before it looks for them. @param e: the condition.
+fn needs(e: &Expr) -> Option<Vec<usize>> {
+    stack::with_room(|| match e {
+        Expr::Regex(id) => Some(vec![*id]),
+        Expr::Group(inner) => needs(inner),
+        Expr::And(first, _) => needs(first),
+        Expr::Or(first, second) => Some([needs(first)?, needs(second)?].concat()),
+        Expr::Match(false, text, pattern) => match (&**text, &**pattern) {
+            (Expr::Field(field), Expr::Regex(id)) if matches!(**field, Expr::Num(0.0)) => Some(vec![*id]),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// Whether a condition asks for nothing but constant expressions, so that [`needs`] tells all of it. @param e: the condition.
+fn is_by_text(e: &Expr) -> bool {
+    stack::with_room(|| match e {
+        Expr::Group(inner) => is_by_text(inner),
+        Expr::Or(first, second) => is_by_text(first) && is_by_text(second),
+        Expr::Regex(_) | Expr::Match(..) => needs(e).is_some(),
+        _ => false,
+    })
+}
+
+/// Takes a condition apart into what has to hold, from the left, as far as each part before it is [`is_by_text`]. @param e: the condition. @param parts: gets for each the expressions of which one has to match. @returns whether that is all of it.
+fn demands(e: &Expr, parts: &mut Vec<Vec<usize>>) -> bool {
+    stack::with_room(|| match e {
+        Expr::Group(inner) => demands(inner, parts),
+        Expr::And(first, second) => demands(first, parts) && demands(second, parts),
+        _ => {
+            parts.extend(needs(e));
+            is_by_text(e)
+        }
+    })
+}
+
+/// Whether a condition holds only for some record numbers, and does nothing before it looks at them. @param e: the condition.
+fn is_by_number(e: &Expr) -> bool {
+    stack::with_room(|| match e {
+        Expr::Group(inner) => is_by_number(inner),
+        Expr::And(first, _) => is_by_number(first),
+        Expr::Or(first, second) => is_by_number(first) && is_by_number(second),
+        Expr::Cmp(op, first, second) => {
+            // @param e: an expression.
+            let is_count = |e: &Expr| matches!(e, Expr::Var(Var::Global(NR | FNR)));
+            *op != CmpOp::Ne
+                && is_count(first) != is_count(second)
+                && [first, second].iter().all(|e| matches!(***e, Expr::Num(_) | Expr::Var(_)))
+        }
+        _ => false,
+    })
+}
+
 /// How asking for the next main record went, short of a fatal in
 /// `BEGINFILE`/`ENDFILE` or a cannot-open operand.
 enum MainNext {
@@ -973,7 +1214,10 @@ pub(super) struct Interp<'p> {
     /// Where those of the innermost one start.
     base: usize,
     /// The function each frame belongs to.
-    calls: Vec<usize>,
+    /// The functions being called, and where the cells of each start.
+    calls: Vec<(usize, usize)>,
+    /// The kind of rule that runs, but for one that is run for records.
+    rule: Option<&'static str>,
     /// Which parameters of each function are arrays.
     array_params: Vec<Vec<bool>>,
     /// The current record's text, in a buffer the next one uses again.
@@ -1008,11 +1252,24 @@ pub(super) struct Interp<'p> {
     fnr: f64,
     /// Whether `IGNORECASE` holds.
     icase: bool,
+    /// Which lines have to be looked at one by one, with the `IGNORECASE` it was found out for.
+    wanted: Option<(bool, Wanted<'p>)>,
+    /// A constant regular expression that the record as it was read is known to match, and `IGNORECASE` then.
+    known: Option<(usize, bool)>,
+    /// Where the record stands in the main reader's buffer, as long as it is what stands there.
+    line: Option<Line>,
+    /// Whether it is only there.
+    is_unread: bool,
+    /// Whether the record is known to be one that the only rule is for.
+    is_told: bool,
+    turns: Turns,
     /// The program's constant expressions by their numbers, each with the `IGNORECASE` it was compiled for.
     constants: Vec<Option<(bool, RegexRef)>>,
     regexes: HashMap<(Text, bool), RegexRef>,
     /// The expression last made from a value, as in `regexes`.
     last_regex: Option<(Text, bool, RegexRef)>,
+    /// What has been warned about.
+    pub(super) told: Told,
     /// The formats `printf` and `sprintf` used last.
     formats: Vec<(Text, Rc<Format>)>,
     /// How `RS` ends records; nothing when it must be read again.
@@ -1111,6 +1368,7 @@ impl<'p> Interp<'p> {
             locals: Vec::new(),
             base: 0,
             calls: Vec::new(),
+            rule: None,
             array_params: array_params(prog),
             record: String::new(),
             whole: None,
@@ -1131,9 +1389,16 @@ impl<'p> Interp<'p> {
             nr: 0.0,
             fnr: 0.0,
             icase: false,
+            wanted: None,
+            known: None,
+            line: None,
+            is_unread: false,
+            is_told: false,
+            turns: Turns::default(),
             constants: vec![None; prog.regexes.len()],
             regexes: HashMap::new(),
             last_regex: None,
+            told: Told::default(),
             formats: Vec::new(),
             record_end: None,
             outputs: Vec::new(),
@@ -1181,12 +1446,30 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// A `-v` or command-line assignment. @param name: the variable. @param value: its text as written.
+    /// An assignment among the files. What goes wrong there, and in opening the next file, is at no place of the program. @param name: the variable. @param value: its text as written.
     pub(super) fn assign_text(&mut self, name: &str, value: &str) -> R<()> {
-        let Some(slot) = self.prog.globals.iter().position(|g| g == name) else {
-            return Ok(());
-        };
-        self.set_var(Var::Global(slot), Value::input(super::lex::Lexer::unescape(value)))
+        self.at = None;
+        let records = std::mem::take(&mut self.fnr);
+        let value = super::lex::Lexer::unescape(value, &mut self.told);
+        self.tell();
+        self.preset(name, value)?;
+        if name != "FNR" {
+            self.fnr = records;
+        }
+        Ok(())
+    }
+
+    /// Assigns what the user gave to a variable. @param name: which. @param value: it, escapes done.
+    pub(super) fn preset(&mut self, name: &str, value: String) -> R<()> {
+        let slot = self.prog.globals.iter().position(|g| g == name);
+        slot.map_or(Ok(()), |slot| self.set_var(Var::Global(slot), Value::input(value)))
+    }
+
+    /// Warns about what has been found.
+    fn tell(&mut self) {
+        for (_, message) in std::mem::take(&mut self.told.news) {
+            self.warn(&message);
+        }
     }
 
     /// A global variable's text. @param slot: which.
@@ -1267,14 +1550,32 @@ impl<'p> Interp<'p> {
         self.rooms.push(room);
     }
 
+    /// The name a variable has in the program. @param v: the variable.
     fn var_name(&self, v: Var) -> String {
         match v {
             Var::Global(i) => self.prog.globals[i].clone(),
             Var::Local(i) => {
-                let f = self.calls.last().copied().unwrap_or(0);
+                let (f, _) = self.calls.last().copied().unwrap_or_default();
                 self.prog.funcs.get(f).and_then(|f| f.params.get(i).cloned()).unwrap_or_default()
             }
         }
+    }
+
+    /// An array's name with those that the functions being called know it by. @param v: the variable.
+    fn array_name(&self, v: Var) -> String {
+        let name = self.var_name(v);
+        let (Var::Local(_), Cell::Arr(array)) = (v, self.cell_ref(v)) else { return name };
+        // @param cell: another variable's. @returns whether it is the same array.
+        let is_it = |cell: &Cell| matches!(cell, Cell::Arr(other) if Rc::ptr_eq(array, other));
+        // @param call: a function being called. @returns the name it has there.
+        let within = |call: &(usize, usize)| {
+            let params = &self.prog.funcs[call.0].params;
+            params.iter().zip(&self.locals[call.1..]).find(|(_, cell)| is_it(cell)).map(|(name, _)| name)
+        };
+        let outer = self.calls.iter().rev().skip(1).map_while(within);
+        let global = self.globals.iter().position(is_it).map(|i| &self.prog.globals[i]);
+        let names: Vec<_> = outer.chain(global).map(|name| format!(" (from {name}")).collect();
+        format!("{name}{}{}", names.concat(), ")".repeat(names.len()))
     }
 
     /// Where a variable is kept. @param v: the variable.
@@ -1298,7 +1599,7 @@ impl<'p> Interp<'p> {
     /// The fatal error of a variable that is an array where a value is wanted. @param v: the variable.
     #[cold]
     fn is_array<T>(&self, v: Var) -> R<T> {
-        fatal(format!("attempt to use array `{}' in a scalar context", self.var_name(v)))
+        fatal(format!("attempt to use array `{}' in a scalar context", self.array_name(v)))
     }
 
     /// Makes ready the value of a variable that [`Self::look`] is to see. @param v: the variable.
@@ -1405,6 +1706,12 @@ impl<'p> Interp<'p> {
                 IGNORECASE => (self.icase, self.record_end) = (value.truthy(), None),
                 _ => {}
             }
+            if matches!(slot, FS | RS | FPAT) {
+                let text = value.text("%.6g");
+                if is_pattern(SPECIALS[slot], &text) {
+                    self.regex(&text)?;
+                }
+            }
         }
         if matches!(self.cell_ref(v), Cell::Arr(_)) {
             return self.is_array(v);
@@ -1423,15 +1730,20 @@ impl<'p> Interp<'p> {
         self.set_var(v, Value::Num(n))
     }
 
+    /// The array a variable is, or becomes. @param v: the variable.
     fn array(&mut self, v: Var) -> R<ArrayRef> {
+        let is_special = matches!(v, Var::Global(i) if i < SPECIALS.len());
         match self.cell(v) {
             Cell::Arr(a) => Ok(a.clone()),
-            Cell::Uninit => {
+            Cell::Uninit if !is_special => {
                 let a: ArrayRef = Rc::default();
                 *self.cell(v) = Cell::Arr(a.clone());
                 Ok(a)
             }
-            Cell::Val(_) => fatal(format!("attempt to use scalar `{}' as an array", self.var_name(v))),
+            _ => {
+                let what = if matches!(v, Var::Local(_)) { "scalar parameter" } else { "scalar" };
+                fatal(format!("attempt to use {what} `{}' as an array", self.var_name(v)))
+            }
         }
     }
 
@@ -1498,6 +1810,9 @@ impl<'p> Interp<'p> {
         self.split_done = false;
         self.split_pos = 0;
         self.dirty = false;
+        self.known = None;
+        self.line = None;
+        (self.is_unread, self.is_told) = (false, false);
         self.fields.clear();
         if self.split_stale {
             self.record_split = self.split_mode()?;
@@ -1644,7 +1959,19 @@ impl<'p> Interp<'p> {
     }
 
     /// An expression as a condition. @param e: the expression.
+    #[inline]
     fn truth(&mut self, e: &Expr) -> R<bool> {
+        if let Expr::Cmp(op, x, y) = e
+            && let Some(a) = self.plain_num(x)
+            && let Some(b) = self.plain_num(y)
+        {
+            return Ok(holds_for(*op, a, b));
+        }
+        self.work_truth(e)
+    }
+
+    /// Does the work of [`Self::truth`]. @param e: the expression.
+    fn work_truth(&mut self, e: &Expr) -> R<bool> {
         Ok(match e {
             Expr::Group(inner) => self.truth(inner)?,
             Expr::Deep(inner) => stack::with_room(|| self.truth(inner))?,
@@ -1654,6 +1981,9 @@ impl<'p> Interp<'p> {
             Expr::Cmp(op, x, y) => self.compare(*op, x, y)?,
             Expr::Match(negated, x, y) => self.matches(x, y)? != *negated,
             Expr::Regex(id) => {
+                if let Some(is_match) = self.is_known(*id)? {
+                    return Ok(is_match);
+                }
                 let re = self.constant(*id)?;
                 self.rebuild();
                 re.borrow_mut().fits(self.record.as_bytes())
@@ -1811,6 +2141,8 @@ impl<'p> Interp<'p> {
         self.give(made);
         self.whole = None;
         self.dirty = false;
+        self.known = None;
+        self.line = None;
     }
 
     /// A field's value. @param n: which, 0 for the record.
@@ -2055,14 +2387,12 @@ impl<'p> Interp<'p> {
         let re = match self.regexes.get(&key) {
             Some(re) => re.clone(),
             None => {
-                let gnu = gnu_text(text);
-                let parsed = match gnu_regex::parse_sed(&gnu, Syntax::Extended, icase, false, self.host.chars) {
-                    Ok(p) => p,
-                    Err(e) => return fatal(format!("{e}: /{text}/")),
-                };
-                let re = match Regex::new(parsed, gnu.into_bytes(), icase, false) {
+                let gnu = gnu_text(text, &mut self.told);
+                self.tell();
+                let made = gnu_regex::parse_awk(&gnu, icase, self.host.chars).map_err(str::to_owned);
+                let re = match made.and_then(|parsed| Regex::of_awk(parsed, gnu.into_bytes(), icase)) {
                     Ok(r) => Rc::new(RefCell::new(r)),
-                    Err(e) => return fatal(format!("{e}: /{text}/")),
+                    Err(e) => return fatal(format!("invalid regexp: {e}: /{text}/")),
                 };
                 if self.regexes.len() > 1000 {
                     self.regexes.clear();
@@ -2073,6 +2403,46 @@ impl<'p> Interp<'p> {
         };
         self.last_regex = Some((key.0, icase, re.clone()));
         Ok(re)
+    }
+
+    /// Whether the record is known to match a constant regular expression, or not to. @param id: its number. @returns nothing where that is to be tried, for which the record is there.
+    #[inline]
+    fn is_known(&mut self, id: usize) -> R<Option<bool>> {
+        let regex = (id, self.icase);
+        if self.dirty {
+            return Ok(None);
+        }
+        if self.known == Some(regex) {
+            return Ok(Some(true));
+        }
+        let Some(line) = self.line else { return Ok(None) };
+        match main_reader(&mut self.main, &mut self.stdin).and_then(|reader| reader.told(regex, line)) {
+            None => self.find_out(id, line),
+            told => Ok(told),
+        }
+    }
+
+    /// Has a regular expression that is asked for often looked for in many lines at once, for [`Self::is_known`]. @param id: its number. @param line: where the record stands.
+    fn find_out(&mut self, id: usize, line: Line) -> R<Option<bool>> {
+        let mut found = None;
+        let regex = (id, self.icase);
+        let Some(reader) = main_reader(&mut self.main, &mut self.stdin) else { return Ok(None) };
+        if let Some(at) = reader.fact(regex) {
+            if reader.facts[at].lines.is_none() {
+                let pattern = self.constant(id)?.borrow().of_lines();
+                let lines = pattern.and_then(|pattern| LineSearch::any_of(vec![pattern]));
+                let Some(reader) = main_reader(&mut self.main, &mut self.stdin) else { return Ok(None) };
+                reader.facts[at].lines = Some(lines);
+            }
+            found = main_reader(&mut self.main, &mut self.stdin).and_then(|reader| reader.matches(at, line));
+        }
+        if found.is_none()
+            && std::mem::take(&mut self.is_unread)
+            && let Some(reader) = main_reader(&mut self.main, &mut self.stdin)
+        {
+            reader.copy(line, &mut self.record);
+        }
+        Ok(found)
     }
 
     /// A constant regular expression of the program. @param id: its number.
@@ -2195,11 +2565,6 @@ impl<'p> Interp<'p> {
 
     /// Compares two expressions, as numbers when both are, else as strings. @param op: how. @param x: the first. @param y: the second.
     fn compare(&mut self, op: CmpOp, x: &Expr, y: &Expr) -> R<bool> {
-        if let Some(a) = self.plain_num(x)
-            && let Some(b) = self.plain_num(y)
-        {
-            return Ok(holds(op, a.partial_cmp(&b)));
-        }
         let first = if makes_number(x) { Some(Seen::Num(self.num(x)?)) } else { self.see(x)? };
         let Some(a) = first else {
             let a = self.eval(x)?;
@@ -2225,14 +2590,11 @@ impl<'p> Interp<'p> {
             && let Some(x) = a.number()
             && let Some(y) = b.number()
         {
-            return holds(op, x.partial_cmp(&y));
+            return holds_for(op, x, y);
         }
         let (mut left, mut right) = (String::new(), String::new());
         let (a, b) = (self.read(a, &mut left), self.read(b, &mut right));
-        holds(
-            op,
-            Some(if self.icase { a.to_lowercase().as_bytes().cmp(b.to_lowercase().as_bytes()) } else { a.as_bytes().cmp(b.as_bytes()) }),
-        )
+        holds(op, if self.icase { a.to_lowercase().as_bytes().cmp(b.to_lowercase().as_bytes()) } else { a.as_bytes().cmp(b.as_bytes()) })
     }
 
     /// An expression's value. @param e: the expression.
@@ -2294,17 +2656,21 @@ impl<'p> Interp<'p> {
     /// Calls a function of the program. @param f: which. @param args: its arguments.
     fn call(&mut self, f: usize, args: &[Expr]) -> R<Value> {
         let func = &self.prog.funcs[f];
-        if args.len() > func.params.len() {
-            return fatal(format!("function `{}' called with more arguments than declared", func.name));
-        }
         if self.calls.len() >= MOST_CALLS {
             return fatal(format!("function `{}': calls nested too deeply", func.name));
         }
         let base = self.locals.len();
+        let (args, more) = args.split_at(args.len().min(func.params.len()));
         let result = self.bind(f, args).and_then(|()| {
+            for arg in more {
+                self.eval(arg)?;
+            }
+            if !more.is_empty() {
+                self.warn(&format!("function `{}' called with more arguments than declared", func.name));
+            }
             self.locals.resize_with(base + func.params.len(), || Cell::Uninit);
             let outer = std::mem::replace(&mut self.base, base);
-            self.calls.push(f);
+            self.calls.push((f, base));
             let result = stack::with_room(|| self.block(&func.body));
             self.calls.pop();
             self.base = outer;
@@ -2362,12 +2728,33 @@ impl<'p> Interp<'p> {
         })
     }
 
+    /// Runs a statement of a rule that others call for. @param rule: what it is called. @param s: the statement.
+    fn exec_as(&mut self, rule: &'static str, s: &Stmt) -> R<Flow> {
+        let outer = self.rule.replace(rule);
+        let flow = self.exec(s);
+        self.rule = outer;
+        flow
+    }
+
     /// Runs a statement. @param s: the statement.
     #[inline]
     fn exec(&mut self, s: &Stmt) -> R<Flow> {
-        crate::stop::turn();
+        self.turns.next();
         self.at = Some(s.at);
         match &s.kind {
+            StmtKind::Expr(Expr::Incr { delta, target, .. })
+                if let Expr::Var(v) = &**target
+                    && let Some(held) = self.held(*v) =>
+            {
+                *held += delta;
+            }
+            StmtKind::Expr(Expr::Assign(Some(op), target, value))
+                if let Expr::Var(v) = &**target
+                    && let Some(by) = self.plain_num(value)
+                    && let Some(held) = self.held(*v) =>
+            {
+                *held = arith(*op, *held, by, true)?;
+            }
             StmtKind::Expr(Expr::Assign(None, target, value)) => self.assign(target, value)?,
             StmtKind::Expr(e) if makes_number(e) => drop(self.work_num(e)?),
             _ => return self.run_statement(s),
@@ -2434,8 +2821,13 @@ impl<'p> Interp<'p> {
             }
             StmtKind::Block(stmts) => return self.block(stmts),
             StmtKind::Deep(inner) => return stack::with_room(|| self.exec(inner)),
-            StmtKind::Next => return Ok(Flow::Next),
-            StmtKind::NextFile => return Ok(Flow::NextFile),
+            StmtKind::Next => {
+                return self.rule.map_or(Ok(Flow::Next), |rule| fatal(format!("`next' cannot be called from a `{rule}' rule")));
+            }
+            StmtKind::NextFile => {
+                let rule = self.rule.filter(|rule| *rule != "BEGINFILE");
+                return rule.map_or(Ok(Flow::NextFile), |rule| fatal(format!("`nextfile' cannot be called from a `{rule}' rule")));
+            }
             StmtKind::Exit(code) => {
                 if let Some(code) = code {
                     self.exit_code = self.num(code)? as i32;
@@ -3621,6 +4013,7 @@ impl<'p> Interp<'p> {
     /// Reads the main input's next record, through the files `ARGV` names. A file that a read error ended stands [`Main::Ended`] until this is asked again: its `ENDFILE` rules run then, with the error's `ERRNO` still standing, before the next operand's `BEGINFILE` clears it.
     /// @param is_record: whether it is to be `$0`; else it is left in `incoming`.
     fn next_main(&mut self, is_record: bool) -> R<MainNext> {
+        self.line = None;
         loop {
             if matches!(self.main, Some(Main::Ended)) {
                 self.end_file()?;
@@ -3662,9 +4055,8 @@ impl<'p> Interp<'p> {
         if self.main.take().is_some() {
             let prog = self.prog;
             for s in &prog.end_file {
-                match settled(self.exec(s))? {
+                match settled(self.exec_as("ENDFILE", s))? {
                     Flow::On => {}
-                    Flow::NextFile => return fatal("`nextfile' cannot be called from a `ENDFILE' rule"),
                     away => return Err(Box::new(Jump::Away(away))),
                 }
             }
@@ -3675,11 +4067,7 @@ impl<'p> Interp<'p> {
     /// Opens the next main input file; false when there is none.
     fn open_next(&mut self) -> R<bool> {
         loop {
-            let argc = match &self.globals[ARGC] {
-                Cell::Val(v) => v.num() as usize,
-                _ => 0,
-            };
-            if self.argi >= argc {
+            if self.argi >= self.argument_count() {
                 if self.any_file {
                     return Ok(false);
                 }
@@ -3700,6 +4088,9 @@ impl<'p> Interp<'p> {
             if arg.is_empty() {
                 continue;
             }
+            if arg.contains('=') {
+                self.at = None;
+            }
             if let Some((name, value)) = assignment(&arg) {
                 self.assign_text(name, value)?;
                 continue;
@@ -3719,7 +4110,8 @@ impl<'p> Interp<'p> {
             } else {
                 match input::Source::open(&(self.host.path)(&arg)) {
                     Ok(source) => {
-                        self.main = Some(Main::File(Reader::new(source, self.host.chars)));
+                        let is_file = source.is_regular();
+                        self.main = Some(Main::File(Reader { is_file, ..Reader::new(source, self.host.chars) }));
                         Opened::Yes
                     }
                     Err(e) if e.kind() == io::ErrorKind::IsADirectory => Opened::Directory,
@@ -3749,7 +4141,7 @@ impl<'p> Interp<'p> {
         }
         let prog = self.prog;
         for s in &prog.begin_file {
-            match settled(self.exec(s))? {
+            match settled(self.exec_as("BEGINFILE", s))? {
                 Flow::On => {}
                 Flow::NextFile => {
                     if matches!(opened, Opened::Yes) {
@@ -3882,6 +4274,7 @@ impl<'p> Interp<'p> {
         let prog = self.prog;
         let mut exited = false;
         let mut fatal_message: Option<String> = None;
+        self.rule = Some("BEGIN");
         for s in &prog.begin {
             let outcome = self.exec(s);
             match failure(outcome) {
@@ -3896,11 +4289,13 @@ impl<'p> Interp<'p> {
                 }
             }
         }
+        self.rule = None;
         let reads = !prog.rules.is_empty() || !prog.end.is_empty() || !prog.begin_file.is_empty() || !prog.end_file.is_empty();
         if fatal_message.is_none() && !exited && reads {
             fatal_message = failure(self.main_loop().map(|()| Flow::On)).err();
         }
         if fatal_message.is_none() && !self.broken {
+            self.rule = Some("END");
             for s in &prog.end {
                 let outcome = self.exec(s);
                 match failure(outcome) {
@@ -3927,20 +4322,130 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// The main input's next record where nothing but a line is to be read: the last one was a line of the same file, and this one was read with it.
+    /// The main input's next record where nothing but a line is to be read: the last one was a line of the same file, and this one was read with it. Within a range each record counts.
     #[inline]
     fn next_line(&mut self) -> R<bool> {
-        if self.is_rt_newline
-            && matches!(self.record_end, Some(Rs::Line))
-            && let Some(Main::File(reader)) = &mut self.main
-            && reader.line(&mut self.record)
-        {
-            self.nr += 1.0;
-            self.fnr += 1.0;
-            self.start_record()?;
-            return Ok(true);
+        if !self.is_rt_newline || !matches!(self.record_end, Some(Rs::Line)) {
+            return Ok(false);
         }
-        Ok(false)
+        let is_new = self.wanted.as_ref().is_none_or(|(icase, _)| *icase != self.icase);
+        if is_new {
+            self.wanted = Some((self.icase, self.lines_wanted()?));
+        }
+        let next = match &self.wanted {
+            Some((_, Wanted::Some { .. })) if self.ranges.iter().any(|is_on| *is_on) => self.nr + 1.0,
+            Some((_, Wanted::Some { numbers, .. })) if numbers.is_empty() => f64::INFINITY,
+            Some((_, Wanted::Some { numbers, .. })) => numbers.iter().map(|e| self.next_number(e)).fold(f64::INFINITY, f64::min),
+            _ => 0.0,
+        };
+        let is_last =
+            next == f64::INFINITY && self.prog.end.is_empty() && self.prog.end_file.is_empty() && self.argi >= self.argument_count();
+        let Some(reader) = main_reader(&mut self.main, &mut self.stdin) else { return Ok(false) };
+        if is_new {
+            reader.hits.clear();
+        }
+        let (passed, known, is_told) = match &self.wanted {
+            Some((_, Wanted::Some { lines, only, is_all, .. })) => {
+                if is_last && lines.is_empty() && reader.is_file {
+                    reader.close();
+                }
+                let passed = reader.skip(lines, (next - self.nr - 1.0).max(0.0) as u64);
+                (passed.count, only.filter(|_| passed.is_hit).map(|id| (id, self.icase)), *is_all && passed.is_hit)
+            }
+            _ => (0, None, false),
+        };
+        let line = reader.line();
+        if self.prog.takes_record
+            && let Some(line) = line
+        {
+            reader.copy(line, &mut self.record);
+        }
+        let count = (passed + u64::from(line.is_some())) as f64;
+        self.nr += count;
+        self.fnr += count;
+        if line.is_some() {
+            self.start_record()?;
+            (self.known, self.line, self.is_unread, self.is_told) = (known, line, !self.prog.takes_record, is_told);
+        }
+        Ok(line.is_some())
+    }
+
+    /// How many arguments there are, as `ARGC` has it.
+    fn argument_count(&self) -> usize {
+        if let Cell::Val(count) = &self.globals[ARGC] { count.num() as usize } else { 0 }
+    }
+
+    /// Which lines the rules look at.
+    fn lines_wanted(&mut self) -> R<Wanted<'p>> {
+        let prog = self.prog;
+        let (mut ids, mut numbers) = (vec![], vec![]);
+        for rule in &prog.rules {
+            let (Pattern::Expr(e) | Pattern::Range(e, _)) = &rule.pattern else { return Ok(Wanted::All) };
+            if let Some(needed) = needs(e) {
+                ids.extend(needed);
+            } else if is_by_number(e) {
+                numbers.push(e);
+            } else {
+                return Ok(Wanted::All);
+            }
+        }
+        let mut parts = vec![];
+        let mut is_all = match &prog.rules[..] {
+            [Rule { pattern: Pattern::Expr(e), .. }] if numbers.is_empty() => demands(e, &mut parts),
+            _ => false,
+        };
+        if parts.is_empty() && !ids.is_empty() {
+            parts.push(ids);
+        }
+        let only = if let [part] = &parts[..] { if let [id] = part[..] { Some(id) } else { None } } else { None };
+        let mut lines = vec![];
+        for part in parts {
+            let mut patterns = Some(vec![]);
+            for id in part {
+                let pattern = self.constant(id)?.borrow().of_lines();
+                patterns = patterns.zip(pattern).map(|(mut patterns, pattern)| {
+                    patterns.push(pattern);
+                    patterns
+                });
+            }
+            let Some(found) = patterns.and_then(LineSearch::any_of) else {
+                is_all = false;
+                break;
+            };
+            lines.push(found);
+        }
+        if lines.is_empty() && prog.rules.len() > numbers.len() {
+            return Ok(Wanted::All);
+        }
+        Ok(Wanted::Some { lines, numbers, only, is_all })
+    }
+
+    /// The number of the next record that a condition can hold for, or one before that. @param e: a condition by [`is_by_number`].
+    fn next_number(&self, e: &Expr) -> f64 {
+        match e {
+            Expr::Group(inner) => self.next_number(inner),
+            Expr::And(first, second) if is_by_number(second) => self.next_number(first).max(self.next_number(second)),
+            Expr::And(first, _) => self.next_number(first),
+            Expr::Or(first, second) => self.next_number(first).min(self.next_number(second)),
+            Expr::Cmp(op, first, second) => {
+                let (op, count, limit) = match (&**first, &**second) {
+                    (Expr::Var(Var::Global(count @ (NR | FNR))), _) => (*op, *count, second),
+                    (_, Expr::Var(Var::Global(count))) => (op.turned(), *count, first),
+                    _ => return self.nr + 1.0,
+                };
+                let before = if count == NR { self.nr } else { self.fnr };
+                let Some(limit) = self.plain_num(limit).filter(|limit| !limit.is_nan()) else { return self.nr + 1.0 };
+                let next = match op {
+                    CmpOp::Lt if before + 1.0 >= limit => f64::INFINITY,
+                    CmpOp::Le if before + 1.0 > limit => f64::INFINITY,
+                    CmpOp::Eq if before >= limit => f64::INFINITY,
+                    CmpOp::Lt | CmpOp::Le | CmpOp::Ne => before + 1.0,
+                    CmpOp::Eq | CmpOp::Ge | CmpOp::Gt => limit.floor().max(before + 1.0),
+                };
+                self.nr + (next - before)
+            }
+            _ => self.nr + 1.0,
+        }
     }
 
     /// Runs the rules for each record of the main input.
@@ -3975,7 +4480,7 @@ impl<'p> Interp<'p> {
             self.at = Some(rule.at);
             let hit = match &rule.pattern {
                 Pattern::All => true,
-                Pattern::Expr(e) => self.truth(e)?,
+                Pattern::Expr(e) => std::mem::take(&mut self.is_told) || self.truth(e)?,
                 Pattern::Range(from, to) => {
                     if self.ranges[i] {
                         if self.truth(to)? {
@@ -4101,10 +4606,12 @@ impl<'p> Interp<'p> {
                     self.rebuild();
                     return Ok(characters(&self.record));
                 };
-                if let Expr::Var(v) = e
-                    && let Cell::Arr(a) = self.cell_ref(*v)
-                {
-                    return Ok(a.borrow().len() as f64);
+                if let Expr::Var(v) = e {
+                    match self.cell(*v) {
+                        Cell::Arr(a) => return Ok(a.borrow().len() as f64),
+                        cell @ Cell::Uninit => *cell = Cell::Val(Value::Uninit),
+                        Cell::Val(_) => {}
+                    }
                 }
                 let first = self.first_text(args)?;
                 Ok(characters(self.read_first(&first, &mut String::new())))
@@ -4566,10 +5073,21 @@ fn makes_number(e: &Expr) -> bool {
     }
 }
 
-/// Whether a comparison holds for how two values stand to each other. @param op: the comparison. @param ord: how they stand; nothing where a number is none (`nan`).
+/// Whether a comparison of two numbers holds. @param op: the comparison. @param a: the first number. @param b: the second.
 #[inline]
-fn holds(op: CmpOp, ord: Option<Ordering>) -> bool {
-    let Some(ord) = ord else { return op == CmpOp::Ne };
+fn holds_for(op: CmpOp, a: f64, b: f64) -> bool {
+    match op {
+        CmpOp::Lt => a < b,
+        CmpOp::Le => a <= b,
+        CmpOp::Gt => a > b,
+        CmpOp::Ge => a >= b,
+        CmpOp::Eq => a == b,
+        CmpOp::Ne => a != b,
+    }
+}
+
+/// Whether a comparison holds for how two values stand to each other. @param op: the comparison. @param ord: how they stand.
+fn holds(op: CmpOp, ord: Ordering) -> bool {
     match op {
         CmpOp::Lt => ord.is_lt(),
         CmpOp::Le => ord.is_le(),
@@ -4846,6 +5364,15 @@ fn fs_split(fs: &str) -> Split {
     }
 }
 
+/// Whether what a variable is set to is a regular expression that the input is read with. @param name: the variable's. @param value: its new value.
+pub(super) fn is_pattern(name: &str, value: &str) -> bool {
+    match name {
+        "FS" | "RS" => value.chars().nth(1).is_some(),
+        "FPAT" => true,
+        _ => false,
+    }
+}
+
 /// `name=value` if `arg` is a command-line assignment.
 pub(super) fn assignment(arg: &str) -> Option<(&str, &str)> {
     let (name, value) = arg.split_once('=')?;
@@ -4857,110 +5384,7 @@ pub(super) fn assignment(arg: &str) -> Option<(&str, &str)> {
     Some((name, value))
 }
 
-/// The character an escape of a regular expression stands for and what follows it; nothing for one that is not such an escape.
-/// @param chars: the expression. @param at: where the character after the backslash is.
-fn escaped(chars: &[char], at: usize) -> Option<(char, usize)> {
-    let first = *chars.get(at)?;
-    // @param from: where the digits start. @param most: how many there may be. @param base: of the number.
-    let number = |from: usize, most: usize, base: u32| {
-        let digits = chars[from..].iter().take(most).map_while(|c| c.to_digit(base));
-        let (count, value) = digits.fold((0, 0), |(count, value), digit| (count + 1, value * base + digit));
-        let byte = u8::try_from(value & 0xff).unwrap_or_default();
-        (count > 0).then(|| (rawbytes::char_for(byte), from + count))
-    };
-    let c = match first {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        'f' => '\x0c',
-        'v' => '\x0b',
-        'a' => '\x07',
-        'b' => '\x08',
-        '0'..='7' => return number(at, 3, 8),
-        'x' => return number(at + 1, 2, 16),
-        _ => return None,
-    };
-    Some((c, at + 1))
-}
-
-/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_sed`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
-/// @param src: the expression.
-pub(super) fn gnu_text(src: &str) -> String {
-    let chars: Vec<char> = src.chars().collect();
-    let mut out = String::with_capacity(src.len());
-    let mut i = 0;
-    let mut has_bytes = false;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' if i + 1 < chars.len() => {
-                if let Some((c, next)) = escaped(&chars, i + 1) {
-                    has_bytes |= !c.is_ascii();
-                    out.push(c);
-                    i = next;
-                    continue;
-                }
-                match chars[i + 1] {
-                    'y' => out.push_str("\\b"),
-                    e @ ('/' | '"') => out.push(e),
-                    e => out.extend(['\\', e]),
-                }
-                i += 2;
-            }
-            '[' => {
-                let start = out.len();
-                out.push('[');
-                i += 1;
-                for first in ['^', ']'] {
-                    if chars.get(i) == Some(&first) {
-                        out.push(first);
-                        i += 1;
-                    }
-                }
-                i = copy_bracket(&chars, i, &mut out);
-                has_bytes |= !out[start..].is_ascii();
-            }
-            c => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    if has_bytes { rawbytes::decode(&rawbytes::encode(&out)) } else { out }
-}
-
-/// Copies the inside of a bracket expression, with a character behind a backslash written so that it is only itself; returns what comes after the closing `]`.
-/// @param chars: the expression. @param at: where the inside starts. @param out: gets it.
-fn copy_bracket(chars: &[char], at: usize, out: &mut String) -> usize {
-    let mut i = at;
-    while i < chars.len() && chars[i] != ']' {
-        if chars[i] == '[' && matches!(chars.get(i + 1), Some(':' | '.' | '=')) {
-            let kind = chars[i + 1];
-            let end = (i + 2..chars.len() - 1).find(|&j| chars[j] == kind && chars[j + 1] == ']').map_or(chars.len(), |j| j + 2);
-            out.extend(&chars[i..end]);
-            i = end;
-            continue;
-        }
-        if chars[i] != '\\' || i + 1 == chars.len() {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        if let Some((c, next)) = escaped(chars, i + 1) {
-            out.push(c);
-            i = next;
-            continue;
-        }
-        i += 2;
-        match chars[i - 1] {
-            c @ (']' | '[' | '-' | '^') => out.extend(['[', '.', c, '.', ']']),
-            c => out.push(c),
-        }
-    }
-    out.push(']');
-    i + 1
-}
-
-/// Which parameters of each function are used as arrays.
+/// Which parameters of each function are used as arrays. @param prog: the program.
 fn array_params(prog: &Program) -> Vec<Vec<bool>> {
     let mut arrays: Vec<Vec<bool>> = prog.funcs.iter().map(|f| vec![false; f.params.len()]).collect();
     let mut calls: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); prog.funcs.len()];
@@ -5264,13 +5688,15 @@ mod tests {
 
     #[test]
     fn awk_patterns_become_gnu_ere() {
-        assert_eq!(gnu_text("a\\/b"), "a/b");
-        assert_eq!(gnu_text("\\yword\\y"), "\\bword\\b");
-        assert_eq!(gnu_text("[\\]a]"), "[[.].]a]");
-        assert_eq!(gnu_text("[a\\-z]"), "[a[.-.]z]");
-        assert_eq!(gnu_text("x\\.y"), "x\\.y");
-        assert_eq!(gnu_text("a\\tb"), "a\tb");
-        assert_eq!(gnu_text("[[:digit:]]+"), "[[:digit:]]+");
+        // @param src: a pattern.
+        let read = |src: &str| gnu_text(src, &mut Told::default());
+        assert_eq!(read("a\\/b"), "a/b");
+        assert_eq!(read("\\yword\\y"), "\\bword\\b");
+        assert_eq!(read("[\\]a]"), "[[.].]a]");
+        assert_eq!(read("[a\\-z]"), "[a[.-.]z]");
+        assert_eq!(read("x\\.y"), "x\\.y");
+        assert_eq!(read("a\\tb"), "a\tb");
+        assert_eq!(read("[[:digit:]]+"), "[[:digit:]]+");
     }
 
     #[test]
@@ -5355,7 +5781,7 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
+            takes_record: true,
         };
         let stdin = || Box::new(BadFdRead) as Box<dyn Read>;
         let path = |name: &str| PathBuf::from(name);
@@ -5449,7 +5875,7 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
+            takes_record: true,
         };
         let stdin = || Box::new(io::empty()) as Box<dyn Read>;
         let path = |name: &str| PathBuf::from(name);
@@ -5508,7 +5934,7 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
+            takes_record: true,
         };
         let stdin = || Box::new(io::empty()) as Box<dyn Read>;
         let path = |name: &str| PathBuf::from(name);
@@ -6815,7 +7241,7 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
+            takes_record: true,
         };
         let stdin = || Box::new(io::empty()) as Box<dyn Read>;
         let path = |name: &str| PathBuf::from(name);

@@ -189,6 +189,27 @@ pub(crate) fn set_process_limit(resource: i32, limit: Limit) -> io::Result<()> {
     }
 }
 
+/// Returns whether a resource is one that a process can use up at its work, not only when it
+/// starts something: time, the size of a file, or memory.
+///
+/// # Arguments
+///
+/// * `resource` - The system's number of the resource.
+pub(crate) fn may_stop_a_program(resource: i32) -> bool {
+    let of_memory = [i64::from(libc::RLIMIT_AS), i64::from(libc::RLIMIT_DATA)];
+    is_enforced_by_signal(resource) || of_memory.contains(&i64::from(resource))
+}
+
+/// Returns whether the system sends a signal to a process that has used up a resource.
+///
+/// # Arguments
+///
+/// * `resource` - The system's number of the resource.
+pub(crate) fn is_enforced_by_signal(resource: i32) -> bool {
+    let by_signal = [i64::from(libc::RLIMIT_CPU), i64::from(libc::RLIMIT_FSIZE)];
+    by_signal.contains(&i64::from(resource))
+}
+
 /// Checks whether a process may change its limit on a resource so, by the rules the system has
 /// for that: it's asked of one that doesn't exist yet.
 ///

@@ -1,7 +1,7 @@
 //! What `ls --color` puts around names: `$LS_COLORS` as `ls.c` reads it, the colours that hold without it, and which of them a file gets.
 
-use std::cell::Cell;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{FileType, Link, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, Stat, fnmatch, quote_arg};
 
@@ -106,7 +106,7 @@ pub(super) struct Colors {
     /// Whether a link gets what the file it leads to would.
     pub(super) follows: bool,
     /// Whether any has been written.
-    is_used: Cell<bool>,
+    is_used: AtomicBool,
 }
 
 /// What of a file decides its sequence.
@@ -127,7 +127,7 @@ impl Colors {
             parts: PARTS.map(|(_, sequence)| sequence.map(<[u8]>::to_vec)),
             endings: Vec::new(),
             follows: false,
-            is_used: Cell::new(false),
+            is_used: AtomicBool::new(false),
         };
         // @param name: the variable.
         let given = |name| env(name).filter(|value| !value.is_empty());
@@ -286,7 +286,7 @@ impl Colors {
 
     /// Adds a sequence to a line; the first of all resets what the terminal had. @param line: the line. @param text: the sequence.
     fn put(&self, line: &mut Vec<u8>, text: &[u8]) {
-        if !self.is_used.replace(true) {
+        if !self.is_used.swap(true, Ordering::Relaxed) {
             self.end(line);
         }
         line.extend_from_slice(text);
@@ -332,7 +332,7 @@ impl Colors {
     /// Ends the listing: with the usual sequences there is nothing left to end. @param line: gets it.
     pub(super) fn finish(&self, line: &mut Vec<u8>) {
         let is_usual = self.part(Part::Left) == Some(b"\x1b[") && self.part(Part::Right) == Some(b"m");
-        if self.is_used.get() && !is_usual {
+        if self.is_used.load(Ordering::Relaxed) && !is_usual {
             self.put_whole(line, b"");
         }
     }

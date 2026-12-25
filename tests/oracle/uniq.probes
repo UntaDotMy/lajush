@@ -109,3 +109,4 @@ uniq -w 1 -c cutoff.txt | cat -v
 uniq -s 1 -c cutoff.txt | cat -v
 uniq a b "c'\\d"
 printf 'x\n' | uniq - - $'e\tf'
+uniq a:b

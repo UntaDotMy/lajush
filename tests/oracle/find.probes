@@ -179,3 +179,4 @@ find t -name e -delete; ls t | sort
 find t/c -delete; ls t | sort
 find t -name a -delete; echo $?
 find t -delete; ls t; echo $?
+find a:b

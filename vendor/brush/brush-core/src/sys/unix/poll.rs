@@ -132,7 +132,7 @@ pub struct Peeker(Option<(std::io::PipeReader, std::io::PipeWriter)>);
 /// Where there is no way to look at what is in a pipe.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 #[derive(Default)]
-pub struct Peeker;
+pub struct Peeker(());
 
 /// Copies what is in a pipe, as far as there's room, and leaves it there. Returns how much that is,
 /// or nothing if there is no looking at it.
@@ -162,10 +162,12 @@ pub fn peek(peeker: &mut Peeker, file: &OpenFile, into: &mut [u8]) -> Option<usi
             libc::SPLICE_F_NONBLOCK,
         )
     };
-    let count = usize::try_from(count).ok()?;
-    reader.read_exact(into.get_mut(..count)?).ok()?;
+    let count = usize::try_from(count).ok();
+    if let Some(count) = count {
+        reader.read_exact(into.get_mut(..count)?).ok()?;
+    }
     peeker.0 = Some((reader, writer));
-    Some(count)
+    count
 }
 
 /// Copies what is in a pipe and leaves it there: this system has no way to.

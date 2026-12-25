@@ -3,7 +3,7 @@
     "version": "tac (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/tac",
     "locale": "C.UTF-8",
-    "commit": "01289362ea55bdaa08deb04c684dc8543332eceb"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -425,6 +425,12 @@
       "stdout": "0000000   y  \\n   f   i   g  \\n   r   y  \\n   c   h   e   r   r   a   p\n0000020   p   l   e  \\n   c   h   e   r\n0000030\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "tac a:b",
+      "stdout": "",
+      "stderr": "tac: failed to open 'a:b' for reading: No such file or directory\n",
+      "status": 1
     }
   ]
 }

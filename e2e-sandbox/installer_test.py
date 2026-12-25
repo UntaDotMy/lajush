@@ -267,6 +267,9 @@ def checkout_persist_disabled(text):
     return disabled
 
 
+LOCAL_ACTION = "./.github/actions/linux-target"
+
+
 def action_refs_pinned(text, pinned):
     """@param text - workflow YAML text.
     @param pinned - exact action reference to commit mapping."""
@@ -332,7 +335,8 @@ def action_refs_pinned(text, pinned):
                 if not value_match:
                     return False
                 value = value_match.group(0)
-            refs.append(value)
+            if value != LOCAL_ACTION:
+                refs.append(value)
     return bool(refs) and all(
         (parsed := re.fullmatch(
             r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-fA-F]{40})",
@@ -418,7 +422,7 @@ def check_pinned_route():
           curl_downloads_pinned(workflow_curls), str(workflow_curls))
     expected_timeouts = {
         "bench.yml": {"bench": 180},
-        "bench-linux.yml": {"linux": 20},
+        "bench-linux.yml": {"linux": 40},
         "ci.yml": {"test-matrix": 45, "bash-answers": 15, "test": 5,
                    "shim": 15, "installer": 30},
         "code-comment-gate.yml": {"code-comments": 10},
@@ -541,6 +545,10 @@ def check_pinned_route():
         text = (ROOT / ".github" / "workflows" / name).read_text()
         check(f"{name} actions are pinned to full commits",
               action_refs_pinned(text, pinned_actions))
+    own_actions = sorted((ROOT / ".github" / "actions").glob("*/*"))
+    check("the repository's own action calls no other",
+          own_actions == [ROOT / LOCAL_ACTION / "action.yml"]
+          and "uses" not in own_actions[0].read_text())
     release_text = (ROOT / ".github" / "workflows"
                     / "release.yml").read_text()
     attest_pin = pinned_actions["actions/attest-build-provenance"]
@@ -577,7 +585,7 @@ def check_pinned_route():
           "windows-11-arm" in ci_text
           and "ubuntu-24.04-arm" in ci_text
           and "windows-11-arm" in release_text
-          and "ubuntu-22.04-arm" in release_text
+          and "ubuntu-24.04-arm" in release_text
           and "runner.arch" in ci_text
           and "aarch64|arm64" in texts["install.sh"]
           and "lajush-linux-aarch64" in texts["install.sh"]
