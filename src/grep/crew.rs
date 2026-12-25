@@ -93,7 +93,7 @@ impl<'a> Crew<'a> {
         }
         while waiting.batches.is_empty() && !waiting.is_whole {
             waiting.idle += 1;
-            waiting = self.arrived.wait(waiting).unwrap_or_else(PoisonError::into_inner);
+            waiting = crate::laps::time(7, || self.arrived.wait(waiting).unwrap_or_else(PoisonError::into_inner));
             waiting.idle -= 1;
         }
         waiting.batches.pop_front()
@@ -175,12 +175,15 @@ fn help<'scope, 'a: 'scope>(scope: &'scope Scope<'scope, '_>, crew: &'a Crew<'a>
         let Some(m) = m.another() else { return };
         let here = here.clone();
         scope.spawn(move || {
+            crate::laps::mark("helper");
             let _before = here.enter();
             if caught(|| crew.work(&mut crew.searcher(&m))).is_none() {
                 crew.desk.end();
             }
+            crate::laps::mark("helped");
         });
     }
+    crate::laps::mark("called");
 }
 
 /// Searches operands, and the folders among them with all below them where that is asked for; returns the status.
@@ -206,6 +209,7 @@ pub(super) fn search<SE: ShellExtensions>(
         success: AtomicBool::new(false),
     };
     let (next, is_helped) = (Cell::new(0), Cell::new(false));
+    crate::laps::mark("begin");
     let number = || next.replace(next.get() + 1);
     std::thread::scope(|scope| {
         let whole = caught(|| {
@@ -239,6 +243,7 @@ pub(super) fn search<SE: ShellExtensions>(
                 None => {
                     let here = context.absolute_path(".");
                     let view = View::of(&here);
+                    crate::laps::mark("view");
                     walker.walk(&here, "", view.as_ref().map(|(view, id)| (view, *id, Spot::at(&here))), &mut Vec::new()).is_ok()
                 }
                 Some(files) => files.iter().all(|file| match open_input(context, file) {
@@ -255,16 +260,19 @@ pub(super) fn search<SE: ShellExtensions>(
             crew.error.fetch_or(walker.error, Ordering::Relaxed);
             crew.add(&mut batch.borrow_mut());
             crew.finish();
+            crate::laps::mark("walked");
             if is_found && !crew.is_small() {
                 help(scope, &crew, m, &is_helped);
             }
             crew.work(&mut own.borrow_mut());
+            crate::laps::mark("worked");
         });
         if whole.is_none() {
             crew.desk.end();
         }
         crew.finish();
     });
+    crate::laps::mark("joined");
     check();
     if let Some(e) = crew.desk.close() {
         return write_failed(context, &e);

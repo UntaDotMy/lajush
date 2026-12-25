@@ -9,7 +9,8 @@ command = b.rows(facts)[0][1]
 print(command)
 from pathlib import Path
 from bench_fastsh import Mcp
-off = {"LAJUSH_CACHE": "off", "LAJUSH_SAME_MIN": "off"}
+laps = os.path.join(tempfile.gettempdir(), "laps.txt")
+off = {"LAJUSH_CACHE": "off", "LAJUSH_SAME_MIN": "off", "LAPS": laps}
 lanes = {'lajush': lambda: Mcp(os.path.abspath(sys.argv[1]), 'command', root, off)}
 if len(sys.argv) > 2: lanes['fastsh'] = lambda: Mcp(os.path.abspath(sys.argv[2]), 'cmd', root, {})
 for name, make in list(lanes.items()) * 2:
@@ -26,3 +27,7 @@ for name, make in list(lanes.items()) * 2:
         s.call('grep -rn zzqqzz . | head -3'); lap('other search')
         s.close()
     print(name, {k: (round(statistics.median(v), 2), round(min(v), 2)) for k, v in rows.items()})
+
+lines = open(laps).read().splitlines()
+print(len(lines))
+for line in lines[:36] + lines[-12:]: print(line)

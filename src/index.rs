@@ -57,6 +57,7 @@ pub(crate) type Folder = Vec<Item>;
 
 /// Something to read, and where it is.
 #[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows' disks are asked"))]
 pub(crate) struct Spot<'a> {
     pub(crate) path: &'a Path,
     /// The open folder that listed it, and the number that it is listed with. It opens faster from there, and whoever took its name since is told by the journal.
@@ -248,7 +249,7 @@ impl Drop for View {
         self.known = None;
         let fresh = std::mem::take(&mut *locked(&self.fresh));
         let is_more = !fresh.is_empty();
-        locked(&self.volume).end(self.start, fresh);
+        crate::laps::time(8, || locked(&self.volume).end(self.start, fresh));
         if is_more && KEEPS.load(Relaxed) {
             let mut watcher = locked(&WATCHER);
             match &*watcher {

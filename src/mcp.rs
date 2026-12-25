@@ -512,8 +512,12 @@ pub(crate) trait Client: Send {
 impl<W: Write + Send> Client for W {
     /// Writes it. @param line: the message. @param _id: what it answers.
     fn take(&mut self, line: &[u8], _id: Option<&Value>) -> io::Result<()> {
+        crate::laps::mark("write");
         self.write_all(line)?;
-        self.flush()
+        let r = self.flush();
+        crate::laps::mark("written");
+        crate::laps::show();
+        r
     }
 }
 
@@ -1118,7 +1122,10 @@ fn classify(message: Value) -> Message {
             None => Message::Ignored,
         },
         (None, _) => Message::Ignored,
-        (Some(id), "tools/call") => Message::Call(id, params),
+        (Some(id), "tools/call") => {
+            crate::laps::mark("read");
+            Message::Call(id, params)
+        }
         (Some(id), _) => Message::Request(id, method, params),
     }
 }

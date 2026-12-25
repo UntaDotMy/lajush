@@ -1214,7 +1214,10 @@ pub(super) struct Interp<'p> {
     /// Where those of the innermost one start.
     base: usize,
     /// The function each frame belongs to.
-    calls: Vec<usize>,
+    /// The functions being called, and where the cells of each start.
+    calls: Vec<(usize, usize)>,
+    /// The kind of rule that runs, but for one that is run for records.
+    rule: Option<&'static str>,
     /// Which parameters of each function are arrays.
     array_params: Vec<Vec<bool>>,
     /// The current record's text, in a buffer the next one uses again.
@@ -1365,6 +1368,7 @@ impl<'p> Interp<'p> {
             locals: Vec::new(),
             base: 0,
             calls: Vec::new(),
+            rule: None,
             array_params: array_params(prog),
             record: String::new(),
             whole: None,
@@ -1550,10 +1554,27 @@ impl<'p> Interp<'p> {
         match v {
             Var::Global(i) => self.prog.globals[i].clone(),
             Var::Local(i) => {
-                let f = self.calls.last().copied().unwrap_or(0);
+                let (f, _) = self.calls.last().copied().unwrap_or_default();
                 self.prog.funcs.get(f).and_then(|f| f.params.get(i).cloned()).unwrap_or_default()
             }
         }
+    }
+
+    /// An array's name with those that the functions being called know it by. @param v: the variable.
+    fn array_name(&self, v: Var) -> String {
+        let name = self.var_name(v);
+        let (Var::Local(_), Cell::Arr(array)) = (v, self.cell_ref(v)) else { return name };
+        // @param cell: another variable's. @returns whether it is the same array.
+        let is_it = |cell: &Cell| matches!(cell, Cell::Arr(other) if Rc::ptr_eq(array, other));
+        // @param call: a function being called. @returns the name it has there.
+        let within = |(f, base): &(usize, usize)| {
+            let params = &self.prog.funcs[*f].params;
+            params.iter().zip(&self.locals[*base..]).find(|(_, cell)| is_it(cell)).map(|(name, _)| name)
+        };
+        let outer = self.calls.iter().rev().skip(1).map_while(within);
+        let global = self.globals.iter().position(is_it).map(|i| &self.prog.globals[i]);
+        let names: Vec<_> = outer.chain(global).map(|name| format!(" (from {name}")).collect();
+        format!("{name}{}{}", names.concat(), ")".repeat(names.len()))
     }
 
     /// Where a variable is kept. @param v: the variable.
@@ -1577,7 +1598,7 @@ impl<'p> Interp<'p> {
     /// The fatal error of a variable that is an array where a value is wanted. @param v: the variable.
     #[cold]
     fn is_array<T>(&self, v: Var) -> R<T> {
-        fatal(format!("attempt to use array `{}' in a scalar context", self.var_name(v)))
+        fatal(format!("attempt to use array `{}' in a scalar context", self.array_name(v)))
     }
 
     /// Makes ready the value of a variable that [`Self::look`] is to see. @param v: the variable.
@@ -1708,15 +1729,20 @@ impl<'p> Interp<'p> {
         self.set_var(v, Value::Num(n))
     }
 
+    /// The array a variable is, or becomes. @param v: the variable.
     fn array(&mut self, v: Var) -> R<ArrayRef> {
+        let is_special = matches!(v, Var::Global(i) if i < SPECIALS.len());
         match self.cell(v) {
             Cell::Arr(a) => Ok(a.clone()),
-            Cell::Uninit => {
+            Cell::Uninit if !is_special => {
                 let a: ArrayRef = Rc::default();
                 *self.cell(v) = Cell::Arr(a.clone());
                 Ok(a)
             }
-            Cell::Val(_) => fatal(format!("attempt to use scalar `{}' as an array", self.var_name(v))),
+            _ => {
+                let what = if matches!(v, Var::Local(_)) { "scalar parameter" } else { "scalar" };
+                fatal(format!("attempt to use {what} `{}' as an array", self.var_name(v)))
+            }
         }
     }
 
@@ -2363,7 +2389,7 @@ impl<'p> Interp<'p> {
                 let gnu = gnu_text(text, &mut self.told);
                 self.tell();
                 let made = gnu_regex::parse_awk(&gnu, icase, self.host.chars).map_err(str::to_owned);
-                let re = match made.and_then(|parsed| Regex::new(parsed, gnu.into_bytes(), icase, false)) {
+                let re = match made.and_then(|parsed| Regex::of_awk(parsed, gnu.into_bytes(), icase)) {
                     Ok(r) => Rc::new(RefCell::new(r)),
                     Err(e) => return fatal(format!("invalid regexp: {e}: /{text}/")),
                 };
@@ -2629,17 +2655,21 @@ impl<'p> Interp<'p> {
     /// Calls a function of the program. @param f: which. @param args: its arguments.
     fn call(&mut self, f: usize, args: &[Expr]) -> R<Value> {
         let func = &self.prog.funcs[f];
-        if args.len() > func.params.len() {
-            return fatal(format!("function `{}' called with more arguments than declared", func.name));
-        }
         if self.calls.len() >= MOST_CALLS {
             return fatal(format!("function `{}': calls nested too deeply", func.name));
         }
         let base = self.locals.len();
+        let (args, more) = args.split_at(args.len().min(func.params.len()));
         let result = self.bind(f, args).and_then(|()| {
+            for arg in more {
+                self.eval(arg)?;
+            }
+            if !more.is_empty() {
+                self.warn(&format!("function `{}' called with more arguments than declared", func.name));
+            }
             self.locals.resize_with(base + func.params.len(), || Cell::Uninit);
             let outer = std::mem::replace(&mut self.base, base);
-            self.calls.push(f);
+            self.calls.push((f, base));
             let result = stack::with_room(|| self.block(&func.body));
             self.calls.pop();
             self.base = outer;
@@ -2695,6 +2725,14 @@ impl<'p> Interp<'p> {
             Flow::Break => Err(Flow::On),
             away => Err(away),
         })
+    }
+
+    /// Runs a statement of a rule that others call for. @param rule: what it is called. @param s: the statement.
+    fn exec_as(&mut self, rule: &'static str, s: &Stmt) -> R<Flow> {
+        let outer = self.rule.replace(rule);
+        let flow = self.exec(s);
+        self.rule = outer;
+        flow
     }
 
     /// Runs a statement. @param s: the statement.
@@ -2782,8 +2820,13 @@ impl<'p> Interp<'p> {
             }
             StmtKind::Block(stmts) => return self.block(stmts),
             StmtKind::Deep(inner) => return stack::with_room(|| self.exec(inner)),
-            StmtKind::Next => return Ok(Flow::Next),
-            StmtKind::NextFile => return Ok(Flow::NextFile),
+            StmtKind::Next => {
+                return self.rule.map_or(Ok(Flow::Next), |rule| fatal(format!("`next' cannot be called from a `{rule}' rule")));
+            }
+            StmtKind::NextFile => {
+                let rule = self.rule.filter(|rule| *rule != "BEGINFILE");
+                return rule.map_or(Ok(Flow::NextFile), |rule| fatal(format!("`nextfile' cannot be called from a `{rule}' rule")));
+            }
             StmtKind::Exit(code) => {
                 if let Some(code) = code {
                     self.exit_code = self.num(code)? as i32;
@@ -4011,9 +4054,8 @@ impl<'p> Interp<'p> {
         if self.main.take().is_some() {
             let prog = self.prog;
             for s in &prog.end_file {
-                match settled(self.exec(s))? {
+                match settled(self.exec_as("ENDFILE", s))? {
                     Flow::On => {}
-                    Flow::NextFile => return fatal("`nextfile' cannot be called from a `ENDFILE' rule"),
                     away => return Err(Box::new(Jump::Away(away))),
                 }
             }
@@ -4044,6 +4086,9 @@ impl<'p> Interp<'p> {
             let Some(arg) = arg else { continue };
             if arg.is_empty() {
                 continue;
+            }
+            if arg.contains('=') {
+                self.at = None;
             }
             if let Some((name, value)) = assignment(&arg) {
                 self.assign_text(name, value)?;
@@ -4095,7 +4140,7 @@ impl<'p> Interp<'p> {
         }
         let prog = self.prog;
         for s in &prog.begin_file {
-            match settled(self.exec(s))? {
+            match settled(self.exec_as("BEGINFILE", s))? {
                 Flow::On => {}
                 Flow::NextFile => {
                     if matches!(opened, Opened::Yes) {
@@ -4228,6 +4273,7 @@ impl<'p> Interp<'p> {
         let prog = self.prog;
         let mut exited = false;
         let mut fatal_message: Option<String> = None;
+        self.rule = Some("BEGIN");
         for s in &prog.begin {
             let outcome = self.exec(s);
             match failure(outcome) {
@@ -4242,11 +4288,13 @@ impl<'p> Interp<'p> {
                 }
             }
         }
+        self.rule = None;
         let reads = !prog.rules.is_empty() || !prog.end.is_empty() || !prog.begin_file.is_empty() || !prog.end_file.is_empty();
         if fatal_message.is_none() && !exited && reads {
             fatal_message = failure(self.main_loop().map(|()| Flow::On)).err();
         }
         if fatal_message.is_none() && !self.broken {
+            self.rule = Some("END");
             for s in &prog.end {
                 let outcome = self.exec(s);
                 match failure(outcome) {
@@ -4557,10 +4605,13 @@ impl<'p> Interp<'p> {
                     self.rebuild();
                     return Ok(characters(&self.record));
                 };
-                if let Expr::Var(v) = e
-                    && let Cell::Arr(a) = self.cell_ref(*v)
-                {
-                    return Ok(a.borrow().len() as f64);
+                if let Expr::Var(v) = e {
+                    match self.cell(*v) {
+                        Cell::Arr(a) => return Ok(a.borrow().len() as f64),
+                        // It is no array from now on.
+                        cell @ Cell::Uninit => *cell = Cell::Val(Value::Uninit),
+                        Cell::Val(_) => {}
+                    }
                 }
                 let first = self.first_text(args)?;
                 Ok(characters(self.read_first(&first, &mut String::new())))

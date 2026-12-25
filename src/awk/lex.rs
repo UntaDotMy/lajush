@@ -102,6 +102,8 @@ pub(super) struct Word {
 pub(super) struct Lexer {
     pub(super) src: Vec<char>,
     pub(super) at: usize,
+    /// Whether the last word was the end of a line, as it is before the end of the program whatever stands there.
+    pub(super) is_line_over: bool,
     /// What has been warned about.
     pub(super) told: Told,
     /// What a character is.
@@ -156,7 +158,7 @@ fn keyword(name: &str) -> Option<Tok> {
 
 impl Lexer {
     pub(super) fn new(src: &str, chars: Chars, told: Told) -> Lexer {
-        Lexer { src: src.chars().collect(), at: 0, told, chars }
+        Lexer { src: src.chars().collect(), at: 0, is_line_over: false, told, chars }
     }
 
     fn peek(&self, ahead: usize) -> Option<char> {
@@ -165,6 +167,16 @@ impl Lexer {
 
     /// The next word.
     pub(super) fn next(&mut self) -> Result<Word, LexError> {
+        let mut word = self.word()?;
+        if word.tok == Tok::Eof && !self.is_line_over {
+            word.tok = Tok::Newline;
+        }
+        self.is_line_over = word.tok == Tok::Newline;
+        Ok(word)
+    }
+
+    /// Reads the next word, if there is one.
+    fn word(&mut self) -> Result<Word, LexError> {
         // Blanks, comments and escaped line ends.
         loop {
             match self.peek(0) {
@@ -524,14 +536,18 @@ impl Lexer {
     }
 }
 
-/// Adds the character of a number, or the four bytes that UTF-8 would have for one just above the last. @param out: gets it. @param value: the number. @param told: what has been warned about.
+/// Adds the character of a number, or the bytes that UTF-8 had for one above the last before it ended there. @param out: gets it. @param value: the number. @param told: what has been warned about.
 fn push_code_point(out: &mut String, value: u32, told: &mut Told) {
     match char::from_u32(value) {
         Some(c) => out.push(c),
-        None if (0x11_0000..0x20_0000).contains(&value) => {
-            for (shift, mark) in [(18, 0xf0), (12, 0x80), (6, 0x80), (0, 0x80)] {
-                push_byte(out, mark | (value >> shift & 0x3f) as u8);
-            }
+        None if (0x11_0000..0x8000_0000).contains(&value) => {
+            let (more, mark) = match value {
+                0x400_0000.. => (5, 0xfc),
+                0x20_0000.. => (4, 0xf8),
+                _ => (3, 0xf0),
+            };
+            push_byte(out, mark | (value >> (6 * more)) as u8);
+            (0..more).rev().for_each(|n| push_byte(out, 0x80 | (value >> (6 * n) & 0x3f) as u8));
         }
         None => out.push(told.see_no_character()),
     }

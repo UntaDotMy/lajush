@@ -43,7 +43,7 @@ use crate::builtin_io::os_error_text;
 use crate::gnu_regex::parse_awk;
 use crate::utf8::Chars;
 use escapes::{Told, gnu_text};
-use parse::ParseError;
+use parse::{Cut, ParseError};
 use run::{Host, Interp, Jump};
 
 /// gawk's exit status for a fatal error.
@@ -158,6 +158,25 @@ impl Builtin {
     #[inline]
     fn counts(self) -> bool {
         matches!(self, Builtin::Length | Builtin::Index | Builtin::Split | Builtin::Int | Builtin::Sub | Builtin::Gsub)
+    }
+
+    /// Whether it can have so many arguments. @param count: how many.
+    fn takes(self, count: usize) -> bool {
+        use Builtin::*;
+        let known = match self {
+            Rand | Systime => 0..=0,
+            Length | Fflush | Srand => 0..=1,
+            Strftime => 0..=3,
+            Sin | Cos | Exp | Log | Sqrt | Int | Tolower | Toupper | System | Strtonum | Compl | Isarray => 1..=1,
+            Close | Mktime | Typeof => 1..=2,
+            Asort | Asorti => 1..=3,
+            Index | Atan2 | Lshift | Rshift => 2..=2,
+            Substr | Sub | Gsub | Match => 2..=3,
+            Split | Patsplit => 2..=4,
+            Gensub => 3..=4,
+            Sprintf | And | Or | Xor => 0..=usize::MAX,
+        };
+        known.contains(&count)
     }
 
     /// The built-in function called `name`, if there is one.
@@ -635,14 +654,16 @@ impl Sources {
         Sources { pieces, text }
     }
 
-    /// The place (`cmd. line:N` or `file:N`), the line's text and the
-    /// column of character `at`.
-    fn locate(&self, at: usize) -> (String, String, usize) {
-        let Some((origin, start, chars)) = self.pieces.iter().rev().find(|(_, start, _)| *start <= at).or(self.pieces.first()) else {
-            return ("cmd. line:1".into(), String::new(), 0);
-        };
-        let off = at.saturating_sub(*start).min(chars.len());
-        let line = chars[..off].iter().filter(|c| **c == '\n').count() + 1;
+    /// The piece that a character is in, and how far. @param at: which character.
+    fn piece(&self, at: usize) -> Option<(&Origin, &[char], usize)> {
+        let (origin, start, chars) = self.pieces.iter().rev().find(|(_, start, _)| *start <= at).or(self.pieces.first())?;
+        Some((origin, chars, at.saturating_sub(*start).min(chars.len())))
+    }
+
+    /// The place (`cmd. line:N` or `file:N`), the line's text and the column of a character. @param at: which. @param more: so many lines further is said.
+    fn locate(&self, at: usize, more: usize) -> (String, String, usize) {
+        let Some((origin, chars, off)) = self.piece(at) else { return ("cmd. line:1".into(), String::new(), 0) };
+        let line = chars[..off].iter().filter(|c| **c == '\n').count() + 1 + more;
         let begin = chars[..off].iter().rposition(|c| *c == '\n').map_or(0, |p| p + 1);
         let end = chars[off..].iter().position(|c| *c == '\n').map_or(chars.len(), |p| off + p);
         let name = match origin {
@@ -652,8 +673,21 @@ impl Sources {
         (format!("{name}:{line}"), chars[begin..end].iter().collect(), off - begin)
     }
 
+    /// Where a program or a line of it ends too early, as [`Self::locate`] tells it, and what is said of that.
+    /// @param at: the last end of a line. @param last: the last word. @param why: how the end was come to.
+    fn cut(&self, at: usize, last: usize, why: Cut) -> (String, String, usize, &'static str) {
+        // Whether the file has the end of its last line, which a program on the command line is given.
+        let is_whole = self.piece(at).is_none_or(|(origin, chars, off)| matches!(origin, Origin::CmdLine) || off < chars.len());
+        let (place, line, col) = self.locate(at, usize::from(why != Cut::Program) + usize::from(why == Cut::Word && is_whole));
+        if is_whole && why != Cut::Word {
+            return (place, line, col, "unexpected newline or end of string");
+        }
+        let last = self.locate(last, 0).2;
+        (place, "(END OF FILE)".into(), last, "source files / command-line arguments must contain complete functions or rules")
+    }
+
     fn place(&self, at: usize) -> String {
-        self.locate(at).0
+        self.locate(at, 0).0
     }
 }
 
@@ -755,15 +789,25 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
         }
     };
     let sources = Sources::new(read);
-    let prog = parse::parse(&sources.text, io.chars, &mut told);
+    let names: Vec<&str> = assigned.iter().map(|(name, _)| *name).collect();
+    let prog = parse::parse(&sources.text, &names, io.chars, &mut told);
     for (at, message) in std::mem::take(&mut told.news) {
         diagnostic_failed |= writeln!(err, "awk: {}: warning: {message}", sources.place(at)).and_then(|()| err.flush()).is_err();
     }
     let prog = match prog {
         Ok(p) => p,
         Err(ParseError::Syntax { at, message }) => {
-            let (place, line, col) = sources.locate(at);
+            let (place, line, col) = sources.locate(at, 0);
             let _ = writeln!(err, "awk: {place}: {line}\nawk: {place}: {}^ {message}", " ".repeat(col));
+            return EXIT_FAILURE;
+        }
+        Err(ParseError::Unfinished { at, last, why }) => {
+            let (place, line, col, message) = sources.cut(at, last, why);
+            let _ = writeln!(err, "awk: {place}: {line}\nawk: {place}: {}^ {message}", " ".repeat(col));
+            return EXIT_FAILURE;
+        }
+        Err(ParseError::Plain { at, message }) => {
+            let _ = writeln!(err, "awk: {}: {message}", sources.place(at));
             return EXIT_FAILURE;
         }
         Err(ParseError::Error { at, message }) => {
@@ -906,10 +950,10 @@ mod tests {
     fn places_count_lines_per_piece() {
         let s = Sources::new(vec![(Origin::File("p.awk".into()), "a\nbc".into()), (Origin::CmdLine, "x\ny z".into())]);
         assert_eq!(s.text, "a\nbc\nx\ny z");
-        assert_eq!(s.locate(0), ("p.awk:1".into(), "a".into(), 0));
-        assert_eq!(s.locate(3), ("p.awk:2".into(), "bc".into(), 1));
-        assert_eq!(s.locate(7), ("cmd. line:2".into(), "y z".into(), 0));
+        assert_eq!(s.locate(0, 0), ("p.awk:1".into(), "a".into(), 0));
+        assert_eq!(s.locate(3, 0), ("p.awk:2".into(), "bc".into(), 1));
+        assert_eq!(s.locate(7, 0), ("cmd. line:2".into(), "y z".into(), 0));
         // The end of the text is the end of the last line.
-        assert_eq!(s.locate(10), ("cmd. line:2".into(), "y z".into(), 3));
+        assert_eq!(s.locate(10, 0), ("cmd. line:2".into(), "y z".into(), 3));
     }
 }

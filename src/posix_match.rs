@@ -1,6 +1,8 @@
 //! A GNU regular expression matched as POSIX asks: the leftmost-longest
 //! match, as `sed` finds it.
 
+use std::cell::OnceCell;
+
 use memchr::memmem;
 use regex_automata::nfa::thompson::{self, pikevm, pikevm::PikeVM};
 use regex_automata::util::captures::Captures;
@@ -10,8 +12,8 @@ use regex_syntax::hir::{Class, Hir, HirKind, Look};
 use crate::backtrack::Backtrack;
 use crate::gnu_regex;
 use crate::line_search;
-use crate::shortest::Shortest;
 use crate::utf8::Chars;
+use crate::ways::{Ways, has_short};
 
 /// How many bytes an automaton may take: enough for `.{0,32767}`, the longest repetition there is.
 const LARGEST: usize = 64 << 20;
@@ -30,6 +32,7 @@ pub(crate) struct Regex {
     pub(crate) source: Vec<u8>,
     pub(crate) icase: bool,
     pub(crate) multiline: bool,
+    chars: Chars,
     hir: Hir,
     groups: usize,
     engine: Engine,
@@ -60,8 +63,14 @@ struct Automata {
     asked: u32,
     /// Built when it is first worth it.
     longest: Option<Longest>,
-    /// For a pattern with repetitions that take as little as they can: tells where the match ends that the others find.
-    shortest: Option<Shortest>,
+    awk: Option<Awk>,
+}
+
+/// What a pattern of `awk`'s needs besides: its groups are not those of `sed`'s.
+struct Awk {
+    /// Whether it has repetitions that take as little as they can: then the match that the others find may end too late.
+    is_short: bool,
+    ways: OnceCell<Ways>,
 }
 
 /// How many places a match is tried at before the whole text is searched.
@@ -333,7 +342,17 @@ impl Regex {
     /// @param parsed: the pattern. @param source: it as GNU keeps it. @param icase: whether it takes no notice of case. @param multiline: as `sed`'s `M`.
     pub(crate) fn new(parsed: gnu_regex::Parsed, source: Vec<u8>, icase: bool, multiline: bool) -> Result<Regex, String> {
         let engine = gnu_regex::compiling(&parsed.hir, || Self::engine(&parsed, icase))?;
-        Ok(Regex { source, icase, multiline, hir: parsed.hir, groups: parsed.groups as usize, engine })
+        Ok(Regex { source, icase, multiline, chars: parsed.chars, hir: parsed.hir, groups: parsed.groups as usize, engine })
+    }
+
+    /// One of `awk`'s. @param parsed: the pattern. @param source: it as GNU keeps it. @param icase: whether it takes no notice of case.
+    pub(crate) fn of_awk(parsed: gnu_regex::Parsed, source: Vec<u8>, icase: bool) -> Result<Regex, String> {
+        let mut regex = Self::new(parsed, source, icase, false)?;
+        if let Engine::Automata(automata) = &mut regex.engine {
+            let is_short = gnu_regex::compiling(&regex.hir, || has_short(&regex.hir));
+            automata.awk = (is_short || regex.groups > 0).then(|| Awk { is_short, ways: OnceCell::new() });
+        }
+        Ok(regex)
     }
 
     /// Chooses what runs a pattern, and makes it. @param parsed: the pattern. @param icase: whether it takes no notice of case.
@@ -351,7 +370,7 @@ impl Regex {
                         starts: Starts::of(&parsed.hir),
                         asked: 0,
                         longest: None,
-                        shortest: Shortest::of(&parsed.hir, parsed.groups as usize, parsed.chars),
+                        awk: None,
                     })),
                 },
             }
@@ -400,14 +419,16 @@ impl Regex {
     /// The leftmost-longest match at or after `from`. @param hay: the text. @param from: from which byte.
     pub(crate) fn find(&mut self, hay: &[u8], from: usize) -> Result<Option<(usize, usize)>, String> {
         let longest = self.find_longest(hay, from)?;
-        let (Some((start, end)), Some(shortest)) = (longest, self.shortest()) else { return Ok(longest) };
-        let end = shortest.at(hay, start, false).and_then(|slots| slots[1]).unwrap_or(end);
+        let Some((start, end)) = longest else { return Ok(None) };
+        let end = self.as_awk(hay, (start, end), false).and_then(|slots| slots[1]).unwrap_or(end);
         Ok(Some((start, end)))
     }
 
-    /// What tells where a match ends, for a pattern with repetitions that take as little as they can.
-    fn shortest(&self) -> Option<&Shortest> {
-        if let Engine::Automata(automata) = &self.engine { automata.shortest.as_ref() } else { None }
+    /// The match as `awk` has it, where that is another. @param hay: the text. @param longest: the longest match. @param groups: whether the groups are wanted. @returns where each group starts and ends, group 0 first.
+    fn as_awk(&self, hay: &[u8], (start, end): (usize, usize), groups: bool) -> Option<Vec<Option<usize>>> {
+        let Engine::Automata(automata) = &self.engine else { return None };
+        let awk = automata.awk.as_ref().filter(|awk| awk.is_short || groups && self.groups > 0)?;
+        awk.ways.get_or_init(|| Ways::of(&self.hir, self.groups, self.chars)).at(hay, start, end, groups)
     }
 
     /// [`Self::find`] as if every repetition took all it can. @param hay: the text. @param from: from which byte.
@@ -452,7 +473,7 @@ impl Regex {
         }
         let Some((start, end)) = self.find_longest(hay, from)? else { return Ok(false) };
         regs.clear();
-        if let Some(slots) = self.shortest().and_then(|shortest| shortest.at(hay, start, groups)) {
+        if let Some(slots) = self.as_awk(hay, (start, end), groups) {
             regs.extend(slots.as_chunks::<2>().0.iter().map(|[start, end]| start.zip(*end)));
             return Ok(true);
         }
