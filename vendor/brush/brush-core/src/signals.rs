@@ -938,7 +938,7 @@ pub(crate) fn ended(signal: TrapSignal) -> ExecutionResult {
 /// # Arguments
 ///
 /// * `signal` - The signal's number.
-pub(crate) fn is_told(signal: i32) -> bool {
+pub(crate) const fn is_told(signal: i32) -> bool {
     signal != Signal::SIGINT as i32 && signal != Signal::SIGPIPE as i32
 }
 

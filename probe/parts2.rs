@@ -36,6 +36,7 @@ type H = *mut c_void;
     fn NtClose(h: H) -> i32;
 }
 const OPLOCK: u32 = 0x0009_0240;
+static VERSION: AtomicUsize = AtomicUsize::new(1);
 const BAD: H = usize::MAX as H;
 const READ: u32 = 0x8010_0000;
 fn wide(p: &Path) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
@@ -79,7 +80,7 @@ fn run(way: Way, dirs: &[Dir], threads: usize, order: usize, ring: Option<&Ring>
             let ev = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()); let mut fixed = vec![1u8; 1 << 16];
             let size = 32usize << 20; let arena = if way.arena { VirtualAlloc(std::ptr::null_mut(), size, 0x3000, 4) } else { std::ptr::null_mut() };
             let mut at_arena = 0usize; let mut kept: Vec<H> = Vec::with_capacity(2000); let mut rooms: Vec<Room> = Vec::with_capacity(2000); let mut sum = 0;
-            let mut io = std::ptr::null_mut(); if way.ring { let r = (ring.unwrap().new)(3, Flags { a: 0, b: 0 }, 64, 128, &mut io); assert!(r == 0, "{r:x}"); }
+            let mut io = std::ptr::null_mut(); if way.ring { let r = (ring.unwrap().new)(VERSION.load(Ordering::Relaxed) as i32, Flags { a: 0, b: 0 }, 64, 128, &mut io); assert!(r == 0, "{r:x}"); }
             gate.wait();
             loop {
                 let at = next.fetch_add(step, Ordering::Relaxed); if at >= files.len() { break }
@@ -121,18 +122,20 @@ fn run(way: Way, dirs: &[Dir], threads: usize, order: usize, ring: Option<&Ring>
 fn main() { unsafe {
     let mut info = vec![0u8; 1 << 14]; let mut n = info.len() as u32; GetLogicalProcessorInformation(info.as_mut_ptr(), &mut n);
     let cores: Vec<u64> = info[..n as usize].chunks(32).filter(|c| u32::from_le_bytes(c[8..12].try_into().unwrap()) == 0).map(|c| u64::from_le_bytes(c[..8].try_into().unwrap())).collect();
-    println!("cores by their logical processors: {cores:x?}");
-    let root = std::env::temp_dir().join("parts-probe"); let _ = std::fs::remove_dir_all(&root);
+    if std::env::args().len() < 2 { println!("cores by their logical processors: {cores:x?}"); }
+    let root = std::env::temp_dir().join("parts-probe");
+    let own = std::env::args().nth(1); let is_own = own.is_some(); if !is_own { let _ = std::fs::remove_dir_all(&root); }
     let text = "fn some_function(a: usize) -> usize { a + 1 } // words of a line\n".repeat(130);
     let mut dirs = Vec::new();
     for f in 0..40 {
-        let path = root.join(format!("module_{f}")); std::fs::create_dir_all(&path).unwrap(); let mut names = Vec::new();
-        for n in 0..50 { let name = format!("file_{n}.rs"); std::fs::write(path.join(&name), &text).unwrap(); names.push(name.encode_utf16().collect()); }
+        let path = root.join(format!("module_{f}")); if !is_own { std::fs::create_dir_all(&path).unwrap(); } let mut names = Vec::new();
+        for n in 0..50 { let name = format!("file_{n}.rs"); if !is_own { std::fs::write(path.join(&name), &text).unwrap(); } names.push(name.encode_utf16().collect()); }
         let h = CreateFileW(wide(&path).as_ptr(), 0x0010_0001 | 0x20, 7, std::ptr::null(), 3, 0x0200_0000, std::ptr::null_mut()); assert!(h != BAD);
         dirs.push(Dir { path, h: h as usize, names });
     }
-    std::thread::sleep(std::time::Duration::from_secs(4));
-    let ring = ring(); println!("IoRing: {}", ring.is_some());
+    if !is_own { std::thread::sleep(std::time::Duration::from_secs(4)); }
+    let mut ring = ring(); if let Some(r) = &ring { let mut io = std::ptr::null_mut(); let mut fine = false; for v in [300, 3, 2, 1] { if (r.new)(v, Flags { a: 0, b: 0 }, 64, 128, &mut io) == 0 { VERSION.store(v as usize, Ordering::Relaxed); (r.shut)(io); fine = true; break } } if !fine { ring = None; } }
+    if !is_own { println!("IoRing: {} {}", ring.is_some(), VERSION.load(Ordering::Relaxed)); }
     let w = Way { name: "", opt: 0x40, level: 0, arena: false, later: false, late_hold: false, ring: false, access: READ };
     let mut ways = vec![
         Way { name: "open read close (synchronous handle)", opt: 0x60, ..w },
@@ -151,16 +154,30 @@ fn main() { unsafe {
         ways.push(Way { name: "ring: open read*>arena | close", arena: true, ring: true, later: true, ..w });
         ways.push(Way { name: "ring: open hold read*>arena | close", level: 7, arena: true, ring: true, later: true, ..w });
     }
+    if let Some(own) = own {
+        let mut n = own.parse::<usize>().unwrap(); let threads = std::env::args().nth(2).unwrap().parse().unwrap(); let pause: u64 = std::env::args().nth(3).unwrap().parse().unwrap();
+        for _ in 0..4 { let r = run(ways[n], &dirs, threads, 0, ring.as_ref()); print!("{:.2}+{:.2} ", r.0, r.1); if pause > 0 { std::thread::sleep(std::time::Duration::from_millis(pause)); } n += 0; }
+        println!(); return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    println!("each time a process of its own, which does it four times: best and median ms of each time, reading + the later part");
+    for (n, way) in ways.iter().enumerate().filter(|(n, _)| [1, 5, 7, 8, 11, 12].contains(n)) { for threads in [2, 4] { for pause in [0, 60] {
+        let mut all: Vec<Vec<(f64, f64)>> = vec![Vec::new(); 4];
+        for _ in 0..12 { let o = std::process::Command::new(&exe).args([n.to_string(), threads.to_string(), pause.to_string()]).output().unwrap(); let o = String::from_utf8_lossy(&o.stdout).into_owned();
+            for (k, w) in o.split_whitespace().enumerate() { let (a, b) = w.split_once('+').unwrap(); all[k].push((a.parse().unwrap(), b.parse().unwrap())); } std::thread::sleep(std::time::Duration::from_millis(20)); }
+        print!("{:<42}{threads} threads, pause {pause:>2}: ", way.name);
+        for mut k in all { k.sort_by(|a, b| a.0.total_cmp(&b.0)); print!("{:>6.1}{:>6.1}+{:<5.1}", k[0].0, k[k.len() / 2].0, k[k.len() / 2].1); } println!();
+    } } }
     for (order, what) in ["by sixteen", "by folder", "in equal parts"].iter().enumerate() {
-        println!("\n{what}: ms for 2,000 files, best and median of 9; after | the best of the later part; cpu ms at the median");
+        println!("\n{what}: ms for 2,000 files, best and median of 5; after | the best of the later part; cpu ms at the median");
         println!("{:<42}{:>24}{:>24}{:>24}{:>24}{:>24}", "threads", 1, 2, 3, 4, 6);
         for way in &ways {
             let mut row = format!("{:<42}", way.name);
             for threads in [1, 2, 3, 4, 6] {
-                if order > 0 && threads < 3 { row += &" ".repeat(24); continue }
-                let mut all: Vec<_> = (0..9).map(|_| run(*way, &dirs, threads, order, ring.as_ref())).collect();
+                if order > 0 && threads < 4 { row += &" ".repeat(24); continue }
+                let mut all: Vec<_> = (0..5).map(|_| run(*way, &dirs, threads, order, ring.as_ref())).collect();
                 all.sort_by(|a, b| a.0.total_cmp(&b.0)); let late = all.iter().map(|x| x.1).fold(f64::MAX, f64::min);
-                row += &format!("{:>6.1}{:>5.1} |{:>4.1}{:>7.0}", all[0].0, all[4].0, late, all[4].2);
+                row += &format!("{:>6.1}{:>5.1} |{:>4.1}{:>7.0}", all[0].0, all[2].0, late, all[2].2);
             }
             println!("{row}");
         }

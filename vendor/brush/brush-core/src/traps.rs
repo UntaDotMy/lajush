@@ -418,6 +418,16 @@ impl TrapHandlerConfig {
         self.get_handler(signal_type).is_some()
     }
 
+    /// Returns whether a trap was set for the given signal, also one that ignores it.
+    ///
+    /// # Arguments
+    ///
+    /// * `signal` - The signal.
+    pub(crate) fn has_trap(&self, signal: TrapSignal) -> bool {
+        self.get_handler(signal)
+            .is_some_and(|handler| !handler.for_job)
+    }
+
     /// Has the shell, a background job, ignore `INT` and `QUIT` until it sets a trap for them.
     pub(crate) fn ignore_interrupts(&mut self) {
         for signal in INTERRUPTS {

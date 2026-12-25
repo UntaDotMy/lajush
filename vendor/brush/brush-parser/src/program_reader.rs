@@ -79,6 +79,12 @@ impl<R: BufRead> ProgramReader<R> {
         &text[..self.lines.len().min(text.len())]
     }
 
+    /// Returns the number of the last line that was read.
+    pub const fn last_line(&self) -> usize {
+        let is_between_lines = self.at.column == 1 && self.at.line > 1;
+        self.at.line - is_between_lines as usize
+    }
+
     /// Returns the next complete command (the commands of one or more whole lines), as a program
     /// of its own; `None` at the end of the text, and after an error.
     ///

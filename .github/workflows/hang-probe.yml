@@ -7,10 +7,10 @@ permissions:
 jobs:
   parts:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: rustc -O --edition 2021 -A warnings probe/parts2.rs -o parts2.exe
+      - run: rustc -O -C panic=abort --edition 2021 -A warnings probe/parts2.rs -o parts2.exe
       - run: ./parts2.exe

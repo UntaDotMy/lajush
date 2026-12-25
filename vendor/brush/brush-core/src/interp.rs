@@ -1288,30 +1288,52 @@ async fn wait_for_pipeline_processes_and_update_status(
         }
     }
 
-    // With job control, a terminal's Ctrl-C reaches only the job, so the shell ends as well. Bash
-    // goes on after a subshell.
-    let is_subshell = |command: &ast::Command| matches!(command, ast::Command::Compound(..));
-    let is_interactive = shell.options().interactive;
-    if is_interactive && is_interrupted && shell.is_subshell() && shell.options().enable_job_control
-    {
-        // Bash's subshell is in the job, too.
-        shell
-            .signals()
-            .send_to_group(TrapSignal::Signal(Signal::SIGINT));
-    } else if has_job_control
-        && is_interrupted
-        && (is_interactive || !pipeline.seq.iter().any(is_subshell))
-        && !shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
-    {
-        if is_interactive {
-            shell.signals().interrupt_command();
-            return Ok(result);
-        }
-        result = ExecutionResult::new(130);
-        result.next_control_flow = crate::ExecutionControlFlow::ExitShell;
+    if is_interrupted && let Some(ended) = end_by_interrupt(pipeline, shell) {
+        return Ok(ended);
     }
 
     Ok(result)
+}
+
+/// Has a shell with job control end after a command that `INT` ended, and returns what the pipeline
+/// leaves then. A terminal's Ctrl-C reaches only the job, so the shell does the same itself. Bash
+/// goes on after a subshell.
+///
+/// # Arguments
+///
+/// * `pipeline` - The pipeline that the command is one of.
+/// * `shell` - The shell.
+fn end_by_interrupt(
+    pipeline: &ast::Pipeline,
+    shell: &Shell<impl extensions::ShellExtensions>,
+) -> Option<ExecutionResult> {
+    if !shell.options().enable_job_control {
+        return None;
+    }
+    let is_interactive = shell.options().interactive;
+    if shell.is_subshell() {
+        if is_interactive {
+            // Bash's subshell is in the job, too.
+            shell
+                .signals()
+                .send_to_group(TrapSignal::Signal(Signal::SIGINT));
+        }
+        return None;
+    }
+    if shell.signals().handles(TrapSignal::Signal(Signal::SIGINT)) {
+        return None;
+    }
+    if is_interactive {
+        shell.signals().interrupt_command();
+        return None;
+    }
+    let is_subshell = |command: &ast::Command| matches!(command, ast::Command::Compound(..));
+    if pipeline.seq.iter().any(is_subshell) {
+        return None;
+    }
+    let mut result = ExecutionResult::new(130);
+    result.next_control_flow = crate::ExecutionControlFlow::ExitShell;
+    Some(result)
 }
 
 /// Returns how the commands of a pipeline ended, each with its text.
@@ -1356,7 +1378,7 @@ fn report_ended_by(
         return;
     }
     let is_expected = signal == Signal::SIGTERM as i32
-        || TrapSignal::try_from(signal).is_ok_and(|signal| signals.handles(signal));
+        || TrapSignal::try_from(signal).is_ok_and(|signal| shell.traps().has_trap(signal));
     let endings = if endings.is_empty() {
         std::slice::from_ref(&ending)
     } else {
@@ -1680,7 +1702,7 @@ impl Execute for ast::ForClauseCommand {
         }
         let expanded_values = loop_values(self, shell, params).await?;
 
-        let mut shell = shell.enter_loop();
+        let mut shell = shell.enter_loop(self.line());
         let shell = &mut *shell;
         let header = std::format!("{:#}", self.header());
         let position = self.location().map(|span| span.start);
@@ -1821,7 +1843,7 @@ impl Execute for ast::SelectClauseCommand {
             return Ok(ExecutionResult::success());
         }
 
-        let mut shell = shell.enter_loop();
+        let mut shell = shell.enter_loop(clause.line());
         let shell = &mut *shell;
         let mut result;
         let mut shows_menu = true;
@@ -1893,6 +1915,8 @@ impl Execute for ast::CaseClauseCommand {
             Cow::Borrowed(_) => expanded_value,
             Cow::Owned(value) => value,
         };
+        let mut shell = shell.enter_line(self.line());
+        let shell = &mut *shell;
         let mut result: ExecutionResult = ExecutionResult::success();
         let mut force_execute_next_case = false;
 
@@ -2019,7 +2043,7 @@ async fn run_while(
     let ast::WhileOrUntilClauseCommand(condition, body, ..) = clause;
 
     let mut result = ExecutionResult::success();
-    let mut shell = shell.enter_loop();
+    let mut shell = shell.enter_loop(None);
     let shell = &mut *shell;
     loop {
         // Execute loop condition with errexit suppressed
@@ -2181,7 +2205,7 @@ impl Execute for ast::ArithmeticForClauseCommand {
             }
         }
 
-        let mut shell = shell.enter_loop();
+        let mut shell = shell.enter_loop(None);
         let shell = &mut *shell;
         let position = self.location().map(|span| span.start);
         loop {

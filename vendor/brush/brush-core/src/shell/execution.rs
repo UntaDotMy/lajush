@@ -1,5 +1,6 @@
 //! Execution support for shell.
 
+use brush_parser::ast::SourceLocation as _;
 use std::io::Write as _;
 use std::path::Path;
 
@@ -338,6 +339,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 count += 1;
                 let is_last = count == program.complete_commands.len();
                 let params = if is_last { params } else { before };
+                let end = command.location().map(|span| span.end.line);
+                self.call_stack.go_by_line(end);
                 result = self.run_complete_command(command, params).await?;
                 if !result.is_normal_flow() {
                     return Ok(result);
@@ -446,6 +449,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             let Some(command) = command else {
                 break;
             };
+            self.call_stack.go_by_line(Some(commands.last_line()));
             if is_recorded {
                 self.count_command();
             }

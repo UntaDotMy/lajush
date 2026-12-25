@@ -176,6 +176,10 @@ pub struct Frame {
     /// The line that the shell says the currently executing command is on, which need not be the
     /// one it starts on; see [`brush_parser::ast::SourceLocation::line`].
     pub line: Option<usize>,
+    /// The line that the shell goes by between simple commands: that of the loop or `case` around
+    /// them, or of the function's body, or else the last one read. Bash tells it of what a signal
+    /// ended.
+    pub line_around: Option<usize>,
     /// Positional arguments (not including $0). May not be present for all frames.
     pub args: Vec<String>,
     /// Optionally, indicates an additional line offset within the current source context.
@@ -258,6 +262,11 @@ impl Frame {
         self.line.map(|line| self.line_in_source(line))
     }
 
+    /// Returns the number of the line that the shell goes by between simple commands.
+    pub fn line_around(&self) -> Option<usize> {
+        self.line_around.map(|line| self.line_in_source(line))
+    }
+
     /// Returns the number that a line of what the frame runs has in its source.
     ///
     /// # Arguments
@@ -329,6 +338,7 @@ impl std::fmt::Display for FormatCallStack<'_> {
 pub(crate) struct OuterText {
     current: Option<Arc<crate::SourcePosition>>,
     line: Option<usize>,
+    line_around: Option<usize>,
     line_offset: usize,
 }
 
@@ -523,6 +533,7 @@ impl CallStack {
         let outer = OuterText {
             current: frame.current.clone(),
             line: frame.line,
+            line_around: frame.line_around,
             line_offset: frame.current_line_offset,
         };
         let start = frame.current.as_ref().map(|position| position.line);
@@ -543,6 +554,7 @@ impl CallStack {
         {
             frame.current = outer.current;
             frame.line = outer.line;
+            frame.line_around = outer.line_around;
             frame.current_line_offset = outer.line_offset;
         }
     }
@@ -574,6 +586,16 @@ impl CallStack {
             frame.current = position;
             frame.line = line;
         }
+    }
+
+    /// Has the current frame go by a line between simple commands, and returns the one it went by.
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line's number in what the frame runs.
+    pub(crate) fn go_by_line(&mut self, line: Option<usize>) -> Option<usize> {
+        let frame = self.current_frame_mut()?;
+        std::mem::replace(&mut frame.line_around, line)
     }
 
     /// Iterates through the functions and scripts being run, the innermost first. What a command
@@ -674,6 +696,7 @@ impl CallStack {
             },
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
 
@@ -716,6 +739,7 @@ impl CallStack {
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
 
@@ -749,6 +773,7 @@ impl CallStack {
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
     }
@@ -764,6 +789,7 @@ impl CallStack {
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
     }
@@ -779,6 +805,7 @@ impl CallStack {
             source_info: crate::SourceInfo::from(STANDARD_INPUT),
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
     }
@@ -812,6 +839,11 @@ impl CallStack {
             entry: function.definition().location().map(|span| span.start),
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: function
+                .definition()
+                .body
+                .location()
+                .map(|span| span.start.line),
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Own,

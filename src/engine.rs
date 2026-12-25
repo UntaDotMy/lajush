@@ -121,7 +121,7 @@ impl brush_core::extensions::ErrorFormatter for LajushErrorFormatter {
         if !self.is_bash || job.command_line.is_none() || shell.options().interactive {
             return job.short_text() + "\n";
         }
-        let mut text = self.place(shell, None);
+        let mut text = self.place(shell, shell.call_stack().current_frame().and_then(|frame| frame.line_around));
         let own = i64::from(std::process::id());
         let first = job.commands.first().map(|(ending, _)| (ending.status, ending.signal));
         for (at, (ending, command)) in job.commands.iter().enumerate() {
