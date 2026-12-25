@@ -818,7 +818,7 @@ impl<'a, W: Write> Search<'a, W> {
         let len = text.bytes.len();
         self.line_width = if len > 0 { len.to_string().len() } else { 19 };
         self.waits = false;
-        crate::laps::time(6, || self.whole_input(&mut &*text.bytes, name))
+        self.whole_input(&mut &*text.bytes, name)
     }
 
     /// Whether the globs leave out a file or directory. @param name: its name. @param command_line: whether the command line names it. @param is_dir: whether it is a directory.

@@ -111,6 +111,31 @@ impl brush_core::extensions::ErrorFormatter for LajushErrorFormatter {
         line.and_then(|line| shell.call_stack().place_of_line(line))
             .map_or_else(String::new, |(file, line)| format!("{file}: line {line}: "))
     }
+
+    /// @param shell: the shell. @param job: what a signal ended.
+    fn ending(
+        &self,
+        shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>,
+        job: &brush_core::endings::EndedJob,
+    ) -> String {
+        if !self.is_bash || job.command_line.is_none() || shell.options().interactive {
+            return job.short_text() + "\n";
+        }
+        let mut text = self.place(shell, None);
+        let own = i64::from(std::process::id());
+        let first = job.commands.first().map(|(ending, _)| (ending.status, ending.signal));
+        for (at, (ending, command)) in job.commands.iter().enumerate() {
+            let is_same = at > 0 && first == Some((ending.status, ending.signal));
+            let state = if is_same { "  ".into() } else { ending.text() };
+            let state = format!("{state:<width$}", width = if is_same { 22 } else { 24 });
+            let (indent, bar) = if at > 0 { ("     ", "| ") } else { ("", "") };
+            let core = if ending.has_dumped_core { "(core dumped) " } else { "" };
+            let folder = job.folder.as_deref().filter(|folder| at + 1 == job.commands.len() && *folder != shell.working_dir());
+            let folder = folder.map_or_else(String::new, |folder| format!("  (wd: {})", shell.tilde_shorten(folder.display().to_string())));
+            text.push_str(&format!("{indent}{:>5} {state}{core}{bar}{command}{folder}\n", ending.pid.unwrap_or(own)));
+        }
+        text
+    }
 }
 
 /// Builds a shell with bash built-ins, the in-process `cat`, `cut`, `head`, `grep`,
@@ -168,14 +193,20 @@ pub(crate) async fn new_process_shell(
 /// How long the process of a shell that is gone waits for `>(…)` that something in the background still writes to, and for such work to start a program.
 const LEFT: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Ends a shell that a process was there for. What its `>(…)` still write comes first, for they end with the process, and the programs it left in the background start; and the process ends as the shell did: by a signal where one ended it. @param shell: the shell, whose last trap has run.
-pub(crate) async fn end(shell: Shell) {
+/// Ends a shell that a process was there for. What its `>(…)` still write comes first, for they end with the process, and the programs it left in the background start; and the process ends as the shell did: by a signal where one ended it. A shell with a front leaves all of that behind. @param shell: the shell, whose last trap has run. @param status: its status.
+pub(crate) async fn end(shell: Shell, status: u8) {
     let signals = Arc::clone(shell.signals());
     if crate::background::is_unused() {
         std::mem::forget(shell);
     } else {
         drop(shell);
     }
+    #[cfg(target_os = "linux")]
+    if crate::front::is_behind() && crate::background::is_any_inside() {
+        crate::front::leave(&signals, status).await;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = status;
     crate::background::settle(signals.root(), LEFT).await;
     crate::background::launch(signals.root(), LEFT).await;
     #[cfg(unix)]
@@ -380,7 +411,7 @@ pub fn run(command: &str) -> u8 {
         };
         let command = crate::winpath::normalize(command);
         let result = shell.run_dash_c_command(command.as_ref()).await;
-        end(shell).await;
+        end(shell, 0).await;
         match result {
             Ok(result) => result.exit_code.into(),
             Err(e) => {

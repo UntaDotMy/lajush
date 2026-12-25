@@ -190,13 +190,9 @@ impl Client for LocalOutput {
         if let Some(id) = id {
             state.pending.remove(&id.to_string());
         }
-        crate::laps::mark("write");
         let mut stdout = io::stdout().lock();
         stdout.write_all(line)?;
-        let r = stdout.flush();
-        crate::laps::mark("written");
-        crate::laps::show();
-        r
+        stdout.flush()
     }
 }
 

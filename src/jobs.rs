@@ -28,8 +28,6 @@ const TERM: i32 = 15;
 /// How often `wait -n` looks at programs under job control.
 const LOOK: std::time::Duration = std::time::Duration::from_millis(10);
 const USAGE: u8 = 2;
-/// The first of the signals that have no names of their own.
-const REAL_TIME: i32 = 34;
 /// The signal that has a stopped process go on.
 const CONT: i32 = 18;
 
@@ -656,12 +654,6 @@ fn line(id: usize, mark: char, pid: &str, state: &str, text: &str) -> String {
     format!("[{id}]{mark}{gap}{state:<24}{text}")
 }
 
-/// What bash calls the end that a signal made. @param signal: the signal.
-fn signal_text(signal: i32) -> String {
-    let real_time = || if signal < REAL_TIME { format!("Signal {signal}") } else { format!("Real-time signal {}", signal - REAL_TIME) };
-    brush_core::signals::text_of(signal).map_or_else(real_time, str::to_owned)
-}
-
 /// What `jobs -l` calls a stop. @param signal: what stopped the job.
 fn stop_text(signal: i32) -> &'static str {
     match signal {
@@ -680,7 +672,7 @@ pub(crate) fn status_of(signal: i32) -> u8 {
 /// What bash calls the end of a job. @param status: its status. @param signal: what ended it, if a signal did.
 fn ending(status: u8, signal: Option<i32>) -> String {
     match (signal, status) {
-        (Some(signal), _) => signal_text(signal),
+        (Some(signal), _) => brush_core::signals::text_of(signal).into_owned(),
         (None, 0) => "Done".to_owned(),
         (None, status) => format!("Exit {status}"),
     }
@@ -1209,7 +1201,7 @@ impl Builtin<Extensions> for Fg {
                 writeln!(context.stderr(), "\n{line}")?;
             }
         } else if signal == Some(TERM) {
-            writeln!(context.stderr(), "{}", signal_text(TERM))?;
+            writeln!(context.stderr(), "{}", brush_core::signals::text_of(TERM))?;
         }
         let mut result = ExecutionResult::new(status);
         if signal == Some(INT) && !context.shell.signals().handles(TrapSignal::Signal(Signal::SIGINT)) {

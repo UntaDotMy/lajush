@@ -249,7 +249,7 @@ impl Drop for View {
         self.known = None;
         let fresh = std::mem::take(&mut *locked(&self.fresh));
         let is_more = !fresh.is_empty();
-        crate::laps::time(8, || locked(&self.volume).end(self.start, fresh));
+        locked(&self.volume).end(self.start, fresh);
         if is_more && KEEPS.load(Relaxed) {
             let mut watcher = locked(&WATCHER);
             match &*watcher {

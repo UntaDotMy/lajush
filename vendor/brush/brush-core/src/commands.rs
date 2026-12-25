@@ -450,6 +450,18 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         Box::new(self).run()
     }
 
+    /// Finds the program that the command's name stands for.
+    fn program_path(&mut self) -> Option<PathBuf> {
+        let name = &self.command_name;
+        match &self.path_dirs {
+            Some(path_dirs) if !sys::fs::contains_path_separator(name) => {
+                let name = crate::rawbytes::to_os(name);
+                pathsearch::resolve_command(self.shell.working_dir(), path_dirs, name)
+            }
+            _ => self.shell.resolve_external_command(name),
+        }
+    }
+
     /// See [`Self::execute`]. The command is boxed, for each future it's handed on to would be
     /// larger by it.
     async fn run(mut self: Box<Self>) -> Result<ExecutionSpawnResult, error::Error> {
@@ -487,11 +499,16 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         }
 
         // If we haven't yet resolved the command name and found a builtin that's not disabled,
-        // then invoke it.
-        if let Some(builtin) = builtin {
-            if builtin.is_enabled() {
-                return self.execute_via_builtin(builtin).await;
-            }
+        // then invoke it. One that's a program in bash is started if a limit could stop it, which
+        // would stop the shell as well.
+        if let Some(builtin) = builtin
+            && builtin.is_enabled()
+        {
+            let is_held = builtin.is_program() && self.shell.limits().may_stop_programs();
+            return match is_held.then(|| self.program_path()).flatten() {
+                Some(path) => (*self).execute_via_external(&path),
+                None => self.execute_via_builtin(builtin).await,
+            };
         }
 
         // We still haven't found a command to invoke. We'll need to look for an external command.
@@ -504,15 +521,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         {
             return Err(ErrorKind::RestrictedCommandName(name).into());
         }
-        let path = match &self.path_dirs {
-            Some(path_dirs) if !sys::fs::contains_path_separator(&name) => {
-                let name = crate::rawbytes::to_os(&name);
-                pathsearch::resolve_command(self.shell.working_dir(), path_dirs, name)
-            }
-            _ => self.shell.resolve_external_command(&name),
-        };
-
-        if let Some(path) = path {
+        if let Some(path) = self.program_path() {
             (*self).execute_via_external(&path)
         } else {
             // Bash updates $_ even when the command is not found, so mirror

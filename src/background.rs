@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 use crate::builtin_io::BROKEN_PIPE_STATUS;
 use crate::engine::Extensions;
 
-/// The first ID of work that is no process: above every process ID of Linux, and none that Windows gives, for those are multiples of 4.
+/// The first ID of work that no process stands for: above every process ID of Linux, and none that Windows gives, for those are multiples of 4.
 const FIRST_ID: i64 = (1 << 30) + 1;
 /// How far the IDs of two lajush processes are apart, so that one kept in a file names no other work once its process is gone.
 const STEP: i64 = 1 << 12;
@@ -36,7 +36,7 @@ const STOPPING: [i32; 4] = [19, 20, 21, 22];
 /// Signals that a stopped job is sent `CONT` with, as bash does, so that it acts on them: `HUP` and `TERM`.
 const CONTINUING: [i32; 2] = [1, 15];
 
-/// What has an ID of [`FIRST_ID`] or above, for `kill` in any shell of this process: work, and subshells that asked for theirs.
+/// What has an ID though it is no process, for `kill` in any shell of this process: work, and subshells that asked for theirs. An ID may be used again, so the last that has it counts.
 static NAMED: Mutex<Vec<(i64, Named)>> = Mutex::new(Vec::new());
 
 /// All work of this process that is not gone.
@@ -77,8 +77,35 @@ fn new_id() -> i64 {
     FIRST_ID + i64::from(std::process::id() % PROCESSES) * STEP + GIVEN.fetch_add(4, Ordering::Relaxed) % STEP
 }
 
+/// The ID of a shell that is no process: on Linux that of one that stands for it. @param signals: the shell's. @param is_group: whether it has a process group of its own.
+#[cfg(target_os = "linux")]
+fn id_of(signals: &Signals, is_group: bool) -> i64 {
+    signals.id(|| id_beside(signals, is_group))
+}
+
+/// Starts a process that stands for a shell, and gives its ID. @param signals: the shell's. @param is_group: whether it has a process group of its own.
+#[cfg(target_os = "linux")]
+fn id_beside(signals: &Signals, is_group: bool) -> i64 {
+    let Some(beside) = crate::stand_in::StandIn::start() else { return new_id() };
+    if is_group {
+        beside.lead_group();
+    }
+    let id = beside.id();
+    signals.stand_in(Arc::new(beside));
+    id
+}
+
+/// The ID of a shell that is no process. @param signals: the shell's. @param _is_group: whether it has a process group of its own.
+#[cfg(not(target_os = "linux"))]
+fn id_of(signals: &Signals, _is_group: bool) -> i64 {
+    signals.id(new_id)
+}
+
 /// Gives a subshell that is no job its ID, on its first use of `$BASHPID`. @param signals: the subshell's.
 pub(crate) fn subshell_id(signals: &Arc<Signals>) -> i64 {
+    #[cfg(target_os = "linux")]
+    let id = id_beside(signals, false);
+    #[cfg(not(target_os = "linux"))]
     let id = new_id();
     name(id, Named::Shell(Arc::downgrade(signals)));
     id
@@ -176,6 +203,14 @@ impl Work {
         });
         let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
         add(&mut all, Arc::downgrade(&work), |work| work.strong_count() > 0);
+        drop(all);
+        #[cfg(target_os = "linux")]
+        if work.shape.programs == 0 {
+            crate::front::work_begins();
+            if work.beside.is_none() {
+                work.id_now();
+            }
+        }
         work
     }
 
@@ -366,7 +401,7 @@ impl Work {
         let id = match state.first {
             Some(pid) if self.shape.programs > 0 => i64::from(pid),
             _ => {
-                let id = self.signals.id(new_id);
+                let id = id_of(&self.signals, self.shape.is_group);
                 name(id, Named::Work(Arc::downgrade(self)));
                 id
             }
@@ -444,7 +479,9 @@ impl Work {
         let has_ended = is_ending && state.ended_by.is_some();
         drop(state);
         if has_ended {
-            self.signals.report_ended_by(signal);
+            let status = u8::try_from(signal.saturating_add(128)).unwrap_or(u8::MAX);
+            let ended_by = Some(signal);
+            self.signals.report_ended_by(&brush_core::ExecutionResult { ended_by, ..brush_core::ExecutionResult::new(status) });
         }
         self.changed.notify_waiters();
         if has_ended {
@@ -481,6 +518,7 @@ impl Drop for Ends {
         }
         state.end.get_or_insert_with(Instant::now);
         drop(state);
+        self.0.signals.is_over();
         self.0.changed.notify_waiters();
         OVER.notify_waiters();
     }
@@ -514,7 +552,11 @@ pub(crate) fn timed(job: &Arc<crate::job::Job>) {
 /// Work by the ID that is no process's. @param id: the ID.
 pub(crate) fn named(id: i64) -> Option<Arc<Work>> {
     let named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
-    named.iter().filter(|(known, _)| *known == id).find_map(|(_, what)| if let Named::Work(work) = what { work.upgrade() } else { None })
+    named
+        .iter()
+        .rev()
+        .filter(|(known, _)| *known == id)
+        .find_map(|(_, what)| if let Named::Work(work) = what { work.upgrade() } else { None })
 }
 
 /// How often [`all_beside`] looks whether `>(…)` can go on.
@@ -585,6 +627,32 @@ pub(crate) fn is_any_inside() -> bool {
     })
 }
 
+/// Waits until nothing runs in this process that a shell of it started, but programs.
+#[cfg(target_os = "linux")]
+pub(crate) async fn until_outside() {
+    /// How long a program's start may go unnoticed.
+    const MOST: Duration = Duration::from_millis(50);
+    loop {
+        let mut over = std::pin::pin!(OVER.notified());
+        over.as_mut().enable();
+        if !is_any_inside() {
+            return;
+        }
+        let _ = tokio::time::timeout(MOST, over).await;
+    }
+}
+
+/// Tells work or a subshell of a signal that the system sent to the process that stands for it. Where all of the group got it, so did its programs. @param id: that process; one that stands for nothing is passed over. @param signal: the signal.
+#[cfg(target_os = "linux")]
+pub(crate) fn signal_by_system(id: i32, signal: i32) {
+    if let Some(work) = named(id.into()) {
+        let is_told = crate::front::is_for_group(signal);
+        let _ = work.signal(signal, work.is_group(), |id, signal| if is_told { Ok(()) } else { crate::kill::deliver(id, signal) });
+    } else if let Some(subshell) = subshell(id.into()) {
+        crate::kill::tell(&subshell, signal);
+    }
+}
+
 /// Sends a signal to all work of a shell that is in its process group. @param root: the shell's signals. @param signal: the signal.
 pub(crate) fn signal_all(root: &Arc<Signals>, signal: i32) {
     let all = ALL.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -598,6 +666,7 @@ pub(crate) fn subshell(id: i64) -> Option<Arc<Signals>> {
     let named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
     named
         .iter()
+        .rev()
         .filter(|(known, _)| *known == id)
         .find_map(|(_, what)| if let Named::Shell(signals) = what { signals.upgrade() } else { None })
 }

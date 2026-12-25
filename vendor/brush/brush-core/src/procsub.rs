@@ -152,9 +152,7 @@ pub(crate) fn start<SE: extensions::ShellExtensions>(
         });
         // Whatever reads from it sees the end before the shell hears that it's over.
         drop(subshell);
-        if let Some(signal) = result.ended_by {
-            its_signals.report_ended_by(signal);
-        }
+        its_signals.report_ended_by(&result);
         parent_signals.send(TrapSignal::Signal(sys::signal::Signal::SIGCHLD));
         Ok(result)
     };

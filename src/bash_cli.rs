@@ -32,6 +32,18 @@ enum Script {
     Stdin,
 }
 
+#[cfg(target_os = "linux")]
+impl Script {
+    /// What the shell runs, for the process that stands in front of it.
+    fn program(&self) -> crate::front::Program<'_> {
+        match self {
+            Self::Command(text) => crate::front::Program::Text(text),
+            Self::File(path) => crate::front::Program::File(Path::new(path)),
+            Self::Stdin => crate::front::Program::Input,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Invocation {
     script: Script,
@@ -240,6 +252,10 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             return 2;
         }
     };
+    #[cfg(target_os = "linux")]
+    if !invocation.is_interactive {
+        crate::front::stand(&invocation.script.program(), invocation.is_login);
+    }
     let files = inherited_files();
     let code = crate::driver::run(async {
         let name = invocation.name.clone().or_else(|| Some(shell_name.to_owned()));
@@ -251,6 +267,10 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
                 return 2;
             }
         };
+        #[cfg(target_os = "linux")]
+        if crate::front::is_behind() {
+            crate::front::give_streams(shell.open_files_mut());
+        }
         for (fd, file) in files {
             shell.open_files_mut().set_fd(fd, file);
         }
@@ -296,14 +316,16 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             }
             Script::Stdin => shell.run_standard_input().await,
         };
-        crate::engine::end(shell).await;
-        match result {
+        let status = match result {
             Ok(result) => result.exit_code.into(),
             Err(e) => {
                 eprintln!("bash: {e}");
                 2
             }
-        }
+        };
+        drop(params);
+        crate::engine::end(shell, status).await;
+        status
     });
     code.unwrap_or_else(|e| {
         eprintln!("bash: cannot start runtime: {e}");

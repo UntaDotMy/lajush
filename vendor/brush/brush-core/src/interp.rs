@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::arithmetic::{self, ExpandAndEvaluate};
 use crate::commands::{self, CommandArg};
+use crate::endings::Ending;
 use crate::env::{EnvironmentLookup, EnvironmentScope, valid_variable_name};
 use crate::escape::single_quote;
 use crate::extensions::TaskSpawner as _;
@@ -414,8 +415,14 @@ async fn run_lone_compound(
         Err(error) => return Err(shell.reported_to(&params, error)),
     };
     shell.set_only_pipeline_status(result.exit_code.into());
-    if let Some(signal) = result.ended_by.take() {
-        report_ended_by(signal, command, shell, &params);
+    if result.ended_by.is_some() {
+        report_ended_by(
+            &mut result,
+            std::slice::from_ref(command),
+            &[],
+            shell,
+            &params,
+        );
     }
     end_quickly_or(result, end, shell, &params).await
 }
@@ -683,15 +690,17 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     let signals = Arc::clone(cloned_shell.signals());
     let job_signals = Arc::clone(&signals);
     let parent_signals = Arc::clone(shell.signals());
-    signals.is_job_of(Arc::clone(&parent_signals), command_line.clone());
+    signals.is_job_of(
+        Arc::clone(&parent_signals),
+        command_line.clone(),
+        shell.working_dir().to_path_buf(),
+    );
     let job = async move {
         let result = signals
             .run(cloned_ao_list.execute(&mut cloned_shell, &cloned_params))
             .await;
         let result = cloned_shell.end_subshell(result, &cloned_params).await;
-        if let Some(signal) = result.ended_by {
-            signals.report_ended_by(signal);
-        }
+        signals.report_ended_by(&result);
         parent_signals.send(TrapSignal::Signal(sys::signal::Signal::SIGCHLD));
         Ok(result)
     };
@@ -915,16 +924,26 @@ impl Execute for ast::Pipeline {
         let never_ran = matches!(spawn_results.front(), Some(ExecutionSpawnResult::NotRun(_)));
 
         // Wait for the processes. This also has a side effect of updating pipeline status.
-        let ending =
-            wait_for_pipeline_processes_and_update_status(self, spawn_results, shell, &params);
+        let mut endings = vec![];
+        let ending = wait_for_pipeline_processes_and_update_status(
+            self,
+            spawn_results,
+            &mut endings,
+            shell,
+            &params,
+        );
         let mut result = Box::pin(ending).await?;
 
-        // Say which signal ended the last of them.
-        if !is_whole_shell
-            && let Some(signal) = result.ended_by.take()
-            && let Some(command) = self.seq.last()
-        {
-            report_ended_by(signal, command, shell, &params);
+        // Say which signal ended the last of them, or have the shell that waits for this one say it.
+        if result.ended_by.is_some() {
+            if is_whole_shell {
+                if let [_, _, ..] = endings.as_slice() {
+                    let commands = with_texts(&endings, &self.seq);
+                    shell.signals().note_commands(commands);
+                }
+            } else {
+                report_ended_by(&mut result, &self.seq, &endings, shell, &params);
+            }
         }
 
         // Invert the exit code if requested.
@@ -1165,12 +1184,13 @@ async fn spawn_pipeline_processes(
 async fn wait_for_pipeline_processes_and_update_status(
     pipeline: &ast::Pipeline,
     mut process_spawn_results: VecDeque<ExecutionSpawnResult>,
+    endings: &mut Vec<Ending>,
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) -> Result<ExecutionResult, error::Error> {
     let mut result = ExecutionResult::success();
     let mut stopped_children = vec![];
-    let mut last_failure_exit_code: Option<ExecutionExitCode> = None;
+    let mut last_failure: Option<(ExecutionExitCode, Ending)> = None;
 
     // Clear our the pipeline status so we can start filling it out.
     shell.last_pipeline_statuses_mut().clear();
@@ -1212,8 +1232,12 @@ async fn wait_for_pipeline_processes_and_update_status(
                     .push(result.exit_code.into());
 
                 // Track the last failure for pipefail option
+                let ending = Ending::of(&result);
                 if !result.is_success() {
-                    last_failure_exit_code = Some(result.exit_code);
+                    last_failure = Some((result.exit_code, ending));
+                }
+                if !is_single {
+                    endings.push(ending);
                 }
             }
             ExecutionWaitResult::Stopped(child, signal) => {
@@ -1231,8 +1255,11 @@ async fn wait_for_pipeline_processes_and_update_status(
 
     // Apply pipefail semantics if enabled
     if shell.options().return_last_failure_from_pipeline {
-        if let Some(failure_exit_code) = last_failure_exit_code {
-            result.exit_code = failure_exit_code;
+        if let Some((exit_code, ending)) = last_failure {
+            result.exit_code = exit_code;
+            result.ended_by = ending.signal;
+            result.pid = ending.pid;
+            result.has_dumped_core = ending.has_dumped_core;
         }
     }
 
@@ -1287,30 +1314,63 @@ async fn wait_for_pipeline_processes_and_update_status(
     Ok(result)
 }
 
+/// Returns how the commands of a pipeline ended, each with its text.
+///
+/// # Arguments
+///
+/// * `endings` - How they ended.
+/// * `commands` - The commands.
+fn with_texts(endings: &[Ending], commands: &[ast::Command]) -> Vec<(Ending, Arc<str>)> {
+    let texts = commands.iter().map(|command| command.to_string().into());
+    endings.iter().copied().zip(texts).collect()
+}
+
 /// Says that a signal ended a program or subshell, as bash does for any but `INT` and `PIPE`: a
 /// crash would otherwise leave nothing but its status. The command is named unless the signal is
 /// `TERM` or the shell has a trap for it. A shell that a signal ends as well says nothing any more.
+///
+/// # Arguments
+///
+/// * `result` - The result of the pipeline, which doesn't tell of the signal afterwards.
+/// * `commands` - The commands of the pipeline.
+/// * `endings` - How each of them ended, if they are several.
+/// * `shell` - The shell.
+/// * `params` - The parameters of the pipeline.
 fn report_ended_by(
-    signal: i32,
-    command: &ast::Command,
+    result: &mut ExecutionResult,
+    commands: &[ast::Command],
+    endings: &[Ending],
     shell: &Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) {
+    let ending = Ending::of(result);
+    result.take_ending();
     let signals = shell.signals();
-    if signals.ending().is_none()
-        && !signals.is_silent()
-        && !crate::signals::is_told_to_stop()
-        && let Some(description) = crate::signals::describe(signal)
-        && let Some(mut stderr) = params.try_stderr(shell)
-    {
-        let is_expected = signal == Signal::SIGTERM as i32
-            || TrapSignal::try_from(signal).is_ok_and(|signal| signals.handles(signal));
-        let _ = if is_expected {
-            writeln!(stderr, "{description}")
-        } else {
-            writeln!(stderr, "{description}: {command}")
-        };
+    let Some(signal) = ending
+        .signal
+        .filter(|signal| crate::signals::is_told(*signal))
+    else {
+        return;
+    };
+    if signals.ending().is_some() || signals.is_silent() || crate::signals::is_told_to_stop() {
+        return;
     }
+    let is_expected = signal == Signal::SIGTERM as i32
+        || TrapSignal::try_from(signal).is_ok_and(|signal| signals.handles(signal));
+    let endings = if endings.is_empty() {
+        std::slice::from_ref(&ending)
+    } else {
+        endings
+    };
+    let commands = with_texts(endings, commands);
+    let last = commands.last().map(|(_, text)| Arc::clone(text));
+    let job = crate::endings::EndedJob {
+        commands,
+        ending,
+        command_line: last.filter(|_| !is_expected),
+        folder: None,
+    };
+    shell.tell_of_ending(&job, params);
 }
 
 #[async_trait::async_trait]
@@ -1550,8 +1610,13 @@ impl Execute for ast::CoprocessCommand {
         let body = self.body.clone();
         let command_line: Arc<str> = self.to_string().into();
         let signals = Arc::clone(child_shell.signals());
-        signals.stands_apart();
+        signals.is_job_of(
+            Arc::clone(shell.signals()),
+            Arc::clone(&command_line),
+            shell.working_dir().to_path_buf(),
+        );
         let job_signals = Arc::clone(&signals);
+        let job_result_signals = Arc::clone(&signals);
         let parent_signals = Arc::clone(shell.signals());
         let job = async move {
             let end_params = child_params.clone();
@@ -1568,6 +1633,7 @@ impl Execute for ast::CoprocessCommand {
                 })
                 .await;
             let result = child_shell.end_subshell(result, &end_params).await;
+            job_result_signals.report_ended_by(&result);
             parent_signals.send(TrapSignal::Signal(sys::signal::Signal::SIGCHLD));
             Ok(result)
         };

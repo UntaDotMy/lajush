@@ -156,34 +156,6 @@ impl Disk for Windows {
 
     /// @param folder: where it is. @param serial: the volume of the open folder that lists it.
     fn list(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
-        crate::laps::time(0, || self.list_it(folder, serial))
-    }
-
-    /// @param file: where it is. @param serial: the volume of the open folder that lists it. @param most: a larger one is left.
-    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Box<[u8]>)> {
-        let (file, serial, id) = if let Some(opened) = crate::laps::time(1, || open_listed(file, GENERIC_READ, FILE_NON_DIRECTORY_FILE)) {
-            let (file, id) = opened.ok()?;
-            (file, serial, id)
-        } else {
-            let file = open(file.path, GENERIC_READ, FILE_FLAG_OVERLAPPED).ok()?;
-            let (serial, id) = place(&file)?;
-            (file, serial, id)
-        };
-        let mut reader = READER.take().map_or_else(Reader::new, Some)?;
-        let is_held = crate::laps::time(2, || reader.hold(&file));
-        let text = if is_held { crate::laps::time(3, || reader.whole(&file, most)) } else { None };
-        crate::laps::time(5, || drop(file));
-        if !is_held || reader.held.is_over() {
-            READER.set(Some(reader));
-        } else {
-            Box::leak(reader);
-        }
-        Some((serial, id, text?))
-    }
-}
-
-impl Windows {
-    fn list_it(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
         let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
         let (folder, serial, id) = if let Some(opened) = open_listed(folder, access, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT) {
             let (folder, id) = opened.ok()?;
@@ -203,6 +175,28 @@ impl Windows {
                 Err(_) => return None,
             }
         }
+    }
+
+    /// @param file: where it is. @param serial: the volume of the open folder that lists it. @param most: a larger one is left.
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Box<[u8]>)> {
+        let (file, serial, id) = if let Some(opened) = open_listed(file, GENERIC_READ, FILE_NON_DIRECTORY_FILE) {
+            let (file, id) = opened.ok()?;
+            (file, serial, id)
+        } else {
+            let file = open(file.path, GENERIC_READ, FILE_FLAG_OVERLAPPED).ok()?;
+            let (serial, id) = place(&file)?;
+            (file, serial, id)
+        };
+        let mut reader = READER.take().map_or_else(Reader::new, Some)?;
+        let is_held = reader.hold(&file);
+        let text = if is_held { reader.whole(&file, most) } else { None };
+        drop(file);
+        if !is_held || reader.held.is_over() {
+            READER.set(Some(reader));
+        } else {
+            Box::leak(reader);
+        }
+        Some((serial, id, text?))
     }
 }
 
@@ -402,7 +396,7 @@ impl Reader {
         // SAFETY: the room is this one's own, and that long.
         let len = unsafe { self.some(file, 0, room, ROOM) }?;
         if len < ROOM {
-            return crate::laps::time(4, || (len <= most).then(|| self.room[..len].into()));
+            return (len <= most).then(|| self.room[..len].into());
         }
         let len = usize::try_from(file.metadata().ok()?.len()).ok().filter(|len| *len <= most)?;
         let mut text = Vec::with_capacity(len);

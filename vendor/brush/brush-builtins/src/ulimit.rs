@@ -344,10 +344,7 @@ impl ULimitCommand {
                 return Ok(false);
             }
             Ok(Ok(limit)) => match known.subject {
-                Subject::Resource(resource) => context
-                    .shell
-                    .limits_mut()
-                    .set_resource(resource as i32, limit),
+                Subject::Resource(resource) => context.shell.limit_resource(resource as i32, limit),
                 Subject::Pipe => Err(nix::errno::Errno::EINVAL.into()),
             },
             Err(error) => Err(error),

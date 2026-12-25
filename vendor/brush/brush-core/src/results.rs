@@ -15,6 +15,10 @@ pub struct ExecutionResult {
     pub exit_code: ExecutionExitCode,
     /// The signal that ended the program this is the result of, if one did.
     pub ended_by: Option<i32>,
+    /// The number of that program's process, or of a subshell that a signal ended.
+    pub pid: Option<i64>,
+    /// Whether the system wrote down the program's memory when the signal ended it.
+    pub has_dumped_core: bool,
 }
 
 impl ExecutionResult {
@@ -45,6 +49,8 @@ impl ExecutionResult {
             next_control_flow: ExecutionControlFlow::Normal,
             exit_code: ExecutionExitCode::Success,
             ended_by: None,
+            pid: None,
+            has_dumped_core: false,
         }
     }
 
@@ -54,7 +60,17 @@ impl ExecutionResult {
             next_control_flow: ExecutionControlFlow::Normal,
             exit_code: ExecutionExitCode::GeneralError,
             ended_by: None,
+            pid: None,
+            has_dumped_core: false,
         }
+    }
+
+    /// Forgets which signal ended what this is the result of, as it's said already. Returns
+    /// whether one did.
+    pub(crate) const fn take_ending(&mut self) -> bool {
+        self.pid = None;
+        self.has_dumped_core = false;
+        self.ended_by.take().is_some()
     }
 
     /// Returns whether the command was successful.
@@ -106,6 +122,8 @@ impl From<ExecutionExitCode> for ExecutionResult {
             next_control_flow: ExecutionControlFlow::Normal,
             exit_code,
             ended_by: None,
+            pid: None,
+            has_dumped_core: false,
         }
     }
 }
@@ -138,6 +156,7 @@ impl From<std::process::ExitStatus> for ExecutionResult {
             #[expect(clippy::cast_sign_loss)]
             let mut result = Self::new((signal & 0xFF) as u8 + 128);
             result.ended_by = Some(signal);
+            result.has_dumped_core = status.core_dumped();
             return result;
         }
 

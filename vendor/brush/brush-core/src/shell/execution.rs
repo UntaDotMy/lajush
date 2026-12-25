@@ -58,6 +58,30 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params
     }
 
+    /// Sets the shell's limit on a resource. A shell that's all there is to its process is ended by
+    /// the system where bash would be: once it has used up its time, or written too large a file.
+    ///
+    /// # Arguments
+    ///
+    /// * `resource` - The system's number of the resource (`RLIMIT_…`).
+    /// * `limit` - The limit.
+    pub fn limit_resource(
+        &mut self,
+        resource: i32,
+        limit: crate::limits::Limit,
+    ) -> std::io::Result<()> {
+        use crate::extensions::ProcessLauncher as _;
+
+        self.limits_mut().set_resource(resource, limit)?;
+        if !self.is_subshell()
+            && self.process_launcher().replaces_process()
+            && crate::sys::limits::is_enforced_by_signal(resource)
+        {
+            crate::sys::limits::set_process_limit(resource, limit)?;
+        }
+        Ok(())
+    }
+
     /// Returns whether a program may take the place of the shell in its process if the shell has no
     /// command left to run: nobody waits for more from the shell, and nothing else runs in there.
     pub(crate) fn may_be_replaced(&self) -> bool {

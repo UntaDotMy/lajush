@@ -148,6 +148,23 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         }
     }
 
+    /// Says that a signal ended a command or a job.
+    ///
+    /// # Arguments
+    ///
+    /// * `job` - What it ended.
+    /// * `params` - The parameters of what comes next, or of the command.
+    pub(crate) fn tell_of_ending(
+        &self,
+        job: &crate::endings::EndedJob,
+        params: &crate::ExecutionParameters,
+    ) {
+        use crate::extensions::ErrorFormatter as _;
+        if let Some(mut file) = params.try_stderr(self) {
+            let _ = file.write_all(self.error_formatter.ending(self, job).as_bytes());
+        }
+    }
+
     /// Reports an error where the standard error goes, if anywhere.
     pub(crate) fn report_error(&self, file: Option<OpenFile>, err: &error::Error) {
         if let Some(mut file) = file {
@@ -246,11 +263,12 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         result: Result<crate::ExecutionResult, error::Error>,
         params: &crate::ExecutionParameters,
     ) -> crate::ExecutionResult {
-        let mut ended_by = None;
+        let mut ended = crate::ExecutionResult::default();
         let mut exit_code = match result {
             Ok(result) => {
-                ended_by = result.ended_by;
-                result.exit_code
+                let exit_code = result.exit_code;
+                ended = result;
+                exit_code
             }
             Err(error) => {
                 if let Some(mut stderr) = params.try_stderr(self) {
@@ -263,11 +281,14 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
             exit_code = self.run_last_traps(exit_code, params).await;
         }
         if let Some(signal) = self.signals().ended_by() {
-            ended_by = i32::try_from(signal).ok();
+            ended.ended_by = i32::try_from(signal).ok();
+            ended.pid = self.signals().known_id();
+            ended.has_dumped_core = false;
         }
         crate::ExecutionResult {
-            ended_by,
-            ..crate::ExecutionResult::from(exit_code)
+            exit_code,
+            next_control_flow: crate::ExecutionControlFlow::Normal,
+            ..ended
         }
     }
 }

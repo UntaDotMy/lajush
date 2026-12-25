@@ -50,6 +50,8 @@ mod foreground;
 #[cfg(target_os = "linux")]
 pub mod forked;
 pub mod frame;
+#[cfg(target_os = "linux")]
+mod front;
 pub(crate) mod getopt;
 pub(crate) mod gnu_regex;
 pub mod grep;
@@ -111,6 +113,8 @@ pub mod pipe;
 #[path = "pipe_unix.rs"]
 pub mod pipe;
 pub(crate) mod pipe_reader;
+#[cfg(target_os = "linux")]
+mod plain;
 pub(crate) mod pool;
 pub(crate) mod popen;
 pub(crate) mod posix_match;
@@ -135,6 +139,8 @@ pub mod sleep;
 pub mod sort;
 pub mod spawner;
 pub mod stamp;
+#[cfg(target_os = "linux")]
+mod stand_in;
 pub mod startup_trace;
 pub mod stat;
 mod stop;
@@ -158,7 +164,6 @@ pub mod update;
 pub mod usage;
 pub(crate) mod utf8;
 mod walk;
-mod laps;
 mod ways;
 pub mod wc;
 pub mod websearch;

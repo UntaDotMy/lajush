@@ -755,7 +755,7 @@ impl Error {
         results::ExecutionResult {
             next_control_flow,
             exit_code,
-            ended_by: None,
+            ..results::ExecutionResult::default()
         }
     }
 }

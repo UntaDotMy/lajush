@@ -6,6 +6,8 @@
 //! so they are kept as the shell's own state, which a subshell gets a copy of. The programs a
 //! shell starts begin with its limits. What runs in the shell's process, as builtins do, has the
 //! shell's mask, but not its other limits: those would hold the host and its other shells too.
+//! Only a shell that's all there is to its process holds that to some of them, and a program that
+//! a host has built in is started as one of its own where a limit could stop it.
 
 use std::io;
 
@@ -86,6 +88,13 @@ impl Limits {
             None => self.resources.push((resource, limit)),
         }
         Ok(())
+    }
+
+    /// Returns whether the shell has set a limit that could stop a program at its work.
+    pub(crate) fn may_stop_programs(&self) -> bool {
+        self.resources.iter().any(|(resource, limit)| {
+            limit.soft != Limit::UNLIMITED && sys::limits::may_stop_a_program(*resource)
+        })
     }
 
     /// Returns the limits on resources that the shell has set.

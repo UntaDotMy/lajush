@@ -105,7 +105,11 @@ mod linux {
         }
         let _none_starts = STARTING.write().unwrap_or_else(PoisonError::into_inner);
         let children = std::fs::read_to_string(format!("/proc/self/task/{}/children", std::process::id())).unwrap_or_default();
-        children.split_ascii_whitespace().filter_map(|pid| pid.parse().ok()).filter(|&pid| !is_own(pid)).collect()
+        children
+            .split_ascii_whitespace()
+            .filter_map(|pid| pid.parse().ok())
+            .filter(|&pid| !is_own(pid) && !crate::stand_in::is_one(pid))
+            .collect()
     }
 
     /// The time, as [`process_start_time`] counts it.

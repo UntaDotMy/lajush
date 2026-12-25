@@ -52,7 +52,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         ExecutionResult {
             exit_code,
             next_control_flow: ExecutionControlFlow::ExitShell,
-            ended_by: None,
+            ..ExecutionResult::default()
         }
     }
 
@@ -174,13 +174,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &'a ExecutionParameters,
     ) -> BoxFuture<'a, Result<Option<ExecutionResult>, error::Error>> {
         Box::pin(async move {
-            use std::io::Write as _;
             const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
 
-            for line in self.signals().take_reports() {
-                if let Some(mut stderr) = params.try_stderr(self) {
-                    let _ = writeln!(stderr, "{line}");
-                }
+            for job in self.signals().take_reports() {
+                self.tell_of_ending(&job, params);
             }
 
             // The end of what the handler for children runs doesn't have it run once more, there

@@ -80,6 +80,22 @@ pub trait ErrorFormatter: Clone + Default + Send + Sync + 'static {
                 std::format!("{file}: line {line}: ")
             })
     }
+
+    /// Returns what the shell says of a command or a job that a signal ended, with what ends
+    /// the line.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `job` - The command or job.
+    fn ending(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+        job: &crate::endings::EndedJob,
+    ) -> String {
+        let _ = shell;
+        job.short_text() + "\n"
+    }
 }
 
 /// Default shell error behavior implementation.

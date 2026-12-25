@@ -24,3 +24,23 @@ pub(crate) fn process_limit(_resource: i32) -> io::Result<Limit> {
 pub(crate) fn check_limit(_resource: i32, _before: Limit, _limit: Limit) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
+
+/// Returns whether a resource is one that a process can use up at its work; this platform has no
+/// limits.
+///
+/// # Arguments
+///
+/// * `_resource` - The resource's number.
+pub(crate) const fn may_stop_a_program(_resource: i32) -> bool {
+    false
+}
+
+/// Returns whether the system sends a signal to a process that has used up a resource; this
+/// platform has no limits.
+///
+/// # Arguments
+///
+/// * `_resource` - The resource's number.
+pub(crate) const fn is_enforced_by_signal(_resource: i32) -> bool {
+    false
+}

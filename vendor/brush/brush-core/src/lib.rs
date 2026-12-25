@@ -10,6 +10,7 @@ mod case;
 pub mod commands;
 pub mod completion;
 pub mod elements;
+pub mod endings;
 pub mod env;
 pub mod error;
 pub mod escape;

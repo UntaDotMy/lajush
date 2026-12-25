@@ -222,6 +222,8 @@ fn send(shell: &mut Shell, target: &str, signal: i32) -> Result<(), String> {
         return Err(format!("`{target}': not a pid or valid job spec"));
     }
     let Ok(id) = target.parse::<i64>() else { return Err(format!("{target}: arguments must be process or job IDs")) };
+    #[cfg(target_os = "linux")]
+    let id = crate::front::meant(id);
     let group = || crate::background::named(id.checked_neg()?).filter(|work| work.is_group());
     let done = if let Some(work) = crate::background::named(id).or_else(group) {
         let is_there = work.is_over() && !work.is_known(shell.signals());
@@ -273,7 +275,7 @@ fn is_this_shell(shell: &Shell, id: i64, signal: i32) -> bool {
 }
 
 /// Sends a signal to a shell of this process. @param signals: the shell's. @param signal: the signal.
-fn tell(signals: &Signals, signal: i32) {
+pub(crate) fn tell(signals: &Signals, signal: i32) {
     if let Some(signal) = TrapSignal::try_from(signal).ok().filter(|_| signal != 0) {
         signals.send(signal);
     }

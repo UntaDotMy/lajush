@@ -4111,10 +4111,11 @@ fn without_strays(gnu: &str) -> String {
     gnu.split_inclusive('\n').filter(|line| !line.starts_with("grep: warning: stray \\")).collect()
 }
 
-/// Whether the program itself answers a command line otherwise on Windows than on Linux, where the answers were recorded: `fd` looks for a pattern of hidden names only on Unix, Windows has its own words for a `*` in a path, and it has no modes, named pipes, `/proc` or names with some of the characters. There `A` and `a` name the same file, and a small one takes no block of the disk.
+/// Whether the program itself answers a command line otherwise on Windows than on Linux, where the answers were recorded: `fd` looks for a pattern of hidden names only on Unix, Windows has its own words for a `*` in a path, and it has no modes, named pipes, `/proc` or names with some of the characters. There `A` and `a` name the same file, a small one takes no block of the disk, and a `:` stands behind a drive, so that it is in no name and calls for no quotes.
 /// @param tool: the program. @param cmd: the command line.
 fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
     match tool {
+        _ if cmd.contains(" a:b") || cmd.contains(" no:dir/x") => true,
         "ls" => cmd.ends_with(" # chmod") || cmd.contains("--hyperlink") || cmd.starts_with("mkdir u;"),
         "dir" | "vdir" => cmd.contains("\\t") || cmd.starts_with("dir e ") || cmd.contains(" -g -G "),
         _ if tool.ends_with("sum") => ["n*l", "n\\nl", "x\\y", "t\\tb", "A-F < S"].iter().any(|part| cmd.contains(part)),

@@ -136,8 +136,9 @@ impl ChildProcess {
         self
     }
 
-    /// Notes how the process ended.
-    fn has_ended(&mut self, result: &ExecutionResult) {
+    /// Notes how the process ended, and in the result which it was.
+    fn has_ended(&mut self, result: &mut ExecutionResult) {
+        result.pid = self.pid.map(Into::into);
         if let Some(mut waiting) = self.waiting.take() {
             waiting.child_ended(result.ended_by);
         }
@@ -200,8 +201,8 @@ impl ChildProcess {
             };
             tokio::select! {
                 output = self.exec_future.get_mut().unwrap_or_else(PoisonError::into_inner) => {
-                    let result = output?;
-                    self.has_ended(&result);
+                    let mut result = output?;
+                    self.has_ended(&mut result);
                     break Ok(ProcessWaitResult::Completed(result))
                 },
                 () = stop_key => {},
