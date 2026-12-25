@@ -5,6 +5,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::os::windows::fs::symlink_file;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::index::volume::Volume;
@@ -378,6 +379,7 @@ fn a_long_text_is_told_without_being_read() {
     assert!(holds("many lines") && !holds("needle"));
 }
 
+/// It is always found where it is, and without a search once the system has told of all that was done: a while after the last change, for it tells of a file's closing too, and of what a scanner does.
 #[test]
 fn a_program_is_found_where_it_is_now() {
     let Some(place) = Place::new("routes") else { return };
@@ -398,12 +400,13 @@ fn a_program_is_found_where_it_is_now() {
     };
     // @param what: what was done. @param expected: the folder that the program is in now.
     let check = |what: &str, expected: Option<&Path>| {
-        let mut searches = 0;
-        for _ in 0..80 {
+        let (mut searches, mut spared, begun) = (0, 0, Instant::now());
+        while spared < 20 {
             assert_eq!(look().as_deref().and_then(Path::parent), expected, "{what}");
             searches += usize::from(has_searched.get());
+            spared = if has_searched.get() { 0 } else { spared + 1 };
+            assert!(begun.elapsed() < Duration::from_secs(20), "{what}: {searches} searches");
         }
-        assert!(!has_searched.get(), "{what}: {searches} searches");
     };
     check("nothing", None);
     fs::write(one.join("prog.exe"), "").unwrap();

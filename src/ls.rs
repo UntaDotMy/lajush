@@ -1165,8 +1165,8 @@ impl Options {
     }
 }
 
-/// The least that a helper is called to ask about: it takes about as long to come. Windows takes some 15 µs for a file.
-const FOR_ONE: usize = if cfg!(windows) { 8 } else { 256 };
+/// The least that a helper is called to ask about: it takes about as long to come. Windows takes some 15 µs for a file; Linux takes less than one, and is asked by one thread alone.
+const FOR_ONE: usize = 8;
 
 /// What a folder lists: its name, the name's bytes where they differ, and what kind of file it is.
 type Entry = (String, Option<Box<[u8]>>, FileType);
@@ -1762,7 +1762,7 @@ impl Lister<'_> {
     fn asked(&self, folder: Folder<'_>, entries: &[Entry], here: &Here) -> Vec<Option<io::Result<Stat>>> {
         let o = self.o;
         let count = (entries.len() / FOR_ONE).min(crate::walk::threads() - 1);
-        if count == 0 || o.recursive || o.deref == Deref::Always || !(o.needs_stat() || o.print_inode) {
+        if !cfg!(windows) || count == 0 || o.recursive || o.deref == Deref::Always || !(o.needs_stat() || o.print_inode) {
             return Vec::new();
         }
         ask(folder, entries, o.needs_owner(), count, here)

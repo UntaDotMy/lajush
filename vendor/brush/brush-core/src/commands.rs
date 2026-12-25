@@ -1194,7 +1194,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     let cmd_join_handle = shell
         .task_spawner()
         .spawn_blocking(async move {
-            run_substitution_command(&mut subshell, params, s, interp::InPlace::AtEnd).await
+            run_substitution_command(&mut subshell, &mut params, s, interp::InPlace::AtEnd).await
         })
         .await;
 
@@ -1239,12 +1239,12 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
 /// # Arguments
 ///
 /// * `shell` - The subshell it runs in, which is over with it.
-/// * `params` - Its parameters.
+/// * `params` - Its parameters. They hold its end of the pipe.
 /// * `command` - The command, as it was written.
 /// * `in_place` - Whether its program is one that bash starts in the subshell's place.
 pub(crate) async fn run_substitution_command(
     shell: &mut Shell<impl extensions::ShellExtensions>,
-    mut params: ExecutionParameters,
+    params: &mut ExecutionParameters,
     command: String,
     in_place: interp::InPlace,
 ) -> Result<ExecutionResult, error::Error> {
@@ -1256,7 +1256,7 @@ pub(crate) async fn run_substitution_command(
     // If we failed to parse, then we'll fall below and handle it there.
     if let Ok(program) = &parse_result {
         if let Some(redir) = try_unwrap_bare_input_redir_program(program) {
-            interp::setup_redirect(shell, &mut params, redir).await?;
+            interp::setup_redirect(shell, params, redir).await?;
             // As in bash, what can't be read, such as a folder, is just nothing.
             let _ = std::io::copy(&mut params.stdin(shell), &mut params.stdout(shell));
             return Ok(ExecutionResult::new(0));
@@ -1276,9 +1276,9 @@ pub(crate) async fn run_substitution_command(
 
     let signals = std::sync::Arc::clone(shell.signals());
     let result = signals
-        .run(shell.run_string(command, &source_info, &params))
+        .run(shell.run_string(command, &source_info, params))
         .await;
-    Ok(shell.end_subshell(result, &params).await)
+    Ok(shell.end_subshell(result, params).await)
 }
 
 /// Returns whether a program is a single pipeline.

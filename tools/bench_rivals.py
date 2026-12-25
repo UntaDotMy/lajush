@@ -110,6 +110,8 @@ def rows(facts):
 
 
 BATCH = [f"sleep 0.2; echo $((1000 + {n}))" for n in range(10)]
+QUESTIONS = ("search a repository, few hits", "search a repository, count hits", "files that hold a word", "find files by name", "list a folder",
+             "read part of a long file", "read the end of a log", "count errors in a log", "compare two files", "a loop in the shell")
 SEARCH = "Get-ChildItem src -Recurse -File | Select-String -CaseSensitive -SimpleMatch"
 POWERSHELL = {
     "search a repository, few hits": SEARCH + " needle_in_the_haystack | ForEach-Object { \"$($_.Path):$($_.LineNumber):$($_.Line)\" }",
@@ -393,10 +395,13 @@ def main():
 
         compare(name, command, call, patterns)
 
-    def batch(lane):
-        """Ten commands. @param lane: whose server runs them."""
-        return servers[lane].batch(BATCH)
+    def batch(lane, commands=BATCH):
+        """Ten commands. @param lane: whose server runs them. @param commands: the command lines."""
+        return servers[lane].batch(commands)
 
+    questions = [(command, patterns) for name, command, patterns in rows(facts) if name in QUESTIONS]
+    compare("ten questions at once", "run_batch of ten rows above: searches, a list, parts of files, counts, a loop",
+            functools.partial(batch, commands=[command for command, _ in questions]), [pattern for _, patterns in questions for pattern in patterns])
     compare("ten commands at once", "run_batch of 10 × `sleep 0.2`", batch, [rf"\b{1000 + n}\b" for n in range(10)])
     asked_again = [lane for lane in order if not lane.startswith("PowerShell")]
     after = ask_after_changes(root, servers, asked_again, args.rounds)

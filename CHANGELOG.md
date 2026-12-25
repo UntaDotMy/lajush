@@ -561,8 +561,9 @@ the numbers.
   up the call that it came with for as long as that; now no call waits for it.
 - The rules of `.gitignore`, `.ignore` and `.rgignore` are read again for each search
   of `rg` and `fd`, but only made anew where they say something else than last time.
-- `ls -l`, and `ls` by time or size, ask about the files of a folder with several
-  threads where that is sooner done: on Windows from 8 files on.
+- `ls -l`, and `ls` by time or size, ask Windows about the files of a folder with
+  several threads.
+- `tr` changes, takes out and squeezes many bytes at once, not one after the other.
 - `grep -v`, `grep -c` and `sed 's/text/other/g'` go over many lines at once, also
   where nearly every line has what is searched for.
 - `timeout` runs lajush's own commands without a process for them: `timeout 5 cat f`
@@ -800,6 +801,8 @@ the numbers.
 - A read-only variable is refused in bash's words and with its outcome in every
   command that sets one; in POSIX mode a script goes on with its next line where
   bash's does.
+- A trap for `CHLD` runs right behind the command that read a `<(…)` to its end,
+  each time.
 - `$BASH_SUBSHELL`, `$BASH_COMMAND` and the `ERR` trap have bash's values in and
   after `( … )`, pipelines and jobs.
 - `tail -f` follows devices and named pipes: `tail -f /dev/null` ended at once,
