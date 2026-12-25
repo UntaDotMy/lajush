@@ -6,7 +6,7 @@ published version.
 
 ## Unreleased
 
-## 0.0.11 — 2026-12-24
+## 0.0.11 — 2026-12-26
 
 In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
