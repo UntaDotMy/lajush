@@ -192,7 +192,7 @@ impl Set {
     /// The set a pattern is; nothing for any other pattern, and for a set that holds only some of the characters past ASCII. @param hir: the pattern.
     fn of(hir: &Hir) -> Option<Self> {
         let (hir, is_run) = match hir.kind() {
-            HirKind::Repetition(repeated) if repeated.min == 1 && repeated.max.is_none() => (&*repeated.sub, true),
+            HirKind::Repetition(repeated) if repeated.min == 1 && repeated.max.is_none() && repeated.greedy => (&*repeated.sub, true),
             _ => (hir, false),
         };
         let mut bytes = Box::new([false; 256]);

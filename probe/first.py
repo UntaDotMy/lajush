@@ -1,0 +1,28 @@
+"""Where the time of a new server's first search goes: `first.py LAJUSH [FASTSH]`."""
+import os, statistics, sys, tempfile, time
+sys.path.insert(0, 'tools')
+import bench_rivals as b
+from pathlib import Path
+root = Path(tempfile.mkdtemp(prefix='first'))
+facts = b.make_repository(root)
+command = b.rows(facts)[0][1]
+print(command)
+from pathlib import Path
+from bench_fastsh import Mcp
+off = {"LAJUSH_CACHE": "off", "LAJUSH_SAME_MIN": "off"}
+lanes = {'lajush': lambda: Mcp(os.path.abspath(sys.argv[1]), 'command', root, off)}
+if len(sys.argv) > 2: lanes['fastsh'] = lambda: Mcp(os.path.abspath(sys.argv[2]), 'cmd', root, {})
+for name, make in list(lanes.items()) * 2:
+    rows = {}
+    for n in range(12):
+        t0 = time.perf_counter(); s = make()
+        def lap(what):
+            global t
+            now = time.perf_counter(); rows.setdefault(what, []).append((now - t) * 1000); t = now
+        t = t0; lap('start and initialize')
+        if n % 2: s.call('true'); lap('true')
+        s.call(command); lap('first search after true' if n % 2 else 'first search')
+        s.call(command); lap('second search')
+        s.call('grep -rn zzqqzz . | head -3'); lap('other search')
+        s.close()
+    print(name, {k: (round(statistics.median(v), 2), round(min(v), 2)) for k, v in rows.items()})

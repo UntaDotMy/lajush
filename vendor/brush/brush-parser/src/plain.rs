@@ -224,7 +224,10 @@ impl Reader<'_> {
 
     /// Reads the operator that is next, if there's one; nothing in there if it's one of those that
     /// the grammar has to read.
-    #[expect(clippy::option_option, reason = "there may be none, or none that is known")]
+    #[expect(
+        clippy::option_option,
+        reason = "there may be none, or none that is known"
+    )]
     fn operator(&mut self) -> Option<Option<Next>> {
         let class = self.class()?;
         let is_double = self.byte(1) == self.byte(0);
@@ -236,7 +239,11 @@ impl Reader<'_> {
             Class::Semicolon | Class::Bar | Class::Ampersand => return Some(None),
             _ => return None,
         };
-        self.at += if matches!(next, Next::And | Next::Or) { 2 } else { 1 };
+        self.at += if matches!(next, Next::And | Next::Or) {
+            2
+        } else {
+            1
+        };
         Some(Some(next))
     }
 

@@ -50,6 +50,35 @@ jobs:
           $running = 1..3 | ForEach-Object { Start-Process python -ArgumentList 'probe/ends.py','target/release/lajush.exe','15' -PassThru -NoNewWindow }
           $running | Wait-Process
           exit ($running | Measure-Object -Property ExitCode -Maximum).Maximum
+  first:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: probe
+          path: target/release
+      - name: Download pinned fastsh v2.0.3 and verify SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'v2.0.3'
+          $want = '3623fb92307a8c8a8ccd74666a30551531201717bc58008f7e88824d9c90a809'
+          New-Item -ItemType Directory fastsh | Out-Null
+          gh release download $tag -R QwinkleTee/fastsh --dir fastsh --pattern fastsh-windows-x86_64.exe
+          if ($LASTEXITCODE) { exit 1 }
+          $got = (Get-FileHash fastsh/fastsh-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $want) { throw "fastsh v2.0.3 checksum mismatch: $got vs $want" }
+          "fastsh $tag pinned, sha256 $got verified" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "FASTSH_EXE=$PWD\fastsh\fastsh-windows-x86_64.exe" | Add-Content $env:GITHUB_ENV
+      - run: python probe/first.py target/release/lajush.exe fastsh/fastsh-windows-x86_64.exe
   tests:
     runs-on: windows-latest
     timeout-minutes: 80

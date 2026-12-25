@@ -5,7 +5,7 @@
 //! ([`Lexer::regex`]) when it expects an operand.
 
 use super::Builtin;
-use super::run::gnu_text;
+use super::escapes::{Told, code_point, gnu_text};
 use crate::gnu_regex::parse_awk;
 use crate::utf8::Chars;
 
@@ -102,8 +102,8 @@ pub(super) struct Word {
 pub(super) struct Lexer {
     pub(super) src: Vec<char>,
     pub(super) at: usize,
-    /// Warnings about escapes, and where each is.
-    pub(super) warnings: Vec<(usize, String)>,
+    /// What has been warned about.
+    pub(super) told: Told,
     /// What a character is.
     chars: Chars,
 }
@@ -155,8 +155,8 @@ fn keyword(name: &str) -> Option<Tok> {
 }
 
 impl Lexer {
-    pub(super) fn new(src: &str, chars: Chars) -> Lexer {
-        Lexer { src: src.chars().collect(), at: 0, warnings: Vec::new(), chars }
+    pub(super) fn new(src: &str, chars: Chars, told: Told) -> Lexer {
+        Lexer { src: src.chars().collect(), at: 0, told, chars }
     }
 
     fn peek(&self, ahead: usize) -> Option<char> {
@@ -412,16 +412,27 @@ impl Lexer {
                 push_byte(out, n as u8);
             }
             c => {
-                self.warnings.push((self.at, format!("warning: escape sequence `\\{c}' treated as plain `{c}'")));
+                if c == 'u'
+                    && let Some((value, count)) = code_point(&self.src[self.at..])
+                {
+                    self.at += count;
+                    self.told.at = self.at;
+                    push_code_point(out, value, &mut self.told);
+                    return;
+                }
+                self.told.at = self.at;
+                self.told.see_plain(c);
                 out.push(c);
             }
         }
     }
 
-    /// `text` with its escapes done as in a string constant, for `-v`
-    /// and command-line assignments; warnings are dropped.
-    pub(super) fn unescape(text: &str) -> String {
-        let mut l = Lexer::new(text, Chars::Text);
+    /// A text with its escapes done as in a string constant, for `-v` and command-line assignments. @param text: it. @param told: what has been warned about.
+    pub(super) fn unescape(text: &str, told: &mut Told) -> String {
+        if !text.contains('\\') {
+            return text.to_owned();
+        }
+        let mut l = Lexer::new(text, Chars::Text, std::mem::take(told));
         let mut out = String::new();
         while let Some(c) = l.peek(0) {
             l.at += 1;
@@ -429,16 +440,19 @@ impl Lexer {
                 && let Some(e) = l.peek(0)
             {
                 l.at += 1;
-                l.escape(e, &mut out);
+                if e != '\n' {
+                    l.escape(e, &mut out);
+                }
             } else {
                 out.push(c);
             }
         }
+        *told = l.told;
         out
     }
 
     /// A regular expression after its `/`, up to the closing `/`, with its
-    /// escapes left for [`super::run::gnu_text`].
+    /// escapes left for [`gnu_text`].
     pub(super) fn regex(&mut self, slash: usize) -> Result<Word, LexError> {
         self.at = slash + 1;
         let mut out = String::new();
@@ -502,10 +516,24 @@ impl Lexer {
                 c => out.push(c),
             }
         }
-        if let Err(why) = parse_awk(&gnu_text(&out), false, self.chars) {
+        self.told.at = slash;
+        if let Err(why) = parse_awk(&gnu_text(&out, &mut self.told), false, self.chars) {
             return Err(LexError { message: format!("{why}: /{out}/"), at: slash, is_regex: true });
         }
         Ok(Word { tok: Tok::Regex(out), start: slash })
+    }
+}
+
+/// Adds the character of a number, or the four bytes that UTF-8 would have for one just above the last. @param out: gets it. @param value: the number. @param told: what has been warned about.
+fn push_code_point(out: &mut String, value: u32, told: &mut Told) {
+    match char::from_u32(value) {
+        Some(c) => out.push(c),
+        None if (0x11_0000..0x20_0000).contains(&value) => {
+            for (shift, mark) in [(18, 0xf0), (12, 0x80), (6, 0x80), (0, 0x80)] {
+                push_byte(out, mark | (value >> shift & 0x3f) as u8);
+            }
+        }
+        None => out.push(told.see_no_character()),
     }
 }
 

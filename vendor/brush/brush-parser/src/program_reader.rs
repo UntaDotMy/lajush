@@ -149,7 +149,10 @@ impl<R: BufRead> ProgramReader<R> {
             && self.end.is_none()
             && self.names.open == 0
             && self.tokens[self.next..].iter().all(is_newline);
-        while is_between_lines {
+        if !is_between_lines {
+            return None;
+        }
+        loop {
             let end = self.source.line_from(self.at.byte_offset)?;
             let line = self.at.byte_offset - self.source.start..end - self.source.start;
             let read = plain::read(&self.source.text[line], &self.at, &self.options)?;
@@ -166,7 +169,6 @@ impl<R: BufRead> ProgramReader<R> {
                 });
             }
         }
-        None
     }
 
     /// Reads and parses the next complete command.
@@ -894,6 +896,57 @@ mod tests {
         }
     }
 
+    /// What the lines of a test are put together from.
+    const PIECES: &[&str] = &[
+        "echo",
+        "a",
+        "if",
+        "}",
+        "time",
+        "x=1",
+        "a+=b",
+        "$x",
+        "\"$x y\"",
+        "'q s'",
+        "\\;",
+        "[",
+        "]",
+        "a[1]",
+        "${x}",
+        "${#x}",
+        "${a[0]:-b}",
+        "\"${x%.*}\"",
+        "$?",
+        "$",
+        "$$",
+        ";",
+        "&&",
+        "||",
+        "|",
+        "#c",
+        " ",
+        "\t",
+        "  ",
+        "*.txt",
+        "~/a",
+        "-n",
+        "=",
+        "!",
+        "{a,b}",
+        "\"\\\"\"",
+        "1",
+        "a#b",
+        "%s",
+        "''",
+        "\"\"",
+        "&",
+        ">f",
+        "$(",
+        "\\",
+        "[[",
+        "é",
+    ];
+
     /// Lines that need no grammar are read as it reads them, by the same trees, places included.
     #[test]
     fn plain_lines_are_what_the_grammar_makes_of_them() {
@@ -918,35 +971,39 @@ mod tests {
             };
             (plain != by_grammar).then(|| format!("{line:?}: {plain:?} != {by_grammar:?}"))
         };
-        let pieces = [
-            "echo", "a", "if", "}", "time", "x=1", "a+=b", "$x", "\"$x y\"", "'q s'", "\\;", "[", "]", "a[1]",
-            "${x}", "${#x}", "${a[0]:-b}", "\"${x%.*}\"", "$?", "$", "$$", ";", "&&", "||", "|", "#c", " ", "\t", "  ",
-            "*.txt", "~/a", "-n", "=", "!", "{a,b}", "\"\\\"\"", "1", "a#b", "%s", "''", "\"\"", "&", ">f", "$(", "\\", "[[", "é",
-        ];
         // Every line of up to three pieces, and longer ones that a simple sequence of numbers picks.
-        let mut lines: Vec<String> = pieces.iter().map(|&piece| piece.to_owned()).collect();
-        for first in pieces {
-            for second in pieces {
+        let mut lines: Vec<String> = PIECES.iter().map(|&piece| piece.to_owned()).collect();
+        for first in PIECES {
+            for second in PIECES {
                 lines.push(format!("{first}{second}"));
                 lines.push(format!("{first} {second}"));
-                for third in pieces {
+                for third in PIECES {
                     lines.push(format!("{first} {second}{third}"));
                 }
             }
         }
-        let mut number = 1_usize;
+        let mut number = 1_u64;
         for _ in 0..20_000 {
             let mut line = String::new();
             for _ in 0..12 {
-                number = number.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-                line.push_str(pieces[(number >> 33) % pieces.len()]);
+                number = number
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let piece = usize::try_from(number >> 33).unwrap_or(0) % PIECES.len();
+                line.push_str(PIECES[piece]);
                 line.push_str(if number >> 60 < 9 { " " } else { "" });
             }
             lines.push(line);
         }
-        let wrong: Vec<String> = lines.iter().filter_map(|line| check(line)).take(5).collect();
+        let wrong: Vec<String> = lines
+            .iter()
+            .filter_map(|line| check(line))
+            .take(5)
+            .collect();
         assert_eq!(wrong, Vec::<String>::new());
-        let plain = lines.iter().filter(|line| plain::read(line.as_bytes(), &start, &options).is_some());
+        let plain = lines
+            .iter()
+            .filter(|line| plain::read(line.as_bytes(), &start, &options).is_some());
         assert!(plain.count() > 10_000);
     }
 

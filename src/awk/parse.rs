@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use brush_core::stack::{self, Branch};
 
 use super::Builtin;
+use super::escapes::Told;
 use super::lex::{LexError, Lexer, Tok, Word};
 use super::text::Text;
 use crate::utf8::Chars;
@@ -214,7 +215,6 @@ pub(super) struct Program {
     pub(super) globals: Vec<String>,
     /// Regular expression constants, as written.
     pub(super) regexes: Vec<String>,
-    pub(super) warnings: Vec<(usize, String)>,
     /// Whether anything but a rule's pattern looks at the record, and a pattern at more than whether a regular expression matches it.
     pub(super) takes_record: bool,
 }
@@ -276,8 +276,8 @@ enum Context {
     Function,
 }
 
-struct Parser {
-    lex: Lexer,
+struct Parser<'l> {
+    lex: &'l mut Lexer,
     tok: Word,
     globals: HashMap<String, usize>,
     global_names: Vec<String>,
@@ -298,10 +298,17 @@ struct Parser {
     takes_record: bool,
 }
 
-/// Reads a program. @param src: its text. @param chars: what a character is.
-pub(super) fn parse(src: &str, chars: Chars) -> Result<Program, ParseError> {
-    let mut lex = Lexer::new(src, chars);
-    let tok = lex.next()?;
+/// Reads a program. @param src: its text. @param chars: what a character is. @param told: what has been warned about, which gets what is to be said now, also of a program that is wrong further on.
+pub(super) fn parse(src: &str, chars: Chars, told: &mut Told) -> Result<Program, ParseError> {
+    let mut lex = Lexer::new(src, chars, std::mem::take(told));
+    let first = lex.next();
+    let read = first.map_err(ParseError::from).and_then(|tok| read_program(&mut lex, tok));
+    *told = lex.told;
+    read
+}
+
+/// Reads a program from its first word on. @param lex: gives the words after that. @param tok: that one.
+fn read_program(lex: &mut Lexer, tok: Word) -> Result<Program, ParseError> {
     let mut p = Parser {
         lex,
         tok,
@@ -334,7 +341,6 @@ pub(super) fn parse(src: &str, chars: Chars) -> Result<Program, ParseError> {
     program.globals = p.global_names;
     program.regexes = p.regexes;
     program.takes_record = p.takes_record;
-    program.warnings = std::mem::take(&mut p.lex.warnings);
     Ok(program)
 }
 
@@ -342,21 +348,21 @@ fn is_terminator(t: &Tok) -> bool {
     matches!(t, Tok::Semi | Tok::Newline | Tok::RBrace | Tok::Eof)
 }
 
-impl Parser {
+impl Parser<'_> {
     fn advance(&mut self) -> Result<Word, ParseError> {
         let next = self.lex.next()?;
         Ok(std::mem::replace(&mut self.tok, next))
     }
 
     /// Where reading is, to come back to after looking ahead.
-    fn save(&self) -> (usize, Word, usize) {
-        (self.lex.at, self.tok.clone(), self.lex.warnings.len())
+    fn save(&self) -> (usize, Word, Told) {
+        (self.lex.at, self.tok.clone(), self.lex.told.clone())
     }
 
-    fn restore(&mut self, (at, tok, warnings): (usize, Word, usize)) {
+    fn restore(&mut self, (at, tok, told): (usize, Word, Told)) {
         self.lex.at = at;
         self.tok = tok;
-        self.lex.warnings.truncate(warnings);
+        self.lex.told = told;
     }
 
     fn error<T>(&self) -> Result<T, ParseError> {

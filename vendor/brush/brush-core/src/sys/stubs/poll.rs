@@ -27,7 +27,7 @@ pub fn read_at_once(file: &OpenFile, into: &mut [u8]) -> std::io::Result<usize> 
 
 /// Stub implementation: what is in a pipe can't be looked at.
 #[derive(Default)]
-pub struct Peeker;
+pub struct Peeker(());
 
 /// Stub implementation: what is in a pipe can't be looked at.
 pub const fn peek(_peeker: &mut Peeker, _file: &OpenFile, _into: &mut [u8]) -> Option<usize> {

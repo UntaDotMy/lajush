@@ -15,6 +15,7 @@ use brush_core::{rawbytes, stack};
 
 use super::Builtin;
 use super::array::{Array, Key, KeyRef};
+use super::escapes::{Told, gnu_text};
 use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, Rule, SPECIALS, Source, Stmt, StmtKind, Var};
 use super::text::Text;
 use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
@@ -1264,6 +1265,8 @@ pub(super) struct Interp<'p> {
     regexes: HashMap<(Text, bool), RegexRef>,
     /// The expression last made from a value, as in `regexes`.
     last_regex: Option<(Text, bool, RegexRef)>,
+    /// What has been warned about.
+    pub(super) told: Told,
     /// The formats `printf` and `sprintf` used last.
     formats: Vec<(Text, Rc<Format>)>,
     /// How `RS` ends records; nothing when it must be read again.
@@ -1391,6 +1394,7 @@ impl<'p> Interp<'p> {
             constants: vec![None; prog.regexes.len()],
             regexes: HashMap::new(),
             last_regex: None,
+            told: Told::default(),
             formats: Vec::new(),
             record_end: None,
             outputs: Vec::new(),
@@ -1438,12 +1442,30 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// A `-v` or command-line assignment. @param name: the variable. @param value: its text as written.
+    /// An assignment among the files. What goes wrong there, and in opening the next file, is at no place of the program. @param name: the variable. @param value: its text as written.
     pub(super) fn assign_text(&mut self, name: &str, value: &str) -> R<()> {
-        let Some(slot) = self.prog.globals.iter().position(|g| g == name) else {
-            return Ok(());
-        };
-        self.set_var(Var::Global(slot), Value::input(super::lex::Lexer::unescape(value)))
+        self.at = None;
+        let records = std::mem::take(&mut self.fnr);
+        let value = super::lex::Lexer::unescape(value, &mut self.told);
+        self.tell();
+        self.preset(name, value)?;
+        if name != "FNR" {
+            self.fnr = records;
+        }
+        Ok(())
+    }
+
+    /// Assigns what the user gave to a variable. @param name: which. @param value: it, escapes done.
+    pub(super) fn preset(&mut self, name: &str, value: String) -> R<()> {
+        let slot = self.prog.globals.iter().position(|g| g == name);
+        slot.map_or(Ok(()), |slot| self.set_var(Var::Global(slot), Value::input(value)))
+    }
+
+    /// Warns about what has been found.
+    fn tell(&mut self) {
+        for (_, message) in std::mem::take(&mut self.told.news) {
+            self.warn(&message);
+        }
     }
 
     /// A global variable's text. @param slot: which.
@@ -1661,6 +1683,12 @@ impl<'p> Interp<'p> {
                 RT => self.is_rt_newline = false,
                 IGNORECASE => (self.icase, self.record_end) = (value.truthy(), None),
                 _ => {}
+            }
+            if matches!(slot, FS | RS | FPAT) {
+                let text = value.text("%.6g");
+                if is_pattern(SPECIALS[slot], &text) {
+                    self.regex(&text)?;
+                }
             }
         }
         if matches!(self.cell_ref(v), Cell::Arr(_)) {
@@ -2332,7 +2360,8 @@ impl<'p> Interp<'p> {
         let re = match self.regexes.get(&key) {
             Some(re) => re.clone(),
             None => {
-                let gnu = gnu_text(text);
+                let gnu = gnu_text(text, &mut self.told);
+                self.tell();
                 let made = gnu_regex::parse_awk(&gnu, icase, self.host.chars).map_err(str::to_owned);
                 let re = match made.and_then(|parsed| Regex::new(parsed, gnu.into_bytes(), icase, false)) {
                     Ok(r) => Rc::new(RefCell::new(r)),
@@ -5284,6 +5313,15 @@ fn fs_split(fs: &str) -> Split {
     }
 }
 
+/// Whether what a variable is set to is a regular expression that the input is read with. @param name: the variable's. @param value: its new value.
+pub(super) fn is_pattern(name: &str, value: &str) -> bool {
+    match name {
+        "FS" | "RS" => value.chars().nth(1).is_some(),
+        "FPAT" => true,
+        _ => false,
+    }
+}
+
 /// `name=value` if `arg` is a command-line assignment.
 pub(super) fn assignment(arg: &str) -> Option<(&str, &str)> {
     let (name, value) = arg.split_once('=')?;
@@ -5293,111 +5331,6 @@ pub(super) fn assignment(arg: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((name, value))
-}
-
-/// The character an escape of a regular expression stands for and what follows it; nothing for one that is not such an escape.
-/// @param chars: the expression. @param at: where the character after the backslash is.
-fn escaped(chars: &[char], at: usize) -> Option<(char, usize)> {
-    let first = *chars.get(at)?;
-    // @param from: where the digits start. @param most: how many there may be. @param base: of the number.
-    let number = |from: usize, most: usize, base: u32| {
-        let digits = chars[from..].iter().take(most).map_while(|c| c.to_digit(base));
-        let (count, value) = digits.fold((0, 0), |(count, value), digit| (count + 1, value * base + digit));
-        let byte = u8::try_from(value & 0xff).unwrap_or_default();
-        (count > 0).then(|| (rawbytes::char_for(byte), from + count))
-    };
-    let c = match first {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        'f' => '\x0c',
-        'v' => '\x0b',
-        'a' => '\x07',
-        'b' => '\x08',
-        '0'..='7' => return number(at, 3, 8),
-        'x' => return number(at + 1, 2, 16),
-        _ => return None,
-    };
-    Some((c, at + 1))
-}
-
-/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_awk`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
-/// @param src: the expression.
-pub(super) fn gnu_text(src: &str) -> String {
-    let chars: Vec<char> = src.chars().collect();
-    let mut out = String::with_capacity(src.len());
-    let mut i = 0;
-    let mut has_bytes = false;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' if i + 1 < chars.len() => {
-                if let Some((c, next)) = escaped(&chars, i + 1) {
-                    has_bytes |= !c.is_ascii();
-                    out.push(c);
-                    i = next;
-                    continue;
-                }
-                match chars[i + 1] {
-                    'y' => out.push_str("\\b"),
-                    e @ ('/' | '"') => out.push(e),
-                    e => out.extend(['\\', e]),
-                }
-                i += 2;
-            }
-            '[' => {
-                let start = out.len();
-                out.push('[');
-                i += 1;
-                for first in ['^', ']'] {
-                    if chars.get(i) == Some(&first) {
-                        out.push(first);
-                        i += 1;
-                    }
-                }
-                i = copy_bracket(&chars, i, &mut out);
-                has_bytes |= !out[start..].is_ascii();
-            }
-            c => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    if has_bytes { rawbytes::decode(&rawbytes::encode(&out)) } else { out }
-}
-
-/// Copies the inside of a bracket expression, with a character behind a backslash written so that it is only itself; returns what comes after the closing `]`.
-/// @param chars: the expression. @param at: where the inside starts. @param out: gets it.
-fn copy_bracket(chars: &[char], at: usize, out: &mut String) -> usize {
-    let mut i = at;
-    while i < chars.len() && chars[i] != ']' {
-        if chars[i] == '[' && matches!(chars.get(i + 1), Some(':' | '.' | '=')) {
-            let kind = chars[i + 1];
-            let end = (i + 2..chars.len() - 1).find(|&j| chars[j] == kind && chars[j + 1] == ']').map_or(chars.len(), |j| j + 2);
-            out.extend(&chars[i..end]);
-            i = end;
-            continue;
-        }
-        if chars[i] != '\\' || i + 1 == chars.len() {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        if let Some((c, next)) = escaped(chars, i + 1) {
-            out.push(c);
-            i = next;
-            continue;
-        }
-        i += 2;
-        match chars[i - 1] {
-            c @ (']' | '[' | '-' | '^') => out.extend(['[', '.', c, '.', ']']),
-            c => out.push(c),
-        }
-    }
-    if i < chars.len() {
-        out.push(']');
-    }
-    i + 1
 }
 
 /// Which parameters of each function are used as arrays.
@@ -5704,13 +5637,14 @@ mod tests {
 
     #[test]
     fn awk_patterns_become_gnu_ere() {
-        assert_eq!(gnu_text("a\\/b"), "a/b");
-        assert_eq!(gnu_text("\\yword\\y"), "\\bword\\b");
-        assert_eq!(gnu_text("[\\]a]"), "[[.].]a]");
-        assert_eq!(gnu_text("[a\\-z]"), "[a[.-.]z]");
-        assert_eq!(gnu_text("x\\.y"), "x\\.y");
-        assert_eq!(gnu_text("a\\tb"), "a\tb");
-        assert_eq!(gnu_text("[[:digit:]]+"), "[[:digit:]]+");
+        let read = |src: &str| gnu_text(src, &mut Told::default());
+        assert_eq!(read("a\\/b"), "a/b");
+        assert_eq!(read("\\yword\\y"), "\\bword\\b");
+        assert_eq!(read("[\\]a]"), "[[.].]a]");
+        assert_eq!(read("[a\\-z]"), "[a[.-.]z]");
+        assert_eq!(read("x\\.y"), "x\\.y");
+        assert_eq!(read("a\\tb"), "a\tb");
+        assert_eq!(read("[[:digit:]]+"), "[[:digit:]]+");
     }
 
     #[test]
@@ -5795,7 +5729,6 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
             takes_record: true,
         };
         let stdin = || Box::new(BadFdRead) as Box<dyn Read>;
@@ -5890,7 +5823,6 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
             takes_record: true,
         };
         let stdin = || Box::new(io::empty()) as Box<dyn Read>;
@@ -5950,7 +5882,6 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
             takes_record: true,
         };
         let stdin = || Box::new(io::empty()) as Box<dyn Read>;
@@ -7258,7 +7189,6 @@ mod tests {
             funcs: Vec::new(),
             globals: super::super::parse::SPECIALS.iter().map(|s| (*s).to_string()).collect(),
             regexes: Vec::new(),
-            warnings: Vec::new(),
             takes_record: true,
         };
         let stdin = || Box::new(io::empty()) as Box<dyn Read>;

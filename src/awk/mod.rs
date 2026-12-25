@@ -21,6 +21,7 @@
 //!   raw-byte stand-ins.
 
 mod array;
+mod escapes;
 mod lex;
 mod parse;
 mod run;
@@ -39,7 +40,9 @@ use brush_core::openfiles::OpenFiles;
 use brush_core::{ExecutionResult, ShellValue, rawbytes};
 
 use crate::builtin_io::os_error_text;
+use crate::gnu_regex::parse_awk;
 use crate::utf8::Chars;
+use escapes::{Told, gnu_text};
 use parse::ParseError;
 use run::{Host, Interp, Jump};
 
@@ -362,7 +365,7 @@ enum Piece {
     Include(String),
 }
 
-/// A `-F` or `-v`, applied in command-line order once the program is read.
+/// A `-F` or `-v`, applied in command-line order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Preassign {
     Fs(String),
@@ -654,6 +657,27 @@ impl Sources {
     }
 }
 
+/// Reads what `-F` and `-v` assign, which is done before the program is read. @returns the names and their values, or what is wrong.
+/// @param preassigns: the options, in their order. @param chars: what a character is. @param told: what has been warned about.
+fn preassigned<'a>(preassigns: &'a [Preassign], chars: Chars, told: &mut Told) -> Result<Vec<(&'a str, String)>, String> {
+    let read = |pre: &'a Preassign| {
+        let (name, value) = match pre {
+            Preassign::Fs(fs) => ("FS", fs.as_str()),
+            Preassign::Var(text) => run::assignment(text).ok_or_else(|| {
+                let name = text.split_once('=').map_or(text.as_str(), |(name, _)| name);
+                format!("`{name}' is not a legal variable name")
+            })?,
+        };
+        let value = lex::Lexer::unescape(value, told);
+        if run::is_pattern(name, &value) {
+            let pattern = gnu_text(&value, told);
+            parse_awk(&pattern, false, chars).map_err(|why| format!("invalid regexp: {why}: /{value}/"))?;
+        }
+        Ok((name, value))
+    };
+    preassigns.iter().map(read).collect()
+}
+
 /// Runs `awk`; returns the status.
 /// @param args: what follows the name; @param io: the shell's streams and its ways to run commands; @param out: standard output; @param err: standard error.
 fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: Box<dyn Write>) -> u8 {
@@ -716,8 +740,26 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
             }
         }
     }
+    let mut told = Told::default();
+    let assigned = preassigned(&o.preassigns, io.chars, &mut told);
+    // One that itself fails to write leaves standard error's indicator standing in the interpreter, as a warning in the program would.
+    let mut diagnostic_failed = false;
+    for (_, message) in std::mem::take(&mut told.news) {
+        diagnostic_failed |= writeln!(err, "awk: warning: {message}").and_then(|()| err.flush()).is_err();
+    }
+    let assigned = match assigned {
+        Ok(assigned) => assigned,
+        Err(message) => {
+            let _ = writeln!(err, "awk: fatal: {message}");
+            return EXIT_FATAL;
+        }
+    };
     let sources = Sources::new(read);
-    let prog = match parse::parse(&sources.text, io.chars) {
+    let prog = parse::parse(&sources.text, io.chars, &mut told);
+    for (at, message) in std::mem::take(&mut told.news) {
+        diagnostic_failed |= writeln!(err, "awk: {}: warning: {message}", sources.place(at)).and_then(|()| err.flush()).is_err();
+    }
+    let prog = match prog {
         Ok(p) => p,
         Err(ParseError::Syntax { at, message }) => {
             let (place, line, col) = sources.locate(at);
@@ -733,17 +775,6 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
             return EXIT_FATAL;
         }
     };
-    // Parse warnings go out in order, text unchanged; one that
-    // itself fails to write leaves standard error's indicator
-    // standing in the interpreter, as a warning in the program
-    // would.
-    let mut diagnostic_failed = false;
-    for (at, message) in &prog.warnings {
-        let written = writeln!(err, "awk: {}: {message}", sources.place(*at)).and_then(|()| err.flush());
-        if written.is_err() {
-            diagnostic_failed = true;
-        }
-    }
     let place = |at: usize| sources.place(at);
     let host = Host {
         stdin: io.stdin,
@@ -758,6 +789,7 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
         chars: io.chars,
     };
     let mut interp = Interp::new(&prog, &host, out, err, o.csv);
+    interp.told = told;
     if diagnostic_failed {
         interp.note_diagnostic_failure();
     }
@@ -765,18 +797,8 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
     argv.extend(o.operands.iter().cloned());
     interp.set_args(&argv);
     let mut result = Ok(());
-    for pre in &o.preassigns {
-        let r = match pre {
-            Preassign::Fs(fs) => interp.assign_text("FS", fs),
-            Preassign::Var(text) => match run::assignment(text) {
-                Some((name, value)) => interp.assign_text(name, value),
-                None => {
-                    let name = text.split_once('=').map_or(text.as_str(), |(n, _)| n);
-                    Err(Box::new(Jump::Fatal(format!("`{name}' is not a legal variable name"))))
-                }
-            },
-        };
-        if let Err(jump) = r
+    for (name, value) in assigned {
+        if let Err(jump) = interp.preset(name, value)
             && let Jump::Fatal(m) = *jump
         {
             result = Err(m);

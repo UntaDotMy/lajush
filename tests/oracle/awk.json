@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "af7c5d18c98fa32557f12c8bdeda4876c1261f7a"
+    "commit": "041e8f417ad2dbf242ac7b515fc0a759a0fe4c21"
   },
   "cases": [
     {
@@ -1804,6 +1804,96 @@
       "cmd": "awk 'BEGIN { s = \"x=\\\"a\\\" y=\\\"b c\\\" z=\\\"\\\"\"; n = gsub(/\"[^\"]*?\"/, \"Q\", s); print n, s; s = \"aaa\"; print gsub(/a*?/, \"-\", s), s; s = \"aXbX\"; print gsub(/X??/, \"-\", s), s; s = \"f(a)g(b)\"; print gsub(/\\(.*?\\)/, \"\", s), s; print gensub(/(.*?)=(.*?);/, \"\\\\2:\\\\1 \", \"g\", \"k=v;l=w;\") }'",
       "stdout": "3 x=Q y=Q z=Q\n4 -a-a-a-\n5 -a-X-b-X-\n2 fg\nv:k w:l \n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { print \"\\q\" \"\\q\" \"\\d\"; print \"\\8\\8\" \"\\/a\\/\" } END { print \"\\q\" }' /dev/null",
+      "stdout": "qqd\n88/a/\nq\n",
+      "stderr": "awk: cmd. line:1: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:1: warning: escape sequence `\\d' treated as plain `d'\nawk: cmd. line:1: warning: escape sequence `\\8' treated as plain `8'\nawk: cmd. line:1: warning: escape sequence `\\/' treated as plain `/'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { printf \"%s|%s|%s|%s\\n\", \"\\u110000\", \"\\ud800\", \"\\uffffffff\", \"\\u0000a\" }' | cat -v",
+      "stdout": "M-tM-^PM-^@M-^@|?|?|\n\n",
+      "stderr": "awk: cmd. line:1: warning: invalid `\\u' escape sequence\nawk: cmd. line:1: warning: invalid `\\u' escape sequence\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v 'x=\\q\\q' -v 'y=\\u00e9\\u' -v 'z=\\x' 'BEGIN { print x, y, z }'",
+      "stdout": "qq éu x\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: warning: no hex digits in `\\u' escape sequence\nawk: warning: no hex digits in `\\x' escape sequence\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '{ print x, $1 }' 'x=\\q' words.txt 'x=\\d' words.txt 'x=\\q' nums.txt",
+      "stdout": "q one\nq four\nq five\nq \nq nine\nd one\nd four\nd five\nd \nd nine\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: warning: escape sequence `\\d' treated as plain `d'\nawk: fatal: cannot open file `nums.txt' for reading: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "awk -v 'x=\\q' 'BEGIN { print x; print \"\\q\"; print \"a\" ~ /\\q/; print \"a\" ~ \"\\\\q\" }'",
+      "stdout": "q\nq\n0\n0\n",
+      "stderr": "awk: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk -v 'FS=a(' 'BEGIN { print ('; awk -F 'a(' 'BEGIN { print ('; awk -v 'x=\\q' 'BEGIN { print ('",
+      "stdout": "",
+      "stderr": "awk: fatal: invalid regexp: unbalanced (: /a(/\nawk: fatal: invalid regexp: unbalanced (: /a(/\nawk: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:2: BEGIN { print (\nawk: cmd. line:2:                ^ unexpected newline or end of string\n",
+      "status": 1
+    },
+    {
+      "cmd": "awk -v '1x=3' 'BEGIN { print 1 }'; awk -v '1x=3' 'BEGIN { print ('; awk -v 'x' 'BEGIN { print 1 }'; awk -v 'NR=3' -v 'f=3' 'function f() { return 1 } BEGIN { print NR }'",
+      "stdout": "",
+      "stderr": "awk: fatal: `1x' is not a legal variable name\nawk: fatal: `1x' is not a legal variable name\nawk: `x' argument to `-v' not in `var=value' form\n\nUsage: awk [POSIX or GNU style options] -f progfile [--] file ...\nUsage: awk [POSIX or GNU style options] [--] 'program' file ...\nPOSIX options:\t\tGNU long options: (standard)\n\t-f progfile\t\t--file=progfile\n\t-F fs\t\t\t--field-separator=fs\n\t-v var=val\t\t--assign=var=val\nShort options:\t\tGNU long options: (extensions)\n\t-b\t\t\t--characters-as-bytes\n\t-c\t\t\t--traditional\n\t-C\t\t\t--copyright\n\t-d[file]\t\t--dump-variables[=file]\n\t-D[file]\t\t--debug[=file]\n\t-e 'program-text'\t--source='program-text'\n\t-E file\t\t\t--exec=file\n\t-g\t\t\t--gen-pot\n\t-h\t\t\t--help\n\t-i includefile\t\t--include=includefile\n\t-I\t\t\t--trace\n\t-k\t\t\t--csv\n\t-l library\t\t--load=library\n\t-L[fatal|invalid|no-ext]\t--lint[=fatal|invalid|no-ext]\n\t-M\t\t\t--bignum\n\t-N\t\t\t--use-lc-numeric\n\t-n\t\t\t--non-decimal-data\n\t-o[file]\t\t--pretty-print[=file]\n\t-O\t\t\t--optimize\n\t-p[file]\t\t--profile[=file]\n\t-P\t\t\t--posix\n\t-r\t\t\t--re-interval\n\t-s\t\t\t--no-optimize\n\t-S\t\t\t--sandbox\n\t-t\t\t\t--lint-old\n\t-V\t\t\t--version\n\nTo report bugs, use the `gawkbug' program.\nFor full instructions, see the node `Bugs' in `gawk.info'\nwhich is section `Reporting Problems and Bugs' in the\nprinted version.  This same information may be found at\nhttps://www.gnu.org/software/gawk/manual/html_node/Bugs.html.\nPLEASE do NOT try to report bugs by posting in comp.lang.awk,\nor by using a web forum such as Stack Overflow.\n\nSource code for gawk formal releases may be obtained from\nhttps://ftp.gnu.org/gnu/gawk/.\n\nSource code for gawk beta releases may be obtained from\nhttps://www.skeeve.com/gawk/.\n\nAlpha and beta releases have a version number >= 60 or that end in a letter.\n\ngawk is a pattern scanning and processing language.\nBy default it reads standard input and writes standard output.\n\nExamples:\n\tawk '{ sum += $1 }; END { print sum }' file\n\tawk -F: '{ print $1 }' /etc/passwd\nawk: cmd. line:1: error: function name `f' previously defined\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'a(b|c[d' | awk -F '(' '{ print $2 }'; echo 'a(b|c[d' | awk -F '|' '{ print $2 }'; echo 'a(b|c[d' | awk -F '[' '{ print $2 }'; echo 'a(b|c[d' | awk -F '\\(' '{ print $2 }'; echo 'a(b|c[d' | awk -F '\\\\(' '{ print $2 }'",
+      "stdout": "b|c[d\nc[d\nd\nb|c[d\nb|c[d\n",
+      "stderr": "awk: warning: escape sequence `\\(' treated as plain `('\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a(b|c[d' | awk 'BEGIN { FS = \"\\\\\" } { print NF }'; echo 'a\\b' | awk -F '\\\\' '{ print NF, $2 }'; echo 'a\\b' | awk -F '\\' '{ print NF, $2 }'; echo 'a.b' | awk -F '\\.' '{ print NF, $2 }'",
+      "stdout": "1\n2 b\n2 b\n2 b\n",
+      "stderr": "awk: warning: escape sequence `\\.' treated as plain `.'\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'aqb' | awk 'BEGIN { FS = \"+x\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FS = \"[a\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { RS = \"[\"; print \"set\" } { print $1 }'; echo 'aqb' | awk 'BEGIN { FPAT = \"(\"; print \"set\" } { print $1 }'",
+      "stdout": "set\naqb\n",
+      "stderr": "awk: cmd. line:1: fatal: invalid regexp: ? * + or {interval} not preceded by valid subpattern: /+x/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced [: /[a/\nawk: cmd. line:1: fatal: invalid regexp: unbalanced (: /(/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'aqb' | awk 'BEGIN { FS = \"\\\\qx\"; RS = \"\\\\zx\"; FPAT = \"[:alpha:]x\"; print \"set\" } { print $1 }'",
+      "stdout": "set\n\n",
+      "stderr": "awk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: warning: regexp escape sequence `\\z' is not a known regexp operator\nawk: cmd. line:1: warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk 'BEGIN { print length(\"a\") } /a(/ { print } BEGIN { print ( }'; awk '/\\q/ { print ( }'; awk 'BEGIN { print \"\\q\" ( }'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: unbalanced (: /a(/\nawk: cmd. line:1: warning: regexp escape sequence `\\q' is not a known regexp operator\nawk: cmd. line:1: /\\q/ { print ( }\nawk: cmd. line:1:                ^ syntax error\nawk: cmd. line:1: warning: escape sequence `\\q' treated as plain `q'\nawk: cmd. line:1: BEGIN { print \"\\q\" ( }\nawk: cmd. line:1:                      ^ syntax error\n",
+      "status": 1
+    },
+    {
+      "cmd": "awk 'BEGIN { print match(\"a[b\", /[[]b/), match(\"a]b\", /[]]b/), match(\"a-b\", /[a\\]-]b/), \"\\\\\" ~ /[\\\\]/, \"b\" ~ /[\\y]/, \"y\" ~ /[\\y]/, \"/\" ~ /[/]/, \"/\" ~ /[\\/]/ }'",
+      "stdout": "2 2 2 1 1 0 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/[]a[:alpha:]]/ { print \"1\", $1 } /[^]a[:alpha:]]/ { print \"2\", $1 } /[:alpha:]+/ { print \"3\", $1 } /[[:alpha:][:digit:]]x[:digit:]/ { print \"4\", $1 }' words.txt",
+      "stdout": "1 one\n2 one\n3 one\n1 four\n2 four\n1 five\n2 five\n3 five\n1 nine\n2 nine\n",
+      "stderr": "awk: cmd. line:1: warning: regexp component `[:alpha:]' should probably be `[[:alpha:]]'\nawk: cmd. line:1: warning: regexp component `[:digit:]' should probably be `[[:digit:]]'\n",
+      "status": 0
+    },
+    {
+      "cmd": "awk '/[:blank:]/ { n++ } /[:cntrl:]/ { n++ } /[:graph:]/ { n++ } /[:lower:]/ { n++ } /[:print:]/ { n++ } /[:punct:]/ { n++ } /[:xdigit:]/ { n++ } /[:alnum:]/ { n++ } /[:word:]/ { n++ } END { print n }' words.txt",
+      "stdout": "31\n",
+      "stderr": "awk: cmd. line:1: warning: regexp component `[:blank:]' should probably be `[[:blank:]]'\nawk: cmd. line:1: warning: regexp component `[:cntrl:]' should probably be `[[:cntrl:]]'\nawk: cmd. line:1: warning: regexp component `[:graph:]' should probably be `[[:graph:]]'\nawk: cmd. line:1: warning: regexp component `[:lower:]' should probably be `[[:lower:]]'\nawk: cmd. line:1: warning: regexp component `[:print:]' should probably be `[[:print:]]'\nawk: cmd. line:1: warning: regexp component `[:punct:]' should probably be `[[:punct:]]'\nawk: cmd. line:1: warning: regexp component `[:xdigit:]' should probably be `[[:xdigit:]]'\nawk: cmd. line:1: warning: regexp component `[:alnum:]' should probably be `[[:alnum:]]'\n",
       "status": 0
     }
   ]
