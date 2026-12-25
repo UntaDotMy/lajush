@@ -749,7 +749,7 @@ fn parse(
             Item::Short('v', _) => sort_opt = Some(SortType::Version),
             Item::Short('w', v) | Item::Long("width", v) => {
                 let v = value(v);
-                width_opt = Some(line_length(&v).ok_or_else(|| Stop::Fatal(format!("invalid line width: {}", quote_arg(&v))))?);
+                width_opt = Some(plain_number(&v).ok_or_else(|| Stop::Fatal(format!("invalid line width: {}", quote_arg(&v))))?);
             }
             Item::Short('x', _) => format_opt = Some(Format::Horizontal),
             Item::Short('A', _) | Item::Long("almost-all", _) => o.ignore_mode = IgnoreMode::DotAndDotDot,
@@ -854,13 +854,21 @@ fn parse(
         && linelen.is_none()
         && let Some(p) = env("COLUMNS").filter(|p| !p.is_empty())
     {
-        linelen = line_length(&p);
+        linelen = plain_number(&p);
+        if linelen.is_none() {
+            o.complaints.push(format!("ignoring invalid width in environment variable COLUMNS: {}", quote_arg(&p)));
+        }
     }
     o.line_length = linelen.unwrap_or(80);
     if needs_width {
         o.tabsize = match tabsize_opt {
             Some(t) => t,
-            None => env("TABSIZE").and_then(|p| plain_number(&p)).unwrap_or(8),
+            None => env("TABSIZE").map_or(8, |p| {
+                plain_number(&p).unwrap_or_else(|| {
+                    o.complaints.push(format!("ignoring invalid tab size in environment variable TABSIZE: {}", quote_arg(&p)));
+                    8
+                })
+            }),
         };
     }
     let hide = hide_control.or(is_shown.then_some(true));
@@ -869,13 +877,18 @@ fn parse(
         && o.eol == b'\n'
         && ((o.line_length != 0 && matches!(o.format, Format::Commas | Format::ManyPerLine | Format::Horizontal))
             || matches!(o.format, Format::OnePerLine | Format::Long));
-    o.style = quoting_opt.or_else(|| env("QUOTING_STYLE").and_then(|s| STYLES.iter().find(|(n, _)| *n == s).map(|&(_, st)| st))).unwrap_or(
-        match name {
-            Name::Ls if is_shown => Style::ShellEscape,
-            Name::Ls => Style::Literal,
-            Name::Dir | Name::Vdir => Style::Escape,
-        },
-    );
+    let wanted = env("QUOTING_STYLE").filter(|_| quoting_opt.is_none());
+    if let Some(wanted) = wanted {
+        quoting_opt = argmatch("", &wanted, STYLES).ok();
+        if quoting_opt.is_none() {
+            o.complaints.push(format!("ignoring invalid value of environment variable QUOTING_STYLE: {}", quote_arg(&wanted)));
+        }
+    }
+    o.style = quoting_opt.unwrap_or(match name {
+        Name::Ls if is_shown => Style::ShellEscape,
+        Name::Ls => Style::Literal,
+        Name::Dir | Name::Vdir => Style::Escape,
+    });
     let qs = o.style;
     o.align_quotes = (o.format == Format::Long || (matches!(o.format, Format::ManyPerLine | Format::Horizontal) && o.line_length != 0))
         && matches!(qs, Style::Shell | Style::ShellEscape | Style::CMaybe);
@@ -951,20 +964,21 @@ fn quote_arg(text: &str) -> String {
     crate::builtin_io::gnu_quote(text)
 }
 
-/// `decode_line_length`.
-fn line_length(spec: &str) -> Option<usize> {
-    let n = plain_number(spec)?;
-    Some(n)
-}
-
-/// A decimal number with nothing after it.
+/// A number as C writes them, with nothing after it. @param spec: it.
 fn plain_number(spec: &str) -> Option<usize> {
     let spec = spec.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
     let spec = spec.strip_prefix('+').unwrap_or(spec);
-    if spec.is_empty() || !spec.bytes().all(|b| b.is_ascii_digit()) {
+    // @param letters: what stands behind the `0` in front of such a number.
+    let marked = |letters: [char; 2]| spec.strip_prefix('0').and_then(|rest| rest.strip_prefix(letters));
+    let (digits, base) = match (marked(['x', 'X']), marked(['b', 'B'])) {
+        (Some(digits), _) => (digits, 16),
+        (_, Some(digits)) => (digits, 2),
+        _ => (spec, if spec.starts_with('0') { 8 } else { 10 }),
+    };
+    if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(base)) {
         return None;
     }
-    Some(spec.parse::<usize>().unwrap_or(usize::MAX))
+    Some(usize::from_str_radix(digits, base).unwrap_or(usize::MAX))
 }
 
 // ---- files ----
@@ -1688,7 +1702,7 @@ impl Lister<'_> {
                     let ext = extension;
                     ext(a.bytes()).cmp(ext(b.bytes())).then_with(by_name)
                 }
-                SortType::Width => a.width.cmp(&b.width).then_with(by_name),
+                SortType::Width => a.width.cast_signed().cmp(&b.width.cast_signed()).then_with(by_name),
                 SortType::Size => size_of(b).cmp(&size_of(a)).then_with(by_name),
                 SortType::Version => crate::sort::filenvercmp(a.bytes(), b.bytes()).cmp(&0).then_with(by_name),
                 SortType::Time => time_of(b.stat.as_deref(), time).cmp(&time_of(a.stat.as_deref(), time)).then_with(by_name),
@@ -1714,7 +1728,7 @@ impl Lister<'_> {
             return f.width;
         }
         let (name, is_padded) = self.shown_name(f.bytes(), &self.o.filename_too, f.quoted);
-        text_width(&name) + usize::from(is_padded)
+        columns(&name).wrapping_add(usize::from(is_padded))
     }
 
     /// `quote_name_buf`: a name as it is shown, and whether a blank stands before it, where others have a quote.
@@ -1776,7 +1790,7 @@ impl Lister<'_> {
                 line.extend_from_slice(&shown[shown.len() - ends..]);
             }
         }
-        text_width(&shown) + usize::from(is_padded)
+        columns(&shown).wrapping_add(usize::from(is_padded))
     }
 
     /// `print_name_with_quoting`: adds a file's name, or where a link leads, in its colour. @param line: the line. @param f: the file. @param link: the link, for where it leads. @param start: the column it begins in. @returns how many columns it takes.
@@ -1802,7 +1816,7 @@ impl Lister<'_> {
         });
         if is_colored {
             colors.end(line);
-            if o.line_length != 0 && start / o.line_length != (start + width).saturating_sub(1) / o.line_length {
+            if o.line_length != 0 && start / o.line_length != start.wrapping_add(width).wrapping_sub(1) / o.line_length {
                 colors.clear(line);
             }
         }
@@ -1896,7 +1910,7 @@ impl Lister<'_> {
         if o.print_scontext {
             len += 1 + if in_columns { self.widths.scontext } else { context(f).len() };
         }
-        len + self.name_width(f) + usize::from(mark(f.filetype, f.is_program(), o.indicator).is_some())
+        self.name_width(f).wrapping_add(len + usize::from(mark(f.filetype, f.is_program(), o.indicator).is_some()))
     }
 
     /// Goes on to a column, with tabs where they fit. @param from: the column it stands at. @param to: the column to go to.
@@ -1927,7 +1941,7 @@ impl Lister<'_> {
         for row in 0..rows {
             let mut col = 0;
             let mut filesno = row;
-            let mut pos = 0;
+            let mut pos = 0_usize;
             loop {
                 let name_length = self.frills_length(&self.files[filesno]);
                 let max_name_length = col_arr[col];
@@ -1937,7 +1951,7 @@ impl Lister<'_> {
                     break;
                 }
                 filesno += rows;
-                self.indent(pos + name_length, pos + max_name_length);
+                self.indent(pos.wrapping_add(name_length), pos + max_name_length);
                 pos += max_name_length;
             }
             self.told.out.extend_from_slice(&[self.o.eol]);
@@ -1947,7 +1961,7 @@ impl Lister<'_> {
     fn print_horizontal(&mut self) {
         let n = self.files.len();
         let (cols, col_arr) = self.calculate_columns(false);
-        let mut pos = 0;
+        let mut pos = 0_usize;
         let mut name_length = self.frills_length(&self.files[0]);
         let mut max_name_length = col_arr[0];
         self.print_file(0, 0);
@@ -1957,7 +1971,7 @@ impl Lister<'_> {
                 self.told.out.extend_from_slice(&[self.o.eol]);
                 pos = 0;
             } else {
-                self.indent(pos + name_length, pos + max_name_length);
+                self.indent(pos.wrapping_add(name_length), pos + max_name_length);
                 pos += max_name_length;
             }
             self.print_file(filesno, pos);
@@ -1978,7 +1992,8 @@ impl Lister<'_> {
             let len = if line_length != 0 { self.frills_length(&self.files[filesno]) } else { 0 };
             if filesno != 0 {
                 let next = 2 + usize::from(sep == b',' && filesno < n - 1);
-                let fits = line_length == 0 || next.checked_add(pos).and_then(|v| v.checked_add(len)).is_some_and(|v| v <= line_length);
+                let fits = line_length == 0
+                    || pos.wrapping_add(len).wrapping_add(next) <= line_length && pos <= (usize::MAX - 2).wrapping_sub(len);
                 let separator = if fits {
                     pos += 2;
                     b' '
@@ -1989,7 +2004,7 @@ impl Lister<'_> {
                 self.told.out.extend_from_slice(&[sep, separator]);
             }
             self.print_file(filesno, pos);
-            pos += len;
+            pos = pos.wrapping_add(len);
         }
         self.told.out.extend_from_slice(&[eol]);
     }
@@ -2020,9 +2035,9 @@ impl Lister<'_> {
             for (i, ci) in info.iter_mut().enumerate() {
                 if ci.valid {
                     let idx = if by_columns { filesno / n.div_ceil(i + 1) } else { filesno % (i + 1) };
-                    let real_length = name_length + if idx == i { 0 } else { 2 };
+                    let real_length = name_length.wrapping_add(if idx == i { 0 } else { 2 });
                     if ci.cols[idx] < real_length {
-                        ci.line_len += real_length - ci.cols[idx];
+                        ci.line_len = ci.line_len.wrapping_add(real_length - ci.cols[idx]);
                         ci.cols[idx] = real_length;
                         ci.valid = ci.line_len <= line_length;
                     }
@@ -2098,7 +2113,7 @@ impl Lister<'_> {
         match &f.link {
             Some(link) => {
                 line.extend_from_slice(b" -> ");
-                self.add_file_name(line, f, Some(link), start + width + 4);
+                self.add_file_name(line, f, Some(link), start.wrapping_add(width).wrapping_add(4));
                 if let Some(target) = &link.target {
                     line.extend(mark(target.file_type(), is_program(target, &link.text), o.indicator));
                 }
@@ -2281,11 +2296,21 @@ fn needs_quoting(name: &[u8], o: &Options) -> bool {
     q.first() != name.first() || q.len() != name.len()
 }
 
-/// `mbsnwidth` with `MBSW_REJECT_INVALID` and `MBSW_REJECT_UNPRINTABLE`, as ls calls it: the columns a text takes, or 0 if any byte is not a printable character.
-/// @param bytes: the text.
+/// The columns a text takes, or 0 if any byte is not a printable character. @param bytes: the text.
 pub(crate) fn text_width(bytes: &[u8]) -> usize {
+    printed_width(bytes).unwrap_or(0)
+}
+
+/// The columns a file's name takes. To GNU's `ls` a name with what cannot be printed takes one column less than none, and it goes on with that. @param name: the name as it is shown.
+fn columns(name: &[u8]) -> usize {
+    printed_width(name).unwrap_or(usize::MAX)
+}
+
+/// `mbsnwidth` with `MBSW_REJECT_INVALID` and `MBSW_REJECT_UNPRINTABLE`, as ls calls it: the columns a text takes, or nothing if any byte is not a printable character.
+/// @param bytes: the text.
+fn printed_width(bytes: &[u8]) -> Option<usize> {
     if bytes.iter().all(|b| (b' '..=b'~').contains(b)) {
-        return bytes.len();
+        return Some(bytes.len());
     }
     let mut width = 0;
     let mut at = 0;
@@ -2293,7 +2318,7 @@ pub(crate) fn text_width(bytes: &[u8]) -> usize {
         let b = bytes[at];
         if b.is_ascii() {
             if !(b' '..=b'~').contains(&b) {
-                return 0;
+                return None;
             }
             width += 1;
             at += 1;
@@ -2304,10 +2329,10 @@ pub(crate) fn text_width(bytes: &[u8]) -> usize {
                 width += usize::try_from(crate::wc::display_width(c)).unwrap_or(1);
                 at += len;
             }
-            _ => return 0,
+            _ => return None,
         }
     }
-    width
+    Some(width)
 }
 
 /// A name with a `?` in place of each character that cannot be printed. @param name: the name. @param chars: what a character is.

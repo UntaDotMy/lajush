@@ -4105,13 +4105,13 @@ fn ascii_quotes(gnu: &str) -> String {
     gnu.replace(['\u{2018}', '\u{2019}'], "'")
 }
 
-/// Whether the program itself answers a command line otherwise on Windows than on Linux, where the answers were recorded: `fd` looks for a pattern of hidden names only on Unix, Windows has its own words for a `*` in a path, and it has no modes, named pipes, `/proc` or names with some of the characters.
+/// Whether the program itself answers a command line otherwise on Windows than on Linux, where the answers were recorded: `fd` looks for a pattern of hidden names only on Unix, Windows has its own words for a `*` in a path, and it has no modes, named pipes, `/proc` or names with some of the characters. There `A` and `a` name the same file, and a small one takes no block of the disk.
 /// @param tool: the program. @param cmd: the command line.
 fn is_other_on_windows(tool: &str, cmd: &str) -> bool {
     match tool {
-        "ls" => cmd.ends_with(" # chmod") || cmd.contains("--hyperlink"),
-        "dir" | "vdir" => cmd.contains("\\t"),
-        _ if tool.ends_with("sum") => cmd.contains("n*l") || cmd.contains("x\\y"),
+        "ls" => cmd.ends_with(" # chmod") || cmd.contains("--hyperlink") || cmd.starts_with("mkdir u;"),
+        "dir" | "vdir" => cmd.contains("\\t") || cmd.starts_with("dir e ") || cmd.contains(" -g -G "),
+        _ if tool.ends_with("sum") => ["n*l", "n\\nl", "x\\y", "t\\tb", "A-F < S"].iter().any(|part| cmd.contains(part)),
         "fd" => ["cd t; fd '^\\.hid'; echo $?", "cd t; fd -g '.hid*'; echo $?"].contains(&cmd) || cmd.ends_with(" # chmod"),
         "rg" => cmd.starts_with("cd t; rg foo src/*.ts "),
         "patch" => [". ./t.sh; m ", ". ./t.sh; l "].iter().any(|modes_or_links| cmd.starts_with(modes_or_links)),
@@ -4155,55 +4155,68 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// Replays what one program was asked, and compares the answers. @param golden: the file with GNU's. @param failures: gets the rows that differ.
+fn replay(golden: &Path, failures: &mut Vec<String>) {
+    let root = golden.parent().unwrap();
+    let tool = golden.file_stem().unwrap().to_str().unwrap().to_owned();
+    let golden: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(golden).unwrap()).unwrap();
+    let version = golden["oracle"]["version"].as_str().unwrap_or_default();
+    assert!(version.contains(oracle_version(&tool)), "{tool}.json comes from {version:?}");
+    let cases = golden["cases"].as_array().unwrap();
+    let probes = std::fs::read_to_string(root.join(format!("{tool}.probes"))).unwrap();
+    let probes: Vec<&str> = probes.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let recorded: Vec<&str> = cases.iter().map(|c| c["cmd"].as_str().unwrap()).collect();
+    assert_eq!(recorded, probes, "{tool}.json is stale: rerun the oracle workflow for {tool}.probes");
+    let dir = fresh_dir(&format!("oracle_{tool}"));
+    copy_tree(&root.join("fixtures"), &dir);
+    let place = real_dir(&dir);
+    for case in cases {
+        let mut cmd = case["cmd"].as_str().unwrap().to_owned();
+        if cfg!(windows) && is_other_on_windows(&tool, &cmd) || is_about_modes(&tool, &cmd) && !obeys_modes() {
+            continue;
+        }
+        if ["patch", "rg", "fd"].contains(&&*tool) && !cmd.ends_with(" # chmod") {
+            cmd.insert_str(0, OWN_TOOLS);
+        }
+        let mut want_out = ascii_quotes(case["stdout"].as_str().unwrap());
+        if cfg!(windows) && tool == "rg" {
+            want_out = want_out.replace(MAGENTA, CYAN);
+        }
+        let want_err = ascii_quotes(case["stderr"].as_str().unwrap());
+        let want_code = case["status"].as_i64().and_then(|s| i32::try_from(s).ok());
+        let got = lajush_raw(&place, &["run", "--cap", "0", &cmd], &[("TZ", "UTC")], None);
+        if (got.code, got.stdout.as_slice(), got.stderr.as_slice()) != (want_code, want_out.as_bytes(), want_err.as_bytes()) {
+            failures.push(format!(
+                "{tool}: {cmd}\n  gnu    {want_out:?} {want_err:?} [{want_code:?}]\n  lajush {:?} {:?} [{:?}]",
+                String::from_utf8_lossy(&got.stdout),
+                String::from_utf8_lossy(&got.stderr),
+                got.code
+            ));
+        }
+    }
+}
+
+/// Every recorded answer of GNU's programs, `jq`, `rg` and `fd` is ours too. Each program has a folder of its own, so several are asked at once.
 #[test]
 fn oracle_goldens_match() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("oracle");
-    let mut failures = Vec::new();
-    let mut goldens = 0;
-    for entry in std::fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "json") {
-            continue;
+    let is_golden = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
+    let mut goldens: Vec<PathBuf> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).filter(is_golden).collect();
+    assert!(!goldens.is_empty(), "no goldens in {}", root.display());
+    goldens.sort_by_key(|path| std::fs::metadata(path).unwrap().len());
+    let left = std::sync::Mutex::new(goldens);
+    let work = || {
+        let mut failures = Vec::new();
+        while let Some(golden) = { left.lock().unwrap().pop() } {
+            replay(&golden, &mut failures);
         }
-        goldens += 1;
-        let tool = path.file_stem().unwrap().to_str().unwrap().to_owned();
-        let golden: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let version = golden["oracle"]["version"].as_str().unwrap_or_default();
-        assert!(version.contains(oracle_version(&tool)), "{tool}.json comes from {version:?}");
-        let cases = golden["cases"].as_array().unwrap();
-        let probes = std::fs::read_to_string(root.join(format!("{tool}.probes"))).unwrap();
-        let probes: Vec<&str> = probes.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-        let recorded: Vec<&str> = cases.iter().map(|c| c["cmd"].as_str().unwrap()).collect();
-        assert_eq!(recorded, probes, "{tool}.json is stale: rerun the oracle workflow for {tool}.probes");
-        let dir = fresh_dir(&format!("oracle_{tool}"));
-        copy_tree(&root.join("fixtures"), &dir);
-        let place = real_dir(&dir);
-        for case in cases {
-            let mut cmd = case["cmd"].as_str().unwrap().to_owned();
-            if cfg!(windows) && is_other_on_windows(&tool, &cmd) || is_about_modes(&tool, &cmd) && !obeys_modes() {
-                continue;
-            }
-            if ["patch", "rg", "fd"].contains(&&*tool) && !cmd.ends_with(" # chmod") {
-                cmd.insert_str(0, OWN_TOOLS);
-            }
-            let mut want_out = ascii_quotes(case["stdout"].as_str().unwrap());
-            if cfg!(windows) && tool == "rg" {
-                want_out = want_out.replace(MAGENTA, CYAN);
-            }
-            let want_err = ascii_quotes(case["stderr"].as_str().unwrap());
-            let want_code = case["status"].as_i64().and_then(|s| i32::try_from(s).ok());
-            let got = lajush_raw(&place, &["run", "--cap", "0", &cmd], &[("TZ", "UTC")], None);
-            if (got.code, got.stdout.as_slice(), got.stderr.as_slice()) != (want_code, want_out.as_bytes(), want_err.as_bytes()) {
-                failures.push(format!(
-                    "{tool}: {cmd}\n  gnu    {want_out:?} {want_err:?} [{want_code:?}]\n  lajush {:?} {:?} [{:?}]",
-                    String::from_utf8_lossy(&got.stdout),
-                    String::from_utf8_lossy(&got.stderr),
-                    got.code
-                ));
-            }
-        }
-    }
-    assert!(goldens > 0, "no goldens in {}", root.display());
+        failures
+    };
+    let count = std::thread::available_parallelism().map_or(2, usize::from).min(8);
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let crew: Vec<_> = (0..count).map(|_| scope.spawn(work)).collect();
+        crew.into_iter().flat_map(|one| one.join().unwrap()).collect()
+    });
     assert!(failures.is_empty(), "{} rows differ from GNU:\n{}", failures.len(), failures.join("\n"));
 }
 

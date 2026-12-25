@@ -101,20 +101,25 @@ class Verdicts(unittest.TestCase):
 
 
 class Memory(unittest.TestCase):
-    """The processes that count as a program's."""
+    """The processes that count as a server's."""
 
-    def test_another_program_of_the_same_name_does_not_count(self):
-        """Two processes of this Python, and none of a path where nothing runs."""
+    def test_only_the_server_and_what_it_started_count(self):
+        """Two processes of this Python, the first of which starts one more, and a path where nothing runs."""
         exe = os.path.realpath(sys.executable)
-        children = [subprocess.Popen([exe, "-c", "print(flush=True); input()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) for _ in range(2)]
+        starts = "import subprocess, sys; subprocess.run([sys.argv[1], '-c', 'print(flush=True); input()'])"
+        children = [subprocess.Popen([exe, "-c", text, exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE) for text in (starts, "print(flush=True); input()")]
         for child in children:
             child.stdout.readline()
-        size, number = bench.memory(exe)
+        found = bench.running(exe)
+        (more, many), (less, one) = (bench.memory(exe, child.pid) for child in children)
         for child in children:
             child.communicate(b"\n")
-        self.assertGreaterEqual(number, 2)
-        self.assertGreater(size, 1)
-        self.assertEqual(bench.memory(os.path.join(tempfile.gettempdir(), "none", os.path.basename(exe))), (0, 0))
+        self.assertGreaterEqual(len(found), 3)
+        self.assertEqual((many, one), (2, 1))
+        self.assertGreater(more, less)
+        self.assertGreater(less, 1)
+        nowhere = os.path.join(tempfile.gettempdir(), "none", os.path.basename(exe))
+        self.assertEqual(bench.memory(nowhere, children[0].pid), (0, 0))
 
 
 if __name__ == "__main__":
