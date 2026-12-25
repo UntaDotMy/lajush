@@ -313,17 +313,9 @@ fn display_all_exported_vars(
         if indexed_arrays_only && !value.is_indexed_array() {
             continue;
         }
-        let flags = variable.attribute_flags_for_value(&value);
-        let separator = if matches!(value, variables::ShellValue::Unset(_)) {
-            ""
-        } else {
-            "="
-        };
-        writeln!(
-            context.stdout(),
-            "declare -{flags} {name}{separator}{}",
-            value.format(variables::FormatStyle::DeclarePrint, context.shell)?
-        )?;
+        let declaration =
+            crate::declare::declared_as("export", name, variable, &value, context.shell)?;
+        writeln!(context.stdout(), "{declaration}")?;
     }
 
     Ok(())

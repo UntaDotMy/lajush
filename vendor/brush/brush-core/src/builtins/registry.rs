@@ -28,6 +28,11 @@ impl<SE: extensions::ShellExtensions> Table<SE> {
     /// # Arguments
     ///
     /// * `lists` - The lists, each with fewer than 256 builtins.
+    ///
+    /// # Panics
+    ///
+    /// If a list is longer, or there are more than 256 of them. In a `static` that is an error of
+    /// the compiler's.
     #[must_use]
     pub const fn of(lists: &'static [&'static Named<SE>]) -> Self {
         let mut places = [(0, 0); PLACES];
@@ -346,15 +351,16 @@ mod tests {
             }
             names
         };
-        static MANY: Table<DefaultShellExtensions> = Table::of(&[&{
-            let mut many = [("", Registration::of::<Nothing>()); 200];
+        static LIST: [(&str, Registration<DefaultShellExtensions>); 200] = {
+            let mut list = [("", Registration::of::<Nothing>()); 200];
             let mut at = 0;
-            while at < many.len() {
-                many[at].0 = NAMES[at];
+            while at < list.len() {
+                list[at].0 = NAMES[at];
                 at += 1;
             }
-            many
-        }]);
+            list
+        };
+        static MANY: Table<DefaultShellExtensions> = Table::of(&[&LIST]);
         let registry = Registry::of(&MANY);
         for name in NAMES {
             assert!(registry.get(name).is_some(), "{name}");

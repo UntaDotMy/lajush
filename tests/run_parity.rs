@@ -719,11 +719,11 @@ fn a_program_alone_starts_as_a_shell_starts_it() {
                     let ran = child.wait_with_output().unwrap();
                     // @param bytes: what was written.
                     let plain = |bytes: &[u8]| {
-                        String::from_utf8_lossy(&normalized(bytes))
-                            .lines()
-                            .filter(|line| !line.starts_with("[1] "))
-                            .collect::<Vec<_>>()
-                            .join("\n")
+                        let text = String::from_utf8_lossy(&normalized(bytes)).into_owned();
+                        let mut lines: Vec<_> = text.lines().filter(|line| !line.starts_with("[1] ")).map(str::to_owned).collect();
+                        // The order of the variables says nothing.
+                        lines.sort_unstable();
+                        lines
                     };
                     (ran.status, plain(&ran.stdout), plain(&ran.stderr))
                 };

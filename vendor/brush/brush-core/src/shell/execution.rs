@@ -68,8 +68,13 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ///
     /// # Arguments
     ///
+    /// * `params` - The parameters of the command.
     /// * `counts_own` - Whether a level set for the command alone is the shell's here.
-    pub fn count_no_level(&mut self, counts_own: bool) -> Result<(), error::Error> {
+    pub fn count_no_level(
+        &mut self,
+        params: &crate::ExecutionParameters,
+        counts_own: bool,
+    ) -> Result<(), error::Error> {
         let policy = if counts_own {
             crate::env::EnvironmentLookup::Anywhere
         } else {
@@ -77,6 +82,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         };
         let level = self.env.get_using_policy("SHLVL", policy);
         if level.is_some_and(crate::ShellVariable::is_readonly) {
+            let refused = error::ErrorKind::ReadonlyVariable("SHLVL".to_owned());
+            self.report_error(params.try_stderr(self), &refused.into());
             return Ok(());
         }
         let text = level.and_then(crate::ShellVariable::text);

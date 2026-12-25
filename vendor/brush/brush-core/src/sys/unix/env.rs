@@ -20,9 +20,10 @@ fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     crate::rawbytes::os_text(std::ffi::OsStr::from_bytes(bytes))
 }
 
-/// Shows each environment variable that this process has, as [`std::env::vars_os`] would list
-/// them, but where they are: a copy of each takes longer than most small commands. To be called
-/// where nothing changes them meanwhile, as [`std::env::set_var`] has it.
+/// Shows each environment variable that this process has, as [`std::env::vars_os`] lists them.
+///
+/// It shows them where they are: a copy of each takes longer than most small commands. To be
+/// called where nothing changes them meanwhile, as [`std::env::set_var`] has it.
 ///
 /// # Arguments
 ///
@@ -89,7 +90,7 @@ mod tests {
         let listed = std::env::vars_os();
         let listed = listed.map(|(name, value)| (name.as_bytes().into(), value.as_bytes().into()));
         assert_eq!(shown, listed.collect::<Vec<(Vec<u8>, Vec<u8>)>>());
-        assert!(!shown.is_empty());
         assert_eq!(get_host_env_vars().count(), shown.len());
+        assert!(shown.iter().any(|(name, _)| name == b"PATH"));
     }
 }

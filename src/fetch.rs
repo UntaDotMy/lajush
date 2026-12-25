@@ -355,10 +355,11 @@ impl ureq::unversioned::resolver::Resolver for Whereabouts {
     }
 }
 
-/// Off Windows, the request goes through ureq (rustls, with Mozilla's root certificates from webpki-roots, and gzip): Linux has no HTTP client built in that every machine is sure to hold. As with WinHTTP, it follows no redirect itself (each is checked here) and an HTTP error status is an answer, not a failure.
+/// Off Windows, the request goes through ureq (rustls, with Mozilla's root certificates from webpki-roots, and gzip): Linux has no HTTP client built in that every machine is sure to hold. As with WinHTTP, it follows no redirect itself (each is checked here) and an HTTP error status is an answer, not a failure. The library that enciphers is told to look at the processor first, for its build leaves that to whoever uses it (`.cargo/config.toml`).
 /// @param url: the page. @param addresses: where its host is. @param headers: what to send besides the usual. @param max_bytes: the longest answer to take. @param timeout_ms: how long to wait.
 #[cfg(not(windows))]
 pub(crate) fn get(url: &Url, addresses: &[SocketAddr], headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
+    aws_lc_rs::init();
     let host = if url.host.contains(':') { format!("[{}]", url.host) } else { url.host.clone() };
     let address = format!("{}://{host}:{}{}", if url.https { "https" } else { "http" }, url.port, url.path);
     let config = ureq::Agent::config_builder()

@@ -248,7 +248,7 @@ mod tests {
                 ("SHLVL", "3")
             ])
             .unwrap(),
-            ["PWD=/", "SHLVL=3", "_=/bin/a", "a-b=", "b=1"]
+            ["PWD=/", "a-b=", "b=1", "SHLVL=3", "_=/bin/a"]
         );
         for (level, handed_on) in [
             ("", "0"),

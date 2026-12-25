@@ -187,7 +187,7 @@ impl ExecCommand {
         let Some(program) = program.filter(|_| !is_builtin || replaces || has_options) else {
             if is_builtin {
                 if !context.shell.is_in_parentheses() {
-                    context.shell.count_no_level(true)?;
+                    context.shell.count_no_level(&context.params, true)?;
                 }
                 return self.run_builtin(context).await.map(Ran::Done);
             }
@@ -204,7 +204,7 @@ impl ExecCommand {
         }
 
         if !self.empty_environment && !context.shell.is_in_parentheses() {
-            context.shell.count_no_level(true)?;
+            context.shell.count_no_level(&context.params, true)?;
         }
         let mut request = self.request(context, &program, &argv0);
         let mut is_script = false;

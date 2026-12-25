@@ -99,7 +99,6 @@ impl<SE: extensions::ShellExtensions, S: shell_builder::State> ShellBuilder<SE, 
     /// # Arguments
     ///
     /// * `table` - The table.
-    #[must_use]
     pub fn builtin_table(mut self, table: &'static builtins::Table<SE>) -> Self {
         self.builtins = builtins::Registry::of(table);
         self

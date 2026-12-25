@@ -470,14 +470,14 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     /// larger by it.
     async fn run(mut self: Box<Self>) -> Result<ExecutionSpawnResult, error::Error> {
         // First see if it's the name of a builtin.
-        let mut builtin = self.shell.builtins().get(&self.command_name).cloned();
+        let mut builtin = self.shell.builtins().get(&self.command_name).copied();
         self.count_no_level(builtin.as_ref())?;
 
         // One such as `env` makes way for the command that it runs.
         while let Some(successor) = builtin.as_ref().and_then(|own| self.successor(own)) {
             let command = *self;
             self = Box::new(command.succeeded_by(successor));
-            builtin = self.shell.builtins().get(&self.command_name).cloned();
+            builtin = self.shell.builtins().get(&self.command_name).copied();
             self.count_no_level(builtin.as_ref())?;
         }
 
@@ -568,7 +568,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             && !(self.use_functions && self.shell.funcs().get(&self.command_name).is_some())
         {
             self.is_in_place = false;
-            self.shell.count_no_level(false)?;
+            self.shell.count_no_level(&self.params, false)?;
         }
         Ok(())
     }

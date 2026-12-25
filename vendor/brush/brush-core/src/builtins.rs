@@ -232,6 +232,10 @@ pub type SuccessorFunc<SE> =
 
 impl<SE: extensions::ShellExtensions> Copy for Registration<SE> {}
 
+#[expect(
+    clippy::expl_impl_clone_on_copy,
+    reason = "a derived one would ask for extensions that can be copied"
+)]
 impl<SE: extensions::ShellExtensions> Clone for Registration<SE> {
     fn clone(&self) -> Self {
         *self

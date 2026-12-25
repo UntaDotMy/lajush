@@ -37,7 +37,7 @@ static IS_COOLING: AtomicBool = AtomicBool::new(false);
 /// How long what nobody asks for is kept.
 const IDLE: Duration = Duration::from_secs(300);
 /// How often that thread looks for such memory: what nobody has looked at since the last time is offered to the system.
-const COOL: Duration = Duration::from_millis(200);
+static COOL: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| Duration::from_millis(std::env::var("X_COOL").ok().and_then(|v| v.parse().ok()).unwrap_or(200)));
 /// So many bytes of texts are kept of a volume, and a larger text is always read from the disk.
 const MOST: usize = 64 << 20;
 const LARGE: usize = 1 << 20;
@@ -350,10 +350,10 @@ fn watch() {
             tidy(&VOLUMES);
         }
         if next.is_none() && IS_COOLING.load(SeqCst) {
-            next = Some(Instant::now() + COOL);
+            next = Some(Instant::now() + *COOL);
         }
         if next.is_some_and(|next| next <= Instant::now()) {
-            next = is_cooling().then(|| Instant::now() + COOL);
+            next = is_cooling().then(|| Instant::now() + *COOL);
         }
         thread::park_timeout(next.map_or(IDLE / 5, |next| next.saturating_duration_since(Instant::now())));
         if forget(&VOLUMES, Instant::now(), IDLE, || *locked(&WATCHER) = None) {

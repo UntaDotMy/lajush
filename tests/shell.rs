@@ -75,6 +75,8 @@ fn answer(shell: &Path, case: &Value, folder: &Path, limit: Duration) -> Answer 
         command.args(["-c", script]);
     }
     command.env_clear().envs([("PATH", "/usr/bin:/bin"), ("LC_ALL", "C.UTF-8"), ("TZ", "UTC")]).env("HOME", folder).current_dir(folder);
+    let given = case["env"].as_object().into_iter().flatten();
+    command.envs(given.map(|(name, value)| (name, value.as_str().unwrap())));
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // SAFETY: between fork and exec only async-signal-safe calls are made. Descriptors that this process was given are no part of the answers.
     unsafe {
