@@ -39,6 +39,8 @@ pub use platform::async_pipe;
 #[cfg(any(unix, windows))]
 pub(crate) use platform::commands;
 pub(crate) use platform::env;
+#[cfg(unix)]
+pub use platform::env::for_each as for_each_env_var;
 pub use platform::fd;
 pub use platform::input;
 pub(crate) use platform::limits;

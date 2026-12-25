@@ -149,7 +149,7 @@ impl ExportCommand {
                     context
                         .shell
                         .env_mut()
-                        .add(s, variable, EnvironmentScope::Global)?;
+                        .add(s.as_str(), variable, EnvironmentScope::Global)?;
                 }
             }
             brush_core::CommandArg::Assignment(assignment) => {

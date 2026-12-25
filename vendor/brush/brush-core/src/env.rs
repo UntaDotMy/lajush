@@ -977,7 +977,7 @@ impl ShellEnvironment {
     /// * `name` - The name of the variable to add.
     /// * `var` - The variable to add.
     /// * `target_scope` - The scope to add the variable to.
-    pub fn add<N: Into<String>>(
+    pub fn add<N: Into<Arc<str>>>(
         &mut self,
         name: N,
         mut var: ShellVariable,
@@ -988,9 +988,9 @@ impl ShellEnvironment {
         }
 
         let name = name.into();
-        self.had_posix_variable |= name == POSIX_VARIABLE;
-        self.had_nesting_variable |= name == NESTING_VARIABLE;
-        self.had_ignored_files_variable |= name == IGNORED_FILES_VARIABLE;
+        self.had_posix_variable |= *name == *POSIX_VARIABLE;
+        self.had_nesting_variable |= *name == *NESTING_VARIABLE;
+        self.had_ignored_files_variable |= *name == *IGNORED_FILES_VARIABLE;
         let index = self
             .innermost(target_scope)
             .ok_or(error::ErrorKind::MissingScopeForNewVariable)?;
@@ -1004,13 +1004,24 @@ impl ShellEnvironment {
         Ok(())
     }
 
+    /// Makes room for more global variables, so that they're added faster.
+    ///
+    /// # Arguments
+    ///
+    /// * `count` - How many there will be.
+    pub(crate) fn expect_globals(&mut self, count: usize) {
+        if let Some(index) = self.innermost(EnvironmentScope::Global) {
+            self.scopes[index].1.variables.reserve(count);
+        }
+    }
+
     /// Sets a global variable in the environment.
     ///
     /// # Arguments
     ///
     /// * `name` - The name of the variable to set.
     /// * `var` - The variable to set.
-    pub fn set_global<N: Into<String>>(
+    pub fn set_global<N: Into<Arc<str>>>(
         &mut self,
         name: N,
         var: ShellVariable,
@@ -1115,9 +1126,9 @@ impl ShellVariableMap {
     ///
     /// * `name` - The name of the variable to set.
     /// * `var` - The variable to set.
-    pub fn set<N: Into<String>>(&mut self, name: N, var: ShellVariable) -> Option<ShellVariable> {
+    pub fn set<N: Into<Arc<str>>>(&mut self, name: N, var: ShellVariable) -> Option<ShellVariable> {
         let is_exported = var.is_exported();
-        let before = self.variables.insert(name.into().into(), var.into());
+        let before = self.variables.insert(name.into(), var.into());
         let before = before.map(Shared::into_inner);
         if is_exported || before.as_ref().is_some_and(ShellVariable::is_exported) {
             self.change = handed::next_change();

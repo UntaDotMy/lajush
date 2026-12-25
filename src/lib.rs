@@ -32,6 +32,8 @@ pub mod date;
 mod desk;
 mod df;
 pub mod diff;
+#[cfg(target_os = "linux")]
+mod direct;
 pub mod dos2unix;
 mod driver;
 mod du;
@@ -166,7 +168,6 @@ pub mod update;
 pub mod usage;
 pub(crate) mod utf8;
 mod walk;
-mod laps;
 mod ways;
 pub mod wc;
 pub mod websearch;

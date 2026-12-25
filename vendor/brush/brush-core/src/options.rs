@@ -113,6 +113,9 @@ pub struct RuntimeOptions {
     pub enable_debugger: bool,
     /// 'extglob'
     pub extended_globbing: bool,
+    /// Whether that was asked for. Extended patterns count until someone turns them off, for a
+    /// program that turns them on is parsed before it does.
+    pub is_extended_globbing_asked_for: bool,
     /// 'extquote'
     pub extquote: bool,
     /// 'failglob'

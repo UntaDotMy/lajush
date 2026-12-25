@@ -88,6 +88,64 @@ pub(crate) unsafe fn start(
     answer
 }
 
+/// Takes the end of a child. @param child: its number. @param waits: whether to wait for it. @returns how it ended, as the system says it; nothing if it runs or there is no such child.
+pub(crate) fn take_end(child: isize, waits: bool) -> Option<i32> {
+    let mut how = 0_i32;
+    loop {
+        let options = if waits { 0 } else { libc::WNOHANG as usize };
+        let answer = ask(libc::SYS_wait4, [child.cast_unsigned(), (&raw mut how).addr(), options, 0]);
+        if answer != -(libc::EINTR as isize) {
+            return (answer == child).then_some(how);
+        }
+    }
+}
+
+/// Closes every descriptor of this process but two. @param kept: those, or -1.
+pub(crate) fn close_all_but(kept: [c_int; 2]) {
+    /// How many are closed one by one where the system cannot close a range.
+    const MOST: usize = 4096;
+    let mut from = 0;
+    let (low, high) = if kept[0] < kept[1] { (kept[0], kept[1]) } else { (kept[1], kept[0]) };
+    for end in [low, high, c_int::MAX] {
+        let Ok(end) = usize::try_from(end) else { continue };
+        if end > from && ask(libc::SYS_close_range, [from, end - 1, 0]) < 0 {
+            for fd in from..end.min(MOST) {
+                ask(libc::SYS_close, [fd]);
+            }
+        }
+        from = end + 1;
+    }
+}
+
+/// Gives back the memory of this process, which takes the system a while at its end otherwise: all between its variables and its stack, and what it has read of the program, which comes again when it is needed. What is left is enough to ask the system for things, and to become another program.
+/// # Safety: nothing else uses the memory, and the caller never returns, and uses only its own variables and those of the program.
+pub(crate) unsafe fn give_back_memory() {
+    /// The least that is left below the variables of the caller.
+    const STACK: usize = 64 << 20;
+    // SAFETY: the linker has these, and only where they are is asked for.
+    unsafe extern "C" {
+        static __executable_start: u8;
+        static etext: u8;
+        static _end: u8;
+    }
+    let here = 0_u8;
+    let (program, code, variables) = ((&raw const __executable_start).addr(), (&raw const etext).addr(), (&raw const _end).addr());
+    // SAFETY: a plain number.
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(1 << 16);
+    let (from, to) = (variables.next_multiple_of(page), (&raw const here).addr().saturating_sub(STACK) / page * page);
+    if from < to {
+        ask(libc::SYS_munmap, [from, to - from]);
+    }
+    let start = program / page * page;
+    ask(libc::SYS_madvise, [start, code.next_multiple_of(page) - start, libc::MADV_DONTNEED as usize]);
+}
+
+/// Has the system do nothing on a signal, also for the program that this process becomes. @param signal: its number.
+pub(crate) fn ignore(signal: c_int) {
+    let ignored = [libc::SIG_IGN as u64, 0, 0, 0];
+    ask(libc::SYS_rt_sigaction, [signal as usize, ignored.as_ptr().addr(), 0, SET]);
+}
+
 /// Has the system do on a signal what it does unless it is told otherwise. @param signal: its number.
 pub(crate) fn leave_to_system(signal: c_int) {
     let plainly = [0_u64; 4];

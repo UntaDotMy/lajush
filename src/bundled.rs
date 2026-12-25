@@ -37,12 +37,12 @@
 //! SOFTWARE.
 //! ```
 
-use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
+use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Named, ParseArgs, Registration, UsageError};
 use brush_core::commands::{self, CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::results::ExecutionSpawnResult;
 use brush_core::{ExecutionExitCode, ExecutionResult};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
@@ -60,19 +60,26 @@ pub fn registry() -> &'static HashMap<String, BundledFn> {
     REGISTRY.get_or_init(brush_coreutils_builtins::bundled_commands)
 }
 
-/// The bundled commands the shell runs, each in a process of its own: all but [`NATIVE_NAMES`] and those it has a version of.
-/// @param taken: whether the shell has its own version of a command, the same for every shell.
-pub fn shim_names(taken: impl Fn(&str) -> bool) -> &'static HashSet<&'static str> {
-    SHIMS.get_or_init(|| registry().keys().map(String::as_str).filter(|name| !NATIVE_NAMES.contains(name) && !taken(name)).collect())
-}
+/// The bundled commands the shell runs, each in a process of its own: all but [`NATIVE_NAMES`] and those it has a version of. The shells are lajush itself.
+pub(crate) const SHIMS: &Named<crate::engine::Extensions> = &[
+    ("bash", Registration::of::<Shim>().program()),
+    ("csplit", Registration::of::<Shim>().program()),
+    ("dd", Registration::of::<Shim>().program()),
+    ("dircolors", Registration::of::<Shim>().program()),
+    ("factor", Registration::of::<Shim>().program()),
+    ("numfmt", Registration::of::<Shim>().program()),
+    ("pr", Registration::of::<Shim>().program()),
+    ("ptx", Registration::of::<Shim>().program()),
+    ("sh", Registration::of::<Shim>().program()),
+    ("shred", Registration::of::<Shim>().program()),
+    ("sync", Registration::of::<Shim>().program()),
+    ("tsort", Registration::of::<Shim>().program()),
+];
 
 /// Whether the shell starts lajush again for this command, so that it runs in a process of its own. @param name: the command.
 pub(crate) fn is_shim(name: &str) -> bool {
-    crate::bash_cli::SHELL_NAMES.contains(&name) || SHIMS.get().is_some_and(|names| names.contains(name))
+    SHIMS.iter().any(|&(shim, _)| shim == name)
 }
-
-/// What [`shim_names`] found.
-static SHIMS: OnceLock<HashSet<&'static str>> = OnceLock::new();
 
 /// Whether [`dispatch`] runs `name` as a bundled command.
 pub fn is_bundled(name: &str) -> bool {
@@ -296,6 +303,20 @@ mod tests {
         for sub in crate::SUBCOMMANDS {
             assert!(!registry().contains_key(*sub), "subcommand {sub} collides with a bundled command");
         }
+    }
+
+    /// @returns whether the shell runs a command of this name in its own process.
+    /// @param name: the command.
+    fn runs_itself(name: &str) -> bool {
+        crate::engine::COMMANDS.has(name) && !is_shim(name)
+    }
+
+    #[test]
+    fn every_bundled_command_is_known_to_the_shell() {
+        let bundled = registry().keys().map(String::as_str).filter(|name| !NATIVE_NAMES.contains(name) && !runs_itself(name));
+        let mut names: Vec<&str> = bundled.chain(crate::bash_cli::SHELL_NAMES.iter().copied()).collect();
+        names.sort_unstable();
+        assert_eq!(names, SHIMS.iter().map(|&(name, _)| name).collect::<Vec<_>>());
     }
 
     #[test]

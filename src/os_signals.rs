@@ -45,6 +45,12 @@ fn is_ignored(signal: i32) -> bool {
     actions::get(signal) == Some(libc::SIG_IGN)
 }
 
+/// Whether this process was started to ignore `SIGPIPE`.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_pipe_ignored_at_start() -> bool {
+    IGNORED_BEFORE_MAIN.load(Ordering::Acquire) != 0
+}
+
 /// The signals this process was started to ignore: its shell and the programs it runs go on ignoring them.
 pub(crate) fn ignored_at_start() -> Vec<i32> {
     // @param signal: a signal.

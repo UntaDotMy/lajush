@@ -383,6 +383,16 @@ impl TrapHandlerConfig {
             .any(|handler| !handler.command.is_empty())
     }
 
+    /// Returns whether any handler has commands to run that may be due when a program is over, as
+    /// those of the shell's end, of a failure and of signals are.
+    pub(crate) fn has_last_commands(&self) -> bool {
+        self.handlers.iter().any(|(signal, handler)| {
+            !handler.command.is_empty()
+                && !handler.listed_only
+                && !matches!(signal, TrapSignal::Debug | TrapSignal::Return)
+        })
+    }
+
     /// Iterates over the handlers the shell lists, in bash's order; see
     /// [`Self::listed_handler`].
     pub fn iter_handlers(&self) -> impl Iterator<Item = (TrapSignal, &TrapHandler)> {

@@ -82,7 +82,8 @@ pub(crate) fn change_dir<SE: brush_core::ShellExtensions>(
         Some(_) => None,
     };
     let target = if let Some(variable) = variable {
-        let Some(value) = context.shell.env_str(variable) else {
+        let is_set = context.shell.env().is_set(variable);
+        let Some(value) = context.shell.env_str(variable).filter(|_| is_set) else {
             let name = &context.command_name;
             writeln!(context.complaint(), "{name}: {variable} not set")?;
             return Ok(ExecutionResult::general_error());

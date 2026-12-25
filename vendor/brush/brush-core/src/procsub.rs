@@ -145,7 +145,12 @@ pub(crate) fn start<SE: extensions::ShellExtensions>(
     let parent_signals = Arc::clone(shell.signals());
     let task = async move {
         let stderr = child_params.try_stderr(&subshell);
-        let run = commands::run_substitution_command(&mut subshell, child_params, command);
+        let run = commands::run_substitution_command(
+            &mut subshell,
+            child_params,
+            command,
+            crate::interp::InPlace::AtEndRedirected,
+        );
         let result = run.await.unwrap_or_else(|error| {
             subshell.report_error(stderr, &error);
             ExecutionExitCode::from(&error).into()

@@ -126,6 +126,7 @@ struct Request {
 impl Service {
     /// @param stream: accepted connection, the one handle for reading and writing (a clone is inheritable on Windows).
     fn connection(&self, stream: TcpStream) -> io::Result<()> {
+        stream.set_nodelay(true)?;
         let mut stream = BufReader::new(stream);
         while let Some(request) = read_request(&mut stream)? {
             let (status, headers, body) = self.answer(&request);
@@ -462,6 +463,7 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
     Ok(Some(Request { method: method.to_owned(), path, headers, body }))
 }
 
+/// Writes a response in one piece: of two, the second would wait until the client confirms the first, which it puts off for 40 ms.
 /// @param out: connection writer. @param status: HTTP status. @param headers: extra headers. @param body: response body.
 fn write_response(out: &mut impl Write, status: u16, headers: &[(String, String)], body: &[u8]) -> io::Result<()> {
     let reason = match status {
@@ -480,8 +482,9 @@ fn write_response(out: &mut impl Write, status: u16, headers: &[(String, String)
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
-    out.write_all(head.as_bytes())?;
-    out.write_all(body)?;
+    let mut response = head.into_bytes();
+    response.extend_from_slice(body);
+    out.write_all(&response)?;
     out.flush()
 }
 
@@ -502,6 +505,28 @@ mod tests {
         for origin in ["http://example.com", "http://localhost.evil.com", "http://192.168.1.2:80", "null"] {
             assert!(!local_origin(origin), "{origin}");
         }
+    }
+
+    /// What is written, each piece by itself.
+    #[derive(Default)]
+    struct Pieces(Vec<Vec<u8>>);
+
+    impl Write for Pieces {
+        fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+            self.0.push(piece.to_vec());
+            Ok(piece.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_response_is_written_in_one_piece() {
+        let mut out = Pieces::default();
+        write_response(&mut out, 200, &[("A".to_owned(), "b".to_owned())], b"body").unwrap();
+        assert_eq!(out.0, [b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nA: b\r\n\r\nbody".to_vec()]);
     }
 
     #[test]

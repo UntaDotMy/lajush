@@ -31,7 +31,7 @@ pub const VAR: &str = "LAJUSH_STARTUP_TRACE";
 /// Whether tracing is on in this process, read once.
 fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| enabled_from(std::env::var(VAR).ok().as_deref()))
+    *ENABLED.get_or_init(|| enabled_from(crate::config::env_var(VAR).as_deref()))
 }
 
 /// Whether `value` turns tracing on: exactly `"1"`.

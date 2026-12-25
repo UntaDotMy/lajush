@@ -72,11 +72,12 @@ pub(super) struct Whole {
 }
 
 impl Whole {
-    /// What its files hold between them.
-    pub(super) fn digest(&self) -> Digest {
-        let bytes = self.texts.iter().map(|(_, text)| text.bytes.len()).sum();
+    /// What its files hold between them. @returns nothing if that is not there any more.
+    pub(super) fn digest(&self) -> Option<Digest> {
+        let texts: Vec<_> = self.texts.iter().map(|(_, text)| text.look()).collect::<Option<_>>()?;
+        let bytes = texts.iter().map(|text| text.len()).sum();
         let used = self.texts.iter().map(|(_, text)| text.used.load(Relaxed)).max().unwrap_or(0);
-        Digest { sign: Sign::of(bytes, self.texts.iter().map(|(_, text)| text.bytes())), bytes, used: used.into() }
+        Some(Digest { sign: Sign::of(bytes, texts.iter().map(|text| &**text)), bytes, used: used.into() })
     }
 }
 

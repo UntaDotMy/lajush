@@ -636,6 +636,104 @@ fn a_killed_run_leaves_nothing_running() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The same at any moment of the start of a program that needs no shell: its guard is there before it is, and hears of the end of the run however early that comes.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_run_killed_at_its_start_leaves_no_program() {
+    // @returns the processes that have a number of seconds of this test's own among their arguments.
+    let left = || -> Vec<String> {
+        let own = format!("7{:07}", std::process::id());
+        // @param process: one of them.
+        let args = |process: std::fs::DirEntry| std::fs::read_to_string(process.path().join("cmdline")).ok();
+        std::fs::read_dir("/proc").unwrap().flatten().filter_map(args).filter(|args| args.contains(&own)).collect()
+    };
+    let sleep = format!("/bin/sleep 7{:07}", std::process::id());
+    let two = format!("/bin/sh -c \"{sleep} & {sleep}; :\"");
+    for round in 0..240_u64 {
+        let args = [["run", &sleep], ["run", &two], ["run_batch", &sleep]][round as usize % 3];
+        let mut child = lajush().args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("run lajush");
+        std::thread::sleep(Duration::from_micros(round * 10));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    let start = Instant::now();
+    while !left().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(5), "outlived their runs: {:?}", left());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A command that is only a program starts without a shell, and nothing tells the program or the caller so. An assignment in front of the same command has the shell start it.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_program_alone_starts_as_a_shell_starts_it() {
+    let dir = std::env::temp_dir().join(format!("lajush_parity_alone_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("real")).unwrap();
+    std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+    let link = dir.join("link");
+    let link = link.to_str().unwrap();
+    let environments: &[&[(&str, &str)]] = &[
+        &[],
+        &[("PWD", link), ("OLDPWD", "/")],
+        &[("PWD", "/"), ("OLDPWD", "/no/such")],
+        &[("OLDPWD", ""), ("SHLVL", "7")],
+        &[("SHLVL", "x"), ("PS1", "a"), ("PS4", "b")],
+        &[("SHLVL", "-3"), ("_", "x"), ("a-b", "1"), ("1a", "")],
+        &[("SHLVL", "999")],
+        &[("SHLVL", "5000")],
+        &[("BASH_FUNC_x%%", "() { echo hi; }"), ("IFS", ":")],
+        &[("UID", "7"), ("HOSTNAME", "h"), ("TERM", ""), ("OPTIND", "3")],
+        &[("PATH", "")],
+        &[("PATH", "/no/such:/usr/bin:/bin")],
+    ];
+    let commands = [
+        "/usr/bin/env",
+        "/bin/sh -c 'echo $PPID | grep -c .; cat; echo no >&2; exit 3'",
+        "/bin/sh -c 'kill -TERM $$'",
+        "/bin/sh -c 'kill -SEGV $$'",
+        "/bin/sh -c 'ls -l /proc/self/fd | grep -c /dev; grep ^Sig[BI] /proc/self/status'",
+        "/bin/no-such-program 'a b'",
+        "no-such-program-either",
+        "/usr/bin",
+        "./env",
+        "dash -c 'echo \"$0\" \"$@\"' x 'a  b' \"c\"d ü",
+    ];
+    for environment in environments {
+        for command in commands {
+            for way in [&["run"][..], &["bash", "-c"], &["run_batch"]] {
+                // @param command: what to run.
+                let ran = |command: String| {
+                    let mut child = lajush()
+                        .args(way)
+                        .arg(command)
+                        .current_dir(link)
+                        .env_clear()
+                        .env("PATH", "/usr/bin:/bin")
+                        .envs(environment.iter().copied())
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .expect("run lajush");
+                    let _ = child.stdin.take().unwrap().write_all(b"given\n");
+                    let ran = child.wait_with_output().unwrap();
+                    // @param bytes: what was written.
+                    let plain = |bytes: &[u8]| {
+                        String::from_utf8_lossy(&normalized(bytes))
+                            .lines()
+                            .filter(|line| !line.starts_with("[1] "))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    (ran.status, plain(&ran.stdout), plain(&ran.stderr))
+                };
+                assert_eq!(ran(command.to_owned()), ran(format!("x=; {command}")), "{way:?} {command:?} with {environment:?}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `lajush run_batch` has two ways on Linux, and both give the same reply: what each command wrote, how it ended, which ones were not run, and what is cut or summarised.
 #[cfg(target_os = "linux")]
 #[test]

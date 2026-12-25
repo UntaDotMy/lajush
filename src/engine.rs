@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use brush_builtins::ShellBuilderExt;
-use brush_core::builtins::{Builtin, Registration};
+use brush_core::builtins::{Builtin, Named, Registration, Table};
 use brush_core::extensions::ShellExtensionsImpl;
 
 use crate::bundled;
@@ -154,6 +153,12 @@ pub async fn new_shell_with_spawner(spawner: crate::spawner::ShellTaskSpawner) -
     new_named_shell_with_spawner(None, Vec::new(), spawner).await
 }
 
+/// The shell of a copy of this process: see [`crate::forked`]. @param spawner: admits its tasks.
+#[cfg(target_os = "linux")]
+pub(crate) async fn new_copy_shell(spawner: crate::spawner::ShellTaskSpawner) -> Result<Shell, brush_core::Error> {
+    build_shell(None, Vec::new(), false, spawner, crate::psub::Launcher::of_copy(), LajushErrorFormatter::new(false)).await
+}
+
 /// The MCP core's in-process shell template: tasks admitted by `spawner`, programs started through `launcher` (which contains them), and the worker's passed-stdin variable removed from the shell's environment, as the worker removed it from its own before any command could see it. The core process's environment itself is left alone: other engines and the server still read it. @param spawner: admits its tasks. @param launcher: starts its programs.
 pub(crate) async fn new_core_shell(
     spawner: crate::spawner::ShellTaskSpawner,
@@ -226,11 +231,151 @@ pub async fn new_named_shell_with_spawner(
 }
 
 /// A command that bash runs as a program.
-fn program<B: Builtin<Extensions> + Send>() -> Registration<Extensions> {
+const fn program<B: Builtin<Extensions> + Send>() -> Registration<Extensions> {
     Registration::of::<crate::background::Program<B>>().program()
 }
 
-/// Builds a shell with every built-in command registered: those that run in this process first, for the bundled ones only fill the names still free.
+/// The commands that lajush has in place of the engine's.
+const JOBS: &Named<Extensions> = &[
+    ("bg", Registration::of::<crate::jobs::Bg>()),
+    ("disown", Registration::of::<crate::jobs::Disown>()),
+    ("fg", Registration::of::<crate::jobs::Fg>()),
+    ("jobs", Registration::of::<crate::jobs::Jobs>()),
+    ("kill", Registration::of::<crate::kill::Kill>()),
+    ("logout", Registration::of::<crate::jobs::Logout>()),
+    ("suspend", Registration::of::<crate::jobs::Suspend>()),
+    ("wait", Registration::of::<crate::jobs::Wait>()),
+];
+
+/// The programs that lajush runs itself.
+const PROGRAMS: &Named<Extensions> = &[
+    ("arch", program::<crate::uname::Arch>()),
+    ("awk", program::<crate::awk::Awk>()),
+    ("b2sum", program::<crate::text::sums::B2Sum>()),
+    ("base32", program::<crate::text::basenc::Base32>()),
+    ("base64", program::<crate::text::basenc::Base64>()),
+    ("basename", program::<crate::pathname::Basename>()),
+    ("basenc", program::<crate::text::basenc::Basenc>()),
+    ("bunzip2", program::<crate::gzip::Bunzip2>()),
+    ("bzcat", program::<crate::gzip::Bzcat>()),
+    ("bzip2", program::<crate::gzip::Bzip2>()),
+    ("cat", program::<crate::cat::Cat>()),
+    #[cfg(windows)]
+    ("chmod", program::<crate::chmod::Chmod>()),
+    #[cfg(windows)]
+    ("chown", program::<crate::chmod::Chown>()),
+    ("cksum", program::<crate::text::sums::Cksum>()),
+    ("cmp", program::<crate::cmp::Cmp>()),
+    ("column", program::<crate::column::Column>()),
+    ("comm", program::<crate::text::comm::Comm>()),
+    ("cp", program::<crate::cp::Cp>()),
+    ("cut", program::<crate::cut::Cut>()),
+    ("cygpath", program::<crate::cygpath::Cygpath>()),
+    ("date", program::<crate::date::Date>()),
+    ("df", program::<crate::df::Df>()),
+    ("diff", program::<crate::diff::Diff>()),
+    ("dir", program::<crate::ls::Ls>()),
+    ("dirname", program::<crate::pathname::Dirname>()),
+    ("dos2unix", program::<crate::dos2unix::Dos2unix>()),
+    ("du", program::<crate::du::Du>()),
+    ("egrep", program::<crate::grep::Grep>()),
+    ("env", program::<crate::env::Env>().making_way(crate::env::successor)),
+    ("expand", program::<crate::text::tabs::Expand>()),
+    ("expr", program::<crate::text::expr::Expr>()),
+    ("fd", program::<crate::fd::Fd>()),
+    ("fetch", program::<crate::fetch::Fetch>()),
+    ("fgrep", program::<crate::grep::Grep>()),
+    ("file", program::<crate::file::FileKind>()),
+    ("find", program::<crate::find::Find>()),
+    ("fmt", program::<crate::text::fmt::Fmt>()),
+    ("fold", program::<crate::text::fold::Fold>()),
+    ("grep", program::<crate::grep::Grep>()),
+    ("gunzip", program::<crate::gzip::Gunzip>()),
+    ("gzip", program::<crate::gzip::Gzip>()),
+    ("head", program::<crate::head::Head>()),
+    ("iconv", program::<crate::iconv::Iconv>()),
+    ("join", program::<crate::text::join::Join>()),
+    ("jq", program::<crate::jq::Jq>()),
+    #[cfg(windows)]
+    ("killall", program::<crate::pgrep::Killall>()),
+    ("link", program::<crate::ln::Link>()),
+    ("ln", program::<crate::ln::Ln>()),
+    ("ls", program::<crate::ls::Ls>()),
+    ("md5sum", program::<crate::text::sums::Md5Sum>()),
+    ("mkdir", program::<crate::mkdir::Mkdir>()),
+    ("mktemp", program::<crate::mktemp::Mktemp>()),
+    ("mv", program::<crate::mv::Mv>()),
+    ("nl", program::<crate::text::nl::Nl>()),
+    ("nohup", program::<crate::nohup::Nohup>().making_way(crate::nohup::successor)),
+    ("nproc", program::<crate::uname::Nproc>()),
+    ("od", program::<crate::text::od::Od>()),
+    ("paste", program::<crate::text::paste::Paste>()),
+    ("patch", program::<crate::patch::Patch>()),
+    ("peek", program::<crate::peek::Peek>()),
+    #[cfg(windows)]
+    ("pgrep", program::<crate::pgrep::Pgrep>()),
+    #[cfg(windows)]
+    ("pkill", program::<crate::pgrep::Pkill>()),
+    ("printenv", program::<crate::env::PrintEnv>()),
+    #[cfg(windows)]
+    ("ps", program::<crate::ps::Ps>()),
+    ("readlink", program::<crate::realpath::Readlink>()),
+    ("realpath", program::<crate::realpath::Realpath>()),
+    ("rev", program::<crate::rev::Rev>()),
+    ("rg", program::<crate::rg::Rg>()),
+    ("rm", program::<crate::rm::Rm>()),
+    ("rmdir", program::<crate::rm::Rmdir>()),
+    ("sed", program::<crate::sed::Sed>()),
+    ("seq", program::<crate::seq::Seq>()),
+    ("sha1sum", program::<crate::text::sums::Sha1Sum>()),
+    ("sha224sum", program::<crate::text::sums::Sha224Sum>()),
+    ("sha256sum", program::<crate::text::sums::Sha256Sum>()),
+    ("sha384sum", program::<crate::text::sums::Sha384Sum>()),
+    ("sha512sum", program::<crate::text::sums::Sha512Sum>()),
+    ("shuf", program::<crate::text::shuf::Shuf>()),
+    ("sleep", program::<crate::sleep::Sleep>()),
+    ("sort", program::<crate::sort::Sort>()),
+    ("split", program::<crate::text::split::Split>()),
+    ("stat", program::<crate::stat::StatCmd>()),
+    ("strings", program::<crate::strings::Strings>()),
+    ("sum", program::<crate::text::sum::Sum>()),
+    ("tac", program::<crate::text::tac::Tac>()),
+    ("tail", program::<crate::tail::Tail>()),
+    ("tar", program::<crate::tar::Tar>()),
+    ("tee", program::<crate::text::tee::Tee>()),
+    ("timeout", program::<crate::timeout::Timeout>()),
+    ("touch", program::<crate::touch::Touch>()),
+    ("tr", program::<crate::tr::Tr>()),
+    ("tree", program::<crate::tree::Tree>()),
+    ("truncate", program::<crate::text::truncate::Truncate>()),
+    ("uname", program::<crate::uname::Uname>()),
+    ("unexpand", program::<crate::text::tabs::Unexpand>()),
+    ("uniq", program::<crate::uniq::Uniq>()),
+    ("unix2dos", program::<crate::dos2unix::Unix2dos>()),
+    ("unlink", program::<crate::rm::Unlink>()),
+    ("unxz", program::<crate::gzip::Unxz>()),
+    ("unzip", program::<crate::unzip::Unzip>()),
+    ("vdir", program::<crate::ls::Ls>()),
+    ("wc", program::<crate::wc::Wc>()),
+    ("websearch", program::<crate::websearch::Websearch>()),
+    ("which", program::<crate::which::Which>()),
+    ("xargs", program::<crate::xargs::Xargs>()),
+    ("xxd", program::<crate::xxd::Xxd>()),
+    ("xz", program::<crate::gzip::Xz>()),
+    ("xzcat", program::<crate::gzip::Xzcat>()),
+    ("yes", program::<crate::text::yes::Yes>()),
+    ("yq", program::<crate::jq::Yq>()),
+    ("zcat", program::<crate::gzip::Zcat>()),
+    ("zip", program::<crate::zip::Zip>()),
+];
+
+/// Every command of a shell that is no program of the system: first those that run in this process, then the ones it starts lajush again for.
+pub(crate) static COMMANDS: Table<Extensions> = {
+    type Engine = brush_builtins::Builtins<Extensions>;
+    Table::of(&[JOBS, Engine::SPECIAL, Engine::PLAIN, Engine::BASH, PROGRAMS, bundled::SHIMS])
+};
+
+/// Builds a shell with [`COMMANDS`].
 /// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param is_interactive: whether it is one that `bash -i` starts; @param spawner: admits its tasks; @param launcher: starts its programs; @param formatter: words its errors.
 async fn build_shell(
     name: Option<String>,
@@ -241,8 +386,8 @@ async fn build_shell(
     formatter: LajushErrorFormatter,
 ) -> Result<Shell, brush_core::Error> {
     brush_core::regex::find_with(crate::conditional::find);
-    let mut shell = brush_core::Shell::builder_with_extensions::<Extensions>()
-        .default_builtins(brush_builtins::BuiltinSet::BashMode)
+    let shell = brush_core::Shell::builder_with_extensions::<Extensions>()
+        .builtin_table(&COMMANDS)
         .shell_name(name.unwrap_or_else(|| "bash".to_owned()))
         .shell_args(args)
         .interactive(is_interactive)
@@ -254,139 +399,6 @@ async fn build_shell(
         .build()
         .await?;
     crate::startup_trace::mark("shell-brush-built");
-    let builtins = shell.builtins_mut();
-    builtins.register_if_absent("basename", program::<crate::pathname::Basename>());
-    builtins.register_if_absent("cat", program::<crate::cat::Cat>());
-    builtins.register_if_absent("dirname", program::<crate::pathname::Dirname>());
-    builtins.register_if_absent("cut", program::<crate::cut::Cut>());
-    builtins.register_if_absent("head", program::<crate::head::Head>());
-    builtins.register_if_absent("grep", program::<crate::grep::Grep>());
-    builtins.register_if_absent("egrep", program::<crate::grep::Grep>());
-    builtins.register_if_absent("fgrep", program::<crate::grep::Grep>());
-    builtins.register_if_absent("sort", program::<crate::sort::Sort>());
-    for name in ["ls", "dir", "vdir"] {
-        builtins.register_if_absent(name, program::<crate::ls::Ls>());
-    }
-    builtins.register_if_absent("sed", program::<crate::sed::Sed>());
-    builtins.register_if_absent("seq", program::<crate::seq::Seq>());
-    builtins.register_if_absent("tail", program::<crate::tail::Tail>());
-    builtins.register_if_absent("tr", program::<crate::tr::Tr>());
-    builtins.register_if_absent("uniq", program::<crate::uniq::Uniq>());
-    builtins.register_if_absent("wc", program::<crate::wc::Wc>());
-    builtins.register_if_absent("find", program::<crate::find::Find>());
-    builtins.register_if_absent("timeout", program::<crate::timeout::Timeout>());
-    builtins.register_if_absent("touch", program::<crate::touch::Touch>());
-    builtins.register_if_absent("date", program::<crate::date::Date>());
-    builtins.register_if_absent("realpath", program::<crate::realpath::Realpath>());
-    builtins.register_if_absent("readlink", program::<crate::realpath::Readlink>());
-    builtins.register_if_absent("mktemp", program::<crate::mktemp::Mktemp>());
-    builtins.register_if_absent("rm", program::<crate::rm::Rm>());
-    builtins.register_if_absent("rmdir", program::<crate::rm::Rmdir>());
-    builtins.register_if_absent("unlink", program::<crate::rm::Unlink>());
-    builtins.register_if_absent("ln", program::<crate::ln::Ln>());
-    builtins.register_if_absent("cp", program::<crate::cp::Cp>());
-    builtins.register_if_absent("df", program::<crate::df::Df>());
-    builtins.register_if_absent("du", program::<crate::du::Du>());
-    builtins.register_if_absent("mv", program::<crate::mv::Mv>());
-    builtins.register_if_absent("link", program::<crate::ln::Link>());
-    builtins.register_if_absent("mkdir", program::<crate::mkdir::Mkdir>());
-    builtins.register_if_absent("awk", program::<crate::awk::Awk>());
-    builtins.register_if_absent("rev", program::<crate::rev::Rev>());
-    builtins.register_if_absent("comm", program::<crate::text::comm::Comm>());
-    builtins.register_if_absent("expand", program::<crate::text::tabs::Expand>());
-    builtins.register_if_absent("expr", program::<crate::text::expr::Expr>());
-    builtins.register_if_absent("fold", program::<crate::text::fold::Fold>());
-    builtins.register_if_absent("join", program::<crate::text::join::Join>());
-    builtins.register_if_absent("nl", program::<crate::text::nl::Nl>());
-    builtins.register_if_absent("od", program::<crate::text::od::Od>());
-    builtins.register_if_absent("paste", program::<crate::text::paste::Paste>());
-    builtins.register_if_absent("shuf", program::<crate::text::shuf::Shuf>());
-    builtins.register_if_absent("base32", program::<crate::text::basenc::Base32>());
-    builtins.register_if_absent("base64", program::<crate::text::basenc::Base64>());
-    builtins.register_if_absent("basenc", program::<crate::text::basenc::Basenc>());
-    builtins.register_if_absent("fmt", program::<crate::text::fmt::Fmt>());
-    builtins.register_if_absent("sleep", program::<crate::sleep::Sleep>());
-    builtins.register_if_absent("split", program::<crate::text::split::Split>());
-    builtins.register_if_absent("sum", program::<crate::text::sum::Sum>());
-    builtins.register_if_absent("md5sum", program::<crate::text::sums::Md5Sum>());
-    builtins.register_if_absent("sha1sum", program::<crate::text::sums::Sha1Sum>());
-    builtins.register_if_absent("sha224sum", program::<crate::text::sums::Sha224Sum>());
-    builtins.register_if_absent("sha256sum", program::<crate::text::sums::Sha256Sum>());
-    builtins.register_if_absent("sha384sum", program::<crate::text::sums::Sha384Sum>());
-    builtins.register_if_absent("sha512sum", program::<crate::text::sums::Sha512Sum>());
-    builtins.register_if_absent("b2sum", program::<crate::text::sums::B2Sum>());
-    builtins.register_if_absent("cksum", program::<crate::text::sums::Cksum>());
-    builtins.register_if_absent("tac", program::<crate::text::tac::Tac>());
-    builtins.register_if_absent("tee", program::<crate::text::tee::Tee>());
-    builtins.register_if_absent("truncate", program::<crate::text::truncate::Truncate>());
-    builtins.register_if_absent("unexpand", program::<crate::text::tabs::Unexpand>());
-    builtins.register_if_absent("yes", program::<crate::text::yes::Yes>());
-    builtins.register_if_absent("strings", program::<crate::strings::Strings>());
-    builtins.register_if_absent("cygpath", program::<crate::cygpath::Cygpath>());
-    builtins.register_if_absent("xxd", program::<crate::xxd::Xxd>());
-    builtins.register_if_absent("column", program::<crate::column::Column>());
-    builtins.register_if_absent("file", program::<crate::file::FileKind>());
-    builtins.register_if_absent("stat", program::<crate::stat::StatCmd>());
-    builtins.register_if_absent("cmp", program::<crate::cmp::Cmp>());
-    builtins.register_if_absent("which", program::<crate::which::Which>());
-    builtins.register_if_absent("xargs", program::<crate::xargs::Xargs>());
-    builtins.register_if_absent("env", program::<crate::env::Env>().making_way(crate::env::successor));
-    builtins.register_if_absent("nohup", program::<crate::nohup::Nohup>().making_way(crate::nohup::successor));
-    builtins.register_if_absent("printenv", program::<crate::env::PrintEnv>());
-    builtins.register_if_absent("uname", program::<crate::uname::Uname>());
-    builtins.register_if_absent("arch", program::<crate::uname::Arch>());
-    builtins.register_if_absent("nproc", program::<crate::uname::Nproc>());
-    builtins.register_if_absent("diff", program::<crate::diff::Diff>());
-    builtins.register_if_absent("rg", program::<crate::rg::Rg>());
-    #[cfg(windows)]
-    builtins.register_if_absent("ps", program::<crate::ps::Ps>());
-    builtins.register("disown", Registration::of::<crate::jobs::Disown>());
-    builtins.register("jobs", Registration::of::<crate::jobs::Jobs>());
-    builtins.register("kill", Registration::of::<crate::kill::Kill>());
-    builtins.register("logout", Registration::of::<crate::jobs::Logout>());
-    builtins.register("suspend", Registration::of::<crate::jobs::Suspend>());
-    builtins.register("wait", Registration::of::<crate::jobs::Wait>());
-    builtins.register("fg", Registration::of::<crate::jobs::Fg>());
-    builtins.register("bg", Registration::of::<crate::jobs::Bg>());
-    #[cfg(windows)]
-    builtins.register_if_absent("pgrep", program::<crate::pgrep::Pgrep>());
-    #[cfg(windows)]
-    builtins.register_if_absent("pkill", program::<crate::pgrep::Pkill>());
-    #[cfg(windows)]
-    builtins.register_if_absent("killall", program::<crate::pgrep::Killall>());
-    builtins.register_if_absent("patch", program::<crate::patch::Patch>());
-    builtins.register_if_absent("unzip", program::<crate::unzip::Unzip>());
-    builtins.register_if_absent("jq", program::<crate::jq::Jq>());
-    builtins.register_if_absent("yq", program::<crate::jq::Yq>());
-    builtins.register_if_absent("zip", program::<crate::zip::Zip>());
-    builtins.register_if_absent("fd", program::<crate::fd::Fd>());
-    builtins.register_if_absent("gzip", program::<crate::gzip::Gzip>());
-    builtins.register_if_absent("tree", program::<crate::tree::Tree>());
-    #[cfg(windows)]
-    builtins.register_if_absent("chmod", program::<crate::chmod::Chmod>());
-    #[cfg(windows)]
-    builtins.register_if_absent("chown", program::<crate::chmod::Chown>());
-    builtins.register_if_absent("gunzip", program::<crate::gzip::Gunzip>());
-    builtins.register_if_absent("zcat", program::<crate::gzip::Zcat>());
-    builtins.register_if_absent("xz", program::<crate::gzip::Xz>());
-    builtins.register_if_absent("unxz", program::<crate::gzip::Unxz>());
-    builtins.register_if_absent("xzcat", program::<crate::gzip::Xzcat>());
-    builtins.register_if_absent("bzip2", program::<crate::gzip::Bzip2>());
-    builtins.register_if_absent("bunzip2", program::<crate::gzip::Bunzip2>());
-    builtins.register_if_absent("bzcat", program::<crate::gzip::Bzcat>());
-    builtins.register_if_absent("tar", program::<crate::tar::Tar>());
-    builtins.register_if_absent("iconv", program::<crate::iconv::Iconv>());
-    builtins.register_if_absent("dos2unix", program::<crate::dos2unix::Dos2unix>());
-    builtins.register_if_absent("unix2dos", program::<crate::dos2unix::Unix2dos>());
-    for &name in crate::bash_cli::SHELL_NAMES {
-        builtins.register_if_absent(name, program::<crate::bundled::Shim>());
-    }
-    builtins.register_if_absent("fetch", program::<crate::fetch::Fetch>());
-    builtins.register_if_absent("peek", program::<crate::peek::Peek>());
-    builtins.register_if_absent("websearch", program::<crate::websearch::Websearch>());
-    for name in bundled::shim_names(|name| builtins.get(name).is_some()) {
-        builtins.register(*name, program::<bundled::Shim>());
-    }
     crate::startup_trace::mark("shell-registered");
     Ok(shell)
 }

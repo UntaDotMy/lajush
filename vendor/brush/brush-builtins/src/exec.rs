@@ -172,8 +172,9 @@ impl ExecCommand {
         let has_options =
             self.empty_environment || self.exec_as_login || self.name_for_argv0.is_some();
         let launcher = context.shell.process_launcher();
-        let replaces =
-            !context.shell.is_subshell() && launcher.replaces_process() && !launcher.has_work();
+        let gives_way =
+            !context.shell.is_subshell() && launcher.gives_way() && !launcher.has_work();
+        let replaces = gives_way && launcher.replaces_process();
         let is_builtin = !SHELL_ONLY.contains(&name)
             && context
                 .shell
@@ -185,6 +186,9 @@ impl ExecCommand {
         let program = context.shell.resolve_external_command(name);
         let Some(program) = program.filter(|_| !is_builtin || replaces || has_options) else {
             if is_builtin {
+                if !context.shell.is_in_parentheses() {
+                    context.shell.count_no_level(true)?;
+                }
                 return self.run_builtin(context).await.map(Ran::Done);
             }
             return Ok(if name.contains('/') {
@@ -199,20 +203,24 @@ impl ExecCommand {
             argv0 = Cow::Owned(std::format!("-{argv0}"));
         }
 
+        if !self.empty_environment && !context.shell.is_in_parentheses() {
+            context.shell.count_no_level(true)?;
+        }
         let mut request = self.request(context, &program, &argv0);
         let mut is_script = false;
         let refusal = loop {
             let launcher = context.shell.process_launcher();
-            let error = if replaces {
-                launcher.exec(request)
+            let started = if gives_way {
+                launcher.give_way(request, context.shell.command_text(), true)
             } else {
-                match launcher.spawn(request) {
-                    Ok(child) => {
-                        let started = brush_core::ExecutionSpawnResult::StartedProcess(child);
-                        return Ok(Ran::Done(started.wait().await?.into()));
-                    }
-                    Err(error) => error,
+                launcher.spawn(request)
+            };
+            let error = match started {
+                Ok(child) => {
+                    let started = brush_core::ExecutionSpawnResult::StartedProcess(child);
+                    return Ok(Ran::Done(started.wait().await?.into()));
                 }
+                Err(error) => error,
             };
             if is_script {
                 break Refusal {

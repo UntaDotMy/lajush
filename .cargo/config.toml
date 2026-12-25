@@ -14,4 +14,6 @@ rustdocflags = ["-C", "relocation-model=static"]
 [env]
 CC_aarch64_unknown_linux_musl = "musl-gcc"
 CC_x86_64_unknown_linux_musl = "musl-gcc"
+CFLAGS_aarch64_unknown_linux_musl = "-DBORINGSSL_NO_STATIC_INITIALIZER"
+CFLAGS_x86_64_unknown_linux_musl = "-DBORINGSSL_NO_STATIC_INITIALIZER"
 PCRE2_SYS_STATIC = "1"

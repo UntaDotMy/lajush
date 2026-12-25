@@ -94,6 +94,17 @@ impl<SE: extensions::ShellExtensions, S: shell_builder::State> ShellBuilder<SE, 
         self
     }
 
+    /// Has the shell start with the builtins of a table, instead of any registered so far.
+    ///
+    /// # Arguments
+    ///
+    /// * `table` - The table.
+    #[must_use]
+    pub fn builtin_table(mut self, table: &'static builtins::Table<SE>) -> Self {
+        self.builtins = builtins::Registry::of(table);
+        self
+    }
+
     /// Registers each builtin under its name, in turn, replacing any registered
     /// under it (see [`builtins::Registry::register`]).
     pub fn builtins(
@@ -266,6 +277,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             status_when_ended: None,
             has_logged_out: false,
             is_starting: false,
+            is_in_parentheses: false,
             status_before_trap: None,
             open_files: openfiles::OpenFiles::default(),
             working_dir: PathBuf::default(),

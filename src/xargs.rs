@@ -462,7 +462,7 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
             }
             let mut value = ShellVariable::new(ShellValue::String(slot.to_string()));
             value.export();
-            let _ = shell.env_mut().set_global(name, value);
+            let _ = shell.env_mut().set_global(name.as_str(), value);
         }
         let mut work =
             if self.processes || self.most == 1 { here(shell, self.params.clone(), words) } else { self.on_a_thread(shell, words) };

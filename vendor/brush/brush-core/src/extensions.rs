@@ -165,6 +165,32 @@ pub trait ProcessLauncher: Clone + Default + Send + Sync + 'static {
         true
     }
 
+    /// Returns whether the last program that the shell runs may take the shell's place in its
+    /// process, through [`Self::give_way`]. By default it may where [`Self::exec`] replaces it.
+    fn gives_way(&self) -> bool {
+        self.replaces_process()
+    }
+
+    /// Has the last program that the shell runs take the shell's place. The error is why it
+    /// couldn't; a process means that it was started as a child instead. By default this is
+    /// [`Self::exec`].
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - The program.
+    /// * `command` - The command that runs it.
+    /// * `is_asked` - Whether that is `exec`, which asks for the shell's place. A host may also
+    ///   start a program that merely is the last one as a child.
+    fn give_way(
+        &self,
+        request: LaunchRequest,
+        command: &str,
+        is_asked: bool,
+    ) -> Result<ChildProcess, std::io::Error> {
+        let _ = (command, is_asked);
+        Err(self.exec(request))
+    }
+
     /// Returns whether the shell's process has work that would end with it, such as a process
     /// substitution: `exec` then runs its program as a child, too. By default it has none.
     fn has_work(&self) -> bool {

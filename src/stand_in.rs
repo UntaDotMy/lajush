@@ -167,6 +167,11 @@ pub(crate) fn is_one(pid: u32) -> bool {
         .any(|room| room.facts.is_there.load(Ordering::Acquire) != 0 && room.facts.pid.load(Ordering::Acquire) == pid.cast_signed())
 }
 
+/// Whether any of them still uses this process's memory.
+pub(crate) fn is_any_there() -> bool {
+    locked(&TAKEN).iter().chain(locked(&FREE).iter()).any(|room| room.facts.is_there.load(Ordering::Acquire) != 0)
+}
+
 /// Takes the end of one of them, which leaves nothing of it. If something ended it before what it stands for was over, that is ended the same way. @param _signal: [`ENDED`]. @param info: which it was, and what ended it.
 extern "C" fn collect(_signal: libc::c_int, info: *const libc::siginfo_t) {
     // SAFETY: the system gives the handler a valid one, about a child that has ended.

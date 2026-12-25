@@ -177,3 +177,17 @@ pub const fn with_real_parents(
 ) -> std::path::PathBuf {
     path
 }
+
+/// Returns the given path if it's one of the names of a directory. Here a path names it in a way
+/// of its own, which the shell doesn't take from others.
+///
+/// # Arguments
+///
+/// * `_given` - The path.
+/// * `_dir` - The directory.
+pub(crate) const fn same_dir_by_name(
+    _given: &std::path::Path,
+    _dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    None
+}

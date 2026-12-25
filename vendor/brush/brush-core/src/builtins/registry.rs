@@ -1,9 +1,120 @@
 //! The builtins registered with a shell.
 
+use std::collections::HashSet;
+
 use super::Registration;
 use crate::env::NameMap;
 use crate::extensions;
 use crate::shared::Shared;
+
+/// Builtins with their names.
+pub type Named<SE> = [(&'static str, Registration<SE>)];
+
+/// The places of a [`Table`], a power of two and several times as many as it has builtins.
+const PLACES: usize = 1 << 10;
+
+/// Builtins by name that a shell can start with at once, as all about them is worked out while
+/// the program is compiled: see [`crate::ShellBuilder::builtin_table`].
+pub struct Table<SE: extensions::ShellExtensions> {
+    lists: &'static [&'static Named<SE>],
+    /// Where each builtin is: the number of its list, and its own in there from 1 on.
+    places: [(u8, u8); PLACES],
+}
+
+impl<SE: extensions::ShellExtensions> Table<SE> {
+    /// Returns the table of the builtins in some lists. Of those with the same name, it has the
+    /// first.
+    ///
+    /// # Arguments
+    ///
+    /// * `lists` - The lists, each with fewer than 256 builtins.
+    #[must_use]
+    pub const fn of(lists: &'static [&'static Named<SE>]) -> Self {
+        let mut places = [(0, 0); PLACES];
+        let mut list = 0;
+        while list < lists.len() {
+            let mut at = 0;
+            while at < lists[list].len() {
+                let name = lists[list][at].0;
+                at += 1;
+                let place = Self::place(lists, &places, name);
+                if places[place].1 == 0 {
+                    assert!(list < 256 && at < 256, "a list is too long");
+                    #[expect(clippy::cast_possible_truncation, reason = "it's been looked at")]
+                    let found = (list as u8, at as u8);
+                    places[place] = found;
+                }
+            }
+            list += 1;
+        }
+        Self { lists, places }
+    }
+
+    /// Returns the place that a name has, or that it would get.
+    ///
+    /// # Arguments
+    ///
+    /// * `lists` - The lists of builtins.
+    /// * `places` - Where they are.
+    /// * `name` - The name.
+    const fn place(lists: &[&Named<SE>], places: &[(u8, u8); PLACES], name: &str) -> usize {
+        let name = name.as_bytes();
+        let mut place = 0;
+        let mut at = 0;
+        while at < name.len() {
+            place = (place * 31 + name[at] as usize) % PLACES;
+            at += 1;
+        }
+        while let (list, number @ 1..) = places[place]
+            && !is_same(lists[list as usize][number as usize - 1].0.as_bytes(), name)
+        {
+            place = (place + 1) % PLACES;
+        }
+        place
+    }
+
+    /// Returns whether there is a builtin of a name.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    #[must_use]
+    pub fn has(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// Returns the builtin of a name, if there is one.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    fn get(&self, name: &str) -> Option<&'static Registration<SE>> {
+        let (list, number) = self.places[Self::place(self.lists, &self.places, name)];
+        let at = usize::from(number).checked_sub(1)?;
+        let (_, registration) = self.lists.get(usize::from(list))?.get(at)?;
+        Some(registration)
+    }
+}
+
+/// Returns whether two names are the same.
+///
+/// # Arguments
+///
+/// * `one` - The one.
+/// * `other` - The other.
+const fn is_same(one: &[u8], other: &[u8]) -> bool {
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < one.len() {
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
 
 /// The builtins registered with a shell, by name; see
 /// [`Shell::builtins`](crate::Shell::builtins) and
@@ -15,18 +126,35 @@ use crate::shared::Shared;
 /// change the other.
 #[derive(Clone)]
 pub struct Registry<SE: extensions::ShellExtensions> {
+    /// Those the shell started with.
+    table: Option<&'static Table<SE>>,
+    /// Those registered or changed since, which go before.
     registrations: Shared<NameMap<Registration<SE>>>,
 }
 
 impl<SE: extensions::ShellExtensions> Default for Registry<SE> {
     fn default() -> Self {
         Self {
+            table: None,
             registrations: NameMap::default().into(),
         }
     }
 }
 
 impl<SE: extensions::ShellExtensions> Registry<SE> {
+    /// Returns a registry that starts with the builtins of a table.
+    ///
+    /// # Arguments
+    ///
+    /// * `table` - The table.
+    #[must_use]
+    pub fn of(table: &'static Table<SE>) -> Self {
+        Self {
+            table: Some(table),
+            ..Self::default()
+        }
+    }
+
     /// Returns the builtin registered under `name`, if any. It may be disabled
     /// (see [`Registration::is_enabled`]).
     ///
@@ -34,7 +162,10 @@ impl<SE: extensions::ShellExtensions> Registry<SE> {
     ///
     /// * `name` - The builtin's name.
     pub fn get(&self, name: &str) -> Option<&Registration<SE>> {
-        self.registrations.get(name)
+        let changed = (!self.registrations.is_empty()).then(|| self.registrations.get(name));
+        changed
+            .flatten()
+            .or_else(|| self.table.and_then(|table| table.get(name)))
     }
 
     /// Returns the builtin registered under `name`, if any, to change it (to
@@ -44,6 +175,10 @@ impl<SE: extensions::ShellExtensions> Registry<SE> {
     ///
     /// * `name` - The builtin's name.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Registration<SE>> {
+        if !self.registrations.contains_key(name) {
+            let registration = *self.table?.get(name)?;
+            self.registrations.insert(name.into(), registration);
+        }
         self.registrations.get_mut(name)
     }
 
@@ -69,9 +204,10 @@ impl<SE: extensions::ShellExtensions> Registry<SE> {
     /// * `name` - The builtin's name.
     /// * `registration` - The builtin's registration.
     pub fn register_if_absent(&mut self, name: impl Into<String>, registration: Registration<SE>) {
-        self.registrations
-            .entry(name.into().into())
-            .or_insert(registration);
+        let name = name.into();
+        if self.get(&name).is_none() {
+            self.registrations.insert(name.into(), registration);
+        }
     }
 
     /// Returns the registered builtins with their names, enabled or not, in
@@ -79,11 +215,15 @@ impl<SE: extensions::ShellExtensions> Registry<SE> {
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Registration<SE>)> {
         // Stored unordered, for fast lookup by name; listing them is rare
         // enough that sorting each time costs nothing that matters.
-        let mut entries: Vec<_> = self
-            .registrations
-            .iter()
-            .map(|(name, registration)| (&**name, registration))
-            .collect();
+        let changed = self.registrations.iter();
+        let mut entries: Vec<_> = changed.map(|(name, of)| (&**name, of)).collect();
+        let mut names: HashSet<&str> = entries.iter().map(|&(name, _)| name).collect();
+        let lists = self.table.map_or(&[][..], |table| table.lists);
+        for (name, registration) in lists.iter().copied().flatten() {
+            if names.insert(name) {
+                entries.push((name, registration));
+            }
+        }
         entries.sort_unstable_by_key(|(name, _)| *name);
         entries.into_iter()
     }
@@ -142,6 +282,85 @@ mod tests {
 
     fn names(registry: &TestRegistry) -> Vec<&str> {
         registry.iter().map(|(name, _)| name).collect()
+    }
+
+    static TABLE: Table<DefaultShellExtensions> = Table::of(&[
+        &[
+            ("x", Registration::of::<Nothing>().special()),
+            ("y", Registration::of::<Nothing>()),
+        ],
+        &[
+            ("[", Registration::of::<Nothing>()),
+            ("x", Registration::of::<Nothing>()),
+        ],
+    ]);
+
+    #[test]
+    fn a_table_has_the_first_of_each_name() {
+        let registry = Registry::of(&TABLE);
+        assert_eq!(names(&registry), ["[", "x", "y"]);
+        assert!(registry.get("x").is_some_and(Registration::is_special));
+        assert!(registry.get("y").is_some_and(|r| !r.is_special()));
+        for name in ["", "X", "xy", "]"] {
+            assert!(registry.get(name).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_a_table_has_changes_for_one_shell_alone() {
+        let mut registry = Registry::of(&TABLE);
+        let before = registry.clone();
+        registry.register_if_absent("x", plain());
+        assert!(registry.get("x").is_some_and(Registration::is_special));
+        registry
+            .get_mut("x")
+            .into_iter()
+            .for_each(|r| r.set_enabled(false));
+        registry.register("y", special());
+        registry.register("z", plain());
+        assert!(registry.get_mut("w").is_none());
+
+        assert_eq!(names(&registry), ["[", "x", "y", "z"]);
+        assert!(registry.get("x").is_some_and(|r| !r.is_enabled()));
+        assert!(
+            registry
+                .iter()
+                .all(|(name, r)| r.is_enabled() || name == "x")
+        );
+        assert!(registry.get("y").is_some_and(Registration::is_special));
+        assert!(before.get("x").is_some_and(Registration::is_enabled));
+        assert!(before.get("y").is_some_and(|r| !r.is_special()));
+        assert!(before.get("z").is_none());
+    }
+
+    #[test]
+    fn a_table_with_many_names_finds_each() {
+        const NAMES: [&str; 200] = {
+            const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
+            let mut names = [""; 200];
+            let mut at = 0;
+            while at < names.len() {
+                let (_, rest) = LETTERS.split_at(at % 26);
+                (names[at], _) = rest.split_at(1 + at / 26);
+                at += 1;
+            }
+            names
+        };
+        static MANY: Table<DefaultShellExtensions> = Table::of(&[&{
+            let mut many = [("", Registration::of::<Nothing>()); 200];
+            let mut at = 0;
+            while at < many.len() {
+                many[at].0 = NAMES[at];
+                at += 1;
+            }
+            many
+        }]);
+        let registry = Registry::of(&MANY);
+        for name in NAMES {
+            assert!(registry.get(name).is_some(), "{name}");
+        }
+        assert_eq!(registry.iter().count(), NAMES.len());
+        assert!(registry.get("abcdefghij").is_none());
     }
 
     #[test]

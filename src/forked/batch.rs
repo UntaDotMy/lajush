@@ -4,7 +4,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use super::{CHUNK, Forked, News, Parent, Task, end_all, end_command, over, wait_for};
+use super::{FIRST_CHUNK, Forked, News, Parent, Task, end_all, end_command, over, wait_for};
 use crate::config::Config;
 use crate::mcp::{BatchArgs, Slot, exited_zero, next_ready};
 use crate::output::Room;
@@ -57,7 +57,7 @@ pub(crate) fn run(args: &BatchArgs, config: &Config, room: Room, most: usize) ->
         allowed: most.min(steady()),
         ended: Instant::now(),
     };
-    let mut chunk = vec![0; CHUNK];
+    let mut chunk = vec![0; FIRST_CHUNK];
     loop {
         batch.start_ready();
         if batch.running.is_empty() {
@@ -67,6 +67,7 @@ pub(crate) fn run(args: &BatchArgs, config: &Config, room: Room, most: usize) ->
         batch.settle(&mut chunk);
     }
     batch.leaving.iter().for_each(|&shell| wait_for(shell));
+    batch.lingering.iter_mut().for_each(|forked| forked.dismiss(&mut batch.parent));
     end_all(&batch.parent.others);
     (batch.outcomes, batch.slots)
 }
@@ -78,7 +79,10 @@ impl Batch<'_> {
             let Some(Some(place)) = next_ready(&mut self.slots, self.args) else { return };
             let taken = Taken::new(self.config, self.room);
             match self.start(place) {
-                Ok(forked) => self.running.push(Running { place, forked, taken, is_gone: false }),
+                Ok(forked) => {
+                    self.parent.know(&forked);
+                    self.running.push(Running { place, forked, taken, is_gone: false });
+                }
                 Err(None) => {
                     self.slots[place] = Slot::Waiting;
                     self.allowed = self.running.len();
@@ -104,7 +108,7 @@ impl Batch<'_> {
     }
 
     /// Waits until something is heard of a command, or it is time to look at one or to start more, and takes the output. @param most: how many may run at once. @param chunk: holds what is read.
-    fn hear(&mut self, most: usize, chunk: &mut [u8]) {
+    fn hear(&mut self, most: usize, chunk: &mut Vec<u8>) {
         let more = (self.allowed < most && self.slots.contains(&Slot::Waiting)).then(|| self.ended + PATIENCE);
         let until = self.running.iter().map(|one| one.forked.until).chain(more).min();
         let mut asked: Vec<_> = self.running.iter().map(|one| &one.forked).chain(&self.lingering).flat_map(Forked::asked).collect();
@@ -114,15 +118,19 @@ impl Batch<'_> {
                 let (running, lingering) = asked.split_at(self.running.len() * super::PIPES);
                 for (one, answers) in self.running.iter_mut().zip(running.as_chunks::<{ super::PIPES }>().0) {
                     let taken = &mut one.taken;
-                    let news = one.forked.hear(answers, chunk, &mut |stream, bytes| taken.push(stream, bytes));
+                    let news = one.forked.hear(&mut self.parent, answers, chunk, &mut |stream, bytes| taken.push(stream, bytes));
                     one.is_gone = !matches!(news, Ok(News::Some));
                 }
                 for (forked, answers) in self.lingering.iter_mut().zip(lingering.as_chunks::<{ super::PIPES }>().0) {
-                    let _ = forked.hear(answers, chunk, &mut |_, _| {});
+                    let _ = forked.hear(&mut self.parent, answers, chunk, &mut |_, _| {});
                 }
             }
             Ok(false) => self.reap(),
             Err(_) => self.running.iter_mut().for_each(|one| one.is_gone = true),
+        }
+        for Running { forked, taken, is_gone, .. } in &mut self.running {
+            let news = forked.look_at_program(&mut self.parent, chunk, &mut |stream, bytes| taken.push(stream, bytes));
+            *is_gone |= news == News::Gone;
         }
         if more.is_some_and(|more| Instant::now() >= more) {
             self.allowed = most;
@@ -173,18 +181,29 @@ impl Batch<'_> {
             forked.catch_up(chunk, &mut |stream, bytes| taken.push(stream, bytes));
         }
         let elapsed = forked.start.elapsed();
+        let is_waited_for = forked.guard == Some(forked.shell);
+        if !has_left {
+            forked.dismiss(&mut self.parent);
+        }
         if has_left {
             self.lingering.push(forked);
         } else if matches!(status, Status::Done { .. }) {
-            if over(libc::P_PID, forked.shell.cast_unsigned(), libc::WNOHANG).is_some() {
-                wait_for(forked.shell);
-            } else {
-                self.leaving.push(forked.shell);
+            if !is_waited_for {
+                self.let_leave(forked.shell);
             }
         } else {
             end_command(&self.parent.others, forked.shell);
         }
         self.note(place, taken.outcome(status, elapsed));
+    }
+
+    /// Takes the end of a shell that ends by itself, now or later. @param shell: the shell.
+    fn let_leave(&mut self, shell: libc::pid_t) {
+        if over(libc::P_PID, shell.cast_unsigned(), libc::WNOHANG).is_some() {
+            wait_for(shell);
+        } else {
+            self.leaving.push(shell);
+        }
     }
 
     /// Writes down how a command went. @param place: which. @param outcome: how.

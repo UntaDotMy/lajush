@@ -11,8 +11,8 @@ published version.
 In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
 
-- **Right answers.** The shell is held against 6,849 recorded answers of bash, and
-  61 tools against 6,284 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
+- **Right answers.** The shell is held against 8,541 recorded answers of bash, and
+  72 tools against 6,924 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
   `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
   bytes are lajush's own now, in place of bundled copies.
 - **Whole answers.** An output of up to 30,000 bytes comes back whole, not cut at
@@ -583,9 +583,10 @@ the numbers.
   3,463 hits 37, 12 and 19, `grep -rl TODO` 24, 11 and 14, `grep -rn` with
   `'let [a-z]*_1 = '` 56, 16 and 39. Under `-z` the `--` between two groups ends
   with a line end, as GNU's does, and not with a NUL byte.
-- A command that leaves a program behind in the background answers 100 ms after
-  its own end instead of 200 (`LAJUSH_DRAIN_MS`), and up to four commands per
-  processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
+- A command that leaves work behind in the background waits for it only while it is
+  at work: `sleep 5 & echo done` answers after 30 ms instead of 200, and what goes
+  on working gets 100 ms to say something (`LAJUSH_DRAIN_MS`). Up to four commands
+  per processor run at once instead of one (`LAJUSH_MAX_CALLS`), but no fewer than
   16: what an agent starts mostly waits for something. More than one per
   processor run only while those that run take longer than 10 ms, so short
   commands still share the shells there are. On four processors ten commands
@@ -741,6 +742,9 @@ the numbers.
 - `ulimit -t` and `ulimit -f` hold for the shell itself in `bash -c` and scripts.
 - `tail -f` follows devices and named pipes: `tail -f /dev/null` ended at once,
   where scripts wait with it. With `-n 0` it shows nothing that was there before.
+- Every call over `lajush mcp --http` took 44 ms: the server wrote its answer in two
+  pieces, and the second waited until the client's system had confirmed the first.
+  It takes 0.2 ms now.
 - A search with the index on Windows could make the server wait for itself for
   ever, after another program had refused it a file.
 - On Windows about one `lajush run` in 10,000 gave its answer and then did not end
@@ -809,7 +813,7 @@ the numbers.
   - `x/..` names nothing where there is no folder `x`: `rm -rf x/../dir`
     removed `dir`. `link/..` is the folder of what the link leads to;
   - `tar` reads member names such as `/c/dir/f` as the file they name.
-- `touch` is lajush's own, compared with GNU's: every CI run replays 88
+- `touch` is lajush's own, compared with GNU's: every CI run replays 90
   answers recorded from coreutils 9.12. The bundled copy read `-d 'DATE TIME'`
   as UTC, on Linux too, and left out the files after one that failed (#166).
 - `realpath`, `readlink` and `mktemp` are lajush's own too, compared with GNU's
@@ -923,9 +927,9 @@ the numbers.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 6,849
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 6,596
-  are answered as by bash, the other 253 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 8,541
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,283
+  are answered as by bash, the other 258 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

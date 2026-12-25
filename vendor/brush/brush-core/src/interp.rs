@@ -37,6 +37,105 @@ struct PipelineExecutionContext<'a, SE: extensions::ShellExtensions> {
     process_group_id: Option<i32>,
 }
 
+/// Whether the program of a command is one that bash starts in the place of the shell that runs
+/// it, which is then no level (`SHLVL`) above the program.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum InPlace {
+    /// It isn't.
+    #[default]
+    No,
+    /// If it ends the list, has no redirections, and no trap is left for the shell to run.
+    AtEnd,
+    /// If it ends the list, and no trap is left for the shell to run.
+    AtEndRedirected,
+    /// The command is a group that stands for a subshell, whose list is asked about.
+    InGroup,
+    /// It is.
+    Yes,
+}
+
+impl InPlace {
+    /// Returns what the list of a subshell is run with.
+    ///
+    /// # Arguments
+    ///
+    /// * `list` - The list.
+    const fn in_subshell(list: &ast::CompoundList) -> Self {
+        match list.0.as_slice() {
+            [ast::CompoundListItem(only, _)] if only.additional.is_empty() => Self::Yes,
+            _ => Self::AtEnd,
+        }
+    }
+
+    /// Returns what a pipeline of a list is run with. As in bash, one behind `&`, or in a list of
+    /// its own with `&&` behind a `;`, doesn't count as the end.
+    ///
+    /// # Arguments
+    ///
+    /// * `list` - The list.
+    /// * `place` - The place of the pipeline.
+    fn at(self, list: &ast::CompoundList, place: &ListPlace) -> Self {
+        let is_end = match list.0.as_slice() {
+            [_] => true,
+            [
+                ..,
+                ast::CompoundListItem(_, before),
+                ast::CompoundListItem(last, _),
+            ] => last.additional.is_empty() && matches!(before, ast::SeparatorOperator::Sequence),
+            [] => false,
+        };
+        if is_end && place.is_at_end_of(list) {
+            self
+        } else {
+            Self::No
+        }
+    }
+
+    /// Returns what the only command of a pipeline is run with.
+    ///
+    /// # Arguments
+    ///
+    /// * `pipeline` - The pipeline.
+    /// * `shell` - The shell.
+    fn in_pipeline(
+        self,
+        pipeline: &ast::Pipeline,
+        shell: &Shell<impl extensions::ShellExtensions>,
+    ) -> Self {
+        if self == Self::No || pipeline.timed.is_some() || pipeline.bang {
+            return Self::No;
+        }
+        let is_in_place = match pipeline.seq.as_slice() {
+            [ast::Command::Simple(command)] => match self {
+                Self::Yes => true,
+                Self::AtEnd => !is_redirected(command) && !shell.traps().has_last_commands(),
+                Self::AtEndRedirected => !shell.traps().has_last_commands(),
+                Self::No | Self::InGroup => false,
+            },
+            [ast::Command::Compound(ast::CompoundCommand::BraceGroup(_), _)]
+                if self == Self::InGroup =>
+            {
+                return self;
+            }
+            _ => false,
+        };
+        if is_in_place { Self::Yes } else { Self::No }
+    }
+}
+
+/// Returns whether a command has redirections of its own.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+fn is_redirected(command: &ast::SimpleCommand) -> bool {
+    let prefix = command.prefix.iter().flat_map(|prefix| &prefix.0);
+    let suffix = command.suffix.iter().flat_map(|suffix| &suffix.0);
+    prefix
+        .chain(suffix)
+        .any(|item| matches!(item, CommandPrefixOrSuffixItem::IoRedirect(_)))
+}
+
 /// Parameters for execution.
 #[derive(Clone, Default)]
 pub struct ExecutionParameters {
@@ -58,6 +157,8 @@ pub struct ExecutionParameters {
     pub(crate) is_job_command: bool,
     /// Whether the shell is done once these commands are.
     pub(crate) ends_shell: bool,
+    /// Whether the command's program is one that bash starts in the shell's place.
+    pub(crate) in_place: InPlace,
     /// Whether the shell is done once the builtin is that these are given to.
     pub(crate) ends_with_builtin: bool,
     /// The pipes that the words of the command, and of those it's in, have the names of.
@@ -359,6 +460,7 @@ fn run_on<'a>(
                     let mut params = params.clone();
                     params.suppress_errexit = is_condition;
                     params.ends_shell &= place.is_at_end_of(list);
+                    params.in_place = params.in_place.at(list, &place);
                     place.go_on(pipeline.execute(shell, &params).await?);
                 }
                 Stop::Compound(command, compound, is_condition) => {
@@ -597,8 +699,11 @@ fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
     let signals = Arc::clone(shell.signals());
     spawner.spawn_blocking(async move {
         // `( … )` runs in the stage's own shell, as in bash, not in another one.
+        let mut params = params;
         let result = match &compound {
             ast::CompoundCommand::Subshell(subshell) => {
+                shell.is_in_parentheses = true;
+                params.in_place = InPlace::in_subshell(&subshell.list);
                 signals
                     .run(subshell.list.execute(&mut shell, &params))
                     .await
@@ -647,11 +752,14 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     let command_line: Arc<str> = ao_list.job_text().into();
 
     // A job that's one `( … )` runs it in the job's own shell, as in bash, not in another one.
+    cloned_shell.is_in_parentheses = false;
     if cloned_ao_list.additional.is_empty()
         && !cloned_ao_list.first.bang
         && let [ast::Command::Compound(command, _)] = cloned_ao_list.first.seq.as_mut_slice()
         && let ast::CompoundCommand::Subshell(ast::SubshellCommand { list, loc }) = command
     {
+        cloned_shell.is_in_parentheses = true;
+        cloned_params.in_place = InPlace::InGroup;
         *command = ast::CompoundCommand::BraceGroup(ast::BraceGroupCommand {
             list: list.clone(),
             loc: loc.clone(),
@@ -663,6 +771,9 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     cloned_shell.leave_loops();
     cloned_params.is_whole_shell = cloned_ao_list.additional.is_empty();
     cloned_params.ends_shell = false;
+    if cloned_params.is_whole_shell && cloned_params.in_place == InPlace::No {
+        cloned_params.in_place = InPlace::Yes;
+    }
     if !shell.options().enable_job_control {
         cloned_shell.traps_mut().ignore_interrupts();
         // Known before the job begins, for one that's interrupted before it does.
@@ -904,8 +1015,10 @@ impl Execute for ast::Pipeline {
             && self.timed.is_none()
             && !self.bang
             && matches!(self.seq.as_slice(), [ast::Command::Simple(_)]);
+        let in_place = params.in_place.in_pipeline(self, shell);
         let mut params = shell.next_params(params);
         params.ends_shell = ends_shell;
+        params.in_place = in_place;
         let is_whole_shell = std::mem::take(&mut params.is_whole_shell);
         params.is_job_command = false;
 
@@ -1131,6 +1244,7 @@ async fn spawn_pipeline_processes(
             }
 
             let mut target = subshell_for(command, shell);
+            target.is_in_parentheses = false;
             if is_in_job {
                 target.traps_mut().ignore_interrupts();
             }
@@ -1492,6 +1606,13 @@ pub(crate) fn run_compound<'a>(
     params: &'a ExecutionParameters,
 ) -> BoxFuture<'a, Result<ExecutionResult, error::Error>> {
     match compound {
+        ast::CompoundCommand::BraceGroup(group) if params.in_place == InPlace::InGroup => {
+            Box::pin(async {
+                let mut params = params.clone();
+                params.in_place = InPlace::in_subshell(&group.list);
+                run_list(&group.list, shell, &params, false).await
+            })
+        }
         ast::CompoundCommand::BraceGroup(group) => {
             Box::pin(run_list(&group.list, shell, params, false))
         }
@@ -1533,6 +1654,10 @@ async fn run_subshell(
     // TODO(source-info): Do we need to reset the line number?
     let mut subshell = shell.to_subshell_without_jobs();
     subshell.leave_loops();
+    subshell.is_in_parentheses = true;
+    let mut params = params.clone();
+    params.in_place = InPlace::in_subshell(list);
+    let params = &params;
 
     // Handle errors within the subshell context to prevent fatal errors
     // from propagating to the parent shell.
@@ -1614,6 +1739,7 @@ impl Execute for ast::CoprocessCommand {
         let mut child_shell = shell.to_subshell_without_jobs();
         child_shell.options_mut().interactive = false;
         child_shell.leave_loops();
+        child_shell.is_in_parentheses = true;
         child_shell.open_files_mut().remove_fd(stdout_fd);
         child_shell.open_files_mut().remove_fd(stdin_fd);
         if !shell.options().enable_job_control {
@@ -1622,6 +1748,9 @@ impl Execute for ast::CoprocessCommand {
 
         // Setup redirection for the coprocess's shell's stdin/stdout.
         let mut child_params = params.clone();
+        if matches!(*self.body, ast::Command::Simple(_)) {
+            child_params.in_place = InPlace::Yes;
+        }
         child_params
             .open_files
             .set_fd(OpenFiles::STDIN_FD, stdin_reader.into());
@@ -2328,6 +2457,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
         let mut redirects = vec![];
         let mut command_takes_assignments = false;
         let ends_shell = std::mem::take(&mut params.ends_shell);
+        let in_place = std::mem::take(&mut params.in_place);
         // With `set -k` they're for the command wherever they stand.
         let sets_for_command = context
             .shell
@@ -2437,6 +2567,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
             };
 
             params.ends_shell = ends_shell;
+            params.in_place = in_place;
             let command = execute_command(
                 context,
                 params,
@@ -2605,6 +2736,7 @@ async fn execute_command(
     stderr: &mut Option<OpenFile>,
 ) -> Result<ExecutionSpawnResult, error::Error> {
     let ends_shell = std::mem::take(&mut params.ends_shell);
+    let is_in_place = std::mem::take(&mut params.in_place) == InPlace::Yes;
 
     // Run the command in a new ephemeral environment scope, for its variable assignments.
     let mut scoped = None;
@@ -2687,6 +2819,7 @@ async fn execute_command(
     cmd.process_group_id = context.process_group_id;
     cmd.is_given = true;
     cmd.ends_shell = ends_shell;
+    cmd.is_in_place = is_in_place;
 
     // Execute
     // TODO(jobs): do we need to move self back to foreground on error here?
@@ -3104,7 +3237,9 @@ impl Assigning {
             new_var = new_var.exported();
         }
 
-        shell.env_mut().add(variable_name, new_var, creation_scope)
+        shell
+            .env_mut()
+            .add(variable_name.as_str(), new_var, creation_scope)
     }
 }
 

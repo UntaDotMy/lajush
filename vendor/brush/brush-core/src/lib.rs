@@ -29,6 +29,8 @@ pub mod jobs;
 pub mod keyed;
 mod keywords;
 pub mod limits;
+#[cfg(unix)]
+pub mod lone;
 mod menu;
 pub mod namedoptions;
 pub mod openfiles;

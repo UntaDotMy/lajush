@@ -396,6 +396,26 @@ pub const fn with_real_parents(_dir: &Path, path: PathBuf) -> PathBuf {
     path
 }
 
+/// Returns the given path if it's one of the names of a directory: an absolute path that leads
+/// there, without its `.`, `..` and needless slashes.
+///
+/// # Arguments
+///
+/// * `given` - The path.
+/// * `dir` - The directory.
+pub(crate) fn same_dir_by_name(given: &Path, dir: &Path) -> Option<PathBuf> {
+    use normalize_path::NormalizePath as _;
+
+    if !given.is_absolute() {
+        return None;
+    }
+    let name = given.normalize();
+    let place = |path: &Path| path.metadata().map(|m| (m.dev(), m.ino())).ok();
+    let is_same =
+        place(dir).is_some_and(|dir| place(given) == Some(dir) && place(&name) == Some(dir));
+    is_same.then_some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

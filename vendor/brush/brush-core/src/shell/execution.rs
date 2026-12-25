@@ -7,7 +7,10 @@ use std::path::Path;
 use super::session::Prompts;
 use crate::{
     ExecutionControlFlow, ExecutionParameters, ExecutionResult, ProcessGroupPolicy, SourceInfo,
-    arithmetic::Evaluatable as _, callstack, error, interp::Execute as _, openfiles::OpenFile,
+    arithmetic::Evaluatable as _,
+    callstack, error,
+    interp::{Execute as _, InPlace},
+    openfiles::OpenFile,
     reading::Lines,
 };
 
@@ -53,10 +56,40 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     pub(crate) fn next_params(&self, params: &ExecutionParameters) -> ExecutionParameters {
         let mut params = params.clone();
         params.ends_shell = false;
+        params.in_place = InPlace::No;
         if params.follows_job_control {
             params.process_group_policy = self.process_group_policy();
         }
         params
+    }
+
+    /// Has the program that the command about to run starts be at the level (`SHLVL`) that the
+    /// shell was started at, as one that takes the shell's place in bash is.
+    ///
+    /// # Arguments
+    ///
+    /// * `counts_own` - Whether a level set for the command alone is the shell's here.
+    pub fn count_no_level(&mut self, counts_own: bool) -> Result<(), error::Error> {
+        let policy = if counts_own {
+            crate::env::EnvironmentLookup::Anywhere
+        } else {
+            crate::env::EnvironmentLookup::OnlyInGlobal
+        };
+        let level = self.env.get_using_policy("SHLVL", policy);
+        if level.is_some_and(crate::ShellVariable::is_readonly) {
+            return Ok(());
+        }
+        let text = level.and_then(crate::ShellVariable::text);
+        let level = crate::wellknownvars::level(self, text.unwrap_or_default(), -1);
+        let mut level = crate::ShellVariable::new(level.to_string());
+        level.export();
+        let scope = crate::env::EnvironmentScope::Command;
+        self.env.add("SHLVL", level, scope)
+    }
+
+    /// Whether the shell runs a `( … )`, or a coprocess.
+    pub const fn is_in_parentheses(&self) -> bool {
+        self.is_in_parentheses
     }
 
     /// Sets the shell's limit on a resource. A shell that's all there is to its process is ended by
@@ -96,7 +129,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             && !self.traps.has_commands()
             && !self.signals().has_pending()
             && self.jobs.jobs.is_empty()
-            && launcher.replaces_process()
+            && launcher.gives_way()
             && !launcher.has_work()
     }
 
@@ -321,7 +354,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let options = self.parser_options();
 
         // Only the last command is one that the shell may end with.
-        let before = params.ends_shell.then(|| self.next_params(params));
+        let is_apart = params.ends_shell || params.in_place != InPlace::No;
+        let before = is_apart.then(|| self.next_params(params));
         let before = before.as_ref().unwrap_or(params);
 
         // Mostly, all of it can be parsed at once, and is the next time too.
@@ -592,7 +626,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let text = crate::ShellVariable::new(command.clone());
-        self.env.set_global("BASH_EXECUTION_STRING", text)?;
+        crate::wellknownvars::set_own(self, "BASH_EXECUTION_STRING", text)?;
         if let Some(result) = Box::pin(self.run_env_file(params)).await? {
             return Ok(result);
         }
@@ -600,6 +634,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let source_info = SourceInfo::from("-c");
         let mut params = params.clone();
         params.ends_shell = true;
+        params.in_place = InPlace::AtEnd;
         let result = self.run_string(command, &source_info, &params).await?;
         self.end_command_string_mode()?;
         Ok(result)

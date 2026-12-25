@@ -20,7 +20,7 @@ mod registry;
 mod state;
 
 pub use args::{Invocation, ParseArgs, UsageError};
-pub use registry::Registry;
+pub use registry::{Named, Registry, Table};
 pub(crate) use state::BuiltinStates;
 
 /// Type of help content, typically associated with a built-in command.
@@ -177,7 +177,6 @@ pub fn misused<SE: extensions::ShellExtensions>(
 }
 
 /// Encapsulates a registration for a built-in command.
-#[derive(Clone)]
 pub struct Registration<SE: extensions::ShellExtensions> {
     /// Runs the builtin.
     execute: ExecuteFn<SE>,
@@ -230,6 +229,14 @@ pub struct Successor<SE: extensions::ShellExtensions> {
 /// arguments, its name first. There is none where the builtin has work of its own to do.
 pub type SuccessorFunc<SE> =
     fn(&mut crate::Shell<SE>, &[commands::CommandArg]) -> Option<Successor<SE>>;
+
+impl<SE: extensions::ShellExtensions> Copy for Registration<SE> {}
+
+impl<SE: extensions::ShellExtensions> Clone for Registration<SE> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 impl<SE: extensions::ShellExtensions> Registration<SE> {
     /// Returns an enabled registration for the [`Builtin`] `B`.

@@ -276,10 +276,7 @@ fn resolve_option_argument<SE: brush_core::ShellExtensions>(
                 (String::from(":"), Some(String::from(c)))
             } else {
                 if is_opterr_enabled(context) {
-                    writeln!(
-                        context.complaint(),
-                        "getopts: option requires an argument -- {c}"
-                    )?;
+                    complain(context, format_args!("option requires an argument -- {c}"))?;
                 }
                 (String::from("?"), None)
             };
@@ -299,6 +296,22 @@ fn resolve_option_argument<SE: brush_core::ShellExtensions>(
     }
 }
 
+/// Says what is wrong with an option. As in bash, that comes from the script, and not from
+/// `getopts`.
+///
+/// # Arguments
+///
+/// * `context` - The context of the command.
+/// * `message` - What to say.
+fn complain<SE: brush_core::ShellExtensions>(
+    context: &brush_core::ExecutionContext<'_, SE>,
+    message: std::fmt::Arguments<'_>,
+) -> Result<(), brush_core::Error> {
+    let name = context.shell.current_shell_name().unwrap_or_default();
+    writeln!(context.stderr(), "{name}: {message}")?;
+    Ok(())
+}
+
 /// Handles an unknown option character, reporting an error if appropriate.
 fn report_unknown_option<SE: brush_core::ShellExtensions>(
     context: &brush_core::ExecutionContext<'_, SE>,
@@ -306,7 +319,7 @@ fn report_unknown_option<SE: brush_core::ShellExtensions>(
     c: char,
 ) -> Result<(String, Option<String>), brush_core::Error> {
     if !spec.silent_errors && is_opterr_enabled(context) {
-        writeln!(context.complaint(), "getopts: illegal option -- {c}")?;
+        complain(context, format_args!("illegal option -- {c}"))?;
     }
 
     let optarg = if spec.silent_errors {

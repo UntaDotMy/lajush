@@ -55,18 +55,21 @@ fn decide(force_worker: bool, force_single: bool, windows: bool) -> Backend {
     }
 }
 
+/// Whether a variable of the environment is 1. @param name: its name.
+fn is_on(name: &str) -> bool {
+    crate::config::env_var(name).as_deref() == Some("1")
+}
+
 /// Whether the environment names the way a run takes. If not, Linux has its own (`src/forked.rs`).
 #[cfg(target_os = "linux")]
 pub(crate) fn is_way_chosen() -> bool {
-    [FORCE_WORKER_VAR, FORCE_SINGLE_VAR].into_iter().any(|name| std::env::var(name).is_ok_and(|value| value == "1"))
+    [FORCE_WORKER_VAR, FORCE_SINGLE_VAR].into_iter().any(is_on)
 }
 
 /// Whether the environment asks for this backend at all. Containment can
 /// still refuse it in [`try_start`], before anything runs.
 fn wanted() -> bool {
-    let force_worker = std::env::var(FORCE_WORKER_VAR).ok().as_deref() == Some("1");
-    let force_single = std::env::var(FORCE_SINGLE_VAR).ok().as_deref() == Some("1");
-    decide(force_worker, force_single, cfg!(windows)) == Backend::Single
+    decide(is_on(FORCE_WORKER_VAR), is_on(FORCE_SINGLE_VAR), cfg!(windows)) == Backend::Single
 }
 
 /// The command's tree, contained. On Windows this process is in the job;

@@ -34,7 +34,9 @@ use windows_sys::Win32::System::Ioctl::{
     REQUEST_OPLOCK_INPUT_FLAG_REQUEST, REQUEST_OPLOCK_OUTPUT_BUFFER, USN_JOURNAL_DATA_V1, USN_RECORD_COMMON_HEADER, USN_RECORD_V2,
     USN_RECORD_V3,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL,
+};
 
 use super::super::block::{Bytes, Filling};
 use super::super::volume::reason;
@@ -162,33 +164,6 @@ impl Disk for Windows {
 
     /// @param folder: where it is. @param serial: the volume of the open folder that lists it.
     fn list(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
-        crate::laps::time(0, || self.list_it(folder, serial))
-    }
-
-    /// @param file: where it is. @param serial: the volume of the open folder that lists it. @param most: a larger one is left.
-    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Bytes), Unread> {
-        let (file, serial, id, size) = match file {
-            Spot::In(folder, item) => (crate::laps::time(1, || open_in(folder, item, GENERIC_READ, FILE_NON_DIRECTORY_FILE))?, serial, item.id, item.size),
-            Spot::At(path) => {
-                let file = open(path, GENERIC_READ, FILE_FLAG_OVERLAPPED).map_err(|_| Unread::Never)?;
-                let (serial, id) = place(&file).ok_or(Unread::Never)?;
-                let size = file.metadata().map_err(|_| Unread::Never)?.len();
-                (file, serial, id, size)
-            }
-        };
-        let mut reader = READER.take().map_or_else(Reader::new, Some).ok_or(Unread::Never)?;
-        let text = reader.read(file, usize::try_from(size).unwrap_or(usize::MAX), most);
-        READER.set(Some(reader));
-        Ok((serial, id, text.ok_or(Unread::Never)?))
-    }
-
-    fn rest(&self) {
-        CLOSER.hurry();
-    }
-}
-
-impl Windows {
-    fn list_it(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
         let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
         let (folder, serial, id) = match folder {
             Spot::In(above, item) => {
@@ -212,12 +187,35 @@ impl Windows {
         NAMES.set(room);
         is_whole.then_some(Listing { serial, id, items, open: Some(folder) })
     }
+
+    /// @param file: where it is. @param serial: the volume of the open folder that lists it. @param most: a larger one is left.
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Bytes), Unread> {
+        let (file, serial, id, size) = match file {
+            Spot::In(folder, item) => (open_in(folder, item, GENERIC_READ, FILE_NON_DIRECTORY_FILE)?, serial, item.id, item.size),
+            Spot::At(path) => {
+                let file = open(path, GENERIC_READ, FILE_FLAG_OVERLAPPED).map_err(|_| Unread::Never)?;
+                let (serial, id) = place(&file).ok_or(Unread::Never)?;
+                let size = file.metadata().map_err(|_| Unread::Never)?.len();
+                (file, serial, id, size)
+            }
+        };
+        let mut reader = READER.take().map_or_else(Reader::new, Some).ok_or(Unread::Never)?;
+        let text = reader.read(file, usize::try_from(size).unwrap_or(usize::MAX), most);
+        READER.set(Some(reader));
+        Ok((serial, id, text.ok_or(Unread::Never)?))
+    }
+
+    fn rest(&self) {
+        CLOSER.hurry();
+    }
 }
 
 /// Lets this thread work only while nobody else wants to.
-pub(super) fn step_back() {
+/// @param is_back: whether it is to step back, or to come forward again.
+pub(super) fn step_back(is_back: bool) {
+    let priority = if is_back { THREAD_PRIORITY_LOWEST } else { THREAD_PRIORITY_NORMAL };
     // SAFETY: it takes a word for the calling thread, and a number.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
 }
 
 /// The root folder of the volume that a folder is on, where that has a letter. @param folder: the folder.
@@ -428,7 +426,7 @@ struct Late {
 fn close(late: &Mutex<Late>) {
     let files = std::mem::take(&mut locked(late).files);
     for mut held in files {
-        if crate::laps::time(5, || held.close()) {
+        if held.close() {
             locked(late).free.push(held);
         } else {
             Box::leak(held);
@@ -525,13 +523,13 @@ impl Reader {
     /// Reads a file that nobody else uses, and has it closed: soon, or now if it could not be read, as it is asked for again then, by its path. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
     fn read(&mut self, file: File, size: usize, most: usize) -> Option<Bytes> {
         let mut held = locked(&self.late).free.pop().unwrap_or_else(Held::new);
-        let text = crate::laps::time(2, || held.hold(file)).and_then(|file| crate::laps::time(3, || self.whole(file, size, most)));
+        let text = held.hold(file).and_then(|file| self.whole(file, size, most));
         let mut late = locked(&self.late);
         let is_late = text.is_some() && late.files.len() < MANY && (!late.files.is_empty() || CLOSER.begin(&self.late));
         if is_late {
             crate::helpers::afterwards(let_go);
             late.files.push(held);
-        } else if crate::laps::time(9, || held.close()) {
+        } else if held.close() {
             late.free.push(held);
         } else {
             Box::leak(held);

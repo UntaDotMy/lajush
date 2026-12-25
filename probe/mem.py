@@ -42,4 +42,4 @@ for exe, tool, env in ((sys.argv[1], 'command', {'LAJUSH_CACHE': 'off'}), (sys.a
     s.call(rows[0][1]); look(pid, 'first search'); time.sleep(1); look(pid, 'a second later')
     for row in rows[1:]:
         s.call(row[1]); look(pid, row[0])
-    time.sleep(3); look(pid, '3 s later'); s.call('true'); time.sleep(12); look(pid, '12 s later'); s.close()
+    time.sleep(3); look(pid, '3 s later'); s.call(rows[0][1]); look(pid, 'a search'); time.sleep(1); look(pid, 'a second later'); s.call(rows[1][1]); look(pid, 'another'); time.sleep(12); look(pid, '12 s later'); s.close()

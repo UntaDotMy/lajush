@@ -125,6 +125,10 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     is_starting: bool,
 
+    /// Whether it runs a `( … )`, or a coprocess, and no other subshell in there.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) is_in_parentheses: bool,
+
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -274,6 +278,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             status_when_ended: None,
             has_logged_out: self.has_logged_out,
             is_starting: self.is_starting,
+            is_in_parentheses: self.is_in_parentheses,
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),
@@ -364,6 +369,8 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         // Compute runtime options before moving fields out of `options`.
         let runtime_options = RuntimeOptions::defaults_from(&options);
 
+        let has_no_dir = options.working_dir.is_none();
+
         // Instantiate the shell with some defaults.
         let mut shell = Self {
             error_formatter: options.error_formatter,
@@ -395,6 +402,9 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         // If requested, seed parameters from environment.
         if !options.do_not_inherit_env {
             wellknownvars::inherit_env_vars(&mut shell)?;
+            if has_no_dir {
+                wellknownvars::keep_name_of_working_dir(&mut shell);
+            }
         }
 
         // If requested, set well-known variables.

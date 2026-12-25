@@ -144,7 +144,7 @@ mod lookup;
 mod unimp;
 
 pub use builder::ShellBuilderExt;
-pub use factory::{BuiltinSet, default_builtins};
+pub use factory::{BuiltinSet, Builtins, default_builtins};
 
 /// Writes an alias definition as `name='value'`.
 ///

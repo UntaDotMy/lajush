@@ -399,6 +399,9 @@ pub struct SimpleCommand<'a, SE: extensions::ShellExtensions> {
 
     /// Whether the shell is done once the command is.
     pub(crate) ends_shell: bool,
+
+    /// Whether the command's program is one that bash starts in the shell's place.
+    pub(crate) is_in_place: bool,
 }
 
 impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
@@ -430,6 +433,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             argv0: None,
             is_given: false,
             ends_shell: false,
+            is_in_place: false,
         }
     }
 
@@ -467,12 +471,14 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     async fn run(mut self: Box<Self>) -> Result<ExecutionSpawnResult, error::Error> {
         // First see if it's the name of a builtin.
         let mut builtin = self.shell.builtins().get(&self.command_name).cloned();
+        self.count_no_level(builtin.as_ref())?;
 
         // One such as `env` makes way for the command that it runs.
         while let Some(successor) = builtin.as_ref().and_then(|own| self.successor(own)) {
             let command = *self;
             self = Box::new(command.succeeded_by(successor));
             builtin = self.shell.builtins().get(&self.command_name).cloned();
+            self.count_no_level(builtin.as_ref())?;
         }
 
         // If we're in POSIX mode and found a special builtin (that's not disabled), then invoke it
@@ -544,6 +550,27 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             };
             Err(ErrorKind::CommandNotFound(name).into())
         }
+    }
+
+    /// Has the program that the command is, in bash, be one that takes the shell's place, if it
+    /// does.
+    ///
+    /// # Arguments
+    ///
+    /// * `builtin` - The builtin of that name.
+    fn count_no_level(
+        &mut self,
+        builtin: Option<&builtins::Registration<SE>>,
+    ) -> Result<(), error::Error> {
+        let is_program = builtin.is_none_or(|own| !own.is_enabled() || own.is_program());
+        if self.is_in_place
+            && is_program
+            && !(self.use_functions && self.shell.funcs().get(&self.command_name).is_some())
+        {
+            self.is_in_place = false;
+            self.shell.count_no_level(false)?;
+        }
+        Ok(())
     }
 
     /// Finds the command line that takes the place of a builtin's.
@@ -873,7 +900,11 @@ pub(crate) fn execute_external_command(
 
     // As in bash, a program that is all that's left to run takes the place of the shell.
     let started = if ends_shell && context.shell.may_be_replaced() {
-        Err(context.shell.process_launcher().exec(request))
+        let command = context.shell.command_text();
+        context
+            .shell
+            .process_launcher()
+            .give_way(request, command, false)
     } else {
         context.shell.process_launcher().spawn(request)
     };
@@ -1125,7 +1156,9 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     // that thread must stay free to deliver readiness to the reader below.
     let cmd_join_handle = shell
         .task_spawner()
-        .spawn_blocking(async move { run_substitution_command(&mut subshell, params, s).await })
+        .spawn_blocking(async move {
+            run_substitution_command(&mut subshell, params, s, interp::InPlace::AtEnd).await
+        })
         .await;
 
     let output_str = async_reader.read_to_string().await?;
@@ -1171,10 +1204,12 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
 /// * `shell` - The subshell it runs in, which is over with it.
 /// * `params` - Its parameters.
 /// * `command` - The command, as it was written.
+/// * `in_place` - Whether its program is one that bash starts in the subshell's place.
 pub(crate) async fn run_substitution_command(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     mut params: ExecutionParameters,
     command: String,
+    in_place: interp::InPlace,
 ) -> Result<ExecutionResult, error::Error> {
     // Parse the string into a whole shell program.
     let parse_result = shell.parse_string(command.as_str());
@@ -1194,6 +1229,7 @@ pub(crate) async fn run_substitution_command(
     // Bash puts a command that's all there is in the shell's place, and doesn't say which
     // signal ended it.
     params.is_whole_shell = parse_result.as_ref().is_ok_and(is_one_pipeline);
+    params.in_place = in_place;
 
     let source_info = crate::SourceInfo {
         source: "command substitution".to_owned(),
