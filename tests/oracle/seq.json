@@ -3,7 +3,7 @@
     "version": "seq (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/seq",
     "locale": "C.UTF-8",
-    "commit": "f426337e41668eef9e03c3424ab54aa6f167515a"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {

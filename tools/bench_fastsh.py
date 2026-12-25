@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -100,7 +101,8 @@ def version_probe(argv):
         return f"unknown ({type(exc).__name__})"
 
 
-LANES = ("lajush", "lajush-relayoff", "fastsh", "gitbash", "pwsh")
+SHELLS = ("lajush-bash", "gitbash", "pwsh", "powershell")
+LANES = ("lajush", "lajush-relayoff", "fastsh", *SHELLS)
 
 
 def lane_env(lane, base):
@@ -392,9 +394,10 @@ def main():
     ap.add_argument("--fastsh")
     ap.add_argument("--git-bash", default=r"C:\Program Files\Git\bin\bash.exe")
     ap.add_argument("--pwsh", default="pwsh")
+    ap.add_argument("--powershell", default="powershell")
     ap.add_argument("--n", type=int, default=1000)
     ap.add_argument("--batch", type=int, default=50)
-    ap.add_argument("--lanes", default="lajush,fastsh,gitbash,pwsh")
+    ap.add_argument("--lanes", default="lajush,lajush-bash,fastsh,gitbash,pwsh,powershell")
     ap.add_argument("--out", default="bench-out")
     ap.add_argument("--lajush-sha", default=os.environ.get("GITHUB_SHA", "unknown"))
     args = ap.parse_args()
@@ -408,6 +411,13 @@ def main():
         "".join(f"line {i}\n" for i in range(1, 301)).encode())
 
     lajush_env = {"LAJUSH_CACHE": "off", "LAJUSH_SAME_MIN": "off"}
+    as_bash = work.with_name(work.name + "-named") / (
+        "bash.exe" if os.name == "nt" else "bash")
+    if "lajush-bash" in lanes:
+        as_bash.parent.mkdir()
+        shutil.copy2(args.lajush, as_bash)
+    programs = {"gitbash": args.git_bash, "lajush-bash": str(as_bash),
+                "pwsh": args.pwsh, "powershell": args.powershell}
 
     def warm_runner(lane):
         """@param lane: lane name."""
@@ -428,12 +438,12 @@ def main():
 
             return {"call": call, "close": m.close, "batch": batch,
                     "output": output}
-        if lane == "gitbash":
-            w = WarmShell([args.git_bash, "--noprofile", "--norc"], work,
+        if lane in ("gitbash", "lajush-bash"):
+            w = WarmShell([programs[lane], "--noprofile", "--norc"], work,
                           "bash")
             index, output_cmd = 0, "seq 1 100000"
         else:
-            w = WarmShell([args.pwsh, "-NoProfile", "-NonInteractive",
+            w = WarmShell([programs[lane], "-NoProfile", "-NonInteractive",
                            "-Command", "-"], work, "pwsh")
             index, output_cmd = 1, "1..100000"
 
@@ -444,7 +454,7 @@ def main():
         def batch():
             texts, failed, detail = [], False, None
             for i in range(1, 21):
-                command = (f"echo $((1000+{i}))" if lane == "gitbash"
+                command = (f"echo $((1000+{i}))" if w.kind == "bash"
                            else f"Write-Output (1000+{i})")
                 text, one_failed, one_detail = w.call(command)
                 texts.append(text)
@@ -465,10 +475,10 @@ def main():
                             lane_env(lane, lajush_env), cmd[0])
         if lane == "fastsh":
             return cold_mcp(args.fastsh, "cmd", work, {}, cmd[0])
-        if lane == "gitbash":
-            return fresh_native([args.git_bash, "-c"], cmd[0], work)
+        if lane in ("gitbash", "lajush-bash"):
+            return fresh_native([programs[lane], "-c"], cmd[0], work)
         return fresh_native(
-            [args.pwsh, "-NoProfile", "-NonInteractive", "-Command"],
+            [programs[lane], "-NoProfile", "-NonInteractive", "-Command"],
             cmd[1], work)
 
     out_dir = Path(args.out)
@@ -545,7 +555,7 @@ def main():
                             return check_batch(text, failed, detail)
                         return check_output(
                             text, failed, detail,
-                            lane in ("gitbash", "pwsh"))
+                            lane in SHELLS)
                     ok, error = validator(text, failed, detail)
                 except Exception as exc:
                     ok, error = False, f"{type(exc).__name__}: {exc}"[:500]
@@ -566,7 +576,7 @@ def main():
                             return check_batch(text, failed, detail)
                         return check_output(
                             text, failed, detail,
-                            lane in ("gitbash", "pwsh"))
+                            lane in SHELLS)
 
                     record(lane, temperature, cmd, extra_call, extra_check)
     finally:
@@ -630,13 +640,14 @@ def main():
             "lajush": version_probe([args.lajush, "--version"]),
             "fastsh": "v2.0.3 pinned release",
             "git_bash": version_probe([args.git_bash, "--version"]),
-            "pwsh": version_probe(
-                [args.pwsh, "-NoProfile", "-NonInteractive", "-Command",
-                 "$PSVersionTable.PSVersion.ToString()"]),
+            **{lane: version_probe(
+                [programs[lane], "-NoProfile", "-NonInteractive", "-Command",
+                 "$PSVersionTable.PSVersion.ToString()"])
+               for lane in ("pwsh", "powershell") if lane in lanes},
         },
         "scheduled_by_temperature": scheduled_by_temp,
         "extra_lanes": "batch: 20 unique echo results; lajush/fastsh "
-                       "one MCP run_batch call, gitbash/pwsh 20 "
+                       "one MCP run_batch call, the shells 20 "
                        "sequential warm-shell calls with marker each; "
                        "output: seq 1 100000 (pwsh 1..100000), MCP "
                        "returned text may be capped by each server, "
@@ -656,7 +667,9 @@ def main():
                            "native ends at process exit; not "
                            "filesystem/machine cold. lajush-relayoff is a "
                            "diagnostic lane (LAJUSH_RELAY=off, "
-                           "LAJUSH_SHARED=off), not the shipped default",
+                           "LAJUSH_SHARED=off), not the shipped default; "
+                           "lajush-bash is the same program under the name "
+                           "bash, left open as the other shells are",
         "output_size": "out_chars/out_bytes per raw row = size of text "
                        "returned to the caller (MCP tool-result text; "
                        "shell stdout without completion marker), sized "

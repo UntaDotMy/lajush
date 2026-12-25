@@ -1,0 +1,256 @@
+{
+  "oracle": {
+    "version": "sha512sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sha512sum",
+    "locale": "C.UTF-8",
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+  },
+  "cases": [
+    {
+      "cmd": "sha512sum words.txt",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum words.txt utf8.txt empty.txt all.bin",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  words.txt\nd1e12e9f64d3fb5976aa7a2fe20cc6cf1e4c40a5f4d0a463fbee5204e397212d03c150cf455f3b73c663f4e093ca75eeda6637bb8a725f75db7d3f2c2be50ef0  utf8.txt\ncf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e  empty.txt\n1e7b80bc8edc552c8feeb2780e111477e5bc70465fac1a77b29b35980c3f0ce4a036a6c9462036824bd56801e62af7e9feba5c22ed8a5af877bf7de117dcac6d  all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum < words.txt",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum - < words.txt",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum -b words.txt",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1 *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum -t words.txt",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum --tag words.txt",
+      "stdout": "SHA512 (words.txt) = aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum --tag -b words.txt",
+      "stdout": "SHA512 (words.txt) = aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum --tag -t words.txt",
+      "stdout": "",
+      "stderr": "sha512sum: --tag does not support --text mode\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -z words.txt | od -c | tail -n 2",
+      "stdout": "0000200           w   o   r   d   s   .   t   x   t  \\0\n0000214\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum nofile words.txt",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  words.txt\n",
+      "stderr": "sha512sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum sub words.txt",
+      "stdout": "aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  words.txt\n",
+      "stderr": "sha512sum: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum \"a b.txt\"",
+      "stdout": "9dfb2b24596f61c347f008807eeee308e56e702d2d8726de961bb65754eac600a5f33a246c889e8f7e5a7340254af451910ef63cefd52f5e5c51ff59a1a3dd88  a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x\\y'; sha512sum 'x\\y'; sha512sum --tag 'x\\y'; sha512sum -z 'x\\y' | od -c | tail -n 2; sha512sum 'x\\y' | sha512sum -c",
+      "stdout": "\\aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  x\\\\y\n\\SHA512 (x\\\\y) = aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1\n0000200           x   \\   y  \\0\n0000206\n'x\\y': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt \"$(printf 'n\\nl')\"; sha512sum n*l; sha512sum n*l | sha512sum -c; sha512sum --tag n*l | sha512sum -c",
+      "stdout": "\\aade554e17eb30162cc60368b57bdca7fb555e378b872acfc5664af85bbb7c18f2557cbb7108e0753d334a9422148a7cc29a0a6538b7825e49502749382464d1  n\\nl\n'n'$'\\n''l': OK\n'n'$'\\n''l': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum words.txt utf8.txt > S; sha512sum -c S; sha512sum --check S; sha512sum -c < S; sha512sum -c --quiet S; sha512sum -c --status S; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum --tag words.txt utf8.txt > T; sha512sum -c T; sha512sum -c -w T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum -b words.txt | sha512sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^./0/;s/^\\(.\\)./\\11/' S > B; sha512sum -c B; sha512sum -c --quiet B; sha512sum -c --status B; echo $?; sha512sum -c -w B",
+      "stdout": "words.txt: FAILED\nutf8.txt: FAILED\nwords.txt: FAILED\nutf8.txt: FAILED\n1\nwords.txt: FAILED\nutf8.txt: FAILED\n",
+      "stderr": "sha512sum: WARNING: 2 computed checksums did NOT match\nsha512sum: WARNING: 2 computed checksums did NOT match\nsha512sum: WARNING: 2 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "(cat S; echo nonsense; echo; echo '# note') > M; sha512sum -c M; sha512sum -c -w M; sha512sum -c --strict M; echo $?; sha512sum -c --status M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n1\n0\n",
+      "stderr": "sha512sum: WARNING: 1 line is improperly formatted\nsha512sum: M: 3: improperly formatted SHA512 checksum line\nsha512sum: WARNING: 1 line is improperly formatted\nsha512sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/' S > N; sha512sum -c N; sha512sum -c --ignore-missing N; sha512sum -c --quiet N; sha512sum -c --status N; echo $?",
+      "stdout": "nowhere.txt: FAILED open or read\nutf8.txt: OK\nutf8.txt: OK\nnowhere.txt: FAILED open or read\n1\n",
+      "stderr": "sha512sum: nowhere.txt: No such file or directory\nsha512sum: WARNING: 1 listed file could not be read\nsha512sum: nowhere.txt: No such file or directory\nsha512sum: WARNING: 1 listed file could not be read\nsha512sum: nowhere.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/;s/utf8/neither/' S > O; sha512sum -c --ignore-missing O; sha512sum -c --ignore-missing --status O; echo $?",
+      "stdout": "1\n",
+      "stderr": "sha512sum: O: no file was verified\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo nonsense > P; sha512sum -c P; sha512sum -c --status P; echo $?; sha512sum -c empty.txt",
+      "stdout": "1\n",
+      "stderr": "sha512sum: P: no properly formatted checksum lines found\nsha512sum: P: no properly formatted checksum lines found\nsha512sum: empty.txt: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -c S B M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: FAILED\nutf8.txt: FAILED\nwords.txt: OK\nutf8.txt: OK\n1\n",
+      "stderr": "sha512sum: WARNING: 2 computed checksums did NOT match\nsha512sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sha512sum -c nofile",
+      "stdout": "",
+      "stderr": "sha512sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -c sub",
+      "stdout": "",
+      "stderr": "sha512sum: sub: read error\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum --quiet words.txt",
+      "stdout": "",
+      "stderr": "sha512sum: the --quiet option is meaningful only when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum --status words.txt",
+      "stdout": "",
+      "stderr": "sha512sum: the --status option is meaningful only when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum --strict words.txt",
+      "stdout": "",
+      "stderr": "sha512sum: the --strict option is meaningful only when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -w words.txt",
+      "stdout": "",
+      "stderr": "sha512sum: the --warn option is meaningful only when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum --ignore-missing words.txt",
+      "stdout": "",
+      "stderr": "sha512sum: the --ignore-missing option is meaningful only when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -c --tag S",
+      "stdout": "",
+      "stderr": "sha512sum: the --tag option is meaningless when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -c -b S",
+      "stdout": "",
+      "stderr": "sha512sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -c -t S",
+      "stdout": "",
+      "stderr": "sha512sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -c -z S",
+      "stdout": "",
+      "stderr": "sha512sum: the --zero option is not supported when verifying checksums\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum --foo",
+      "stdout": "",
+      "stderr": "sha512sum: unrecognized option '--foo'\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha512sum -x",
+      "stdout": "",
+      "stderr": "sha512sum: invalid option -- 'x'\nTry 'sha512sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/$/\\r/' S > R; sha512sum -c R",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr a-f A-F < S > U; sha512sum -c U",
+      "stdout": "worDs.txt: FAILED open or read\nutF8.txt: FAILED open or read\n",
+      "stderr": "sha512sum: worDs.txt: No such file or directory\nsha512sum: utF8.txt: No such file or directory\nsha512sum: WARNING: 2 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/  / /' S > V; sha512sum -c V",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^/ /' S > X; sha512sum -c X",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

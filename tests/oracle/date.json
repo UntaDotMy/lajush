@@ -3,7 +3,7 @@
     "version": "date (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/date",
     "locale": "C.UTF-8",
-    "commit": "54769513aaa1045b59e75d341dd6f36c5bf91d70"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {

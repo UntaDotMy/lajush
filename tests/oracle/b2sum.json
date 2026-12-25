@@ -1,0 +1,124 @@
+{
+  "oracle": {
+    "version": "b2sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/b2sum",
+    "locale": "C.UTF-8",
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+  },
+  "cases": [
+    {
+      "cmd": "b2sum words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 128 words.txt",
+      "stdout": "9f66b47dfed845c834089cb974d3ada9  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 512 words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 8 words.txt empty.txt",
+      "stdout": "c3  words.txt\n2e  empty.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 0 words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 7 words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘7’\nb2sum: length is not a multiple of 8\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -l 520 words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘520’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -l x words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘x’\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -l 99999999999999999999 words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘99999999999999999999’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum --tag words.txt",
+      "stdout": "BLAKE2b (words.txt) = 06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum --tag -l 256 words.txt",
+      "stdout": "BLAKE2b-256 (words.txt) = 682002bb4a978589992e135e61ce08bfd01aae17fd48cc05c08bce89fa13b273\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum --tag -l 256 words.txt utf8.txt > S; b2sum -c S",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 256 words.txt utf8.txt > T; b2sum -c T; b2sum -c -l 256 T; b2sum -c -l 128 T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum words.txt | b2sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/256/512/' S | b2sum -c",
+      "stdout": "",
+      "stderr": "b2sum: 'standard input': no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/256/7/' S | b2sum -c -w",
+      "stdout": "",
+      "stderr": "b2sum: 'standard input': 1: improperly formatted BLAKE2b checksum line\nb2sum: 'standard input': 2: improperly formatted BLAKE2b checksum line\nb2sum: 'standard input': no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -c --ignore-missing S",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -b words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum --length",
+      "stdout": "",
+      "stderr": "b2sum: option '--length' requires an argument\nTry 'b2sum --help' for more information.\n",
+      "status": 1
+    }
+  ]
+}

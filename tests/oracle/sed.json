@@ -3,7 +3,7 @@
     "version": "sed (GNU sed) 4.10",
     "path": "/home/runner/work/_temp/gnu/sed-4.10/sed/sed",
     "locale": "C.UTF-8",
-    "commit": "9a3815744251d8c3a81ef0f1803d992a878e7bf3"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {
@@ -1875,6 +1875,30 @@
     {
       "cmd": "sed --help | sed '/^GNU sed home page/,$d'",
       "stdout": "Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the 'l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/x*/-/g' utf8.txt | od -An -tx1 | head -n 20",
+      "stdout": " 2d 68 2d c3 2d a9 2d 6c 2d 6c 2d 6f 2d 20 2d 77\n 2d c3 2d b6 2d 72 2d 6c 2d 64 2d 0a 2d e6 2d 97\n 2d a5 2d e6 2d 9c 2d ac 2d e8 2d aa 2d 9e 2d 20\n 2d e3 2d 83 2d 86 2d e3 2d 82 2d ad 2d e3 2d 82\n 2d b9 2d e3 2d 83 2d 88 2d 0a 2d 63 2d 61 2d 66\n 2d c3 2d a9 2d 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/x*/-/2' utf8.txt | od -An -tx1 | head -n 20",
+      "stdout": " 68 2d c3 a9 6c 6c 6f 20 77 c3 b6 72 6c 64 0a e6\n 2d 97 a5 e6 9c ac e8 aa 9e 20 e3 83 86 e3 82 ad\n e3 82 b9 e3 83 88 0a 63 2d 61 66 c3 a9 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/é*/-/g' utf8.txt | od -An -tx1 | head -n 20",
+      "stdout": " 2d 68 2d 6c 2d 6c 2d 6f 2d 20 2d 77 2d c3 2d b6\n 2d 72 2d 6c 2d 64 2d 0a 2d e6 2d 97 2d a5 2d e6\n 2d 9c 2d ac 2d e8 2d aa 2d 9e 2d 20 2d e3 2d 83\n 2d 86 2d e3 2d 82 2d ad 2d e3 2d 82 2d b9 2d e3\n 2d 83 2d 88 2d 0a 2d 63 2d 61 2d 66 2d 0a\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\351y\\303\\251\\n' | sed 's/x*/-/g' | od -An -tx1; printf 'x\\351y\\303\\251\\n' | sed 's/./<&>/g' | od -An -tx1; printf 'x\\351y\\303\\251\\n' | sed 's/[^a-z]/<&>/g' | od -An -tx1",
+      "stdout": " 2d e9 2d 79 2d c3 2d a9 2d 0a\n 3c 78 3e e9 3c 79 3e 3c c3 a9 3e 0a\n 78 e9 79 3c c3 a9 3e 0a\n",
       "stderr": "",
       "status": 0
     }

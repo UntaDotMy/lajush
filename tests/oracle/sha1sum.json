@@ -1,0 +1,256 @@
+{
+  "oracle": {
+    "version": "sha1sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sha1sum",
+    "locale": "C.UTF-8",
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+  },
+  "cases": [
+    {
+      "cmd": "sha1sum words.txt",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum words.txt utf8.txt empty.txt all.bin",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d  words.txt\n8d6ef52a17ea82cadb6988cab23849211575b412  utf8.txt\nda39a3ee5e6b4b0d3255bfef95601890afd80709  empty.txt\n4916d6bdb7f78e6803698cab32d1586ea457dfc8  all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum < words.txt",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum - < words.txt",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum -b words.txt",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum -t words.txt",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum --tag words.txt",
+      "stdout": "SHA1 (words.txt) = 1615f2103b654a5702097d437f7fd93a8571fb0d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum --tag -b words.txt",
+      "stdout": "SHA1 (words.txt) = 1615f2103b654a5702097d437f7fd93a8571fb0d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum --tag -t words.txt",
+      "stdout": "",
+      "stderr": "sha1sum: --tag does not support --text mode\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -z words.txt | od -c | tail -n 2",
+      "stdout": "0000060   t   x   t  \\0\n0000064\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum nofile words.txt",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d  words.txt\n",
+      "stderr": "sha1sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum sub words.txt",
+      "stdout": "1615f2103b654a5702097d437f7fd93a8571fb0d  words.txt\n",
+      "stderr": "sha1sum: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum \"a b.txt\"",
+      "stdout": "469c70ac347da8a7114c77f668be4782d72683de  a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x\\y'; sha1sum 'x\\y'; sha1sum --tag 'x\\y'; sha1sum -z 'x\\y' | od -c | tail -n 2; sha1sum 'x\\y' | sha1sum -c",
+      "stdout": "\\1615f2103b654a5702097d437f7fd93a8571fb0d  x\\\\y\n\\SHA1 (x\\\\y) = 1615f2103b654a5702097d437f7fd93a8571fb0d\n0000040   8   5   7   1   f   b   0   d           x   \\   y  \\0\n0000056\n'x\\y': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt \"$(printf 'n\\nl')\"; sha1sum n*l; sha1sum n*l | sha1sum -c; sha1sum --tag n*l | sha1sum -c",
+      "stdout": "\\1615f2103b654a5702097d437f7fd93a8571fb0d  n\\nl\n'n'$'\\n''l': OK\n'n'$'\\n''l': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum words.txt utf8.txt > S; sha1sum -c S; sha1sum --check S; sha1sum -c < S; sha1sum -c --quiet S; sha1sum -c --status S; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum --tag words.txt utf8.txt > T; sha1sum -c T; sha1sum -c -w T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum -b words.txt | sha1sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^./0/;s/^\\(.\\)./\\11/' S > B; sha1sum -c B; sha1sum -c --quiet B; sha1sum -c --status B; echo $?; sha1sum -c -w B",
+      "stdout": "words.txt: FAILED\nutf8.txt: FAILED\nwords.txt: FAILED\nutf8.txt: FAILED\n1\nwords.txt: FAILED\nutf8.txt: FAILED\n",
+      "stderr": "sha1sum: WARNING: 2 computed checksums did NOT match\nsha1sum: WARNING: 2 computed checksums did NOT match\nsha1sum: WARNING: 2 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "(cat S; echo nonsense; echo; echo '# note') > M; sha1sum -c M; sha1sum -c -w M; sha1sum -c --strict M; echo $?; sha1sum -c --status M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n1\n0\n",
+      "stderr": "sha1sum: WARNING: 1 line is improperly formatted\nsha1sum: M: 3: improperly formatted SHA1 checksum line\nsha1sum: WARNING: 1 line is improperly formatted\nsha1sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/' S > N; sha1sum -c N; sha1sum -c --ignore-missing N; sha1sum -c --quiet N; sha1sum -c --status N; echo $?",
+      "stdout": "nowhere.txt: FAILED open or read\nutf8.txt: OK\nutf8.txt: OK\nnowhere.txt: FAILED open or read\n1\n",
+      "stderr": "sha1sum: nowhere.txt: No such file or directory\nsha1sum: WARNING: 1 listed file could not be read\nsha1sum: nowhere.txt: No such file or directory\nsha1sum: WARNING: 1 listed file could not be read\nsha1sum: nowhere.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/;s/utf8/neither/' S > O; sha1sum -c --ignore-missing O; sha1sum -c --ignore-missing --status O; echo $?",
+      "stdout": "1\n",
+      "stderr": "sha1sum: O: no file was verified\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo nonsense > P; sha1sum -c P; sha1sum -c --status P; echo $?; sha1sum -c empty.txt",
+      "stdout": "1\n",
+      "stderr": "sha1sum: P: no properly formatted checksum lines found\nsha1sum: P: no properly formatted checksum lines found\nsha1sum: empty.txt: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -c S B M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: FAILED\nutf8.txt: FAILED\nwords.txt: OK\nutf8.txt: OK\n1\n",
+      "stderr": "sha1sum: WARNING: 2 computed checksums did NOT match\nsha1sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sha1sum -c nofile",
+      "stdout": "",
+      "stderr": "sha1sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -c sub",
+      "stdout": "",
+      "stderr": "sha1sum: sub: read error\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum --quiet words.txt",
+      "stdout": "",
+      "stderr": "sha1sum: the --quiet option is meaningful only when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum --status words.txt",
+      "stdout": "",
+      "stderr": "sha1sum: the --status option is meaningful only when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum --strict words.txt",
+      "stdout": "",
+      "stderr": "sha1sum: the --strict option is meaningful only when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -w words.txt",
+      "stdout": "",
+      "stderr": "sha1sum: the --warn option is meaningful only when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum --ignore-missing words.txt",
+      "stdout": "",
+      "stderr": "sha1sum: the --ignore-missing option is meaningful only when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -c --tag S",
+      "stdout": "",
+      "stderr": "sha1sum: the --tag option is meaningless when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -c -b S",
+      "stdout": "",
+      "stderr": "sha1sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -c -t S",
+      "stdout": "",
+      "stderr": "sha1sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -c -z S",
+      "stdout": "",
+      "stderr": "sha1sum: the --zero option is not supported when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum --foo",
+      "stdout": "",
+      "stderr": "sha1sum: unrecognized option '--foo'\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha1sum -x",
+      "stdout": "",
+      "stderr": "sha1sum: invalid option -- 'x'\nTry 'sha1sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/$/\\r/' S > R; sha1sum -c R",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr a-f A-F < S > U; sha1sum -c U",
+      "stdout": "worDs.txt: FAILED open or read\nutF8.txt: FAILED open or read\n",
+      "stderr": "sha1sum: worDs.txt: No such file or directory\nsha1sum: utF8.txt: No such file or directory\nsha1sum: WARNING: 2 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/  / /' S > V; sha1sum -c V",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^/ /' S > X; sha1sum -c X",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

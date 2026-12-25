@@ -3,7 +3,7 @@
     "version": "realpath (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/realpath",
     "locale": "C.UTF-8",
-    "commit": "d35c9f4f51215052514e1a2560c4f2b874455d26"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {

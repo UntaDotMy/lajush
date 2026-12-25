@@ -1,0 +1,256 @@
+{
+  "oracle": {
+    "version": "md5sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/md5sum",
+    "locale": "C.UTF-8",
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+  },
+  "cases": [
+    {
+      "cmd": "md5sum words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum words.txt utf8.txt empty.txt all.bin",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  words.txt\n52d2552adabf6209f9b1a829648a9d71  utf8.txt\nd41d8cd98f00b204e9800998ecf8427e  empty.txt\ne2c865db4162bed963bfaa9ef6ac18f0  all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum < words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum - < words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum -b words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum -t words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum --tag words.txt",
+      "stdout": "MD5 (words.txt) = ba3f936f809a04046bfaa29abeb4df4d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum --tag -b words.txt",
+      "stdout": "MD5 (words.txt) = ba3f936f809a04046bfaa29abeb4df4d\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum --tag -t words.txt",
+      "stdout": "",
+      "stderr": "md5sum: --tag does not support --text mode\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -z words.txt | od -c | tail -n 2",
+      "stdout": "0000040           w   o   r   d   s   .   t   x   t  \\0\n0000054\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum nofile words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  words.txt\n",
+      "stderr": "md5sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum sub words.txt",
+      "stdout": "ba3f936f809a04046bfaa29abeb4df4d  words.txt\n",
+      "stderr": "md5sum: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum \"a b.txt\"",
+      "stdout": "eee9f509dce85883c34be71481fc48fe  a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x\\y'; md5sum 'x\\y'; md5sum --tag 'x\\y'; md5sum -z 'x\\y' | od -c | tail -n 2; md5sum 'x\\y' | md5sum -c",
+      "stdout": "\\ba3f936f809a04046bfaa29abeb4df4d  x\\\\y\n\\MD5 (x\\\\y) = ba3f936f809a04046bfaa29abeb4df4d\n0000040           x   \\   y  \\0\n0000046\n'x\\y': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt \"$(printf 'n\\nl')\"; md5sum n*l; md5sum n*l | md5sum -c; md5sum --tag n*l | md5sum -c",
+      "stdout": "\\ba3f936f809a04046bfaa29abeb4df4d  n\\nl\n'n'$'\\n''l': OK\n'n'$'\\n''l': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum words.txt utf8.txt > S; md5sum -c S; md5sum --check S; md5sum -c < S; md5sum -c --quiet S; md5sum -c --status S; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum --tag words.txt utf8.txt > T; md5sum -c T; md5sum -c -w T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum -b words.txt | md5sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^./0/;s/^\\(.\\)./\\11/' S > B; md5sum -c B; md5sum -c --quiet B; md5sum -c --status B; echo $?; md5sum -c -w B",
+      "stdout": "words.txt: FAILED\nutf8.txt: FAILED\nwords.txt: FAILED\nutf8.txt: FAILED\n1\nwords.txt: FAILED\nutf8.txt: FAILED\n",
+      "stderr": "md5sum: WARNING: 2 computed checksums did NOT match\nmd5sum: WARNING: 2 computed checksums did NOT match\nmd5sum: WARNING: 2 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "(cat S; echo nonsense; echo; echo '# note') > M; md5sum -c M; md5sum -c -w M; md5sum -c --strict M; echo $?; md5sum -c --status M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n1\n0\n",
+      "stderr": "md5sum: WARNING: 1 line is improperly formatted\nmd5sum: M: 3: improperly formatted MD5 checksum line\nmd5sum: WARNING: 1 line is improperly formatted\nmd5sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/' S > N; md5sum -c N; md5sum -c --ignore-missing N; md5sum -c --quiet N; md5sum -c --status N; echo $?",
+      "stdout": "nowhere.txt: FAILED open or read\nutf8.txt: OK\nutf8.txt: OK\nnowhere.txt: FAILED open or read\n1\n",
+      "stderr": "md5sum: nowhere.txt: No such file or directory\nmd5sum: WARNING: 1 listed file could not be read\nmd5sum: nowhere.txt: No such file or directory\nmd5sum: WARNING: 1 listed file could not be read\nmd5sum: nowhere.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/;s/utf8/neither/' S > O; md5sum -c --ignore-missing O; md5sum -c --ignore-missing --status O; echo $?",
+      "stdout": "1\n",
+      "stderr": "md5sum: O: no file was verified\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo nonsense > P; md5sum -c P; md5sum -c --status P; echo $?; md5sum -c empty.txt",
+      "stdout": "1\n",
+      "stderr": "md5sum: P: no properly formatted checksum lines found\nmd5sum: P: no properly formatted checksum lines found\nmd5sum: empty.txt: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -c S B M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: FAILED\nutf8.txt: FAILED\nwords.txt: OK\nutf8.txt: OK\n1\n",
+      "stderr": "md5sum: WARNING: 2 computed checksums did NOT match\nmd5sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "md5sum -c nofile",
+      "stdout": "",
+      "stderr": "md5sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -c sub",
+      "stdout": "",
+      "stderr": "md5sum: sub: read error\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum --quiet words.txt",
+      "stdout": "",
+      "stderr": "md5sum: the --quiet option is meaningful only when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum --status words.txt",
+      "stdout": "",
+      "stderr": "md5sum: the --status option is meaningful only when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum --strict words.txt",
+      "stdout": "",
+      "stderr": "md5sum: the --strict option is meaningful only when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -w words.txt",
+      "stdout": "",
+      "stderr": "md5sum: the --warn option is meaningful only when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum --ignore-missing words.txt",
+      "stdout": "",
+      "stderr": "md5sum: the --ignore-missing option is meaningful only when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -c --tag S",
+      "stdout": "",
+      "stderr": "md5sum: the --tag option is meaningless when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -c -b S",
+      "stdout": "",
+      "stderr": "md5sum: the --binary and --text options are meaningless when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -c -t S",
+      "stdout": "",
+      "stderr": "md5sum: the --binary and --text options are meaningless when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -c -z S",
+      "stdout": "",
+      "stderr": "md5sum: the --zero option is not supported when verifying checksums\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum --foo",
+      "stdout": "",
+      "stderr": "md5sum: unrecognized option '--foo'\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "md5sum -x",
+      "stdout": "",
+      "stderr": "md5sum: invalid option -- 'x'\nTry 'md5sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/$/\\r/' S > R; md5sum -c R",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr a-f A-F < S > U; md5sum -c U",
+      "stdout": "worDs.txt: FAILED open or read\nutF8.txt: FAILED open or read\n",
+      "stderr": "md5sum: worDs.txt: No such file or directory\nmd5sum: utF8.txt: No such file or directory\nmd5sum: WARNING: 2 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/  / /' S > V; md5sum -c V",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^/ /' S > X; md5sum -c X",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

@@ -13,7 +13,7 @@ placed in command lines, repository files or logs.
 
 | Variable | Purpose |
 |---|---|
-| `LAJUSH_OUTPUT_CAP` | Most bytes of an output stream shown whole; default 30000 (4096 before v0.0.11). Of a longer stream at most 8000 bytes are shown: its first and last lines, a summary, and the command that prints the next part. One MCP or `run_batch` reply holds at most 48000 bytes of output, or 1.6 times this if that is more; its longest streams are cut first. See [MCP server](mcp.md#what-a-reply-shows). |
+| `LAJUSH_OUTPUT_CAP` | Most bytes of an output stream shown whole; default 30000 (4096 before v0.0.11). Of a longer stream at most 6000 bytes are shown: its first and last lines, a summary, and the command that prints the next part. One MCP or `run_batch` reply holds at most 48000 bytes of output, or 1.6 times this if that is more; its longest streams are cut first. See [MCP server](mcp.md#what-a-reply-shows). |
 | `LAJUSH_FOLD` | Set to `off` to show runs of routine lines (tests that passed, crates compiled, the same line again) in full. By default, in a stream past 4096 bytes, the first line of such a run stays and the others are counted. It also turns off the headings that search hits in one file and paths in one folder get in place of the name on every line. |
 | `LAJUSH_OUTPUT_DIR` | Directory for complete-output files named by cut replies. |
 | `LAJUSH_OUTPUT_FILE_CAP` | Maximum bytes in one complete-output file; default 16 MiB. |

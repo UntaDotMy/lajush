@@ -28,14 +28,14 @@ jobs:
             target/release/lajush.exe
             target/release/lajush.pdb
           retention-days: 2
-  hang:
+  ends:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        kind: [whole, idle, rows, changes, batch]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -44,27 +44,12 @@ jobs:
         with:
           name: probe
           path: target/release
-      - name: Get fastsh v2.0.3
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Run until something does not end
         shell: pwsh
         run: |
-          New-Item -ItemType Directory fastsh | Out-Null
-          gh release download v2.0.3 -R QwinkleTee/fastsh --dir fastsh --pattern fastsh-windows-x86_64.exe
-          if ((Get-FileHash fastsh/fastsh-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower() -ne '3623fb92307a8c8a8ccd74666a30551531201717bc58008f7e88824d9c90a809') { throw 'checksum' }
-      - name: Ask until something hangs
-        shell: pwsh
-        env:
-          KIND: ${{ matrix.kind }}
-          PYTHONIOENCODING: utf-8
-        run: |
-          if ($env:KIND -eq 'whole') {
-            $env:LAJUSH_BENCH_ON_HANG = "$PWD\probe\stacks.py"
-            python tools/bench_rivals.py --lajush target/release/lajush.exe --fastsh fastsh/fastsh-windows-x86_64.exe --pwsh pwsh --powershell powershell --rounds 5 --out bench-out
-          } else {
-            python probe/hang.py $env:KIND target/release/lajush.exe fastsh/fastsh-windows-x86_64.exe 14
-          }
-          exit $LASTEXITCODE
+          $running = 1..3 | ForEach-Object { Start-Process python -ArgumentList 'probe/ends.py','target/release/lajush.exe','15' -PassThru -NoNewWindow }
+          $running | Wait-Process
+          exit ($running | Measure-Object -Property ExitCode -Maximum).Maximum
   tests:
     runs-on: windows-latest
     timeout-minutes: 80

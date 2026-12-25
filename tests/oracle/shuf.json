@@ -3,7 +3,7 @@
     "version": "shuf (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/shuf",
     "locale": "C.UTF-8",
-    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {

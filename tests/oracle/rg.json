@@ -3,7 +3,7 @@
     "version": "ripgrep 16.0.0",
     "path": "/home/runner/work/_temp/gnu/bin/rg",
     "locale": "C.UTF-8",
-    "commit": "de1348dd4ade980977a66d4daff936012df3a122"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {

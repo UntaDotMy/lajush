@@ -2237,7 +2237,7 @@ pub struct Room {
 }
 
 /// Most bytes a reply shows of a stream too long to be shown whole.
-pub const CUT: usize = 8000;
+pub const CUT: usize = 6000;
 
 /// Most bytes of a stream shown just as it is; past it, runs of routine lines are folded ([`crate::fold`]).
 const PLAIN: usize = 4096;
@@ -3217,7 +3217,7 @@ mod tests {
         }
         let long = text(99_990);
         let (out, kept) = show(&long);
-        assert!(kept.is_some_and(|k| k.whole && k.cut) && (7000..=CUT + 300).contains(&out.len()), "{}", out.len());
+        assert!(kept.is_some_and(|k| k.whole && k.cut) && (5000..=CUT + 300).contains(&out.len()), "{}", out.len());
         let [first, end, all, from, to] = cut_range(&out);
         assert_eq!((all, from), (9999, first));
         let next = lines(&long, from, to);

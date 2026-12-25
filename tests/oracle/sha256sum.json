@@ -1,0 +1,256 @@
+{
+  "oracle": {
+    "version": "sha256sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sha256sum",
+    "locale": "C.UTF-8",
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+  },
+  "cases": [
+    {
+      "cmd": "sha256sum words.txt",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum words.txt utf8.txt empty.txt all.bin",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  words.txt\n707cd473afadc29131bb0f7ab62c7139e121ca40428e265ba6b8bdf472311581  utf8.txt\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  empty.txt\n40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880  all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum < words.txt",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum - < words.txt",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum -b words.txt",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3 *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum -t words.txt",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum --tag words.txt",
+      "stdout": "SHA256 (words.txt) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum --tag -b words.txt",
+      "stdout": "SHA256 (words.txt) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum --tag -t words.txt",
+      "stdout": "",
+      "stderr": "sha256sum: --tag does not support --text mode\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -z words.txt | od -c | tail -n 2",
+      "stdout": "0000100           w   o   r   d   s   .   t   x   t  \\0\n0000114\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum nofile words.txt",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  words.txt\n",
+      "stderr": "sha256sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum sub words.txt",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  words.txt\n",
+      "stderr": "sha256sum: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum \"a b.txt\"",
+      "stdout": "0f044da0abb8aabed6bbbe0fecae23e80af0c48e98f3755ce25f1f0dfab18283  a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x\\y'; sha256sum 'x\\y'; sha256sum --tag 'x\\y'; sha256sum -z 'x\\y' | od -c | tail -n 2; sha256sum 'x\\y' | sha256sum -c",
+      "stdout": "\\de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  x\\\\y\n\\SHA256 (x\\\\y) = de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3\n0000100           x   \\   y  \\0\n0000106\n'x\\y': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt \"$(printf 'n\\nl')\"; sha256sum n*l; sha256sum n*l | sha256sum -c; sha256sum --tag n*l | sha256sum -c",
+      "stdout": "\\de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  n\\nl\n'n'$'\\n''l': OK\n'n'$'\\n''l': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum words.txt utf8.txt > S; sha256sum -c S; sha256sum --check S; sha256sum -c < S; sha256sum -c --quiet S; sha256sum -c --status S; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum --tag words.txt utf8.txt > T; sha256sum -c T; sha256sum -c -w T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum -b words.txt | sha256sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^./0/;s/^\\(.\\)./\\11/' S > B; sha256sum -c B; sha256sum -c --quiet B; sha256sum -c --status B; echo $?; sha256sum -c -w B",
+      "stdout": "words.txt: FAILED\nutf8.txt: FAILED\nwords.txt: FAILED\nutf8.txt: FAILED\n1\nwords.txt: FAILED\nutf8.txt: FAILED\n",
+      "stderr": "sha256sum: WARNING: 2 computed checksums did NOT match\nsha256sum: WARNING: 2 computed checksums did NOT match\nsha256sum: WARNING: 2 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "(cat S; echo nonsense; echo; echo '# note') > M; sha256sum -c M; sha256sum -c -w M; sha256sum -c --strict M; echo $?; sha256sum -c --status M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n1\n0\n",
+      "stderr": "sha256sum: WARNING: 1 line is improperly formatted\nsha256sum: M: 3: improperly formatted SHA256 checksum line\nsha256sum: WARNING: 1 line is improperly formatted\nsha256sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/' S > N; sha256sum -c N; sha256sum -c --ignore-missing N; sha256sum -c --quiet N; sha256sum -c --status N; echo $?",
+      "stdout": "nowhere.txt: FAILED open or read\nutf8.txt: OK\nutf8.txt: OK\nnowhere.txt: FAILED open or read\n1\n",
+      "stderr": "sha256sum: nowhere.txt: No such file or directory\nsha256sum: WARNING: 1 listed file could not be read\nsha256sum: nowhere.txt: No such file or directory\nsha256sum: WARNING: 1 listed file could not be read\nsha256sum: nowhere.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/;s/utf8/neither/' S > O; sha256sum -c --ignore-missing O; sha256sum -c --ignore-missing --status O; echo $?",
+      "stdout": "1\n",
+      "stderr": "sha256sum: O: no file was verified\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo nonsense > P; sha256sum -c P; sha256sum -c --status P; echo $?; sha256sum -c empty.txt",
+      "stdout": "1\n",
+      "stderr": "sha256sum: P: no properly formatted checksum lines found\nsha256sum: P: no properly formatted checksum lines found\nsha256sum: empty.txt: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -c S B M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: FAILED\nutf8.txt: FAILED\nwords.txt: OK\nutf8.txt: OK\n1\n",
+      "stderr": "sha256sum: WARNING: 2 computed checksums did NOT match\nsha256sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sha256sum -c nofile",
+      "stdout": "",
+      "stderr": "sha256sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -c sub",
+      "stdout": "",
+      "stderr": "sha256sum: sub: read error\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum --quiet words.txt",
+      "stdout": "",
+      "stderr": "sha256sum: the --quiet option is meaningful only when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum --status words.txt",
+      "stdout": "",
+      "stderr": "sha256sum: the --status option is meaningful only when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum --strict words.txt",
+      "stdout": "",
+      "stderr": "sha256sum: the --strict option is meaningful only when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -w words.txt",
+      "stdout": "",
+      "stderr": "sha256sum: the --warn option is meaningful only when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum --ignore-missing words.txt",
+      "stdout": "",
+      "stderr": "sha256sum: the --ignore-missing option is meaningful only when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -c --tag S",
+      "stdout": "",
+      "stderr": "sha256sum: the --tag option is meaningless when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -c -b S",
+      "stdout": "",
+      "stderr": "sha256sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -c -t S",
+      "stdout": "",
+      "stderr": "sha256sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -c -z S",
+      "stdout": "",
+      "stderr": "sha256sum: the --zero option is not supported when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum --foo",
+      "stdout": "",
+      "stderr": "sha256sum: unrecognized option '--foo'\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha256sum -x",
+      "stdout": "",
+      "stderr": "sha256sum: invalid option -- 'x'\nTry 'sha256sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/$/\\r/' S > R; sha256sum -c R",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr a-f A-F < S > U; sha256sum -c U",
+      "stdout": "worDs.txt: FAILED open or read\nutF8.txt: FAILED open or read\n",
+      "stderr": "sha256sum: worDs.txt: No such file or directory\nsha256sum: utF8.txt: No such file or directory\nsha256sum: WARNING: 2 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/  / /' S > V; sha256sum -c V",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^/ /' S > X; sha256sum -c X",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

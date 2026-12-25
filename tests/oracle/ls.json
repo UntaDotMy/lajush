@@ -3,7 +3,7 @@
     "version": "ls (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/ls",
     "locale": "C.UTF-8",
-    "commit": "4803e97077772f37d3874db24949ae1a948db2f5"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {
@@ -646,6 +646,24 @@
       "cmd": "mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls -1 p; echo \"[$?]\"; rm -r p",
       "stdout": "a\n[0]\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir w; cd w; touch n1 nn2 nnn3 nnnn4 nnnnn5 nnnnnn6 longername; for w in 11 12 18 19 20 26 27 28 32 33 34 80; do echo \"$w\"; ls -C -w $w; done",
+      "stdout": "11\nlongername\nn1\nnn2\nnnn3\nnnnn4\nnnnnn5\nnnnnnn6\n12\nlongername\nn1\nnn2\nnnn3\nnnnn4\nnnnnn5\nnnnnnn6\n18\nlongername\nn1\nnn2\nnnn3\nnnnn4\nnnnnn5\nnnnnnn6\n19\nlongername  nnnn4\nn1\t    nnnnn5\nnn2\t    nnnnnn6\nnnn3\n20\nlongername  nnnn4\nn1\t    nnnnn5\nnn2\t    nnnnnn6\nnnn3\n26\nlongername  nnnn4\nn1\t    nnnnn5\nnn2\t    nnnnnn6\nnnn3\n27\nlongername  nnn3    nnnnnn6\nn1\t    nnnn4\nnn2\t    nnnnn5\n28\nlongername  nnn3    nnnnnn6\nn1\t    nnnn4\nnn2\t    nnnnn5\n32\nlongername  nnn3    nnnnnn6\nn1\t    nnnn4\nnn2\t    nnnnn5\n33\nlongername  nn2   nnnn4   nnnnnn6\nn1\t    nnn3  nnnnn5\n34\nlongername  nn2   nnnn4   nnnnnn6\nn1\t    nnn3  nnnnn5\n80\nlongername  n1\tnn2  nnn3  nnnn4  nnnnn5  nnnnnn6\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd w; for w in 18 19 20 26 27 28 32 33 34 80; do echo \"$w\"; ls -x -w $w; done; for w in 11 12 17 18 19 27 28; do echo \"$w\"; ls -m -w $w; done",
+      "stdout": "18\nlongername  n1\nnn2\t    nnn3\nnnnn4\t    nnnnn5\nnnnnnn6\n19\nlongername  n1\nnn2\t    nnn3\nnnnn4\t    nnnnn5\nnnnnnn6\n20\nlongername  n1\nnn2\t    nnn3\nnnnn4\t    nnnnn5\nnnnnnn6\n26\nlongername  n1\t   nn2\nnnn3\t    nnnn4  nnnnn5\nnnnnnn6\n27\nlongername  n1\t   nn2\nnnn3\t    nnnn4  nnnnn5\nnnnnnn6\n28\nlongername  n1\t   nn2\nnnn3\t    nnnn4  nnnnn5\nnnnnnn6\n32\nlongername  n1\t   nn2\nnnn3\t    nnnn4  nnnnn5\nnnnnnn6\n33\nlongername  n1\t    nn2      nnn3\nnnnn4\t    nnnnn5  nnnnnn6\n34\nlongername  n1\t    nn2      nnn3\nnnnn4\t    nnnnn5  nnnnnn6\n80\nlongername  n1\tnn2  nnn3  nnnn4  nnnnn5  nnnnnn6\n11\nlongername,\nn1, nn2,\nnnn3,\nnnnn4,\nnnnnn5,\nnnnnnn6\n12\nlongername,\nn1, nn2,\nnnn3, nnnn4,\nnnnnn5,\nnnnnnn6\n17\nlongername, n1,\nnn2, nnn3, nnnn4,\nnnnnn5, nnnnnn6\n18\nlongername, n1,\nnn2, nnn3, nnnn4,\nnnnnn5, nnnnnn6\n19\nlongername, n1,\nnn2, nnn3, nnnn4,\nnnnnn5, nnnnnn6\n27\nlongername, n1, nn2, nnn3,\nnnnn4, nnnnn5, nnnnnn6\n28\nlongername, n1, nn2, nnn3,\nnnnn4, nnnnn5, nnnnnn6\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd w; COLUMNS=27 ls -C; COLUMNS=28 ls -C; COLUMNS=x ls -C; COLUMNS=0 ls -C",
+      "stdout": "longername  nnn3    nnnnnn6\nn1\t    nnnn4\nnn2\t    nnnnn5\nlongername  nnn3    nnnnnn6\nn1\t    nnnn4\nnn2\t    nnnnn5\nlongername  n1\tnn2  nnn3  nnnn4  nnnnn5  nnnnnn6\nlongername  n1  nn2  nnn3  nnnn4  nnnnn5  nnnnnn6\n",
+      "stderr": "ls: ignoring invalid width in environment variable COLUMNS: ‘x’\n",
       "status": 0
     }
   ]

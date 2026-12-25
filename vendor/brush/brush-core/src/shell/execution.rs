@@ -7,6 +7,7 @@ use super::session::Prompts;
 use crate::{
     ExecutionControlFlow, ExecutionParameters, ExecutionResult, ProcessGroupPolicy, SourceInfo,
     arithmetic::Evaluatable as _, callstack, error, interp::Execute as _, openfiles::OpenFile,
+    reading::Lines,
 };
 
 /// How much of a script file is read at once.
@@ -184,10 +185,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
 
         // What a script gets through a pipe is read no further than its commands go: the rest
         // may be for them to read, as with `bash /dev/stdin`.
-        let buffer = if opened_file.is_regular_file() {
-            SCRIPT_BUFFER
+        let opened_file: Box<dyn std::io::Read + Send> = if opened_file.is_regular_file() {
+            Box::new(opened_file)
         } else {
-            1
+            Box::new(Lines::new(opened_file))
         };
         let source_info = crate::SourceInfo::from(path.to_owned());
         let mut decoder = crate::rawbytes::Decoder::new(opened_file);
@@ -198,7 +199,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             std::io::Read::read_to_end(&mut decoder, &mut text)?;
             Box::new(std::io::Cursor::new(text))
         } else {
-            Box::new(std::io::BufReader::with_capacity(buffer, decoder))
+            Box::new(std::io::BufReader::with_capacity(SCRIPT_BUFFER, decoder))
         };
         let script = Script::Text(Box::new(brush_parser::ProgramReader::new(text)));
 
@@ -590,7 +591,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.options.read_commands_from_stdin = true;
         self.call_stack.push_interactive_session();
         if let Some(input) = params.try_fd(self, crate::openfiles::OpenFiles::STDIN_FD) {
-            let text = std::io::BufReader::with_capacity(1, crate::rawbytes::Decoder::new(input));
+            let text = crate::rawbytes::Decoder::new(Lines::new(input));
+            let text = std::io::BufReader::with_capacity(SCRIPT_BUFFER, text);
             if self.options.interactive {
                 return self.run_session(text, &params).await;
             }

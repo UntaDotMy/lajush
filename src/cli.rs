@@ -22,7 +22,7 @@ Runs a bash command line in a fresh shell and exits with its status.
   --cwd <dir>         run the command in <dir>
   --cap <bytes>       write stdout and stderr byte for byte, up to this much
                       each; of a longer stream only the first and last parts
-                      (8000 bytes at most), with a line naming the file that
+                      (6000 bytes at most), with a line naming the file that
                       holds all of it and a [summary:] of what was cut
                       (default: LAJUSH_OUTPUT_CAP, 30000).
                       0 keeps everything, uncut and unredacted; otherwise

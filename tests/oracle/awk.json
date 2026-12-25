@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "8896f019c38d179a9b6ed550ad5dd98f66dc06db"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {
@@ -1335,6 +1335,150 @@
     {
       "cmd": "awk '{print length(NF), length($2), length(NR)}' kv.txt",
       "stdout": "1 1 1\n1 1 1\n1 1 1\n1 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a)b' | awk '/)/'",
+      "stdout": "a)b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a{1' | awk '/a{1/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: unbalanced {: /a{1/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'a{}' | awk '/a{}/'",
+      "stdout": "a{}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo '{x' | awk '/{/'",
+      "stdout": "{x\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n*a\\n' | awk '/*a/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /*a/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n+a\\n' | awk '/+a/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /+a/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n^*\\n*\\n' | awk '/^*/'",
+      "stdout": "a\n^*\n*\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nb\\n*b\\n' | awk '/a|*b/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: ? * + or {interval} not preceded by valid subpattern: /a|*b/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\nb\\n-\\ne\\nd\\n' | awk '/[a-c-e]/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid range endpoint: /[a-c-e]/\n",
+      "status": 1
+    },
+    {
+      "cmd": "printf 'a\\n:\\nx\\n' | awk '/[:a:]/'",
+      "stdout": "a\n:\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\n]\\nx\\n' | awk '/[]a]/; /[^]a]/'",
+      "stdout": "a\n]\nx\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'aa\\na{2}\\na{2,1}\\n' | awk '/a{2}/; /a{,2}/'",
+      "stdout": "aa\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\nb\\n' | awk '/(a|)b/; /()b/; /a**b/; /a+*b/; /a?+b/'",
+      "stdout": "ab\nab\nab\nab\nab\nb\nb\nb\nb\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo x | awk '/(/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: unbalanced (: /(/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/[/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: /[/\nawk: cmd. line:1:  ^ unterminated regexp\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/a{2,1}/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid contents of {}: /a{2,1}/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/[b-a]/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid range endpoint: /[b-a]/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo x | awk '/[[:foo:]]/'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: error: invalid character class name: /[[:foo:]]/\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'a\\b' | awk '/\\\\/; /a\\b/; /[\\\\]/; /a[\\]b]/'",
+      "stdout": "a\\b\na\\b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a.b\\naxb\\n' | awk '/a\\.b/; $0 ~ \"a\\.b\"; $0 ~ \"a\\\\.b\"'",
+      "stdout": "a.b\na.b\na.b\naxb\n",
+      "stderr": "awk: cmd. line:1: warning: escape sequence `\\.' treated as plain `.'\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'foo bar\\nfoobar\\n' | awk '/\\<bar/; /foo\\>/; /\\ybar/; /\\Bbar/; /\\sbar/; /\\S\\S\\S\\S/; /\\w\\W\\w/'",
+      "stdout": "foo bar\nfoo bar\nfoo bar\nfoo bar\nfoo bar\nfoobar\nfoobar\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a/b\\n' | awk '/a\\/b/; /[/]/'",
+      "stdout": "a/b\na/b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a\\nA\\n' | awk 'BEGIN { IGNORECASE = 1 } /a/'",
+      "stdout": "a\nA\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\n' | awk '{ gsub(/x*/, \"-\"); print } { gsub(/b*$/, \"e\"); print } { gsub(/^/, \"s\"); print }'",
+      "stdout": "-a-b-\n-a-b-e\ns-a-b-e\n",
       "stderr": "",
       "status": 0
     }

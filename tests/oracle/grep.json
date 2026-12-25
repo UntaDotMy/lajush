@@ -3,7 +3,7 @@
     "version": "grep (GNU grep) 3.12",
     "path": "/home/runner/work/_temp/gnu/grep-3.12/src/grep",
     "locale": "C.UTF-8",
-    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
   },
   "cases": [
     {
@@ -598,6 +598,72 @@
       "cmd": "printf 'a\\nb\\n' > p1; POSIXLY_CORRECT=1 grep -c a p1; echo \"[$?]\"; rm p1",
       "stdout": "1\n[0]\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a[b\\nab\\n' | grep '['",
+      "stdout": "",
+      "stderr": "grep: Invalid regular expression\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a[b\\nab\\n' | grep 'a[b'",
+      "stdout": "",
+      "stderr": "grep: Unmatched [, [^, [:, [., or [=\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a[b\\nab\\n' | grep -E '('",
+      "stdout": "",
+      "stderr": "grep: Unmatched ( or \\(\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a(b\\nab\\n' | grep '('; printf 'a)b\\n' | grep -E 'a)b'; printf 'a)b\\n' | grep 'a\\)b'",
+      "stdout": "a(b\na)b\n",
+      "stderr": "grep: Unmatched ) or \\)\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a{b\\n' | grep -E 'a{b'; printf 'a{1b\\n' | grep -E 'a{1b'; printf 'a{1\\n' | grep -E 'a{1'; printf 'aa\\n' | grep -E 'a{2,1}'",
+      "stdout": "a{b\na{1b\na{1\n",
+      "stderr": "grep: Invalid content of \\{\\}\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf '*a\\na\\n' | grep '*a'; printf '*a\\na\\n' | grep -E '*a'; printf '*a\\na\\n' | grep '\\(*a\\)'; printf '+a\\na\\n' | grep -E '+a'",
+      "stdout": "*a\n*a\na\n*a\n+a\na\n",
+      "stderr": "grep: warning: * at start of expression\ngrep: warning: + at start of expression\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'a^b\\na$b\\n' | grep 'a^b'; printf 'a^b\\na$b\\n' | grep 'a$b'; printf 'a^b\\na$b\\n' | grep -E 'a^b'; printf 'ab\\n' | grep -E 'a$b|ab'",
+      "stdout": "a^b\na$b\nab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'x\\n' | grep '[b-a]'; printf 'x\\n' | grep '[[:foo:]]'; printf 'a\\n:\\n' | grep '[:a:]'; printf 'a\\n' | grep '[[.a.]]'; printf 'a\\n' | grep '[[=a=]]'; printf 'a\\n' | grep '[[.ab.]]'",
+      "stdout": "a\na\n",
+      "stderr": "grep: Invalid range end\ngrep: Invalid character class name\ngrep: character class syntax is [[:space:]], not [:space:]\ngrep: Invalid collation character\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'ab\\n' | grep 'a\\{1'; printf 'ab\\n' | grep 'a\\{1,2'; printf 'ab\\n' | grep 'a\\{x\\}'; printf 'ab\\n' | grep '\\{1\\}a'; printf 'ab\\n' | grep -E '{1}a'",
+      "stdout": "ab\n",
+      "stderr": "grep: Unmatched \\{\ngrep: Unmatched \\{\ngrep: Invalid content of \\{\\}\ngrep: warning: stray \\ before {\ngrep: warning: {...} at start of expression\n",
+      "status": 0
+    },
+    {
+      "cmd": "printf 'ab\\n' | grep '\\(a'; printf 'ab\\n' | grep 'a\\1'; printf 'aa\\n' | grep '\\(a\\)\\1'; printf 'aa\\n' | grep -E '(a)\\2'; printf 'ab\\n' | grep 'a\\'",
+      "stdout": "aa\n",
+      "stderr": "grep: Unmatched ( or \\(\ngrep: Invalid back reference\ngrep: Invalid back reference\ngrep: Trailing backslash\n",
+      "status": 2
+    },
+    {
+      "cmd": "printf 'a\\\\b\\n' | grep '\\\\'; printf 'a-b\\n' | grep '\\-'; printf 'a%%b\\n' | grep '\\%'; printf 'adb\\n' | grep '\\d'; printf 'a b\\n' | grep '\\s'; printf 'ab\\n' | grep '\\<a'; printf 'ab\\n' | grep 'b\\>'",
+      "stdout": "a\\b\na-b\na%b\nadb\na b\nab\nab\n",
+      "stderr": "grep: warning: stray \\ before %\ngrep: warning: stray \\ before d\n",
       "status": 0
     }
   ]

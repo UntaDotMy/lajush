@@ -162,10 +162,12 @@ pub fn peek(peeker: &mut Peeker, file: &OpenFile, into: &mut [u8]) -> Option<usi
             libc::SPLICE_F_NONBLOCK,
         )
     };
-    let count = usize::try_from(count).ok()?;
-    reader.read_exact(into.get_mut(..count)?).ok()?;
+    let count = usize::try_from(count).ok();
+    if let Some(count) = count {
+        reader.read_exact(into.get_mut(..count)?).ok()?;
+    }
     peeker.0 = Some((reader, writer));
-    Some(count)
+    count
 }
 
 /// Copies what is in a pipe and leaves it there: this system has no way to.

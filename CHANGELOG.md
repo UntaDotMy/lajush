@@ -521,6 +521,39 @@ the numbers.
 
 ### Changed
 
+- On Linux lajush is one program without needs: it runs on every distribution,
+  whatever its C library, and starts faster than bash. `bash -c true` with
+  lajush as `bash` takes 0.9 to 1.1 ms (bash 5.2: 1.7 to 2.2), `lajush run` 1.8
+  (v0.0.10: 5.8), and ten commands with `lajush run_batch` 4.3 (v0.0.10: 32,
+  a `bash -c` for each: 10).
+- The shell's own work is faster than bash's: loops with `$((…))`, `[ … ]`,
+  `[[ … ]]`, `case`, `read`, arrays, `=~`, `{1..n}` and functions 1.3 to 3.4
+  times, starting thousands of jobs 3 to 5 times and waiting for them 2 to 5
+  times, `mapfile` 2 times from a file and 40 from a pipe. The last program of
+  `bash -c` takes the shell's place, as with bash.
+- A folder that is searched in the MCP server again and again is kept in mind on
+  Windows, with the system's own change journal to say what is no longer so:
+  `rg`, `grep -r` and `find` over a repository answer in 1 to 5 ms there, where
+  they took 21 to 46. Each answer is checked against the journal first, so it is
+  never an old one (`docs/architecture.md`).
+- Warm MCP calls hand over between two threads instead of six: `true` takes 0.32
+  ms on Linux instead of 0.44, and work that a call leaves in the background goes
+  on until the server ends, whichever call comes next.
+- The tools for large files are lajush's own now and look at 32 to 64 bytes at a
+  time where the processor can: `grep`, `sed`, `awk`, `wc`, `cat -A`, `split`,
+  `base64`, the checksums (`md5sum`, `sha*sum`, `b2sum`, `cksum` and `sum`) and
+  `sort`. Several files are read by several threads: `sha256sum` over many small
+  files takes a third of GNU's time.
+- `gzip`, `bzip2` and `xz` pack with every processor and write what the original
+  programs write, `xz` and `tar -c` to the last bit: `gzip` 3 to 7 times as fast
+  as GNU's, `bzip2` 2 to 3 times, `xz` 1.2 to 4.7 times at every level, and
+  `tar -cz` 5 times. `bzip2 -d` uses every processor too.
+- `find`, `ls -R`, `du` and `grep -r` read folders ahead with several threads, and
+  answer in the order the original programs do: about twice as fast as GNU's.
+- `file` is lajush's own and starts the system's program only for kinds it does
+  not know. Over 1,500 files it gives the same answers, in a fifth of the time.
+- On Linux the programs of coreutils that lajush does not have itself are the
+  system's own; the bundled copies are gone but for eleven.
 - `awk` reads its input and keeps its values another way. Of 37 programs over a
   10 MB file on Linux, 30 take less time than with `mawk`; with v0.0.10 it was 5.
   In milliseconds, v0.0.10, now and `mawk`: `/word1/` 69, 18 and 27,
@@ -573,7 +606,7 @@ the numbers.
 - A reply is meant to be enough, so that an agent need not ask again for what
   was cut (`docs/mcp.md`, "What a reply shows"):
   - An output stream of up to 30,000 bytes comes back whole; it was cut past
-    4096. Of a longer one 8000 bytes come, with the command that prints the
+    4096. Of a longer one 6000 bytes come, with the command that prints the
     next part, and that part is no longer cut again. Of the 2,930 command
     outputs of one long session, 1 is cut now, where 1,183 were.
   - In a stream past 4096 bytes, runs of lines that only say that a step went
@@ -686,6 +719,23 @@ the numbers.
 
 ### Fixed
 
+- What the shell says about errors is what bash says, with its `name: line N: ` in
+  front: syntax errors, `test`, arithmetic and all built-in commands. Of 812 wrong
+  scripts 792 get bash's words and all get its status. A command whose `$(…)`
+  cannot be read no longer runs, `for 1a in …` and `[[ a =~ b c ]]` are refused,
+  and arrays are allowed only where bash allows them.
+- `=~` finds the longest match, as POSIX says, takes quoted parts as they are
+  (`[[ $x =~ "a"b.* ]]`), and fills `BASH_REMATCH` also where a variable of that
+  name was read-only or typed. `sed`, `awk`, `find -regex`, `nl`, `expr` and `=~`
+  read regular expressions through one reader, by the rules of each program.
+- Variables set for one command (`x=1 f`, `x=1 export x`, `x=1 eval …`), a
+  function's `local` of an exported variable, name references to elements and the
+  order of associative arrays are as in bash, and `set -x` writes what bash writes.
+- `lajush run` that is killed no longer lets its shell go on to the next command.
+- A search with the index on Windows could make the server wait for itself for
+  ever, after another program had refused it a file.
+- A program that reads commands from a pipe (`bash -s`, `… | bash`) is given a line at
+  a time, not a byte at a time, so a shell that is left open answers sooner.
 - On Windows, what nests deep (3,000 brackets in `[[ … ]]`) could now and then end
   lajush with a stack overflow. The first new piece of stack could leave its own
   limit behind as that of the thread, which then seemed to have room without end.

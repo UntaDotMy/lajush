@@ -1,0 +1,394 @@
+{
+  "oracle": {
+    "version": "expr (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/expr",
+    "locale": "C.UTF-8",
+    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+  },
+  "cases": [
+    {
+      "cmd": "expr 1 + 2",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 7 - 9",
+      "stdout": "-2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 3 \\* 4",
+      "stdout": "12\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 7 / 2",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr -7 / 2",
+      "stdout": "-3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 7 % 3",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr -7 % 3",
+      "stdout": "-1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 1 / 0",
+      "stdout": "",
+      "stderr": "expr: division by zero\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr 1 % 0",
+      "stdout": "",
+      "stderr": "expr: division by zero\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr 1 + a",
+      "stdout": "",
+      "stderr": "expr: non-integer argument\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr 1.5 + 1",
+      "stdout": "",
+      "stderr": "expr: non-integer argument\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr 99999999999999999999 + 1",
+      "stdout": "100000000000000000000\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 99999999999999999999 \\* 99999999999999999999",
+      "stdout": "9999999999999999999800000000000000000001\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 9223372036854775807 + 1",
+      "stdout": "9223372036854775808\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr -9223372036854775808 - 1",
+      "stdout": "-9223372036854775809\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr -9223372036854775808 / -1",
+      "stdout": "9223372036854775808\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 1 + 2 \\* 3",
+      "stdout": "7\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr \\( 1 + 2 \\) \\* 3",
+      "stdout": "9\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 10 - 2 - 3",
+      "stdout": "5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 2 = 2; expr 2 = 3; expr 2 == 2; expr a = a",
+      "stdout": "1\n0\n1\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 2 != 3; expr 2 != 2",
+      "stdout": "1\n0\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "expr 10 \\< 9; expr 10 \\> 9; expr a \\< b; expr 10 \\< a",
+      "stdout": "0\n1\n1\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 2 \\<= 2; expr 2 \\>= 3",
+      "stdout": "1\n0\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "expr a \\| b; expr \"\" \\| b; expr 0 \\| b; expr 0 \\| 0; expr \"\" \\| \"\"; expr 00 \\| b; expr -0 \\| b",
+      "stdout": "a\nb\nb\n0\n0\nb\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr a \\& b; expr a \\& \"\"; expr 0 \\& b; expr a \\& 0",
+      "stdout": "a\n0\n0\n0\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "expr abc : 'a\\(.\\)c'",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr abc : ab",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr abc : b",
+      "stdout": "0\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "expr abc : '\\(x\\)*'",
+      "stdout": "\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "expr abc : '.*'",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr match abc 'a\\(b\\)'",
+      "stdout": "b\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr /a/b/c : '.*/\\(.*\\)'",
+      "stdout": "c\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr aaa : 'a\\{2\\}'",
+      "stdout": "2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 'a+b' : 'a+b'; expr aab : 'a\\+b'; expr ab : 'a\\?b'",
+      "stdout": "3\n3\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr abc : 'x\\|a'",
+      "stdout": "1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr abc : '^a'; expr '^a' : '^^a'; expr 'a$' : 'a$'; expr a : 'a$'",
+      "stdout": "1\n2\n0\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr abc : '['",
+      "stdout": "",
+      "stderr": "expr: Invalid regular expression\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr abc : '\\('",
+      "stdout": "",
+      "stderr": "expr: Unmatched ( or \\(\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr abc : 'a\\)'",
+      "stdout": "",
+      "stderr": "expr: Unmatched ) or \\)\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr abc : 'a\\{1'",
+      "stdout": "",
+      "stderr": "expr: Unmatched \\{\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr abc : '*b'; expr '*b' : '*b'",
+      "stdout": "0\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr length abc; expr length \"\"; expr length é€",
+      "stdout": "3\n0\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr index abc c; expr index abc xb; expr index abc z; expr index é€ €",
+      "stdout": "3\n2\n0\n2\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr substr abcdef 2 3; expr substr abc 0 2; expr substr abc 2 99; expr substr abc x 1; expr substr abc 1 -1; expr substr é€x 2 1",
+      "stdout": "bcd\n\nbc\n\n\n€\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr + length; expr + length : 'l.*'; expr length + +",
+      "stdout": "length\n6\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr match",
+      "stdout": "",
+      "stderr": "expr: syntax error: missing argument after ‘match’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr length",
+      "stdout": "",
+      "stderr": "expr: syntax error: missing argument after ‘length’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr substr abc 1",
+      "stdout": "",
+      "stderr": "expr: syntax error: missing argument after ‘1’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr",
+      "stdout": "",
+      "stderr": "expr: missing operand\nTry 'expr --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr --",
+      "stdout": "",
+      "stderr": "expr: missing operand\nTry 'expr --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr -- 1 + 2",
+      "stdout": "3\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 1 +",
+      "stdout": "",
+      "stderr": "expr: syntax error: missing argument after ‘+’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr 1 2",
+      "stdout": "",
+      "stderr": "expr: syntax error: unexpected argument ‘2’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr \\( 1 + 2",
+      "stdout": "",
+      "stderr": "expr: syntax error: expecting ')' after ‘2’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr 1 + 2 \\)",
+      "stdout": "",
+      "stderr": "expr: syntax error: unexpected argument ‘)’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr \\( \\)",
+      "stdout": "",
+      "stderr": "expr: syntax error: unexpected ')'\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr \\)",
+      "stdout": "",
+      "stderr": "expr: syntax error: unexpected ')'\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr + ",
+      "stdout": "",
+      "stderr": "expr: syntax error: missing argument after ‘+’\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr '' ; expr 0; expr 1; expr -5; expr ' 5'; expr ' 5' + 1; expr '5 ' + 1; expr +5 + 1; expr 05 + 1; expr -05; expr - + 1",
+      "stdout": "\n0\n1\n-5\n 5\n6\n-05\n",
+      "stderr": "expr: non-integer argument\nexpr: non-integer argument\nexpr: non-integer argument\nexpr: non-integer argument\n",
+      "status": 2
+    },
+    {
+      "cmd": "expr a : b : c; expr abc : 'a\\(b\\)c' = b",
+      "stdout": "0\n1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "expr 1 = 1 = 1; expr 3 \\> 2 \\> 1",
+      "stdout": "1\n0\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "expr 1 \\| 1 / 0; expr 0 \\& 1 / 0",
+      "stdout": "1\n0\n",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "cmd": "expr --help | sed -n 1p; expr --foo; expr --help x; expr -x",
+      "stdout": "Usage: expr EXPRESSION\n--foo\n-x\n",
+      "stderr": "expr: syntax error: unexpected argument ‘x’\n",
+      "status": 0
+    },
+    {
+      "cmd": "expr ab = AB; expr a \\> B; expr é \\> z",
+      "stdout": "0\n1\n1\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}
