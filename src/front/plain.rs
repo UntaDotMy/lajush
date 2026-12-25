@@ -28,9 +28,7 @@ static WORD: AtomicI32 = AtomicI32::new(-1);
 static DIES_OF_PIPE: AtomicBool = AtomicBool::new(false);
 
 /// Has the calling thread go on in a new process that shares this one's memory, while this process goes on as [`front`]. @param word: where the shell may say how it ended. @param dies_of_pipe: whether `PIPE` ends this process.
-/// @returns whether there is a new process; it is the one that returns then.
-/// # Safety
-/// The calling thread is the only one, and all signals are held back.
+/// @returns whether there is a new process; it is the one that returns then. # Safety: the calling thread is the only one, and all signals are held back.
 pub(super) unsafe fn split(word: c_int, dies_of_pipe: bool) -> bool {
     WORD.store(word, Ordering::Release);
     DIES_OF_PIPE.store(dies_of_pipe, Ordering::Release);
@@ -82,7 +80,6 @@ pub(super) unsafe fn split(word: c_int, dies_of_pipe: bool) -> bool {
 /// Waits in front of the shell, and ends as it does. @param shell: its process.
 extern "C" fn front(shell: isize) -> ! {
     let shell = shell.cast_unsigned();
-    // The system would write there at the end of this thread.
     ask(libc::SYS_set_tid_address, [0]);
     leave_to_system(libc::SIGCHLD);
     if DIES_OF_PIPE.load(Ordering::Acquire) {

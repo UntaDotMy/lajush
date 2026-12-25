@@ -235,7 +235,6 @@ pub(super) fn search<SE: ShellExtensions>(
     let here = Here::now();
     helpers::with(&|| crew.help(&here), |call| {
         let is_helped = Cell::new(false);
-        // Lets others help, once.
         let help = || {
             if !is_helped.replace(true) {
                 let matchers: Vec<_> = (1..crate::walk::threads()).map_while(|_| m.another()).collect();

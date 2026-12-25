@@ -602,7 +602,7 @@ fn trace_names_the_backend() {
     }
 }
 
-/// Killing `lajush run` ends all that its command started, before any of it takes a next step: also what the shell itself was to do next, and what left its session.
+/// Killing `lajush run` ends all that its command started, before any of it takes a next step: also what the shell itself was to do next, and what left its session. So both ways do that Linux takes; the single process is Windows' way, whose job object sees to it there.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_killed_run_leaves_nothing_running() {
@@ -610,7 +610,7 @@ fn a_killed_run_leaves_nothing_running() {
     std::fs::create_dir_all(&dir).unwrap();
     let command =
         "echo $$; /bin/sleep 1; (sleep 1; echo > late) & sh -c 'sleep 1; echo > late' & echo ready; while :; do :; done; echo > late";
-    for &way in WAYS {
+    for way in [Way::Worker, Way::Forked] {
         let mut child = lajush()
             .args(["run", "--cap", "0", "--cwd", dir.to_str().unwrap(), command])
             .envs(way.variables())

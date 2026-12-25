@@ -181,6 +181,7 @@ fn what_a_search_kept_is_signed_after_it() {
     assert_eq!(left(), 0);
 }
 
+/// The folder `/b` has the same files under further names: nobody would tell of it if one of them changed.
 #[test]
 fn one_look_tells_of_a_whole_folder() {
     let (disk, volumes) = new();
@@ -200,7 +201,6 @@ fn one_look_tells_of_a_whole_folder() {
     search(disk, &volumes, || ());
     sign(&volumes);
     assert!(!holds_none("needle") && holds_none("nowhere"));
-    // Another folder has the same file under a further name: nobody would say so if it changed by the other one.
     let other = locked(disk.0).folders[Path::new("/a")].1.clone();
     locked(disk.0).folders.insert("/b".into(), (2, other));
     let (view, id) = View::on(disk, &volumes, Path::new("/b")).unwrap();

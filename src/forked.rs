@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use brush_core::openfiles::{OpenFile, OpenFiles};
 use brush_core::sys::actions::{self, Action};
 
+use crate::calm::{Calm, LOOK};
 use crate::config::{CallTimeout, Config};
 use crate::pipe_reader::available;
 use crate::session::{Status, Stream, death_status_at};
@@ -130,6 +131,9 @@ struct Forked {
     /// When to look at it again if nothing is heard.
     until: Instant,
     drain: Duration,
+    /// When it has had all the time that it gets to end what it left.
+    drained: Instant,
+    calm: Calm,
 }
 
 /// How many pipes there are to a command.
@@ -184,6 +188,8 @@ impl Forked {
                     deadline,
                     until: deadline,
                     drain: config.drain,
+                    drained: deadline,
+                    calm: Calm::default(),
                 })
             }
         }
@@ -217,20 +223,30 @@ impl Forked {
             }
             self.exit = Some(said[0]);
             self.is_leaving = said[1] != 0;
-            self.until = self.deadline.min(Instant::now() + self.drain);
+            self.until = Instant::now();
+            self.drained = self.deadline.min(self.until + self.drain);
         }
         Ok(News::Some)
     }
 
-    /// How the command ended, if it has. @param has_company: whether anything of it still runs that may hold its pipes.
-    fn ended(&mut self, has_company: impl FnOnce(&Self) -> bool) -> Option<Status> {
+    /// How the command ended, if it has. Once its shell is done, what it left is waited for as long as it goes on working, but not for ever. @param others: the children of this process that are no command's. @param has_company: whether anything of it still runs that may hold its pipes.
+    fn ended(&mut self, others: &[u32], has_company: impl FnOnce(&Self) -> bool) -> Option<Status> {
         let is_closed = self.streams.iter().all(Option::is_none);
         let now = Instant::now();
         match self.exit {
             Some(exit) if is_closed && self.is_leaving => return Some(Status::Done { exit }),
-            Some(exit) if is_closed || now >= self.until && has_company(self) => return Some(Status::Background { exit }),
+            Some(exit) if is_closed => return Some(Status::Background { exit }),
+            Some(exit) if now >= self.until => {
+                let is_over = now >= self.drained || self.calm.look(&crate::job::below(of_command(others, self.shell)));
+                if is_over && has_company(self) {
+                    return Some(Status::Background { exit });
+                }
+                if now >= self.deadline {
+                    return Some(Status::Timeout);
+                }
+                self.until = if is_over { self.deadline } else { self.deadline.min(now + LOOK) };
+            }
             _ if now >= self.deadline => return Some(Status::Timeout),
-            Some(_) if now >= self.until => self.until = self.deadline,
             _ => {}
         }
         None
@@ -303,7 +319,7 @@ impl Run {
             if is_cancelled() {
                 return Status::Cancelled;
             }
-            if let Some(status) = forked.ended(|forked| forked.has_company(parent, |_| false)) {
+            if let Some(status) = forked.ended(&parent.others, |forked| forked.has_company(parent, |_| false)) {
                 if matches!(status, Status::Background { .. }) {
                     forked.catch_up(&mut chunk, sink);
                 }
@@ -372,12 +388,16 @@ fn end_all(others: &[u32]) {
 /// Ends what is left of one of several commands, and returns once it is gone: its shell, what is below it, and what came to this process from its session.
 /// @param others: the children of this process that are no command's. @param shell: the command's shell.
 fn end_command(others: &[u32], shell: libc::pid_t) {
-    // @param pid: a child of this process.
-    let is_its = |pid: &u32| {
-        // SAFETY: a plain number.
-        libc::pid_t::try_from(*pid).is_ok_and(|pid| pid == shell || unsafe { libc::getsid(pid) } == shell)
-    };
-    end_below(&|| left(others).into_iter().filter(is_its).collect());
+    end_below(&|| of_command(others, shell));
+}
+
+/// The children of this process that are one of several commands' own: its shell, and what came to this process from its session.
+/// @param others: the children of this process that are no command's. @param shell: the command's shell.
+fn of_command(others: &[u32], shell: libc::pid_t) -> Vec<u32> {
+    let mut children = left(others);
+    // SAFETY: a plain number.
+    children.retain(|&pid| libc::pid_t::try_from(pid).is_ok_and(|pid| pid == shell || unsafe { libc::getsid(pid) } == shell));
+    children
 }
 
 /// Ends children of this process and all that is below them, and returns once they are gone. @param roots: finds those children.

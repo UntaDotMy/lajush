@@ -1,29 +1,5 @@
-//! In-process `tail`: GNU coreutils 9.12's `tail` with nothing started and
-//! no fallback.
-//!
-//! Options: `-c`/`--bytes` and `-n`/`--lines` (`N` or `-N` for the last N,
-//! `+N` from the Nth on; size suffixes; counts too large to hold mean
-//! everything), `-q`/`--quiet`/`--silent`, `-v`/`--verbose`,
-//! `-z`/`--zero-terminated`, and the obsolete `-N[bcl][f]`/`+N[bcl][f]` as
-//! the only option with at most one file.
-//!
-//! Following (`-f`, `--follow[=descriptor]`; `-F` is `--follow=name
-//! --retry`) works as GNU's polling loop (`tail_forever`, what GNU uses
-//! without inotify): every `-s` seconds (1 by default) each file is
-//! checked and what was added is printed, under a header when another file
-//! was printed last; a file that shrank is reported and read again from its
-//! start. By name, a file unchanged for `--max-unchanged-stats` checks (5)
-//! is opened again by name, to see whether it was replaced, removed or has
-//! appeared. It ends once the processes `--pid` names have all ended, or
-//! when no file is left to follow: so `tail -f /dev/null` waits for good, as many scripts want it. A
-//! piped standard input is not followed, as POSIX asks. `--debug` is
-//! accepted and does nothing.
-//!
-//! A regular file (also as standard input, from where it stands) is read
-//! backwards from its end, so the cost follows the output, not the file. A
-//! pipe keeps only the reads that could still hold the last part; `+N`
-//! streams. Several files get `==> name <==` headers, the name quoted when
-//! needed. A closed reader ends `tail` quietly, as the in-process `cat`.
+//! `tail` as GNU coreutils 9.12's, with its options, the obsolete `-N[bcl][f]` and `+N[bcl][f]` among them. A regular file is read backwards from its end, also as standard input from where it stands, so the cost follows the output and not the file; of a pipe only the reads are kept that could still hold the last part, and `+N` streams.
+//! Files are followed as GNU's do without inotify: every `-s` seconds each is looked at, and what was added is printed. By name, one unchanged for `--max-unchanged-stats` looks is opened again, to see whether it was replaced, removed or has appeared. It ends once the processes of `--pid` have, or no file is left to follow; `tail -f /dev/null` waits for good, as many scripts want it. A piped standard input is not followed, as POSIX asks.
 
 use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
@@ -404,11 +380,10 @@ fn skip_lines_then_copy(from: &mut impl Read, to: &mut impl Write, n: u64, sep: 
     }
 }
 
-/// Prints the selected part of a stream (a pipe or terminal). @param from: the stream; @param o: the options; @param sep: what ends a line; @param to: where the part goes.
+/// Prints the selected part of a stream (a pipe or terminal); of one that is followed, all that is there by now is read, even if none of it is printed. @param from: the stream; @param o: the options; @param sep: what ends a line; @param to: where the part goes.
 fn stream_part(from: &mut impl Read, o: &Options, sep: u8, to: &mut impl Write) -> Result<(), Failure> {
     match (o.part, o.lines) {
         (Part::Last(0), _) if o.follow.is_none() => Ok(()),
-        // What is there by now comes before what is followed.
         (Part::Last(0), _) => copy(from, &mut io::sink(), u64::MAX),
         (Part::From(n), true) => skip_lines_then_copy(from, to, n, sep),
         (Part::From(n), false) => {
@@ -582,7 +557,6 @@ fn run<SE: ShellExtensions>(
             }
             Ok(())
         };
-        // What to follow: an open file, or a name to try again.
         let mut follow = Followed::new(index, shown, context.absolute_path(name));
         let result = if name == "-" {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
@@ -649,7 +623,6 @@ fn run<SE: ShellExtensions>(
         };
         match result {
             Ok(()) => {
-                // A piped input is not followed; a file from where it was read to.
                 if o.follow.is_some() && (follow.file.is_some() || follow.is_at_end) {
                     follow.read_to_here();
                     followed.push(follow);
@@ -704,6 +677,7 @@ struct Followed {
 const UNTAILABLE: i32 = -1;
 
 impl Followed {
+    /// @param index: which operand it is. @param shown: how it is named. @param path: where it is.
     fn new(index: usize, shown: &str, path: PathBuf) -> Self {
         Followed {
             index,
@@ -844,6 +818,7 @@ fn is_pipe(input: Option<brush_core::openfiles::OpenFile>) -> bool {
     {
         use brush_core::openfiles::OpenFile;
         use std::os::unix::fs::FileTypeExt;
+        // @param file: the input.
         let is_fifo = |file: std::fs::File| file.metadata().is_ok_and(|meta| meta.file_type().is_fifo());
         input.is_none_or(|input| matches!(input, OpenFile::PipeReader(_)) || crate::builtin_io::system_file(input).is_some_and(is_fifo))
     }
@@ -956,7 +931,6 @@ async fn follow<SE: ShellExtensions>(
                 }
                 f.size = 0;
             }
-            // What was added, up to the end as it is now.
             loop {
                 crate::stop::check();
                 match file.read(&mut buf) {

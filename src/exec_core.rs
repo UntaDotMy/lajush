@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
+use crate::calm::{Calm, LOOK};
 use crate::engine::Shell;
 use crate::pipe_reader::{Waker, available, is_closed, look};
 use crate::session::Stream;
@@ -48,7 +49,22 @@ pub enum Others<'a> {
     /// MCP core's in-process shell, whose process's job holds other
     /// cores and calls beside this one, so exclusion there would blame
     /// this command for their work.
-    Check(&'a (dyn Fn() -> bool + Sync)),
+    Check {
+        /// Whether any of them runs.
+        is_any: &'a (dyn Fn() -> bool + Sync),
+        /// Which do.
+        programs: &'a (dyn Fn() -> Vec<u32> + Sync),
+    },
+}
+
+impl Others<'_> {
+    /// The programs that may still write something.
+    fn programs(&self) -> Vec<u32> {
+        match self {
+            Others::OwnJob(_) => crate::job::programs(),
+            Others::Check { programs, .. } => programs(),
+        }
+    }
 }
 
 /// One command to run.
@@ -114,7 +130,7 @@ fn others_running(others: &Others<'_>, spawner: &crate::spawner::ShellTaskSpawne
         return true;
     }
     match others {
-        Others::Check(check) => check(),
+        Others::Check { is_any, .. } => is_any(),
         Others::OwnJob(baseline) => {
             let (Some(baseline), Ok(ids)) = (baseline, crate::job::own_job_process_ids()) else { return true };
             ids.iter().any(|id| baseline.binary_search(id).is_err())
@@ -167,7 +183,7 @@ pub async fn run_one(
     crate::background::settle(signals.root(), Duration::ZERO).await;
 
     let mut pipes = Pipes { told, closed: readers.finish(), caught_up: [false; 2] };
-    pipes.wait(Instant::now() + drain);
+    pipes.wait(Instant::now() + drain, &|| others.programs());
     if !pipes.all_closed() {
         if others_running(&others, spawner) {
             pipes.catch_up(&lines);
@@ -236,10 +252,17 @@ impl Pipes {
         true
     }
 
-    /// Waits for both pipes to close.
-    /// @param until: when to give up.
-    fn wait(&mut self, until: Instant) {
-        while !self.all_closed() && self.hear(Some(until)) {}
+    /// Waits for both pipes to close, as long as something that may write to them goes on working.
+    /// @param until: when to give up. @param programs: tells what programs may.
+    fn wait(&mut self, until: Instant, programs: &dyn Fn() -> Vec<u32>) {
+        let mut calm = Calm::default();
+        loop {
+            let next = until.min(Instant::now() + LOOK);
+            while !self.all_closed() && self.hear(Some(next)) {}
+            if self.all_closed() || Instant::now() >= until || calm.look(&programs()) {
+                return;
+            }
+        }
     }
 
     /// Waits until what a pipe still held open has in it, written before the command ended, is delivered.
@@ -489,7 +512,7 @@ mod tests {
             sink_got.lock().unwrap().extend_from_slice(bytes);
         });
         let readers = Readers::new(sink, chunk, "test", reads);
-        let call = Call { id: 1, cwd: None, command, others: Others::Check(&|| true) };
+        let call = Call { id: 1, cwd: None, command, others: Others::Check { is_any: &|| true, programs: &Vec::new } };
         let outcome = std::thread::scope(|scope| {
             if let Some(told) = told {
                 let readers = &readers;

@@ -40,9 +40,7 @@ pub(crate) fn let_come(held: u64) {
 }
 
 /// Starts a process that shares this one's memory. @param flags: how, besides that, with the signal that its end sends. @param stack: the end of its stack, a multiple of 16. @param work: what it does. @param given: what for. @param ended: set to 0 once it uses its stack no longer.
-/// @returns its number, or an error as a negative number.
-/// # Safety
-/// The stack is its own until `ended` is 0, all signals are held back, and `work` calls nothing but the system.
+/// @returns its number, or an error as a negative number. # Safety: the stack is its own until `ended` is 0, all signals are held back, and `work` calls nothing but the system.
 pub(crate) unsafe fn start(
     flags: c_int,
     stack: *mut u8,

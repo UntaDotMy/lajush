@@ -25,9 +25,11 @@ for name, make in list(lanes.items()) * 2:
         s.call(command); lap('first search after true' if n % 2 else 'first search')
         s.call(command); lap('second search')
         s.call('grep -rn zzqqzz . | head -3'); lap('other search')
+        time.sleep(.3); s.call(command); t = time.perf_counter()
+        for _ in range(9): s.call(command); lap('warm search')
         s.close()
     print(name, {k: (round(statistics.median(v), 2), round(min(v), 2)) for k, v in rows.items()})
 
 lines = open(laps).read().splitlines()
 print(len(lines))
-for line in lines[:36] + lines[-12:]: print(line)
+for line in lines[:39] + lines[-13:]: print(line)

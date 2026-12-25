@@ -115,6 +115,14 @@ impl Containment {
         !pids.is_empty()
     }
 
+    /// The programs whose work shows whether the engine's command goes on: those in its job, or off Windows all that this process and what it started have running.
+    pub(crate) fn programs(&self) -> Vec<u32> {
+        #[cfg(windows)]
+        return self.job.as_ref().and_then(|job| job.process_ids().ok()).unwrap_or_default();
+        #[cfg(unix)]
+        crate::job::programs()
+    }
+
     /// Ends every program still running, with what each started and what is left of their groups, and refuses new ones. Safe to call again: a program registered after the first call ends itself through `register`.
     /// A recorded program counts only while it is still itself, for the pid of a dead one may have been used again.
     pub(crate) fn terminate(&self) {

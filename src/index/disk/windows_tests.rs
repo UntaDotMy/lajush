@@ -12,6 +12,17 @@ use crate::index::{LARGE, Seen, View, needed};
 
 type Volumes = Mutex<Vec<(u64, Arc<Mutex<Volume>>)>>;
 
+/// Reads a file as [`Disk::read`] does, once whoever read it before has closed it. @param file: where it is. @param serial: the volume. @param most: so much may be read.
+fn read(file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Vec<u8>), Unread> {
+    Windows.rest();
+    loop {
+        match Windows.read(file, serial, most) {
+            Err(Unread::Busy(_)) => std::thread::yield_now(),
+            read => return read.map(|(serial, id, bytes)| (serial, id, bytes.to_vec())),
+        }
+    }
+}
+
 /// A folder of a test's own, with what is known of its volume.
 struct Place {
     folder: PathBuf,
@@ -115,8 +126,7 @@ fn a_folder_is_listed_as_std_does() {
         let text = if name.starts_with("file") { "" } else { name };
         assert_eq!(item.size, text.len() as u64, "{name}");
         for spot in [Spot::At(&path), Spot::In(&folder, item)] {
-            let read = Windows.read(spot, serial, 100).map(|(serial, id, bytes)| (serial, id, bytes.to_vec()));
-            assert_eq!(read, Ok((serial, item.id, text.as_bytes().to_vec())), "{name}");
+            assert_eq!(read(spot, serial, 100), Ok((serial, item.id, text.as_bytes().to_vec())), "{name}");
         }
     }
     for (name, is_folder) in [("folder", true), ("none", false), ("a", false)] {
@@ -128,11 +138,12 @@ fn a_folder_is_listed_as_std_does() {
                 is_folder.then_some((serial, item.id, 0)),
                 "{name}"
             );
-            assert_eq!(Windows.read(spot, serial, 100).is_ok(), name == "a", "{name}");
+            assert_eq!(read(spot, serial, 100).is_ok(), name == "a", "{name}");
         }
     }
 }
 
+/// However long the folder said that it is, too: it may be shorter or longer by now.
 #[test]
 fn a_file_is_read_whole_however_long_it_is() {
     let Some(place) = Place::new("long") else { return };
@@ -142,16 +153,15 @@ fn a_file_is_read_whole_however_long_it_is() {
     let text: Vec<u8> = (0..3 * ROOM + 5).map(|n| (n % 251) as u8).collect();
     for len in [0, 1, ROOM - 1, ROOM, ROOM + 1, 2 * ROOM, 3 * ROOM + 5] {
         fs::write(&path, &text[..len]).unwrap();
-        // The folder may have said that it is shorter or longer than it is by now.
         let sizes = [0, 1, len / 2, len.saturating_sub(1), len, len + 1, len + ROOM];
         let items = sizes.map(|size| Item { name: "a".into(), id: 1, kind: Kind::File, size: size as u64 });
         for spot in [Spot::At(&path)].into_iter().chain(items.iter().map(|item| Spot::In(&folder, item))) {
             // @param most: so much may be read.
-            let read = |most: usize| Windows.read(spot, 1, most).map(|(_, _, bytes)| bytes.to_vec());
+            let read = |most: usize| read(spot, 1, most).map(|(.., bytes)| bytes);
             assert_eq!(read(len + ROOM).as_deref(), Ok(&text[..len]), "{len}");
             assert!(len == 0 || read(len - 1) == Err(Unread::Never), "{len}");
         }
-        assert_eq!(Windows.read(Spot::At(&path), 1, len).unwrap().2.len(), len);
+        assert_eq!(read(Spot::At(&path), 1, len).unwrap().2.len(), len);
     }
 }
 
@@ -161,8 +171,8 @@ fn a_file_that_somebody_uses_is_not_kept() {
     place.write("a", "text");
     let path = place.folder.join("a");
     // @returns whether it can be kept.
-    let is_kept = || Windows.read(Spot::At(&path), 0, 100).is_ok();
-    assert!(is_kept() && Windows.read(Spot::At(&path), 0, 3).is_err() && Windows.read(Spot::At(&place.folder), 0, 100).is_err());
+    let is_kept = || read(Spot::At(&path), 0, 100).is_ok();
+    assert!(is_kept() && read(Spot::At(&path), 0, 3).is_err() && read(Spot::At(&place.folder), 0, 100).is_err());
     let reader = File::open(&path).unwrap();
     assert!(!is_kept());
     drop(reader);
@@ -180,13 +190,13 @@ fn a_file_that_somebody_uses_is_not_kept() {
     assert!(is_kept());
 }
 
+/// Whoever shares a file with nobody would be refused if it were only open. The thread that read the files does nothing more, so some other has to close them.
 #[test]
 fn others_wait_until_a_file_is_closed() {
     let Some(place) = Place::new("late") else { return };
     let paths: Vec<_> = (0..300).map(|at| place.folder.join(format!("file {at}"))).collect();
     paths.iter().for_each(|path| fs::write(path, "text").unwrap());
     let read = || paths.iter().for_each(|path| assert_eq!(*Windows.read(Spot::At(path), 0, 100).unwrap().2, *b"text"));
-    // Whoever shares a file with nobody would be refused if it were only open. The thread that read them does nothing more: some other has to close them.
     let is_read = AtomicBool::new(false);
     let work = || {
         read();

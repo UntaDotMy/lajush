@@ -1276,6 +1276,43 @@ pub fn with_descendants(mut found: Vec<u32>) -> Vec<u32> {
     found
 }
 
+/// The processor time that a process has used, in nanoseconds. @param pid: the process.
+pub(crate) fn time_used(pid: u32) -> Option<u64> {
+    let mut clock = 0;
+    // SAFETY: `clock` is writable.
+    let found = unsafe { libc::clock_getcpuclockid(pid.cast_signed(), &raw mut clock) };
+    (found == 0).then(|| time_on(clock))
+}
+
+/// The processor time that the other threads of this process have used, in nanoseconds.
+pub(crate) fn time_used_beside() -> u64 {
+    let own = time_on(libc::CLOCK_THREAD_CPUTIME_ID);
+    time_on(libc::CLOCK_PROCESS_CPUTIME_ID).wrapping_sub(own)
+}
+
+/// The time on a clock, in nanoseconds, or 0 if there is no such clock. @param clock: which.
+fn time_on(clock: libc::clockid_t) -> u64 {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `time` is writable.
+    unsafe { libc::clock_gettime(clock, &raw mut time) };
+    time.tv_sec.unsigned_abs().wrapping_mul(1_000_000_000).wrapping_add(time.tv_nsec.unsigned_abs())
+}
+
+/// The processes below this one.
+pub(crate) fn programs() -> Vec<u32> {
+    below(child_pids(std::process::id()))
+}
+
+/// Processes, and those below them. @param found: the processes.
+pub(crate) fn below(mut found: Vec<u32>) -> Vec<u32> {
+    let mut looked_at = 0;
+    while let Some(&parent) = found.get(looked_at) {
+        looked_at += 1;
+        found.extend(child_pids(parent));
+    }
+    found
+}
+
 /// The processes of some process groups, those that ended aside. @param groups: the groups' IDs.
 pub fn in_groups(groups: &[i32]) -> Vec<u32> {
     // @param pid: a process.

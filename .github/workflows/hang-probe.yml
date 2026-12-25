@@ -37,6 +37,8 @@ jobs:
           "FASTSH_EXE=$PWD\fastsh\fastsh-windows-x86_64.exe" | Add-Content $env:GITHUB_ENV
       - run: python probe/first.py target/release/lajush.exe fastsh/fastsh-windows-x86_64.exe
       - if: ${{ !cancelled() }}
+        run: python probe/mem.py target/release/lajush.exe fastsh/fastsh-windows-x86_64.exe
+      - if: ${{ !cancelled() }}
         run: |
           python -B tools/bench_rivals.py --lajush target/release/lajush.exe --fastsh fastsh/fastsh-windows-x86_64.exe --pwsh pwsh --powershell powershell --rounds 5 --out bench-out
           cat bench-out/rivals.md

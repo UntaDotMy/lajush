@@ -11,6 +11,7 @@ pub mod builtin_io;
 pub mod bundled;
 mod busy;
 pub mod cache;
+mod calm;
 pub mod cat;
 pub(crate) mod cfmt;
 #[cfg(windows)]

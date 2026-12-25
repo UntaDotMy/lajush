@@ -28,10 +28,11 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetProcessTimes, INFINITE, OpenProcess, OpenThread, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-    SetThreadPriority, THREAD_PRIORITY_IDLE, THREAD_SET_INFORMATION, TerminateProcess, WaitForSingleObject,
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, GetProcessTimes, INFINITE, OpenProcess, OpenThread,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, SetThreadPriority, THREAD_PRIORITY_IDLE, THREAD_SET_INFORMATION, TerminateProcess, WaitForSingleObject,
 };
+use windows_sys::Win32::System::WindowsProgramming::{QueryProcessCycleTime, QueryThreadCycleTime};
 
 /// `AllocConsoleWithOptions` (Windows 11 24H2 and later): the options are a mode and two values about showing a window.
 type AllocConsoleWithOptions = unsafe extern "system" fn(*const [i32; 3], *mut i32) -> i32;
@@ -277,6 +278,39 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
     // SAFETY: `process` is open until it is closed here, once.
     unsafe { CloseHandle(process) };
     (ok != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+/// The processor time that a process has used, in turns of the processor. @param pid: the process.
+pub(crate) fn time_used(pid: u32) -> Option<u64> {
+    // SAFETY: plain arguments; the handle is checked, then closed once.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut used = 0;
+    // SAFETY: `process` is open and `used` writable.
+    let ok = unsafe { QueryProcessCycleTime(process, &mut used) };
+    // SAFETY: `process` is open until it is closed here, once.
+    unsafe { CloseHandle(process) };
+    (ok != 0).then_some(used)
+}
+
+/// The processor time that the other threads of this process have used, as [`time_used`] counts it.
+pub(crate) fn time_used_beside() -> u64 {
+    let (mut own, mut all) = (0, 0);
+    // SAFETY: the pseudo-handles are always valid, and both numbers writable.
+    unsafe {
+        QueryThreadCycleTime(GetCurrentThread(), &mut own);
+        QueryProcessCycleTime(GetCurrentProcess(), &mut all);
+    }
+    all.wrapping_sub(own)
+}
+
+/// The programs in this process's own job besides itself.
+pub(crate) fn programs() -> Vec<u32> {
+    let mut ids = own_job_process_ids().unwrap_or_default();
+    ids.retain(|&id| id != std::process::id());
+    ids
 }
 
 /// This thread's id, for naming a thread whose priority may later be

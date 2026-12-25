@@ -761,8 +761,7 @@ fn excluded(globs: &[(bool, Vec<char>)], name: &str, command_line: bool) -> bool
     *first_include
 }
 
-/// `name` in the directory shown as `dir` ("" for the implied `.`): one
-/// trailing `/` of `dir` is dropped, as fts does.
+/// How a directory's entry is shown: one trailing `/` of the directory is dropped, as fts does. @param dir: how the directory is shown, "" for the implied `.`. @param name: the entry.
 fn child_name(dir: &str, name: &str) -> String {
     let mut child = String::with_capacity(dir.len() + 1 + name.len());
     push_child_name(&mut child, dir, name);
@@ -999,14 +998,13 @@ impl<'a, W: Write> Search<'a, W> {
         if is_dir { stack::with_room(|| self.walk(path, child, None, inside)) } else { self.next(path, child) }
     }
 
-    /// Searches what a directory is known to hold, as [`Search::entry`] does; files that are known to hold nothing of what is looked for are passed over.
+    /// Searches what a directory is known to hold, as [`Search::entry`] does; files that are known to hold nothing of what is looked for are passed over, and the others that follow each other are handed on together.
     /// @param below: the directory. @param id: its number. @param inside: as for [`Search::walk`].
     fn below(&mut self, below: &Arc<Below>, id: index::Id, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
         let Below { view, folder, path, shown } = &**below;
         let is_silent = !self.o.invert && !matches!(self.o.mode, Mode::Count | Mode::FilesWithout);
         let needed = self.m.needed.as_deref().filter(|_| is_silent && folder.is_known());
         let is_passed_over = needed.is_some_and(|needed| view.holds_none(id, needed));
-        // Those files that follow each other are handed on together.
         let mut from = 0;
         for (at, item) in folder.items.iter().enumerate() {
             crate::stop::turn();

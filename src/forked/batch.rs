@@ -153,7 +153,9 @@ impl Batch<'_> {
             let status = if one.is_gone {
                 Some(death_status_at(Instant::now(), one.forked.deadline, false))
             } else {
-                one.forked.ended(|forked| forked.has_company(&self.parent, |pid| pid != forked.shell && shells.contains(&pid)))
+                one.forked.ended(&self.parent.others, |forked| {
+                    forked.has_company(&self.parent, |pid| pid != forked.shell && shells.contains(&pid))
+                })
             };
             match status {
                 Some(status) => self.finish(one, status, chunk),

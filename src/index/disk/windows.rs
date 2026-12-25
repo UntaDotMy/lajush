@@ -522,12 +522,11 @@ impl Reader {
         Some(Self { event, filling: Filling::default(), late: Arc::default() })
     }
 
-    /// Reads a file that nobody else uses, and has it closed, now or soon. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
+    /// Reads a file that nobody else uses, and has it closed: soon, or now if it could not be read, as it is asked for again then, by its path. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
     fn read(&mut self, file: File, size: usize, most: usize) -> Option<Bytes> {
         let mut held = locked(&self.late).free.pop().unwrap_or_else(Held::new);
         let text = crate::laps::time(2, || held.hold(file)).and_then(|file| crate::laps::time(3, || self.whole(file, size, most)));
         let mut late = locked(&self.late);
-        // One that was not read is asked for again, by its path.
         let is_late = text.is_some() && late.files.len() < MANY && (!late.files.is_empty() || CLOSER.begin(&self.late));
         if is_late {
             crate::helpers::afterwards(let_go);

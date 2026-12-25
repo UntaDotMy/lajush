@@ -455,10 +455,11 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
                     return;
                 }
                 let prepared = next.take().map_or_else(|| prepare(&template), Ok);
-                let containment = shared_loop.containment.clone();
+                let containment = &shared_loop.containment;
                 let begun = crate::orphans::clock();
-                let check = move || containment.has_live() || crate::orphans::came_since(begun);
-                let call = Call { id: request.id, cwd: request.cwd.as_deref(), command: &request.command, others: Others::Check(&check) };
+                let is_any = || containment.has_live() || crate::orphans::came_since(begun);
+                let others = Others::Check { is_any: &is_any, programs: &|| containment.programs() };
+                let call = Call { id: request.id, cwd: request.cwd.as_deref(), command: &request.command, others };
                 let outcome = runtime.block_on(async {
                     let ended = Ended {
                         stop: &shared_loop.stop,
