@@ -3,7 +3,7 @@
     "version": "ln (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/ln",
     "locale": "C.UTF-8",
-    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
+    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
   },
   "cases": [
     {
@@ -185,6 +185,12 @@
       "stdout": "[1]\n",
       "stderr": "ln: target 'y': No such file or directory\n",
       "status": 0
+    },
+    {
+      "cmd": "ln a:b x; ln . x:y",
+      "stdout": "",
+      "stderr": "ln: failed to access 'a:b': No such file or directory\nln: .: hard link not allowed for directory\n",
+      "status": 1
     }
   ]
 }

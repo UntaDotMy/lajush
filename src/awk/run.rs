@@ -19,7 +19,7 @@ use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, Rule, 
 use super::text::Text;
 use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
-use crate::gnu_regex::{self, Dialect, Syntax};
+use crate::gnu_regex;
 use crate::input;
 use crate::line_search::{Hits, LineSearch, Passed};
 use crate::posix_match::Regex;
@@ -2333,13 +2333,10 @@ impl<'p> Interp<'p> {
             Some(re) => re.clone(),
             None => {
                 let gnu = gnu_text(text);
-                let parsed = match gnu_regex::parse_as(&gnu, Syntax::Extended, Dialect::Awk, icase, self.host.chars) {
-                    Ok(p) => p,
-                    Err(e) => return fatal(format!("{e}: /{text}/")),
-                };
-                let re = match Regex::new(parsed, gnu.into_bytes(), icase, false) {
+                let made = gnu_regex::parse_awk(&gnu, icase, self.host.chars).map_err(str::to_owned);
+                let re = match made.and_then(|parsed| Regex::new(parsed, gnu.into_bytes(), icase, false)) {
                     Ok(r) => Rc::new(RefCell::new(r)),
-                    Err(e) => return fatal(format!("{e}: /{text}/")),
+                    Err(e) => return fatal(format!("invalid regexp: {e}: /{text}/")),
                 };
                 if self.regexes.len() > 1000 {
                     self.regexes.clear();

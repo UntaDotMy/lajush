@@ -3,7 +3,7 @@
     "version": "GNU Awk 5.4.2, PMA Avon 8-g1",
     "path": "/home/runner/work/_temp/gnu/bin/awk",
     "locale": "C.UTF-8",
-    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
+    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
   },
   "cases": [
     {
@@ -1665,6 +1665,78 @@
     {
       "cmd": "echo 'a+b' | awk -F + '{ print $2 }'; echo 'a|b' | awk -F '|' '{ print $2 }'; echo 'a{b' | awk -F '{' '{ print $2 }'",
       "stdout": "b\nb\nb\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "awk 1 a:b",
+      "stdout": "",
+      "stderr": "awk: fatal: cannot open file `a:b' for reading: No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo aaab | awk '{ for (i = split(\"a+? a*? a?? a*?b a{2,3}? a{2}? a+?b a+?$ (a|ab)+? x*?|aaa .*?b (ab??)* a+?a a*?a+? (a*?)* (a+?)+ a+??\", r, \" \"); i > 0; i--) { match($0, r[i]); print r[i], RSTART, RLENGTH } }'",
+      "stdout": "a+?? 1 1\n(a+?)+ 1 1\n(a*?)* 1 0\na*?a+? 1 1\na+?a 1 2\n(ab??)* 1 3\n.*?b 1 4\nx*?|aaa 1 3\n(a|ab)+? 1 1\na+?$ 0 -1\na+?b 1 4\na{2}? 1 2\na{2,3}? 1 2\na*?b 1 4\na?? 1 0\na*? 1 0\na+? 1 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo aaab | awk '{ match($0, /(a+?)(a*)b/, m); print m[1] \"|\" m[2]; match($0, /(a*?)(a*)/, m); print m[0] \"|\" m[1] \"|\" m[2]; match($0, /(.*?)(a)(.*)/, m); print m[1] \"|\" m[2] \"|\" m[3] }'",
+      "stdout": "a|aa\naaa||aaa\n|a|aab\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo '<b>x</b><b>y</b>' | awk '{ s = $0; gsub(/<.*?>/, \"\", s); print s; s = $0; sub(/<.*?>/, \"\", s); print s; s = $0; sub(/<b>.*?<\\/b>/, \"\", s); print s; print gensub(/<b>(.*?)<\\/b>/, \"[\\\\1]\", \"g\") }'",
+      "stdout": "xy\nx</b><b>y</b>\n<b>y</b>\n[x][y]\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'k=\"a b\" l=\"c\"' | awk '{ match($0, /\".*?\"/); print substr($0, RSTART, RLENGTH); n = split($0, x, /\".+?\"/); print n, x[1], x[2] }'",
+      "stdout": "\"a b\"\n3 k=  l=\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'a,,b,,,c' | awk -F ',+?' '{ print NF; print $2 }'",
+      "stdout": "6\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'aXbXXc' | awk 'BEGIN { RS = \"X+?\" } { print }'",
+      "stdout": "a\nb\n\nc\n\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'abcabcd' | awk '{ match($0, /(a|ab)(c|bcd)?/); print RLENGTH; match($0, /(a|ab)(c|bcd)*/); print RLENGTH; match($0, /(a|ab)(c|bcd)*?/); print RLENGTH; match($0, /(a|ab)(c|bcd)*?d/); print RLENGTH }'",
+      "stdout": "3\n3\n2\n4\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "echo 'xay' | awk '$0 ~ \"a\\\\\"'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: invalid trailing backslash: /a\\/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'xay' | awk '/a[[.x/; $0 ~ \"[[.x\"'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: /a[[.x/; $0 ~ \"[[.x\"\nawk: cmd. line:1:  ^ unterminated regexp\n",
+      "status": 1
+    },
+    {
+      "cmd": "echo 'xay' | awk '$0 ~ \"[[=x\"'",
+      "stdout": "",
+      "stderr": "awk: cmd. line:1: (FILENAME=- FNR=1) fatal: invalid regexp: invalid collating element: /[[=x/\n",
+      "status": 2
+    },
+    {
+      "cmd": "echo 'éÉ' | awk '{ print match($0, /[[=é=]]/), gsub(/[[=É=]]/, \"x\") }'",
+      "stdout": "1 2\n",
       "stderr": "",
       "status": 0
     }

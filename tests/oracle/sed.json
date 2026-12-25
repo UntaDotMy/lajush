@@ -3,7 +3,7 @@
     "version": "sed (GNU sed) 4.10",
     "path": "/home/runner/work/_temp/gnu/sed-4.10/sed/sed",
     "locale": "C.UTF-8",
-    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
+    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
   },
   "cases": [
     {
@@ -1901,6 +1901,12 @@
       "stdout": " 2d e9 2d 79 2d c3 2d a9 2d 0a\n 3c 78 3e e9 3c 79 3e 3c c3 a9 3e 0a\n 78 e9 79 3c c3 a9 3e 0a\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "sed p a:b",
+      "stdout": "",
+      "stderr": "sed: can't read a:b: No such file or directory\n",
+      "status": 2
     }
   ]
 }

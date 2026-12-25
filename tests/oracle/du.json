@@ -3,7 +3,7 @@
     "version": "du (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/du",
     "locale": "C.UTF-8",
-    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
+    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
   },
   "cases": [
     {
@@ -113,6 +113,12 @@
       "stdout": "du: invalid option -- 'Z'\nTry 'du --help' for more information.\n[1]\n100\td/a\n[0]\ndu: option '--a' is ambiguous; possibilities: '--all' '--apparent-size'\nTry 'du --help' for more information.\n[1]\ndu: option '--s' is ambiguous; possibilities: '--si' '--separate-dirs' '--summarize'\nTry 'du --help' for more information.\n[1]\ndu: option requires an argument -- 'B'\nTry 'du --help' for more information.\n[1]\ndu: invalid -B argument ‘0’\n[1]\ndu: invalid -B argument ‘x’\n[1]\ndu: invalid suffix in -B argument ‘1x’\n[1]\ndu: invalid suffix in --block-size argument ‘1x’\n[1]\ndu: -B argument ‘99999999999999999999’ too large\n[1]\ndu: --block-size argument ‘9Z’ too large\n[1]\ndu: option '--max-depth' requires an argument\nTry 'du --help' for more information.\n[1]\ndu: option '--total' doesn't allow an argument\nTry 'du --help' for more information.\n[1]\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "du a:b",
+      "stdout": "",
+      "stderr": "du: cannot access 'a:b': No such file or directory\n",
+      "status": 1
     }
   ]
 }

@@ -34,6 +34,7 @@ pub mod diff;
 pub mod dos2unix;
 mod driver;
 mod du;
+pub mod ending;
 pub mod engine;
 pub mod env;
 #[cfg(all(target_os = "linux", any(target_env = "musl", test)))]

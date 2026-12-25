@@ -71,6 +71,21 @@ const NOTHING: &str = "Invalid preceding regular expression";
 /// What is said of a range that ends before it starts, or has no end that could be one.
 const BACKWARDS: &str = "Invalid range end";
 
+/// What is said of a list, a group or an interval with no end.
+const UNMATCHED_LIST: &str = "Unmatched [, [^, [:, [., or [=";
+const UNMATCHED_GROUP: &str = "Unmatched ( or \\(";
+const UNMATCHED_BRACE: &str = "Unmatched \\{";
+
+/// What is said of an interval that is none.
+const WRONG_BRACE: &str = "Invalid content of \\{\\}";
+
+/// What is said of a class or a character by a name that there is not.
+const NO_CLASS: &str = "Invalid character class name";
+const NO_ELEMENT: &str = "Invalid collation character";
+
+/// What is said of a list with nothing behind its opening.
+const WRONG: &str = "Invalid regular expression";
+
 /// Not an error: the pattern holds a back-reference, so its groups must
 /// capture after all (`grep` reads without them first).
 const NEEDS_CAPTURES: &str = "\0captures";
@@ -119,6 +134,22 @@ pub(crate) fn parse_sed(pattern: &str, syntax: Syntax, ignore_case: bool, multil
 /// Reads a pattern as another program than `sed` does. A text is one line to it, whatever is in it. @param pattern: it. @param syntax: how it is written. @param dialect: how that program reads it. @param ignore_case: whether it takes no notice of case. @param chars: what a character is.
 pub(crate) fn parse_as(pattern: &str, syntax: Syntax, dialect: Dialect, ignore_case: bool, chars: Chars) -> Result<Parsed, String> {
     parse_space(pattern, syntax, ignore_case, Space { multiline: false, is_wide: true, dialect }, chars)
+}
+
+/// Reads a pattern of `awk`, whose reader is not the C library's since gawk 5.4 and has words of its own for what is wrong. @param pattern: it, its escapes read. @param ignore_case: whether it takes no notice of case. @param chars: what a character is.
+pub(crate) fn parse_awk(pattern: &str, ignore_case: bool, chars: Chars) -> Result<Parsed, &'static str> {
+    parse_as(pattern, Syntax::Extended, Dialect::Awk, ignore_case, chars).map_err(|error| match &*error {
+        UNMATCHED_GROUP => "unbalanced (",
+        UNMATCHED_LIST | WRONG => "unbalanced [",
+        UNMATCHED_BRACE => "unbalanced {",
+        BACKWARDS => "invalid range endpoint",
+        NO_CLASS => "invalid character class name",
+        NO_ELEMENT => "invalid collating element",
+        NOTHING => "? * + or {interval} not preceded by valid subpattern",
+        WRONG_BRACE => "invalid contents of {}",
+        "Trailing backslash" => "invalid trailing backslash",
+        _ => "bad pattern",
+    })
 }
 
 /// Reads a basic pattern as `tac` compiles it: `^` and `$` anchor at every line, `.` does not match a line end, and `[^…]` does. @param pattern: it. @param chars: what a character is.
@@ -197,7 +228,7 @@ pub(crate) enum Dialect {
     Posix,
     /// `egrep` as `find` knows it.
     Egrep,
-    /// `awk`, whose escapes are read before.
+    /// `awk`, whose escapes are read before: an anchor can be repeated, a `?` behind a repetition has it take as little as it can, and a brace is a character where no digit follows.
     Awk,
     /// GNU's awk as `find` knows it, with the escapes in its lists.
     GnuAwk,
@@ -224,9 +255,9 @@ impl Dialect {
     /// What a repetition or a brace with nothing before it is.
     const fn idle(self) -> Idle {
         match self {
-            Self::Sed | Self::Posix | Self::PosixAwk => Idle::Wrong,
+            Self::Sed | Self::Posix | Self::PosixAwk | Self::Awk => Idle::Wrong,
             Self::Egrep => Idle::Skipped,
-            Self::Awk | Self::GnuAwk | Self::OldAwk | Self::Loose | Self::Grep | Self::Minimal => Idle::Itself,
+            Self::GnuAwk | Self::OldAwk | Self::Loose | Self::Grep | Self::Minimal => Idle::Itself,
         }
     }
 
@@ -368,6 +399,16 @@ impl Parser {
         self.space.map(|space| space.dialect)
     }
 
+    /// Whether `awk` reads it.
+    fn is_awk(&self) -> bool {
+        self.dialect() == Some(Dialect::Awk)
+    }
+
+    /// At a digit.
+    fn at_digit(&self) -> bool {
+        self.peek().is_some_and(|c| c.is_ascii_digit())
+    }
+
     /// Whether what cannot be read as an interval is an error.
     fn is_strict(&self) -> bool {
         self.dialect().is_some_and(Dialect::is_strict)
@@ -502,8 +543,12 @@ impl Parser {
                 (first, only_anchors, is_behind_anchor) = (false, false, false);
                 continue;
             }
-            let (atom, kind) = self.atom(first, only_anchors || is_behind_anchor)?;
+            let has_nothing = if self.is_awk() { first } else { only_anchors || is_behind_anchor };
+            let (atom, mut kind) = self.atom(first, has_nothing)?;
             first = false;
+            if self.is_awk() {
+                kind = Atom::Plain;
+            }
             is_behind_anchor = self.space.is_some() && matches!(kind, Atom::Anchor(_));
             let atom = match kind {
                 Atom::Anchor(_) if is_behind_anchor => atom,
@@ -535,6 +580,7 @@ impl Parser {
             '[' => plain(self.bracket()?),
             '^' if !self.basic() || first => Ok((Hir::look(self.start_look()), Atom::Anchor(self.start_look()))),
             '$' if !self.basic() || self.at_branch_end() => Ok((Hir::look(self.end_look()), Atom::Anchor(self.end_look()))),
+            '{' if self.is_awk() && !self.at_digit() => plain(self.char('{')),
             '*' | '+' | '?' | '{' if !self.basic() && only_anchors && self.space.is_some() => self.idle(c),
             // GNU ERE ignores a repetition with nothing to repeat, and warns.
             '*' | '+' | '?' if !self.basic() && only_anchors => {
@@ -588,7 +634,7 @@ impl Parser {
         let index = self.groups;
         let inner = stack::with_room(|| self.alternation())?;
         if !self.at_close() {
-            return Err("Unmatched ( or \\(".into());
+            return Err(UNMATCHED_GROUP.into());
         }
         self.at += if self.basic() { 2 } else { 1 };
         self.depth -= 1;
@@ -632,7 +678,7 @@ impl Parser {
         let hir = match c {
             '(' if basic => self.group()?,
             ')' if basic => return Err("Unmatched ) or \\)".into()),
-            '{' if basic && !matches!(self.dialect(), Some(Dialect::Loose | Dialect::Grep | Dialect::Minimal)) => {
+            '{' if basic && !matches!(self.dialect(), None | Some(Dialect::Loose | Dialect::Grep | Dialect::Minimal)) => {
                 return Err(NOTHING.into());
             }
             '}' if basic => self.char('}'),
@@ -685,10 +731,12 @@ impl Parser {
                 }
                 (Syntax::Basic, Some('\\'), Some('{')) => {
                     self.at += 2;
-                    let (min, max) = self.interval()?.ok_or_else(|| "Invalid content of \\{\\}".to_string())?;
+                    let (min, max) = self.interval()?.ok_or(WRONG_BRACE)?;
                     (min, max, "{...}")
                 }
-                (Syntax::Extended, Some('{'), _) if self.has_intervals() => {
+                (Syntax::Extended, Some('{'), next)
+                    if self.has_intervals() && (!self.is_awk() || next.is_some_and(|c| c.is_ascii_digit())) =>
+                {
                     let save = self.at;
                     self.at += 1;
                     match self.interval()? {
@@ -706,8 +754,10 @@ impl Parser {
                 self.nothing_to_repeat(name)?;
                 warn = false;
             }
+            let is_short = self.is_awk() && self.peek() == Some('?');
+            self.at += usize::from(is_short);
             if !ignore {
-                atom = Hir::repetition(Repetition { min, max, greedy: true, sub: Box::new(atom) });
+                atom = Hir::repetition(Repetition { min, max, greedy: !is_short, sub: Box::new(atom) });
             }
             let is_repeated = self.peek() == Some('*') || self.peek() == Some('\\') && self.peek2() == Some('{');
             if is_repeated && self.basic() && self.dialect() == Some(Dialect::Sed) {
@@ -720,6 +770,9 @@ impl Parser {
     fn interval(&mut self) -> Result<Option<(u32, Option<u32>)>, String> {
         if self.is_strict() {
             return self.strict_interval().map(Some);
+        }
+        if self.is_awk() {
+            return self.awk_interval().map(Some);
         }
         let number = |p: &mut Parser| -> Option<u64> {
             let start = p.at;
@@ -740,14 +793,14 @@ impl Parser {
             Syntax::Basic => self.peek() == Some('\\') && self.peek2() == Some('}'),
             Syntax::Extended => self.peek() == Some('}'),
         };
-        if closed && min.is_none() && !comma && self.space.is_some() {
-            return Err("Invalid content of \\{\\}".into());
+        if closed && min.is_none() && !comma {
+            return Err(WRONG_BRACE.into());
         }
         // `{}` has neither bound nor comma: not an interval.
         if !closed || (min.is_none() && !comma) {
             return match self.syntax {
-                Syntax::Basic if self.at >= self.chars.len() => Err("Unmatched \\{".into()),
-                Syntax::Basic => Err("Invalid content of \\{\\}".into()),
+                Syntax::Basic if self.at >= self.chars.len() => Err(UNMATCHED_BRACE.into()),
+                Syntax::Basic => Err(WRONG_BRACE.into()),
                 Syntax::Extended => Ok(None),
             };
         }
@@ -757,7 +810,7 @@ impl Parser {
         if let Some(max) = max
             && max < min
         {
-            return Err("Invalid content of \\{\\}".into());
+            return Err(WRONG_BRACE.into());
         }
         if min > u64::from(DUP_MAX) || max.is_some_and(|m| m > u64::from(DUP_MAX)) {
             return Err("Regular expression too big".into());
@@ -765,10 +818,37 @@ impl Parser {
         Ok(Some((min as u32, max.map(|m| m as u32))))
     }
 
+    /// The bounds of an interval of `awk`'s, after its opening brace and through its close. The first is there.
+    fn awk_interval(&mut self) -> Result<(u32, Option<u32>), String> {
+        // @param p: this reader.
+        let number = |p: &mut Self| {
+            let mut number = 0;
+            while let Some(digit) = p.peek().and_then(|c| c.to_digit(10)) {
+                number = (number * 10 + digit).min(DUP_MAX + 1);
+                p.at += 1;
+            }
+            number
+        };
+        let min = number(self);
+        let mut max = Some(min);
+        if self.peek() == Some(',') {
+            self.at += 1;
+            max = self.at_digit().then(|| number(self));
+            if max.is_none() && self.peek() != Some('}') {
+                return Err(WRONG_BRACE.into());
+            }
+        }
+        if self.peek().ok_or(UNMATCHED_BRACE)? != '}' || min > DUP_MAX || max.is_some_and(|max| max < min || max > DUP_MAX) {
+            return Err(WRONG_BRACE.into());
+        }
+        self.at += 1;
+        Ok((min, max))
+    }
+
     /// The bounds of an interval as the C library reads them, after its opening brace and through its close: an error if they are none.
     fn strict_interval(&mut self) -> Result<(u32, Option<u32>), String> {
         // @param is_right: whether the interval is as it should be so far.
-        let check = |is_right: bool| if is_right { Ok(()) } else { Err("Invalid content of \\{\\}".to_owned()) };
+        let check = |is_right: bool| if is_right { Ok(()) } else { Err(WRONG_BRACE.to_owned()) };
         let (min, is_comma) = self.bound()?;
         check(min.is_some_and(|min| min.is_some() || is_comma))?;
         let min = min.flatten().unwrap_or(0);
@@ -789,7 +869,7 @@ impl Parser {
     fn bound(&mut self) -> Result<(Option<Option<u32>>, bool), String> {
         let mut number = Some(None);
         loop {
-            let mut c = self.peek().ok_or("Unmatched \\{")?;
+            let mut c = self.peek().ok_or(UNMATCHED_BRACE)?;
             self.at += 1;
             let escaped = self.peek().filter(|_| c == '\\');
             if let Some(escaped) = escaped {
@@ -806,29 +886,29 @@ impl Parser {
 
     /// A bracket expression, after its `[`. One of which nothing else is there is wrong as a whole to the C library. To it a `-` that is neither first nor last can only stand between the ends of a range.
     fn bracket(&mut self) -> Result<Hir, String> {
-        const UNMATCHED: &str = "Unmatched [, [^, [:, [., or [=";
         let negated = self.peek() == Some('^');
         if negated {
             self.at += 1;
         }
         let mut set = ClassUnicode::empty();
-        let mut first = true;
+        let (mut first, mut is_behind_class) = (true, false);
         // GNU rejects `[:name:]` written without the outer brackets: plain
         // characters only, starting and ending with `:`, not all colons.
         let starts_colon = self.peek() == Some(':');
         let (mut ends_colon, mut not_colon, mut not_plain) = (false, false, false);
         loop {
             let Some(mut c) = self.peek() else {
-                return Err(if first { "Invalid regular expression" } else { UNMATCHED }.into());
+                return Err(if first { WRONG } else { UNMATCHED_LIST }.into());
             };
             if c == ']' && !first {
                 self.at += 1;
                 break;
             }
-            if self.space.is_some() && c == '-' && !first && self.peek2().is_some_and(|next| next != ']') {
+            let is_plain = first || self.is_awk() && is_behind_class;
+            if self.space.is_some() && c == '-' && !is_plain && self.peek2().is_some_and(|next| next != ']') {
                 return Err(BACKWARDS.into());
             }
-            first = false;
+            (first, is_behind_class) = (false, false);
             ends_colon = c == ':';
             not_colon |= c != ':';
             not_plain |= c == '[' && matches!(self.peek2(), Some(':' | '=' | '.'))
@@ -838,23 +918,34 @@ impl Parser {
                 let kind = self.peek2().unwrap_or_default();
                 let body_start = self.at + 2;
                 let Some(len) = self.chars[body_start..].windows(2).position(|w| w[0] == kind && w[1] == ']') else {
-                    return Err(UNMATCHED.into());
+                    return Err(match (self.is_awk(), kind) {
+                        (true, ':') => NO_CLASS,
+                        (true, _) => NO_ELEMENT,
+                        _ => UNMATCHED_LIST,
+                    }
+                    .into());
                 };
                 let body: String = self.chars[body_start..body_start + len].iter().collect();
                 self.at = body_start + len + 2;
                 match kind {
                     ':' => {
-                        let class = named_class(&body).ok_or("Invalid character class name")?;
+                        let class = named_class(&body).ok_or(NO_CLASS)?;
                         set.union(&class);
+                        is_behind_class = true;
                         continue;
                     }
                     _ => {
                         let mut chars = body.chars();
                         let (Some(single), None) = (chars.next(), chars.next()) else {
-                            return Err("Invalid collation character".into());
+                            return Err(NO_ELEMENT.into());
                         };
                         if !self.range_follows() || kind == '=' && self.space.is_some() {
-                            set.union(&ClassUnicode::new([ClassUnicodeRange::new(single, single)]));
+                            let mut one = ClassUnicode::new([ClassUnicodeRange::new(single, single)]);
+                            if self.is_awk() && kind == '=' {
+                                one.case_fold_simple();
+                                is_behind_class = true;
+                            }
+                            set.union(&one);
                             continue;
                         }
                         self.range_from(single, &mut set)?;
@@ -910,15 +1001,14 @@ impl Parser {
         }
         let to = if self.peek() == Some('[') && self.peek2() == Some('.') {
             let body_start = self.at + 2;
-            let len =
-                self.chars[body_start..].windows(2).position(|w| w[0] == '.' && w[1] == ']').ok_or("Unmatched [, [^, [:, [., or [=")?;
+            let len = self.chars[body_start..].windows(2).position(|w| w[0] == '.' && w[1] == ']').ok_or(UNMATCHED_LIST)?;
             if len != 1 {
-                return Err("Invalid collation character".into());
+                return Err(NO_ELEMENT.into());
             }
             self.at = body_start + len + 2;
             self.chars[body_start]
         } else {
-            let to = self.peek().ok_or("Unmatched [, [^, [:, [., or [=")?;
+            let to = self.peek().ok_or(UNMATCHED_LIST)?;
             self.at += 1;
             self.escaped_in_list(to).map_or(to, |escaped| {
                 self.at += 1;
@@ -929,7 +1019,7 @@ impl Parser {
         let (first, last) = (rawbytes::byte_for(from), rawbytes::byte_for(to));
         let is_mixed = first.is_some() && last.is_none() && !to.is_ascii() || last.is_some() && first.is_none() && !from.is_ascii();
         if is_mixed && !self.kind.are_bytes() {
-            return Err("Invalid collation character".into());
+            return Err(NO_ELEMENT.into());
         }
         if to < from {
             return if self.dialect() == Some(Dialect::Loose) { Ok(()) } else { Err(BACKWARDS.into()) };

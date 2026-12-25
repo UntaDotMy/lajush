@@ -212,6 +212,14 @@ pub fn join_named(name: &str) -> io::Result<()> {
     check(unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) })
 }
 
+/// Ends this process at once, as [`crate::ending::end_now`] does. @param status: its status.
+pub(crate) fn terminate_self(status: i32) {
+    // SAFETY: plain arguments; the handle is that of this process.
+    unsafe {
+        TerminateProcess(GetCurrentProcess(), status.cast_unsigned());
+    }
+}
+
 /// Ends a process and waits until it is gone. One that is ending already refuses a second end with "access denied", even to who may end it: that is no failure.
 /// @param pid: the process, whose number the caller keeps from being used anew, as who has not yet waited for a child does. @param exit_code: its status.
 pub fn terminate_process(pid: u32, exit_code: u32) -> io::Result<()> {

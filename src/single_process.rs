@@ -123,7 +123,7 @@ impl Containment {
         }
         crate::startup_trace::mark("c2-end-tree");
         #[cfg(windows)]
-        std::process::exit(code);
+        crate::ending::end_now(code);
         #[cfg(not(windows))]
         crate::job::end_with_tree(code, &self.baseline)
     }

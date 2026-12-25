@@ -49,7 +49,7 @@ impl Replies {
         };
         if !sent {
             // The server is gone; nobody is left to report to.
-            std::process::exit(1);
+            crate::ending::end_now(1);
         }
     }
 }

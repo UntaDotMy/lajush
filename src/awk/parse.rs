@@ -7,6 +7,7 @@ use brush_core::stack::{self, Branch};
 use super::Builtin;
 use super::lex::{LexError, Lexer, Tok, Word};
 use super::text::Text;
+use crate::utf8::Chars;
 
 /// Where a variable lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,8 +231,8 @@ pub(super) enum ParseError {
 }
 
 impl From<LexError> for ParseError {
-    fn from(e: LexError) -> Self {
-        ParseError::Syntax { at: e.at, message: e.message }
+    fn from(LexError { message, at, is_regex }: LexError) -> Self {
+        if is_regex { ParseError::Error { at, message } } else { ParseError::Syntax { at, message } }
     }
 }
 
@@ -297,9 +298,9 @@ struct Parser {
     takes_record: bool,
 }
 
-/// Reads a program. @param src: its text.
-pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
-    let mut lex = Lexer::new(src);
+/// Reads a program. @param src: its text. @param chars: what a character is.
+pub(super) fn parse(src: &str, chars: Chars) -> Result<Program, ParseError> {
+    let mut lex = Lexer::new(src, chars);
     let tok = lex.next()?;
     let mut p = Parser {
         lex,

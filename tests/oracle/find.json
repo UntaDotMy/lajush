@@ -3,7 +3,7 @@
     "version": "find (GNU findutils) 4.11.0",
     "path": "/home/runner/work/_temp/gnu/findutils-4.11.0/find/find",
     "locale": "C.UTF-8",
-    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
+    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
   },
   "cases": [
     {
@@ -1001,6 +1001,12 @@
       "stdout": "2\n",
       "stderr": "ls: cannot access 't': No such file or directory\n",
       "status": 0
+    },
+    {
+      "cmd": "find a:b",
+      "stdout": "",
+      "stderr": "find: ‘a:b’: No such file or directory\n",
+      "status": 1
     }
   ]
 }

@@ -5,6 +5,9 @@
 //! ([`Lexer::regex`]) when it expects an operand.
 
 use super::Builtin;
+use super::run::gnu_text;
+use crate::gnu_regex::parse_awk;
+use crate::utf8::Chars;
 
 /// A word of the program.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +104,8 @@ pub(super) struct Lexer {
     pub(super) at: usize,
     /// Warnings about escapes, and where each is.
     pub(super) warnings: Vec<(usize, String)>,
+    /// What a character is.
+    chars: Chars,
 }
 
 /// A lexical error: the message and where.
@@ -108,6 +113,15 @@ pub(super) struct Lexer {
 pub(super) struct LexError {
     pub(super) message: String,
     pub(super) at: usize,
+    /// Whether it is a regular expression that is wrong, and not where it stands.
+    pub(super) is_regex: bool,
+}
+
+impl LexError {
+    /// Something that no program has. @param message: what is said. @param at: where it is.
+    fn new(message: impl Into<String>, at: usize) -> Self {
+        Self { message: message.into(), at, is_regex: false }
+    }
 }
 
 fn keyword(name: &str) -> Option<Tok> {
@@ -141,8 +155,8 @@ fn keyword(name: &str) -> Option<Tok> {
 }
 
 impl Lexer {
-    pub(super) fn new(src: &str) -> Lexer {
-        Lexer { src: src.chars().collect(), at: 0, warnings: Vec::new() }
+    pub(super) fn new(src: &str, chars: Chars) -> Lexer {
+        Lexer { src: src.chars().collect(), at: 0, warnings: Vec::new(), chars }
     }
 
     fn peek(&self, ahead: usize) -> Option<char> {
@@ -286,7 +300,7 @@ impl Lexer {
                 }
             }
             _ => {
-                return Err(LexError { message: format!("invalid char '{c}' in expression"), at: start });
+                return Err(LexError::new(format!("invalid char '{c}' in expression"), start));
             }
         };
         Ok(Word { tok, start })
@@ -338,15 +352,15 @@ impl Lexer {
         let mut out = String::new();
         loop {
             let Some(c) = self.peek(0) else {
-                return Err(LexError { message: "unterminated string".into(), at: start });
+                return Err(LexError::new("unterminated string", start));
             };
             self.at += 1;
             match c {
                 '"' => return Ok(out),
-                '\n' => return Err(LexError { message: "unterminated string".into(), at: start }),
+                '\n' => return Err(LexError::new("unterminated string", start)),
                 '\\' => {
                     let Some(e) = self.peek(0) else {
-                        return Err(LexError { message: "unterminated string".into(), at: start });
+                        return Err(LexError::new("unterminated string", start));
                     };
                     self.at += 1;
                     match e {
@@ -407,7 +421,7 @@ impl Lexer {
     /// `text` with its escapes done as in a string constant, for `-v`
     /// and command-line assignments; warnings are dropped.
     pub(super) fn unescape(text: &str) -> String {
-        let mut l = Lexer::new(text);
+        let mut l = Lexer::new(text, Chars::Text);
         let mut out = String::new();
         while let Some(c) = l.peek(0) {
             l.at += 1;
@@ -431,11 +445,11 @@ impl Lexer {
         let mut bracket = false;
         loop {
             let Some(c) = self.peek(0) else {
-                return Err(LexError { message: "unterminated regexp".into(), at: slash + 1 });
+                return Err(LexError::new("unterminated regexp", slash + 1));
             };
             self.at += 1;
             match c {
-                '\n' => return Err(LexError { message: "unterminated regexp".into(), at: slash + 1 }),
+                '\n' => return Err(LexError::new("unterminated regexp", slash + 1)),
                 '/' if !bracket => break,
                 '[' if !bracket => {
                     bracket = true;
@@ -487,6 +501,9 @@ impl Lexer {
                 },
                 c => out.push(c),
             }
+        }
+        if let Err(why) = parse_awk(&gnu_text(&out), false, self.chars) {
+            return Err(LexError { message: format!("{why}: /{out}/"), at: slash, is_regex: true });
         }
         Ok(Word { tok: Tok::Regex(out), start: slash })
     }

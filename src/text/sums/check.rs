@@ -104,7 +104,8 @@ impl Reader<'_> {
             }
             self.bits = self.kind.bits();
         }
-        let behind_tag = if self.kind == Kind::Sha2 { self.behind_sha2(rest)? } else { rest.strip_prefix(self.kind.tag(self.bits).as_bytes()) };
+        let behind_tag =
+            if self.kind == Kind::Sha2 { self.behind_sha2(rest)? } else { rest.strip_prefix(self.kind.tag(self.bits).as_bytes()) };
         let (digest, name) = match behind_tag {
             Some(rest) => self.tagged(rest)?,
             None => self.plain(rest)?,

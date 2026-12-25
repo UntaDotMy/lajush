@@ -717,7 +717,7 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
         }
     }
     let sources = Sources::new(read);
-    let prog = match parse::parse(&sources.text) {
+    let prog = match parse::parse(&sources.text, io.chars) {
         Ok(p) => p,
         Err(ParseError::Syntax { at, message }) => {
             let (place, line, col) = sources.locate(at);

@@ -3,7 +3,7 @@
     "version": "base64 (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/base64",
     "locale": "C.UTF-8",
-    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
+    "commit": "1f11172d896faddc856711552e53faef6afaad1d"
   },
   "cases": [
     {
@@ -761,6 +761,12 @@
       "stdout": "0000000   a   b   c\n0000003\n0\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "base64 a:b",
+      "stdout": "",
+      "stderr": "base64: 'a:b': No such file or directory\n",
+      "status": 1
     }
   ]
 }

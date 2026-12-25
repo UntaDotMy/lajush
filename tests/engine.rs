@@ -4099,10 +4099,16 @@ const OWN_TOOLS: &str = "PATH=/nowhere; unset XDG_CONFIG_HOME; ";
 const MAGENTA: &str = "\x1b[35m";
 const CYAN: &str = "\x1b[36m";
 
-/// GNU quotes some names with U+2018 and U+2019 in UTF-8 locales; lajush
-/// always uses `'`. The one difference the goldens are allowed.
+/// GNU quotes some names with U+2018 and U+2019 in UTF-8 locales, which `cat -v` writes with an `M-` for each byte; lajush always uses `'`.
+/// @param gnu: what GNU writes.
 fn ascii_quotes(gnu: &str) -> String {
-    gnu.replace(['\u{2018}', '\u{2019}'], "'")
+    gnu.replace(['\u{2018}', '\u{2019}'], "'").replace("M-bM-^@M-^X", "'").replace("M-bM-^@M-^Y", "'")
+}
+
+/// What `grep` says, without a word about backslashes that mean nothing: that is GNU's alone, the systems' own `grep` (Debian, Ubuntu and Git for Windows) and lajush keep it to themselves.
+/// @param gnu: what GNU says.
+fn without_strays(gnu: &str) -> String {
+    gnu.split_inclusive('\n').filter(|line| !line.starts_with("grep: warning: stray \\")).collect()
 }
 
 /// Whether the program itself answers a command line otherwise on Windows than on Linux, where the answers were recorded: `fd` looks for a pattern of hidden names only on Unix, Windows has its own words for a `*` in a path, and it has no modes, named pipes, `/proc` or names with some of the characters. There `A` and `a` name the same file, and a small one takes no block of the disk.
@@ -4182,7 +4188,10 @@ fn replay(golden: &Path, failures: &mut Vec<String>) {
         if cfg!(windows) && tool == "rg" {
             want_out = want_out.replace(MAGENTA, CYAN);
         }
-        let want_err = ascii_quotes(case["stderr"].as_str().unwrap());
+        let mut want_err = ascii_quotes(case["stderr"].as_str().unwrap());
+        if tool == "grep" {
+            want_err = without_strays(&want_err);
+        }
         let want_code = case["status"].as_i64().and_then(|s| i32::try_from(s).ok());
         let got = lajush_raw(&place, &["run", "--cap", "0", &cmd], &[("TZ", "UTC")], None);
         if (got.code, got.stdout.as_slice(), got.stderr.as_slice()) != (want_code, want_out.as_bytes(), want_err.as_bytes()) {
