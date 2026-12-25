@@ -43,7 +43,11 @@ impl Wake for Bell {
 
 impl Driver {
     fn new() -> std::io::Result<Self> {
-        let runtime = Builder::new_current_thread().enable_all().max_blocking_threads(crate::config::MAX_BLOCKING_THREADS).build()?;
+        let mut runtime = Builder::new_current_thread();
+        runtime.enable_all().max_blocking_threads(crate::config::MAX_BLOCKING_THREADS);
+        #[cfg(unix)]
+        runtime.on_thread_start(crate::os_signals::leave_to_first);
+        let runtime = runtime.build()?;
         Ok(Self { runtime, is_driven: AtomicBool::new(false) })
     }
 
@@ -52,7 +56,11 @@ impl Driver {
         if self.is_driven.load(Ordering::Acquire) || self.is_driven.swap(true, Ordering::AcqRel) {
             return true;
         }
-        let drive = || self.runtime.block_on(pending::<()>());
+        let drive = || {
+            #[cfg(unix)]
+            crate::os_signals::leave_to_first();
+            self.runtime.block_on(pending::<()>());
+        };
         let is_started = std::thread::Builder::new().name("lajush-driver".to_owned()).spawn(drive).is_ok();
         if !is_started {
             self.is_driven.store(false, Ordering::Release);

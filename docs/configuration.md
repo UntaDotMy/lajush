@@ -19,10 +19,10 @@ placed in command lines, repository files or logs.
 | `LAJUSH_OUTPUT_FILE_CAP` | Maximum bytes in one complete-output file; default 16 MiB. |
 | `LAJUSH_OUTPUT_TOTAL_CAP` | Maximum total bytes retained for complete-output files; default 256 MiB, oldest removed first. |
 | `LAJUSH_MAX_CALLS` | Maximum concurrent MCP or batch calls; default four per logical processor, and no fewer than 16 (one per logical processor in v0.0.10). |
-| `LAJUSH_MAX_SHELL_TASKS` | Maximum admitted shell tasks per engine, from 1 to 32768; default 8192. Tasks past the limit are rejected. |
+| `LAJUSH_MAX_SHELL_TASKS` | Maximum admitted shell tasks per engine, from 1 to 32768; default 8192. Tasks past the limit are rejected; a command that `timeout` waits for is none of them. |
 | `LAJUSH_TIMEOUT_MS` | Default MCP command timeout in milliseconds; default 120000 (120 seconds), accepted range 1 to 86400000. A per-call `timeout_ms` overrides it. This differs from the one-day CLI default. |
 | `LAJUSH_FRAME_LIMIT` | Largest command frame in bytes; default 16 MiB, minimum 64 KiB. |
-| `LAJUSH_DRAIN_MS` | Longest time to wait for what a command left running to write or end; default 100 ms (200 in v0.0.10), maximum 60000 ms. The reply waits only while that goes on working: once it has used next to no processor time for 20 ms, as a server that waits for calls does, it is reported rather than waited for; what the command itself wrote is always in its reply, whatever the limit. |
+| `LAJUSH_DRAIN_MS` | Longest time to wait for what a command left running to write or end; default 100 ms (200 in v0.0.10), maximum 60000 ms. The reply waits only while that goes on working: once it has used next to no processor time for 20 ms, as a server that waits for calls does, it is reported rather than waited for, and at once where it is a `sleep` with time left; what the command itself wrote is always in its reply, whatever the limit. |
 | `LAJUSH_READY_MS` | Time a new shell or relay core may take to become ready; default 10000 ms, accepted range 1 to 600000 ms. |
 | `LAJUSH_SAME_MIN` | Minimum repeated-output size for a same-output note; default 4096 bytes (1024 before v0.0.11). A command asked for once more after such a note gets its output. Set to `off` to disable same-output and changed-output notes. |
 | `LAJUSH_DELTA` | Set to `off` to disable changed-line output; the changed notice remains. |

@@ -2614,6 +2614,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         };
         let why = match ended {
             Ended::Exited(status) => return status,
+            Ended::Killed(_) if self.ctx.shell.signals().root().ends_by().is_some() => return 1,
             Ended::Killed(signal) => format!("find: {name} terminated by signal {signal}"),
             Ended::Failed(why) => why,
             Ended::NotRun(_, why) => format!("find: {name}: {why}"),

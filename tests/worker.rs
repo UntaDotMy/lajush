@@ -530,7 +530,10 @@ fn a_task_past_the_admission_cap_is_rejected_not_queued() {
     w.send(6, None, "timeout 1 sleep 5; echo rc=$?");
     let r = w.collect_within(6, Duration::from_secs(3)).expect("foreground responsive at the cap");
     assert!(start.elapsed() <= Duration::from_secs(3));
-    assert_eq!(r.out(), "rc=124\n");
+    assert_eq!((r.out().as_str(), r.err().as_str()), ("rc=124\n", ""));
+    w.send(7, None, "timeout 5 rg --version >/dev/null; echo rc=$?");
+    let r = w.collect_within(7, Duration::from_secs(7)).expect("a tool of lajush's own is responsive at the cap");
+    assert_eq!((r.out().as_str(), r.err().as_str()), ("rc=0\n", ""));
 }
 
 /// D-2 (#24): nested work past a small cap finishes or fails explicitly

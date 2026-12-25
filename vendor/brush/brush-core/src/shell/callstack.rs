@@ -52,9 +52,20 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
 
     /// Returns whether the shell runs what it was given with `-c`, and isn't a subshell.
     pub(crate) fn runs_command_string(&self) -> bool {
+        !self.is_subshell() && self.is_in_command_string()
+    }
+
+    /// Returns whether an error that ends the shell leads bash back to where it runs what it was
+    /// given with `-c`: nothing that a subshell runs takes the error before.
+    pub(crate) fn fails_as_command_string(&self) -> bool {
+        !self.takes_errors && self.is_in_command_string()
+    }
+
+    /// Returns whether what the shell was given with `-c` runs, in a subshell too.
+    fn is_in_command_string(&self) -> bool {
         let is_command_string =
             |frame: &crate::callstack::Frame| frame.frame_type.is_command_string();
-        !self.is_subshell() && self.call_stack.iter().any(is_command_string)
+        self.call_stack.iter().any(is_command_string)
     }
 
     /// Updates the shell's internal tracking state to reflect that command

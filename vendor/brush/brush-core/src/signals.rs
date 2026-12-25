@@ -40,6 +40,14 @@ pub trait Source: Send + Sync {
     ///
     /// * `ended_by` - The signal that ended the program, if one did.
     fn wait_ends(&self, ended_by: Option<i32>) -> bool;
+
+    /// Is told that a program has ended, in the foreground or not. What the program sent the
+    /// shell's process came before that, so it's to be under way to the shell now.
+    fn program_ended(&self) {}
+
+    /// Waits until the shell has got the signals that its process was sent so far. It's asked
+    /// after each command, so it has to be quick where none is under way.
+    fn settle(&self) {}
 }
 
 /// What stands for a shell that is no process where others look for one: it has the shell's
@@ -89,6 +97,8 @@ pub(crate) struct Waiting {
     root: Option<Arc<Signals>>,
     /// The signal that ended the child.
     ended_by: Option<i32>,
+    /// Whether the child is a program.
+    is_program: bool,
 }
 
 impl Waiting {
@@ -105,6 +115,11 @@ impl Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        if self.is_program
+            && let Some(source) = self.signals.root().source.get()
+        {
+            source.program_ended();
+        }
         let is_interrupted = locked(&self.signals.children).end();
         if is_interrupted && self.ended_by == Some(Signal::SIGINT as i32) {
             self.signals.end_by(INT);
@@ -476,12 +491,14 @@ impl Signals {
             signals: Arc::clone(self),
             root: None,
             ended_by: None,
+            is_program: false,
         }
     }
 
     /// Notes that the shell waits for a program, with a process that the system signals.
     pub(crate) fn wait_for_program(self: &Arc<Self>) -> Waiting {
         let mut waiting = self.wait_for_children();
+        waiting.is_program = true;
         if !self.is_apart.load(Ordering::Acquire)
             && let Some(source) = self.root().source.get()
         {
@@ -608,7 +625,15 @@ impl Signals {
 
     /// Returns whether a signal has arrived that the shell hasn't acted on.
     pub fn has_pending(&self) -> bool {
+        self.let_arrive();
         self.any.load(Ordering::Acquire)
+    }
+
+    /// Has the signals arrive that the system has given the shell's process.
+    fn let_arrive(&self) {
+        if let Some(source) = self.source.get() {
+            source.settle();
+        }
     }
 
     /// Waits until a signal arrives that bash's `wait` stops for, and returns the first: any
@@ -625,6 +650,7 @@ impl Signals {
     /// Returns the signal that [`Self::arrived`] would, if it has arrived.
     pub fn first_arrived(&self) -> Option<TrapSignal> {
         const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
+        self.let_arrive();
         let ending = *locked(&self.ending);
         let first = || locked(&self.pending).iter().copied().find(|s| *s != CHLD);
         ending.or_else(first)
@@ -639,6 +665,18 @@ impl Signals {
     /// Returns the signal that ended the shell, if one did.
     pub fn ended_by(&self) -> Option<TrapSignal> {
         *locked(&self.ended_by)
+    }
+
+    /// Returns the signal that is ending the shell or has ended it. Another thread may begin to
+    /// leave the shell at any time.
+    pub fn ends_by(&self) -> Option<TrapSignal> {
+        let ending = locked(&self.ending);
+        ending.or_else(|| self.ended_by())
+    }
+
+    /// Returns whether a signal ends or has ended the shell, and not only its command.
+    pub(crate) fn is_left(&self) -> bool {
+        self.ends_by().is_some() && !self.is_session.load(Ordering::Acquire)
     }
 
     /// Returns whether the shell has a trap for the signal, or ignores it. `EXIT` stands for
@@ -810,9 +848,14 @@ impl Signals {
     /// * `leaves_children` - Whether to leave the ends of children for later.
     pub(crate) fn take(&self, leaves_children: bool) -> Option<Taken> {
         const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
-        let ending = locked(&self.ending).take();
+        let ending = {
+            let mut ending = locked(&self.ending);
+            if ending.is_some() {
+                *locked(&self.ended_by) = *ending;
+            }
+            ending.take()
+        };
         if let Some(signal) = ending {
-            *locked(&self.ended_by) = Some(signal);
             self.endings.fetch_add(1, Ordering::AcqRel);
             return Some(Taken::Ends(signal));
         }

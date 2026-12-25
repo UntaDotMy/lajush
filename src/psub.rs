@@ -226,6 +226,8 @@ impl Launcher {
         };
         let leads = matches!(request.process_group, ProcessGroup::New { .. });
         let joins = if let ProcessGroup::Join(group) = request.process_group { u32::try_from(group).ok() } else { None };
+        #[cfg(windows)]
+        let sleeps = crate::sleep::asked_of(&request);
         // @param child: the program, if it started.
         let id = |child: &std::io::Result<ChildProcess>| u32::try_from(child.as_ref().ok()?.pid()?).ok();
         let child = crate::orphans::started(|| DefaultProcessLauncher.spawn(request), id)?;
@@ -233,6 +235,10 @@ impl Launcher {
         drop(place);
         if let (Some(containment), Some(pid)) = (&self.containment, child.pid()) {
             containment.register(pid as u32);
+        }
+        #[cfg(windows)]
+        if let (Some(time), Some(pid)) = (sleeps, child.pid()) {
+            crate::sleep::note(pid as u32, time);
         }
         if let (Some(work), Some(pid)) = (work, child.pid())
             && let Some(signal) = background::started(work, pid as u32, if leads { u32::try_from(pid).ok() } else { joins })
@@ -322,7 +328,7 @@ impl ProcessLauncher for Launcher {
 
     /// Whether work runs in this process that is not programs only.
     fn has_work(&self) -> bool {
-        background::is_any_inside()
+        background::is_any_inside(None)
     }
 
     /// This program, as `bash`.

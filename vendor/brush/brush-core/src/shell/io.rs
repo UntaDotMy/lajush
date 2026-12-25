@@ -274,7 +274,7 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
                 if let Some(mut stderr) = params.try_stderr(self) {
                     let _ = self.display_error(&mut stderr, &error);
                 }
-                crate::ExecutionExitCode::from(&error)
+                error.exit_code_in(self)
             }
         };
         if self.signals().has_pending() || self.traps.handles(crate::traps::TrapSignal::Exit) {

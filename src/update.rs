@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -825,27 +826,50 @@ pub fn update_now(args: &[&str]) -> u8 {
     0
 }
 
-/// At the MCP server's start: puts a downloaded update in place and runs it
-/// with `args` in this process's place, returning its exit status; otherwise
-/// starts the update check in the background and returns `None`.
+/// At the MCP server's start: puts a downloaded update in place and runs it instead. Otherwise it has a process stand in front of the server on Linux, and starts the checks for updates, which go on for as long as the server runs: a session longer than the check interval checks again, as a new server would.
+/// @param args: what to run the update with. @returns its exit status, if one was run.
 pub fn at_server_start(args: &[&str]) -> Option<i32> {
-    let current = crate::stamp::this_release()?;
+    let checks = match put_in_place(args) {
+        ControlFlow::Break(status) => return Some(status),
+        ControlFlow::Continue(checks) => checks,
+    };
+    #[cfg(target_os = "linux")]
+    crate::front::server::stand();
+    if let Some(checks) = checks {
+        std::thread::spawn(move || checks.go_on());
+    }
+    None
+}
+
+/// The checks for updates while a server runs.
+struct Checks {
+    /// The program that the server runs.
+    exe: PathBuf,
+    /// Its release.
+    current: Release,
+    /// How long after a check the next one is due.
+    every: Duration,
+}
+
+/// Puts a downloaded update in place and runs it. @param args: with what. @returns its exit status, or else the checks that are to be made, if any are.
+fn put_in_place(args: &[&str]) -> ControlFlow<i32, Option<Checks>> {
+    let Some(current) = crate::stamp::this_release() else { return ControlFlow::Continue(None) };
     match enabled(|name| std::env::var(name).ok()) {
         Ok(true) => {}
-        Ok(false) => return None,
+        Ok(false) => return ControlFlow::Continue(None),
         Err(e) => {
             eprintln!("lajush: {e}");
-            return None;
+            return ControlFlow::Continue(None);
         }
     }
     let every = match check_every(|name| std::env::var(name).ok()) {
         Ok(every) => every,
         Err(e) => {
             eprintln!("lajush: {e}");
-            return None;
+            return ControlFlow::Continue(None);
         }
     };
-    let exe = std::env::current_exe().ok()?;
+    let Ok(exe) = std::env::current_exe() else { return ControlFlow::Continue(None) };
     let _ = std::fs::remove_file(beside(&exe, ".old"));
     if let Some(dir) = exe.parent() {
         for name in COPIES {
@@ -867,16 +891,20 @@ pub fn at_server_start(args: &[&str]) -> Option<i32> {
             // The pointer moved: run the version it names now, not the
             // binary this process started from.
             let current = crate::self_exe::current_program().unwrap_or(exe);
-            return Some(run_in_place(&current, args));
+            return ControlFlow::Break(run_in_place(&current, args));
         }
         Ok(false) => {}
         Err(e) => {
             eprintln!("lajush: {e}");
         }
     }
-    // For as long as the server runs: a session longer than the check
-    // interval checks again, as a new server would.
-    std::thread::spawn(move || {
+    ControlFlow::Continue(Some(Checks { exe, current, every }))
+}
+
+impl Checks {
+    /// Checks for updates for as long as this process runs.
+    fn go_on(self) {
+        let Self { exe, current, every } = self;
         let marker = beside(&exe, ".update-check");
         loop {
             let checked = std::fs::metadata(&marker).and_then(|m| m.modified()).ok();
@@ -910,8 +938,7 @@ pub fn at_server_start(args: &[&str]) -> Option<i32> {
                 std::thread::sleep(wait);
             }
         }
-    });
-    None
+    }
 }
 
 /// How long until the next update check, given how long ago the last one was
@@ -924,27 +951,25 @@ fn next_check_in(since: Option<Result<Duration, std::time::SystemTimeError>>, ev
     }
 }
 
-/// Runs a program with this process's standard streams, tied to this process's life; returns its exit status. @param exe: the program. @param args: its arguments.
+/// Runs a program in this process's place, or, where the system has no such thing, as its child that ends with it. @param exe: the program. @param args: its arguments. @returns its exit status, or 1 if it cannot be started.
 fn run_in_place(exe: &Path, args: &[&str]) -> i32 {
-    let job = crate::job::Job::new();
     let mut command = Command::new(exe);
     command.args(args);
     #[cfg(unix)]
-    crate::job::prepare(&mut command);
-    let mut child = match crate::orphans::spawn(&mut command) {
-        Ok(child) => child,
-        Err(e) => {
-            eprintln!("lajush: cannot start the updated program: {e}");
-            return 1;
+    let e = std::os::unix::process::CommandExt::exec(&mut command);
+    #[cfg(not(unix))]
+    let e = match crate::orphans::spawn(&mut command) {
+        Ok(mut child) => {
+            let job = crate::job::Job::new();
+            if let Ok(job) = &job {
+                let _ = job.assign(&child);
+            }
+            return child.wait().ok().and_then(|status| status.code()).unwrap_or(1);
         }
+        Err(e) => e,
     };
-    if let Ok(job) = &job {
-        let _ = job.assign(&child);
-    }
-    match child.wait() {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(_) => 1,
-    }
+    eprintln!("lajush: cannot start the updated program: {e}");
+    1
 }
 
 #[cfg(test)]

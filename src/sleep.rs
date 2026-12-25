@@ -96,6 +96,89 @@ fn is_seen<SE: ShellExtensions>(shell: &Shell<SE>) -> bool {
         || shell.signals().handles(TrapSignal::Signal(Signal::SIGINT))
 }
 
+/// How long a process goes on that is the system's `sleep`, which writes nothing until then. Its command line says so, and whose program it is: another of that name may write what it likes. @param pid: the process. @returns nothing for any other process.
+#[cfg(unix)]
+pub(crate) fn left(pid: u32) -> Option<Duration> {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut words = std::str::from_utf8(&line).ok()?.strip_suffix('\0')?.split('\0').map(str::to_owned);
+    if words.next()?.rsplit('/').next() != Some("sleep") {
+        return None;
+    }
+    let program = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    if !program.parent().is_some_and(|folder| ["/bin", "/usr/bin"].iter().any(|own| folder.as_os_str() == *own)) {
+        return None;
+    }
+    let time = whole(&words.collect::<Vec<_>>())?;
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `now` is writable.
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut now) };
+    // SAFETY: plain arguments.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let began = Duration::from_secs(crate::job::process_start_time(pid)?).checked_div(u32::try_from(ticks).ok()?)?;
+    let now = Duration::new(now.tv_sec.unsigned_abs(), u32::try_from(now.tv_nsec).ok()?);
+    time.checked_sub(now.checked_sub(began)?)
+}
+
+/// Whether a process has a pipe as its output or its errors. @param pid: the process.
+#[cfg(unix)]
+pub(crate) fn holds_pipe(pid: u32) -> bool {
+    // @param fd: a descriptor. @returns whether it is a pipe.
+    let is_pipe =
+        |fd| std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).is_ok_and(|to| to.as_os_str().as_encoded_bytes().starts_with(b"pipe:"));
+    is_pipe(1) || is_pipe(2)
+}
+
+/// Whether a process may have a pipe as its output or its errors: Windows does not say. @param _pid: the process.
+#[cfg(windows)]
+pub(crate) const fn holds_pipe(_pid: u32) -> bool {
+    true
+}
+
+/// The processes that sleep: each with its start and the time when it is over.
+#[cfg(windows)]
+static ASLEEP: std::sync::Mutex<Vec<(u32, Option<u64>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// How long a program sleeps, if it is this one as a `sleep`. @param request: its start.
+#[cfg(windows)]
+pub(crate) fn asked_of(request: &brush_core::processes::LaunchRequest) -> Option<Duration> {
+    let name = std::ffi::OsStr::new("sleep");
+    if request.argv0 != name || crate::self_exe::path().ok()? != request.program {
+        return None;
+    }
+    let words = request.args.iter().skip_while(|word| *word != name).skip(1);
+    whole(&words.map(|word| word.to_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?)
+}
+
+/// Notes a process that sleeps. @param pid: the process. @param time: how long.
+#[cfg(windows)]
+pub(crate) fn note(pid: u32, time: Duration) {
+    let now = std::time::Instant::now();
+    let mut asleep = ASLEEP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    asleep.retain(|&(pid, start, until)| until > now && crate::psub::live(pid, start));
+    if let Some(until) = now.checked_add(time) {
+        asleep.push((pid, crate::job::process_start_time(pid), until));
+    }
+}
+
+/// How long a process goes on that is known to sleep, and writes nothing until then. @param pid: the process. @returns nothing for any other process.
+#[cfg(windows)]
+pub(crate) fn left(pid: u32) -> Option<Duration> {
+    let asleep = ASLEEP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let &(pid, start, until) = asleep.iter().find(|(known, ..)| *known == pid)?;
+    until.checked_duration_since(std::time::Instant::now()).filter(|_| crate::psub::live(pid, start))
+}
+
+/// How long arguments ask to wait, if they ask for that. @param args: them.
+fn whole(args: &[String]) -> Option<Duration> {
+    /// For ever, as good as.
+    const LONG: Duration = Duration::from_secs(1 << 30);
+    match read(args) {
+        Ask::Wait(time) => Some(time.min(LONG)),
+        Ask::Never => Some(LONG),
+        Ask::Say(_) | Ask::Wrong(_) => None,
+    }
+}
+
 /// What the arguments ask for.
 #[derive(Debug, PartialEq)]
 enum Ask {

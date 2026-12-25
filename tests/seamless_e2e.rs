@@ -214,6 +214,11 @@ fn parent_of(pid: u32) -> Option<u32> {
     fields.get(1)?.parse().ok()
 }
 
+/// The process that serves: the child of the one that was started, which stands in front of it, or that one itself in a release before 0.0.11. @param started: the process that was started.
+fn server_of(started: u32) -> u32 {
+    children_named(started, "mcp").first().map_or(started, |(server, ..)| *server)
+}
+
 /// Children of `pid` whose argv[1] is `want` (`core`, or `worker` when
 /// asserting none exists).
 fn children_named(pid: u32, want: &str) -> Vec<(u32, String, Vec<String>)> {
@@ -491,8 +496,8 @@ fn relay_swaps_to_staged_release_mid_session() {
         ("LAJUSH_UPDATE", "off"),
     ];
     let mut client = Client::spawn(&relay_bin, &["mcp"], &envs, &dir);
-    let relay_pid = client.child.id();
     client.initialize();
+    let relay_pid = server_of(client.child.id());
     std::thread::sleep(Duration::from_millis(500));
     let old_cores = children_named(relay_pid, "core");
     assert!(!old_cores.is_empty(), "no core process after initialize");
@@ -734,8 +739,8 @@ fn http_shell_runs_in_the_server_process() {
             .spawn()
             .unwrap()
     };
-    let server_pid = server.id();
     wait_for_http(&addr);
+    let server_pid = server_of(server.id());
 
     let session1 = http_initialize(&addr, token);
     let out = http_shell_pid(&addr, token, &session1);
@@ -777,8 +782,8 @@ fn http_shell_runs_in_the_server_process() {
             .spawn()
             .unwrap()
     };
-    let server2_pid = server2.id();
     wait_for_http(&addr2);
+    let server2_pid = server_of(server2.id());
     let session3 = http_initialize(&addr2, token);
     let out = http_shell_pid(&addr2, token, &session3);
     assert_eq!(out.lines().next(), Some(server2_pid.to_string().as_str()), "plain-install shell is not the server: {out}");

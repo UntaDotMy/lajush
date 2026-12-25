@@ -38,6 +38,7 @@ fn command() -> u8 {
             Some(lajush::forked::END_CHILDREN) => {
                 lajush::forked::end_children(args.get(1).and_then(|others| others.to_str()).unwrap_or_default())
             }
+            Some(lajush::forked::END_LEFT) => lajush::forked::end_left(args.get(1).and_then(|status| status.to_str()).unwrap_or_default()),
             _ => {}
         }
     }

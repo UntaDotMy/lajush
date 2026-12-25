@@ -1356,6 +1356,29 @@ pub enum IoRedirect {
 impl Node for IoRedirect {}
 
 impl IoRedirect {
+    /// Returns whether expanding it may change something of the shell that does: a variable, or
+    /// what `$!` stands for.
+    pub fn changes_shell(&self) -> bool {
+        self.assigns()
+            || self
+                .target()
+                .is_some_and(|word| word.value.contains("<(") || word.value.contains(">("))
+    }
+
+    /// Returns whether expanding it may set a variable, as `${x:=…}` and `$((x++))` do.
+    pub fn assigns(&self) -> bool {
+        let word = match self {
+            Self::HereDocument(_, document) if document.requires_expansion => Some(&document.doc),
+            Self::HereDocument(..) => None,
+            Self::Assigned(_, redirect) => return redirect.assigns(),
+            _ => self.target(),
+        };
+        word.is_some_and(|word| {
+            let text = word.value.as_str();
+            text.contains('$') && ["=", "++", "--"].iter().any(|sign| text.contains(sign))
+        })
+    }
+
     /// The word it names a file, a descriptor, a text or the end of one with, if it's a word.
     fn target(&self) -> Option<&Word> {
         match self {

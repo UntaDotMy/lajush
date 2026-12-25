@@ -135,6 +135,29 @@ timeout -s INT 9 sh -c 'kill -HUP $$; kill -TERM $$; echo ignored; kill -INT $$;
     assert!(start.elapsed() < std::time::Duration::from_secs(15), "took {:?}", start.elapsed());
 }
 
+/// What a program sends its shell comes before its end, so its `trap` runs before the next command, however busy the machine is, and also where the shell may leave work behind.
+#[cfg(unix)]
+#[test]
+fn a_trap_runs_before_the_command_behind_the_program_that_sent_the_signal() {
+    let script = "trap 'echo got' USR1 USR2 HUP
+x=$(sh -c \"kill -USR1 $$; echo out\"); echo $x
+sh -c \"kill -USR2 $$\" | cat; echo piped
+sh -c 'kill -HUP $PPID; exit 4'; echo $?
+sh -c \"kill -USR1 $$; exit 3\" & wait $!; echo $?";
+    let expected = "got\nout\ngot\npiped\ngot\n4\ngot\n138\n";
+    let without_work = script.replace(" & wait $!; echo $?", "; echo 138");
+    std::thread::scope(|scope| {
+        for _ in 0..48 {
+            scope.spawn(|| {
+                for script in [script, &without_work].into_iter().cycle().take(6) {
+                    let out = lajush().args(["bash", "-c", script]).output().expect("run lajush");
+                    assert_eq!(text(&out.stdout), expected, "{}", text(&out.stderr));
+                }
+            });
+        }
+    });
+}
+
 /// A job that waits in `sleep` when its shell ends must not take that for the
 /// end of its `sleep` and run its next command.
 #[test]

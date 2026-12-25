@@ -304,6 +304,20 @@ async fn exec_leaves_underscore_as_the_shell_exports_it() -> Result<()> {
     Ok(())
 }
 
+/// Returns the path that `exec` gives the system for a program in the working folder: the whole
+/// one, as bash does, but on Windows.
+///
+/// # Arguments
+///
+/// * `name` - The program's name.
+fn given_to_exec(name: &str) -> Result<PathBuf> {
+    Ok(if cfg!(windows) {
+        Path::new(".").join(name)
+    } else {
+        std::env::current_dir()?.join(name)
+    })
+}
+
 #[tokio::test]
 async fn exec_hands_the_launcher_its_request() -> Result<()> {
     let launcher = RecordingLauncher {
@@ -313,7 +327,7 @@ async fn exec_hands_the_launcher_its_request() -> Result<()> {
 
     let launch = run_one(&launcher, "exec -a NAME ./prog x").await?;
     assert_eq!(launch.how, How::Exec);
-    assert_eq!(launch.program, Path::new("./prog"));
+    assert_eq!(launch.program, given_to_exec("prog")?);
     assert_eq!(launch.argv0, "NAME");
     assert_eq!(launch.args, ["x"]);
 
@@ -338,7 +352,8 @@ async fn exec_launches_the_program_running_it_would() -> Result<()> {
     let launches = launcher.take()?;
     let hows: Vec<_> = launches.iter().map(|l| &l.how).collect();
     assert_eq!(hows, [&How::Spawn, &How::Exec]);
-    assert_eq!(launches[1].program, launches[0].program);
+    assert_eq!(launches[1].program, given_to_exec("prog")?);
+    assert_eq!(launches[1].argv0, launches[0].argv0);
 
     Ok(())
 }
