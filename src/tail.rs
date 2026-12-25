@@ -840,9 +840,9 @@ fn can_be_followed(meta: &std::fs::Metadata) -> bool {
 
 /// Whether standard input is a pipe. @param input: it, if it is open.
 fn is_pipe(input: Option<brush_core::openfiles::OpenFile>) -> bool {
-    use brush_core::openfiles::OpenFile;
     #[cfg(unix)]
     {
+        use brush_core::openfiles::OpenFile;
         use std::os::unix::fs::FileTypeExt;
         let is_fifo = |file: std::fs::File| file.metadata().is_ok_and(|meta| meta.file_type().is_fifo());
         input.is_none_or(|input| matches!(input, OpenFile::PipeReader(_)) || crate::builtin_io::system_file(input).is_some_and(is_fifo))

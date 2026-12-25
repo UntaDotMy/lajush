@@ -1118,7 +1118,10 @@ fn classify(message: Value) -> Message {
             None => Message::Ignored,
         },
         (None, _) => Message::Ignored,
-        (Some(id), "tools/call") => Message::Call(id, params),
+        (Some(id), "tools/call") => {
+            crate::laps::mark("read");
+            Message::Call(id, params)
+        }
         (Some(id), _) => Message::Request(id, method, params),
     }
 }

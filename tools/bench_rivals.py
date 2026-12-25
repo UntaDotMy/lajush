@@ -361,11 +361,12 @@ def main():
     order = [lane for lane in (*VERDICT_LANES, "lajush, cache on") if lane in makers]
     results = []
 
-    def compare(name, command, work, patterns):
-        """Times one row in every lane, in turns, and adds it to the results. @param name: the row. @param command: shown. @param work: runs it in a lane. @param patterns: what the answer must hold."""
+    def compare(name, command, work, patterns, tidy=lambda: None):
+        """Times one row in every lane, in turns, and adds it to the results. @param name: the row. @param command: shown. @param work: runs it in a lane. @param patterns: what the answer must hold. @param tidy: is done after each answer, and not timed."""
         cells, notes, sizes = {}, {}, {}
         for lane in order:
             text, failed, _, fault = timed(work, lane)
+            tidy()
             cells[lane] = [] if is_right(text, failed, patterns) else None
             sizes[lane] = len(text.encode("utf-8", "replace"))
             if cells[lane] is None:
@@ -375,6 +376,7 @@ def main():
                 if cells[lane] is None:
                     continue
                 text, failed, ms, fault = timed(work, lane)
+                tidy()
                 if is_right(text, failed, patterns) or lane == "lajush, cache on" and not failed:
                     cells[lane].append(ms)
                 else:
@@ -402,15 +404,19 @@ def main():
     for server in servers.values():
         server.close()
 
-    def first_call(lane):
-        """A new server's first answer. @param lane: whose."""
-        server = makers[lane]()
-        try:
-            return server.call(rows(facts)[0][1])
-        finally:
-            server.close()
+    started = []
 
-    compare("a new server's first search", rows(facts)[0][1], first_call, rows(facts)[0][2])
+    def first_call(lane):
+        """A new server's start and first answer. @param lane: whose."""
+        started.append(makers[lane]())
+        return started[-1].call(rows(facts)[0][1])
+
+    def close_started():
+        """Ends the server that gave the last answer: nobody waits for that."""
+        while started:
+            started.pop().close()
+
+    compare("a new server's first search", rows(facts)[0][1], first_call, rows(facts)[0][2], close_started)
     time.sleep(7)
     left = {lane: len(running(exe)) for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
 

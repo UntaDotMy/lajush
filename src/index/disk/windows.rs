@@ -10,13 +10,14 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_NO_MORE_FILES, GENERIC_READ, UNICODE_STRING, WAIT_OBJECT_0,
+    ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_NO_MORE_FILES, GENERIC_READ, STATUS_PENDING, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
@@ -26,14 +27,14 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::{DeviceIoControl, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Ioctl::{
-    FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL, FSCTL_REQUEST_OPLOCK, OPLOCK_LEVEL_CACHE_READ, OPLOCK_LEVEL_CACHE_WRITE,
-    READ_USN_JOURNAL_DATA_V1, REQUEST_OPLOCK_CURRENT_VERSION, REQUEST_OPLOCK_INPUT_BUFFER, REQUEST_OPLOCK_INPUT_FLAG_REQUEST,
-    REQUEST_OPLOCK_OUTPUT_BUFFER, USN_JOURNAL_DATA_V1, USN_RECORD_COMMON_HEADER, USN_RECORD_V2, USN_RECORD_V3,
+    FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL, FSCTL_REQUEST_OPLOCK, OPLOCK_LEVEL_CACHE_HANDLE, OPLOCK_LEVEL_CACHE_READ,
+    OPLOCK_LEVEL_CACHE_WRITE, READ_USN_JOURNAL_DATA_V1, REQUEST_OPLOCK_CURRENT_VERSION, REQUEST_OPLOCK_INPUT_BUFFER,
+    REQUEST_OPLOCK_INPUT_FLAG_REQUEST, REQUEST_OPLOCK_OUTPUT_BUFFER, USN_JOURNAL_DATA_V1, USN_RECORD_COMMON_HEADER, USN_RECORD_V2,
+    USN_RECORD_V3,
 };
-use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST, WaitForSingleObject,
-};
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
 
+use super::super::block::{Bytes, Filling};
 use super::super::volume::reason;
 use super::super::{Change, Disk, Folder, Id, Item, Journal, Kind, Listing, Spot};
 
@@ -43,10 +44,11 @@ const FIXED: u32 = 3;
 const WORDS: usize = 8 << 10;
 /// More of the journal than this takes longer to read than what it would save.
 const BACKLOG: i64 = 4 << 20;
-/// Most files are no longer than this, and are read at once without being asked how long they are.
-const ROOM: usize = 64 << 10;
-/// So many milliseconds pass at most until a closed file is let go of, unless another program has got hold of the handle.
-const PATIENCE: u32 = 2_000;
+/// How long it may take until a closed file is let go of, unless another program has got hold of the handle.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// A helper closes the files that it read once the search is over, and others wait for them until then: not for longer than this, and not for more files.
+const LATE: Duration = Duration::from_millis(25);
+const MANY: usize = 1 << 10;
 
 /// The disks of the system.
 pub(super) struct Windows;
@@ -83,11 +85,9 @@ fn open(path: &Path, access: u32, flags: u32) -> io::Result<File> {
     OpenOptions::new().access_mode(access).share_mode(7).custom_flags(flags).open(path)
 }
 
-/// Opens what an open folder lists, by the very name that it has there. @param spot: where it is. @param access: what for. @param options: the system's own.
-/// @returns it with its number; nothing if no open folder lists it.
-fn open_listed(spot: Spot<'_>, access: u32, options: u32) -> Option<io::Result<(File, Id)>> {
-    let (folder, id) = spot.listed?;
-    let mut name: Vec<u16> = spot.path.file_name()?.encode_wide().collect();
+/// Opens what an open folder lists, by the very name that it has there. @param folder: the folder. @param item: what. @param access: what for. @param options: the system's own.
+fn open_in(folder: &File, item: &Item, access: u32, options: u32) -> Option<File> {
+    let mut name: Vec<u16> = item.name.encode_wide().collect();
     let len = u16::try_from(size_of_val(&*name)).ok()?;
     let name = UNICODE_STRING { Length: len, MaximumLength: len, Buffer: name.as_mut_ptr() };
     let what = OBJECT_ATTRIBUTES {
@@ -104,11 +104,8 @@ fn open_listed(spot: Spot<'_>, access: u32, options: u32) -> Option<io::Result<(
     // SAFETY: the folder is open, and all that is given stays until the call is over, the name behind its pointer too.
     let status =
         unsafe { NtCreateFile(&raw mut handle, access, &raw const what, &raw mut state, null(), 0, 7, FILE_OPEN, options, null(), 0) };
-    if status != 0 {
-        return Some(Err(io::Error::from(io::ErrorKind::Other)));
-    }
-    // SAFETY: the handle was just made, and nobody else has it.
-    Some(Ok((unsafe { File::from_raw_handle(handle) }, id)))
+    // SAFETY: where the call went well, the handle was just made, and nobody else has it.
+    (status == 0).then(|| unsafe { File::from_raw_handle(handle) })
 }
 
 /// The volume that something open is on, and its number there. @param file: the file or folder.
@@ -156,47 +153,49 @@ impl Disk for Windows {
 
     /// @param folder: where it is. @param serial: the volume of the open folder that lists it.
     fn list(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
-        let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-        let (folder, serial, id) = if let Some(opened) = open_listed(folder, access, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT) {
-            let (folder, id) = opened.ok()?;
-            (folder, serial, id)
-        } else {
-            let folder = open(folder.path, access, FILE_FLAG_BACKUP_SEMANTICS).ok()?;
-            let (serial, id) = place(&folder)?;
-            (folder, serial, id)
-        };
-        let (mut items, mut room) = (Vec::new(), vec![0; WORDS]);
-        loop {
-            match ask(&folder, FileIdExtdDirectoryInfo, &mut room) {
-                Ok(()) => entries(bytes(&room, usize::MAX), &mut items)?,
-                Err(e) if e.raw_os_error() == Some(ERROR_NO_MORE_FILES.cast_signed()) => {
-                    return Some(Listing { serial, id, items, open: Some(folder) });
-                }
-                Err(_) => return None,
-            }
-        }
+        crate::laps::time(0, || self.list_it(folder, serial))
     }
 
     /// @param file: where it is. @param serial: the volume of the open folder that lists it. @param most: a larger one is left.
-    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Box<[u8]>)> {
-        let (file, serial, id) = if let Some(opened) = open_listed(file, GENERIC_READ, FILE_NON_DIRECTORY_FILE) {
-            let (file, id) = opened.ok()?;
-            (file, serial, id)
-        } else {
-            let file = open(file.path, GENERIC_READ, FILE_FLAG_OVERLAPPED).ok()?;
-            let (serial, id) = place(&file)?;
-            (file, serial, id)
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Bytes)> {
+        let (file, serial, id, size) = match file {
+            Spot::In(folder, item) => (crate::laps::time(1, || open_in(folder, item, GENERIC_READ, FILE_NON_DIRECTORY_FILE))?, serial, item.id, item.size),
+            Spot::At(path) => {
+                let file = open(path, GENERIC_READ, FILE_FLAG_OVERLAPPED).ok()?;
+                let (serial, id) = place(&file)?;
+                let size = file.metadata().ok()?.len();
+                (file, serial, id, size)
+            }
         };
         let mut reader = READER.take().map_or_else(Reader::new, Some)?;
-        let is_held = reader.hold(&file);
-        let text = if is_held { reader.whole(&file, most) } else { None };
-        drop(file);
-        if !is_held || reader.held.is_over() {
-            READER.set(Some(reader));
-        } else {
-            Box::leak(reader);
-        }
+        let text = reader.read(file, usize::try_from(size).unwrap_or(usize::MAX), most);
+        READER.set(Some(reader));
         Some((serial, id, text?))
+    }
+}
+
+impl Windows {
+    fn list_it(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
+        let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        let (folder, serial, id) = match folder {
+            Spot::In(above, item) => (open_in(above, item, access, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)?, serial, item.id),
+            Spot::At(path) => {
+                let folder = open(path, access, FILE_FLAG_BACKUP_SEMANTICS).ok()?;
+                let (serial, id) = place(&folder)?;
+                (folder, serial, id)
+            }
+        };
+        let (mut items, mut room) = (Vec::new(), NAMES.take());
+        room.resize(WORDS, 0);
+        let is_whole = loop {
+            match ask(&folder, FileIdExtdDirectoryInfo, &mut room) {
+                Ok(()) if entries(bytes(&room, usize::MAX), &mut items).is_some() => {}
+                Ok(()) => break false,
+                Err(e) => break e.raw_os_error() == Some(ERROR_NO_MORE_FILES.cast_signed()),
+            }
+        };
+        NAMES.set(room);
+        is_whole.then_some(Listing { serial, id, items, open: Some(folder) })
     }
 }
 
@@ -227,22 +226,35 @@ fn entries(from: &[u8], items: &mut Folder) -> Option<()> {
         let number = |offset: usize| entry.get(offset..offset + 4)?.try_into().ok().map(u32::from_le_bytes);
         let attributes = number(offset_of!(FILE_ID_EXTD_DIR_INFO, FileAttributes))?;
         let len = number(offset_of!(FILE_ID_EXTD_DIR_INFO, FileNameLength))? as usize;
+        let size = u64::from_le_bytes(*entry.get(offset_of!(FILE_ID_EXTD_DIR_INFO, EndOfFile)..)?.first_chunk()?);
         let id = entry.get(offset_of!(FILE_ID_EXTD_DIR_INFO, FileId)..)?.first_chunk::<16>()?;
         let name = entry.get(offset_of!(FILE_ID_EXTD_DIR_INFO, FileName)..)?.get(..len)?;
-        let name: Vec<u16> = name.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+        let name = self::name(name.as_chunks::<2>().0);
         let kind = match attributes {
             some if some & (FILE_ATTRIBUTE_REPARSE_POINT | AWAY) != 0 => Kind::Other,
             some if some & FILE_ATTRIBUTE_DIRECTORY != 0 => Kind::Folder,
             _ => Kind::File,
         };
-        if name != [0x2e] && name != [0x2e, 0x2e] {
-            items.push(Item { name: OsString::from_wide(&name), id: Id::from_le_bytes(*id), kind });
+        if name != "." && name != ".." {
+            items.push(Item { name, id: Id::from_le_bytes(*id), kind, size });
         }
         match number(offset_of!(FILE_ID_EXTD_DIR_INFO, NextEntryOffset))? {
             0 => return Some(()),
             next => at += next as usize,
         }
     }
+}
+
+/// A name as Windows gives it. @param units: its units of two bytes.
+fn name(units: &[[u8; 2]]) -> OsString {
+    // @param unit: one of them. @returns it if it is ASCII.
+    let ascii = |unit: &[u8; 2]| (unit[1] == 0 && unit[0].is_ascii()).then_some(char::from(unit[0]));
+    let mut name = String::with_capacity(units.len());
+    if units.iter().map_while(ascii).map(|one| name.push(one)).count() == units.len() {
+        return name.into();
+    }
+    let units: Vec<u16> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+    OsString::from_wide(&units)
 }
 
 /// Has a file system do something of its own. @param file: what for. @param what: the command. @param given: what it is given. @param room: gets the answer. @returns its length.
@@ -315,13 +327,91 @@ fn records(from: &[u8], each: &mut dyn FnMut(Change)) -> Option<()> {
     Some(())
 }
 
-/// Something that goes on with a file, and what tells when it is over.
-struct Pending {
-    state: OVERLAPPED,
-    _event: OwnedHandle,
+thread_local! {
+    /// What this thread reads files with, and what it listed the last folder with.
+    static READER: Cell<Option<Reader>> = const { Cell::new(None) };
+    static NAMES: Cell<Vec<u64>> = const { Cell::new(Vec::new()) };
 }
 
-impl Pending {
+/// The state of something that Windows does with a file, before it is begun.
+const fn state() -> OVERLAPPED {
+    // SAFETY: zeros are a valid value.
+    unsafe { zeroed() }
+}
+
+/// A file that nobody else has open or mapped. Whoever opens it waits until this handle of it is closed, and the system writes here until then, so this stays where it is.
+struct Held {
+    file: Option<File>,
+    state: OVERLAPPED,
+    answer: REQUEST_OPLOCK_OUTPUT_BUFFER,
+}
+
+impl Held {
+    fn new() -> Box<Self> {
+        // SAFETY: zeros are a valid value.
+        let answer = unsafe { zeroed() };
+        Box::new(Self { file: None, state: state(), answer })
+    }
+
+    /// Has others wait for a file. @param file: opened to be read. @returns the file, unless somebody else uses it.
+    fn hold(&mut self, file: File) -> Option<&File> {
+        #[expect(clippy::cast_possible_truncation, reason = "both are small")]
+        let input = REQUEST_OPLOCK_INPUT_BUFFER {
+            StructureVersion: REQUEST_OPLOCK_CURRENT_VERSION as u16,
+            StructureLength: size_of::<REQUEST_OPLOCK_INPUT_BUFFER>() as u16,
+            RequestedOplockLevel: OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE | OPLOCK_LEVEL_CACHE_HANDLE,
+            Flags: REQUEST_OPLOCK_INPUT_FLAG_REQUEST,
+        };
+        self.state = state();
+        // SAFETY: what is given and the room are as large as is said; the system has its own copy of the first, and the room and the state stay until `close` says that it is over.
+        let done = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                FSCTL_REQUEST_OPLOCK,
+                (&raw const input).cast(),
+                size::<REQUEST_OPLOCK_INPUT_BUFFER>(),
+                (&raw mut self.answer).cast(),
+                size::<REQUEST_OPLOCK_OUTPUT_BUFFER>(),
+                null_mut(),
+                &raw mut self.state,
+            )
+        };
+        let is_held = done == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING.cast_signed());
+        if is_held { Some(self.file.insert(file)) } else { None }
+    }
+
+    /// Closes the file. @returns whether the system is done with this, so that it can be used again.
+    fn close(&mut self) -> bool {
+        if self.file.take().is_none() {
+            return true;
+        }
+        // SAFETY: the word is there; the system may write to it at any time.
+        let is_over = || unsafe { (&raw const self.state.Internal).read_volatile() } != STATUS_PENDING.cast_unsigned() as usize;
+        let begun = Instant::now();
+        while !is_over() {
+            if begun.elapsed() > PATIENCE {
+                return false;
+            }
+            std::thread::yield_now();
+        }
+        true
+    }
+}
+
+/// What files are read with, one after the other: to make it anew takes as long as to read one.
+struct Reader {
+    event: OwnedHandle,
+    filling: Filling,
+    /// The files that are to be closed later, and since when the first of them waits for that.
+    #[expect(clippy::vec_box, reason = "the system writes to each until it is closed")]
+    late: Vec<Box<Held>>,
+    since: Option<Instant>,
+    /// Those that are used again.
+    #[expect(clippy::vec_box, reason = "each of them had such a place")]
+    free: Vec<Box<Held>>,
+}
+
+impl Reader {
     fn new() -> Option<Self> {
         // SAFETY: it takes nothing that must be there.
         let event = unsafe { CreateEventW(null(), 1, 0, null()) };
@@ -329,109 +419,99 @@ impl Pending {
             return None;
         }
         // SAFETY: the handle was just made, and nobody else has it.
-        let owned = unsafe { OwnedHandle::from_raw_handle(event) };
-        // SAFETY: zeros are a valid value.
-        let mut state: OVERLAPPED = unsafe { zeroed() };
-        state.hEvent = event;
-        Some(Self { state, _event: owned })
+        let event = unsafe { OwnedHandle::from_raw_handle(event) };
+        Some(Self { event, filling: Filling::default(), late: Vec::new(), since: None, free: Vec::new() })
     }
 
-    /// Waits until it is over, for as long as [`PATIENCE`]. @returns whether it is.
-    fn is_over(&self) -> bool {
-        // SAFETY: the event is this one's own.
-        unsafe { WaitForSingleObject(self.state.hEvent, PATIENCE) == WAIT_OBJECT_0 }
-    }
-}
-
-thread_local! {
-    /// What this thread read the last file with.
-    static READER: Cell<Option<Box<Reader>>> = const { Cell::new(None) };
-}
-
-/// What files are read with, one after the other: to make it anew takes as long as to read one. The system writes to it until what goes on is over, so it stays where it is.
-struct Reader {
-    /// The system's word that nobody else has the file open or mapped, which holds up whoever opens it until this handle of it is closed.
-    held: Pending,
-    given: (REQUEST_OPLOCK_INPUT_BUFFER, REQUEST_OPLOCK_OUTPUT_BUFFER),
-    read: Pending,
-    room: Box<[u8]>,
-}
-
-impl Reader {
-    fn new() -> Option<Box<Self>> {
-        #[expect(clippy::cast_possible_truncation, reason = "both are small")]
-        let input = REQUEST_OPLOCK_INPUT_BUFFER {
-            StructureVersion: REQUEST_OPLOCK_CURRENT_VERSION as u16,
-            StructureLength: size_of::<REQUEST_OPLOCK_INPUT_BUFFER>() as u16,
-            RequestedOplockLevel: OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE,
-            Flags: REQUEST_OPLOCK_INPUT_FLAG_REQUEST,
-        };
-        // SAFETY: zeros are a valid value.
-        let output = unsafe { zeroed() };
-        Some(Box::new(Self { held: Pending::new()?, given: (input, output), read: Pending::new()?, room: vec![0; ROOM].into() }))
-    }
-
-    /// Has others wait for a file. @param file: opened to be read. @returns false if somebody uses it.
-    fn hold(&mut self, file: &File) -> bool {
-        let (input, output) = (&raw const self.given.0, &raw mut self.given.1);
-        // SAFETY: what is given, the room and the state are as large as is said, and stay until the file is closed and `held` is over.
-        let done = unsafe {
-            DeviceIoControl(
-                file.as_raw_handle(),
-                FSCTL_REQUEST_OPLOCK,
-                input.cast(),
-                size::<REQUEST_OPLOCK_INPUT_BUFFER>(),
-                output.cast(),
-                size::<REQUEST_OPLOCK_OUTPUT_BUFFER>(),
-                null_mut(),
-                &raw mut self.held.state,
-            )
-        };
-        done == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING.cast_signed())
-    }
-
-    /// All that a file holds. @param file: the file. @param most: a larger one is left.
-    fn whole(&mut self, file: &File, most: usize) -> Option<Box<[u8]>> {
-        let room = self.room.as_mut_ptr();
-        // SAFETY: the room is this one's own, and that long.
-        let len = unsafe { self.some(file, 0, room, ROOM) }?;
-        if len < ROOM {
-            return (len <= most).then(|| self.room[..len].into());
+    /// Reads a file that nobody else uses, and closes it, be it later. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
+    fn read(&mut self, file: File, size: usize, most: usize) -> Option<Bytes> {
+        let mut held = self.free.pop().unwrap_or_else(Held::new);
+        let text = crate::laps::time(2, || held.hold(file)).and_then(|file| crate::laps::time(3, || self.whole(file, size, most)));
+        let is_late = held.file.is_some() && self.late.len() < MANY && self.since.is_none_or(|since| since.elapsed() < LATE);
+        if is_late && crate::helpers::afterwards(let_go) {
+            self.since.get_or_insert_with(Instant::now);
+            self.late.push(held);
+        } else {
+            self.close(held);
+            self.close_late();
         }
-        let len = usize::try_from(file.metadata().ok()?.len()).ok().filter(|len| *len <= most)?;
-        let mut text = Vec::with_capacity(len);
-        text.extend_from_slice(self.room.get(..len.min(ROOM))?);
-        while text.len() < len {
-            let (at, rest) = (text.len(), text.spare_capacity_mut().as_mut_ptr());
+        text
+    }
+
+    /// Closes a file. @param held: what holds it.
+    fn close(&mut self, mut held: Box<Held>) {
+        if !crate::laps::time(5, || held.close()) {
+            Box::leak(held);
+        } else if self.free.len() < MANY {
+            self.free.push(held);
+        }
+    }
+
+    /// Closes those that were left for later.
+    fn close_late(&mut self) {
+        while let Some(held) = self.late.pop() {
+            self.close(held);
+        }
+    }
+
+    /// All that a file holds. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
+    fn whole(&mut self, file: &File, size: usize, most: usize) -> Option<Bytes> {
+        if size > most {
+            return None;
+        }
+        let room = size + 1;
+        let to = self.filling.room(room);
+        // SAFETY: there is so much room.
+        let mut len = unsafe { self.some(file, 0, to, room) }?;
+        if len <= size {
+            // SAFETY: so much of the room was written.
+            return Some(unsafe { self.filling.take(len) });
+        }
+        // SAFETY: as above, and nobody else writes there.
+        let mut text = unsafe { std::slice::from_raw_parts(to, len) }.to_vec();
+        while len > 0 && text.len() <= most {
+            text.reserve(text.len().max(1 << 16));
+            let (at, rest) = (text.len(), text.spare_capacity_mut());
             // SAFETY: there is so much room behind the text.
-            let more = unsafe { self.some(file, at, rest.cast(), len - at) }?;
-            if more == 0 {
-                return None;
-            }
+            len = unsafe { self.some(file, at, rest.as_mut_ptr().cast(), rest.len()) }?;
             // SAFETY: so many bytes were written there.
-            unsafe { text.set_len(at + more) };
+            unsafe { text.set_len(at + len) };
         }
-        Some(text.into())
+        (text.len() <= most).then(|| Bytes::from(&*text))
     }
 
     /// Reads once, and waits for it. # Safety: there must be room for `most` bytes.
     /// @param file: the file. @param from: where. @param to: gets it. @param most: so much at most. @returns how much came: nothing at the end.
-    unsafe fn some(&mut self, file: &File, from: usize, to: *mut u8, most: usize) -> Option<usize> {
-        let state = &raw mut self.read.state;
+    unsafe fn some(&self, file: &File, from: usize, to: *mut u8, most: usize) -> Option<usize> {
+        let mut state = state();
+        state.hEvent = self.event.as_raw_handle();
+        state.Anonymous.Anonymous.Offset = u32::try_from(from).ok()?;
         let most = u32::try_from(most).unwrap_or(u32::MAX);
         let mut len = 0;
         let is_end = || io::Error::last_os_error().raw_os_error() == Some(ERROR_HANDLE_EOF.cast_signed());
         // SAFETY: there is so much room, as the caller says, and both it and the state stay until the wait below is over.
-        let done = unsafe {
-            (*state).Anonymous.Anonymous.Offset = u32::try_from(from).ok()?;
-            ReadFile(file.as_raw_handle(), to, most, null_mut(), state)
-        };
+        let done = unsafe { ReadFile(file.as_raw_handle(), to, most, null_mut(), &raw mut state) };
         if done == 0 && io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING.cast_signed()) {
             return is_end().then_some(0);
         }
         // SAFETY: the state is that of what was just started with this file.
-        let done = unsafe { GetOverlappedResult(file.as_raw_handle(), state, &raw mut len, 1) };
+        let done = unsafe { GetOverlappedResult(file.as_raw_handle(), &raw const state, &raw mut len, 1) };
         if done == 0 { is_end().then_some(0) } else { Some(len as usize) }
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.close_late();
+    }
+}
+
+/// Closes the files that this thread was to close later.
+fn let_go() {
+    if let Some(mut reader) = READER.take() {
+        reader.close_late();
+        reader.since = None;
+        READER.set(Some(reader));
     }
 }
 

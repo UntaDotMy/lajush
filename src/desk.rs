@@ -33,6 +33,15 @@ pub(crate) struct Sheet {
     pub(crate) has_group: bool,
     /// The status of the command, if this file is its last.
     pub(crate) ends: Option<u8>,
+    /// So many files behind this one have nothing to show.
+    pub(crate) silent: usize,
+}
+
+impl Sheet {
+    /// Whether nothing came of the file.
+    const fn is_silent(&self) -> bool {
+        self.bytes.is_empty() && self.message.is_none() && !self.has_group && self.ends.is_none()
+    }
 }
 
 struct State {
@@ -186,7 +195,7 @@ impl Desk {
                 sheet.bytes.clear();
                 state.rooms.push(sheet.bytes);
             }
-            state.turn += 1;
+            state.turn += 1 + sheet.silent;
             state.begun = false;
             let turn = state.turn;
             next = state.ready.remove(&turn);
@@ -277,7 +286,14 @@ impl<'a> Page<'a> {
         let bytes = std::mem::replace(&mut self.bytes, room);
         self.kept += bytes.len();
         let is_last = sheet.ends.is_some();
-        self.sheets.push((self.number, Sheet { bytes, ..sheet }));
+        let sheet = Sheet { bytes, ..sheet };
+        match self.sheets.last_mut() {
+            Some((number, last)) if sheet.is_silent() && *number + last.silent + 1 == self.number => {
+                last.silent += 1;
+                self.rooms.push(sheet.bytes);
+            }
+            _ => self.sheets.push((self.number, sheet)),
+        }
         if is_last || self.desk.at_once || self.sheets.len() >= SHEETS || self.kept >= PIECE || self.since.elapsed() >= KEPT {
             self.hand_in();
         }

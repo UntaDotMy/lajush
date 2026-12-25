@@ -7,10 +7,13 @@ use std::time::Instant;
 
 use foldhash::fast::FixedState;
 
-use super::{Change, Folder, Id, Journal, MOST, Text};
+use super::sign::Sign;
+use super::{Change, Digest, Folder, Id, Journal, Kind, MOST, Text};
 
 /// So many names are kept of a volume.
 const NAMES: usize = 1 << 17;
+/// A folder with fewer files is looked through as quickly without a [`Digest`].
+const FEW: usize = 4;
 
 /// The reasons for a record of the change journal, as Windows numbers them, for which something kept may be wrong.
 pub(super) mod reason {
@@ -37,6 +40,44 @@ pub(super) mod reason {
 pub(super) struct Known {
     pub(super) folders: HashMap<Id, Arc<Folder>, FixedState>,
     pub(super) texts: HashMap<Id, Arc<Text>, FixedState>,
+    /// Of some of the folders, each as long as the folder and the texts of all its files stay as they are.
+    pub(super) digests: HashMap<Id, Arc<Digest>, FixedState>,
+}
+
+impl Known {
+    /// Forgets a text, and what was said of its folder. @param id: its number. @returns its size.
+    fn drop_text(&mut self, id: Id) -> usize {
+        self.texts.remove(&id).map_or(0, |text| self.gone(&text))
+    }
+
+    /// Forgets what was said of the folder of a text that is no longer kept. @param text: the text. @returns its size.
+    fn gone(&mut self, text: &Text) -> usize {
+        if let Some(home) = text.home.get() {
+            self.digests.remove(home);
+        }
+        text.bytes.len()
+    }
+
+    /// Forgets all folders.
+    fn drop_folders(&mut self) {
+        (self.folders, self.digests) = (HashMap::default(), HashMap::default());
+    }
+}
+
+/// A folder of which every file is kept and signed.
+pub(super) struct Whole {
+    id: Id,
+    folder: Arc<Folder>,
+    texts: Vec<(Id, Arc<Text>)>,
+}
+
+impl Whole {
+    /// What its files hold between them.
+    pub(super) fn digest(&self) -> Digest {
+        let bytes = self.texts.iter().map(|(_, text)| text.bytes.len()).sum();
+        let used = self.texts.iter().map(|(_, text)| text.used.load(Relaxed)).max().unwrap_or(0);
+        Digest { sign: Sign::of(bytes, self.texts.iter().map(|(_, text)| text.bytes())), bytes, used: used.into() }
+    }
 }
 
 /// What one search found itself.
@@ -120,6 +161,52 @@ impl Volume {
         self.known.texts.values().filter(|text| text.sign.get().is_none()).map(Arc::clone).collect()
     }
 
+    /// The folders that have no digest yet, and could have one.
+    pub(super) fn undigested(&self) -> Vec<Whole> {
+        let Known { folders, texts, digests } = &*self.known;
+        // @param id: a folder's number. @param folder: what it holds.
+        let whole = |(id, folder): (&Id, &Arc<Folder>)| {
+            // @param text: one of a file that the folder holds. @returns whether it is signed, and no other folder's too.
+            let is_fit = |text: &&Arc<Text>| text.sign.get().is_some() && text.home.get().is_none_or(|home| home == id);
+            let files = folder.iter().filter(|item| item.kind == Kind::File);
+            let texts: Option<Vec<_>> = files.map(|item| Some((item.id, Arc::clone(texts.get(&item.id).filter(is_fit)?)))).collect();
+            texts.filter(|texts| texts.len() >= FEW).map(|texts| Whole { id: *id, folder: Arc::clone(folder), texts })
+        };
+        folders.iter().filter(|(id, _)| !digests.contains_key(id)).filter_map(whole).collect()
+    }
+
+    /// Keeps the digest of a folder, unless that is another by now. @param whole: the folder as it was. @param digest: what is to be kept.
+    pub(super) fn digest(&mut self, whole: Whole, digest: Digest) {
+        let Whole { id, folder, texts } = whole;
+        let known = Arc::make_mut(&mut self.known);
+        let is_same = known.folders.get(&id).is_some_and(|now| Arc::ptr_eq(now, &folder))
+            && texts.iter().all(|(id, text)| known.texts.get(id).is_some_and(|now| Arc::ptr_eq(now, text)));
+        if is_same && texts.iter().all(|(_, text)| *text.home.get_or_init(|| id) == id) {
+            known.digests.insert(id, Arc::new(digest));
+        }
+    }
+
+    /// The texts of blocks that hold little else that is still kept.
+    pub(super) fn scattered(&self) -> Vec<(Id, Arc<Text>)> {
+        let mut blocks: HashMap<usize, usize, FixedState> = HashMap::default();
+        for text in self.known.texts.values() {
+            *blocks.entry(text.bytes.block().0).or_default() += text.bytes.len();
+        }
+        // @param text: a text that is kept.
+        let is_scattered = |text: &Text| {
+            let (block, size) = text.bytes.block();
+            blocks[&block] < size / 4 * 3
+        };
+        self.known.texts.iter().filter(|(_, text)| is_scattered(text)).map(|(id, text)| (*id, Arc::clone(text))).collect()
+    }
+
+    /// Keeps a text in place of the same one elsewhere, unless a search is on. @param id: its number. @param old: that one. @param new: this one.
+    pub(super) fn replace(&mut self, id: Id, old: &Arc<Text>, new: Arc<Text>) {
+        if let Some(kept) = Arc::get_mut(&mut self.known).and_then(|known| known.texts.get_mut(&id)).filter(|kept| Arc::ptr_eq(kept, old)) {
+            *kept = new;
+        }
+    }
+
     /// Reads the journal, and forgets what it says is no longer so.
     fn sync(&mut self) {
         self.time += 1;
@@ -141,7 +228,8 @@ impl Volume {
         if is_for(reason::NAMES) {
             self.relisted = self.time;
             if !self.known.folders.is_empty() {
-                (Arc::make_mut(&mut self.known).folders, self.names) = (HashMap::default(), 0);
+                Arc::make_mut(&mut self.known).drop_folders();
+                self.names = 0;
             }
         }
         self.forget(change.id);
@@ -157,8 +245,9 @@ impl Volume {
         }
         if self.known.texts.contains_key(&id) || self.known.folders.contains_key(&id) {
             let known = Arc::make_mut(&mut self.known);
-            self.bytes -= known.texts.remove(&id).map_or(0, |text| text.bytes.len());
+            self.bytes -= known.drop_text(id);
             self.names -= known.folders.remove(&id).map_or(0, |folder| folder.len());
+            known.digests.remove(&id);
         }
     }
 
@@ -170,23 +259,30 @@ impl Volume {
             for (id, folder) in fresh.folders.into_iter().filter(|(id, _)| !changed.contains(id)) {
                 self.names += folder.len();
                 self.names -= known.folders.insert(id, folder).map_or(0, |old| old.len());
+                known.digests.remove(&id);
             }
         }
         for (id, text) in fresh.texts.into_iter().filter(|(id, _)| !changed.contains(id)) {
             self.bytes += text.bytes.len();
-            self.bytes -= known.texts.insert(id, text).map_or(0, |old| old.bytes.len());
+            self.bytes -= known.texts.insert(id, text).map_or(0, |old| known.gone(&old));
         }
         if self.names > NAMES {
-            (known.folders, self.names) = (HashMap::default(), 0);
+            known.drop_folders();
+            self.names = 0;
         }
         if self.bytes > MOST {
-            let mut all: Vec<_> = known.texts.iter().map(|(id, text)| (text.used.load(Relaxed), *id)).collect();
+            // @param text: a text that is kept. @returns when it was last asked for, by itself or with its folder.
+            let used = |text: &Text| {
+                let folder = text.home.get().and_then(|home| known.digests.get(home)).map_or(0, |digest| digest.used.load(Relaxed));
+                text.used.load(Relaxed).max(folder)
+            };
+            let mut all: Vec<_> = known.texts.iter().map(|(id, text)| (used(text), *id)).collect();
             all.sort_unstable();
             for (_, id) in all {
                 if self.bytes <= MOST {
                     break;
                 }
-                self.bytes -= known.texts.remove(&id).map_or(0, |text| text.bytes.len());
+                self.bytes -= known.drop_text(id);
             }
         }
     }

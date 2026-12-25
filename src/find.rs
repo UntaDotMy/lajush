@@ -2454,7 +2454,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
     fn children(&mut self, desk: &Desk<'_, Reader<'_>>, here: &Here, dir: &mut Entry) -> io::Result<Vec<Entry>> {
         if let Some(known) = self.view.as_ref().zip(dir.listed.as_ref())
             && let spot = Spot::of(dir)
-            && let Some(folder) = known.0.folder(**known.1, index::Spot::at(&spot.place))
+            && let Some(folder) = known.0.folder(**known.1, index::Spot::At(&spot.place))
         {
             return Ok(self.listed(&spot, &folder.items));
         }

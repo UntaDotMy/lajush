@@ -12,6 +12,7 @@ use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
 use regex_syntax::hir::{Hir, Look};
 use std::fs::{File, FileType};
 use std::io::{self, Read, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, named_stream
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
-use crate::index::{self, Kept, Kind as Listed, Seen, Spot, Text, View};
+use crate::index::{self, Kind as Listed, Seen, Spot, Text, View};
 use crate::input::{Room, Source};
 use crate::line_search::{Hits, LineSearch, Way, lines_in};
 use crate::pcre::{self, Pcre};
@@ -633,8 +634,25 @@ struct LongestCache {
     pike: pikevm::Cache,
 }
 
-/// Takes a file, the name it is shown with, and what is known of it; false once no more are wanted.
-type HandOn<'a> = &'a dyn Fn(&Path, &str, Option<Kept>) -> bool;
+/// Takes files to search; false once no more are wanted.
+type HandOn<'a> = &'a dyn Fn(Files) -> bool;
+
+/// Files to search.
+enum Files {
+    /// One, with the name it is shown with.
+    One(PathBuf, String),
+    /// Some that follow each other in a folder that the index has.
+    Some(Arc<Below>, Range<usize>),
+}
+
+/// A folder as the index has it.
+struct Below {
+    view: Arc<View>,
+    folder: Seen,
+    path: PathBuf,
+    /// How it is shown.
+    shown: String,
+}
 
 /// One run of `grep` over its inputs.
 struct Search<'a, W: Write> {
@@ -711,6 +729,11 @@ struct InputState {
 }
 
 impl InputState {
+    /// @param delim: what ends a line.
+    const fn new(delim: u8) -> Self {
+        Self { delim, selected: 0, binary: false, binary_selected: false, base: 0, lastout: None, pending: 0, lines: 0, counted: 0 }
+    }
+
     /// @param block: buffer. @param pos: line start offset.
     fn line_no(&mut self, block: &[u8], pos: usize) -> u64 {
         self.lines += memchr::memchr_iter(self.delim, &block[self.counted..pos]).count() as u64;
@@ -741,10 +764,18 @@ fn excluded(globs: &[(bool, Vec<char>)], name: &str, command_line: bool) -> bool
 /// `name` in the directory shown as `dir` ("" for the implied `.`): one
 /// trailing `/` of `dir` is dropped, as fts does.
 fn child_name(dir: &str, name: &str) -> String {
-    if dir.is_empty() {
-        return name.to_owned();
+    let mut child = String::with_capacity(dir.len() + 1 + name.len());
+    push_child_name(&mut child, dir, name);
+    child
+}
+
+/// [`child_name`] for one that has room already. @param child: gets it. @param dir: how the directory is shown. @param name: its entry.
+fn push_child_name(child: &mut String, dir: &str, name: &str) {
+    if !dir.is_empty() {
+        child.push_str(dir.strip_suffix('/').unwrap_or(dir));
+        child.push('/');
     }
-    format!("{}/{name}", dir.strip_suffix('/').unwrap_or(dir))
+    child.push_str(name);
 }
 
 impl<'a, W: Write> Search<'a, W> {
@@ -798,27 +829,54 @@ impl<'a, W: Write> Search<'a, W> {
         }
     }
 
-    /// Searches a file, or hands it on to who will. @param path: the file. @param name: shown name. @param kept: what is known of it.
-    fn next(&mut self, path: &Path, name: &str, kept: Option<Kept>) -> Result<(), Failure> {
+    /// Searches a file, or hands it on to who will. @param path: the file. @param name: shown name.
+    fn next(&mut self, path: &Path, name: &str) -> Result<(), Failure> {
         match self.hand_on {
             Some(hand_on) => {
-                self.quit = !hand_on(path, name, kept);
+                self.quit = !hand_on(Files::One(path.to_owned(), name.to_owned()));
                 Ok(())
             }
-            None => self.file(path, name, kept.as_ref()),
+            None => self.opened(Source::open(path), name),
         }
     }
 
-    /// Searches a file. @param path: the file. @param name: shown name. @param kept: what is known of it.
-    fn file(&mut self, path: &Path, name: &str, kept: Option<&Kept>) -> Result<(), Failure> {
-        let Some(text) = kept.and_then(|kept| kept.text(path)) else { return self.opened(Source::open(path), name) };
-        if !self.o.invert && self.m.is_absent(&text) {
+    /// Hands on files that follow each other in a folder. @param below: the folder. @param files: which.
+    fn hand_on(&mut self, below: &Arc<Below>, files: Range<usize>) {
+        if let Some(hand_on) = self.hand_on.filter(|_| !files.is_empty()) {
+            self.quit = !hand_on(Files::Some(Arc::clone(below), files));
+        }
+    }
+
+    /// Searches a file of a folder that the index has. @param below: the folder. @param item: the file. @param name: gets the name it is shown with.
+    fn file(&mut self, below: &Below, item: &index::Item, name: &mut String) -> Result<(), Failure> {
+        name.clear();
+        push_child_name(name, &below.shown, &rawbytes::os_text(&item.name));
+        // @returns where the file is.
+        let path = || below.path.join(&item.name);
+        // @returns what it holds, where that is to be kept.
+        let read = || match below.folder.spot(item) {
+            Some(spot) => below.view.read(spot),
+            None => below.view.read(Spot::At(&path())),
+        };
+        match below.view.text(item.id).or_else(read) {
+            Some(text) => self.text(&text, name),
+            None => self.opened(Source::open(&path()), name),
+        }
+    }
+
+    /// Searches what a file is known to hold. @param text: that. @param name: how the file is shown.
+    fn text(&mut self, text: &Text, name: &str) -> Result<(), Failure> {
+        if !self.o.invert && self.m.is_absent(text) {
             return self.finish_input(name, &InputResult { selected: 0, binary_selected: false });
         }
-        let len = text.bytes.len();
-        self.line_width = if len > 0 { len.to_string().len() } else { 19 };
+        let bytes = text.bytes();
+        self.line_width = if bytes.is_empty() { 19 } else { bytes.len().to_string().len() };
         self.waits = false;
-        self.whole_input(&mut &*text.bytes, name)
+        if text.has_nul && !self.o.null_data && self.o.binary != BinaryFiles::Text {
+            return self.whole_input(&mut &*bytes, name);
+        }
+        let result = crate::laps::time(6, || self.whole(bytes, name));
+        self.searched(result, name)
     }
 
     /// Whether the globs leave out a file or directory. @param name: its name. @param command_line: whether the command line names it. @param is_dir: whether it is a directory.
@@ -849,13 +907,13 @@ impl<'a, W: Write> Search<'a, W> {
         match (is_dir, self.o.recursive) {
             (true, Some(_)) => {
                 let view = View::of(path);
-                self.walk(path, name, view.as_ref().map(|(view, id)| (view, *id, Spot::at(path))), &mut Vec::new())
+                self.walk(path, name, view.as_ref().map(|(view, id)| (view, *id, Spot::At(path))), &mut Vec::new())
             }
             (true, None) => {
                 self.fail(name, "Is a directory");
                 Ok(())
             }
-            (false, _) => self.next(path, name, None),
+            (false, _) => self.next(path, name),
         }
     }
 
@@ -880,14 +938,10 @@ impl<'a, W: Write> Search<'a, W> {
         if let Some((view, id, spot)) = known
             && let Some(folder) = view.folder(id, spot)
         {
-            for item in folder.items.iter() {
-                self.listed(dir, shown, (view, &folder), item, inside)?;
-                if self.quit {
-                    break;
-                }
-            }
+            let below = Below { view: Arc::clone(view), folder, path: dir.to_owned(), shown: shown.to_owned() };
+            let done = self.below(&Arc::new(below), id, inside);
             inside.truncate(depth);
-            return Ok(());
+            return done;
         }
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -942,43 +996,49 @@ impl<'a, W: Write> Search<'a, W> {
         if !is_read || self.skipped(name, false, is_dir) {
             return Ok(());
         }
-        if is_dir { stack::with_room(|| self.walk(path, child, None, inside)) } else { self.next(path, child, None) }
+        if is_dir { stack::with_room(|| self.walk(path, child, None, inside)) } else { self.next(path, child) }
     }
 
-    /// Searches what a directory is known to hold, as [`Search::entry`] does; a file that is known to hold nothing of what is looked for is passed over.
-    /// @param dir: the directory. @param shown: how it is shown. @param view: what is known. @param folder: the directory there. @param item: the entry. @param inside: as for [`Search::walk`].
-    fn listed(
-        &mut self,
-        dir: &Path,
-        shown: &str,
-        (view, folder): (&Arc<View>, &Seen),
-        item: &index::Item,
-        inside: &mut Vec<PathBuf>,
-    ) -> Result<(), Failure> {
-        crate::stop::check();
-        let is_dir = match item.kind {
-            Listed::File => false,
-            Listed::Folder => true,
-            Listed::Other => {
-                let (path, name) = (dir.join(&item.name), rawbytes::os_text(&item.name));
-                let kind = std::fs::symlink_metadata(&path).map(|meta| meta.file_type());
-                return self.entry(&path, &name, &child_name(shown, &name), kind, inside);
-            }
-        };
-        let name = rawbytes::os_text(&item.name);
-        if self.skipped(&name, false, is_dir) {
-            return Ok(());
-        }
-        if is_dir {
-            let (path, child) = (dir.join(&item.name), child_name(shown, &name));
-            return stack::with_room(|| self.walk(&path, &child, Some((view, item.id, folder.spot(item, &path))), inside));
-        }
-        let text = view.text(item.id);
+    /// Searches what a directory is known to hold, as [`Search::entry`] does; files that are known to hold nothing of what is looked for are passed over.
+    /// @param below: the directory. @param id: its number. @param inside: as for [`Search::walk`].
+    fn below(&mut self, below: &Arc<Below>, id: index::Id, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
+        let Below { view, folder, path, shown } = &**below;
         let is_silent = !self.o.invert && !matches!(self.o.mode, Mode::Count | Mode::FilesWithout);
-        if is_silent && text.as_ref().is_some_and(|text| self.m.is_absent(text)) {
-            return Ok(());
+        let needed = self.m.needed.as_deref().filter(|_| is_silent && folder.is_known());
+        let is_passed_over = needed.is_some_and(|needed| view.holds_none(id, needed));
+        // Those files that follow each other are handed on together.
+        let mut from = 0;
+        for (at, item) in folder.items.iter().enumerate() {
+            crate::stop::turn();
+            if item.kind == Listed::File {
+                let is_left_out = is_passed_over
+                    || !self.globs.files.is_empty() && self.skipped(&rawbytes::os_text(&item.name), false, false)
+                    || needed.is_some() && view.text(item.id).is_some_and(|text| self.m.is_absent(&text));
+                if is_left_out {
+                    self.hand_on(below, from..at);
+                    from = at + 1;
+                }
+            } else {
+                self.hand_on(below, from..at);
+                from = at + 1;
+                if !self.quit {
+                    let (path, name) = (path.join(&item.name), rawbytes::os_text(&item.name));
+                    let child = child_name(shown, &name);
+                    if item.kind == Listed::Other {
+                        let kind = std::fs::symlink_metadata(&path).map(|meta| meta.file_type());
+                        self.entry(&path, &name, &child, kind, inside)?;
+                    } else if !self.skipped(&name, false, true) {
+                        let spot = folder.spot(item).unwrap_or(Spot::At(&path));
+                        stack::with_room(|| self.walk(&path, &child, Some((view, item.id, spot)), inside))?;
+                    }
+                }
+            }
+            if self.quit {
+                return Ok(());
+            }
         }
-        self.next(&dir.join(&item.name), &child_name(shown, &name), Some(Kept::new(Arc::clone(view), text, folder, item)))
+        self.hand_on(below, from..folder.items.len());
+        Ok(())
     }
 
     /// Searches what was opened, or tells why it was not. @param source: the file. @param name: shown name.
@@ -1009,7 +1069,13 @@ impl<'a, W: Write> Search<'a, W> {
 
     /// Searches one input and writes what follows it; a failed read is reported, any other failure ends `grep`. @param input: what to read. @param name: how it is shown.
     fn whole_input(&mut self, input: &mut impl Read, name: &str) -> Result<(), Failure> {
-        let result = match self.input(input, name) {
+        let result = self.input(input, name);
+        self.searched(result, name)
+    }
+
+    /// Writes what follows an input. @param result: what came of it. @param name: how it is shown.
+    fn searched(&mut self, result: Result<InputResult, Failure>, name: &str) -> Result<(), Failure> {
+        let result = match result {
             Ok(r) => r,
             Err(Failure::Read(e)) => {
                 self.fail(name, &os_error_text(&e));
@@ -1028,19 +1094,18 @@ impl<'a, W: Write> Search<'a, W> {
         Ok(())
     }
 
+    /// Searches an input that is there in one piece, and has no byte that would make it binary. @param text: the input. @param name: name shown in output.
+    fn whole(&mut self, text: &[u8], name: &str) -> Result<InputResult, Failure> {
+        let mut st = InputState::new(self.delim());
+        if self.o.max_count != Some(0) && !self.block(text, 0, name, &mut st)? && st.pending > 0 {
+            self.pending_to(text, text.len(), name, &mut st)?;
+        }
+        Ok(InputResult { selected: st.selected, binary_selected: st.binary_selected })
+    }
+
     /// @param input: bytes to search. @param name: name shown in output.
     fn input(&mut self, input: &mut impl Read, name: &str) -> Result<InputResult, Failure> {
-        let mut st = InputState {
-            delim: self.delim(),
-            selected: 0,
-            binary: false,
-            binary_selected: false,
-            base: 0,
-            lastout: None,
-            pending: 0,
-            lines: 0,
-            counted: 0,
-        };
+        let mut st = InputState::new(self.delim());
         if self.o.max_count == Some(0) {
             return Ok(InputResult { selected: 0, binary_selected: false });
         }

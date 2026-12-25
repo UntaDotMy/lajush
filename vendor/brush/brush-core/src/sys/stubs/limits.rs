@@ -20,6 +20,16 @@ pub(crate) fn process_limit(_resource: i32) -> io::Result<Limit> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+/// Sets this process's limit on a resource; this platform has no limits.
+///
+/// # Arguments
+///
+/// * `_resource` - The resource's number.
+/// * `_limit` - The limit.
+pub(crate) fn set_process_limit(_resource: i32, _limit: Limit) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Checks whether a process may change its limit on a resource so.
 pub(crate) fn check_limit(_resource: i32, _before: Limit, _limit: Limit) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
