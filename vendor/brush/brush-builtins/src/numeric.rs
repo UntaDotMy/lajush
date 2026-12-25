@@ -104,7 +104,7 @@ pub(crate) fn operand(
     let Some(number) = whole(first) else {
         let command = &context.command_name;
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "{command}: {first}: numeric argument required"
         )?;
         return Ok(Operand::NotANumber);

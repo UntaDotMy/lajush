@@ -34,7 +34,7 @@ pub(crate) async fn run<SE: ShellExtensions>(
     );
     command.use_functions = false;
     command.argv0 = Some(name);
-    match command.execute().await? {
+    match command.in_place_of_builtin().execute().await? {
         ExecutionSpawnResult::StartedProcess(child) => crate::launch::wait(child).await,
         other => Ok(other.wait().await?.into()),
     }

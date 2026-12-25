@@ -308,7 +308,7 @@ struct Alone<'a> {
 }
 
 impl<'a> Alone<'a> {
-    /// @param file: opened to be read. @returns nothing if somebody uses it.
+    /// One that was refused is never over, so none may be made of it to be dropped. @param file: opened to be read. @returns nothing if somebody uses it.
     fn with(file: &'a File) -> Option<Self> {
         let mut pending = Pending::new(file)?;
         #[expect(clippy::cast_possible_truncation, reason = "both are small")]
@@ -335,7 +335,6 @@ impl<'a> Alone<'a> {
             )
         };
         let is_granted = done == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING.cast_signed());
-        // One that was refused is never over, so none may be made of it to be dropped.
         is_granted.then(|| Self { pending, _given: given })
     }
 }

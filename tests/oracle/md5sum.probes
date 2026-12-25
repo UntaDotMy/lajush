@@ -1,0 +1,41 @@
+md5sum words.txt
+md5sum words.txt utf8.txt empty.txt all.bin
+md5sum < words.txt
+md5sum - < words.txt
+md5sum -b words.txt
+md5sum -t words.txt
+md5sum --tag words.txt
+md5sum --tag -b words.txt
+md5sum --tag -t words.txt
+md5sum -z words.txt | od -c | tail -n 2
+md5sum nofile words.txt
+md5sum sub words.txt
+md5sum "a b.txt"
+cp words.txt 'x\y'; md5sum 'x\y'; md5sum --tag 'x\y'; md5sum -z 'x\y' | od -c | tail -n 2; md5sum 'x\y' | md5sum -c
+cp words.txt "$(printf 'n\nl')"; md5sum n*l; md5sum n*l | md5sum -c; md5sum --tag n*l | md5sum -c
+md5sum words.txt utf8.txt > S; md5sum -c S; md5sum --check S; md5sum -c < S; md5sum -c --quiet S; md5sum -c --status S; echo $?
+md5sum --tag words.txt utf8.txt > T; md5sum -c T; md5sum -c -w T
+md5sum -b words.txt | md5sum -c
+sed 's/^./0/;s/^\(.\)./\11/' S > B; md5sum -c B; md5sum -c --quiet B; md5sum -c --status B; echo $?; md5sum -c -w B
+(cat S; echo nonsense; echo; echo '# note') > M; md5sum -c M; md5sum -c -w M; md5sum -c --strict M; echo $?; md5sum -c --status M; echo $?
+sed 's/words/nowhere/' S > N; md5sum -c N; md5sum -c --ignore-missing N; md5sum -c --quiet N; md5sum -c --status N; echo $?
+sed 's/words/nowhere/;s/utf8/neither/' S > O; md5sum -c --ignore-missing O; md5sum -c --ignore-missing --status O; echo $?
+echo nonsense > P; md5sum -c P; md5sum -c --status P; echo $?; md5sum -c empty.txt
+md5sum -c S B M; echo $?
+md5sum -c nofile
+md5sum -c sub
+md5sum --quiet words.txt
+md5sum --status words.txt
+md5sum --strict words.txt
+md5sum -w words.txt
+md5sum --ignore-missing words.txt
+md5sum -c --tag S
+md5sum -c -b S
+md5sum -c -t S
+md5sum -c -z S
+md5sum --foo
+md5sum -x
+sed 's/$/\r/' S > R; md5sum -c R
+tr a-f A-F < S > U; md5sum -c U
+sed 's/  / /' S > V; md5sum -c V
+sed 's/^/ /' S > X; md5sum -c X

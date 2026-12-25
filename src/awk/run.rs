@@ -19,7 +19,7 @@ use super::parse::{BinOp, CmpOp, Expr, Label, Pattern, Program, Redirect, Rule, 
 use super::text::Text;
 use super::value::{self, Format, Look, Value, num_to_str, push_if_whole, push_num};
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
-use crate::gnu_regex::{self, Syntax};
+use crate::gnu_regex::{self, Dialect, Syntax};
 use crate::input;
 use crate::line_search::{Hits, LineSearch, Passed};
 use crate::posix_match::Regex;
@@ -330,7 +330,7 @@ impl Reader {
     }
 
     /// Goes over the lines that were read whole, up to the next that is wanted, but not over the last of them.
-    /// @param wanted: each finds lines, of which those are that all of them find; none are if it is empty. @param most: how many it may go over.
+    /// They are asked in turn, until all of them, one after the other, have the line that is next. @param wanted: each finds lines, of which those are that all of them find; none are if it is empty. @param most: how many it may go over.
     #[inline]
     fn skip(&mut self, wanted: &[LineSearch], most: u64) -> Passed {
         let (to, _) = self.last.unwrap_or_else(|| self.last_line());
@@ -339,7 +339,6 @@ impl Reader {
         }
         self.hits.resize_with(wanted.len().max(1), Hits::default);
         let mut all = Passed::default();
-        // How many of them, one after the other, have the line that is next.
         let mut agreed = 0;
         for at in (0..self.hits.len()).cycle() {
             let way = match wanted.get(at) {
@@ -488,14 +487,13 @@ impl Reader {
     }
 
     /// Where the next record and what ended it are in `buf`, valid until the next read. An end of one byte is looked for without a searcher, which would be built for each record.
-    /// @param rs: what ends a record.
+    /// What was looked through of a long record is not looked at again once more of it is read. @param rs: what ends a record.
     fn next_ranges(&mut self, rs: &Rs) -> io::Result<Option<(Range<usize>, Range<usize>)>> {
         if matches!(rs, Rs::Line) {
             self.number += 1;
         } else {
             self.hits.iter_mut().for_each(Hits::forget);
         }
-        // How much of a long record was looked through before more of it was read.
         let mut seen = 0;
         match rs {
             Rs::Line => loop {
@@ -1036,7 +1034,7 @@ const fn main_reader<'a>(main: &'a mut Option<Main>, stdin: &'a mut Option<Reade
 
 /// The constant expressions of which one has to match for a condition to hold, if there are such; else nothing. It does nothing before it looks for them. @param e: the condition.
 fn needs(e: &Expr) -> Option<Vec<usize>> {
-    match e {
+    stack::with_room(|| match e {
         Expr::Regex(id) => Some(vec![*id]),
         Expr::Group(inner) => needs(inner),
         Expr::And(first, _) => needs(first),
@@ -1046,45 +1044,46 @@ fn needs(e: &Expr) -> Option<Vec<usize>> {
             _ => None,
         },
         _ => None,
-    }
+    })
 }
 
 /// Whether a condition asks for nothing but constant expressions, so that [`needs`] tells all of it. @param e: the condition.
 fn is_by_text(e: &Expr) -> bool {
-    match e {
+    stack::with_room(|| match e {
         Expr::Group(inner) => is_by_text(inner),
         Expr::Or(first, second) => is_by_text(first) && is_by_text(second),
         Expr::Regex(_) | Expr::Match(..) => needs(e).is_some(),
         _ => false,
-    }
+    })
 }
 
 /// Takes a condition apart into what has to hold, from the left, as far as each part before it is [`is_by_text`]. @param e: the condition. @param parts: gets for each the expressions of which one has to match. @returns whether that is all of it.
 fn demands(e: &Expr, parts: &mut Vec<Vec<usize>>) -> bool {
-    match e {
+    stack::with_room(|| match e {
         Expr::Group(inner) => demands(inner, parts),
         Expr::And(first, second) => demands(first, parts) && demands(second, parts),
         _ => {
             parts.extend(needs(e));
             is_by_text(e)
         }
-    }
+    })
 }
 
 /// Whether a condition holds only for some record numbers, and does nothing before it looks at them. @param e: the condition.
 fn is_by_number(e: &Expr) -> bool {
-    match e {
+    stack::with_room(|| match e {
         Expr::Group(inner) => is_by_number(inner),
         Expr::And(first, _) => is_by_number(first),
         Expr::Or(first, second) => is_by_number(first) && is_by_number(second),
         Expr::Cmp(op, first, second) => {
+            // @param e: an expression.
             let is_count = |e: &Expr| matches!(e, Expr::Var(Var::Global(NR | FNR)));
             *op != CmpOp::Ne
                 && is_count(first) != is_count(second)
                 && [first, second].iter().all(|e| matches!(***e, Expr::Num(_) | Expr::Var(_)))
         }
         _ => false,
-    }
+    })
 }
 
 /// How asking for the next main record went, short of a fatal in
@@ -2334,7 +2333,7 @@ impl<'p> Interp<'p> {
             Some(re) => re.clone(),
             None => {
                 let gnu = gnu_text(text);
-                let parsed = match gnu_regex::parse_sed(&gnu, Syntax::Extended, icase, false, self.host.chars) {
+                let parsed = match gnu_regex::parse_as(&gnu, Syntax::Extended, Dialect::Awk, icase, self.host.chars) {
                     Ok(p) => p,
                     Err(e) => return fatal(format!("{e}: /{text}/")),
                 };
@@ -4248,7 +4247,7 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// The main input's next record where nothing but a line is to be read: the last one was a line of the same file, and this one was read with it.
+    /// The main input's next record where nothing but a line is to be read: the last one was a line of the same file, and this one was read with it. Within a range each record counts.
     #[inline]
     fn next_line(&mut self) -> R<bool> {
         if !self.is_rt_newline || !matches!(self.record_end, Some(Rs::Line)) {
@@ -4259,7 +4258,6 @@ impl<'p> Interp<'p> {
             self.wanted = Some((self.icase, self.lines_wanted()?));
         }
         let next = match &self.wanted {
-            // Within a range each record counts.
             Some((_, Wanted::Some { .. })) if self.ranges.iter().any(|is_on| *is_on) => self.nr + 1.0,
             Some((_, Wanted::Some { numbers, .. })) if numbers.is_empty() => f64::INFINITY,
             Some((_, Wanted::Some { numbers, .. })) => numbers.iter().map(|e| self.next_number(e)).fold(f64::INFINITY, f64::min),
@@ -4274,10 +4272,8 @@ impl<'p> Interp<'p> {
         let (passed, known, is_told) = match &self.wanted {
             Some((_, Wanted::Some { lines, only, is_all, .. })) => {
                 if is_last && lines.is_empty() && reader.is_file {
-                    // Nothing asks how many records there are.
                     reader.close();
                 }
-                // As many as there is no other number for.
                 let passed = reader.skip(lines, (next - self.nr - 1.0).max(0.0) as u64);
                 (passed.count, only.filter(|_| passed.is_hit).map(|id| (id, self.icase)), *is_all && passed.is_hit)
             }
@@ -4338,7 +4334,6 @@ impl<'p> Interp<'p> {
                 });
             }
             let Some(found) = patterns.and_then(LineSearch::any_of) else {
-                // Those that the parts before it find are all that it can hold for.
                 is_all = false;
                 break;
             };
@@ -5329,7 +5324,7 @@ fn escaped(chars: &[char], at: usize) -> Option<(char, usize)> {
     Some((c, at + 1))
 }
 
-/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_sed`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
+/// An awk regular expression as GNU's extended syntax writes it, for [`gnu_regex::parse_as`]: awk's escapes are the characters they stand for, special ones included (`\x2e` is any character, as `.` is), `\y` is `\b`, and a bracket expression, where awk reads a backslash as an escape and the syntax does not, holds none.
 /// @param src: the expression.
 pub(super) fn gnu_text(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();

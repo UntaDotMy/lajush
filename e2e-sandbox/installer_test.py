@@ -267,7 +267,6 @@ def checkout_persist_disabled(text):
     return disabled
 
 
-# This repository's own action, of the commit that is checked out.
 LOCAL_ACTION = "./.github/actions/linux-target"
 
 

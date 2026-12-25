@@ -1,7 +1,6 @@
 //! Implements a shell variable environment.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::hash_map;
 use std::sync::Arc;
@@ -11,6 +10,7 @@ use crate::elements::Elements;
 use crate::error;
 use crate::extensions;
 use crate::handed::{self, Handed, Kept};
+use crate::keyed::Keyed;
 use crate::shared::Shared;
 use crate::variables::{self, ShellValue, ShellValueUnsetType, ShellVariable};
 
@@ -695,10 +695,7 @@ impl ShellEnvironment {
     /// # Arguments
     ///
     /// * `name` - The array's name.
-    pub(crate) fn plain_keyed_elements(
-        &mut self,
-        name: &str,
-    ) -> Option<&mut BTreeMap<String, String>> {
+    pub(crate) fn plain_keyed_elements(&mut self, name: &str) -> Option<&mut Keyed> {
         if self.export_variables_on_modification {
             return None;
         }
@@ -928,12 +925,8 @@ impl ShellEnvironment {
             updater(var)
         } else {
             let mut var = ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped));
-            var.assign(
-                variables::ShellValueLiteral::Array(
-                    std::iter::once((Some(index), value)).collect(),
-                ),
-                false,
-            )?;
+            var.assign_at_index(index, value, false)
+                .map_err(|e| e.about(&name))?;
             updater(&mut var)?;
 
             self.add(name, var, scope_if_creating)

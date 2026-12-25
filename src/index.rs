@@ -6,10 +6,9 @@ mod sign;
 mod volume;
 
 use std::ffi::OsString;
-use std::fs::FileType;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -251,23 +250,6 @@ impl Kept {
     /// What the file holds. @param path: where it is. @returns nothing where it is to be read as it always was.
     pub(crate) fn text(&self, path: &Path) -> Option<Arc<Text>> {
         self.text.clone().or_else(|| self.view.read(path))
-    }
-}
-
-/// The system's kind for a file or a folder that the index lists. @param kind: which. @returns nothing for others, which only the disk can tell.
-pub(crate) fn file_type(kind: Kind) -> Option<FileType> {
-    /// A file's, and a folder's.
-    static KINDS: OnceLock<Option<[FileType; 2]>> = OnceLock::new();
-    let [file, folder] = (*KINDS.get_or_init(|| {
-        let program = crate::self_exe::path().ok()?;
-        // @param path: something of that kind.
-        let kind = |path: &Path| path.metadata().ok().map(|meta| meta.file_type());
-        Some([kind(&program)?, kind(program.parent()?)?])
-    }))?;
-    match kind {
-        Kind::File => Some(file),
-        Kind::Folder => Some(folder),
-        Kind::Other => None,
     }
 }
 

@@ -61,7 +61,7 @@ impl CommandCommand {
                 .next()
             else {
                 if self.print_verbose_description {
-                    writeln!(context.stderr(), "command: {name}: not found")?;
+                    writeln!(context.complaint(), "command: {name}: not found")?;
                 }
                 continue;
             };
@@ -166,7 +166,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CommandCommand {
         context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
         if self.use_default_path && context.shell.options().restricted_shell {
-            writeln!(context.stderr(), "{}: -p: restricted", context.command_name)?;
+            writeln!(
+                context.complaint(),
+                "{}: -p: restricted",
+                context.command_name
+            )?;
             return Ok(ExecutionResult::general_error());
         }
         if self.print_description || self.print_verbose_description {

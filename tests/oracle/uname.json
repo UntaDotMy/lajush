@@ -25,7 +25,7 @@
       "status": 0
     },
     {
-      "cmd": "[ \"$(uname -a)\" = \"$(uname -snrvmo)\" ] && echo same",
+      "cmd": "[[ \"$(uname -a)\" = \"$(uname -snrvm) \"*\"$(uname -o)\" ]] && echo same",
       "stdout": "same\n",
       "stderr": "",
       "status": 0

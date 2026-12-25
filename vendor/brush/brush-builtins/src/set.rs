@@ -144,7 +144,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for SetCommand {
                 SetOption::Restricted(true) => context.shell.restrict()?,
                 SetOption::Restricted(false) if options.restricted_shell => {
                     let command = &context.command_name;
-                    writeln!(context.stderr(), "{command}: +r: invalid option")?;
+                    writeln!(context.complaint(), "{command}: +r: invalid option")?;
                     writeln!(context.stderr(), "{command}: usage: {USAGE}")?;
                     return Ok(ExecutionResult::general_error());
                 }
@@ -173,7 +173,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for SetCommand {
                     let Some(definition) = named.get(name.as_str()) else {
                         // Like bash, stop at the bad name: what follows is not applied.
                         writeln!(
-                            context.stderr(),
+                            context.complaint(),
                             "{}: {name}: invalid option name",
                             context.command_name
                         )?;

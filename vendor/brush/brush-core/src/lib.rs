@@ -1,6 +1,7 @@
 //! Core implementation of the brush shell. Implements the shell's abstraction, its interpreter, and
 //! various facilities used internally by the shell.
 
+pub mod aliases;
 pub mod arithmetic;
 mod braceexpansion;
 pub mod builtins;
@@ -24,6 +25,7 @@ pub mod interfaces;
 mod interp;
 mod ioutils;
 pub mod jobs;
+pub mod keyed;
 mod keywords;
 pub mod limits;
 mod menu;
@@ -41,7 +43,7 @@ mod quick;
 pub mod random;
 pub mod rawbytes;
 pub mod reading;
-mod regex;
+pub mod regex;
 pub mod results;
 pub mod scripts;
 mod shared;

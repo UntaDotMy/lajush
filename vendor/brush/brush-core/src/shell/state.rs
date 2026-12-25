@@ -2,10 +2,10 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
     path::{Path, PathBuf},
 };
 
+use crate::aliases::Aliases;
 use crate::{
     completion, env::ShellEnvironment, jobs, openfiles, options::RuntimeOptions, pathcache,
     shell::KeyBindingsHelper,
@@ -45,10 +45,10 @@ pub trait ShellState {
     fn options_mut(&mut self) -> &mut RuntimeOptions;
 
     /// Returns the shell's aliases.
-    fn aliases(&self) -> &HashMap<String, String>;
+    fn aliases(&self) -> &Aliases;
 
     /// Returns a mutable reference to the shell's aliases.
-    fn aliases_mut(&mut self) -> &mut HashMap<String, String>;
+    fn aliases_mut(&mut self) -> &mut Aliases;
 
     /// Returns the shell's job manager.
     fn jobs(&self) -> &jobs::JobManager;

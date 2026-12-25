@@ -52,7 +52,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for KillCommand {
                 trap_signal = parsed_trap_signal;
             } else {
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{}: invalid signal name: {}",
                     context.command_name,
                     signal_name
@@ -72,7 +72,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for KillCommand {
                     trap_signal = parsed_trap_signal;
                 } else {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{}: invalid signal number: {}",
                         context.command_name,
                         signal_number
@@ -100,7 +100,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for KillCommand {
                     trap_signal = parsed_trap_signal;
                 } else {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{}: {}: invalid signal specification",
                         context.command_name,
                         possible_sigspec
@@ -111,7 +111,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for KillCommand {
                 pid_or_job_spec = Some(arg);
             } else {
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{}: too many jobs or processes specified",
                     context.command_name
                 )?;
@@ -120,7 +120,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for KillCommand {
         }
 
         let Some(pid_or_job_spec) = pid_or_job_spec else {
-            writeln!(context.stderr(), "{}: invalid usage", context.command_name)?;
+            writeln!(
+                context.complaint(),
+                "{}: invalid usage",
+                context.command_name
+            )?;
             return Ok(ExecutionExitCode::InvalidUsage.into());
         };
 
@@ -134,7 +138,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for KillCommand {
                 }
             } else {
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{}: {}: no such job",
                     context.command_name,
                     pid_or_job_spec
@@ -197,7 +201,7 @@ fn print_signals(
                     writeln!(context.stdout(), "{s}")?;
                 }
                 Err(e) => {
-                    writeln!(context.stderr(), "{e}")?;
+                    writeln!(context.complaint(), "{e}")?;
                     exit_code = ExecutionResult::general_error();
                 }
             }

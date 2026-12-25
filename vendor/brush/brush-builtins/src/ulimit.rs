@@ -183,10 +183,16 @@ fn help(name: &str) -> builtins::UsageError {
 }
 
 /// The answer to an option there isn't.
+///
+/// # Arguments
+///
+/// * `name` - The command's name.
+/// * `option` - The option.
 fn invalid_option(name: &str, option: char) -> builtins::UsageError {
-    let options: String = KNOWN.iter().map(|known| known.option).collect();
+    // As bash says it on every system, whichever of the limits there are.
+    let options = "[-SHabcdefiklmnpqrstuvxPRT] [limit]";
     builtins::UsageError::new(format!(
-        "{name}: -{option}: invalid option\n{name}: usage: {name} [-SHa{options}] [limit]"
+        "{name}: -{option}: invalid option\n{name}: usage: {name} {options}"
     ))
 }
 
@@ -269,7 +275,7 @@ impl ULimitCommand {
                 let command = &context.command_name;
                 let why = scripts::system_text(&error);
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{command}: {}: cannot get limit: {why}",
                     known.description
                 )?;
@@ -334,7 +340,7 @@ impl ULimitCommand {
         let refused = match changed {
             Ok(Err(message)) => {
                 let command = &context.command_name;
-                writeln!(context.stderr(), "{command}: {value}: {message}")?;
+                writeln!(context.complaint(), "{command}: {value}: {message}")?;
                 return Ok(false);
             }
             Ok(Ok(limit)) => match known.subject {
@@ -350,7 +356,7 @@ impl ULimitCommand {
             let command = &context.command_name;
             let why = scripts::system_text(&error);
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{command}: {}: cannot modify limit: {why}",
                 known.description
             )?;

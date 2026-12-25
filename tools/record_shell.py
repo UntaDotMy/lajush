@@ -1,5 +1,5 @@
 """Bash's own answers to the scripts in tests/shell/bash.json, which tests/shell.rs replays through lajush: checks them against the bash of this machine, which has to be the version the file names; `--write` records them anew. A script that answers otherwise is asked again alone: one that waits a tenth of a second for another program can be late on a busy machine.
-To add a script, append an object with `run` (and `"stdin": true` for a script given on standard input, not after `-c`) to `cases`, then use `--write`. A script that lajush does not yet answer as bash does stands under `differing`. An answer that names today's date is refused, for it would be another tomorrow."""
+To add a script, append an object with `run` (and `"stdin": true` for a script given on standard input or `"file": true` for one in the file `s`, not after `-c`) to `cases`, then use `--write`; with `"said": ""` the text on standard error is recorded too, and not only that there was one. A script that lajush does not yet answer as bash does stands under `differing`. An answer that names today's date is refused, for it would be another tomorrow."""
 import argparse
 import concurrent.futures
 import functools
@@ -20,25 +20,29 @@ LIMITS = {"CORE": (0, None), "STACK": (8 << 20, None), "NOFILE": (4096, 4096), "
 
 
 def answer(shell, case, prefix=()):
-    """What a shell answers to a case in a folder of its own: output, status, and whether it wrote to standard error; None when it does not end.
-    @param shell: the program; @param case: `run` and perhaps `stdin`; @param prefix: words before the program's own, such as `setpriv`."""
+    """What a shell answers to a case in a folder of its own: output, status, and whether it wrote to standard error, or what if that is asked; None when it does not end.
+    @param shell: the program; @param case: `run` and perhaps `stdin`, `file` and `said`; @param prefix: words before the program's own, such as `setpriv`, after which a shell whose words are recorded is the one on `PATH`."""
     folder = tempfile.mkdtemp(prefix="shell-case-")
     os.chmod(folder, 0o777)
     env = {"PATH": "/usr/bin:/bin", "HOME": folder, "LC_ALL": "C.UTF-8", "TZ": "UTC"}
-    by_stdin = case.get("stdin", False)
-    words = [*prefix, shell, *(["--norc", "--noprofile"] if by_stdin else ["-c", case["run"]])]
+    by_stdin, by_file, is_heard = (case.get("stdin", False), case.get("file", False), "said" in case)
+    if by_file:
+        with open(os.path.join(folder, "s"), "w", encoding="utf-8") as file:
+            file.write(case["run"])
+    words = [*prefix, "bash" if is_heard else shell, *(["--norc", "--noprofile"] if by_stdin else ["s"] if by_file else ["-c", case["run"]])]
     given = case["run"].encode() if by_stdin else b""
     try:
-        done = subprocess.run(words, input=given, capture_output=True, cwd=folder, env=env, timeout=LIMIT, start_new_session=True, check=False)
+        done = subprocess.run(words, executable=None if prefix else shell, input=given, capture_output=True, cwd=folder, env=env, timeout=LIMIT, start_new_session=True, check=False)
     except subprocess.TimeoutExpired:
         return None
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     try:
         text = done.stdout.decode().replace(folder, "<D>")
+        said = done.stderr.decode().replace(folder, "<D>") if is_heard else ""
     except UnicodeDecodeError:
         return None
-    return {"out": text, "status": done.returncode, "err": bool(done.stderr)}
+    return {"out": text, "status": done.returncode, "err": bool(done.stderr), **({"said": said} if is_heard else {})}
 
 
 def set_limits():
@@ -75,7 +79,7 @@ def main():
         answers = list(pool.map(functools.partial(answer, BASH), cases))
     wrong = 0
     for case, now in zip(cases, answers):
-        asked = {key: case[key] for key in ("run", "stdin") if key in case}
+        asked = {key: case[key] for key in ("run", "stdin", "file") if key in case}
         if now is None or {**asked, **now} != case:
             now = answer(BASH, case)
         if now is None:

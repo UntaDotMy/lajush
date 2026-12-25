@@ -1,0 +1,41 @@
+sha1sum words.txt
+sha1sum words.txt utf8.txt empty.txt all.bin
+sha1sum < words.txt
+sha1sum - < words.txt
+sha1sum -b words.txt
+sha1sum -t words.txt
+sha1sum --tag words.txt
+sha1sum --tag -b words.txt
+sha1sum --tag -t words.txt
+sha1sum -z words.txt | od -c | tail -n 2
+sha1sum nofile words.txt
+sha1sum sub words.txt
+sha1sum "a b.txt"
+cp words.txt 'x\y'; sha1sum 'x\y'; sha1sum --tag 'x\y'; sha1sum -z 'x\y' | od -c | tail -n 2; sha1sum 'x\y' | sha1sum -c
+cp words.txt "$(printf 'n\nl')"; sha1sum n*l; sha1sum n*l | sha1sum -c; sha1sum --tag n*l | sha1sum -c
+sha1sum words.txt utf8.txt > S; sha1sum -c S; sha1sum --check S; sha1sum -c < S; sha1sum -c --quiet S; sha1sum -c --status S; echo $?
+sha1sum --tag words.txt utf8.txt > T; sha1sum -c T; sha1sum -c -w T
+sha1sum -b words.txt | sha1sum -c
+sed 's/^./0/;s/^\(.\)./\11/' S > B; sha1sum -c B; sha1sum -c --quiet B; sha1sum -c --status B; echo $?; sha1sum -c -w B
+(cat S; echo nonsense; echo; echo '# note') > M; sha1sum -c M; sha1sum -c -w M; sha1sum -c --strict M; echo $?; sha1sum -c --status M; echo $?
+sed 's/words/nowhere/' S > N; sha1sum -c N; sha1sum -c --ignore-missing N; sha1sum -c --quiet N; sha1sum -c --status N; echo $?
+sed 's/words/nowhere/;s/utf8/neither/' S > O; sha1sum -c --ignore-missing O; sha1sum -c --ignore-missing --status O; echo $?
+echo nonsense > P; sha1sum -c P; sha1sum -c --status P; echo $?; sha1sum -c empty.txt
+sha1sum -c S B M; echo $?
+sha1sum -c nofile
+sha1sum -c sub
+sha1sum --quiet words.txt
+sha1sum --status words.txt
+sha1sum --strict words.txt
+sha1sum -w words.txt
+sha1sum --ignore-missing words.txt
+sha1sum -c --tag S
+sha1sum -c -b S
+sha1sum -c -t S
+sha1sum -c -z S
+sha1sum --foo
+sha1sum -x
+sed 's/$/\r/' S > R; sha1sum -c R
+tr a-f A-F < S > U; sha1sum -c U
+sed 's/  / /' S > V; sha1sum -c V
+sed 's/^/ /' S > X; sha1sum -c X

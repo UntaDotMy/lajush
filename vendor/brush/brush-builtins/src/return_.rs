@@ -36,7 +36,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ReturnCommand {
 
         let command = &context.command_name;
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "{command}: can only `return' from a function or sourced script"
         )?;
         builtins::misused(&context)

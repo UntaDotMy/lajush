@@ -104,3 +104,14 @@ printf 'foo\0bar\n' | grep foo; printf 'foo\0bar\n' | grep -c 'foo$'; printf 'fo
 # POSIXLY_CORRECT, and variables that are not exported
 printf 'a\nb\n' > p1; POSIXLY_CORRECT=1 grep a p1 -c; echo "[$?]"; rm p1
 printf 'a\nb\n' > p1; POSIXLY_CORRECT=1 grep -c a p1; echo "[$?]"; rm p1
+printf 'a[b\nab\n' | grep '['
+printf 'a[b\nab\n' | grep 'a[b'
+printf 'a[b\nab\n' | grep -E '('
+printf 'a(b\nab\n' | grep '('; printf 'a)b\n' | grep -E 'a)b'; printf 'a)b\n' | grep 'a\)b'
+printf 'a{b\n' | grep -E 'a{b'; printf 'a{1b\n' | grep -E 'a{1b'; printf 'a{1\n' | grep -E 'a{1'; printf 'aa\n' | grep -E 'a{2,1}'
+printf '*a\na\n' | grep '*a'; printf '*a\na\n' | grep -E '*a'; printf '*a\na\n' | grep '\(*a\)'; printf '+a\na\n' | grep -E '+a'
+printf 'a^b\na$b\n' | grep 'a^b'; printf 'a^b\na$b\n' | grep 'a$b'; printf 'a^b\na$b\n' | grep -E 'a^b'; printf 'ab\n' | grep -E 'a$b|ab'
+printf 'x\n' | grep '[b-a]'; printf 'x\n' | grep '[[:foo:]]'; printf 'a\n:\n' | grep '[:a:]'; printf 'a\n' | grep '[[.a.]]'; printf 'a\n' | grep '[[=a=]]'; printf 'a\n' | grep '[[.ab.]]'
+printf 'ab\n' | grep 'a\{1'; printf 'ab\n' | grep 'a\{1,2'; printf 'ab\n' | grep 'a\{x\}'; printf 'ab\n' | grep '\{1\}a'; printf 'ab\n' | grep -E '{1}a'
+printf 'ab\n' | grep '\(a'; printf 'ab\n' | grep 'a\1'; printf 'aa\n' | grep '\(a\)\1'; printf 'aa\n' | grep -E '(a)\2'; printf 'ab\n' | grep 'a\'
+printf 'a\\b\n' | grep '\\'; printf 'a-b\n' | grep '\-'; printf 'a%%b\n' | grep '\%'; printf 'adb\n' | grep '\d'; printf 'a b\n' | grep '\s'; printf 'ab\n' | grep '\<a'; printf 'ab\n' | grep 'b\>'

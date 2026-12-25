@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::PathBuf};
 pub use shell_builder::State as ShellBuilderState;
 
 use super::{IgnoredFiles, Shell};
+use crate::aliases::Aliases;
 use crate::{
     ProfileLoadBehavior, RcLoadBehavior, ShellFd, ShellVariable, builtins, callstack, completion,
     env, error, extensions, functions, jobs, openfiles, options, pathcache,
@@ -260,6 +261,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
+            misread_elements: Vec::new(),
             status_before_return: 0,
             status_when_ended: None,
             has_logged_out: false,
@@ -272,7 +274,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             funcs: functions::FunctionEnv::default(),
             options: options::RuntimeOptions::default(),
             jobs: jobs::JobManager::default(),
-            aliases: HashMap::default().into(),
+            aliases: Aliases::default().into(),
             last_exit_status: 0,
             last_exit_status_change_count: 0,
             last_pipeline_statuses: vec![],

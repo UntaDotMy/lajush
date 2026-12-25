@@ -32,6 +32,35 @@ pub enum CommandWaitResult {
     CommandStopped(ExecutionResult, processes::ChildProcess),
 }
 
+/// A message on its way to the standard error.
+struct Complaint<W: std::io::Write> {
+    /// Where it's about.
+    place: String,
+    text: Vec<u8>,
+    output: W,
+}
+
+impl<W: std::io::Write> std::io::Write for Complaint<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.text.is_empty() {
+            self.text.extend_from_slice(self.place.as_bytes());
+        }
+        self.text.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.output.write_all(&std::mem::take(&mut self.text))?;
+        self.output.flush()
+    }
+}
+
+impl<W: std::io::Write> Drop for Complaint<W> {
+    fn drop(&mut self) {
+        let _ = std::io::Write::flush(self);
+    }
+}
+
 /// Represents the context for executing a command.
 pub struct ExecutionContext<'a, SE: ShellExtensions = extensions::DefaultShellExtensions> {
     /// The shell in which the command is being executed.
@@ -92,6 +121,16 @@ impl<SE: ShellExtensions> ExecutionContext<'_, SE> {
     /// Returns the standard error file; usable with `write!` et al.
     pub fn stderr(&self) -> impl std::io::Write + 'static {
         self.params.stderr(self.shell)
+    }
+
+    /// Returns what a message to the standard error is written to, usable with `write!` et al. It
+    /// tells where the message is about before it, and goes out in one piece once this is dropped.
+    pub fn complaint(&self) -> impl std::io::Write + 'static {
+        Complaint {
+            place: self.shell.place(None),
+            text: Vec::new(),
+            output: self.stderr(),
+        }
     }
 
     /// Returns the file descriptor with the given number. Returns `None`
@@ -179,18 +218,18 @@ impl From<CommandArg> for String {
 }
 
 impl CommandArg {
+    /// Returns the argument as `set -x` shows it. An array's elements were shown when they were
+    /// expanded.
     pub(crate) fn quote_for_tracing(&self) -> Cow<'_, str> {
         match self {
-            Self::String(s) => escape::quote_if_needed(s, escape::QuoteMode::SingleQuote),
+            Self::String(s) if s.is_empty() => "''".into(),
+            Self::String(s) => escape::quote_for_tracing(s),
+            Self::Assignment(a) if matches!(a.value, ast::AssignmentValue::Array(_)) => {
+                a.name.to_string().into()
+            }
             Self::Assignment(a) => {
-                let mut s = a.name.to_string();
-                let op = if a.append { "+=" } else { "=" };
-                s.push_str(op);
-                s.push_str(&escape::quote_if_needed(
-                    a.value.to_string().as_str(),
-                    escape::QuoteMode::SingleQuote,
-                ));
-                s.into()
+                let shown = a.to_string();
+                escape::quote_for_tracing(&shown).into_owned().into()
             }
         }
     }
@@ -253,12 +292,8 @@ pub fn environment(
     shell: &Shell<impl extensions::ShellExtensions>,
     program: Option<&Path>,
 ) -> Vec<(String, String)> {
-    use crate::rawbytes::os_text;
     let handed = handed(shell, program.map(crate::rawbytes::path_text).as_deref());
-    let texts = handed
-        .iter()
-        .map(|(name, value)| (os_text(&name).into_owned(), os_text(&value).into_owned()));
-    texts.collect()
+    handed.texts().collect()
 }
 
 /// Composes the [`processes::LaunchRequest`] for the process that runs the given
@@ -361,6 +396,9 @@ pub struct SimpleCommand<'a, SE: extensions::ShellExtensions> {
     /// Whether the command is one that someone gave the shell, to whom a restricted shell gives no
     /// program by its path.
     pub is_given: bool,
+
+    /// Whether the shell is done once the command is.
+    pub(crate) ends_shell: bool,
 }
 
 impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
@@ -391,7 +429,16 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             process_group_id: None,
             argv0: None,
             is_given: false,
+            ends_shell: false,
         }
+    }
+
+    /// Has the command run in the place of the builtin that these are the parameters of, which does
+    /// nothing after it: in the shell's own place, if the shell is done with that builtin too.
+    #[must_use]
+    pub const fn in_place_of_builtin(mut self) -> Self {
+        self.ends_shell = self.params.ends_with_builtin;
+        self
     }
 
     /// Executes the simple command.
@@ -476,7 +523,17 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             if let Some(handler) = self.shell.funcs().get(NOT_FOUND_HANDLER).cloned() {
                 return Ok(self.execute_via_handler(handler).await);
             }
-            Err(ErrorKind::CommandNotFound(self.command_name).into())
+            let has_control = self.command_name.contains(char::is_control)
+                || crate::rawbytes::holds_stand_in(&self.command_name);
+            let name = if has_control {
+                crate::escape::force_quote(
+                    &self.command_name,
+                    crate::escape::QuoteMode::SingleQuote,
+                )
+            } else {
+                self.command_name
+            };
+            Err(ErrorKind::CommandNotFound(name).into())
         }
     }
 
@@ -611,7 +668,9 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         let mut shell = self.shell;
         let last_arg = Self::take_last_arg(&self.args);
 
-        let cmd_context = ExecutionContext::new(&mut shell, self.command_name, self.params);
+        let mut params = self.params;
+        params.ends_with_builtin = self.ends_shell;
+        let cmd_context = ExecutionContext::new(&mut shell, self.command_name, params);
 
         let result = execute_builtin_command(&builtin, cmd_context, self.args).await;
 
@@ -725,6 +784,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             self.process_group_id,
             self.argv0.as_deref(),
             &self.args[1..],
+            self.ends_shell,
         );
 
         // Update $_ after command execution.
@@ -740,6 +800,7 @@ pub(crate) fn execute_external_command(
     process_group_id: Option<i32>,
     argv0_override: Option<&str>,
     args: &[CommandArg],
+    ends_shell: bool,
 ) -> Result<ExecutionSpawnResult, error::Error> {
     // Filter out the args; we only want strings.
     let cmd_args = args
@@ -801,7 +862,13 @@ pub(crate) fn execute_external_command(
         request.args.join(" ".as_ref()).display()
     );
 
-    let refused = match context.shell.process_launcher().spawn(request) {
+    // As in bash, a program that is all that's left to run takes the place of the shell.
+    let started = if ends_shell && context.shell.may_be_replaced() {
+        Err(context.shell.process_launcher().exec(request))
+    } else {
+        context.shell.process_launcher().spawn(request)
+    };
+    let refused = match started {
         Ok(child) => {
             let child = child.started_by(context.shell.signals());
             return Ok(ExecutionSpawnResult::StartedProcess(child));
@@ -1034,6 +1101,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     }
 
     // Get our own set of parameters we can customize and use.
+    let outer_stderr = params.try_stderr(shell);
     let mut params = params.clone();
     params.stay_in_process_group();
 
@@ -1055,7 +1123,18 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
 
     // Now observe the command's completion.
     let run_result = cmd_join_handle.await?;
-    let cmd_result = run_result?;
+    let cmd_result = run_result.or_else(|error| {
+        // As in bash, the shell itself reads what a `<` alone names: it ends where that can't be
+        // expanded, and under `set -e` also where it can't be read.
+        if shell.options().exit_on_nonzero_command_exit {
+            return Err(error.into_fatal());
+        }
+        if error.is_fatal() || error.is_in_expansion() {
+            return Err(error);
+        }
+        shell.report_error(outer_stderr, &error);
+        Ok(ExecutionResult::general_error())
+    })?;
 
     // Store the status.
     shell.set_last_exit_status(cmd_result.exit_code.into());
@@ -1097,7 +1176,8 @@ pub(crate) async fn run_substitution_command(
     if let Ok(program) = &parse_result {
         if let Some(redir) = try_unwrap_bare_input_redir_program(program) {
             interp::setup_redirect(shell, &mut params, redir).await?;
-            std::io::copy(&mut params.stdin(shell), &mut params.stdout(shell))?;
+            // As in bash, what can't be read, such as a folder, is just nothing.
+            let _ = std::io::copy(&mut params.stdin(shell), &mut params.stdout(shell));
             return Ok(ExecutionResult::new(0));
         }
     }
@@ -1106,23 +1186,16 @@ pub(crate) async fn run_substitution_command(
     // signal ended it.
     params.is_whole_shell = parse_result.as_ref().is_ok_and(is_one_pipeline);
 
-    let source_info = shell.call_stack().current_pos_as_source_info();
+    let source_info = crate::SourceInfo {
+        source: "command substitution".to_owned(),
+        ..shell.call_stack().current_pos_as_source_info()
+    };
     let mut shell = shell.enter_text(true);
 
-    // Handle the parse result using default shell behavior.
     let signals = std::sync::Arc::clone(shell.signals());
-    let result = match parse_result {
-        Ok(_) => {
-            signals
-                .run(shell.run_string(command, &source_info, &params))
-                .await
-        }
-        Err(_) => {
-            signals
-                .run(shell.run_parsed_result(parse_result, &source_info, &params))
-                .await
-        }
-    };
+    let result = signals
+        .run(shell.run_string(command, &source_info, &params))
+        .await;
     Ok(shell.end_subshell(result, &params).await)
 }
 

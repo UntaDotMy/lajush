@@ -1919,7 +1919,7 @@ fn a_relay_stays_when_an_update_does_not_answer() {
     let vars = [("LAJUSH_RELAY", "on"), ("LAJUSH_READY_MS", "2000")];
     let mut c = Client::start_program(&program, 0, &vars, None);
     assert_eq!(mask(&c.call(json!({"command": "echo one"})).0), "one\n[exit 0 · N ms]");
-    // Another program, written later: looked at once more.
+    std::thread::sleep(Duration::from_millis(100));
     std::fs::remove_file(dir.join("lajush.exe.update")).unwrap();
     std::fs::copy(&whoami, dir.join("lajush.exe.update")).unwrap();
     std::fs::File::options().write(true).open(dir.join("lajush.exe.update")).unwrap().set_len(1).unwrap();

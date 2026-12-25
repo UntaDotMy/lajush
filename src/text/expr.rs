@@ -9,7 +9,7 @@ use num_bigint::BigInt;
 use regex_syntax::hir::{Hir, Look};
 
 use crate::builtin_io::gnu_quote;
-use crate::gnu_regex::{Syntax, parse_sed};
+use crate::gnu_regex::{Dialect, Syntax, parse_as};
 use crate::posix_match::Regex;
 use crate::tool::{Io, tool};
 use crate::utf8::Chars;
@@ -337,7 +337,7 @@ fn found(text: &Value, pattern: &Value, chars: Chars) -> Result<Value, Fault> {
     KEPT.with_borrow_mut(|kept| {
         if kept.as_ref().is_none_or(|kept| kept.pattern != pattern || kept.chars != chars) {
             *kept = None;
-            let mut parsed = parse_sed(&rawbytes::decode(&pattern), Syntax::Basic, false, false, chars)?;
+            let mut parsed = parse_as(&rawbytes::decode(&pattern), Syntax::Basic, Dialect::Loose, false, chars)?;
             let has_groups = parsed.groups > 0;
             parsed.hir = Hir::concat(vec![Hir::look(Look::Start), parsed.hir]);
             let regex = Regex::new(parsed, pattern.clone(), false, false)?;

@@ -1630,6 +1630,8 @@ impl Display for ExtendedTestExprCommand {
 pub enum UnaryPredicate {
     /// Computes if the operand is a path to an existing file.
     FileExists,
+    /// The same, written `-a`.
+    FileExistsWrittenA,
     /// Computes if the operand is a path to an existing block device file.
     FileExistsAndIsBlockSpecialFile,
     /// Computes if the operand is a path to an existing character device file.
@@ -1642,6 +1644,8 @@ pub enum UnaryPredicate {
     FileExistsAndIsSetgid,
     /// Computes if the operand is a path to an existing symbolic link.
     FileExistsAndIsSymlink,
+    /// The same, written `-L`.
+    FileExistsAndIsSymlinkWrittenL,
     /// Computes if the operand is a path to an existing file with the sticky bit set.
     FileExistsAndHasStickyBit,
     /// Computes if the operand is a path to an existing FIFO file.
@@ -1685,12 +1689,14 @@ impl Display for UnaryPredicate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::FileExists => write!(f, "-e"),
+            Self::FileExistsWrittenA => write!(f, "-a"),
             Self::FileExistsAndIsBlockSpecialFile => write!(f, "-b"),
             Self::FileExistsAndIsCharSpecialFile => write!(f, "-c"),
             Self::FileExistsAndIsDir => write!(f, "-d"),
             Self::FileExistsAndIsRegularFile => write!(f, "-f"),
             Self::FileExistsAndIsSetgid => write!(f, "-g"),
             Self::FileExistsAndIsSymlink => write!(f, "-h"),
+            Self::FileExistsAndIsSymlinkWrittenL => write!(f, "-L"),
             Self::FileExistsAndHasStickyBit => write!(f, "-k"),
             Self::FileExistsAndIsFifo => write!(f, "-p"),
             Self::FileExistsAndIsReadable => write!(f, "-r"),
@@ -1728,6 +1734,8 @@ pub enum BinaryPredicate {
     LeftFileIsOlderOrDoesNotExistWhenRightDoes,
     /// Computes if a string exactly matches a pattern.
     StringExactlyMatchesPattern,
+    /// The same, written `=`.
+    StringExactlyMatchesPatternWrittenShort,
     /// Computes if a string does not exactly match a pattern.
     StringDoesNotExactlyMatchPattern,
     /// Computes if a string matches a regular expression.
@@ -1761,6 +1769,7 @@ impl Display for BinaryPredicate {
             Self::LeftFileIsNewerOrExistsWhenRightDoesNot => write!(f, "-nt"),
             Self::LeftFileIsOlderOrDoesNotExistWhenRightDoes => write!(f, "-ot"),
             Self::StringExactlyMatchesPattern => write!(f, "=="),
+            Self::StringExactlyMatchesPatternWrittenShort => write!(f, "="),
             Self::StringDoesNotExactlyMatchPattern => write!(f, "!="),
             Self::StringMatchesRegex => write!(f, "=~"),
             Self::StringExactlyMatchesString => write!(f, "=="),

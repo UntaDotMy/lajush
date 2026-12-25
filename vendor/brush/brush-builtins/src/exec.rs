@@ -135,7 +135,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
                     Ran::Failed(exit_code, reason) => (true, exit_code, reason),
                     _ => (false, ExecutionExitCode::NotFound, "not found".to_owned()),
                 };
-                writeln!(context.stderr(), "exec: {}: {reason}", self.args[0])?;
+                writeln!(context.complaint(), "exec: {}: {reason}", self.args[0])?;
                 let options = context.shell.options();
                 if !context.shell.is_subshell()
                     && (options.interactive || options.continue_on_exec_fail)

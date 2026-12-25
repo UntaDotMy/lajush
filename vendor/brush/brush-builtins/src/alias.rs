@@ -50,7 +50,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for AliasCommand {
                     write_alias_definition(context.stdout(), alias, value, false, reusable)?;
                 } else {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{}: {alias}: not found",
                         context.command_name
                     )?;

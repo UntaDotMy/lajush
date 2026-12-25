@@ -16,10 +16,14 @@ On **Linux** a built-in takes nothing away from the system:
 |---|---|
 | `chmod`, `chown`, `ps`, `pgrep`, `pkill`, `killall` | The system's program. lajush has these on Windows only. |
 | `kill` | The shell's own, as in bash. |
-| `tar`, `zip`, `unzip`, `patch`, `xz`, `unxz`, `xzcat`, `bzip2`, `bunzip2`, `bzcat` | The program `PATH` names, when there is one: archives and patches depend on all it can do. Where there is none, as in a small container, lajush's own. |
+| `tar -c` with plain options | lajush's own, several files read at a time: the archive is GNU's to the last bit. See [`tar`](#tar). |
+| `xz` at levels 4 to 9 and with `-e` | lajush, in-process: threads look for matches while another writes, so a small file is packed by several processors too, and the file is that of `xz` 5.4 to the last bit. A file longer than a block (24 MiB at level 6) goes into several blocks at the same time, as with `xz -T`. |
+| Other `tar`, `zip`, `unzip`, `patch`, `xz`, `unxz`, `xzcat` | The program `PATH` names, when there is one: archives and patches depend on all it can do. It is started so that it works on several parts at the same time: `xz` with a thread for each processor, and `tar -z`, `tar -j` and `tar -J` with lajush as what packs, and what unpacks the first two. Where there is none, as in a small container, lajush's own. |
+| `bzip2`, `bunzip2`, `bzcat` | lajush, in-process, with several threads. The data is cut where bzip2 itself ends its blocks, so the result is the same to the last bit. The program `PATH` names for what lajush's does not know, such as `-v`. |
 | `gzip`, `gunzip`, `zcat` | lajush, in-process: it packs with several threads, each block knowing what came before it, so the result is an ordinary file no larger than GNU's. The program `PATH` names with `-l`, `-r`, `-t` or `-v`, when the variable `GZIP` is set, or when the output is a terminal. |
-| `md5sum`, `sha256sum` and the other sums, `dd`, `factor`, `numfmt`, `sleep`, `sync` and what else lajush would start itself again for | The program `PATH` names, when there is one, started at once. |
-| `cmp`, `column`, `diff`, `dos2unix`, `unix2dos`, `fd`, `file`, `grep`, `iconv`, `rg`, `stat`, `strings`, `tree`, `which`, `xargs`, `xxd` | lajush, in-process. A command line with an option it does not know goes to the system's program as it stands (`grep --color=always`, `diff -l`), before anything is read. Where there is none, it is refused with the command's own message and status. |
+| `dd`, `factor`, `numfmt`, `sync` and what else lajush would start itself again for | The program `PATH` names, when there is one, started at once. |
+| `file` | lajush, in-process, for folders, links, devices, empty files and ELF programs, in the words of `file` 5.45. For what the content of another file tells, the system's `file` with its thousands of patterns; where there is none, lajush's own words for the kinds most often met. |
+| `cmp`, `column`, `diff`, `dos2unix`, `unix2dos`, `fd`, `grep`, `iconv`, `rg`, `stat`, `strings`, `tree`, `which`, `xargs`, `xxd` | lajush, in-process. A command line with an option it does not know goes to the system's program as it stands (`grep --color=always`, `diff -l`), before anything is read. Where there is none, it is refused with the command's own message and status. |
 
 The program gets the same arguments, streams, folder and environment. To hide the system's programs from one command, give it another `PATH`: `(PATH=/nowhere; tar -tf a.tar)`.
 
@@ -49,7 +53,9 @@ A file is written beside its place and then takes it whole, so a stopped command
 | Written headers | `--mode=OCTAL`, `--owner=N`, `--group=N`, `--mtime=@SECONDS`, `--numeric-owner` |
 | Status | 0, or 2 after an error |
 
-Headers are GNU's, with `L` and `K` records for long names; pax records are read. Members are copied as they are read, never held whole. Not there: `-r`, `-u`, `-d`, `--delete`, multi-volume, sparse and incremental archives, zstd and other compressors.
+Headers are GNU's, with `L` and `K` records for long names; pax records are read. Members are copied as they are read, never held whole.
+
+On Linux lajush packs by itself when the command line holds no more than `-c`, `-f`, `-z`, `-j`, `-J`, `-v`, `-p`, `-C`, `--exclude` and names: helper threads open and read the small files ahead of the one that is written, and long files go from file to file inside the system. Order, headers, links between files, messages and statuses are those of GNU `tar` 1.35. With anything else the system's `tar` does it, where there is one. Where there is none, lajush's own does what the table says; not there: `-r`, `-u`, `-d`, `--delete`, multi-volume, sparse and incremental archives, zstd and other compressors.
 
 ## `zip` and `unzip`
 
@@ -61,7 +67,7 @@ Not there: zip64, encryption, archive comments, and methods other than stored an
 
 ## `gzip`, `xz` and `bzip2`
 
-With `gunzip`, `zcat`, `unxz`, `xzcat`, `bunzip2` and `bzcat`. All three follow GNU gzip in how they treat files: `FILE` becomes `FILE.gz` (`.xz`, `.bz2`) and back, the original goes unless `-k`, no file or `-` filters standard input. Options: `-c`, `-d`, `-k`, `-f`, `-q`, `-v`, `-t`, `-l`, `-r`, `-n`, `-N`, `-S SUF`, `-1` to `-9` and their long names. Data is read and written as it goes, never held whole. `gzip` packs with several threads, in blocks of 128 KiB that each know what comes before, so what it makes is one ordinary member that every `gunzip` reads, about as large as GNU's but not the same byte for byte. A link, or a file with other links, is left alone unless `-f`. Status: 0; 1 for an error, 2 for a warning only.
+With `gunzip`, `zcat`, `unxz`, `xzcat`, `bunzip2` and `bzcat`. All three follow GNU gzip in how they treat files: `FILE` becomes `FILE.gz` (`.xz`, `.bz2`) and back, the original goes unless `-k`, no file or `-` filters standard input. Options: `-c`, `-d`, `-k`, `-f`, `-q`, `-v`, `-t`, `-l`, `-r`, `-n`, `-N`, `-S SUF`, `-1` to `-9` and their long names. Data is read and written as it goes. `gzip` packs with several threads, in blocks of 128 KiB that each know what comes before, so what it makes is one ordinary member that every `gunzip` reads, about as large as GNU's but not the same byte for byte. `bzip2` and `xz` give the very bytes that the programs of these names give, on Windows too. `xz` takes `-0`, `-e` and `-T` as well: with `-T1` all goes into one block, with `-T0` or more threads each block tells its size, so that several can be unpacked at the same time. A block is held in memory while it is packed, and there are no more threads than a quarter of the machine's memory is enough for. A link, or a file with other links, is left alone unless `-f`. Status: 0; 1 for an error, 2 for a warning only.
 
 ## `patch`
 
@@ -154,9 +160,15 @@ Both do what GNU's do, but for this:
 - `split --filter=COMMAND` runs the command in a new lajush shell, which finds the name in `$FILE`.
 - On Windows `truncate -o` counts blocks of 4,096 bytes, as its file systems do.
 
+### How `sort` sorts
+
+What a line is compared by becomes a number (the first 15 bytes of a text, or the value for `-n` and its like), and these numbers lie beside each other and are sorted, by several threads if there are many. Only lines with the same number are looked at again, by what comes next in them. The order is GNU's.
+
 ### Searching with several threads
 
-`grep` and `rg` read many files with several threads and write what they find in the order of the files: the output is the same as with one. What is read from a pipe is searched as it comes.
+`grep` and `rg` read many files with several threads and write what they find in the order of the files: the output is the same as with one. What is read from a pipe is searched as it comes. With its output going to `/dev/null`, `grep` stops at the first line it finds in each file, as GNU's does.
+
+`find`, `ls -R` and `du` read folders ahead with helpers, and list them in the order they would have alone.
 
 ## Jobs, devices and bytes
 

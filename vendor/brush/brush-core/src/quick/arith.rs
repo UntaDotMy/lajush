@@ -98,6 +98,9 @@ impl Expr {
                 }
             }
             ArithmeticExpr::Reference(ArithmeticTarget::ArrayElement(name, subscript)) => {
+                if subscript.key.is_empty() {
+                    return None;
+                }
                 let place = part(subscript.index.as_deref()?)?;
                 let is_key = is_key(subscript);
                 Self::Element(own_name(name)?, Box::new(Index { place, is_key }))
@@ -201,6 +204,9 @@ impl Sum {
             Some(match target {
                 ArithmeticTarget::Variable(name) => Target::Variable(own_name(name)?),
                 ArithmeticTarget::ArrayElement(name, subscript) => {
+                    if subscript.key.is_empty() {
+                        return None;
+                    }
                     let place = Expr::of(subscript.index.as_deref()?, given, depth + 1)?;
                     let is_key = is_key(subscript);
                     Target::Element(own_name(name)?, Index { place, is_key })

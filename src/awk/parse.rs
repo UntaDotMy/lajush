@@ -119,13 +119,13 @@ impl Expr {
 
     /// Whether it asks no more of the record than which regular expressions match it.
     fn is_told_by_lines(&self) -> bool {
-        match self {
+        stack::with_room(|| match self {
             Expr::Regex(_) => true,
             Expr::Group(inner) | Expr::Not(inner) => inner.is_told_by_lines(),
             Expr::And(first, second) | Expr::Or(first, second) => first.is_told_by_lines() && second.is_told_by_lines(),
             Expr::Cmp(_, first, second) => [first, second].iter().all(|e| matches!(&***e, Expr::Num(_) | Expr::Str(_) | Expr::Var(_))),
             _ => false,
-        }
+        })
     }
 }
 
@@ -410,6 +410,7 @@ impl Parser {
         i
     }
 
+    /// Reads a program. @param program: gets its rules and functions.
     fn program(&mut self, program: &mut Program) -> Result<(), ParseError> {
         loop {
             while matches!(self.tok.tok, Tok::Newline | Tok::Semi) {
@@ -454,6 +455,7 @@ impl Parser {
                             Pattern::Expr(first)
                         }
                     };
+                    // @param e: an expression.
                     let is_told = |e: &Expr| e.is_told_by_lines();
                     if matches!(&pattern, Pattern::Expr(e) if is_told(e))
                         || matches!(&pattern, Pattern::Range(from, to) if is_told(from) && is_told(to))

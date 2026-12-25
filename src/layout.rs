@@ -1685,7 +1685,7 @@ mod tests {
         std::fs::write(pointer_path(&root), "v0.0.8").unwrap();
         let dead_current = root.join("current.tmp-3999999999-0");
         let dead_previous = root.join("previous.tmp-3999999999-0");
-        let live = root.join(format!("current.tmp-{}-0", std::process::id()));
+        let live = root.join(format!("current.tmp-{}-3999999999", std::process::id()));
         let unrelated = root.join("notes.tmp-3999999999-0");
         let dead_dir = root.join("current.tmp-3999999999-1");
         for path in [&dead_current, &dead_previous, &live, &unrelated] {

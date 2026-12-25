@@ -91,6 +91,20 @@ A program, subshell or job that a signal ended is told of on standard error, but
 
 `*`, `?`, `[…]` and the extended patterns stand for names as in bash: sorted by their bytes over the whole name, with the slashes of the pattern as they are written before its first special part. With `shopt -s globstar`, `**` stands for everything below a folder; it goes into no folder through a link. `GLOBIGNORE` names what to leave out, and `dotglob`, `nullglob`, `failglob`, `nocaseglob` and `globskipdots` do what bash's manual says. The names of 2,000 files take 1.6 ms (bash: 2.0).
 
+## Mistakes in a script
+
+A mistake is told of in bash's words and with the token bash names, and ends as much as it does there:
+
+- **In the syntax:** nothing of the command that holds it runs, nor anything behind it. That is also so for the command of a `$(…)`, which is read together with the line it stands in, before that line runs.
+- **In an array's elements or a subscript** (`a=(1 2`, `a[1/0]=x`): the rest of its line is left out, `$?` is 1, and the script goes on. A wrong subscript also leaves every `eval`, sourced file and trap that it stands in, and ends a program given with `-c`.
+- **In arithmetic:** the message has the expression and the part that is wrong (`1 + : syntax error: operand expected (error token is "+ ")`). A subscript that is out of range is only told of there, and its element counts as 0.
+
+Such errors never leave a command half done. The rules are in [`brush-parser/src/error.rs`](../vendor/brush/brush-parser/src/error.rs) and [`brush-core/src/error.rs`](../vendor/brush/brush-core/src/error.rs).
+
+## `set -x`
+
+A trace shows what bash's shows, to the character: a `+` for the script and one more for each `eval`, sourced file, trap or substitution that the command is in, `$PS4` expanded, the parts of `for ((…))` each time they are worked out, a test with what its words have become and with a backslash before each quoted character of a pattern, and an array as it is written.
+
 ## What differs from bash
 
 By choice:
@@ -98,8 +112,7 @@ By choice:
 - `extglob` is on from the start.
 - `bash --dump-strings`, `-D` and `--pretty-print` are refused with a message, and `--debugger` has nothing to load, as in a bash without bashdb.
 - An interactive shell (`bash -i`) reads lines as the terminal gives them, without readline's keys, and Ctrl-Z stops programs, not what runs in the shell itself.
-- Messages of the shell itself start with `error:` or the command's name, not with `bash: line 1:`. In a script file they name the file and the line, as bash's do (`build.sh: line 12: …`).
-- Associative arrays print in the order of their keys.
+- In the replies of the MCP server and of `lajush run`, messages of the shell itself start with `error:` or the command's name, which costs an agent fewer tokens than `bash: line 1:`. Started as `bash` or `sh`, they have bash's words and its name and line before them, and in a script file they name the file and the line in both (`build.sh: line 12: …`).
 - `enable -n NAME` works for each command that runs in process, such as `enable -n sort`: the system's program is run instead.
 - A loop or list in the background, such as `(sleep 5; rm x) &`, ends with `bash -c` or `lajush run`, for the shell that would go on is this process. Programs go on. In the MCP server both do.
 

@@ -1,11 +1,11 @@
 //! 64 bytes compared at once, as most x86-64 processors can.
 
 use std::arch::x86_64::{
-    __m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_min_epu8, _mm256_movemask_epi8, _mm256_or_si256, _mm256_set1_epi8,
-    _mm256_sub_epi8,
+    __m256i, _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_min_epu8, _mm256_movemask_epi8, _mm256_or_si256,
+    _mm256_set1_epi8, _mm256_sub_epi8,
 };
 
-use super::{BLOCK, Lines, MOST_RANGES, Place, Row, TAIL, Test};
+use super::{BLOCK, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, Next, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = __m256i;
@@ -22,12 +22,13 @@ fn all(byte: u8) -> Many {
     _mm256_set1_epi8(byte.cast_signed())
 }
 
-/// @param block: 64 bytes of a text.
+/// @param block: 64 bytes of a text, or more.
 #[target_feature(enable = "avx2")]
 #[inline]
 fn load(block: &[u8]) -> [Many; PARTS] {
     let block = &block[..BLOCK];
     // SAFETY: the block has twice these 32 bytes, which need not be aligned.
+    // @param number: which part of the block.
     let part = |number: usize| unsafe { _mm256_loadu_si256(block.as_ptr().add(32 * number).cast()) };
     [part(0), part(1)]
 }
@@ -37,6 +38,20 @@ fn load(block: &[u8]) -> [Many; PARTS] {
 #[inline]
 fn same(a: Many, b: Many) -> Many {
     _mm256_cmpeq_epi8(a, b)
+}
+
+/// The bits that both have. @param a: the one. @param b: the other.
+#[target_feature(enable = "avx2")]
+#[inline]
+fn both(a: Many, b: Many) -> Many {
+    _mm256_and_si256(a, b)
+}
+
+/// Whether a byte is 0xff. @param bytes: they are this or 0.
+#[target_feature(enable = "avx2")]
+#[inline]
+fn is_any(bytes: Many) -> bool {
+    _mm256_movemask_epi8(bytes) != 0
 }
 
 /// The bits of both. @param a: the one. @param b: the other.
@@ -58,6 +73,7 @@ fn within(bytes: Many, first: Many, more: Many) -> Many {
 #[target_feature(enable = "avx2")]
 #[inline]
 fn bits(parts: [Many; PARTS]) -> u64 {
+    // @param number: which part of the block.
     let part = |number: usize| u64::from(_mm256_movemask_epi8(parts[number]).cast_unsigned()) << (32 * number);
     part(0) | part(1)
 }

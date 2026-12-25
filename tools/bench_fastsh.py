@@ -18,7 +18,6 @@ from pathlib import Path
 
 MARKER = "@@LAJUSH-BENCH-END@@"
 CALL_TIMEOUT_S = 30
-# A server that says nothing for so long has hung: the slowest answer takes about 20 s.
 WARM_TIMEOUT_S = 90
 
 COMMANDS = [
@@ -204,6 +203,7 @@ class Mcp:
     """One MCP stdio server (lajush arg 'command', fastsh arg 'cmd')."""
 
     def __init__(self, exe, arg, cwd, env_extra):
+        """Starts it. @param exe: the program. @param arg: what its tool calls the command. @param cwd: where it runs. @param env_extra: variables for it."""
         env = dict(os.environ, FASTSH_NO_METRICS="1", **env_extra)
         self.arg = arg
         self.child = subprocess.Popen(
@@ -222,6 +222,7 @@ class Mcp:
         self.child.stdin.flush()
 
     def request(self, method, params):
+        """What it answers. @param method: what is asked for. @param params: with what."""
         rid = self.next_id
         self.next_id += 1
         with self.patience:
@@ -289,6 +290,7 @@ class WarmShell:
     """
 
     def __init__(self, argv, cwd, kind):
+        """Starts it. @param argv: its command line. @param cwd: where it runs. @param kind: `bash` or `pwsh`."""
         self.kind = kind  # "bash" or "pwsh"
         self.seq = 0
         self.dead = False
@@ -298,6 +300,7 @@ class WarmShell:
         self.patience = Patience(self.child)
 
     def call(self, cmd):
+        """What a command gives, and how long that took. @param cmd: it."""
         if self.dead or self.child.poll() is not None:
             self.dead = True
             raise RuntimeError("warm shell is dead")

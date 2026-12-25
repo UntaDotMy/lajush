@@ -53,20 +53,22 @@ impl Builtin<Extensions> for Kill {
     async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         let texts = crate::builtin_io::arg_texts(&self.args);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        let mut err = context.stderr();
         let (signal, targets) = match Asked::of(&texts) {
             Asked::Usage => {
-                let _ = writeln!(err, "kill: usage: {SYNOPSIS}");
+                let _ = writeln!(context.stderr(), "kill: usage: {SYNOPSIS}");
                 return Ok(ExecutionResult::new(2));
             }
             Asked::Wrong(message) => {
-                let _ = writeln!(err, "kill: {message}");
+                let _ = writeln!(context.complaint(), "kill: {message}");
                 return Ok(ExecutionResult::new(1));
             }
             Asked::List(specs) => {
                 let mut out = context.stdout();
-                let known = list(&specs, &mut out, &mut err);
-                return Ok(ExecutionResult::new(u8::from(!known)));
+                let unknown = list(&specs, &mut out);
+                for spec in &unknown {
+                    let _ = writeln!(context.complaint(), "kill: {spec}: invalid signal specification");
+                }
+                return Ok(ExecutionResult::new(u8::from(!unknown.is_empty())));
             }
             Asked::Send(signal, targets) => (signal, targets),
         };
@@ -75,7 +77,7 @@ impl Builtin<Extensions> for Kill {
             match send(context.shell, target, signal) {
                 Ok(()) => sent = true,
                 Err(why) => {
-                    let _ = writeln!(err, "kill: {why}");
+                    let _ = writeln!(context.complaint(), "kill: {why}");
                 }
             }
         }
@@ -164,9 +166,9 @@ fn name(signal: i32) -> Option<String> {
     })
 }
 
-/// Lists all signals, or names some; returns whether it knew them all.
-/// @param specs: numbers, statuses above 128 and names. @param out: gets the answers. @param err: gets what it does not know.
-fn list(specs: &[&str], out: &mut impl Write, err: &mut impl Write) -> bool {
+/// Lists all signals, or names some; returns those it does not know.
+/// @param specs: numbers, statuses above 128 and names. @param out: gets the answers.
+fn list<'a>(specs: &[&'a str], out: &mut impl Write) -> Vec<&'a str> {
     if specs.is_empty() {
         let known: Vec<_> = (1..=REAL_TIME[1]).filter_map(|n| Some((n, name(n)?))).collect();
         let mut text = String::new();
@@ -178,22 +180,21 @@ fn list(specs: &[&str], out: &mut impl Write, err: &mut impl Write) -> bool {
         }
         let _ = out.write_all(text.as_bytes());
     }
-    let mut all = true;
+    let mut unknown = Vec::new();
     for spec in specs {
         let answer = match spec.parse::<i32>() {
             Ok(0) => Some("EXIT".to_owned()),
             Ok(n) => name(if n > 128 { n - 128 } else { n }),
             Err(_) => number(spec).map(|n| n.to_string()),
         };
-        let _ = match answer {
-            Some(answer) => writeln!(out, "{answer}"),
-            None => {
-                all = false;
-                writeln!(err, "kill: {spec}: invalid signal specification")
+        match answer {
+            Some(answer) => {
+                let _ = writeln!(out, "{answer}");
             }
-        };
+            None => unknown.push(*spec),
+        }
     }
-    all
+    unknown
 }
 
 /// Sends a signal; `Err` is why not. @param shell: the shell. @param target: a process, a group as `-ID`, or a job as `%N`.

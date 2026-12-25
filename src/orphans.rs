@@ -32,7 +32,7 @@ mod linux {
     use std::time::{Duration, Instant};
     use std::{io, ptr};
 
-    use crate::job::{kill_process, process_start_time, send_signal, with_descendants};
+    use crate::job::{kill_processes, process_start_time, send_signal, with_descendants};
 
     /// The children that a part of lajush waits for, with the time each started.
     static OWN: Mutex<Option<HashMap<u32, Option<u64>>>> = Mutex::new(None);
@@ -203,10 +203,12 @@ mod linux {
                 return;
             }
             let is_late = begun.elapsed() >= TO_END;
-            for pid in with_descendants(left) {
-                if is_late {
-                    kill_process(pid);
-                } else if !asked.contains(&pid) {
+            let left = with_descendants(left);
+            if is_late {
+                kill_processes(&left);
+            }
+            for pid in left {
+                if !is_late && !asked.contains(&pid) {
                     let _may_be_gone = send_signal(pid, libc::SIGTERM.unsigned_abs());
                     asked.push(pid);
                 }
@@ -224,7 +226,7 @@ mod linux {
             if new.is_empty() {
                 return;
             }
-            with_descendants(new).into_iter().for_each(kill_process);
+            kill_processes(&with_descendants(new));
             std::thread::sleep(Duration::from_millis(2));
         }
     }

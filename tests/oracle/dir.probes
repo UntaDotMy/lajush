@@ -1,0 +1,23 @@
+dir
+dir -1
+dir -a sub
+dir -r sub
+dir -w 40
+dir -w 0
+dir -x -w 60
+dir -m
+dir -Q sub
+dir -N
+dir -b "a b.txt"
+dir --color=always sub
+dir --quoting-style=shell-escape
+dir nofile
+dir --foo
+dir -w x
+dir --sort=foo
+dir -d . sub
+dir -R sub
+dir -F sub
+mkdir e; cd e; touch "$(printf 'a\tb')" "$(printf 'c\nd')" 'x y' "it's"; dir; dir -N; dir -1; dir -C; dir -q; dir -Q; dir -m
+dir e nofile sub
+dir -l --time-style=+ -g -G sub

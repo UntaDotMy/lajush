@@ -207,6 +207,24 @@ impl Pattern {
         }
     }
 
+    /// Returns the pattern as `set -x` shows it: with a backslash before each character that is
+    /// itself only.
+    pub(crate) fn shown(&self) -> String {
+        let mut shown = String::new();
+        for piece in &self.pieces {
+            match piece {
+                PatternPiece::Pattern(text) => shown.push_str(text),
+                PatternPiece::Literal(text) => {
+                    for c in text.chars() {
+                        shown.push('\\');
+                        shown.push(c);
+                    }
+                }
+            }
+        }
+        shown
+    }
+
     /// Returns whether or not the pattern is empty.
     pub fn is_empty(&self) -> bool {
         self.pieces.iter().all(|p| p.as_str().is_empty())

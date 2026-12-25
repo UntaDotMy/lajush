@@ -1,6 +1,7 @@
 //! lajush: a fast native command runner and MCP server for AI agents, on
 //! Windows and Linux.
 
+mod ahead;
 pub mod awk;
 pub(crate) mod background;
 pub(crate) mod backtrack;
@@ -18,6 +19,7 @@ pub mod cli;
 mod clock;
 pub mod cmp;
 pub mod column;
+mod conditional;
 pub mod config;
 pub(crate) mod copy;
 pub(crate) mod core_shell;
@@ -163,6 +165,7 @@ pub mod winpath;
 pub mod worker;
 pub mod xargs;
 pub mod xxd;
+mod xz;
 pub mod zip;
 
 /// Every first argument the `lajush` CLI accepts as its own. A bundled command

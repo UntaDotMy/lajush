@@ -6,10 +6,12 @@ use std::time::Instant;
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
+use brush_core::env::{split_element, valid_reference_target};
 use brush_core::jobs::{Job, JobManager, JobState, Seen};
+use brush_core::places;
 use brush_core::sys::signal::Signal;
 use brush_core::traps::TrapSignal;
-use brush_core::variables::ShellVariable;
+use brush_core::variables::ShellValueLiteral;
 use brush_core::{ExecutionControlFlow, ExecutionResult};
 use brush_parser::ast;
 
@@ -754,7 +756,7 @@ async fn first_over(rows: &[Row]) -> usize {
 /// Says what is wrong with a command line. @param context: the running command. @param why: the reason. @param usage: how it is used.
 fn misused(context: &ExecutionContext<'_, Extensions>, why: &str, usage: &str) -> ExecutionResult {
     let name = &context.command_name;
-    let _ = writeln!(context.stderr(), "{name}: {why}\n{name}: usage: {usage}");
+    let _ = writeln!(context.complaint(), "{name}: {why}\n{name}: usage: {usage}");
     ExecutionResult::new(USAGE)
 }
 
@@ -763,13 +765,13 @@ fn named(context: &ExecutionContext<'_, Extensions>, rows: &[Row], spec: &str) -
     let name = &context.command_name;
     let found = find(rows, spec);
     if let Err(why) = &found {
-        let _ = writeln!(context.stderr(), "{name}: {why}");
+        let _ = writeln!(context.complaint(), "{name}: {why}");
     }
     let ambiguous = found.is_err();
     let found = found.ok().flatten();
     if found.is_none() && !(ambiguous && name == "wait") {
         let spec = if spec.is_empty() { "current" } else { spec };
-        let _ = writeln!(context.stderr(), "{name}: {spec}: no such job");
+        let _ = writeln!(context.complaint(), "{name}: {spec}: no such job");
     }
     found
 }
@@ -948,11 +950,13 @@ impl Wait {
             Err(why) => return Ok(misused(context, &why, SYNOPSIS)),
         };
         if let Some(name) = options.value {
-            if !is_name(name) {
-                writeln!(context.stderr(), "wait: `{name}': not a valid identifier")?;
+            if !valid_reference_target(name) {
+                writeln!(context.complaint(), "wait: `{name}': not a valid identifier")?;
                 return Ok(ExecutionResult::new(1));
             }
-            context.shell.env_mut().unset(name)?;
+            if split_element(name).is_none() {
+                context.shell.env_mut().unset(name)?;
+            }
         }
         let next = options.has('n');
         if options.rest.is_empty() && !next {
@@ -966,19 +970,19 @@ impl Wait {
                 Wanted::Job(row) if next => asked.push(row),
                 Wanted::Job(row) => {
                     if row.is_stopped() && id.starts_with('%') {
-                        writeln!(context.stderr(), "warning: wait_for_job: job {} is stopped", row.id)?;
+                        writeln!(context.complaint(), "warning: wait_for_job: job {} is stopped", row.id)?;
                     }
                     let then = if row.told.is_none() && !tells_all(context.shell) { Then::Stays } else { Then::Goes };
                     status = finish(context, row, options.value, then).await?;
                 }
                 Wanted::Beside(_) if next => {
-                    writeln!(context.stderr(), "wait: {id}: no such job")?;
+                    writeln!(context.complaint(), "wait: {id}: no such job")?;
                     status = NO_JOB;
                 }
                 Wanted::Beside(work) => {
                     work.finished().await;
                     if let Some(name) = options.value {
-                        context.shell.env_mut().set_global(name, ShellVariable::new(id.to_owned()))?;
+                        places::assign_to_word(context.shell, &context.params, name, ShellValueLiteral::Scalar((*id).to_owned())).await?;
                     }
                     status = work.outcome().0;
                 }
@@ -1017,11 +1021,6 @@ async fn first_of(shell: &mut Shell, rows: &mut [Row]) -> usize {
     first_over(rows).await
 }
 
-/// Whether a word can name a variable. @param word: the word.
-fn is_name(word: &str) -> bool {
-    !word.starts_with(|c: char| c.is_ascii_digit()) && !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
 /// What an argument of `wait` names.
 enum Wanted {
     Job(Row),
@@ -1041,7 +1040,7 @@ async fn wanted(context: &mut ExecutionContext<'_, Extensions>, id: &str) -> Wan
     }
     tidy(context.shell);
     let Some(pid) = id.parse::<i64>().ok().filter(|_| id.starts_with(|c: char| c.is_ascii_digit())) else {
-        let _ = writeln!(context.stderr(), "wait: `{id}': not a pid or valid job spec");
+        let _ = writeln!(context.complaint(), "wait: `{id}': not a pid or valid job spec");
         return Wanted::None(1);
     };
     if let Some(row) = row_with(context.shell, pid) {
@@ -1057,7 +1056,7 @@ async fn wanted(context: &mut ExecutionContext<'_, Extensions>, id: &str) -> Wan
     }
     context.shell.task_spawner().remembered(pid).map_or_else(
         || {
-            let _ = writeln!(context.stderr(), "wait: pid {pid} is not a child of this shell");
+            let _ = writeln!(context.complaint(), "wait: pid {pid} is not a child of this shell");
             Wanted::None(NO_JOB)
         },
         Wanted::Known,
@@ -1083,7 +1082,7 @@ async fn finish(
     context.shell.signals().has_waited_for_children();
     if let Some(name) = variable {
         let id = id_of(context.shell, &row).await;
-        context.shell.env_mut().set_global(name, ShellVariable::new(id.to_string()))?;
+        places::assign_to_word(context.shell, &context.params, name, ShellValueLiteral::Scalar(id.to_string())).await?;
     }
     if control {
         let rows = rows(context.shell);
@@ -1111,7 +1110,7 @@ async fn finish(
 /// Says that `wait` does not wait for a job, since it is stopped. @param context: the running command. @param row: the job.
 async fn warn_of_stopped(context: &mut ExecutionContext<'_, Extensions>, row: &Row) -> Result<(), brush_core::Error> {
     let pid = id_of(context.shell, row).await;
-    writeln!(context.stderr(), "wait: warning: job {}[{pid}] stopped", row.id)?;
+    writeln!(context.complaint(), "wait: warning: job {}[{pid}] stopped", row.id)?;
     Ok(())
 }
 
@@ -1135,13 +1134,13 @@ async fn wait_for_all(context: &mut ExecutionContext<'_, Extensions>) -> Result<
     Ok(())
 }
 
-/// Finds the job that `fg` or `bg` is asked for, or says why it cannot. @param context: the running command. @param rows: the jobs. @param spec: the job spec, or nothing for the current job.
-fn asked_for(context: &ExecutionContext<'_, Extensions>, rows: &[Row], spec: &str) -> Option<usize> {
-    if context.shell.options().enable_job_control {
-        return named(context, rows, spec);
+/// Whether the shell has job control, without which `fg` and `bg` say so. @param context: the running command.
+fn has_job_control(context: &ExecutionContext<'_, Extensions>) -> bool {
+    let has_it = context.shell.options().enable_job_control;
+    if !has_it {
+        let _ = writeln!(context.complaint(), "{}: no job control", context.command_name);
     }
-    let _ = writeln!(context.stderr(), "{}: no job control", context.command_name);
-    None
+    has_it
 }
 
 /// Has a job go on. @param shell: the shell. @param row: the job.
@@ -1171,18 +1170,21 @@ impl Builtin<Extensions> for Fg {
     async fn execute(self, mut context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         let texts = crate::builtin_io::arg_texts(&self.args);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        if !has_job_control(&context) {
+            return Ok(ExecutionResult::new(1));
+        }
         let options = match Options::read(&texts, "", None) {
             Ok(options) => options,
             Err(why) => return Ok(misused(&context, &why, "fg [job_spec]")),
         };
         let mut rows = rows(context.shell);
-        let Some(at) = asked_for(&context, &rows, options.rest.first().copied().unwrap_or_default()) else {
+        let Some(at) = named(&context, &rows, options.rest.first().copied().unwrap_or_default()) else {
             return Ok(ExecutionResult::new(1));
         };
         let mark = mark(current(&rows), at);
         let row = rows.swap_remove(at);
         if row.is_over {
-            writeln!(context.stderr(), "fg: job has terminated")?;
+            writeln!(context.complaint(), "fg: job has terminated")?;
             return Ok(ExecutionResult::new(1));
         }
         writeln!(context.stdout(), "{}", row.text)?;
@@ -1228,6 +1230,9 @@ impl Builtin<Extensions> for Bg {
     async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         let texts = crate::builtin_io::arg_texts(&self.args);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        if !has_job_control(&context) {
+            return Ok(ExecutionResult::new(1));
+        }
         let options = match Options::read(&texts, "", None) {
             Ok(options) => options,
             Err(why) => return Ok(misused(&context, &why, "bg [job_spec ...]")),
@@ -1236,19 +1241,19 @@ impl Builtin<Extensions> for Bg {
         let marks = current(&rows);
         let mut status = 0;
         for spec in if options.rest.is_empty() { &[""] } else { options.rest } {
-            let Some(at) = asked_for(&context, &rows, spec) else {
+            let Some(at) = named(&context, &rows, spec) else {
                 status = 1;
                 continue;
             };
             let row = &rows[at];
             if row.is_over {
-                writeln!(context.stderr(), "bg: job has terminated")?;
+                writeln!(context.complaint(), "bg: job has terminated")?;
                 status = 1;
             } else if row.is_stopped() {
                 go_on(context.shell, row)?;
                 writeln!(context.stdout(), "[{}]{} {} &", row.id, mark(marks, at), row.text)?;
             } else {
-                writeln!(context.stderr(), "bg: job {} already in background", row.id)?;
+                writeln!(context.complaint(), "bg: job {} already in background", row.id)?;
             }
         }
         Ok(ExecutionResult::new(status))
@@ -1279,7 +1284,7 @@ impl Builtin<Extensions> for Disown {
                     Ok(pid) if pid >= 0 => {
                         let found = with_id(context.shell, &rows, pid).await;
                         if found.is_none() {
-                            writeln!(context.stderr(), "disown: {spec}: no such job")?;
+                            writeln!(context.complaint(), "disown: {spec}: no such job")?;
                         }
                         found
                     }
@@ -1320,7 +1325,7 @@ impl Builtin<Extensions> for Logout {
     /// @param context: the running command.
     async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         if !context.shell.options().login_shell {
-            writeln!(context.stderr(), "logout: not login shell: use `exit'")?;
+            writeln!(context.complaint(), "logout: not login shell: use `exit'")?;
             return Ok(ExecutionResult::new(1));
         }
         let asked = self.args.first().and_then(|status| status.to_string().parse::<i64>().ok());
@@ -1336,10 +1341,15 @@ impl Builtin<Extensions> for Suspend {
     async fn execute(self, context: ExecutionContext<'_, Extensions>) -> Result<ExecutionResult, Self::Error> {
         let texts = crate::builtin_io::arg_texts(&self.args);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        if let Err(why) = Options::read(&texts, "f", None) {
-            return Ok(misused(&context, &why, "suspend [-f]"));
+        match Options::read(&texts, "f", None) {
+            Err(why) => return Ok(misused(&context, &why, "suspend [-f]")),
+            Ok(options) if !options.rest.is_empty() => {
+                writeln!(context.complaint(), "suspend: too many arguments")?;
+                return Ok(ExecutionResult::new(1));
+            }
+            Ok(_) => (),
         }
-        writeln!(context.stderr(), "suspend: cannot suspend: no job control")?;
+        writeln!(context.complaint(), "suspend: cannot suspend: no job control")?;
         Ok(ExecutionResult::new(1))
     }
 }

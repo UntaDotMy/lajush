@@ -1,0 +1,19 @@
+b2sum words.txt
+b2sum -l 128 words.txt
+b2sum -l 512 words.txt
+b2sum -l 8 words.txt empty.txt
+b2sum -l 0 words.txt
+b2sum -l 7 words.txt
+b2sum -l 520 words.txt
+b2sum -l x words.txt
+b2sum -l 99999999999999999999 words.txt
+b2sum --tag words.txt
+b2sum --tag -l 256 words.txt
+b2sum --tag -l 256 words.txt utf8.txt > S; b2sum -c S
+b2sum -l 256 words.txt utf8.txt > T; b2sum -c T; b2sum -c -l 256 T; b2sum -c -l 128 T
+b2sum words.txt | b2sum -c
+sed 's/256/512/' S | b2sum -c
+sed 's/256/7/' S | b2sum -c -w
+b2sum -c --ignore-missing S
+b2sum -b words.txt
+b2sum --length

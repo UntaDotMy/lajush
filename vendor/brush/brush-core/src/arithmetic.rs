@@ -4,11 +4,22 @@ use std::borrow::Cow;
 
 use crate::stack::{self, Branch};
 use crate::{ExecutionParameters, Shell, env, error, expansion, extensions, variables};
+use brush_parser::arithmetic::fault;
 use brush_parser::ast;
 
 /// Maximum recursion depth for arithmetic variable dereference chains
 /// (e.g., a=b, b=c, c=a would cycle through variable dereferences).
 const MAX_VARIABLE_DEREF_DEPTH: u32 = 1024;
+
+/// What an expression reads or assigns to though there's no such element: as in bash, that's told
+/// of and isn't an error.
+#[derive(Clone, Debug)]
+pub(crate) enum Misread {
+    /// An element under whose subscript there can be nothing.
+    Subscript(String),
+    /// Something assigned to whose name isn't one, as `a[]` isn't.
+    Name(String),
+}
 
 /// Represents an error that occurs during evaluation of an arithmetic expression.
 #[derive(Debug, thiserror::Error)]
@@ -21,16 +32,12 @@ pub enum EvalError {
     #[error("exponent less than 0")]
     NegativeExponent,
 
-    /// Failed to access an element of an array.
-    #[error("failed to access array")]
-    FailedToAccessArray,
-
     /// Failed to assign to a variable, for the reason given.
     #[error("{0}")]
     AssignmentFailed(String),
 
     /// Failed to parse an arithmetic expression.
-    #[error("{0}: syntax error in expression")]
+    #[error("{text}", text = syntax_error(.0))]
     ParseError(String),
 
     /// Error expanding an unset variable.
@@ -42,8 +49,47 @@ pub enum EvalError {
     RecursionLimitExceeded,
 
     /// An error in the expression given.
-    #[error("{0}: {1}")]
+    #[error("{text}", text = failure(.0, .1))]
     InExpression(String, Box<Self>),
+
+    /// An error in the expression of a `((…))`, a `[[…]]` or a `${…:…}`.
+    #[error("{0}: {1}")]
+    InCommand(Cow<'static, str>, Box<Self>),
+
+    /// An error in an array's subscript, which the rest of the line isn't run after.
+    #[error("{0}")]
+    InSubscript(Box<Self>),
+
+    /// The subscript that the text given starts with doesn't end.
+    #[error("bad array subscript (error token is \"{0}\")")]
+    BadSubscript(String),
+}
+
+/// Says why an expression can't be read.
+///
+/// # Arguments
+///
+/// * `expression` - The expression.
+fn syntax_error(expression: &str) -> String {
+    fault::explain(expression, fault::Failure::Syntax)
+        .unwrap_or_else(|| std::format!("{expression}: syntax error in expression"))
+}
+
+/// Says what an expression failed at.
+///
+/// # Arguments
+///
+/// * `expression` - The expression.
+/// * `error` - What went wrong.
+fn failure(expression: &str, error: &EvalError) -> String {
+    let failure = match error {
+        EvalError::DivideByZero => Some(fault::Failure::Division),
+        EvalError::NegativeExponent => Some(fault::Failure::Exponent),
+        _ => None,
+    };
+    failure
+        .and_then(|failure| fault::explain(expression, failure))
+        .unwrap_or_else(|| std::format!("{expression}: {error}"))
 }
 
 impl EvalError {
@@ -55,11 +101,42 @@ impl EvalError {
     #[must_use]
     pub fn within(self, expression: &str) -> Self {
         match self {
-            Self::DivideByZero | Self::NegativeExponent | Self::RecursionLimitExceeded => {
-                Self::InExpression(expression.trim().to_owned(), Box::new(self))
+            Self::DivideByZero
+            | Self::NegativeExponent
+            | Self::RecursionLimitExceeded
+            | Self::BadSubscript(_) => {
+                Self::InExpression(without_blanks(expression).to_owned(), Box::new(self))
             }
             _ => self,
         }
+    }
+}
+
+/// Has an error in an expression say in which command it is, as bash does for a `((…))`.
+///
+/// # Arguments
+///
+/// * `command` - What bash calls the command.
+/// * `error` - The error.
+pub(crate) fn in_command(
+    command: impl Into<Cow<'static, str>>,
+    error: error::Error,
+) -> error::Error {
+    match error.into_eval_error() {
+        Ok(error) => EvalError::InCommand(command.into(), Box::new(error)).into(),
+        Err(error) => error,
+    }
+}
+
+/// Has an error in an expression be one in a subscript.
+///
+/// # Arguments
+///
+/// * `error` - The error.
+pub(crate) fn in_subscript(error: error::Error) -> error::Error {
+    match error.into_eval_error() {
+        Ok(error) => EvalError::InSubscript(Box::new(error)).into(),
+        Err(error) => error,
     }
 }
 
@@ -104,26 +181,74 @@ pub(crate) async fn expand_and_eval(
     trace_if_needed: bool,
 ) -> Result<i64, error::Error> {
     // Per documentation, first shell-expand it.
-    let options = expansion::ExpanderOptions {
-        kind: expansion::WordKind::ArithmeticExpression,
-        ..Default::default()
-    };
-    let text = expansion::basic_expand_word_with_options(shell, params, expr, &options).await?;
+    let text = expand(shell, params, expr).await?;
 
     // Now parse.
     let expr = brush_parser::arithmetic::parse(&text)
-        .map_err(|_err| EvalError::ParseError(text.trim().to_owned()))?;
+        .map_err(|_err| EvalError::ParseError(without_blanks(&text).to_owned()))?;
 
     // Trace if applicable.
     if trace_if_needed && shell.options().print_commands_and_arguments {
         shell
-            .trace_command(params, std::format!("(( {expr} ))"))
+            .trace_command(params, std::format!("(( {text} ))"))
             .await;
     }
 
     // Now evaluate.
-    let value = expr.eval(shell).map_err(|err| err.within(&text))?;
-    Ok(value)
+    let value = expr.eval(shell);
+    shell.tell_of_misread_elements(params, trace_if_needed.then_some("(("));
+    Ok(value.map_err(|err| err.within(&text))?)
+}
+
+/// Expands an arithmetic expression, without evaluating it.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that it's of.
+/// * `expression` - The expression.
+pub(crate) async fn expand(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    expression: &str,
+) -> Result<String, error::Error> {
+    let options = expansion::ExpanderOptions {
+        kind: expansion::WordKind::ArithmeticExpression,
+        ..Default::default()
+    };
+    expansion::basic_expand_word_with_options(shell, params, expression, &options).await
+}
+
+/// Evaluates an expression that the shell has expanded as a word: only what's in subscripts is
+/// expanded still.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that evaluates it.
+/// * `command` - That command's name, if it's one for expressions.
+/// * `expression` - The expression.
+pub async fn evaluate_expanded(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    command: Option<&str>,
+    expression: &str,
+) -> Result<i64, error::Error> {
+    let text = expand_subscripts(shell, params, expression).await?;
+    let parsed = brush_parser::arithmetic::parse(&text)
+        .map_err(|_err| EvalError::ParseError(without_blanks(&text).to_owned()))?;
+    let value = parsed.eval(shell);
+    shell.tell_of_misread_elements(params, command);
+    Ok(value.map_err(|error| error.within(&text))?)
+}
+
+/// Returns an expression as messages show it: without the blanks that it starts with.
+///
+/// # Arguments
+///
+/// * `expression` - The expression.
+fn without_blanks(expression: &str) -> &str {
+    expression.trim_start_matches([' ', '\t'])
 }
 
 /// Expands the subscripts in an expression that no shell expansion has reached, as in
@@ -169,7 +294,12 @@ pub async fn expand_subscripts<'a>(
         if let Some((end, _)) = end.filter(|_| !name.is_empty() && !is_expanded)
             && let Some((key, behind)) = after.split_at_checked(end)
         {
-            expanded.push_str(&expansion::basic_expand_word(shell, params, key).await?);
+            let key = if is_key {
+                expansion::basic_expand_word(shell, params, key).await?
+            } else {
+                expand(shell, params, key).await?
+            };
+            expanded.push_str(&key);
             rest = behind;
         }
     }
@@ -293,6 +423,15 @@ fn deref_lvalue(
 struct Located<'a> {
     name: Cow<'a, str>,
     key: Option<String>,
+    /// The subscript as written, if there's one.
+    written: Cow<'a, str>,
+}
+
+impl Located<'_> {
+    /// Returns what the expression calls it.
+    fn to_name(&self) -> String {
+        std::format!("{}[{}]", self.name, self.written)
+    }
 }
 
 /// Works out what a variable or an array's element in an expression is.
@@ -313,12 +452,14 @@ fn locate<'a>(
                 return Ok(Located {
                     name: name.into(),
                     key: None,
+                    written: Cow::Borrowed(""),
                 });
             }
             let env::Reached::Element(array, given) = shell.env().follow(name) else {
                 return Ok(Located {
                     name: name.into(),
                     key: None,
+                    written: Cow::Borrowed(""),
                 });
             };
 
@@ -332,11 +473,13 @@ fn locate<'a>(
             Ok(Located {
                 key: Some(evaluate_key(shell, &array, &subscript, depth)?),
                 name: array.into(),
+                written: subscript.key.into(),
             })
         }
         ast::ArithmeticTarget::ArrayElement(name, subscript) => Ok(Located {
             key: Some(evaluate_key(shell, name, subscript, depth)?),
             name: name.into(),
+            written: subscript.key.as_str().into(),
         }),
     }
 }
@@ -375,6 +518,39 @@ fn expand_names(shell: &Shell<impl extensions::ShellExtensions>, subscript: &str
     expanded
 }
 
+/// Expands the variables in the subscripts of an expression that a variable holds, and takes the
+/// double quotes there away.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `expression` - The expression.
+fn expand_within_brackets(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    expression: &str,
+) -> String {
+    let mut expanded = String::with_capacity(expression.len());
+    let mut rest = expression;
+    while let Some((before, after)) = rest.split_once('[') {
+        expanded.push_str(before);
+        expanded.push('[');
+        let mut depth = 1_usize;
+        let end = after.find(|c: char| {
+            match c {
+                '[' => depth += 1,
+                ']' => depth -= 1,
+                _ => (),
+            }
+            depth == 0
+        });
+        let (subscript, behind) = after.split_at(end.unwrap_or(after.len()));
+        expanded.push_str(&expand_names(shell, subscript).replace('"', ""));
+        rest = behind;
+    }
+    expanded.push_str(rest);
+    expanded
+}
+
 /// Works out which element of an array a subscript is about.
 ///
 /// # Arguments
@@ -389,19 +565,23 @@ fn evaluate_key(
     subscript: &ast::ArithmeticSubscript,
     depth: u32,
 ) -> Result<String, EvalError> {
-    if shell
-        .env()
-        .get(array)
-        .is_some_and(|(_, var)| var.value().is_associative_array())
-    {
+    if matches!(subscript.key.as_str(), "" | "@" | "*") || crate::places::is_keyed(shell, array) {
         return Ok(subscript.key.clone());
     }
 
     let index = subscript
         .index
         .as_ref()
-        .ok_or_else(|| EvalError::ParseError(subscript.key.clone()))?;
-    Ok(evaluate(index, shell, depth)?.to_string())
+        .ok_or_else(|| EvalError::ParseError(without_blanks(&subscript.key).to_owned()));
+    let value = index.and_then(|index| {
+        let value = evaluate(index, shell, depth);
+        value.map_err(|error| error.within(&subscript.key))
+    });
+    match value {
+        Ok(value) => Ok(value.to_string()),
+        Err(error @ EvalError::InSubscript(_)) => Err(error),
+        Err(error) => Err(EvalError::InSubscript(Box::new(error))),
+    }
 }
 
 /// Evaluates a variable or an array's element.
@@ -418,12 +598,45 @@ fn read(
 ) -> Result<i64, EvalError> {
     let value_str: Cow<'_, str> = match &place.key {
         None => get_var_value(shell, &place.name)?,
-        Some(key) => shell
-            .env()
-            .get(&place.name)
-            .map_or_else(|| Ok(None), |(_, v)| v.value().get_at(key, shell))
-            .map_err(|_err| EvalError::FailedToAccessArray)?
-            .unwrap_or(Cow::Borrowed("")),
+        Some(key) if key.is_empty() => {
+            // As bash does, once for its value and once for its type.
+            for _ in 0..2 {
+                let misread = Misread::Subscript(place.to_name());
+                shell.misread_elements.push(misread);
+            }
+            return Ok(0);
+        }
+        Some(key)
+            if matches!(key.as_str(), "@" | "*")
+                && !crate::places::is_keyed(shell, &place.name) =>
+        {
+            let misread = Misread::Subscript(place.to_name());
+            shell.misread_elements.push(misread);
+            return Ok(0);
+        }
+        Some(key) => {
+            // Nothing is there either if it's counted from the end of what isn't an array.
+            let is_counted_back = key.starts_with('-');
+            let var = shell.env().get(&place.name).map(|(_, var)| var.value());
+            let element = match var {
+                Some(value) if value.is_array() || !is_counted_back => {
+                    value.get_at(key, shell).ok()
+                }
+                _ if is_counted_back => None,
+                _ => Some(None),
+            };
+            let Some(element) = element else {
+                let misread = Misread::Subscript(place.name.to_string());
+                shell.misread_elements.push(misread);
+                return Ok(0);
+            };
+            element.unwrap_or(Cow::Borrowed(""))
+        }
+    };
+    let value_str = if value_str.contains('[') && value_str.contains(['$', '"']) {
+        Cow::Owned(expand_within_brackets(shell, &value_str))
+    } else {
+        value_str
     };
 
     let parsed_value = brush_parser::arithmetic::parse(value_str.as_ref())
@@ -441,7 +654,8 @@ fn read(
         return Err(EvalError::RecursionLimitExceeded);
     }
 
-    evaluate(&parsed_value, shell, new_depth)
+    let text = value_str.into_owned();
+    evaluate(&parsed_value, shell, new_depth).map_err(|error| error.within(&text))
 }
 
 fn apply_unary_op(
@@ -600,16 +814,39 @@ fn assign(
     place: Located<'_>,
     value: i64,
 ) -> Result<i64, EvalError> {
+    // As in bash, what can't be assigned to is told of, and the value is still that of the
+    // assignment.
+    if place.key.as_ref().is_some_and(String::is_empty) {
+        shell.misread_elements.push(Misread::Name(place.to_name()));
+        return Ok(value);
+    }
+    if matches!(place.key.as_deref(), Some("@" | "*"))
+        && !crate::places::is_keyed(shell, &place.name)
+    {
+        let misread = Misread::Subscript(place.to_name());
+        shell.misread_elements.push(misread);
+        return Ok(value);
+    }
+    let element = (place.key.as_ref())
+        .is_some_and(|key| key.starts_with('-'))
+        .then(|| place.to_name());
     let name = place.name.into_owned();
     let assigned = if let Some(key) = place.key {
-        shell.env_mut().update_or_add_array_element(
+        let assigned = shell.env_mut().update_or_add_array_element(
             name,
             key,
             value.to_string(),
             |_| Ok(()),
             env::EnvironmentLookup::Anywhere,
             env::EnvironmentScope::Global,
-        )
+        );
+        if let (Err(error), Some(element)) = (&assigned, element)
+            && matches!(error.kind(), error::ErrorKind::BadArraySubscript(_))
+        {
+            shell.misread_elements.push(Misread::Subscript(element));
+            return Ok(value);
+        }
+        assigned
     } else {
         shell.env_mut().update_or_add(
             name,

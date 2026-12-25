@@ -461,7 +461,7 @@ fn add(digits: &mut Vec<u8>, step: u64) {
     }
 }
 
-/// seq's `seq_fast`: whole numbers from `first` by `step`.
+/// seq's `seq_fast`: whole numbers from `first` by `step`. @param out: where to. @param first: the first number, as text. @param last: the last, if there is one. @param step: how much each is more than the one before. @param separator: what stands between two.
 fn fast(out: &mut impl Write, first: &[u8], last: Option<&[u8]>, step: u64, separator: u8) -> io::Result<()> {
     let trim = |d: &[u8]| {
         let zeros = d.iter().take_while(|&&b| b == b'0').count().min(d.len() - 1);
@@ -502,7 +502,7 @@ const PAIRS: [[u8; 2]; 100] = {
 };
 
 impl Even {
-    /// The sequence, if it is one. @param given: the first number, the step and the last one, as they were written. @param format: how each is to be written. @param separator: what stands between two.
+    /// The sequence, if it is one. With six digits `%g` writes no larger number whole, and on the way down to 0 with decimals the last number may come out as a `-0`. @param given: the first number, the step and the last one, as they were written. @param format: how each is to be written. @param separator: what stands between two.
     fn new(given: [&str; 3], format: &Format, separator: &str) -> Option<Self> {
         let Conversion { width, precision, .. } = format.spec;
         let is_plain = format.spec == Conversion { width, precision, zero: format.spec.zero, ..Default::default() };
@@ -515,7 +515,6 @@ impl Even {
             return None;
         }
         let [(is_negative, first), (is_down, step), (is_below, last)] = given.map(|text| counted(text, decimals).unwrap_or((true, 0)));
-        // With six digits `%g` writes no larger number whole. On the way down to 0 with decimals the last number may come out as a `-0`.
         let is_large = format.conv == 'g' && first.max(last) >= 1_000_000;
         if is_negative || is_below || step == 0 || is_large || is_down && last == 0 && decimals > 0 {
             return None;
@@ -528,13 +527,12 @@ impl Even {
         Some(Self { first, last, step, is_down, width, decimals, around })
     }
 
-    /// How many numbers after one are written with the same digits before the last four. @param number: that one. @param digits: how many it is written with.
+    /// How many numbers after one are written with the same digits before the last four. On the way down a number may get a digit less. @param number: that one. @param digits: how many it is written with.
     fn more_like(&self, number: u64, digits: usize) -> u64 {
         let low = number % 10_000;
         if !self.is_down {
             return (9_999 - low).min(self.last - number) / self.step;
         }
-        // On the way down a number may get a digit less.
         let least = if digits > self.width { 10u64.pow(digits as u32 - 1) } else { 0 };
         low.min(number - self.last.max(least)) / self.step
     }
@@ -544,6 +542,7 @@ impl Even {
     fn write(&self, out: &mut impl Write, separator: &[u8]) -> io::Result<()> {
         /// Room for a number, what stands around it and a separator.
         const ROOM: usize = 64;
+        // @param number: a number.
         let is_past = |number: u64| if self.is_down { number < self.last } else { number > self.last };
         if is_past(self.first) {
             return Ok(());
@@ -551,14 +550,13 @@ impl Even {
         let [before, behind] = &self.around;
         let between = [behind, separator, before].concat();
         let mut buf = vec![0; CHUNK + 2 * ROOM];
-        // What ends the number before the first one is left out.
         let (mut start, mut at, mut number) = (behind.len() + separator.len(), 0, self.first);
         let mut like = [0; ROOM];
         like[..between.len()].copy_from_slice(&between);
         loop {
             let digits = (number.checked_ilog10().unwrap_or(0) as usize + 1).max(self.width);
             let size = between.len() + digits + usize::from(self.decimals > 0);
-            // Where a digit stands, counted from the last one.
+            // @param digit: which digit, counted from the last one.
             let place = |digit: usize| size - 1 - digit - usize::from(self.decimals > 0 && digit >= self.decimals);
             if self.decimals > 0 {
                 like[size - 1 - self.decimals] = b'.';
@@ -568,7 +566,6 @@ impl Even {
                 like[place(digit)] = b'0' + (left % 10) as u8;
                 left /= 10;
             }
-            // Short numbers do not all have as many digits.
             let more = if digits < 4 { 0 } else { self.more_like(number, digits) };
             let last_four = if digits < 4 { [0; 4] } else { [place(3), place(2), place(1), place(0)] };
             let are_together = last_four[0] + 3 == last_four[3];

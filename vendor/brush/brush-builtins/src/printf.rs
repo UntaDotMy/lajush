@@ -171,7 +171,7 @@ fn invalid_identifier(
 ) -> Result<(), std::io::Error> {
     let command = &context.command_name;
     writeln!(
-        context.stderr(),
+        context.complaint(),
         "{command}: `{word}': not a valid identifier"
     )
 }
@@ -326,7 +326,8 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'_, 'a, SE> {
             self.write_out()?;
         }
         let command = self.command;
-        writeln!(self.params.stderr(self.shell), "{command}: {message}")?;
+        self.shell
+            .complain(self.params, None, format_args!("{command}: {message}"));
         Ok(())
     }
 

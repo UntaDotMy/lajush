@@ -1,0 +1,41 @@
+sha224sum words.txt
+sha224sum words.txt utf8.txt empty.txt all.bin
+sha224sum < words.txt
+sha224sum - < words.txt
+sha224sum -b words.txt
+sha224sum -t words.txt
+sha224sum --tag words.txt
+sha224sum --tag -b words.txt
+sha224sum --tag -t words.txt
+sha224sum -z words.txt | od -c | tail -n 2
+sha224sum nofile words.txt
+sha224sum sub words.txt
+sha224sum "a b.txt"
+cp words.txt 'x\y'; sha224sum 'x\y'; sha224sum --tag 'x\y'; sha224sum -z 'x\y' | od -c | tail -n 2; sha224sum 'x\y' | sha224sum -c
+cp words.txt "$(printf 'n\nl')"; sha224sum n*l; sha224sum n*l | sha224sum -c; sha224sum --tag n*l | sha224sum -c
+sha224sum words.txt utf8.txt > S; sha224sum -c S; sha224sum --check S; sha224sum -c < S; sha224sum -c --quiet S; sha224sum -c --status S; echo $?
+sha224sum --tag words.txt utf8.txt > T; sha224sum -c T; sha224sum -c -w T
+sha224sum -b words.txt | sha224sum -c
+sed 's/^./0/;s/^\(.\)./\11/' S > B; sha224sum -c B; sha224sum -c --quiet B; sha224sum -c --status B; echo $?; sha224sum -c -w B
+(cat S; echo nonsense; echo; echo '# note') > M; sha224sum -c M; sha224sum -c -w M; sha224sum -c --strict M; echo $?; sha224sum -c --status M; echo $?
+sed 's/words/nowhere/' S > N; sha224sum -c N; sha224sum -c --ignore-missing N; sha224sum -c --quiet N; sha224sum -c --status N; echo $?
+sed 's/words/nowhere/;s/utf8/neither/' S > O; sha224sum -c --ignore-missing O; sha224sum -c --ignore-missing --status O; echo $?
+echo nonsense > P; sha224sum -c P; sha224sum -c --status P; echo $?; sha224sum -c empty.txt
+sha224sum -c S B M; echo $?
+sha224sum -c nofile
+sha224sum -c sub
+sha224sum --quiet words.txt
+sha224sum --status words.txt
+sha224sum --strict words.txt
+sha224sum -w words.txt
+sha224sum --ignore-missing words.txt
+sha224sum -c --tag S
+sha224sum -c -b S
+sha224sum -c -t S
+sha224sum -c -z S
+sha224sum --foo
+sha224sum -x
+sed 's/$/\r/' S > R; sha224sum -c R
+tr a-f A-F < S > U; sha224sum -c U
+sed 's/  / /' S > V; sha224sum -c V
+sed 's/^/ /' S > X; sha224sum -c X

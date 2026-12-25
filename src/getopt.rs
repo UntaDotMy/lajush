@@ -134,25 +134,38 @@ impl Stop {
     }
 }
 
-/// `option`'s `value` looked up in `table` as GNU's argmatch does: a name or
-/// a prefix of names that all mean the same. The error lists every valid
-/// name, synonyms (neighbours with the same meaning) on one line.
+/// `option`'s `value` looked up in `table` as GNU's argmatch does: a name or a prefix of names that all mean the same. The error lists every valid name, synonyms (neighbours with the same meaning) on one line. @param option: its name. @param value: what was given for it. @param table: the names, each with what it means.
 pub(crate) fn argmatch<T: Copy + PartialEq>(option: &str, value: &str, table: &[(&str, T)]) -> Result<T, String> {
     if let Some(&(_, found)) = table.iter().find(|(name, _)| *name == value) {
         return Ok(found);
     }
+    match_name(option, value, table)
+}
+
+/// As [`argmatch`], for a table whose names have to be written out. @param option: the option. @param value: what is given for it. @param table: the names.
+pub(crate) fn argmatch_exact<T: Copy + PartialEq>(option: &str, value: &str, table: &[(&str, T)]) -> Result<T, String> {
+    table.iter().find(|(name, _)| *name == value).map(|&(_, found)| found).ok_or_else(|| no_match("invalid", option, value, table))
+}
+
+/// @param option: the option. @param value: a part of a name. @param table: the names.
+fn match_name<T: Copy + PartialEq>(option: &str, value: &str, table: &[(&str, T)]) -> Result<T, String> {
     let mut matches = table.iter().filter(|(name, _)| name.starts_with(value)).map(|&(_, t)| t);
     let problem = match matches.next() {
         Some(first) if matches.all(|t| t == first) => return Ok(first),
         Some(_) => "ambiguous",
         None => "invalid",
     };
+    Err(no_match(problem, option, value, table))
+}
+
+/// What is said of a value that is no name. @param problem: what is wrong with it. @param option: the option. @param value: the value. @param table: the names.
+fn no_match<T: PartialEq>(problem: &str, option: &str, value: &str, table: &[(&str, T)]) -> String {
     let mut valid = String::new();
     for (i, (name, t)) in table.iter().enumerate() {
         let synonym = i > 0 && table[i - 1].1 == *t;
         valid.push_str(&if synonym { format!(", '{name}'") } else { format!("\n  - '{name}'") });
     }
-    Err(format!("{problem} argument '{value}' for '{option}'\nValid arguments are:{valid}"))
+    format!("{problem} argument '{value}' for '{option}'\nValid arguments are:{valid}")
 }
 
 /// @param args: arguments. @param spec: option spec. @param items: scanned items.

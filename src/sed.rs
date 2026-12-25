@@ -915,8 +915,7 @@ impl Reader {
         self.pos < self.end || self.fill()
     }
 
-    /// Adds the next line to `out`, without its separator; `Some(chomped)`,
-    /// or `None` at the end.
+    /// Adds the next line to `out`, without its separator; `Some(chomped)`, or `None` at the end. @param delim: what ends a line. @param out: gets it.
     fn read_line(&mut self, delim: u8, out: &mut Vec<u8>) -> io::Result<Option<bool>> {
         if let Some(e) = self.error.take() {
             return Err(e);
@@ -1110,6 +1109,7 @@ struct Editor<'h> {
 }
 
 impl<'h> Editor<'h> {
+    /// An editor with nothing read yet. @param host: what it runs in. @param stdout: where the output goes. @param stderr: where messages go.
     fn new(host: &'h Host<'h>, stdout: Box<dyn Write>, stderr: Box<dyn Write>) -> Editor<'h> {
         let posix = if (host.env)("POSIXLY_CORRECT").is_some() { Posix::Correct } else { Posix::Extended };
         Editor {
@@ -1953,7 +1953,7 @@ impl<'h> Editor<'h> {
         Ok(status)
     }
 
-    /// What tells the lines for which the script does nothing, if anything does.
+    /// What tells the lines for which the script does nothing, if anything does. A block is stored as a jump, and an empty pattern stands for the one that was used last.
     fn find_idle(&self) -> Option<Idle> {
         if self.o.debug || self.o.unbuffered || self.o.delim != b'\n' {
             return None;
@@ -1961,11 +1961,9 @@ impl<'h> Editor<'h> {
         let (mut watched, mut patterns, mut pc) = (vec![], vec![], 0);
         while let Some(cmd) = self.cmds.get(pc) {
             let is_block = matches!(cmd.op, Op::Block(_));
-            // A block is stored as one that is jumped over.
             if cmd.a1.is_some() && cmd.bang != is_block {
                 return None;
             }
-            // An empty pattern stands for the one that was used last.
             if [cmd.a1, cmd.a2].into_iter().flatten().any(|address| matches!(address.kind, AddrKind::Regex(None))) {
                 return None;
             }
@@ -1987,7 +1985,7 @@ impl<'h> Editor<'h> {
                 _ => pc + 1,
             };
         }
-        // What a watched command holds may need the pattern that was used last too.
+        // @param cmd: a command.
         let is_last = |cmd: &Cmd| matches!(&cmd.op, Op::Subst(subst) if subst.regex.is_none());
         if self.cmds.iter().any(is_last) {
             return None;
@@ -1996,7 +1994,7 @@ impl<'h> Editor<'h> {
         Some(Idle { watched, lines })
     }
 
-    /// The next line a watched command does something for by its number, if no pattern finds one before. @param idle: what is watched.
+    /// The next line a watched command does something for by its number, if no pattern finds one before. The last line of the input that is read is never gone over. @param idle: what is watched.
     fn next_by_number(&self, idle: &Idle) -> i64 {
         let line = self.input.line_number;
         let next = idle.watched.iter().map(|&pc| {
@@ -2008,7 +2006,6 @@ impl<'h> Editor<'h> {
                 Some(AddrKind::Num(only)) if only > line => only,
                 Some(AddrKind::NumMod(first, _)) if first > line => first,
                 Some(AddrKind::NumMod(first, step)) => line + step - (line - first) % step,
-                // The last line that was read is never gone over.
                 _ => i64::MAX,
             }
         });

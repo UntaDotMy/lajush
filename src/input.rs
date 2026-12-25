@@ -19,7 +19,11 @@ pub(crate) struct Source {
 impl Source {
     /// Opens a file; a folder is an error of the kind `IsADirectory`. @param path: where it is.
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        let file = open(path)?;
+        Self::of(open(path)?)
+    }
+
+    /// Reads a file that is open; a folder is an error here too. @param file: it.
+    pub(crate) fn of(file: File) -> io::Result<Self> {
         let meta = file.metadata()?;
         if meta.is_dir() { Err(folder()) } else { Ok(Self { file, meta, passed: 0, ended: false }) }
     }
@@ -75,7 +79,33 @@ fn folder() -> io::Error {
 
 /// Opens a file to read it; where it is a folder, that is what is said of it, on Windows too. @param path: where it is.
 pub(crate) fn open(path: &Path) -> io::Result<File> {
-    File::open(path).about_file(path)
+    opened(path).about_file(path)
+}
+
+/// Opens a file with one question to the system, where the C library's own way asks two. @param path: where it is.
+#[cfg(target_os = "linux")]
+fn opened(path: &Path) -> io::Result<File> {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    loop {
+        // SAFETY: the name ends with a zero byte.
+        let file = unsafe { libc::openat(libc::AT_FDCWD, name.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        if file >= 0 {
+            // SAFETY: the system just gave this descriptor, which nobody else has.
+            return Ok(unsafe { File::from_raw_fd(file) });
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
+/// Opens a file. @param path: where it is.
+#[cfg(not(target_os = "linux"))]
+fn opened(path: &Path) -> io::Result<File> {
+    File::open(path)
 }
 
 thread_local! {

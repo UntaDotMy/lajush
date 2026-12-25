@@ -451,7 +451,7 @@ extern "C" fn out_of_time(_signal: libc::c_int, _info: *const libc::siginfo_t) {
 }
 
 /// Runs this program anew in this process, from a signal's handler. @param args: its name and arguments, with nothing after them.
-fn become_itself(args: &[*const libc::c_char]) {
+fn become_itself(args: &[*const libc::c_char]) -> ! {
     let nothing = [std::ptr::null()];
     // SAFETY: both calls may be made from a handler, and the lists end as they must.
     unsafe {
@@ -581,10 +581,14 @@ fn end_with(parent: libc::pid_t) {
     }
 }
 
-/// Puts this program in its own place to end the session, which cannot be done from here: a thread that was interrupted may hold any lock. Every thread of the shell is over with it, so that none takes a next step.
-/// @param _signal: [`PARENT_GONE`]. @param _info: who sent it.
+/// Ends the session as [`end_session`] does. @param _signal: [`PARENT_GONE`]. @param _info: who sent it.
 extern "C" fn parent_gone(_signal: libc::c_int, _info: *const libc::siginfo_t) {
-    become_itself(&[c"lajush".as_ptr(), c"--to-lajush-itself".as_ptr(), c"end-session".as_ptr(), std::ptr::null()]);
+    end_session();
+}
+
+/// Puts this program in its own place to end the session this process is in, which cannot be done from here: a thread that was interrupted may hold any lock. Every thread of the shell is over with it, so that none takes a next step.
+pub(crate) fn end_session() -> ! {
+    become_itself(&[c"lajush".as_ptr(), c"--to-lajush-itself".as_ptr(), c"end-session".as_ptr(), std::ptr::null()])
 }
 
 #[cfg(test)]

@@ -5,9 +5,12 @@ use std::io::{self, Cursor, PipeWriter, Read, Seek, SeekFrom, Write};
 
 use memchr::{memchr, memchr_iter, memrchr};
 
+use crate::ahead::parts::{Parts, while_read};
 use crate::builtin_io::{About, Failure, gnu_quote, maybe_quote, os_error_text, quote, read_some};
 use crate::count::{Wrong, decimal};
 use crate::getopt::{Item, Spec, scan_with_origins};
+use crate::input::Source;
+use crate::line_search::lines_until;
 use crate::popen::Running;
 use crate::text::{Stop, open, status_of};
 use crate::tool::{Io, broken_pipe, tool};
@@ -356,9 +359,23 @@ fn cut(io: &mut Io, o: &Options, names: Names, input: &str) -> Result<u8, Stop> 
     let id = id.or_else(|| same_file::Handle::from_path((io.followed)(input)).ok().filter(|_| input != "-"));
     let mut to = Pieces { io, o, names, id, now: None };
     match o.way {
-        Way::Lines(count) => by_lines(&mut to, input, &mut *from, count)?,
-        Way::Bytes(size) => by_bytes(&mut to, input, &mut *from, size)?,
-        Way::LineBytes(size) => by_line_bytes(&mut to, input, &mut *from, size)?,
+        Way::Lines(_) | Way::Bytes(_) | Way::LineBytes(_) => {
+            let is_named = input != "-" && to.io.device(input).is_none();
+            let source = if is_named { Source::open(&(to.io.followed)(input)).ok() } else { None };
+            // @param to: where the pieces go. @param from: the input.
+            let go = |to: &mut Pieces<'_, '_>, from: &mut Input<'_>| match o.way {
+                Way::Lines(count) => by_lines(to, from, count),
+                Way::Bytes(size) => by_bytes(to, from, size),
+                Way::LineBytes(size) => by_line_bytes(to, from, size),
+                Way::Pieces(..) => Ok(()),
+            };
+            let done = source
+                .and_then(|source| while_read(source, |parts| go(&mut to, &mut Input { name: input, from: From::Parts(parts) })).ok());
+            match done {
+                Some(done) => done?,
+                None => go(&mut to, &mut Input { name: input, from: From::Reader(&mut *from, vec![0; ROOM]) })?,
+            }
+        }
         Way::Pieces(Cut::Turns, count, only) => in_turns(&mut to, input, &mut *from, count, only)?,
         Way::Pieces(cut, count, only) => {
             let (mut all, size) = to.sized(input, from)?;
@@ -371,6 +388,33 @@ fn cut(io: &mut Io, o: &Options, names: Names, input: &str) -> Result<u8, Stop> 
     }
     to.close()?;
     Ok(0)
+}
+
+/// What is cut into pieces as it comes.
+struct Input<'a> {
+    name: &'a str,
+    from: From<'a>,
+}
+
+/// Where that comes from.
+enum From<'a> {
+    Reader(&'a mut dyn Read, Vec<u8>),
+    /// Another thread, which reads it.
+    Parts(&'a mut Parts),
+}
+
+impl Input<'_> {
+    /// The next of it; nothing at its end. @param to: is told what is wrong with it.
+    fn next(&mut self, to: &mut Pieces<'_, '_>) -> Result<&[u8], Stop> {
+        let read = match &mut self.from {
+            From::Reader(from, room) => {
+                let got = to.read(self.name, *from, room)?;
+                return Ok(&room[..got]);
+            }
+            From::Parts(parts) => parts.next(),
+        };
+        read.or_else(|e| to.fail_at(self.name, &e))
+    }
 }
 
 /// What a piece is written to.
@@ -572,47 +616,51 @@ fn nameless(io: &Io) -> io::Result<File> {
     Ok(file)
 }
 
-/// Pieces of so many lines. @param to: where they go. @param input: the input's name. @param from: it. @param count: how many lines.
-fn by_lines(to: &mut Pieces<'_, '_>, input: &str, from: &mut dyn Read, count: u64) -> Result<(), Stop> {
-    let mut room = vec![0; ROOM];
+/// Where so many lines end, or those that there are. @param end: what ends each. @param text: them. @param most: how many. @returns the place behind the last of them, or all of the text, and how many end there.
+fn up_to(end: u8, text: &[u8], most: u64) -> (usize, u64) {
+    if end == b'\n' {
+        return lines_until(text, most);
+    }
+    let mut count = 0;
+    for at in memchr_iter(end, text) {
+        count += 1;
+        if count == most {
+            return (at + 1, count);
+        }
+    }
+    (text.len(), count)
+}
+
+/// Pieces of so many lines. @param to: where they go. @param from: the input. @param count: how many lines.
+fn by_lines(to: &mut Pieces<'_, '_>, from: &mut Input<'_>, count: u64) -> Result<(), Stop> {
     let (mut left, mut starts) = (count, true);
     loop {
-        let got = to.read(input, from, &mut room)?;
-        if got == 0 {
+        let mut piece = from.next(to)?;
+        if piece.is_empty() {
             return Ok(());
         }
-        let piece = &room[..got];
-        let mut done = 0;
-        for end in memchr_iter(to.o.end, piece) {
-            left -= 1;
-            if left == 0 {
-                if starts {
-                    to.next(false)?;
-                }
-                to.write(&piece[done..=end])?;
-                (done, left, starts) = (end + 1, count, true);
-            }
-        }
-        if done < got {
+        while !piece.is_empty() {
+            let (size, ends) = up_to(to.o.end, piece, left);
+            let (now, later) = piece.split_at(size);
             if starts {
                 to.next(false)?;
-                starts = false;
             }
-            to.write(&piece[done..])?;
+            to.write(now)?;
+            starts = ends == left;
+            left = if starts { count } else { left - ends };
+            piece = later;
         }
     }
 }
 
-/// Pieces of so many bytes. @param to: where they go. @param input: the input's name. @param from: it. @param size: how many bytes.
-fn by_bytes(to: &mut Pieces<'_, '_>, input: &str, from: &mut dyn Read, size: u64) -> Result<(), Stop> {
-    let mut room = vec![0; ROOM];
+/// Pieces of so many bytes. @param to: where they go. @param from: the input. @param size: how many bytes.
+fn by_bytes(to: &mut Pieces<'_, '_>, from: &mut Input<'_>, size: u64) -> Result<(), Stop> {
     let mut left = 0;
     loop {
-        let got = to.read(input, from, &mut room)?;
-        if got == 0 {
+        let mut piece = from.next(to)?;
+        if piece.is_empty() {
             return Ok(());
         }
-        let mut piece = &room[..got];
         while !piece.is_empty() {
             if left == 0 {
                 to.next(false)?;
@@ -626,9 +674,8 @@ fn by_bytes(to: &mut Pieces<'_, '_>, input: &str, from: &mut dyn Read, size: u64
     }
 }
 
-/// Pieces of whole lines that together have at most so many bytes; only a line that is longer is cut. @param to: where they go. @param input: the input's name. @param from: it. @param size: how many bytes.
-fn by_line_bytes(to: &mut Pieces<'_, '_>, input: &str, from: &mut dyn Read, size: u64) -> Result<(), Stop> {
-    let mut room = vec![0; ROOM];
+/// Pieces of whole lines that together have at most so many bytes; only a line that is longer is cut. @param to: where they go. @param from: the input. @param size: how many bytes.
+fn by_line_bytes(to: &mut Pieces<'_, '_>, from: &mut Input<'_>, size: u64) -> Result<(), Stop> {
     let mut held = Vec::new();
     let (mut written, mut has_line) = (0, false);
     /// Writes to the piece that has so many bytes, which is started where it has none. @param to: where the pieces go. @param written: how many it has. @param bytes: what.
@@ -643,11 +690,10 @@ fn by_line_bytes(to: &mut Pieces<'_, '_>, input: &str, from: &mut dyn Read, size
         to.write(bytes).map(drop)
     }
     loop {
-        let got = to.read(input, from, &mut room)?;
-        if got == 0 {
+        let mut piece = from.next(to)?;
+        if piece.is_empty() {
             return add(to, &mut written, &held);
         }
-        let mut piece = &room[..got];
         while !piece.is_empty() {
             let left = size - written - held.len() as u64;
             let (now, later) = piece.split_at(usize::try_from(left).unwrap_or(usize::MAX).min(piece.len()));

@@ -1,12 +1,12 @@
 //! Module defining the core shell structure and behavior.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::aliases::Aliases;
 use crate::shared::Shared;
 use crate::{
     ExecutionControlFlow, ExecutionResult, builtins, env::ShellEnvironment, error, extensions,
@@ -104,6 +104,11 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     failed_at: Option<crate::callstack::CallStack>,
 
+    /// What an expression has read or assigned to though there's no such element, to be told of
+    /// once it's evaluated.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) misread_elements: Vec<crate::arithmetic::Misread>,
+
     /// `$?` before the last `return`, which a `RETURN` trap sees.
     #[cfg_attr(feature = "serde", serde(skip))]
     status_before_return: u8,
@@ -150,7 +155,7 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     jobs: jobs::JobManager,
 
     /// Shell aliases.
-    aliases: Shared<HashMap<String, String>>,
+    aliases: Shared<Aliases>,
 
     /// The status of the last completed command.
     last_exit_status: u8,
@@ -264,6 +269,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
+            misread_elements: Vec::new(),
             status_before_return: self.status_before_return,
             status_when_ended: None,
             has_logged_out: self.has_logged_out,
@@ -290,6 +296,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
                 // as already inside that handler and skip re-entrant delivery.
                 let mut cs = self.call_stack.clone();
                 cs.clear_active_trap_signals();
+                cs.go_apart();
                 cs
             },
             directory_stack: self.directory_stack.clone(),
@@ -318,6 +325,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     pub fn to_main_shell(&self) -> Self {
         let mut shell = self.clone();
         shell.depth = 0;
+        shell.call_stack.stand_alone();
         shell.traps = self.traps.for_main_shell();
         shell
     }
@@ -661,12 +669,12 @@ impl<SE: extensions::ShellExtensions> ShellState for Shell<SE> {
     }
 
     /// Returns the shell's aliases.
-    pub fn aliases(&self) -> &HashMap<String, String> {
+    pub fn aliases(&self) -> &Aliases {
         &self.aliases
     }
 
     /// Returns a mutable reference to the shell's aliases.
-    pub fn aliases_mut(&mut self) -> &mut HashMap<String, String> {
+    pub fn aliases_mut(&mut self) -> &mut Aliases {
         &mut self.aliases
     }
 

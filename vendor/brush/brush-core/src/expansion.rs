@@ -26,7 +26,6 @@ use crate::shell::Shell;
 use crate::stack;
 use crate::sys;
 use crate::trace_categories;
-use crate::variables::ShellValueUnsetType;
 use crate::variables::ShellVariable;
 use crate::variables::{self, ShellValue};
 
@@ -75,6 +74,9 @@ pub(crate) enum WordKind {
     /// A pattern as written in `[[ ]]` or `case`: as a scalar, except that an unquoted
     /// backslash is kept, with what it escapes, for the matcher.
     Pattern,
+    /// An element without a key of a compound assignment to an associative array: as a scalar, but
+    /// no tilde is expanded.
+    KeyedElement,
     /// An arithmetic expression: no tilde is expanded.
     ArithmeticExpression,
 }
@@ -146,6 +148,8 @@ struct WordContext {
     /// `$'...'` in the word of a double-quoted `${param:-word}` is text, even in a word
     /// of its own.
     within_body: bool,
+    /// Whether the length of a parameter is asked for.
+    is_measured: bool,
 }
 
 impl WordContext {
@@ -157,6 +161,7 @@ impl WordContext {
             starts_word: true,
             tilde_after_colon: false,
             within_body: false,
+            is_measured: false,
         }
     }
 
@@ -211,9 +216,11 @@ enum ExpansionKind {
     /// The subscripts matter because bash addresses these by subscript rather than by
     /// position, which only makes a difference when the array is sparse.
     IndexedArray(Vec<u64>),
-    /// Elements with no indices to address them by: an associative array, the positional
-    /// parameters, or a generated list of names.
+    /// Elements with no indices to address them by: the positional parameters, or a
+    /// generated list of names.
     ElementList,
+    /// The elements of an associative array.
+    KeyedList,
     /// A scalar that was written `${x[@]}` or `${x[*]}`. bash counts it as a single
     /// element but slices it as a string.
     ScalarAsArray,
@@ -223,7 +230,10 @@ impl ExpansionKind {
     /// Returns whether `${x:offset:length}` rejects a negative length, which bash does for
     /// every real array form.
     const fn is_array(&self) -> bool {
-        matches!(self, Self::IndexedArray(_) | Self::ElementList)
+        matches!(
+            self,
+            Self::IndexedArray(_) | Self::ElementList | Self::KeyedList
+        )
     }
 
     /// Returns whether `${#x}` counts characters rather than elements.
@@ -257,7 +267,7 @@ impl ExpansionKind {
         match self {
             // An offset of exactly the length is in range for a string, and for elements
             // addressed by position; it just selects an empty slice.
-            Self::String | Self::ScalarAsArray | Self::ElementList => len + 1,
+            Self::String | Self::ScalarAsArray | Self::ElementList | Self::KeyedList => len + 1,
             // An indexed array runs out just past its highest subscript.
             Self::IndexedArray(_) => self.offset_space(len),
         }
@@ -273,9 +283,115 @@ impl ExpansionKind {
                     subscripts.partition_point(|&s| i64::try_from(s).is_ok_and(|s| s < offset));
                 i64::try_from(position).unwrap_or(i64::MAX)
             }
+            // As in bash, the first element is both the zeroth and the first.
+            Self::KeyedList => (offset - 1).max(0),
             _ => offset,
         }
     }
+}
+
+/// Adds text to an arithmetic expression, so that nothing in it ends a subscript that it's in.
+///
+/// # Arguments
+///
+/// * `expr` - The expression.
+/// * `text` - The text.
+/// * `depth` - How many subscripts it's in: each is read by itself, one after the other.
+fn push_in_subscripts(expr: &mut String, text: &str, depth: usize) {
+    if depth == 0 || !text.contains(['[', ']', '\\']) {
+        expr.push_str(text);
+        return;
+    }
+    let mut text = brush_parser::arithmetic::escape_in_subscript(text);
+    for _ in 1..depth {
+        text = brush_parser::arithmetic::escape_in_subscript(&text);
+    }
+    expr.push_str(&text);
+}
+
+/// The subscript of an associative array in an arithmetic expression.
+struct Key {
+    /// What it's written as, without double quotes.
+    text: String,
+    /// Where the `]` is that ends it.
+    end: usize,
+}
+
+/// Reads the subscript of an associative array, if it ends.
+///
+/// # Arguments
+///
+/// * `expr` - The expression that it's in.
+/// * `pieces` - The pieces of that from the one on that the subscript starts in.
+/// * `start` - Where it starts.
+fn key_at(
+    expr: &str,
+    pieces: &[brush_parser::word::WordPieceWithSource],
+    start: usize,
+) -> Option<Key> {
+    let mut text = String::new();
+    let mut depth = 1_usize;
+    let mut is_quoted = false;
+    for piece in pieces {
+        let from = piece.start_index.max(start);
+        let source = expr.get(from..piece.end_index)?;
+        if !matches!(piece.piece, brush_parser::word::WordPiece::Text(_)) {
+            text.push_str(source);
+            continue;
+        }
+        let mut chars = source.char_indices();
+        while let Some((at, c)) = chars.next() {
+            match c {
+                '"' => continue,
+                '\'' => is_quoted = !is_quoted,
+                '\\' if !is_quoted => {
+                    text.push(c);
+                    text.extend(chars.next().map(|(_, c)| c));
+                    continue;
+                }
+                '[' if !is_quoted => depth += 1,
+                ']' if !is_quoted => depth -= 1,
+                _ => (),
+            }
+            if depth == 0 {
+                let end = from + at;
+                return Some(Key { text, end });
+            }
+            text.push(c);
+        }
+    }
+    None
+}
+
+/// Returns the error for an associative array's subscript that doesn't end.
+///
+/// # Arguments
+///
+/// * `expr` - The expression that it's in.
+/// * `before` - What that is up to the subscript, expanded.
+/// * `start` - Where the subscript starts.
+fn unended_key(expr: &str, before: &str, start: usize) -> error::Error {
+    let text = |text: &str| text.replace('"', "");
+    let rest = text(expr.get(start..).unwrap_or_default());
+    let is_in_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '[');
+    let name = before.trim_end_matches(is_in_name).len();
+    let name = before.get(name..).unwrap_or_default();
+    let error = arithmetic::EvalError::BadSubscript(std::format!("{name}{rest}"));
+    error.within(&std::format!("{before}{rest}")).into()
+}
+
+/// Returns what bash calls a parameter that a part is taken of, where it's at fault.
+///
+/// # Arguments
+///
+/// * `parameter` - The parameter.
+fn sliced_name(parameter: &brush_parser::word::Parameter) -> String {
+    let name = parameter.to_string();
+    let name = name.strip_prefix('$').unwrap_or(&name);
+    let bare = name
+        .strip_prefix('{')
+        .and_then(|name| name.strip_suffix('}'));
+    bare.unwrap_or(name).to_owned()
 }
 
 #[derive(Debug)]
@@ -680,6 +796,11 @@ pub(crate) async fn basic_expand_heredoc_word(
     .await
 }
 
+/// Returns the error of a word that something wrong in has been told of already.
+fn told_of() -> error::Error {
+    error::Error::from(error::ErrorKind::InvalidRedirection).reported()
+}
+
 /// Expands a prompt string whose prompt escapes (`\w` and friends) have already been
 /// decoded.
 ///
@@ -805,6 +926,22 @@ pub(crate) async fn expand_array_element(
     expander.full_expand_with_splitting(word_str.as_ref()).await
 }
 
+/// Expands an element without a key of a compound assignment to an associative array.
+///
+/// # Arguments
+///
+/// * `shell` - The shell in which to perform expansion.
+/// * `params` - The execution parameters to use during expansion.
+/// * `word_str` - The word to expand, as a string.
+pub(crate) async fn expand_keyed_element(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    word_str: impl AsRef<str>,
+) -> Result<String, error::Error> {
+    let mut expander = WordExpander::new(shell, params, WordKind::KeyedElement);
+    expander.basic_expand_to_str(word_str.as_ref()).await
+}
+
 /// Splits a word that looks like an assignment to a variable or an element (`x=1`, `a[1]+=2`)
 /// behind its `=`.
 ///
@@ -897,8 +1034,12 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
     ) -> Self {
         let mut parser_options = shell.parser_options();
 
-        // An arithmetic expression expands no tilde at all. Where the other kinds expand
-        // one is for the context to say, word by word.
+        // Two kinds expand no tilde at all. Where the others expand one is for the context to say,
+        // word by word.
+        if matches!(options.kind, WordKind::KeyedElement) {
+            parser_options.tilde_expansion_at_word_start = false;
+            parser_options.tilde_expansion_after_colon = false;
+        }
         if matches!(options.kind, WordKind::ArithmeticExpression) {
             parser_options.tilde_expansion_at_word_start = false;
             parser_options.tilde_expansion_after_colon = false;
@@ -924,48 +1065,101 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         }
     }
 
-    /// Expand an arithmetic expression. What expands within a subscript is written so that it
-    /// can't end it: `c[$k]` is the element of the key `$k` holds, whatever that is.
+    /// Expands an arithmetic expression: as in double quotes, but without any of its own, which go.
+    /// What expands within a subscript is written so that it can't end it: `c[$k]` is the element of
+    /// the key `$k` holds, whatever that is. The key of an associative array is a word of its own.
     ///
     /// # Arguments
     ///
     /// * `expr` - The expression.
     async fn expand_arithmetic(&mut self, expr: &str) -> Result<String, error::Error> {
-        let context = self.top_level_context();
+        let kind = brush_parser::word::DoubleQuotedTextKind::Prompt;
+        let pieces =
+            brush_parser::word::parse_double_quoted_text(expr, kind, &self.parser_options)?;
+        let context = WordContext::ordinary().quoted_as(Quoting::DoubleQuoted);
         let mut expanded = String::with_capacity(expr.len());
         let mut depth = 0_usize;
-        for piece in brush_parser::word::parse(expr, &self.parser_options)? {
-            if let brush_parser::word::WordPiece::Text(text) = &piece.piece {
-                for c in text.chars() {
-                    match c {
-                        '[' => depth += 1,
-                        ']' => depth = depth.saturating_sub(1),
-                        _ => (),
-                    }
-                }
-                expanded.push_str(text);
+        // Where the text starts that is still to be expanded.
+        let mut at = 0;
+        for (index, piece) in pieces.iter().enumerate() {
+            if piece.end_index <= at {
                 continue;
             }
-
-            let expansion = stack::roomy(self.expand_word_piece(piece.piece, context)).await?;
-            let text = self.fields_to_string(expansion);
-            if depth > 0 {
-                expanded.push_str(&brush_parser::arithmetic::escape_in_subscript(&text));
-            } else {
-                expanded.push_str(&text);
+            if !matches!(piece.piece, brush_parser::word::WordPiece::Text(_)) {
+                let value = self.expand_word_piece(piece.piece.clone(), context);
+                let value = stack::roomy(value).await?;
+                push_in_subscripts(&mut expanded, &self.fields_to_string(value), depth);
+                at = piece.end_index;
+                continue;
+            }
+            at = at.max(piece.start_index);
+            while let Some(rest) = expr.get(at..piece.end_index)
+                && let Some(c) = rest.chars().next()
+            {
+                at += c.len_utf8();
+                let next = expr.as_bytes().get(at);
+                match c {
+                    '\\' if next == Some(&b'\n') => at += 1,
+                    '\\' => push_in_subscripts(&mut expanded, "\\", depth),
+                    '"' => (),
+                    '$' if matches!(next, Some(b'\'' | b'"')) => (),
+                    ']' => {
+                        depth = depth.saturating_sub(1);
+                        expanded.push(c);
+                    }
+                    '[' => {
+                        let is_keyed = self.ends_with_keyed(&expanded);
+                        expanded.push(c);
+                        depth += 1;
+                        if is_keyed {
+                            let key = key_at(expr, &pieces[index..], at)
+                                .ok_or_else(|| unended_key(expr, &expanded, at))?;
+                            at = key.end;
+                            let key = self.expand_own_word_to_str(&key.text, context).await?;
+                            push_in_subscripts(&mut expanded, &key, depth);
+                        }
+                    }
+                    c => expanded.push(c),
+                }
             }
         }
 
         Ok(expanded)
     }
 
+    /// Returns whether an expression ends with the name of an associative array.
+    ///
+    /// # Arguments
+    ///
+    /// * `expr` - The expression.
+    fn ends_with_keyed(&self, expr: &str) -> bool {
+        let is_in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let name = expr.trim_end_matches(is_in_name).len();
+        let name = expr.get(name..).unwrap_or_default();
+        !name.is_empty() && self.is_keyed(name)
+    }
+
+    /// Returns whether a variable is an associative array.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name.
+    fn is_keyed(&self, name: &str) -> bool {
+        let var = self.shell.env().get(name);
+        var.is_some_and(|(_, var)| var.value().is_associative_array())
+    }
+
     /// Apply tilde-expansion, parameter expansion, command substitution, and arithmetic expansion.
     pub async fn basic_expand_to_str(&mut self, word: &str) -> Result<String, error::Error> {
-        if matches!(self.kind, WordKind::ArithmeticExpression)
-            && word.contains('[')
-            && word.contains(['$', '`', '\\', '\'', '"'])
-        {
-            return self.expand_arithmetic(word).await;
+        if matches!(self.kind, WordKind::ArithmeticExpression) {
+            let has_quoted_key = word.contains('[') && word.contains('\'');
+            if !has_quoted_key && !word.contains(['$', '`', '\\', '"']) {
+                return Ok(word.to_owned());
+            }
+            if let Some((_, value)) = self.plain_variable(word) {
+                return Ok(value.to_owned());
+            }
+            return Box::pin(self.expand_arithmetic(word)).await;
         }
         if !word.contains(STARTS_EXPANSION) && !self.may_run_beside(word) {
             return Ok(word.to_owned());
@@ -1288,13 +1482,74 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             return Ok(body.to_owned());
         }
 
-        let pieces =
-            brush_parser::word::parse_double_quoted_text(body, kind, &self.parser_options)?;
+        let is_here_doc = matches!(kind, brush_parser::word::DoubleQuotedTextKind::HereDoc);
+        let pieces = brush_parser::word::parse_double_quoted_text(body, kind, &self.parser_options);
+        let pieces = match pieces {
+            Ok(pieces) => pieces,
+            Err(error) => {
+                return Err(if is_here_doc && self.tells_of_unended(body) {
+                    told_of()
+                } else {
+                    error.into()
+                });
+            }
+        };
 
         let context = WordContext::body();
+        if is_here_doc {
+            self.check_substitutions(&pieces, context).await?;
+        }
         let expansion = self.expand_double_quoted_pieces(pieces, context).await?;
 
         Ok(self.fields_to_string(expansion))
+    }
+
+    /// Says that a `$(` in a here-document's body has no end, if that's what is wrong with it.
+    ///
+    /// # Arguments
+    ///
+    /// * `body` - The body.
+    fn tells_of_unended(&self, body: &str) -> bool {
+        let Some(at) = body.find("$(") else {
+            return false;
+        };
+        let text = body.get(at..).unwrap_or_default();
+        let Err(error) = self.shell.parse_string(text) else {
+            return false;
+        };
+        let source = crate::SourceInfo {
+            source: "command substitution".to_owned(),
+            ..self.shell.call_stack().current_pos_as_source_info()
+        };
+        let error = error::Error::from(error::ErrorKind::ParseError(error, source));
+        let _ = self
+            .shell
+            .display_error(&mut self.params.stderr(self.shell), &error);
+        true
+    }
+
+    /// Checks the commands that a here-document's body has substituted, which its reader leaves as
+    /// they are. As in bash, one that can't be read is told of, and nothing of the body is expanded.
+    ///
+    /// # Arguments
+    ///
+    /// * `pieces` - The body's pieces.
+    /// * `context` - Where the body stands.
+    async fn check_substitutions(
+        &mut self,
+        pieces: &[brush_parser::word::WordPieceWithSource],
+        context: WordContext,
+    ) -> Result<(), error::Error> {
+        for piece in pieces {
+            if let brush_parser::word::WordPiece::CommandSubstitution(command) = &piece.piece
+                && self.shell.parse_string(command.as_str()).is_err()
+            {
+                // The subshell tells of it.
+                let _ = self.expand_word_piece(piece.piece.clone(), context).await?;
+                return Err(told_of());
+            }
+        }
+        Ok(())
     }
 
     /// Expand a word that stands in for the value of a parameter expansion (the word in
@@ -1429,11 +1684,14 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
             && braces.stand_for_themselves()
         {
             let mut words = vec![];
-            for word in braces.words().filter(|word| !word.is_empty()) {
+            // The empty ones are left out, but making them takes time as well.
+            for word in braces.words() {
                 if stack::is_pause_due() {
                     tokio::task::consume_budget().await;
                 }
-                words.push(word);
+                if !word.is_empty() {
+                    words.push(word);
+                }
             }
             return Ok(words);
         }
@@ -1925,6 +2183,10 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                     }
                     _ => false,
                 };
+                let context = WordContext {
+                    is_measured: true,
+                    ..context
+                };
                 let expansion = if allow_unset {
                     self.expand_parameter_allowing_unset(&parameter, indirect, context)
                         .await?
@@ -2060,7 +2322,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 // A negative offset counts back from the end of the offset space: -1
                 // addresses the last character or position, or -- for an indexed array --
                 // the highest subscript.
-                let mut expanded_offset = offset.eval(self.shell, self.params, false).await?;
+                let in_parameter = |error| arithmetic::in_command(sliced_name(&parameter), error);
+                let offset = offset.eval(self.shell, self.params, false).await;
+                let mut expanded_offset = offset.map_err(in_parameter)?;
                 if expanded_offset < 0 {
                     expanded_offset += expanded_parameter.kind.offset_space(expanded_parameter_len);
                 }
@@ -2080,7 +2344,8 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                 let expanded_offset = expanded_parameter.kind.offset_to_position(expanded_offset);
 
                 let end_offset = if let Some(length) = length {
-                    let expanded_length = length.eval(self.shell, self.params, false).await?;
+                    let length = length.eval(self.shell, self.params, false).await;
+                    let expanded_length = length.map_err(in_parameter)?;
 
                     if expanded_length < 0 {
                         // For a string, a negative length says where the slice *ends*,
@@ -2693,13 +2958,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         index: &str,
         context: WordContext,
     ) -> Result<Option<Expansion>, error::Error> {
-        let is_associative = self.shell.env().get(name).is_some_and(|(_, var)| {
-            matches!(
-                var.value(),
-                ShellValue::AssociativeArray(_)
-                    | ShellValue::Unset(ShellValueUnsetType::AssociativeArray)
-            )
-        });
+        let is_associative = self.is_keyed(name);
         let key = self
             .expand_array_index(index, is_associative, context)
             .await?;
@@ -2709,10 +2968,16 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         if let Ok(value) = var.value().get_at(key.as_str(), self.shell) {
             return Ok(value.map(|value| Expansion::from(value.to_string())));
         }
-        // As in bash, a subscript that names no element is just nothing, but said.
-        let err = error::ErrorKind::BadArraySubscript(std::format!("{name}[{index}]")).into();
-        let mut stderr = self.params.stderr(self.shell);
-        let _ = self.shell.display_error(&mut stderr, &err);
+        // As in bash, a subscript that names no element is just nothing, but told of. Only where
+        // the length is asked for, it's an error.
+        if context.is_measured {
+            return Err(error::ErrorKind::BadArraySubscript(std::format!("{index}]")).into());
+        }
+        self.shell.complain(
+            self.params,
+            None,
+            format_args!("{name}: bad array subscript"),
+        );
         Ok(Some(Expansion::undefined()))
     }
 
@@ -2804,10 +3069,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                             }
                             // A scalar written `${x[@]}`: bash slices it as a string.
                             ShellValue::String(_) => ExpansionKind::ScalarAsArray,
-                            // Associative arrays land here. bash documents substring
-                            // expansion of one as producing undefined results -- it
-                            // selects from an offset of 1 rather than 0 -- so we
-                            // deliberately address them like any other element list.
+                            ShellValue::AssociativeArray(_) => ExpansionKind::KeyedList,
                             _ => ExpansionKind::ElementList,
                         },
                         undefined: false,
@@ -2831,10 +3093,17 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
         context: WordContext,
     ) -> Result<String, error::Error> {
         let index_to_use = if for_set_associative_array {
-            self.expand_own_word_to_str(index, context).await?
+            // As in bash, a `~` is only that in a key.
+            let key = WordContext {
+                starts_word: false,
+                ..context.own_word()
+            };
+            let key = self.basic_expand(index, key).await?;
+            self.fields_to_string(key)
         } else {
             arithmetic::expand_and_eval(self.shell, self.params, index, false)
-                .await?
+                .await
+                .map_err(arithmetic::in_subscript)?
                 .to_string()
         };
 

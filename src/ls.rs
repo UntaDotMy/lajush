@@ -11,13 +11,17 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+#[cfg(target_os = "linux")]
+use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
+use crate::ahead::{self, Desk, Reads};
 use crate::builtin_io::{BROKEN_PIPE_STATUS, Named, Places, describe, is_link_loop, os_error_text};
 use crate::clock;
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::human::Unit;
+use crate::stop::Here;
 use crate::utf8::Chars;
 
 mod access;
@@ -531,6 +535,8 @@ pub(crate) fn quotef(name: &(impl Named + ?Sized)) -> String {
 
 /// What the command line asks for.
 struct Options {
+    /// What it was called by.
+    name: &'static str,
     format: Format,
     sort: SortType,
     time: TimeType,
@@ -603,9 +609,42 @@ pub(crate) fn style_of_times<T: Copy + PartialEq>(style: &str, prefix: &str, sty
     })
 }
 
+/// The names it goes by. `dir` is `ls -C -b` and `vdir` is `ls -l -b`, whatever standard output is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Name {
+    Ls,
+    Dir,
+    Vdir,
+}
+
+impl Name {
+    /// @param name: what it was called by.
+    fn of(name: &str) -> Self {
+        match name {
+            "dir" => Self::Dir,
+            "vdir" => Self::Vdir,
+            _ => Self::Ls,
+        }
+    }
+
+    const fn text(self) -> &'static str {
+        match self {
+            Self::Ls => "ls",
+            Self::Dir => "dir",
+            Self::Vdir => "vdir",
+        }
+    }
+}
+
 /// Reads the options and the names. @param args: the arguments; @param env: gives an exported variable; @param chars: what a character is.
-/// @param screen: what standard output is.
-fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars, screen: Screen) -> Result<(Options, Vec<String>), Stop> {
+/// @param screen: what standard output is. @param name: what it was called by.
+fn parse(
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+    chars: Chars,
+    screen: Screen,
+    name: Name,
+) -> Result<(Options, Vec<String>), Stop> {
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut format_opt: Option<Format> = None;
     let mut sort_opt: Option<SortType> = None;
@@ -618,6 +657,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars, sc
     let mut explicit_time = false;
     let mut unit: Option<Unit> = None;
     let mut o = Options {
+        name: name.text(),
         format: Format::OnePerLine,
         sort: SortType::Name,
         time: TimeType::Mtime,
@@ -799,7 +839,12 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars, sc
             o.unit = Unit::blocks(1024);
         }
     }
-    o.format = format_opt.unwrap_or(if screen.is_terminal { Format::ManyPerLine } else { Format::OnePerLine });
+    let is_shown = name == Name::Ls && screen.is_terminal;
+    o.format = format_opt.unwrap_or(match name {
+        Name::Vdir => Format::Long,
+        Name::Ls if !is_shown => Format::OnePerLine,
+        Name::Ls | Name::Dir => Format::ManyPerLine,
+    });
     let needs_width = matches!(o.format, Format::ManyPerLine | Format::Horizontal | Format::Commas);
     let mut linelen = width_opt;
     if needs_width || has_colors {
@@ -818,15 +863,19 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>, chars: Chars, sc
             None => env("TABSIZE").and_then(|p| plain_number(&p)).unwrap_or(8),
         };
     }
-    let hide = hide_control.or(screen.is_terminal.then_some(true));
+    let hide = hide_control.or(is_shown.then_some(true));
     o.qmark_all = (hide == Some(true)).then_some(chars);
     o.qmark_newline = hide != Some(false)
         && o.eol == b'\n'
         && ((o.line_length != 0 && matches!(o.format, Format::Commas | Format::ManyPerLine | Format::Horizontal))
             || matches!(o.format, Format::OnePerLine | Format::Long));
-    o.style = quoting_opt
-        .or_else(|| env("QUOTING_STYLE").and_then(|s| STYLES.iter().find(|(n, _)| *n == s).map(|&(_, st)| st)))
-        .unwrap_or(if screen.is_terminal { Style::ShellEscape } else { Style::Literal });
+    o.style = quoting_opt.or_else(|| env("QUOTING_STYLE").and_then(|s| STYLES.iter().find(|(n, _)| *n == s).map(|&(_, st)| st))).unwrap_or(
+        match name {
+            Name::Ls if is_shown => Style::ShellEscape,
+            Name::Ls => Style::Literal,
+            Name::Dir | Name::Vdir => Style::Escape,
+        },
+    );
     let qs = o.style;
     o.align_quotes = (o.format == Format::Long || (matches!(o.format, Format::ManyPerLine | Format::Horizontal) && o.line_length != 0))
         && matches!(qs, Style::Shell | Style::ShellEscape | Style::CMaybe);
@@ -1077,31 +1126,77 @@ pub(crate) fn exec_extension(name: &[u8]) -> bool {
     [&b".exe"[..], b".com", b".bat", b".cmd"].iter().any(|ext| lower.ends_with(ext))
 }
 
-struct Pending {
-    name: Option<String>,
+/// A folder that is to be listed.
+struct Spot {
+    name: String,
+    /// What it is shown as, if not so.
     realname: Option<String>,
+    /// Whether the command line names it.
     command_line_arg: bool,
+    /// Whether its name is shown above what is in it.
+    shows_name: bool,
 }
 
-struct Lister<'a, W: Write, E: Write> {
+/// What is still to be done.
+enum Pending {
+    Folder(Arc<ahead::Folder<Spot, Told>>),
+    /// A folder's own folders are all listed.
+    End,
+}
+
+/// What listing something came to.
+#[derive(Default)]
+struct Told {
+    out: Vec<u8>,
+    /// What went wrong, each where it is told in the output.
+    complaints: Vec<(usize, String)>,
+    status: u8,
+    /// How many files it holds.
+    len: usize,
+    /// The folders to list next, the next on top.
+    pending: Vec<Pending>,
+    /// The device and the number of a folder, for a list of all below.
+    key: Option<(u64, u64)>,
+    /// Whether it is a folder that was read, and is told with its name above.
+    is_named: bool,
+}
+
+/// Lists folders, each by itself.
+struct Lists<'a> {
     o: &'a Options,
+    places: Places,
+    tz: jiff::tz::TimeZone,
+    /// What was learnt of file systems, for whoever lists next.
+    #[cfg(target_os = "linux")]
+    marks: Mutex<Vec<access::Reader>>,
+}
+
+/// Lists files, or what is in one folder.
+struct Lister<'a> {
+    o: &'a Options,
+    told: Told,
+    files: Vec<FileInfo>,
+    some_quoted: bool,
+    widths: Widths,
+    places: &'a Places,
+    now: std::cell::Cell<SystemTime>,
+    tz: &'a jiff::tz::TimeZone,
+    #[cfg(target_os = "linux")]
+    marks: access::Reader,
+}
+
+/// Writes what the listing comes to, in order.
+struct Teller<W: Write, E: Write> {
+    /// What it was called by, which its messages begin with.
+    name: &'static str,
     out: W,
     err: E,
     status: u8,
-    files: Vec<FileInfo>,
-    /// Directories still to list, the next on top.
-    pending: Vec<Pending>,
-    some_quoted: bool,
-    widths: Widths,
-    print_dir_name: bool,
-    first_dir: bool,
+    /// Whether no folder was told yet.
+    is_first: bool,
+    /// The folders that are being listed, with all below them.
     active: HashSet<(u64, u64)>,
     active_stack: Vec<(u64, u64)>,
-    places: Places,
-    now: std::cell::Cell<SystemTime>,
-    tz: jiff::tz::TimeZone,
-    #[cfg(target_os = "linux")]
-    marks: access::Reader,
 }
 
 #[derive(Default)]
@@ -1152,7 +1247,71 @@ fn entry_name(name: OsString) -> (String, Option<Box<[u8]>>) {
     (name.to_string_lossy().into_owned(), None)
 }
 
+/// A folder that is open to be listed.
+#[cfg(target_os = "linux")]
+struct Opened(std::fs::File);
+
+#[cfg(target_os = "linux")]
+impl Opened {
+    /// Opens a folder. @param path: where it is.
+    fn new(path: &Path) -> io::Result<Self> {
+        let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))?;
+        ahead::names::open(libc::AT_FDCWD, &path, true).map(Self)
+    }
+
+    /// Its device and its number there. @param _path: where it is.
+    fn key(&self, _path: &Path) -> io::Result<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        self.0.metadata().map(|meta| (meta.dev(), meta.ino()))
+    }
+
+    /// Goes through what is in it. @param take: gets the name and the kind of each.
+    fn each(self, mut take: impl FnMut(OsString, FileType)) -> io::Result<()> {
+        ahead::names::each(&self.0, |entry| {
+            let kind = match entry.kind {
+                libc::DT_FIFO => FileType::Fifo,
+                libc::DT_SOCK => FileType::Socket,
+                libc::DT_CHR => FileType::CharDevice,
+                libc::DT_BLK => FileType::BlockDevice,
+                libc::DT_LNK => FileType::Symlink,
+                libc::DT_DIR => FileType::Directory,
+                libc::DT_REG => FileType::Normal,
+                _ => FileType::Unknown,
+            };
+            take(std::os::unix::ffi::OsStringExt::from_vec(entry.text.to_bytes().to_vec()), kind);
+        })
+    }
+}
+
+/// A folder that is open to be listed.
+#[cfg(not(target_os = "linux"))]
+struct Opened(std::fs::ReadDir);
+
+#[cfg(not(target_os = "linux"))]
+impl Opened {
+    /// Opens a folder. @param path: where it is.
+    fn new(path: &Path) -> io::Result<Self> {
+        std::fs::read_dir(path).map(Self)
+    }
+
+    /// Its device and its number there. @param path: where it is.
+    #[expect(clippy::unused_self, reason = "elsewhere the open folder is asked")]
+    fn key(&self, path: &Path) -> io::Result<(u64, u64)> {
+        win::stat(path, true, false).map(|stat| (stat.dev, stat.ino))
+    }
+
+    /// Goes through what is in it. @param take: gets the name and the kind of each.
+    fn each(self, mut take: impl FnMut(OsString, FileType)) -> io::Result<()> {
+        for entry in self.0 {
+            let entry = entry?;
+            take(entry.file_name(), entry.file_type().map_or(FileType::Unknown, entry_type));
+        }
+        Ok(())
+    }
+}
+
 /// The kind of a file as its folder gives it. @param kind: the kind.
+#[cfg(not(target_os = "linux"))]
 fn entry_type(kind: std::fs::FileType) -> FileType {
     #[cfg(unix)]
     {
@@ -1209,39 +1368,21 @@ fn leads_nowhere(err: &io::Error) -> bool {
     is_link_loop(err) || err.kind() == io::ErrorKind::NotFound
 }
 
-impl<W: Write, E: Write> Lister<'_, W, E> {
+impl Lister<'_> {
     /// @param name: a path as written.
     fn path(&self, name: &str) -> PathBuf {
         self.places.path(name, cfg!(windows) || matches!(self.o.deref, Deref::Always | Deref::CommandLineArguments))
     }
 
-    /// Reports `message` after the output so far.
+    /// Reports `message` after the output so far. @param serious: whether the status is 2 rather than 1. @param message: what to say.
     fn fail(&mut self, serious: bool, message: String) {
-        self.warn(&message);
-        self.set_status(serious);
+        self.warn(message);
+        self.told.status = self.told.status.max(if serious { FAILURE } else { MINOR });
     }
 
-    fn warn(&mut self, message: &str) {
-        let _ = self.out.flush();
-        let _ = writeln!(self.err, "ls: {message}");
-    }
-
-    fn set_status(&mut self, serious: bool) {
-        if serious {
-            self.status = FAILURE;
-        } else if self.status == 0 {
-            self.status = MINOR;
-        }
-    }
-
-    fn clear_files(&mut self) {
-        self.files.clear();
-        self.some_quoted = false;
-        self.widths = Widths::default();
-    }
-
-    fn queue_directory(&mut self, name: Option<String>, realname: Option<String>, command_line_arg: bool) {
-        self.pending.push(Pending { name, realname, command_line_arg });
+    /// @param message: what is wrong, but no fault.
+    fn warn(&mut self, message: String) {
+        self.told.complaints.push((self.told.out.len(), message));
     }
 
     /// `gobble_file`: adds a file to the table; returns its blocks.
@@ -1356,7 +1497,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     f.context = context.map(String::into_boxed_str);
                     self.widths.marks |= access != Access::Mode;
                 }
-                Err(e) => self.warn(&format!("{}: {}", quotef(&full_name(&f)), os_error_text(&e))),
+                Err(e) => self.warn(format!("{}: {}", quotef(&full_name(&f)), os_error_text(&e))),
             }
         }
         if ftype == FileType::Symlink && needs_link {
@@ -1420,29 +1561,22 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         widths.file_size = widths.file_size.max(width);
     }
 
-    /// `print_dir`. @param name: the folder. @param realname: what it is shown as, if not so. @param command_line_arg: whether the command line names it.
-    fn print_dir(&mut self, name: &str, realname: Option<&str>, command_line_arg: bool) -> io::Result<()> {
-        crate::stop::check();
-        let o = self.o;
+    /// `print_dir`. @param spot: the folder. @param here: what the thread does.
+    fn print_dir(&mut self, spot: &Spot, here: &Here) {
+        let Spot { name, realname, command_line_arg, shows_name } = spot;
+        let (command_line_arg, o) = (*command_line_arg, self.o);
         let path = self.path(name);
-        let entries = match std::fs::read_dir(&path) {
-            Ok(rd) => rd,
+        let folder = match Opened::new(&path) {
+            Ok(folder) => folder,
             Err(e) => {
                 let e = dir_error(&path, e);
                 self.fail(command_line_arg, format!("cannot open directory {}: {}", quoteaf(name), os_error_text(&e)));
-                return Ok(());
+                return;
             }
         };
         if o.recursive {
-            match win::stat(&path, true, false) {
-                Ok(s) => {
-                    let key = (s.dev, s.ino);
-                    if s.ino != 0 && !self.active.insert(key) {
-                        self.fail(true, format!("{}: not listing already-listed directory", quotef(name)));
-                        return Ok(());
-                    }
-                    self.active_stack.push(key);
-                }
+            match folder.key(&path) {
+                Ok(key) => self.told.key = Some(key),
                 Err(e) => {
                     if e.kind() != io::ErrorKind::NotFound {
                         self.fail(
@@ -1450,23 +1584,19 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                             format!("cannot determine device and inode of {}: {}", quoteaf(name), os_error_text(&e)),
                         );
                     }
-                    return Ok(());
+                    return;
                 }
             }
         }
-        self.clear_files();
-        if o.recursive || self.print_dir_name {
-            if !self.first_dir {
-                self.out.write_all(b"\n")?;
-            }
-            self.first_dir = false;
-            let shown = realname.unwrap_or(name);
+        if o.recursive || *shows_name {
+            self.told.is_named = true;
+            let shown = realname.as_ref().unwrap_or(name);
             let mut line = Vec::new();
             let place = o.host.as_ref().map(|_| crate::realpath::unlinked(&path));
             let name = rawbytes::encode(shown);
             self.add_name(&mut line, &name, (&o.dirname_too, -1), place.as_deref(), true, |_| {});
             line.extend_from_slice(b":\n");
-            self.out.write_all(&line)?;
+            self.told.out.extend_from_slice(&line);
         }
         let mut total_blocks = 0u64;
         let mut names: Vec<(OsString, FileType)> = Vec::new();
@@ -1474,20 +1604,14 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
             names.push((".".into(), FileType::Directory));
             names.push(("..".into(), FileType::Directory));
         }
-        for entry in entries {
-            match entry {
-                Ok(entry) => {
-                    let ftype = entry.file_type().map_or(FileType::Unknown, entry_type);
-                    names.push((entry.file_name(), ftype));
-                }
-                Err(e) => {
-                    self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(name), os_error_text(&e)));
-                    break;
-                }
-            }
+        if let Err(e) = folder.each(|name, kind| names.push((name, kind))) {
+            self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(name), os_error_text(&e)));
         }
         let folder = Folder { name, path: &path };
         for (entry, ftype) in names {
+            if here.is_told() {
+                break;
+            }
             if !self.file_ignored(entry.as_encoded_bytes()) {
                 let (entry, odd) = entry_name(entry);
                 total_blocks += self.gobble_file(entry, odd, ftype, Some(folder));
@@ -1495,18 +1619,17 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         }
         self.sort_files();
         if o.recursive {
-            self.extract_dirs_from_files(Some(name), false);
+            self.extract_dirs_from_files(Some(name), false, true);
         }
         if o.format == Format::Long || o.print_block_size {
             let total = o.unit.show(total_blocks, 512);
-            self.out.write_all(b"total ")?;
-            self.out.write_all(total.as_bytes())?;
-            self.out.write_all(&[o.eol])?;
+            self.told.out.extend_from_slice(b"total ");
+            self.told.out.extend_from_slice(total.as_bytes());
+            self.told.out.extend_from_slice(&[o.eol]);
         }
         if !self.files.is_empty() {
-            self.print_current_files()?;
+            self.print_current_files();
         }
-        Ok(())
     }
 
     /// `file_ignored`.
@@ -1520,11 +1643,11 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     }
 
     /// `extract_dirs_from_files`: takes the folders out of the files, to list each of them.
-    /// @param dirname: the folder they were read from, if any; @param command_line_arg: whether they were named as operands.
-    fn extract_dirs_from_files(&mut self, dirname: Option<&str>, command_line_arg: bool) {
+    /// @param dirname: the folder they were read from, if any; @param command_line_arg: whether they were named as operands. @param shows_name: whether each is told by name.
+    fn extract_dirs_from_files(&mut self, dirname: Option<&str>, command_line_arg: bool, shows_name: bool) {
         if dirname.is_some() && self.o.recursive {
             // Marks the end of this directory's subdirectories.
-            self.queue_directory(None, dirname.map(str::to_owned), false);
+            self.told.pending.push(Pending::End);
         }
         let ignore_dots = dirname.is_some();
         let mut queued = Vec::new();
@@ -1535,13 +1658,11 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     _ => f.name.clone(),
                 };
                 let realname = f.link.as_ref().map(|link| rawbytes::decode(&link.text));
-                queued.push(Pending { name: Some(name), realname, command_line_arg });
+                queued.push(Pending::Folder(Arc::new(ahead::Folder::new(Spot { name, realname, command_line_arg, shows_name }))));
             }
         }
         // Pending is a stack: push so the first directory comes out first.
-        for p in queued {
-            self.pending.push(p);
-        }
+        self.told.pending.extend(queued);
         self.files.retain(|f| f.filetype != FileType::ArgDirectory);
     }
 
@@ -1689,7 +1810,7 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
     }
 
     /// `print_current_files`.
-    fn print_current_files(&mut self) -> io::Result<()> {
+    fn print_current_files(&mut self) {
         let o = self.o;
         let mut line = Vec::new();
         match o.format {
@@ -1698,34 +1819,33 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     line.clear();
                     self.add_name_and_frills(&mut line, f, 0);
                     line.push(o.eol);
-                    self.out.write_all(&line)?;
+                    self.told.out.extend_from_slice(&line);
                 }
             }
             Format::ManyPerLine => {
                 if o.line_length == 0 {
-                    self.print_with_separator(b' ')?;
+                    self.print_with_separator(b' ');
                 } else {
-                    self.print_many_per_line()?;
+                    self.print_many_per_line();
                 }
             }
             Format::Horizontal => {
                 if o.line_length == 0 {
-                    self.print_with_separator(b' ')?;
+                    self.print_with_separator(b' ');
                 } else {
-                    self.print_horizontal()?;
+                    self.print_horizontal();
                 }
             }
-            Format::Commas => self.print_with_separator(b',')?,
+            Format::Commas => self.print_with_separator(b','),
             Format::Long => {
                 for f in &self.files {
                     line.clear();
                     self.add_long(&mut line, f);
                     line.push(o.eol);
-                    self.out.write_all(&line)?;
+                    self.told.out.extend_from_slice(&line);
                 }
             }
         }
-        Ok(())
     }
 
     /// `print_file_name_and_frills`: adds a file's name to a line, with what is shown around it. @param line: the line. @param f: the file. @param start: the column it begins in.
@@ -1779,28 +1899,28 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         len + self.name_width(f) + usize::from(mark(f.filetype, f.is_program(), o.indicator).is_some())
     }
 
-    fn indent(&mut self, mut from: usize, to: usize) -> io::Result<()> {
+    /// Goes on to a column, with tabs where they fit. @param from: the column it stands at. @param to: the column to go to.
+    fn indent(&mut self, mut from: usize, to: usize) {
         let tabsize = self.o.tabsize;
         while from < to {
             if tabsize != 0 && to / tabsize > (from + 1) / tabsize {
-                self.out.write_all(b"\t")?;
+                self.told.out.extend_from_slice(b"\t");
                 from += tabsize - from % tabsize;
             } else {
-                self.out.write_all(b" ")?;
+                self.told.out.extend_from_slice(b" ");
                 from += 1;
             }
         }
-        Ok(())
     }
 
     /// Prints a file's name with what is shown around it. @param i: the index of the file. @param start: the column it begins in.
-    fn print_file(&mut self, i: usize, start: usize) -> io::Result<()> {
+    fn print_file(&mut self, i: usize, start: usize) {
         let mut text = Vec::new();
         self.add_name_and_frills(&mut text, &self.files[i], start);
-        self.out.write_all(&text)
+        self.told.out.extend_from_slice(&text);
     }
 
-    fn print_many_per_line(&mut self) -> io::Result<()> {
+    fn print_many_per_line(&mut self) {
         let n = self.files.len();
         let (cols, col_arr) = self.calculate_columns(true);
         let rows = n.div_ceil(cols);
@@ -1812,45 +1932,44 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                 let name_length = self.frills_length(&self.files[filesno]);
                 let max_name_length = col_arr[col];
                 col += 1;
-                self.print_file(filesno, pos)?;
+                self.print_file(filesno, pos);
                 if n - rows <= filesno {
                     break;
                 }
                 filesno += rows;
-                self.indent(pos + name_length, pos + max_name_length)?;
+                self.indent(pos + name_length, pos + max_name_length);
                 pos += max_name_length;
             }
-            self.out.write_all(&[self.o.eol])?;
+            self.told.out.extend_from_slice(&[self.o.eol]);
         }
-        Ok(())
     }
 
-    fn print_horizontal(&mut self) -> io::Result<()> {
+    fn print_horizontal(&mut self) {
         let n = self.files.len();
         let (cols, col_arr) = self.calculate_columns(false);
         let mut pos = 0;
         let mut name_length = self.frills_length(&self.files[0]);
         let mut max_name_length = col_arr[0];
-        self.print_file(0, 0)?;
+        self.print_file(0, 0);
         for filesno in 1..n {
             let col = filesno % cols;
             if col == 0 {
-                self.out.write_all(&[self.o.eol])?;
+                self.told.out.extend_from_slice(&[self.o.eol]);
                 pos = 0;
             } else {
-                self.indent(pos + name_length, pos + max_name_length)?;
+                self.indent(pos + name_length, pos + max_name_length);
                 pos += max_name_length;
             }
-            self.print_file(filesno, pos)?;
+            self.print_file(filesno, pos);
             name_length = self.frills_length(&self.files[filesno]);
             max_name_length = col_arr[col];
         }
-        self.out.write_all(&[self.o.eol])
+        self.told.out.extend_from_slice(&[self.o.eol]);
     }
 
     /// Writes the names one after another, on lines of the asked width.
     /// @param sep: what stands between two names, before a blank.
-    fn print_with_separator(&mut self, sep: u8) -> io::Result<()> {
+    fn print_with_separator(&mut self, sep: u8) {
         let n = self.files.len();
         let line_length = self.o.line_length;
         let eol = self.o.eol;
@@ -1867,12 +1986,12 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
                     pos = 0;
                     eol
                 };
-                self.out.write_all(&[sep, separator])?;
+                self.told.out.extend_from_slice(&[sep, separator]);
             }
-            self.print_file(filesno, pos)?;
+            self.print_file(filesno, pos);
             pos += len;
         }
-        self.out.write_all(&[eol])
+        self.told.out.extend_from_slice(&[eol]);
     }
 
     /// `calculate_columns`: how many columns, and each one's width.
@@ -1998,11 +2117,11 @@ impl<W: Write, E: Write> Lister<'_, W, E> {
         let six_months_ago = now.checked_sub(std::time::Duration::from_secs(31_556_952 / 2))?;
         let recent = six_months_ago < t && t < now;
         let format = &self.o.time_formats[usize::from(recent)];
-        clock::text(clock::since_1970(t), format, &self.tz)
+        clock::text(clock::since_1970(t), format, self.tz)
     }
 
     fn long_time_expected_width(&self) -> usize {
-        clock::text((0, 0), &self.o.time_formats[0], &self.tz).map_or(0, |s| text_width(s.as_bytes()))
+        clock::text((0, 0), &self.o.time_formats[0], self.tz).map_or(0, |s| text_width(s.as_bytes()))
     }
 }
 
@@ -2560,22 +2679,72 @@ pub(crate) mod win {
 
     /// The file's information. @param path: where it is. @param follow: whether a link is followed. @param owner: whether the names of its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
+        #[cfg(target_os = "linux")]
+        if let Some(told) = told(path, follow, libc::STATX_BASIC_STATS | libc::STATX_BTIME) {
+            return told.map(|told| from_told(&told, owner));
+        }
         let m = if follow { std::fs::metadata(path)? } else { std::fs::symlink_metadata(path)? };
         Ok(Stat { btime: born(path, follow), ..from_metadata(&m, owner) })
     }
 
-    /// When a file was made, if its file system keeps that. The standard library does not tell it in a program linked with musl.
-    /// @param path: the file. @param follow: whether to answer for what a link leads to.
+    /// What `statx` tells of a file, or nothing where the system has no such call or a sandbox takes it away. The standard library does not use it in a program linked with musl.
+    /// @param path: the file. @param follow: whether to answer for what a link leads to. @param wanted: what to ask for.
     #[cfg(target_os = "linux")]
-    pub(crate) fn born(path: &Path, follow: bool) -> Option<SystemTime> {
+    fn told(path: &Path, follow: bool, wanted: u32) -> Option<io::Result<libc::statx>> {
         let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
         let way = if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
         // SAFETY: a structure of zeros is a valid one, the path ends in a NUL, and both are there for the call.
-        let told = unsafe {
+        let (status, told) = unsafe {
             let mut told: libc::statx = std::mem::zeroed();
-            (libc::statx(libc::AT_FDCWD, path.as_ptr(), way, libc::STATX_BTIME, &raw mut told) == 0).then_some(told)?
+            (libc::statx(libc::AT_FDCWD, path.as_ptr(), way, wanted, &raw mut told), told)
         };
+        if status == 0 {
+            return Some(Ok(told));
+        }
+        let error = io::Error::last_os_error();
+        (!matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EPERM))).then_some(Err(error))
+    }
+
+    /// When a file was made. @param told: what `statx` told of it.
+    #[cfg(target_os = "linux")]
+    fn made(told: &libc::statx) -> Option<SystemTime> {
         (told.stx_mask & libc::STATX_BTIME != 0).then(|| time(told.stx_btime.tv_sec, told.stx_btime.tv_nsec.into()))?
+    }
+
+    /// When a file was made, if its file system keeps that. @param path: the file. @param follow: whether to answer for what a link leads to.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn born(path: &Path, follow: bool) -> Option<SystemTime> {
+        made(&told(path, follow, libc::STATX_BTIME)?.ok()?)
+    }
+
+    /// @param told: what `statx` told of a file. @param owner: whether to look the owner up.
+    #[cfg(target_os = "linux")]
+    fn from_told(told: &libc::statx, owner: bool) -> Stat {
+        let mode = u32::from(told.stx_mode);
+        let kind = mode & libc::S_IFMT;
+        // @param at: a time.
+        let when = |at: &libc::statx_timestamp| time(at.tv_sec, at.tv_nsec.into());
+        Stat {
+            is_dir: kind == libc::S_IFDIR,
+            is_symlink: kind == libc::S_IFLNK,
+            readonly: mode & 0o222 == 0,
+            mode: Some(mode),
+            size: told.stx_size,
+            blocks: told.stx_blocks,
+            nlink: told.stx_nlink.into(),
+            ino: told.stx_ino,
+            dev: libc::makedev(told.stx_dev_major, told.stx_dev_minor),
+            rdev: libc::makedev(told.stx_rdev_major, told.stx_rdev_minor),
+            io_size: told.stx_blksize.into(),
+            mtime: when(&told.stx_mtime),
+            atime: when(&told.stx_atime),
+            ctime: when(&told.stx_ctime),
+            btime: made(told),
+            owner: if owner { account(false, told.stx_uid) } else { None },
+            group: if owner { account(true, told.stx_gid) } else { None },
+            owner_id: told.stx_uid.into(),
+            group_id: told.stx_gid.into(),
+        }
     }
 
     /// When a file was made, if its file system keeps that. @param path: the file. @param follow: whether to answer for what a link leads to.
@@ -2627,7 +2796,7 @@ pub(crate) mod win {
 
     /// The name of a user or a group, if the system knows one. A listing asks for the same few for every file, and the system reads its whole
     /// list for each, so a name is kept for a second. @param is_group: whether it is a group's. @param id: its number.
-    fn account(is_group: bool, id: u32) -> Option<Arc<str>> {
+    pub(crate) fn account(is_group: bool, id: u32) -> Option<Arc<str>> {
         NAMES.with_borrow_mut(|(since, names)| {
             if since.is_none_or(|since| since.elapsed() > Duration::from_secs(1)) {
                 names.clear();
@@ -2672,61 +2841,40 @@ pub(crate) fn time_zone(tz: Option<&str>) -> jiff::tz::TimeZone {
     tz.map_or_else(brush_core::strftime::system_zone, brush_core::strftime::zone_named)
 }
 
-/// Runs `ls` as GNU's `main` does; returns its status.
-/// @param o: what is asked for; @param files: the operands; @param out: standard output; @param err: standard error; @param places: where they are; @param tz: the time zone.
-fn run<W: Write, E: Write>(o: &Options, files: Vec<String>, out: W, err: E, places: Places, tz: jiff::tz::TimeZone) -> u8 {
-    let mut ls = Lister {
-        o,
-        out,
-        err,
-        status: 0,
-        files: Vec::new(),
-        pending: Vec::new(),
-        some_quoted: false,
-        widths: Widths::default(),
-        print_dir_name: true,
-        first_dir: true,
-        active: HashSet::new(),
-        active_stack: Vec::new(),
-        places,
-        now: std::cell::Cell::new(SystemTime::now()),
-        tz,
-        #[cfg(target_os = "linux")]
-        marks: access::Reader::default(),
-    };
-    for complaint in &o.complaints {
-        ls.warn(complaint);
-    }
-    let listed = list(&mut ls, files).and_then(|()| {
-        let mut end = Vec::new();
-        if let Some(colors) = &o.colors {
-            colors.finish(&mut end);
-        }
-        ls.out.write_all(&end)?;
-        ls.out.flush()
-    });
-    match listed {
-        Ok(()) => ls.status,
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => BROKEN_PIPE_STATUS,
-        Err(e) => {
-            let _ = writeln!(ls.err, "ls: write error: {}", describe(&e));
-            FAILURE
+impl<'a> Lists<'a> {
+    /// What lists something by itself.
+    fn lister(&'a self) -> Lister<'a> {
+        Lister {
+            o: self.o,
+            told: Told::default(),
+            files: Vec::new(),
+            some_quoted: false,
+            widths: Widths::default(),
+            places: &self.places,
+            now: std::cell::Cell::new(SystemTime::now()),
+            tz: &self.tz,
+            #[cfg(target_os = "linux")]
+            marks: self.marks.lock().unwrap_or_else(PoisonError::into_inner).pop().unwrap_or_default(),
         }
     }
-}
 
-/// Lists the operands, or the current folder where there are none.
-/// @param ls: what lists them; @param files: the operands.
-fn list<W: Write, E: Write>(ls: &mut Lister<'_, W, E>, files: Vec<String>) -> io::Result<()> {
-    let o = ls.o;
-    let n_files = files.len();
-    if files.is_empty() {
-        if o.immediate_dirs {
+    /// What a listing came to. @param lister: what made it.
+    fn done(&self, lister: Lister<'_>) -> Told {
+        #[cfg(target_os = "linux")]
+        self.marks.lock().unwrap_or_else(PoisonError::into_inner).push(lister.marks);
+        Told { len: lister.files.len(), ..lister.told }
+    }
+
+    /// Lists the operands, or the current folder where there are none. @param files: the operands.
+    fn operands(&self, files: Vec<String>) -> Told {
+        let mut ls = self.lister();
+        let (o, n_files) = (self.o, files.len());
+        if files.is_empty() && o.immediate_dirs {
             ls.gobble_file(".".into(), None, FileType::Directory, None);
-        } else {
-            ls.queue_directory(Some(".".into()), None, true);
+        } else if files.is_empty() {
+            let here = Spot { name: ".".into(), realname: None, command_line_arg: true, shows_name: false };
+            ls.told.pending.push(Pending::Folder(Arc::new(ahead::Folder::new(here))));
         }
-    } else {
         for name in files {
             let odd = match rawbytes::encode(&name) {
                 Cow::Borrowed(_) => None,
@@ -2734,35 +2882,139 @@ fn list<W: Write, E: Write>(ls: &mut Lister<'_, W, E>, files: Vec<String>) -> io
             };
             ls.gobble_file(name, odd, FileType::Unknown, None);
         }
-    }
-    if !ls.files.is_empty() {
-        ls.sort_files();
+        if !ls.files.is_empty() {
+            ls.sort_files();
+        }
         if !o.immediate_dirs {
-            ls.extract_dirs_from_files(None, true);
+            ls.extract_dirs_from_files(None, true, n_files > 1);
         }
-    }
-    if !ls.files.is_empty() {
-        ls.print_current_files()?;
-        if !ls.pending.is_empty() {
-            ls.out.write_all(b"\n")?;
+        if !ls.files.is_empty() {
+            ls.print_current_files();
+            if !ls.told.pending.is_empty() {
+                ls.told.out.push(b'\n');
+            }
         }
-    } else if n_files <= 1 && ls.pending.len() == 1 {
-        ls.print_dir_name = false;
+        self.done(ls)
     }
-    while let Some(p) = ls.pending.pop() {
-        match p.name {
-            None => {
-                if let Some(key) = ls.active_stack.pop() {
-                    ls.active.remove(&key);
+}
+
+impl Reads for Lists<'_> {
+    type Spot = Spot;
+    type Listing = Told;
+
+    /// @param spot: the folder. @param here: what the thread does.
+    fn read(&self, spot: &Spot, here: &Here) -> Told {
+        let mut ls = self.lister();
+        ls.print_dir(spot, here);
+        self.done(ls)
+    }
+
+    /// @param told: what a folder came to.
+    fn len(told: &Told) -> usize {
+        told.len
+    }
+
+    /// Not with links followed, which may lead round in a circle, nor with colours, the first of which is told otherwise. @param told: what a folder came to.
+    fn below(&self, told: &Told) -> Vec<Weak<ahead::Folder<Spot, Told>>> {
+        if self.o.deref == Deref::Always || self.o.colors.is_some() {
+            return Vec::new();
+        }
+        // @param pending: what may be a folder.
+        let folder_of = |pending: &Pending| match pending {
+            Pending::Folder(folder) => Some(Arc::downgrade(folder)),
+            Pending::End => None,
+        };
+        told.pending.iter().filter_map(folder_of).collect()
+    }
+}
+
+impl<W: Write, E: Write> Teller<W, E> {
+    /// Says what is wrong, after the output so far. @param message: that.
+    fn warn(&mut self, message: &str) {
+        let _ = self.out.flush();
+        let _ = writeln!(self.err, "{}: {message}", self.name);
+    }
+
+    /// Writes what something came to. @param told: that.
+    fn tell(&mut self, told: &Told) -> io::Result<()> {
+        let mut from = 0;
+        for (at, complaint) in &told.complaints {
+            self.out.write_all(&told.out[from..*at])?;
+            self.warn(complaint);
+            from = *at;
+        }
+        self.status = self.status.max(told.status);
+        self.out.write_all(&told.out[from..])
+    }
+
+    /// Lists the operands and the folders among them. @param desk: has the folders listed. @param here: what the thread does. @param files: the operands. @param start: starts the helpers.
+    fn list(&mut self, desk: &Desk<'_, Lists<'_>>, here: &Here, files: Vec<String>, start: &mut dyn FnMut()) -> io::Result<()> {
+        let told = desk.reader.operands(files);
+        self.tell(&told)?;
+        let mut pending = told.pending;
+        while let Some(next) = pending.pop() {
+            crate::stop::check();
+            let Pending::Folder(folder) = next else {
+                if let Some(key) = self.active_stack.pop() {
+                    self.active.remove(&key);
                 }
+                continue;
+            };
+            let told = desk.listing(&folder, here);
+            crate::stop::check();
+            desk.is_used(told.len);
+            if let Some(key) = told.key {
+                if key.1 != 0 && !self.active.insert(key) {
+                    self.warn(&format!("{}: not listing already-listed directory", quotef(&folder.name)));
+                    self.status = FAILURE;
+                    continue;
+                }
+                self.active_stack.push(key);
             }
-            Some(name) => {
-                ls.print_dir(&name, p.realname.as_deref(), p.command_line_arg)?;
-                ls.print_dir_name = true;
+            if told.is_named && !std::mem::take(&mut self.is_first) {
+                self.out.write_all(b"\n")?;
+            }
+            self.tell(&told)?;
+            pending.extend(told.pending);
+            if desk.wants_help() {
+                start();
             }
         }
+        Ok(())
     }
-    Ok(())
+}
+
+/// Runs `ls` as GNU's `main` does; returns its status.
+/// @param o: what is asked for; @param files: the operands; @param out: standard output; @param err: standard error; @param places: where they are; @param tz: the time zone.
+fn run<W: Write, E: Write>(o: &Options, files: Vec<String>, out: W, err: E, places: Places, tz: jiff::tz::TimeZone) -> u8 {
+    let lists = Lists {
+        o,
+        places,
+        tz,
+        #[cfg(target_os = "linux")]
+        marks: Mutex::default(),
+    };
+    let (desk, here) = (Desk::new(&lists), Here::now());
+    let mut teller = Teller { name: o.name, out, err, status: 0, is_first: true, active: HashSet::new(), active_stack: Vec::new() };
+    for complaint in &o.complaints {
+        teller.warn(complaint);
+    }
+    let listed = desk.run(&here, |start| teller.list(&desk, &here, files, start)).and_then(|()| {
+        let mut end = Vec::new();
+        if let Some(colors) = &o.colors {
+            colors.finish(&mut end);
+        }
+        teller.out.write_all(&end)?;
+        teller.out.flush()
+    });
+    match listed {
+        Ok(()) => teller.status,
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => BROKEN_PIPE_STATUS,
+        Err(e) => {
+            let _ = writeln!(teller.err, "{}: write error: {}", teller.name, describe(&e));
+            FAILURE
+        }
+    }
 }
 
 /// The `ls` builtin.
@@ -2788,6 +3040,8 @@ impl<SE: ShellExtensions> Builtin<SE> for Ls {
 
     /// @param context: the shell and the open files of the command.
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
+        let called = Name::of(&context.command_name);
+        let name = called.text();
         // The raw text: names carry the bytes the shell carries.
         let args: Vec<String> = self.args.iter().map(ToString::to_string).collect();
         // @param name: the variable.
@@ -2795,25 +3049,25 @@ impl<SE: ShellExtensions> Builtin<SE> for Ls {
         let chars = Chars::of_input(context.shell.programs_count_bytes());
         let out = context.try_fd(brush_core::openfiles::OpenFiles::STDOUT_FD).filter(brush_core::openfiles::OpenFile::is_terminal);
         let screen = Screen { is_terminal: out.is_some(), columns: out.as_ref().and_then(brush_core::sys::terminal::get_columns) };
-        let status = match crate::builtin_io::scanned(&context, || parse(&args, &env, chars, screen)) {
+        let status = match crate::builtin_io::scanned(&context, || parse(&args, &env, chars, screen, called)) {
             Ok((o, files)) => {
                 let tz = time_zone(env("TZ").as_deref());
                 let places = Places::of(&context, &files);
                 let out = BufWriter::with_capacity(64 * 1024, context.stdout());
                 run(&o, files, out, context.stderr(), places, tz)
             }
-            Err(Stop::Help) => print(&context, USAGE),
-            Err(Stop::Version) => print(&context, &format!("ls (lajush) {}\n", env!("CARGO_PKG_VERSION"))),
+            Err(Stop::Help) => print(&context, &USAGE.replacen("Usage: ls", &format!("Usage: {name}"), 1)),
+            Err(Stop::Version) => print(&context, &format!("{name} (lajush) {}\n", env!("CARGO_PKG_VERSION"))),
             Err(Stop::Usage(message)) => {
-                let _ = writeln!(context.stderr(), "ls: {message}\nTry 'ls --help' for more information.");
+                let _ = writeln!(context.stderr(), "{name}: {message}\nTry '{name} --help' for more information.");
                 FAILURE
             }
             Err(Stop::BadArgument(message)) => {
-                let _ = writeln!(context.stderr(), "ls: {message}\nTry 'ls --help' for more information.");
+                let _ = writeln!(context.stderr(), "{name}: {message}\nTry '{name} --help' for more information.");
                 1
             }
             Err(Stop::Fatal(message)) => {
-                let _ = writeln!(context.stderr(), "ls: {message}");
+                let _ = writeln!(context.stderr(), "{name}: {message}");
                 FAILURE
             }
         };
@@ -2821,13 +3075,14 @@ impl<SE: ShellExtensions> Builtin<SE> for Ls {
     }
 }
 
+/// Prints a text; returns the status. @param context: the command. @param text: what to print.
 fn print<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, text: &str) -> u8 {
     let mut out = context.stdout();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Ok(()) => 0,
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => BROKEN_PIPE_STATUS,
         Err(e) => {
-            let _ = writeln!(context.stderr(), "ls: write error: {}", describe(&e));
+            let _ = writeln!(context.stderr(), "{}: write error: {}", context.command_name, describe(&e));
             FAILURE
         }
     }

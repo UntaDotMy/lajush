@@ -62,6 +62,15 @@ pub(crate) fn compiling<T>(hir: &Hir, work: impl FnOnce() -> T) -> T {
 /// The name a back-reference's capture carries (no real group has a name).
 const BACKREF: &str = "\0backref";
 
+/// What `grep` and `sed` say of a class that is written without the list around it.
+const CONFUSING: &str = "character class syntax is [[:space:]], not [:space:]";
+
+/// What is said of a repetition with nothing to repeat.
+const NOTHING: &str = "Invalid preceding regular expression";
+
+/// What is said of a range that ends before it starts, or has no end that could be one.
+const BACKWARDS: &str = "Invalid range end";
+
 /// Not an error: the pattern holds a back-reference, so its groups must
 /// capture after all (`grep` reads without them first).
 const NEEDS_CAPTURES: &str = "\0captures";
@@ -75,6 +84,8 @@ pub(crate) struct Parsed {
     pub(crate) backrefs: bool,
     /// What a character is.
     pub(crate) chars: Chars,
+    /// Whether it has `[:name:]` where `[[:name:]]` may be meant.
+    is_confusing: bool,
 }
 
 /// The group a back-reference stands for, if `cap` is one.
@@ -95,35 +106,159 @@ pub(crate) fn parse(pattern: &str, syntax: Syntax, ignore_case: bool, chars: Cha
         other => other?,
     };
     warnings.append(&mut p.warnings);
-    Ok(Parsed { hir, groups: p.groups, backrefs: p.backrefs, chars })
+    Ok(Parsed { hir, groups: p.groups, backrefs: p.backrefs, chars, is_confusing: p.is_confusing })
 }
 
-/// Reads a `sed` pattern, as GNU sed compiles it: the pattern space may hold several lines, so `.` and negated classes match a newline and `^` and `$` anchor at the ends of the whole space, unless `multiline` (the `M` flag) makes them line-wise. Groups capture, numbered by their opening; the count of groups comes back with the pattern. An ERE repetition with nothing to repeat, or a `)` with no group, is an error, as in glibc.
+/// Reads a `sed` pattern, as GNU sed compiles it: the pattern space may hold several lines, so `.` and negated classes match a newline and `^` and `$` anchor at the ends of the whole space, unless `multiline` (the `M` flag) makes them line-wise. Groups capture, numbered by their opening; the count of groups comes back with the pattern. An ERE repetition with nothing to repeat, a `{` that starts no interval, or a `)` with no group, is an error, as in glibc.
 /// @param pattern: it. @param syntax: how it is written. @param ignore_case: whether it takes no notice of case. @param multiline: the `M` flag. @param chars: what a character is.
 pub(crate) fn parse_sed(pattern: &str, syntax: Syntax, ignore_case: bool, multiline: bool, chars: Chars) -> Result<Parsed, String> {
-    parse_space(pattern, syntax, ignore_case, SedMode { multiline, is_wide: !multiline }, chars)
+    let parsed = parse_space(pattern, syntax, ignore_case, Space { multiline, is_wide: !multiline, dialect: Dialect::Sed }, chars)?;
+    if parsed.is_confusing { Err(CONFUSING.into()) } else { Ok(parsed) }
+}
+
+/// Reads a pattern as another program than `sed` does. A text is one line to it, whatever is in it. @param pattern: it. @param syntax: how it is written. @param dialect: how that program reads it. @param ignore_case: whether it takes no notice of case. @param chars: what a character is.
+pub(crate) fn parse_as(pattern: &str, syntax: Syntax, dialect: Dialect, ignore_case: bool, chars: Chars) -> Result<Parsed, String> {
+    parse_space(pattern, syntax, ignore_case, Space { multiline: false, is_wide: true, dialect }, chars)
 }
 
 /// Reads a basic pattern as `tac` compiles it: `^` and `$` anchor at every line, `.` does not match a line end, and `[^…]` does. @param pattern: it. @param chars: what a character is.
 pub(crate) fn parse_tac(pattern: &str, chars: Chars) -> Result<Parsed, String> {
-    parse_space(pattern, Syntax::Basic, false, SedMode { multiline: true, is_wide: true }, chars)
+    parse_space(pattern, Syntax::Basic, false, Space { multiline: true, is_wide: true, dialect: Dialect::Loose }, chars)
 }
 
-/// Reads a pattern for a text that may hold several lines. @param pattern: it. @param syntax: how it is written. @param ignore_case: whether it takes no notice of case. @param mode: what line ends mean to it. @param chars: what a character is.
-fn parse_space(pattern: &str, syntax: Syntax, ignore_case: bool, mode: SedMode, chars: Chars) -> Result<Parsed, String> {
-    let mut p = Parser::new(pattern, syntax, ignore_case, Some(mode), chars);
+/// A pattern as Emacs has it, which `tac` and `find` read, written as a basic one. `+` and `?` are operators there and `\+` and `\?` are not, and neither counts in braces nor classes by name are known.
+/// @param pattern: it.
+pub(crate) fn from_emacs(pattern: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(pattern.len() + 8);
+    let mut rest = pattern.chars().peekable();
+    let mut is_start = true;
+    while let Some(c) = rest.next() {
+        match c {
+            '\\' => match rest.next() {
+                Some(c @ ('+' | '?' | '{' | '}')) => {
+                    out.push(c);
+                    is_start = false;
+                }
+                Some(c) => {
+                    out.extend(['\\', c]);
+                    is_start = matches!(c, '(' | '|') || is_start && matches!(c, '<' | '>' | 'b' | 'B' | '`' | '\'');
+                }
+                None => out.push('\\'),
+            },
+            '+' | '?' if !is_start => out.extend(['\\', c]),
+            '[' => {
+                let negated = rest.next_if_eq(&'^').is_some();
+                if rest.peek().is_none() {
+                    return Err("Invalid regular expression".to_owned());
+                }
+                out.push_str(if negated { "[^" } else { "[" });
+                copy_list(&mut rest, &mut out);
+                is_start = false;
+            }
+            c => {
+                out.push(c);
+                is_start &= matches!(c, '^' | '$');
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Copies what a bracket expression holds, up to its end. A `[` before a colon begins no name of a class there, so it goes to the end. @param rest: the pattern behind the `[`. @param out: gets it.
+fn copy_list(rest: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
+    let (mut is_first, mut holds_bracket) = (true, false);
+    while let Some(c) = rest.next() {
+        match c {
+            ']' if !is_first => {
+                out.push_str(if holds_bracket { "[]" } else { "]" });
+                return;
+            }
+            '[' if rest.peek() == Some(&':') => holds_bracket = true,
+            c => out.push(c),
+        }
+        is_first = false;
+    }
+}
+
+/// Reads a pattern for a text that may hold several lines. @param pattern: it. @param syntax: how it is written. @param ignore_case: whether it takes no notice of case. @param space: what line ends mean to it, and who reads it. @param chars: what a character is.
+fn parse_space(pattern: &str, syntax: Syntax, ignore_case: bool, space: Space, chars: Chars) -> Result<Parsed, String> {
+    let mut p = Parser::new(pattern, syntax, ignore_case, Some(space), chars);
     p.capture = true;
     let hir = p.whole()?;
-    Ok(Parsed { hir, groups: p.groups, backrefs: p.backrefs, chars })
+    Ok(Parsed { hir, groups: p.groups, backrefs: p.backrefs, chars, is_confusing: p.is_confusing })
 }
 
-/// How `sed` matches differ from `grep`'s (see [`parse_sed`]).
+/// Who has the C library read a pattern: what cannot be read is an error to one program and stands for itself to another.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Dialect {
+    /// `sed`, whose readings are the strictest.
+    Sed,
+    /// `regcomp`, which bash asks for `=~`.
+    Posix,
+    /// `egrep` as `find` knows it.
+    Egrep,
+    /// `awk`, whose escapes are read before.
+    Awk,
+    /// GNU's awk as `find` knows it, with the escapes in its lists.
+    GnuAwk,
+    /// POSIX's awk, which has none of GNU's operators.
+    PosixAwk,
+    /// The first awk, which has no intervals and no back-references either.
+    OldAwk,
+    /// Basic patterns of `expr`, `nl`, `tac` and Emacs, where a range may hold nothing.
+    Loose,
+    /// `grep` as `find` knows it.
+    Grep,
+    /// Basic patterns with no `\\+`, `\\?` and `\\|`.
+    Minimal,
+}
+
+/// What a repetition with nothing to repeat is.
+enum Idle {
+    Wrong,
+    Skipped,
+    Itself,
+}
+
+impl Dialect {
+    /// What a repetition or a brace with nothing before it is.
+    const fn idle(self) -> Idle {
+        match self {
+            Self::Sed | Self::Posix | Self::PosixAwk => Idle::Wrong,
+            Self::Egrep => Idle::Skipped,
+            Self::Awk | Self::GnuAwk | Self::OldAwk | Self::Loose | Self::Grep | Self::Minimal => Idle::Itself,
+        }
+    }
+
+    /// Whether a brace that starts no interval is an error.
+    const fn is_strict(self) -> bool {
+        matches!(self, Self::Sed | Self::Posix | Self::Loose | Self::Grep | Self::Minimal)
+    }
+
+    /// Whether `\\w`, `\\<` and their like are more than letters.
+    const fn has_gnu_operators(self) -> bool {
+        !matches!(self, Self::PosixAwk | Self::OldAwk)
+    }
+
+    /// Whether the end of a line parts two patterns, as `|` does.
+    const fn parts_at_lines(self) -> bool {
+        matches!(self, Self::Grep | Self::Egrep)
+    }
+
+    /// Whether a backslash is an escape in a list.
+    const fn has_escapes_in_lists(self) -> bool {
+        matches!(self, Self::GnuAwk | Self::PosixAwk | Self::OldAwk)
+    }
+}
+
+/// How matches in a text of several lines differ from `grep`'s (see [`parse_sed`]).
 #[derive(Clone, Copy)]
-struct SedMode {
+struct Space {
     /// The `M` flag.
     multiline: bool,
     /// Whether a negated class matches a line end.
     is_wide: bool,
+    dialect: Dialect,
 }
 
 /// What an atom is, for the repetition operators after it.
@@ -176,8 +311,8 @@ struct Parser {
     depth: usize,
     /// GNU's warnings so far.
     warnings: Vec<String>,
-    /// Set for `sed`.
-    sed: Option<SedMode>,
+    /// Set for all but `grep`.
+    space: Option<Space>,
     /// Groups opened so far.
     groups: u32,
     /// Whether groups capture (always for `sed`; for `grep` only when a
@@ -188,11 +323,13 @@ struct Parser {
     closed: u64,
     /// Whether a back-reference was read.
     backrefs: bool,
+    /// Whether a list was that looks like a class.
+    is_confusing: bool,
 }
 
 impl Parser {
-    /// @param pattern: it. @param syntax: how it is written. @param ignore_case: whether it takes no notice of case. @param sed: set for `sed`. @param kind: what a character is.
-    fn new(pattern: &str, syntax: Syntax, ignore_case: bool, sed: Option<SedMode>, kind: Chars) -> Parser {
+    /// @param pattern: it. @param syntax: how it is written. @param ignore_case: whether it takes no notice of case. @param space: set for all but `grep`. @param kind: what a character is.
+    fn new(pattern: &str, syntax: Syntax, ignore_case: bool, space: Option<Space>, kind: Chars) -> Parser {
         Parser {
             chars: characters(pattern, kind),
             kind,
@@ -201,11 +338,12 @@ impl Parser {
             ignore_case,
             depth: 0,
             warnings: Vec::new(),
-            sed,
+            space,
             groups: 0,
             capture: false,
             closed: 0,
             backrefs: false,
+            is_confusing: false,
         }
     }
 
@@ -222,7 +360,27 @@ impl Parser {
     /// Whether the pattern space is matched as one string (`sed` without
     /// the `M` flag) rather than line by line.
     fn whole_space(&self) -> bool {
-        self.sed.is_some_and(|m| !m.multiline)
+        self.space.is_some_and(|space| !space.multiline)
+    }
+
+    /// Who reads the pattern; nobody for `grep`, which has a reader of its own.
+    fn dialect(&self) -> Option<Dialect> {
+        self.space.map(|space| space.dialect)
+    }
+
+    /// Whether what cannot be read as an interval is an error.
+    fn is_strict(&self) -> bool {
+        self.dialect().is_some_and(Dialect::is_strict)
+    }
+
+    /// Whether there are intervals at all, and back-references.
+    fn has_intervals(&self) -> bool {
+        self.dialect() != Some(Dialect::OldAwk)
+    }
+
+    /// Whether `\\+`, `\\?` and `\\|` are operators in a basic pattern.
+    fn has_options(&self) -> bool {
+        self.dialect() != Some(Dialect::Minimal)
     }
 
     /// The anchor `^` stands for.
@@ -235,11 +393,10 @@ impl Parser {
         if self.whole_space() { Look::End } else { Look::EndLF }
     }
 
-    /// A repetition operator with nothing to repeat: `grep` warns and
-    /// ignores it, glibc (for `sed`) rejects it.
+    /// A repetition operator with nothing to repeat: `grep` warns and ignores it, glibc (for `sed`) rejects it. @param name: the operator.
     fn nothing_to_repeat(&mut self, name: &str) -> Result<(), String> {
-        if self.sed.is_some() {
-            return Err("Invalid preceding regular expression".into());
+        if self.space.is_some() {
+            return Err(NOTHING.into());
         }
         self.warnings.push(format!("{name} at start of expression"));
         Ok(())
@@ -248,7 +405,7 @@ impl Parser {
     /// A class as a matcher: folded first when ignoring case, then negated. It never matches a line end in `grep` (lines hold none), nor when negated under `sed`'s `M` flag.
     /// @param set: its characters. @param negated: whether it is all others.
     fn class(&self, set: ClassUnicode, negated: bool) -> Hir {
-        let strip_newline = match self.sed {
+        let strip_newline = match self.space {
             None => true,
             Some(m) => negated && !m.is_wide,
         };
@@ -262,6 +419,9 @@ impl Parser {
 
     /// What `.` stands for.
     fn any(&self) -> Hir {
+        if self.kind == Chars::Strict {
+            return class_hir(ClassUnicode::empty(), true, false, !self.whole_space(), self.kind);
+        }
         Hir::dot(match (self.whole_space(), self.kind) {
             (true, Chars::Bytes) => Dot::AnyByte,
             (false, Chars::Bytes) => Dot::AnyByteExceptLF,
@@ -284,10 +444,16 @@ impl Parser {
 
     /// At an alternation bar: `\|` in BRE, `|` in ERE.
     fn at_bar(&self) -> bool {
-        match self.syntax {
-            Syntax::Basic => self.peek() == Some('\\') && self.peek2() == Some('|'),
-            Syntax::Extended => self.peek() == Some('|'),
-        }
+        self.at_line()
+            || match self.syntax {
+                Syntax::Basic => self.has_options() && self.peek() == Some('\\') && self.peek2() == Some('|'),
+                Syntax::Extended => self.peek() == Some('|'),
+            }
+    }
+
+    /// At the end of a line that parts two patterns.
+    fn at_line(&self) -> bool {
+        self.peek() == Some('\n') && self.dialect().is_some_and(Dialect::parts_at_lines)
     }
 
     /// At a group close: `\)` in BRE, `)` in ERE (inside a group).
@@ -298,15 +464,21 @@ impl Parser {
         }
     }
 
+    /// One branch after another. A back-reference names no group of another branch.
     fn alternation(&mut self) -> Result<Hir, String> {
+        let before = self.closed;
+        let mut closed = 0;
         let mut branches = vec![self.concat()?];
         while self.at_bar() {
-            self.at += if self.basic() { 2 } else { 1 };
+            self.at += if self.basic() && !self.at_line() { 2 } else { 1 };
+            closed |= std::mem::replace(&mut self.closed, before);
             branches.push(self.concat()?);
         }
+        self.closed |= closed;
         Ok(Hir::alternation(branches))
     }
 
+    /// One thing after another. The C library has nothing repeat an anchor, wherever it stands.
     fn concat(&mut self) -> Result<Hir, String> {
         let mut items: Vec<Hir> = Vec::new();
         // At the start of the branch (where BRE's `^` is an anchor).
@@ -314,23 +486,27 @@ impl Parser {
         // Nothing but anchors so far in the branch: a repetition operator
         // here has nothing to repeat (GNU's `laststart`).
         let mut only_anchors = true;
+        let mut is_behind_anchor = false;
         loop {
             if self.at >= self.chars.len() || self.at_bar() || self.at_close() {
                 break;
             }
             if self.syntax == Syntax::Extended && self.peek() == Some(')') {
-                if self.sed.is_some() {
+                if self.dialect() == Some(Dialect::Sed) {
                     return Err("Unmatched ) or \\)".into());
                 }
                 // A `)` with no open group is an ordinary character in ERE.
                 self.at += 1;
-                items.push(self.char(')'));
-                (first, only_anchors) = (false, false);
+                let close = self.char(')');
+                items.push(self.repeats(close, false, false)?);
+                (first, only_anchors, is_behind_anchor) = (false, false, false);
                 continue;
             }
-            let (atom, kind) = self.atom(first, only_anchors)?;
+            let (atom, kind) = self.atom(first, only_anchors || is_behind_anchor)?;
             first = false;
+            is_behind_anchor = self.space.is_some() && matches!(kind, Atom::Anchor(_));
             let atom = match kind {
+                Atom::Anchor(_) if is_behind_anchor => atom,
                 // An ignored operator: any that follow repeat nothing too.
                 Atom::Nothing => self.repeats(atom, false, false)?,
                 // BRE reads a `*` here as itself, on the next turn.
@@ -359,6 +535,7 @@ impl Parser {
             '[' => plain(self.bracket()?),
             '^' if !self.basic() || first => Ok((Hir::look(self.start_look()), Atom::Anchor(self.start_look()))),
             '$' if !self.basic() || self.at_branch_end() => Ok((Hir::look(self.end_look()), Atom::Anchor(self.end_look()))),
+            '*' | '+' | '?' | '{' if !self.basic() && only_anchors && self.space.is_some() => self.idle(c),
             // GNU ERE ignores a repetition with nothing to repeat, and warns.
             '*' | '+' | '?' if !self.basic() && only_anchors => {
                 self.nothing_to_repeat(&c.to_string())?;
@@ -378,6 +555,20 @@ impl Parser {
             }
             '\\' => self.escape(only_anchors),
             c => plain(self.char(c)),
+        }
+    }
+
+    /// A repetition or brace of an extended pattern with nothing before it. @param c: its character, which has been read.
+    fn idle(&mut self, c: char) -> Result<(Hir, Atom), String> {
+        match self.dialect().map_or(Idle::Itself, Dialect::idle) {
+            Idle::Wrong => Err(NOTHING.into()),
+            Idle::Itself => Ok((self.char(c), Atom::Plain)),
+            Idle::Skipped => {
+                while matches!(self.peek(), Some('*' | '+' | '?' | '{')) {
+                    self.at += 1;
+                }
+                if self.at_bar() || self.at >= self.chars.len() { Ok((Hir::empty(), Atom::Plain)) } else { self.atom(false, false) }
+            }
         }
     }
 
@@ -418,7 +609,9 @@ impl Parser {
         };
         self.at += 1;
         let basic = self.basic();
+        let has_gnu_operators = self.dialect().is_none_or(Dialect::has_gnu_operators);
         let look = match c {
+            _ if !has_gnu_operators => None,
             '<' if self.kind.are_bytes() => Some(Look::WordStartAscii),
             '>' if self.kind.are_bytes() => Some(Look::WordEndAscii),
             'b' if self.kind.are_bytes() => Some(Look::WordAscii),
@@ -427,8 +620,8 @@ impl Parser {
             '>' => Some(Look::WordEndUnicode),
             'b' => Some(Look::WordUnicode),
             'B' => Some(Look::WordUnicodeNegate),
-            '`' if self.sed.is_some() => Some(Look::Start),
-            '\'' if self.sed.is_some() => Some(Look::End),
+            '`' if self.space.is_some() => Some(Look::Start),
+            '\'' if self.space.is_some() => Some(Look::End),
             '`' => Some(Look::StartLF),
             '\'' => Some(Look::EndLF),
             _ => None,
@@ -439,11 +632,12 @@ impl Parser {
         let hir = match c {
             '(' if basic => self.group()?,
             ')' if basic => return Err("Unmatched ) or \\)".into()),
-            '{' if basic => return Err("Invalid preceding regular expression".into()),
+            '{' if basic && !matches!(self.dialect(), Some(Dialect::Loose | Dialect::Grep | Dialect::Minimal)) => {
+                return Err(NOTHING.into());
+            }
             '}' if basic => self.char('}'),
-            '+' | '?' if basic && only_anchors => self.char(c),
-            '+' | '?' if basic => return Err("Invalid preceding regular expression".into()),
-            '1'..='9' => {
+            '+' | '?' if basic && !only_anchors && self.has_options() => return Err(NOTHING.into()),
+            '1'..='9' if self.has_intervals() => {
                 let n = u32::from(c) - u32::from('0');
                 if !self.capture {
                     return Err(NEEDS_CAPTURES.into());
@@ -454,6 +648,7 @@ impl Parser {
                 self.backrefs = true;
                 Hir::capture(Capture { index: n, name: Some(BACKREF.into()), sub: Box::new(Hir::empty()) })
             }
+            'w' | 'W' | 's' | 'S' if !has_gnu_operators => self.char(c),
             'w' => self.class(word_class(), false),
             'W' => self.class(word_class(), true),
             's' => self.class(named_class("space").expect("space"), false),
@@ -463,8 +658,7 @@ impl Parser {
         Ok((hir, Atom::Plain))
     }
 
-    /// Repetition operators after an atom. With `warn`, the first is warned
-    /// of as having nothing to repeat; with `ignore`, they change nothing.
+    /// Repetition operators after an atom. With `warn`, the first is warned of as having nothing to repeat; with `ignore`, they change nothing. @param atom: what they repeat. @param warn: whether to warn of the first. @param ignore: whether they change nothing.
     fn repeats(&mut self, mut atom: Hir, warn: bool, ignore: bool) -> Result<Hir, String> {
         let mut warn = warn;
         loop {
@@ -481,11 +675,11 @@ impl Parser {
                     self.at += 1;
                     (0, Some(1), "?")
                 }
-                (Syntax::Basic, Some('\\'), Some('+')) => {
+                (Syntax::Basic, Some('\\'), Some('+')) if self.has_options() => {
                     self.at += 2;
                     (1, None, "+")
                 }
-                (Syntax::Basic, Some('\\'), Some('?')) => {
+                (Syntax::Basic, Some('\\'), Some('?')) if self.has_options() => {
                     self.at += 2;
                     (0, Some(1), "?")
                 }
@@ -494,7 +688,7 @@ impl Parser {
                     let (min, max) = self.interval()?.ok_or_else(|| "Invalid content of \\{\\}".to_string())?;
                     (min, max, "{...}")
                 }
-                (Syntax::Extended, Some('{'), _) => {
+                (Syntax::Extended, Some('{'), _) if self.has_intervals() => {
                     let save = self.at;
                     self.at += 1;
                     match self.interval()? {
@@ -515,12 +709,18 @@ impl Parser {
             if !ignore {
                 atom = Hir::repetition(Repetition { min, max, greedy: true, sub: Box::new(atom) });
             }
+            let is_repeated = self.peek() == Some('*') || self.peek() == Some('\\') && self.peek2() == Some('{');
+            if is_repeated && self.basic() && self.dialect() == Some(Dialect::Sed) {
+                return Err(NOTHING.into());
+            }
         }
     }
 
-    /// The bounds of an interval after its opening brace, through its close;
-    /// `None` (position unspecified) if the text is not an interval.
+    /// The bounds of an interval after its opening brace, through its close; `None` (position unspecified) if the text is not an interval. The C library takes what else is no interval for itself where it may.
     fn interval(&mut self) -> Result<Option<(u32, Option<u32>)>, String> {
+        if self.is_strict() {
+            return self.strict_interval().map(Some);
+        }
         let number = |p: &mut Parser| -> Option<u64> {
             let start = p.at;
             while p.peek().is_some_and(|c| c.is_ascii_digit()) {
@@ -540,6 +740,9 @@ impl Parser {
             Syntax::Basic => self.peek() == Some('\\') && self.peek2() == Some('}'),
             Syntax::Extended => self.peek() == Some('}'),
         };
+        if closed && min.is_none() && !comma && self.space.is_some() {
+            return Err("Invalid content of \\{\\}".into());
+        }
         // `{}` has neither bound nor comma: not an interval.
         if !closed || (min.is_none() && !comma) {
             return match self.syntax {
@@ -562,7 +765,46 @@ impl Parser {
         Ok(Some((min as u32, max.map(|m| m as u32))))
     }
 
-    /// A bracket expression, after its `[`. One of which nothing else is there gets the words of glibc's own reader, except in `grep`, which has its own for all.
+    /// The bounds of an interval as the C library reads them, after its opening brace and through its close: an error if they are none.
+    fn strict_interval(&mut self) -> Result<(u32, Option<u32>), String> {
+        // @param is_right: whether the interval is as it should be so far.
+        let check = |is_right: bool| if is_right { Ok(()) } else { Err("Invalid content of \\{\\}".to_owned()) };
+        let (min, is_comma) = self.bound()?;
+        check(min.is_some_and(|min| min.is_some() || is_comma))?;
+        let min = min.flatten().unwrap_or(0);
+        let mut max = Some(min);
+        if is_comma {
+            let (last, is_comma) = self.bound()?;
+            check(last.is_some() && !is_comma)?;
+            max = last.flatten();
+        }
+        check(max.is_none_or(|max| min <= max))?;
+        if max.unwrap_or(min) > DUP_MAX {
+            return Err("Regular expression too big".into());
+        }
+        Ok((min, max))
+    }
+
+    /// Reads one bound of an interval, and the `,` or closing brace behind it. More than the most there may be is too many, however many it is. @returns the number, if anything is there and if that is one, and whether a `,` ended it.
+    fn bound(&mut self) -> Result<(Option<Option<u32>>, bool), String> {
+        let mut number = Some(None);
+        loop {
+            let mut c = self.peek().ok_or("Unmatched \\{")?;
+            self.at += 1;
+            let escaped = self.peek().filter(|_| c == '\\');
+            if let Some(escaped) = escaped {
+                (c, self.at) = (escaped, self.at + 1);
+            }
+            if c == ',' || c == '}' && self.basic() == escaped.is_some() {
+                return Ok((number, c == ','));
+            }
+            // @param digit: the next digit.
+            let next = |digit: u32| number.map(|held| Some((held.unwrap_or(0) * 10 + digit).min(DUP_MAX + 1)));
+            number = c.to_digit(10).filter(|_| escaped.is_none()).and_then(next);
+        }
+    }
+
+    /// A bracket expression, after its `[`. One of which nothing else is there is wrong as a whole to the C library. To it a `-` that is neither first nor last can only stand between the ends of a range.
     fn bracket(&mut self) -> Result<Hir, String> {
         const UNMATCHED: &str = "Unmatched [, [^, [:, [., or [=";
         let negated = self.peek() == Some('^');
@@ -576,12 +818,15 @@ impl Parser {
         let starts_colon = self.peek() == Some(':');
         let (mut ends_colon, mut not_colon, mut not_plain) = (false, false, false);
         loop {
-            let Some(c) = self.peek() else {
-                return Err(if first && self.sed.is_some() { "Invalid regular expression" } else { UNMATCHED }.into());
+            let Some(mut c) = self.peek() else {
+                return Err(if first { "Invalid regular expression" } else { UNMATCHED }.into());
             };
             if c == ']' && !first {
                 self.at += 1;
                 break;
+            }
+            if self.space.is_some() && c == '-' && !first && self.peek2().is_some_and(|next| next != ']') {
+                return Err(BACKWARDS.into());
             }
             first = false;
             ends_colon = c == ':';
@@ -608,7 +853,7 @@ impl Parser {
                         let (Some(single), None) = (chars.next(), chars.next()) else {
                             return Err("Invalid collation character".into());
                         };
-                        if !self.range_follows() {
+                        if !self.range_follows() || kind == '=' && self.space.is_some() {
                             set.union(&ClassUnicode::new([ClassUnicodeRange::new(single, single)]));
                             continue;
                         }
@@ -618,6 +863,9 @@ impl Parser {
                 }
             }
             self.at += 1;
+            if let Some(escaped) = self.escaped_in_list(c) {
+                (c, self.at) = (escaped, self.at + 1);
+            }
             if self.range_follows() {
                 self.range_from(c, &mut set)?;
             } else {
@@ -625,9 +873,27 @@ impl Parser {
             }
         }
         if starts_colon && ends_colon && not_colon && !not_plain {
-            return Err("character class syntax is [[:space:]], not [:space:]".into());
+            if self.space.is_none() {
+                return Err(CONFUSING.into());
+            }
+            self.is_confusing = true;
         }
         Ok(self.class(set, negated))
+    }
+
+    /// The character of a list behind a backslash that is an escape there. @param c: the character that was read.
+    fn escaped_in_list(&self, c: char) -> Option<char> {
+        let has_escapes = c == '\\' && self.dialect().is_some_and(Dialect::has_escapes_in_lists);
+        self.peek().filter(|_| has_escapes)
+    }
+
+    /// One end of a range as it is compared: where case does not count the C library looks at capitals, for patterns as for texts. @param c: the character.
+    fn end_of_range(&self, c: char) -> char {
+        let mut capitals = c.to_uppercase();
+        match (capitals.next(), capitals.next()) {
+            (Some(capital), None) if self.ignore_case && (self.space.is_some() || !self.kind.are_bytes()) => capital,
+            _ => c,
+        }
     }
 
     /// Whether a `-` starting a range follows (not `-]`).
@@ -639,6 +905,9 @@ impl Parser {
     /// @param from: its start. @param set: gets its characters.
     fn range_from(&mut self, from: char, set: &mut ClassUnicode) -> Result<(), String> {
         self.at += 1;
+        if self.space.is_some() && self.peek() == Some('[') && matches!(self.peek2(), Some(':' | '=')) {
+            return Err(BACKWARDS.into());
+        }
         let to = if self.peek() == Some('[') && self.peek2() == Some('.') {
             let body_start = self.at + 2;
             let len =
@@ -651,15 +920,19 @@ impl Parser {
         } else {
             let to = self.peek().ok_or("Unmatched [, [^, [:, [., or [=")?;
             self.at += 1;
-            to
+            self.escaped_in_list(to).map_or(to, |escaped| {
+                self.at += 1;
+                escaped
+            })
         };
+        let (from, to) = (self.end_of_range(from), self.end_of_range(to));
         let (first, last) = (rawbytes::byte_for(from), rawbytes::byte_for(to));
         let is_mixed = first.is_some() && last.is_none() && !to.is_ascii() || last.is_some() && first.is_none() && !from.is_ascii();
         if is_mixed && !self.kind.are_bytes() {
             return Err("Invalid collation character".into());
         }
         if to < from {
-            return Err("Invalid range end".into());
+            return if self.dialect() == Some(Dialect::Loose) { Ok(()) } else { Err(BACKWARDS.into()) };
         }
         let Some(last) = last.filter(|_| !self.kind.are_bytes()) else {
             set.union(&ClassUnicode::new([ClassUnicodeRange::new(from, to)]));
@@ -699,12 +972,15 @@ fn class_hir(mut set: ClassUnicode, negated: bool, ignore_case: bool, strip_newl
         set.case_fold_simple();
     }
     match chars {
-        Chars::Utf8 => set.difference(&ClassUnicode::new([stand_ins])),
+        Chars::Utf8 | Chars::Strict => set.difference(&ClassUnicode::new([stand_ins])),
         Chars::Text => {}
         Chars::Bytes | Chars::TextOfBytes => set.intersect(&ClassUnicode::new([ClassUnicodeRange::new('\0', '\x7f'), stand_ins])),
     }
     if negated {
         set.negate();
+        if chars == Chars::Strict {
+            set.difference(&ClassUnicode::new([stand_ins]));
+        }
     }
     if strip_newline {
         set.difference(&ClassUnicode::new([ClassUnicodeRange::new('\n', '\n')]));
@@ -990,6 +1266,39 @@ mod tests {
     fn sed_rejects_what_grep_warns_of() {
         for pattern in ["*a", "a|+b", "^{2}a", "a)"] {
             assert!(parse_sed(pattern, Syntax::Extended, false, false, Chars::Utf8).is_err(), "{pattern}");
+        }
+    }
+
+    /// What the C library says of a pattern that it cannot read, and which of them another program takes as they stand.
+    #[test]
+    fn odd_patterns_are_read_as_the_c_library_does() {
+        // @param read: what came of a pattern.
+        let said = |read: Result<Parsed, String>| read.err().unwrap_or_default();
+        let content = "Invalid content of \\{\\}";
+        for (pattern, of_sed, of_posix, of_awk) in [
+            ("a{1", "Unmatched \\{", "Unmatched \\{", ""),
+            ("a{1,x", "Unmatched \\{", "Unmatched \\{", ""),
+            ("a{ 1}", content, content, ""),
+            ("a{1,2,3}", content, content, ""),
+            ("a{2,1}", content, content, content),
+            ("a{,2}b{3,}c{4}", "", "", ""),
+            ("a{32768}", "Regular expression too big", "Regular expression too big", "Regular expression too big"),
+            ("a)", "Unmatched ) or \\)", "", ""),
+            ("a|*b", "Invalid preceding regular expression", "Invalid preceding regular expression", ""),
+            ("x$+", "Invalid preceding regular expression", "Invalid preceding regular expression", ""),
+            ("^{", "Invalid preceding regular expression", "Invalid preceding regular expression", ""),
+            ("[a-c-e]", BACKWARDS, BACKWARDS, BACKWARDS),
+            ("[[:alnum:]-_]", BACKWARDS, BACKWARDS, BACKWARDS),
+            ("[ -[:digit:]]", BACKWARDS, BACKWARDS, BACKWARDS),
+            ("[-a-c][]-a][a-c-]", "", "", ""),
+        ] {
+            // @param dialect: who reads it.
+            let read = |dialect| said(parse_as(pattern, Syntax::Extended, dialect, false, Chars::Utf8));
+            assert_eq!(said(parse_sed(pattern, Syntax::Extended, false, false, Chars::Utf8)), of_sed, "{pattern}");
+            assert_eq!([Dialect::Sed, Dialect::Posix, Dialect::Awk].map(read), [of_sed, of_posix, of_awk], "{pattern}");
+        }
+        for (pattern, error) in [("a\\{1", "Unmatched \\{"), ("a\\{x\\}", content), ("a\\{1,2\\}\\(^*\\)", ""), ("a\\b*", "")] {
+            assert_eq!(said(parse_sed(pattern, Syntax::Basic, false, false, Chars::Utf8)), error, "{pattern}");
         }
     }
 }

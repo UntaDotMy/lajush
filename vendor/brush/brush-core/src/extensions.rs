@@ -61,6 +61,25 @@ pub trait ErrorFormatter: Clone + Default + Send + Sync + 'static {
         let _ = shell;
         std::format!("error: {error:#}\n")
     }
+
+    /// Returns what stands before a message of the shell or of one of its built-ins: where it's
+    /// about, with what separates that from the message. Only a line that is given is told of,
+    /// and only in a script's file.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `line` - The line of what the shell runs, if that isn't the one of what runs now.
+    fn place(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+        line: Option<usize>,
+    ) -> String {
+        line.and_then(|line| shell.call_stack().place_of_line(line))
+            .map_or_else(String::new, |(file, line)| {
+                std::format!("{file}: line {line}: ")
+            })
+    }
 }
 
 /// Default shell error behavior implementation.

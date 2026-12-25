@@ -55,7 +55,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for WaitCommand {
                         result = job.wait().await?.exit_code.into();
                     } else {
                         writeln!(
-                            context.stderr(),
+                            context.complaint(),
                             "{}: no such job: {}",
                             context.command_name,
                             id

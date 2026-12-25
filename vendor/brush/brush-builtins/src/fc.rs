@@ -83,7 +83,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for FcCommand {
                 Err(refusal) => refusal,
             }
         };
-        writeln!(context.stderr(), "{}: {refusal}", context.command_name)?;
+        writeln!(context.complaint(), "{}: {refusal}", context.command_name)?;
         Ok(ExecutionResult::general_error())
     }
 }

@@ -12,6 +12,7 @@ pub mod paste;
 pub mod shuf;
 pub mod split;
 pub mod sum;
+pub mod sums;
 pub mod tabs;
 pub mod tac;
 pub mod tee;

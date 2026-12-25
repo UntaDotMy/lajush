@@ -12,10 +12,13 @@ use crate::gnu_regex;
 use crate::line_search;
 use crate::utf8::Chars;
 
+/// How many bytes an automaton may take: enough for `.{0,32767}`, the longest repetition there is.
+const LARGEST: usize = 64 << 20;
+
 /// The automata of a pattern. An empty match may stand before any byte, also one inside a character, as with GNU's, unless the text is the shell's own.
 /// @param hir: the pattern. @param chars: what a character is.
 pub(crate) fn automata(hir: &Hir, chars: Chars) -> Result<meta::Regex, String> {
-    let config = meta::Regex::config().utf8_empty(chars.stand_in());
+    let config = meta::Regex::config().utf8_empty(chars.stand_in()).nfa_size_limit(Some(LARGEST));
     gnu_regex::compiling(hir, || meta::Regex::builder().configure(config).build_from_hir(hir).map_err(|e| e.to_string()))
 }
 
@@ -421,7 +424,7 @@ impl Regex {
     }
 
     /// The leftmost-longest match at or after `from`, into `regs` (group 0 first; every group when `groups`). False with no match.
-    /// @param hay: the text. @param from: from which byte. @param groups: whether the groups are wanted. @param regs: gets where they are.
+    /// A group that nothing can match any more, as in `(a){0}`, is told as well. @param hay: the text. @param from: from which byte. @param groups: whether the groups are wanted. @param regs: gets where they are.
     pub(crate) fn search(&mut self, hay: &[u8], from: usize, groups: bool, regs: &mut Vec<Option<(usize, usize)>>) -> Result<bool, String> {
         let count = if groups { self.groups + 1 } else { 1 };
         if let Engine::Backtrack(b) = &self.engine {
@@ -441,6 +444,7 @@ impl Regex {
             longest.pike.search(&mut longest.pike_cache, &input, &mut longest.caps);
             regs.extend((1..count).map(|i| longest.caps.get_group(i).map(|s| (s.start, s.end))));
         }
+        regs.resize(count, None);
         Ok(true)
     }
 }

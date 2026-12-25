@@ -44,7 +44,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CdCommand {
         }
         if !self.others.is_empty() {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{}: too many arguments",
                 context.command_name
             )?;
@@ -84,7 +84,7 @@ pub(crate) fn change_dir<SE: brush_core::ShellExtensions>(
     let target = if let Some(variable) = variable {
         let Some(value) = context.shell.env_str(variable) else {
             let name = &context.command_name;
-            writeln!(context.stderr(), "{name}: {variable} not set")?;
+            writeln!(context.complaint(), "{name}: {variable} not set")?;
             return Ok(ExecutionResult::general_error());
         };
         value.into_owned()

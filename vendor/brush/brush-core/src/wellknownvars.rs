@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rand::RngExt as _;
@@ -125,15 +124,7 @@ pub(crate) fn init_well_known_vars(
         "BASH_ALIASES",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::AssociativeArray,
-            getter: |shell| {
-                let aliases = shell.aliases().iter();
-                let values = aliases
-                    .map(|(k, v)| (Some(k.to_owned()), v.to_owned()))
-                    .collect();
-
-                ShellValue::associative_array_from_literals(values)
-                    .unwrap_or_else(|_error| ShellValue::AssociativeArray(BTreeMap::new()))
-            },
+            getter: |shell| ShellValue::AssociativeArray(shell.aliases().to_elements()),
             setter: |shell, name, value| {
                 if let Some(name) = name {
                     shell
@@ -182,11 +173,8 @@ pub(crate) fn init_well_known_vars(
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::AssociativeArray,
             getter: |shell| {
-                shell
-                    .known_programs()
-                    .unwrap_or_default()
-                    .to_value()
-                    .unwrap_or_else(|_error| ShellValue::AssociativeArray(BTreeMap::new()))
+                let known = shell.known_programs().unwrap_or_default();
+                ShellValue::AssociativeArray(known.to_elements())
             },
             setter: |shell, name, value| {
                 if let Some(name) = name {

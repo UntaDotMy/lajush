@@ -304,6 +304,24 @@ const NAMED_PIPE_STATE: usize = 8;
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtQueryInformationFile(file: HANDLE, status: *mut [usize; 2], info: *mut core::ffi::c_void, length: u32, class: i32) -> i32;
+    /// Tells of the volume that a file is on. @param file: a handle. @param status: gets how it went. @param info: gets what is asked for. @param length: how much room that has. @param class: what is asked for.
+    fn NtQueryVolumeInformationFile(file: HANDLE, status: *mut [usize; 2], info: *mut core::ffi::c_void, length: u32, class: i32) -> i32;
+}
+
+/// `FileFsDeviceInformation` in `FS_INFORMATION_CLASS`: two `ULONG`s, of which the first is the kind of device.
+const FILE_FS_DEVICE_INFORMATION: i32 = 4;
+/// The kind of device that `NUL` is.
+const FILE_DEVICE_NULL: u32 = 0x15;
+
+/// Whether a handle is one on `NUL`. @param handle: any handle.
+pub(crate) fn is_null_device(handle: std::os::windows::io::RawHandle) -> bool {
+    let mut info = [0u32; 2];
+    let mut status = [0usize; 2];
+    // SAFETY: `status` and `info` are writable and as large as the call is told; a handle that is not open makes it fail.
+    let result = unsafe {
+        NtQueryVolumeInformationFile(handle, &mut status, (&raw mut info).cast(), size_of_val(&info) as u32, FILE_FS_DEVICE_INFORMATION)
+    };
+    result >= 0 && info[0] == FILE_DEVICE_NULL
 }
 
 /// Whether the reading end of the pipe `handle` writes into has been closed,

@@ -108,3 +108,6 @@ cd k; clean() { sed "s,//[^/]*/,//H/,g;s,$(pwd),/D,g"; }; ls --hyperlink | clean
 # POSIXLY_CORRECT, and variables that are not exported
 mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls p -l; echo "[$?]"; rm -r p
 mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls -1 p; echo "[$?]"; rm -r p
+mkdir w; cd w; touch n1 nn2 nnn3 nnnn4 nnnnn5 nnnnnn6 longername; for w in 11 12 18 19 20 26 27 28 32 33 34 80; do echo "$w"; ls -C -w $w; done
+cd w; for w in 18 19 20 26 27 28 32 33 34 80; do echo "$w"; ls -x -w $w; done; for w in 11 12 17 18 19 27 28; do echo "$w"; ls -m -w $w; done
+cd w; COLUMNS=27 ls -C; COLUMNS=28 ls -C; COLUMNS=x ls -C; COLUMNS=0 ls -C

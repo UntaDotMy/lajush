@@ -376,6 +376,13 @@ impl TrapHandlerConfig {
         self.handlers.is_empty()
     }
 
+    /// Returns whether any handler has commands to run, rather than only ignore its signal.
+    pub(crate) fn has_commands(&self) -> bool {
+        self.handlers
+            .values()
+            .any(|handler| !handler.command.is_empty())
+    }
+
     /// Iterates over the handlers the shell lists, in bash's order; see
     /// [`Self::listed_handler`].
     pub fn iter_handlers(&self) -> impl Iterator<Item = (TrapSignal, &TrapHandler)> {

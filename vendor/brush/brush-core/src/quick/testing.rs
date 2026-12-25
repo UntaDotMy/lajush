@@ -96,6 +96,7 @@ impl Test {
                 };
                 match predicate {
                     BinaryPredicate::StringExactlyMatchesPattern
+                    | BinaryPredicate::StringExactlyMatchesPatternWrittenShort
                     | BinaryPredicate::StringExactlyMatchesString => same()?,
                     BinaryPredicate::StringDoesNotExactlyMatchPattern
                     | BinaryPredicate::StringDoesNotExactlyMatchString => not(same()?),
@@ -151,7 +152,7 @@ impl Test {
                     return None;
                 }
                 let is_caseless = shell.options().case_insensitive_conditionals;
-                let found = regex::found_in(pattern, is_caseless, &text).ok()?;
+                let found = regex::found_in(pattern, (is_caseless, false), true, &text).ok()?;
                 let holds = found.is_some();
                 regex::keep(shell, found).ok()?;
                 holds

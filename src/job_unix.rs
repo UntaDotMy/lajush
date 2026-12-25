@@ -254,9 +254,7 @@ pub fn prepare(command: &mut Command) {
     }
 }
 
-/// Ends this process's whole session once its parent has ended: the
-/// server that owned this process's job is gone, and on Windows closing the
-/// job would have ended everything in it. Checked every `every`.
+/// Ends this process's whole session once its parent has ended: the server that owned this process's job is gone, and on Windows closing the job would have ended everything in it. On Linux this process's other threads are over before anything is killed: a shell that goes on when its program is ended would run the next command. Checked every `every`. @param every: how often to look.
 pub fn watch_parent(every: Duration) {
     // SAFETY: no preconditions.
     let parent = unsafe { libc::getppid() };
@@ -265,9 +263,10 @@ pub fn watch_parent(every: Duration) {
             std::thread::sleep(every);
             // SAFETY: no preconditions.
             if unsafe { libc::getppid() } != parent {
-                // SAFETY: no preconditions.
-                end_session(unsafe { libc::getsid(0) });
-                std::process::exit(1);
+                #[cfg(target_os = "linux")]
+                crate::forked::end_session();
+                #[cfg(not(target_os = "linux"))]
+                end_own_session();
             }
         }
     });
@@ -338,23 +337,17 @@ fn end_session(session: i32) {
     }
 }
 
-/// Ends the session's first group (unless this process is in it) and
-/// every process `pids` names. The named pids are only ones a scan saw
-/// while the tree was intact: a leader already ended, whose id may since
-/// have been reused by another process, is not among them, so it is never
-/// ended by name. The group kill is the exception to "only what the scan
-/// saw": it also ends a process that joined the group after the scan —
-/// that process is in the session's group, so it is in the job either way.
+/// Ends the session's first group (unless this process is in it) and every process `pids` names, once all of them are stopped: none sees another's end and goes on to its next step. The named pids are only ones a scan saw while the tree was intact: a leader already ended, whose id may since have been reused by another process, is not among them, so it is never ended by name. The group kill is the exception to "only what the scan saw": it also ends a process that joined the group after the scan — that process is in the session's group, so it is in the job either way. @param session: its number. @param my_group: the group of this process. @param pids: the processes that a scan found.
 fn kill_session(session: i32, my_group: i32, pids: &[u32]) {
-    // The session's first group at once, unless this process is in it
-    // (it would end before the rest).
-    if my_group != session {
-        // SAFETY: plain arguments; a group that is gone gives an error.
-        unsafe { libc::kill(-session, libc::SIGKILL) };
-    }
-    for &pid in pids {
-        // SAFETY: plain arguments.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    for signal in [libc::SIGSTOP, libc::SIGKILL] {
+        if my_group != session {
+            // SAFETY: plain arguments; a group that is gone gives an error.
+            unsafe { libc::kill(-session, signal) };
+        }
+        for &pid in pids {
+            // SAFETY: plain arguments.
+            unsafe { libc::kill(pid as i32, signal) };
+        }
     }
 }
 
@@ -891,12 +884,11 @@ pub fn resume_process(pid: u32) {
     }
 }
 
-/// Ends every process in `pids`.
+/// Ends every process in `pids`, once all of them are stopped: none sees another's end and goes on to its next step.
 /// @param pids: processes to end.
 pub fn kill_processes(pids: &[u32]) {
-    for &pid in pids {
-        kill_process(pid);
-    }
+    pids.iter().for_each(|&pid| stop_process(pid));
+    pids.iter().for_each(|&pid| kill_process(pid));
 }
 
 /// Running processes in `session` and their nested-session descendants.

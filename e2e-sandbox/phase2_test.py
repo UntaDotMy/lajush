@@ -256,6 +256,7 @@ def core_exes(pid):
 
 
 def wait_for_batch(tag, timeout=15):
+    """Waits for a program of a batch. @param tag: the end of its name. @param timeout: for how many seconds."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         for exe in batch_exes():

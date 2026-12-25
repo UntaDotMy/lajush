@@ -1,0 +1,64 @@
+cksum words.txt
+cksum words.txt utf8.txt empty.txt all.bin
+cksum < words.txt
+cksum - < words.txt
+cksum nofile words.txt
+cksum sub
+cksum -a crc words.txt
+cksum -a crc32b words.txt all.bin empty.txt
+cksum -a bsd words.txt
+cksum -a sysv words.txt all.bin
+cksum -a md5 words.txt
+cksum -a sha1 words.txt
+cksum -a sha224 words.txt
+cksum -a sha256 words.txt
+cksum -a sha384 words.txt
+cksum -a sha512 words.txt
+cksum -a sha2 words.txt
+cksum -a sha2 -l 256 words.txt
+cksum -a sha2 -l 384 --untagged words.txt
+cksum -a sha2 -l 100 words.txt
+cksum -a sha3 words.txt
+cksum -a sha3 -l 224 words.txt all.bin empty.txt
+cksum -a sha3 -l 256 words.txt all.bin empty.txt
+cksum -a sha3 -l 384 words.txt all.bin empty.txt
+cksum -a sha3 -l 512 words.txt all.bin empty.txt
+cksum -a sha3 -l 100 words.txt
+cksum -a blake2b words.txt
+cksum -a blake2b -l 128 words.txt
+cksum -a blake2b -l 7 words.txt
+cksum -a sm3 words.txt all.bin empty.txt
+cksum -a foo words.txt
+cksum -a sha words.txt
+cksum -a md5 --untagged words.txt
+cksum -a md5 -z words.txt | od -c | tail -n 2
+cksum -a md5 --base64 words.txt
+cksum -a md5 --base64 --untagged words.txt
+cksum --base64 words.txt
+cksum -a md5 --raw words.txt | od -An -tx1
+cksum --raw words.txt | od -An -tx1
+cksum -a crc32b --raw words.txt | od -An -tx1
+cksum -a bsd --raw words.txt | od -An -tx1
+cksum -a sysv --raw words.txt | od -An -tx1
+cksum -a md5 --raw words.txt utf8.txt
+cksum -a md5 --raw --base64 words.txt
+cksum -a md5 --tag words.txt
+cksum -a md5 --untagged --tag words.txt
+cksum -a md5 --tag --untagged words.txt
+cksum -l 128 words.txt
+cksum -a md5 -l 128 words.txt
+cksum -a md5 words.txt utf8.txt > S; cksum -c S; cksum -a md5 -c S; cksum -a sha1 -c S
+cksum -a sha256 words.txt > T; cksum -a sm3 words.txt >> T; cksum -a blake2b -l 256 utf8.txt >> T; cksum -a sha3 -l 256 utf8.txt >> T; cksum -c T
+cksum -a sha256 --base64 words.txt utf8.txt > U; cksum -c U; cksum -a sha256 -c U
+cksum -a sha256 --untagged words.txt > V; cksum -c V; cksum -a sha256 -c V; cksum -a sha512 -c V
+cksum -a sha3 -l 256 --untagged words.txt > W; cksum -a sha3 -c W; cksum -a sha3 -l 256 -c W
+cksum -a sha2 -c T
+cksum -a crc -c S
+cksum -a bsd -c S
+cksum words.txt | cksum -c
+cksum -c nofile
+cksum -c -w S; (cat S; echo nonsense) | cksum -c -w; (cat S; echo nonsense) | cksum -c --strict; echo $?
+cksum --quiet words.txt
+cksum --foo
+cksum --debug words.txt 2> /dev/null
+cp words.txt 'x\y'; cksum 'x\y'; cksum -a md5 'x\y'; cksum -a md5 --untagged 'x\y'

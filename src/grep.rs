@@ -5,6 +5,7 @@ use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::OpenFiles;
 use brush_core::{rawbytes, stack};
 use regex_automata::nfa::thompson::{self, pikevm, pikevm::PikeVM};
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
@@ -112,6 +113,15 @@ pub(crate) enum Mode {
     FilesWithout,
     /// `-q`: nothing; the status says whether any line was selected.
     Quiet,
+    /// Whatever was asked for goes to the null device: as `-q`, but every file is searched, for one that cannot be is told of.
+    Unseen,
+}
+
+impl Mode {
+    /// Whether one selected line tells all that is asked of a file.
+    const fn is_first_enough(self) -> bool {
+        !matches!(self, Self::Lines | Self::Count)
+    }
 }
 
 /// How an input holding a NUL byte is treated (`--binary-files`).
@@ -542,7 +552,6 @@ impl Matcher {
             None
         };
         let needed: Option<Arc<[Vec<u8>]>> = index::needed(&hir).map(Arc::from);
-        // A string that every match holds is looked for first by the engine, and few lines may hold it.
         let lines = LineSearch::new(&hir, needed.is_none());
         Ok(Matcher { re, delim, longest, needed, lines })
     }
@@ -595,8 +604,7 @@ impl Matcher {
         })
     }
 
-    /// The end of the longest match starting at `start`, no later than `to`
-    /// (`end` is where the first-alternative match ends).
+    /// The end of the longest match starting at `start`, no later than `to` (`end` is where the first-alternative match ends). @param cache: what finds it, once it is made. @param hay: the text. @param start: where the match starts. @param end: where the first alternative that matches ends. @param to: how far it may go.
     fn longest_end(&self, cache: &mut Option<LongestCache>, hay: &[u8], start: usize, end: usize, to: usize) -> usize {
         let Some(longest) = &self.longest else { return end };
         let cache = cache.get_or_insert_with(|| LongestCache { dfa: longest.dfa.create_cache(), pike: longest.pike.create_cache() });
@@ -1088,6 +1096,14 @@ impl<'a, W: Write> Search<'a, W> {
     /// Looks for NUL bytes, which make an input binary; each then ends a line, as in GNU grep. @param read: what was just read. @param st: input state.
     /// @returns whether the input is to be left (`-I`).
     fn is_binary(&self, read: &mut [u8], st: &mut InputState) -> bool {
+        let o = self.o;
+        if o.mode.is_first_enough()
+            && !o.invert
+            && o.binary == BinaryFiles::Binary
+            && self.m.lines.as_ref().and_then(|lines| lines.way(|| false)).is_some_and(Way::ignores_lines)
+        {
+            return false;
+        }
         st.binary |= memchr::memchr(0, read).is_some();
         if st.binary {
             read.iter_mut().filter(|byte| **byte == 0).for_each(|byte| *byte = b'\n');
@@ -1124,11 +1140,10 @@ impl<'a, W: Write> Search<'a, W> {
             st.binary_selected |= st.binary && count > 0;
             return Ok(false);
         }
-        let mut lines = lines.map(|way| (way, Hits::default()));
+        let mut lines = lines.map(|way| (way, Hits::uncounted()));
         let mut pos = from;
         if self.o.invert {
             while pos < block.len() && !maxed(st) {
-                // The lines up to the next that matches are selected.
                 let next = self.next_line(&mut lines, hay, pos)?;
                 let until = next.map_or(block.len(), |(start, _)| start);
                 if self.is_plain(st) && pos < until {
@@ -1160,11 +1175,9 @@ impl<'a, W: Write> Search<'a, W> {
         Ok(false)
     }
 
-    /// The next line with a match: where it starts and ends. @param lines: finds it, if there is a way, and those it found. @param hay: whole lines, which end as the patterns have it. @param from: the start of one of them.
+    /// The next line with a match: where it starts and ends. The end of a match that is not empty is behind its last character, which is no line end, and so in its line. @param lines: finds it, if there is a way, and those it found. @param hay: whole lines, which end as the patterns have it. @param from: the start of one of them.
     fn next_line(&self, lines: &mut Option<(&Way, Hits)>, hay: &[u8], from: usize) -> Result<Option<(usize, usize)>, Failure> {
         let delim = if self.o.kind == Kind::Perl { self.delim() } else { b'\n' };
-        // The line holding a match end `e` (a non-empty match has its
-        // last character at e-1, never a line end, so e is in its line).
         let found = if let Some((way, hits)) = lines {
             hits.next(way, hay, from, 0).map(|(place, _)| place)
         } else {
@@ -1172,7 +1185,6 @@ impl<'a, W: Write> Search<'a, W> {
         };
         let Some(e) = found else { return Ok(None) };
         if e == hay.len() && hay.last() == Some(&delim) {
-            // An empty match after the last line end: no line there.
             return Ok(None);
         }
         let start = memchr::memrchr(delim, &hay[from..e]).map_or(from, |at| from + at + 1);
@@ -1215,7 +1227,7 @@ impl<'a, W: Write> Search<'a, W> {
                 self.write_name_line(name)?;
                 return Ok(true);
             }
-            Mode::FilesWithout => return Ok(true),
+            Mode::FilesWithout | Mode::Unseen => return Ok(true),
             Mode::Count => {}
             Mode::Lines => {
                 // GNU grep's prtext: the trailing context still owed, the
@@ -1367,7 +1379,8 @@ impl<'a, W: Write> Search<'a, W> {
             self.out.write_all(&rawbytes::encode(name)).map_err(Failure::Write)?;
             return self.out.write_all(&[0]).map_err(Failure::Write);
         }
-        writeln!(self.out, "{name}").map_err(Failure::Write)
+        let name = rawbytes::encode(name);
+        self.out.write_all(&name).and_then(|()| self.out.write_all(b"\n")).map_err(Failure::Write)
     }
 
     /// @param name: shown name. @param result: what the input gave.
@@ -1495,7 +1508,12 @@ impl<SE: ShellExtensions> Builtin<SE> for Grep {
             return Ok(ExecutionResult::new(status));
         }
         let status = match crate::builtin_io::scanned(&context, || parse(&args)) {
-            Ok(Parsed::Run(o)) => run(&context, &o),
+            Ok(Parsed::Run(mut o)) => {
+                if o.mode != Mode::Quiet && context.try_fd(OpenFiles::STDOUT_FD).is_some_and(crate::builtin_io::is_null) {
+                    o.mode = Mode::Unseen;
+                }
+                run(&context, &o)
+            }
             Ok(Parsed::Help(files)) => match check_exclude_from(&context, &files) {
                 Some(status) => status,
                 None => print(&context, HELP),

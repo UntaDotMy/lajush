@@ -595,7 +595,7 @@ fn run<SE: ShellExtensions>(
                     }
                     Err(_) => stream_part(&mut file, o, sep, &mut out),
                 },
-                None => stream_part(&mut crate::stop::Watched(context.stdin()), o, sep, &mut AtOnce(&mut out)),
+                None => stream_part(&mut crate::builtin_io::whole_stdin(context), o, sep, &mut AtOnce(&mut out)),
             }
         } else if let Some(mut file) = named_stream(context, name) {
             header(&mut out).map_err(|e| write_failed(context, &e))?;

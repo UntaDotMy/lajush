@@ -780,7 +780,7 @@ pub(super) fn element<'a, 'k>(
 ) -> Result<Option<&'a str>, Unknown> {
     let element = match shell.env().get_own(name).ok_or(Unknown)?.1.value() {
         ShellValue::IndexedArray(elements) => elements.get(place().ok_or(Unknown)?),
-        ShellValue::AssociativeArray(elements) => elements.get(&*key().ok_or(Unknown)?),
+        ShellValue::AssociativeArray(elements) => elements.get(&key().ok_or(Unknown)?),
         _ => return Err(Unknown),
     };
     Ok(element.map(String::as_str))
@@ -807,7 +807,7 @@ pub(super) fn element_mut<'a, SE: extensions::ShellExtensions>(
     ) {
         let key = key(shell)?;
         let elements = shell.env_mut().plain_keyed_elements(name)?;
-        return Some(elements.entry(key).or_default());
+        return Some(elements.get_or_default(key));
     }
     let place = place(shell)?;
     let elements = shell.env_mut().plain_elements(name)?;

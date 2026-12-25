@@ -18,19 +18,75 @@ pub type Shell = brush_core::Shell<Extensions>;
 /// the runtime's timers (D-2, #24).
 pub type Extensions = ShellExtensionsImpl<LajushErrorFormatter, crate::psub::Launcher, crate::spawner::ShellTaskSpawner>;
 
-/// brush's error formatting, but an error in a script file starts with the file and the line, as in bash, and a task error keeps its cause.
-/// brush displays `TaskError` as just "task error", which would hide why a task was rejected at the admission cap (D-2, #24) or why it panicked.
+/// brush's error formatting, but an error in a script file starts with the file and the line, as in bash, and a task error keeps its cause. brush displays `TaskError` as just "task error", which would hide why a task was rejected at the admission cap (D-2, #24) or why it panicked. A shell that was started as `bash` or `sh` says everything in bash's words, with bash's `NAME: line N: ` before it.
 #[derive(Clone, Default)]
-pub struct LajushErrorFormatter;
+pub struct LajushErrorFormatter {
+    is_bash: bool,
+}
+
+impl LajushErrorFormatter {
+    /// @param is_bash: whether the shell was started as `bash` or `sh`.
+    pub(crate) const fn new(is_bash: bool) -> Self {
+        Self { is_bash }
+    }
+
+    /// Where a message is about, as bash says it. @param shell: the shell. @param line: the line, counted in what the message is about.
+    fn bash_place(shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>, line: Option<usize>) -> (String, String) {
+        let calls = shell.call_stack();
+        let is_interactive = shell.options().interactive;
+        let source = calls.calls().next().filter(|_| !is_interactive).map(|call| call.source.to_owned());
+        let name = source.or_else(|| shell.current_shell_name().map(|name| name.to_string())).unwrap_or_else(|| "bash".to_owned());
+        let line = line.map(|line| calls.line_in_source(line)).or_else(|| calls.current_frame()?.current_line());
+        let line = line.filter(|_| !is_interactive).map_or_else(String::new, |line| format!("line {line}: "));
+        (name, line)
+    }
+
+    /// What bash says of a syntax error, each of its lines with its place. An only line has the place before it already. @param error: the error. @param source: what the text comes from. @param shell: the shell.
+    fn syntax_error(
+        &self,
+        error: &brush_parser::ParseError,
+        source: &str,
+        shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>,
+    ) -> String {
+        if self.is_bash {
+            let is_named = matches!(source, "-c" | "eval" | "command substitution") || source.ends_with("trap");
+            let source = if is_named { format!("{source}: ") } else { String::new() };
+            let shown = error.messages().into_iter().filter(|(_, text)| !shell.options().interactive || !text.starts_with('`'));
+            return shown
+                .map(|(line, text)| {
+                    let (name, line) = Self::bash_place(shell, line.or(Some(1)));
+                    format!("{name}: {source}{line}{text}\n")
+                })
+                .collect();
+        }
+        let text = error.to_string();
+        let line = error.line();
+        if let Some((file, line)) = line.and_then(|line| shell.call_stack().place_of_line(line)) {
+            return format!("{file}: line {line}: {text}\n");
+        }
+        match line {
+            None | Some(0 | 1) => {
+                let text: Vec<&str> = text.lines().filter(|text| !text.starts_with('`')).collect();
+                format!("error: {}\n", text.join("\n"))
+            }
+            Some(line) => format!("error: line {}: {text}\n", shell.call_stack().line_in_source(line)),
+        }
+    }
+}
 
 impl brush_core::extensions::ErrorFormatter for LajushErrorFormatter {
     /// @param error: the error. @param shell: the shell, which knows the script and the line that it runs.
     fn format_error(&self, error: &brush_core::Error, shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>) -> String {
-        let place = match error.kind() {
-            brush_core::ErrorKind::ParseError(..) => None,
-            _ => shell.call_stack().place_in_file(),
+        if let brush_core::ErrorKind::ParseError(error, source) = error.kind() {
+            return self.syntax_error(error, &source.source, shell);
+        }
+        let place = if self.is_bash {
+            let (name, line) = Self::bash_place(shell, None);
+            format!("{name}: {line}").trim_end_matches(": ").to_owned()
+        } else {
+            let place = shell.call_stack().place_in_file();
+            place.map_or_else(|| "error".to_owned(), |(file, line)| format!("{file}: line {line}"))
         };
-        let place = place.map_or_else(|| "error".to_owned(), |(file, line)| format!("{file}: line {line}"));
         if !matches!(error.kind(), brush_core::ErrorKind::TaskError(_)) {
             return format!("{place}: {error:#}\n");
         }
@@ -44,6 +100,16 @@ impl brush_core::extensions::ErrorFormatter for LajushErrorFormatter {
         }
         message.push('\n');
         message
+    }
+
+    /// @param shell: the shell. @param line: the line that a message is about, if it isn't the one that runs.
+    fn place(&self, shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>, line: Option<usize>) -> String {
+        if self.is_bash {
+            let (name, line) = Self::bash_place(shell, line);
+            return format!("{name}: {line}");
+        }
+        line.and_then(|line| shell.call_stack().place_of_line(line))
+            .map_or_else(String::new, |(file, line)| format!("{file}: line {line}: "))
     }
 }
 
@@ -68,7 +134,7 @@ pub(crate) async fn new_core_shell(
     spawner: crate::spawner::ShellTaskSpawner,
     launcher: crate::psub::Launcher,
 ) -> Result<Shell, brush_core::Error> {
-    let mut shell = build_shell(None, Vec::new(), false, spawner, launcher).await?;
+    let mut shell = build_shell(None, Vec::new(), false, spawner, launcher, LajushErrorFormatter::new(false)).await?;
     let _ = shell.env_mut().unset(crate::worker::STDIN_VAR);
     Ok(shell)
 }
@@ -87,7 +153,8 @@ pub(crate) async fn new_process_shell(
     is_interactive: bool,
     spawner: crate::spawner::ShellTaskSpawner,
 ) -> Result<Shell, brush_core::Error> {
-    let shell = build_shell(name, args, is_interactive, spawner, crate::psub::Launcher::whole_process()).await?;
+    let formatter = LajushErrorFormatter::new(name.is_some());
+    let shell = build_shell(name, args, is_interactive, spawner, crate::psub::Launcher::whole_process(), formatter).await?;
     #[cfg(unix)]
     let shell = {
         let mut shell = shell;
@@ -124,7 +191,7 @@ pub async fn new_named_shell_with_spawner(
     args: Vec<String>,
     spawner: crate::spawner::ShellTaskSpawner,
 ) -> Result<Shell, brush_core::Error> {
-    build_shell(name, args, false, spawner, crate::psub::Launcher::default()).await
+    build_shell(name, args, false, spawner, crate::psub::Launcher::default(), LajushErrorFormatter::new(false)).await
 }
 
 /// A command that bash runs as a program.
@@ -133,14 +200,16 @@ fn program<B: Builtin<Extensions> + Send>() -> Registration<Extensions> {
 }
 
 /// Builds a shell with every built-in command registered: those that run in this process first, for the bundled ones only fill the names still free.
-/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param is_interactive: whether it is one that `bash -i` starts; @param spawner: admits its tasks; @param launcher: starts its programs.
+/// @param name: `$0`, `bash` when not given; @param args: `$1` and on; @param is_interactive: whether it is one that `bash -i` starts; @param spawner: admits its tasks; @param launcher: starts its programs; @param formatter: words its errors.
 async fn build_shell(
     name: Option<String>,
     args: Vec<String>,
     is_interactive: bool,
     spawner: crate::spawner::ShellTaskSpawner,
     launcher: crate::psub::Launcher,
+    formatter: LajushErrorFormatter,
 ) -> Result<Shell, brush_core::Error> {
+    brush_core::regex::find_with(crate::conditional::find);
     let mut shell = brush_core::Shell::builder_with_extensions::<Extensions>()
         .default_builtins(brush_builtins::BuiltinSet::BashMode)
         .shell_name(name.unwrap_or_else(|| "bash".to_owned()))
@@ -150,6 +219,7 @@ async fn build_shell(
         .rc(brush_core::RcLoadBehavior::Skip)
         .task_spawner(spawner)
         .process_launcher(launcher)
+        .error_formatter(formatter)
         .build()
         .await?;
     crate::startup_trace::mark("shell-brush-built");
@@ -163,7 +233,9 @@ async fn build_shell(
     builtins.register_if_absent("egrep", program::<crate::grep::Grep>());
     builtins.register_if_absent("fgrep", program::<crate::grep::Grep>());
     builtins.register_if_absent("sort", program::<crate::sort::Sort>());
-    builtins.register_if_absent("ls", program::<crate::ls::Ls>());
+    for name in ["ls", "dir", "vdir"] {
+        builtins.register_if_absent(name, program::<crate::ls::Ls>());
+    }
     builtins.register_if_absent("sed", program::<crate::sed::Sed>());
     builtins.register_if_absent("seq", program::<crate::seq::Seq>());
     builtins.register_if_absent("tail", program::<crate::tail::Tail>());
@@ -205,6 +277,14 @@ async fn build_shell(
     builtins.register_if_absent("sleep", program::<crate::sleep::Sleep>());
     builtins.register_if_absent("split", program::<crate::text::split::Split>());
     builtins.register_if_absent("sum", program::<crate::text::sum::Sum>());
+    builtins.register_if_absent("md5sum", program::<crate::text::sums::Md5Sum>());
+    builtins.register_if_absent("sha1sum", program::<crate::text::sums::Sha1Sum>());
+    builtins.register_if_absent("sha224sum", program::<crate::text::sums::Sha224Sum>());
+    builtins.register_if_absent("sha256sum", program::<crate::text::sums::Sha256Sum>());
+    builtins.register_if_absent("sha384sum", program::<crate::text::sums::Sha384Sum>());
+    builtins.register_if_absent("sha512sum", program::<crate::text::sums::Sha512Sum>());
+    builtins.register_if_absent("b2sum", program::<crate::text::sums::B2Sum>());
+    builtins.register_if_absent("cksum", program::<crate::text::sums::Cksum>());
     builtins.register_if_absent("tac", program::<crate::text::tac::Tac>());
     builtins.register_if_absent("tee", program::<crate::text::tee::Tee>());
     builtins.register_if_absent("truncate", program::<crate::text::truncate::Truncate>());
@@ -214,7 +294,7 @@ async fn build_shell(
     builtins.register_if_absent("cygpath", program::<crate::cygpath::Cygpath>());
     builtins.register_if_absent("xxd", program::<crate::xxd::Xxd>());
     builtins.register_if_absent("column", program::<crate::column::Column>());
-    builtins.register_if_absent("file", program::<crate::file::File>());
+    builtins.register_if_absent("file", program::<crate::file::FileKind>());
     builtins.register_if_absent("stat", program::<crate::stat::StatCmd>());
     builtins.register_if_absent("cmp", program::<crate::cmp::Cmp>());
     builtins.register_if_absent("which", program::<crate::which::Which>());

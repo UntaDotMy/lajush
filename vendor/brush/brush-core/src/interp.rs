@@ -7,9 +7,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::arithmetic::ExpandAndEvaluate;
+use crate::arithmetic::{self, ExpandAndEvaluate};
 use crate::commands::{self, CommandArg};
 use crate::env::{EnvironmentLookup, EnvironmentScope, valid_variable_name};
+use crate::escape::single_quote;
 use crate::extensions::TaskSpawner as _;
 use crate::openfiles::{OpenFile, OpenFiles};
 use crate::results::{
@@ -23,7 +24,7 @@ use crate::{
     ShellFd, builtins, error, expansion, extendedtests, extensions, ioutils, jobs, openfiles,
     places::{self, Place, Target},
     procsub,
-    quick::{self, Call, Choice, IsCondition, Place as ListPlace, Step, Steps, Stop},
+    quick::{self, Call, Choice, IsCondition, Place as ListPlace, Step, Steps, Stop, written},
     stack, sys, tasks, timing,
 };
 
@@ -54,6 +55,10 @@ pub struct ExecutionParameters {
     is_in_job: bool,
     /// Whether the command is one that a background job consists of, and ignores them too.
     pub(crate) is_job_command: bool,
+    /// Whether the shell is done once these commands are.
+    pub(crate) ends_shell: bool,
+    /// Whether the shell is done once the builtin is that these are given to.
+    pub(crate) ends_with_builtin: bool,
     /// The pipes that the words of the command, and of those it's in, have the names of.
     pub(crate) pipes: procsub::Pipes,
 }
@@ -267,7 +272,7 @@ impl Execute for ast::Program {
         let mut result = ExecutionResult::success();
 
         for command in &self.complete_commands {
-            result = shell.run_complete_command(command, params).await;
+            result = shell.run_complete_command(command, params).await?;
 
             // Check if we should stop executing subsequent commands
             if !result.is_normal_flow() {
@@ -352,6 +357,7 @@ fn run_on<'a>(
                 Stop::Long(pipeline, is_condition) => {
                     let mut params = params.clone();
                     params.suppress_errexit = is_condition;
+                    params.ends_shell &= place.is_at_end_of(list);
                     place.go_on(pipeline.execute(shell, &params).await?);
                 }
                 Stop::Compound(command, compound, is_condition) => {
@@ -649,6 +655,7 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     cloned_shell.options_mut().interactive = false;
     cloned_shell.leave_loops();
     cloned_params.is_whole_shell = cloned_ao_list.additional.is_empty();
+    cloned_params.ends_shell = false;
     if !shell.options().enable_job_control {
         cloned_shell.traps_mut().ignore_interrupts();
         // Known before the job begins, for one that's interrupted before it does.
@@ -884,7 +891,12 @@ impl Execute for ast::Pipeline {
             .then(timing::start_timing)
             .transpose()?;
 
+        let ends_shell = params.ends_shell
+            && self.timed.is_none()
+            && !self.bang
+            && matches!(self.seq.as_slice(), [ast::Command::Simple(_)]);
         let mut params = shell.next_params(params);
+        params.ends_shell = ends_shell;
         let is_whole_shell = std::mem::take(&mut params.is_whole_shell);
         params.is_job_command = false;
 
@@ -1499,10 +1511,11 @@ impl Execute for ast::CoprocessCommand {
             .map_or(Cow::Borrowed("COPROC"), |w| Cow::Owned(w.to_string()));
 
         if !valid_variable_name(&name) {
-            writeln!(
-                params.stderr(shell),
-                "coproc {name}: not a valid identifier"
-            )?;
+            shell.complain(
+                params,
+                None,
+                format_args!("`{name}': not a valid identifier"),
+            );
             return Ok(ExecutionExitCode::GeneralError.into());
         }
 
@@ -1596,6 +1609,9 @@ impl Execute for ast::ForClauseCommand {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let mut result = ExecutionResult::success();
+        if !has_valid_name(self, shell, params)? {
+            return Ok(ExecutionResult::general_error());
+        }
         let expanded_values = loop_values(self, shell, params).await?;
 
         let mut shell = shell.enter_loop();
@@ -1657,6 +1673,35 @@ async fn loop_values(
     }
 }
 
+/// Returns whether a `for` or `select` clause has a name that a variable can have; if not, it has
+/// said so, and the clause doesn't run.
+///
+/// # Arguments
+///
+/// * `clause` - The clause.
+/// * `shell` - The shell.
+/// * `params` - The clause's parameters.
+///
+/// # Errors
+///
+/// Returns that as an error where it ends the shell.
+fn has_valid_name(
+    clause: &ast::ForClauseCommand,
+    shell: &Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<bool, error::Error> {
+    let name = &clause.variable_name;
+    if valid_variable_name(name) {
+        return Ok(true);
+    }
+    let error = error::Error::from(error::ErrorKind::InvalidIdentifier(name.clone()));
+    if shell.options().posix_mode {
+        return Err(error.into_fatal());
+    }
+    let _ = shell.display_error(&mut params.stderr(shell), &error);
+    Ok(false)
+}
+
 /// Sets the variable of a `for` or `select` clause. Returns whether that worked; if not, it has
 /// said why, and the clause ends.
 ///
@@ -1694,6 +1739,9 @@ impl Execute for ast::SelectClauseCommand {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let clause = &self.0;
+        if !has_valid_name(clause, shell, params)? {
+            return Ok(ExecutionResult::general_error());
+        }
         if shell.options().print_commands_and_arguments {
             shell.trace_command(params, self.header().to_string()).await;
         }
@@ -1960,7 +2008,11 @@ fn report_evaluation<T>(
 ) -> Result<Option<T>, error::Error> {
     match value {
         Ok(value) => Ok(Some(value)),
-        Err(err) if matches!(err.kind(), error::ErrorKind::EvalError(_)) && !err.is_fatal() => {
+        Err(err)
+            if matches!(err.kind(), error::ErrorKind::EvalError(_))
+                && !err.is_fatal()
+                && !err.abandons_command() =>
+        {
             let _ = shell.display_error(&mut params.stderr(shell), &err);
             Ok(None)
         }
@@ -1980,6 +2032,7 @@ impl Execute for ast::ArithmeticCommand {
             return Ok(result);
         }
         let value = self.expr.eval(shell, params, true).await;
+        let value = value.map_err(|error| arithmetic::in_command("((", error));
         let result = match report_evaluation(shell, params, value)? {
             None | Some(0) => ExecutionResult::general_error(),
             Some(_) => ExecutionResult::success(),
@@ -2024,10 +2077,15 @@ async fn work_step(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) -> Result<Option<i64>, error::Error> {
-    if let Some(value) = step.and_then(|step| step.work(shell)) {
+    let is_traced = shell.options().print_commands_and_arguments;
+    if let Some(value) = step
+        .filter(|_| !is_traced)
+        .and_then(|step| step.work(shell))
+    {
         return Ok(Some(value));
     }
     let value = Box::pin(expr.eval(shell, params, true)).await;
+    let value = value.map_err(|error| arithmetic::in_command("((", error));
     report_evaluation(shell, params, value)
 }
 
@@ -2040,20 +2098,19 @@ impl Execute for ast::ArithmeticForClauseCommand {
     ) -> Result<ExecutionResult, error::Error> {
         let mut result = ExecutionResult::success();
         let steps = Steps::of(self, shell).map(Steps::parts);
-        let [first, asked, last] =
-            steps.map_or([None; 3], |steps| steps.each_ref().map(Option::as_ref));
-        if let Some(initializer) = &self.initializer {
-            note_step(initializer, first, shell);
-            match shell.run_debug_trap(params).await? {
-                Some(result) if !result.is_normal_flow() => return Ok(result),
-                Some(_) => (),
-                None => {
-                    if work_step(initializer, first, shell, params)
-                        .await?
-                        .is_none()
-                    {
-                        return Ok(ExecutionResult::general_error());
-                    }
+        let [first, asked, last] = steps.map_or([None; 3], |steps| steps.each_ref().map(Some));
+        let parts = [&self.initializer, &self.condition, &self.updater];
+        let [initializer, condition, updater] = parts.map(|part| written(part.as_ref()));
+        note_step(initializer, first, shell);
+        match shell.run_debug_trap(params).await? {
+            Some(result) if !result.is_normal_flow() => return Ok(result),
+            Some(_) => (),
+            None => {
+                if work_step(initializer, first, shell, params)
+                    .await?
+                    .is_none()
+                {
+                    return Ok(ExecutionResult::general_error());
                 }
             }
         }
@@ -2062,24 +2119,19 @@ impl Execute for ast::ArithmeticForClauseCommand {
         let shell = &mut *shell;
         let position = self.location().map(|span| span.start);
         loop {
-            if let Some(condition) = &self.condition {
-                shell.set_current_position(position.clone(), self.line());
-                note_step(condition, asked, shell);
-                if let Some(skipped) = shell.run_debug_trap(params).await? {
-                    result = skipped;
-                    result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
+            shell.set_current_position(position.clone(), self.line());
+            note_step(condition, asked, shell);
+            if let Some(skipped) = shell.run_debug_trap(params).await? {
+                result = skipped;
+                result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
+                break;
+            }
+            match work_step(condition, asked, shell, params).await? {
+                Some(0) => break,
+                Some(_) => (),
+                None => {
+                    result = ExecutionResult::general_error();
                     break;
-                }
-                // An empty condition (e.g., `for (( ; ; ))`) means "always true".
-                if !condition.value.is_empty() {
-                    match work_step(condition, asked, shell, params).await? {
-                        Some(0) => break,
-                        Some(_) => (),
-                        None => {
-                            result = ExecutionResult::general_error();
-                            break;
-                        }
-                    }
                 }
             }
 
@@ -2096,21 +2148,19 @@ impl Execute for ast::ArithmeticForClauseCommand {
                 break;
             }
 
-            if let Some(updater) = &self.updater {
-                shell.set_current_position(position.clone(), self.line());
-                note_step(updater, last, shell);
-                if let Some(skipped) = shell.run_debug_trap(params).await? {
-                    if skipped.is_normal_flow() {
-                        continue;
-                    }
-                    result = skipped;
-                    result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
-                    break;
+            shell.set_current_position(position.clone(), self.line());
+            note_step(updater, last, shell);
+            if let Some(skipped) = shell.run_debug_trap(params).await? {
+                if skipped.is_normal_flow() {
+                    continue;
                 }
-                if work_step(updater, last, shell, params).await?.is_none() {
-                    result = ExecutionResult::general_error();
-                    break;
-                }
+                result = skipped;
+                result.next_control_flow = result.next_control_flow.try_decrement_loop_levels();
+                break;
+            }
+            if work_step(updater, last, shell, params).await?.is_none() {
+                result = ExecutionResult::general_error();
+                break;
             }
         }
 
@@ -2187,6 +2237,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
         let mut args: Vec<CommandArg> = vec![];
         let mut redirects = vec![];
         let mut command_takes_assignments = false;
+        let ends_shell = std::mem::take(&mut params.ends_shell);
         // With `set -k` they're for the command wherever they stand.
         let sets_for_command = context
             .shell
@@ -2215,8 +2266,13 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                             // This looks like an assignment, and the command being invoked is a
                             // well-known builtin that takes arguments that need to function like
                             // assignments (but which are processed by the builtin).
-                            let expanded =
-                                expand_assignment(&mut context.shell, &params, assignment).await?;
+                            let expanded = expand_assignment(
+                                &mut context.shell,
+                                &params,
+                                assignment,
+                                declares_keyed(&args),
+                            )
+                            .await?;
                             args.push(CommandArg::Assignment(expanded));
                         } else {
                             // This *looks* like an assignment, but it's really a string we should
@@ -2236,9 +2292,16 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                     }
                 }
                 Part::Item(CommandPrefixOrSuffixItem::Word(arg)) | Part::Name(arg) => {
-                    let next_args =
+                    let mut next_args =
                         expansion::full_expand_and_split_word(&mut context.shell, &params, arg)
                             .await?;
+                    if let (Some(CommandArg::String(name)), [only]) =
+                        (args.first(), next_args.as_mut_slice())
+                        && name == "unset"
+                        && let Some(kept) = kept_element(&context.shell, &arg.value, only)
+                    {
+                        *only = kept;
+                    }
 
                     if args.is_empty() {
                         if let Some(cmd_name) = next_args.first() {
@@ -2283,6 +2346,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                 process_group_id: context.process_group_id,
             };
 
+            params.ends_shell = ends_shell;
             let command = execute_command(
                 context,
                 params,
@@ -2450,6 +2514,8 @@ async fn execute_command(
     args: Vec<CommandArg>,
     stderr: &mut Option<OpenFile>,
 ) -> Result<ExecutionSpawnResult, error::Error> {
+    let ends_shell = std::mem::take(&mut params.ends_shell);
+
     // Run the command in a new ephemeral environment scope, for its variable assignments.
     let mut scoped = None;
     let mut shell = match context.shell {
@@ -2466,6 +2532,14 @@ async fn execute_command(
     };
 
     for assignment in assignments {
+        if let ast::AssignmentName::ArrayElementName(name, subscript) = &assignment.name {
+            shell.complain(
+                &params,
+                None,
+                format_args!("`{name}[{subscript}]': not a valid identifier"),
+            );
+            continue;
+        }
         // Ensure it's tagged as exported and created in the command scope.
         Box::pin(apply_assignment(
             assignment,
@@ -2522,6 +2596,7 @@ async fn execute_command(
     let mut cmd = commands::SimpleCommand::new(shell, params, cmd_name, args);
     cmd.process_group_id = context.process_group_id;
     cmd.is_given = true;
+    cmd.ends_shell = ends_shell;
 
     // Execute
     // TODO(jobs): do we need to move self back to foreground on error here?
@@ -2546,12 +2621,86 @@ async fn expand_words(
     Ok(fields)
 }
 
+/// Returns an argument of `unset` that names an element of an associative array, quoted so that its
+/// key stays as it is: as in bash, `unset` expands it once more only where the word was quoted.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `written` - The word, as written.
+/// * `expanded` - What it stands for.
+fn kept_element(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    written: &str,
+    expanded: &str,
+) -> Option<String> {
+    let (name, _) = written.split_once('[')?;
+    let (array, key) = crate::env::split_element(expanded)?;
+    let is_kept = array == name
+        && key.contains(['$', '`', '\\', '\'', '"'])
+        && places::is_keyed(shell, array);
+    is_kept.then(|| {
+        let key = crate::escape::force_quote(key, crate::escape::QuoteMode::SingleQuote);
+        std::format!("{array}[{key}]")
+    })
+}
+
+/// Returns whether a declaration is one of associative arrays: whether its options have an `A`.
+///
+/// # Arguments
+///
+/// * `args` - The command's name, and its arguments up to now.
+fn declares_keyed(args: &[CommandArg]) -> bool {
+    let options = args.iter().skip(1).map_while(|arg| match arg {
+        CommandArg::String(word) => word.strip_prefix('-'),
+        CommandArg::Assignment(_) => None,
+    });
+    let mut options = options.take_while(|letters| !letters.is_empty() && *letters != "-");
+    options.any(|letters| letters.contains('A'))
+}
+
+/// Expands an assignment that a declaration is given.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The execution parameters.
+/// * `assignment` - The assignment.
+/// * `is_keyed` - Whether it's one to an associative array.
 async fn expand_assignment(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
     assignment: &ast::Assignment,
+    is_keyed: bool,
 ) -> Result<ast::Assignment, error::Error> {
-    let value = expand_assignment_value(shell, params, &assignment.value).await?;
+    let value = match &assignment.value {
+        ast::AssignmentValue::Array(elements) if is_keyed => {
+            let list = places::expand_keyed_elements(shell, params, elements).await?;
+            trace_list(shell, params, assignment, &list).await;
+            let name = assignment.name.to_string();
+            let paired = places::pair_up(shell, params, &name, list, None);
+            let elements = paired.0.into_iter();
+            ast::AssignmentValue::Array(
+                elements
+                    .map(|element| element.map(ast::Word::from))
+                    .collect(),
+            )
+        }
+        ast::AssignmentValue::Array(elements) => {
+            let list = places::expand_elements(shell, params, elements).await?;
+            trace_list(shell, params, assignment, &list).await;
+            let elements = list.0.into_iter();
+            ast::AssignmentValue::Array(
+                elements
+                    .map(|element| element.map(ast::Word::from))
+                    .collect(),
+            )
+        }
+        ast::AssignmentValue::Scalar(word) => {
+            let text = expansion::basic_expand_assignment_word(shell, params, word).await?;
+            ast::AssignmentValue::Scalar(ast::Word::from(text))
+        }
+    };
     Ok(ast::Assignment {
         name: basic_expand_assignment_name(shell, params, &assignment.name).await?,
         value,
@@ -2581,36 +2730,55 @@ async fn basic_expand_assignment_name(
     }
 }
 
-async fn expand_assignment_value(
+/// Shows the elements that a declaration gives an array, if the shell shows what it runs: each in
+/// single quotes, as in bash.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The execution parameters.
+/// * `assignment` - The declaration's assignment.
+/// * `list` - The elements, expanded.
+async fn trace_list(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
-    value: &ast::AssignmentValue,
-) -> Result<ast::AssignmentValue, error::Error> {
-    let expanded = match value {
-        ast::AssignmentValue::Scalar(s) => {
-            let expanded_word = expansion::basic_expand_assignment_word(shell, params, s).await?;
-            ast::AssignmentValue::Scalar(ast::Word::from(expanded_word))
-        }
-        ast::AssignmentValue::Array(arr) => {
-            let expanded = places::expand_elements(shell, params, arr).await?;
-            let elements = expanded.0.into_iter();
-            ast::AssignmentValue::Array(
-                elements
-                    .map(|element| element.map(ast::Word::from))
-                    .collect(),
-            )
-        }
-    };
-
-    Ok(expanded)
+    assignment: &ast::Assignment,
+    list: &crate::variables::ArrayLiteral,
+) {
+    if !shell.options().print_commands_and_arguments {
+        return;
+    }
+    let elements = list.0.iter().map(|element| {
+        let value = single_quote(&element.value);
+        element.key.as_ref().map_or_else(
+            || value.to_string(),
+            |key| {
+                let op = if element.append { "+=" } else { "=" };
+                std::format!("[{}]{op}{value}", single_quote(key))
+            },
+        )
+    });
+    let elements = elements.collect::<Vec<_>>().join(" ");
+    let op = if assignment.append { "+=" } else { "=" };
+    let text = std::format!("{}{op}({elements})", assignment.name);
+    shell.trace_command(params, text).await;
 }
 
-#[expect(clippy::too_many_lines)]
+/// Makes an assignment.
+///
+/// # Arguments
+///
+/// * `assignment` - The assignment, as written.
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that it's of.
+/// * `export` - Whether the variable is exported.
+/// * `required_scope` - The scope that it's for, if it's for just one.
+/// * `creation_scope` - The scope that a new variable goes to.
 async fn apply_assignment(
     assignment: &ast::Assignment,
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
-    mut export: bool,
+    export: bool,
     required_scope: Option<EnvironmentScope>,
     creation_scope: EnvironmentScope,
 ) -> Result<(), error::Error> {
@@ -2621,23 +2789,57 @@ async fn apply_assignment(
         ast::AssignmentName::ArrayElementName(name, index) => (name, Some(index.as_str())),
     };
 
+    // A program can't be given an array: as in bash, a list for one command is a text.
+    let is_text = required_scope.is_some() && subscript.is_none();
+    let text = matches!(assignment.value, ast::AssignmentValue::Array(_) if is_text)
+        .then(|| ast::AssignmentValue::Scalar(assignment.value.to_string().into()));
+    let written_value = text.as_ref().unwrap_or(&assignment.value);
+
+    // A list is shown as it's written, before it's expanded.
+    let is_traced = shell.options().print_commands_and_arguments;
+    if is_traced && matches!(written_value, ast::AssignmentValue::Array(_)) {
+        shell.trace_command(params, assignment.to_string()).await;
+    }
+
     // Expand the values.
-    let new_value = match &assignment.value {
+    let mut keyed_elements = None;
+    let mut new_value = match written_value {
         ast::AssignmentValue::Scalar(unexpanded_value) => {
             let value =
                 expansion::basic_expand_assignment_word(shell, params, unexpanded_value).await?;
             ShellValueLiteral::Scalar(value)
+        }
+        ast::AssignmentValue::Array(_) if subscript.is_some() => {
+            let subscript = subscript.unwrap_or_default();
+            return Err(places::list_to_member(written_name, subscript));
+        }
+        ast::AssignmentValue::Array(elements) if places::is_keyed(shell, written_name) => {
+            keyed_elements = Some(elements.as_slice());
+            ShellValueLiteral::Array(places::expand_keyed_elements(shell, params, elements).await?)
         }
         ast::AssignmentValue::Array(unexpanded_values) => ShellValueLiteral::Array(
             places::expand_elements(shell, params, unexpanded_values).await?,
         ),
     };
 
-    if shell.options().print_commands_and_arguments {
-        let op = if assignment.append { "+=" } else { "=" };
+    if let (true, ShellValueLiteral::Scalar(value)) = (is_traced, &new_value) {
+        // One for a single command is shown with all that it's then.
+        let is_whole = assignment.append && required_scope.is_some();
+        let before = is_whole
+            .then(|| shell.env_str(written_name).map(Cow::into_owned))
+            .flatten()
+            .unwrap_or_default();
+        let value = std::format!("{before}{value}");
+        let is_added = assignment.append && !is_whole;
+        let name = assignment.name.to_string();
         shell
-            .trace_command(params, std::format!("{}{op}{new_value}", assignment.name))
+            .trace_assignment(params, &name, &value, is_added)
             .await;
+    }
+
+    if let (Some(_), ShellValueLiteral::Array(list)) = (keyed_elements, &mut new_value) {
+        let list_taken = std::mem::replace(list, crate::variables::ArrayLiteral::new(vec![]));
+        *list = places::pair_up(shell, params, written_name, list_taken, keyed_elements);
     }
 
     // A variable for one command is one of that name; any other assignment goes to what the name
@@ -2654,115 +2856,166 @@ async fn apply_assignment(
     if place.is_unbound {
         return places::assign_at(shell, params, place, new_value);
     }
-    let variable_name = &place.name;
-    let array_index = place.key.clone();
     let target = Target::new(
-        variable_name,
-        shell.env().get_using_policy(variable_name, place.lookup),
+        &place.name,
+        shell.env().get_using_policy(&place.name, place.lookup),
     );
-    let new_value = places::settle(shell, params, &target, new_value, assignment.append)?;
-    if required_scope.is_none() && shell.assign_dynamic(&place, &new_value, assignment.append)? {
-        return Ok(());
-    }
+    let settled = places::settle(shell, params, &target, new_value, assignment.append)?;
+    let assigning = Assigning {
+        append: assignment.append,
+        export,
+        required_scope,
+        creation_scope,
+    };
+    assigning
+        .assign(shell, params, &place, settled.value)
+        .map_err(|error| error.about_element(written_name, subscript))?;
+    settled.failure.map_or(Ok(()), Err)
+}
 
-    // Read option before taking mutable borrow on env.
-    let export_variables_on_modification = shell.options().export_variables_on_modification;
+/// How a value is assigned.
+struct Assigning {
+    /// Whether it's added to the one there is.
+    append: bool,
+    /// Whether the variable is exported.
+    export: bool,
+    /// The scope that it's for, if it's for just one.
+    required_scope: Option<EnvironmentScope>,
+    /// The scope that a new variable goes to.
+    creation_scope: EnvironmentScope,
+}
 
-    // Like bash, a variable for one command can't override a readonly one: report that and
-    // skip this assignment. The command still runs.
-    if required_scope.is_some()
-        && shell
-            .env()
-            .get(variable_name.as_str())
-            .is_some_and(|(_, var)| var.is_readonly())
-    {
-        let err = error::Error::from(error::ErrorKind::ReadonlyVariable(variable_name.clone()));
-        if shell.options().posix_mode {
-            return Err(err);
+impl Assigning {
+    /// Assigns a value.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    /// * `params` - The parameters of the command that assigns.
+    /// * `place` - Where to assign to.
+    /// * `new_value` - The value, settled.
+    fn assign(
+        self,
+        shell: &mut Shell<impl extensions::ShellExtensions>,
+        params: &ExecutionParameters,
+        place: &Place,
+        new_value: ShellValueLiteral,
+    ) -> Result<(), error::Error> {
+        let Self {
+            append,
+            mut export,
+            required_scope,
+            creation_scope,
+        } = self;
+        let variable_name = &place.name;
+        let array_index = place.key.clone();
+        if required_scope.is_none() && shell.assign_dynamic(place, &new_value, append)? {
+            return Ok(());
         }
-        let _ = shell.display_error(&mut params.stderr(shell), &err);
-        return Ok(());
-    }
 
-    // See if we can find an existing value associated with the variable. A variable for one
-    // command (e.g. `FOO=1 cmd`) can only be one already set for that same command, in its
-    // own scope -- not one set for a command it was called from.
-    let lookup = required_scope.map_or(place.lookup, EnvironmentLookup::OnlyInCurrent);
-    let existing_value = shell
-        .env_mut()
-        .get_mut_using_policy(variable_name.as_str(), lookup);
-    if let Some(existing_value) = existing_value {
-        if let Some(array_index) = array_index {
+        // Read option before taking mutable borrow on env.
+        let export_variables_on_modification = shell.options().export_variables_on_modification;
+
+        // Like bash, a variable for one command can't override a readonly one: report that and
+        // skip this assignment. The command still runs.
+        if required_scope.is_some()
+            && shell
+                .env()
+                .get(variable_name.as_str())
+                .is_some_and(|(_, var)| var.is_readonly())
+        {
+            let err = error::Error::from(error::ErrorKind::ReadonlyVariable(variable_name.clone()));
+            if shell.options().posix_mode {
+                return Err(err);
+            }
+            let _ = shell.display_error(&mut params.stderr(shell), &err);
+            return Ok(());
+        }
+
+        // See if we can find an existing value associated with the variable. A variable for one
+        // command (e.g. `FOO=1 cmd`) can only be one already set for that same command, in its
+        // own scope -- not one set for a command it was called from.
+        let lookup = required_scope.map_or(place.lookup, EnvironmentLookup::OnlyInCurrent);
+        let existing_value = shell
+            .env_mut()
+            .get_mut_using_policy(variable_name.as_str(), lookup);
+        if let Some(existing_value) = existing_value {
+            if let Some(array_index) = array_index {
+                match new_value {
+                    ShellValueLiteral::Scalar(s) => {
+                        existing_value
+                            .assign_at_index(array_index, s, append)
+                            .map_err(|e| e.about(variable_name))?;
+                    }
+                    ShellValueLiteral::Array(_) => {
+                        return Err(places::list_to_member(variable_name, &array_index));
+                    }
+                }
+            } else {
+                if !export
+                    && export_variables_on_modification
+                    && !matches!(new_value, ShellValueLiteral::Array(_))
+                {
+                    export = true;
+                }
+
+                existing_value
+                    .assign(new_value, append)
+                    .map_err(|e| e.about(variable_name))?;
+            }
+
+            if export {
+                existing_value.export();
+            }
+
+            // That's it!
+            return Ok(());
+        }
+
+        // If we fell down here, then we need to add it.
+        let new_value = if let Some(array_index) = array_index {
             match new_value {
                 ShellValueLiteral::Scalar(s) => {
-                    existing_value
-                        .assign_at_index(array_index, s, assignment.append)
+                    let unset = ShellValue::Unset(crate::variables::ShellValueUnsetType::Untyped);
+                    let mut array = ShellVariable::new(unset);
+                    array
+                        .assign_at_index(array_index, s, append)
                         .map_err(|e| e.about(variable_name))?;
+                    array.value().clone()
                 }
                 ShellValueLiteral::Array(_) => {
-                    return Err(error::ErrorKind::AssigningListToArrayMember.into());
+                    return Err(places::list_to_member(variable_name, &array_index));
                 }
             }
         } else {
-            if !export
-                && export_variables_on_modification
-                && !matches!(new_value, ShellValueLiteral::Array(_))
-            {
-                export = true;
+            match new_value {
+                ShellValueLiteral::Scalar(s) => {
+                    export = export || shell.options().export_variables_on_modification;
+
+                    // A new variable for a command (e.g. `FOO+=x cmd`) appends to the value the
+                    // variable has where it's visible, as that variable would (e.g. adding, for
+                    // an integer); the result is a plain string.
+                    let s = match shell.env().get(variable_name.as_str()) {
+                        Some((_, visible)) if append => {
+                            let mut appended = visible.clone();
+                            appended.assign(ShellValueLiteral::Scalar(s), true)?;
+                            appended.value().to_cow_str(shell).into_owned()
+                        }
+                        _ => s,
+                    };
+                    ShellValue::String(s)
+                }
+                ShellValueLiteral::Array(values) => ShellValue::indexed_array_from_literals(values),
             }
+        };
 
-            existing_value
-                .assign(new_value, assignment.append)
-                .map_err(|e| e.about(variable_name))?;
-        }
-
+        let mut new_var = ShellVariable::new(new_value);
         if export {
-            existing_value.export();
+            new_var = new_var.exported();
         }
 
-        // That's it!
-        return Ok(());
+        shell.env_mut().add(variable_name, new_var, creation_scope)
     }
-
-    // If we fell down here, then we need to add it.
-    let new_value = if let Some(array_index) = array_index {
-        match new_value {
-            ShellValueLiteral::Scalar(s) => {
-                let element = std::iter::once((Some(array_index), s));
-                ShellValue::indexed_array_from_literals(element.collect())
-            }
-            ShellValueLiteral::Array(_) => {
-                return Err(error::ErrorKind::AssigningListToArrayMember.into());
-            }
-        }
-    } else {
-        match new_value {
-            ShellValueLiteral::Scalar(s) => {
-                export = export || shell.options().export_variables_on_modification;
-
-                // A new variable for a command (e.g. `FOO+=x cmd`) appends to the value the
-                // variable has where it's visible, as that variable would (e.g. adding, for
-                // an integer); the result is a plain string.
-                let s = match shell.env().get(variable_name.as_str()) {
-                    Some((_, visible)) if assignment.append => {
-                        let mut appended = visible.clone();
-                        appended.assign(ShellValueLiteral::Scalar(s), true)?;
-                        appended.value().to_cow_str(shell).into_owned()
-                    }
-                    _ => s,
-                };
-                ShellValue::String(s)
-            }
-            ShellValueLiteral::Array(values) => ShellValue::indexed_array_from_literals(values),
-        }
-    };
-
-    let mut new_var = ShellVariable::new(new_value);
-    if export {
-        new_var = new_var.exported();
-    }
-
-    shell.env_mut().add(variable_name, new_var, creation_scope)
 }
 
 #[expect(clippy::too_many_lines)]
@@ -2781,7 +3034,7 @@ pub(crate) async fn setup_redirect(
             let mut expanded_fields =
                 expansion::full_expand_and_split_word(shell, params, f).await?;
             if expanded_fields.len() != 1 {
-                return Err(error::ErrorKind::InvalidRedirection.into());
+                return Err(error::ErrorKind::AmbiguousRedirection(f.value.clone()).into());
             }
 
             let expanded_file_path = expanded_fields.remove(0);
@@ -2799,7 +3052,7 @@ pub(crate) async fn setup_redirect(
                         expansion::full_expand_and_split_word(shell, params, f).await?;
 
                     if expanded_fields.len() != 1 {
-                        return Err(error::ErrorKind::InvalidRedirection.into());
+                        return Err(error::ErrorKind::AmbiguousRedirection(f.value.clone()).into());
                     }
 
                     let written_path = expanded_fields.remove(0);
@@ -2906,8 +3159,9 @@ pub(crate) async fn setup_redirect(
                     let mut expanded_fields =
                         expansion::full_expand_and_split_word(shell, params, word).await?;
 
+                    let ambiguous = || error::ErrorKind::AmbiguousRedirection(word.value.clone());
                     if expanded_fields.len() != 1 {
-                        return Err(error::ErrorKind::InvalidRedirection.into());
+                        return Err(ambiguous().into());
                     }
 
                     let mut expanded = expanded_fields.remove(0);
@@ -2925,9 +3179,7 @@ pub(crate) async fn setup_redirect(
                     } else if expanded.is_empty() {
                         // Nothing to do
                     } else if expanded.chars().all(|c: char| c.is_ascii_digit()) {
-                        let source_fd_num = expanded
-                            .parse::<ShellFd>()
-                            .map_err(|_| error::ErrorKind::InvalidRedirection)?;
+                        let source_fd_num = expanded.parse::<ShellFd>().map_err(|_| ambiguous())?;
 
                         // Reference the same open file as the source fd (shared handle; no OS-level duplication).
                         let Some(target_file) = params.try_fd(shell, source_fd_num) else {
@@ -2946,7 +3198,7 @@ pub(crate) async fn setup_redirect(
                             shell, params, &expanded, false, /* append? */
                         )?;
                     } else {
-                        return Err(error::ErrorKind::InvalidRedirection.into());
+                        return Err(ambiguous().into());
                     }
                 }
             }

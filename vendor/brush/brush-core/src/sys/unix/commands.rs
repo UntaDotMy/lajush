@@ -17,6 +17,9 @@ use crate::sys::{
 /// Whether the system starts what a script's `#!` line names.
 pub(crate) const RUNS_INTERPRETER_LINES: bool = true;
 
+/// Whether a program can take the place of this one in its process.
+pub(crate) const REPLACES_IN_PROCESS: bool = true;
+
 /// Returns whether the system refused to start a file because it's no program.
 pub(crate) fn is_no_program(error: &std::io::Error) -> bool {
     error.raw_os_error() == Some(libc::ENOEXEC)

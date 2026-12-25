@@ -1,10 +1,11 @@
 //! 64 bytes compared at once, as every 64-bit ARM processor can.
 
 use std::arch::aarch64::{
-    uint8x16_t, vandq_u8, vceqq_u8, vcleq_u8, vdupq_n_u8, vgetq_lane_u64, vld1q_u8, vorrq_u8, vpaddq_u8, vreinterpretq_u64_u8, vsubq_u8,
+    uint8x16_t, vandq_u8, vceqq_u8, vcleq_u8, vdupq_n_u8, vgetq_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8, vpaddq_u8, vreinterpretq_u64_u8,
+    vsubq_u8,
 };
 
-use super::{BLOCK, Lines, MOST_RANGES, Place, Row, TAIL, Test};
+use super::{BLOCK, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, Next, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = uint8x16_t;
@@ -24,12 +25,13 @@ fn all(byte: u8) -> Many {
     vdupq_n_u8(byte)
 }
 
-/// @param block: 64 bytes of a text.
+/// @param block: 64 bytes of a text, or more.
 #[target_feature(enable = "neon")]
 #[inline]
 fn load(block: &[u8]) -> [Many; PARTS] {
     let block = &block[..BLOCK];
     // SAFETY: the block has four times these 16 bytes, which need not be aligned.
+    // @param number: which part of the block.
     let part = |number: usize| unsafe { vld1q_u8(block.as_ptr().add(16 * number)) };
     [part(0), part(1), part(2), part(3)]
 }
@@ -39,6 +41,20 @@ fn load(block: &[u8]) -> [Many; PARTS] {
 #[inline]
 fn same(a: Many, b: Many) -> Many {
     vceqq_u8(a, b)
+}
+
+/// The bits that both have. @param a: the one. @param b: the other.
+#[target_feature(enable = "neon")]
+#[inline]
+fn both(a: Many, b: Many) -> Many {
+    vandq_u8(a, b)
+}
+
+/// Whether a byte is 0xff. @param bytes: they are this or 0.
+#[target_feature(enable = "neon")]
+#[inline]
+fn is_any(bytes: Many) -> bool {
+    vmaxvq_u8(bytes) != 0
 }
 
 /// The bits of both. @param a: the one. @param b: the other.
@@ -61,6 +77,7 @@ fn within(bytes: Many, first: Many, more: Many) -> Many {
 fn bits(parts: [Many; PARTS]) -> u64 {
     // SAFETY: these are 16 bytes, which need not be aligned.
     let bits = unsafe { vld1q_u8(BITS.as_ptr()) };
+    // @param number: which part of the block.
     let part = |number: usize| vandq_u8(parts[number], bits);
     let halves = vpaddq_u8(vpaddq_u8(part(0), part(1)), vpaddq_u8(part(2), part(3)));
     vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(halves, halves)))

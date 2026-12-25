@@ -20,7 +20,7 @@ use brush_parser::{ParserOptions, SourcePosition};
 
 pub(crate) use arith::push_number;
 pub(crate) use choice::Choice;
-pub(crate) use steps::{Step, Steps};
+pub(crate) use steps::{Step, Steps, written};
 
 use self::arith::Sum;
 use self::testing::Test;
@@ -180,6 +180,19 @@ impl Place {
     pub(crate) const fn go_on(&mut self, result: ExecutionResult) {
         self.link += 1;
         self.result = result;
+    }
+
+    /// Returns whether the pipeline whose turn it is is the last of a list.
+    ///
+    /// # Arguments
+    ///
+    /// * `list` - The list.
+    pub(crate) fn is_at_end_of(&self, list: &ast::CompoundList) -> bool {
+        self.item + 1 == list.0.len()
+            && list
+                .0
+                .last()
+                .is_some_and(|ast::CompoundListItem(last, _)| self.link == last.additional.len())
     }
 
     /// Goes on behind the item whose turn it was, which now runs in the background.

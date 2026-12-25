@@ -58,13 +58,13 @@ pub(crate) fn of_one(
     name: &str,
 ) -> Option<bool> {
     let ask: fn(&Path) -> bool = match test {
-        Test::FileExists => Path::exists,
+        Test::FileExists | Test::FileExistsWrittenA => Path::exists,
         Test::FileExistsAndIsBlockSpecialFile => PathExt::exists_and_is_block_device,
         Test::FileExistsAndIsCharSpecialFile => PathExt::exists_and_is_char_device,
         Test::FileExistsAndIsDir => Path::is_dir,
         Test::FileExistsAndIsRegularFile => Path::is_file,
         Test::FileExistsAndIsSetgid => PathExt::exists_and_is_setgid,
-        Test::FileExistsAndIsSymlink => Path::is_symlink,
+        Test::FileExistsAndIsSymlink | Test::FileExistsAndIsSymlinkWrittenL => Path::is_symlink,
         Test::FileExistsAndHasStickyBit => PathExt::exists_and_is_sticky_bit,
         Test::FileExistsAndIsFifo => PathExt::exists_and_is_fifo,
         Test::FileExistsAndIsReadable => PathExt::readable,
@@ -89,7 +89,9 @@ pub(crate) fn of_one(
             Test::FileExistsAndIsCharSpecialFile => is_device,
             Test::FileExistsAndIsFifo => !is_device,
             Test::FileExists
+            | Test::FileExistsWrittenA
             | Test::FileExistsAndIsSymlink
+            | Test::FileExistsAndIsSymlinkWrittenL
             | Test::FileExistsAndIsReadable
             | Test::FileExistsAndIsWritable => true,
             _ => false,

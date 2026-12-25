@@ -29,6 +29,20 @@ A program that agents start for each command is to be there at once. A shell (la
 - **A copy in place of a second start.** `lajush run` keeps the command apart from itself, to see to its time and to whatever it leaves behind. It did that with a worker, a second start of the program; now it copies its own process, which holds little yet, and the shell starts in the copy at once ([`src/forked.rs`](../src/forked.rs)). `lajush run 'echo hello'` takes less time than `bash -c 'echo hello'`. `lajush run_batch` makes one copy for each command in the same way ([`src/forked/batch.rs`](../src/forked/batch.rs)).
 - **No second thread until something is waited for.** The shell runs on the thread it starts with. What sees to its input, output and times gets a thread ([`src/driver.rs`](../src/driver.rs)) only when a command waits or a part of it runs beside the rest, and most short commands are over before.
 
+### Programs that the shell starts
+
+- **The environment is made once.** What a program gets is kept from one start to the next, and only what has changed since is put in anew ([`handed.rs`](../vendor/brush/brush-core/src/handed.rs)). A script with 200 exported variables does not list them for each of its programs.
+- **The last program takes the shell's place.** Where nothing is left to do after it, no job, trap or substitution waits and no built-in goes on, the shell becomes the program in place of starting it and waiting, as bash does for `bash -c`. The same goes for a built-in command that leaves its work to the system's program.
+
+### Text, 64 bytes at a time
+
+`grep`, `sed`, `awk`, `wc`, `cat -A`, `diff` and `split` look for the ends of lines, and for what a pattern must hold, with the widest instructions that the processor has ([`src/line_search.rs`](../src/line_search.rs)); each has a plain way that gives the same, and tests hold them against each other.
+
+- **Lines without a match are passed over in blocks**, not one by one. `sed` and `awk` do so for the lines that none of their rules is about: an `awk` program that only counts does not cut its lines into fields, or read them at all where it only asks how many there are.
+- **A long file is read by a second thread**, part by part, while the first uses what has come ([`src/ahead/parts.rs`](../src/ahead/parts.rs)). `diff` reads both of its files at the same time.
+- **Many files** are read by several threads, and what is said of them stands in their order. Folders are read ahead in the same way ([`src/ahead.rs`](../src/ahead.rs)).
+- **Checksums** are lajush's own for MD5, SHA-512 and SM3, and use the processor's instructions for the others where it has them ([`src/text/sums`](../src/text/sums)).
+
 ### A warm call
 
 Most calls to a server are over in a fraction of a millisecond, so what they cost is the threads they pass through: each hand-over from one to the next takes 10 to 20 microseconds on Linux, more on Windows. A call has two, there and back:

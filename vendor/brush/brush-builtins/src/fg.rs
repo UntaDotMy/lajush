@@ -44,7 +44,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for FgCommand {
                 Ok(result)
             } else {
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{}: {}: no such job",
                     context.command_name,
                     job_spec
@@ -69,7 +69,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for FgCommand {
 
                 Ok(result)
             } else {
-                writeln!(context.stderr(), "{}: no current job", context.command_name)?;
+                writeln!(
+                    context.complaint(),
+                    "{}: no current job",
+                    context.command_name
+                )?;
                 Ok(ExecutionResult::general_error())
             }
         }

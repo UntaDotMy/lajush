@@ -98,7 +98,7 @@ impl TrapCommand {
                 Ok(signal) => action(context, signal)?,
                 Err(error) => {
                     let error: brush_core::Error = error;
-                    writeln!(context.stderr(), "{}: {error}", context.command_name)?;
+                    writeln!(context.complaint(), "{}: {error}", context.command_name)?;
                     result = ExecutionResult::general_error();
                 }
             }

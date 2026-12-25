@@ -212,9 +212,8 @@ mod tests {
 }
 
 /// A pattern as one for whole lines, where it is made of nothing but what means the same in every kind of regular expression, and only for text that is all ASCII.
-/// @param pattern: the pattern. @param icase: whether it takes no notice of case. @param line: whether it is to match whole lines.
+/// How PCRE reads a missing least number, as in `a{,3}`, depends on its version. @param pattern: the pattern. @param icase: whether it takes no notice of case. @param line: whether it is to match whole lines.
 pub(crate) fn of_lines(pattern: &str, icase: bool, line: bool) -> Option<Hir> {
-    // How PCRE reads a missing least number depends on its version.
     if !pattern.is_ascii() || pattern.contains("{,") {
         return None;
     }
@@ -225,7 +224,7 @@ pub(crate) fn of_lines(pattern: &str, icase: bool, line: bool) -> Option<Hir> {
     line_search::of_lines(&hir)
 }
 
-/// Whether a pattern is made of nothing but what means the same in every kind of regular expression. @param ast: the pattern, or a part of it.
+/// Whether a pattern is made of nothing but what means the same in every kind of regular expression. One repetition right behind another is a kind of its own in PCRE. @param ast: the pattern, or a part of it.
 fn is_common(ast: &Ast) -> bool {
     match ast {
         Ast::Empty(_) | Ast::Dot(_) => true,
@@ -236,7 +235,6 @@ fn is_common(ast: &Ast) -> bool {
             ClassSet::Item(item) => is_common_item(item),
             ClassSet::BinaryOp(_) => false,
         },
-        // One repetition right behind another is a kind of its own in PCRE.
         Ast::Repetition(it) => !matches!(*it.ast, Ast::Repetition(_) | Ast::Assertion(_)) && is_common(&it.ast),
         Ast::Group(it) => match &it.kind {
             GroupKind::CaptureIndex(_) => is_common(&it.ast),

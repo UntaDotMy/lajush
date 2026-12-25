@@ -136,10 +136,16 @@ async fn invoke<SE: extensions::ShellExtensions, B: Builtin<SE>>(
     let builtin = match B::parse(Invocation::new(&name, args)) {
         Ok(builtin) => builtin,
         Err(usage) => {
+            let text = usage.to_string();
+            let is_usage_alone = text
+                .strip_prefix(name.as_str())
+                .is_some_and(|text| text.starts_with(": usage: "));
             let _ = if usage.is_help() {
-                writeln!(context.stdout(), "{usage}")
+                writeln!(context.stdout(), "{text}")
+            } else if is_usage_alone {
+                writeln!(context.stderr(), "{text}")
             } else {
-                writeln!(context.stderr(), "{usage}")
+                writeln!(context.complaint(), "{text}")
             };
             return misused(&context);
         }

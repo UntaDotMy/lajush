@@ -107,7 +107,7 @@ impl Common {
         computed: Vec<String>,
     ) -> Self {
         let mut variables: Vec<_> = variables
-            .map(|(name, value)| (bytes(name), bytes(value)))
+            .map(|(name, value)| (rawbytes::encode(name), rawbytes::encode(value)))
             .collect();
         variables.sort_unstable();
         let mut block = Block::default();
@@ -201,7 +201,7 @@ impl Handed {
     ///
     /// * `name` - Its name.
     pub fn remove(&mut self, name: &str) {
-        let name = &*bytes(name);
+        let name = &*rawbytes::encode(name);
         let block = &self.common.block;
         let place = block
             .places
@@ -227,17 +227,30 @@ impl Handed {
     /// * `value` - Its value.
     pub fn set(&mut self, name: &str, value: &str) {
         self.remove(name);
-        self.own.push(&bytes(name), &bytes(value));
+        self.own
+            .push(&rawbytes::encode(name), &rawbytes::encode(value));
     }
 
     /// Returns the variables: their names and values, as the system has them.
     pub fn iter(&self) -> impl Iterator<Item = (Cow<'_, OsStr>, Cow<'_, OsStr>)> {
+        self.all()
+            .map(|(name, value)| (os_text(name), os_text(value)))
+    }
+
+    /// Returns the variables: their names and values, as the shell has them.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.all()
+            .map(|(name, value)| (rawbytes::decode(name), rawbytes::decode(value)))
+    }
+
+    /// Returns the names and values of the variables.
+    fn all(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
         let common = &self.common.block;
-        let all = self
-            .given()
+        let own = self.own.places.iter().map(|place| (&self.own, *place));
+        self.given()
             .map(move |place| (common, place))
-            .chain(self.own.places.iter().map(|place| (&self.own, *place)));
-        all.map(|(block, place)| (os_text(block.name(place)), os_text(block.value(place))))
+            .chain(own)
+            .map(|(block, place)| (block.name(place), block.value(place)))
     }
 
     /// Returns the places of what it gets of that which all programs get.
@@ -281,18 +294,8 @@ impl FromIterator<(OsString, OsString)> for Handed {
     }
 }
 
-/// Returns a text of the shell's as programs get it.
-fn bytes(text: &str) -> Cow<'_, [u8]> {
-    #[cfg(unix)]
-    return rawbytes::encode(text);
-    #[cfg(not(unix))]
-    match rawbytes::lossy(text) {
-        Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
-        Cow::Owned(text) => Cow::Owned(text.into_bytes()),
-    }
-}
-
-/// Returns what [`bytes`] made as the system has it.
+/// Returns some bytes as the system has them. Where that takes only characters, a byte that is
+/// part of none becomes one that says so.
 fn os_text(bytes: &[u8]) -> Cow<'_, OsStr> {
     #[cfg(unix)]
     return Cow::Borrowed(std::os::unix::ffi::OsStrExt::from_bytes(bytes));
@@ -344,6 +347,15 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &again));
         let changed = kept.get([since[0], next_change()].into_iter(), make);
         assert!(!Arc::ptr_eq(&first, &changed));
+    }
+
+    #[test]
+    fn the_shell_gets_every_byte_back() {
+        let value = rawbytes::decode(b"a\x80");
+        let mut handed = Handed::new(Arc::new(common(&[("A", value.as_str())])));
+        handed.set("B", &value);
+        let own = |name: &str| (name.to_owned(), value.clone());
+        assert_eq!(handed.texts().collect::<Vec<_>>(), [own("A"), own("B")]);
     }
 
     #[test]

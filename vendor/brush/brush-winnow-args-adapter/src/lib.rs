@@ -14,6 +14,7 @@
 //! are winnow-args' own (`name: error: …`), followed by the usage line.
 
 mod adapter;
+mod usage;
 
 pub use adapter::{HELP_PALETTE, to_usage_error};
 

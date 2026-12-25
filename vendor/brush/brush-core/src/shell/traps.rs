@@ -362,11 +362,30 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let mut params = params.clone();
         params.stay_in_process_group();
 
-        // A handler that doesn't parse says so, and changes nothing.
-        if let Err(error) = self.parse_string(handler.command.as_str()) {
-            let error = error::ErrorKind::ParseError(error, handler.source_info.clone()).into();
-            let _ = self.display_error(&mut params.stderr(self), &error);
-            return Ok(ExecutionResult::success());
+        let source_info = crate::SourceInfo {
+            source: match signal {
+                TrapSignal::Exit => "exit trap",
+                TrapSignal::Debug => "debug trap",
+                TrapSignal::Err => "error trap",
+                TrapSignal::Return => "return trap",
+                _ => "trap",
+            }
+            .to_owned(),
+            ..handler.source_info.clone()
+        };
+
+        // A handler that doesn't parse says so once what comes before has run, and changes nothing.
+        if self.parse_string(handler.command.as_str()).is_err() {
+            let result = self
+                .enter_trap_handler(signal, Some(&handler))
+                .run_string(&handler.command, &source_info, &params)
+                .await?;
+            let is_last = matches!(signal, TrapSignal::Exit);
+            return Ok(if is_last || result.is_normal_flow() {
+                ExecutionResult::success()
+            } else {
+                result
+            });
         }
 
         // The guard leaves the handler, restoring `$?`, once this finishes -- or is cancelled.

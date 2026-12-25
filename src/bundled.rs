@@ -162,24 +162,7 @@ fn is_broken_pipe_message(line: &[u8], prefix: &str) -> bool {
 
 /// Bundled commands whose operands name files. Run as programs of their own, they would read an MSYS drive path (`/c/dir/f`) as `\c\dir\f` on the current drive, so [`relaunch`] gives them the path the shell reads (`C:/dir/f`, by [`file_arg`]).
 /// Commands whose arguments are text, not files (`echo`, `printf`, `expr`, `basename`, …), get theirs as written.
-const FILE_NAMES: &[&str] = &[
-    "b2sum",
-    "cksum",
-    "csplit",
-    "dd",
-    "dir",
-    "md5sum",
-    "pr",
-    "ptx",
-    "sha1sum",
-    "sha224sum",
-    "sha256sum",
-    "sha384sum",
-    "sha512sum",
-    "shred",
-    "tsort",
-    "vdir",
-];
+const FILE_NAMES: &[&str] = &["csplit", "dd", "pr", "ptx", "shred", "tsort"];
 
 /// An argument with the path in it made the one the shell reads: an MSYS drive path the Windows path it names, and `x/../f` nothing where there is no `x` ([`brush_core::sys::fs::with_real_parents`]). The path is the whole argument, or the value of `--name=value` (and of `dd`'s `if=` and `of=`).
 /// Anything else, and every argument off Windows, is kept. @param name: the command. @param dir: where it runs. @param arg: the argument.
@@ -269,7 +252,7 @@ pub(crate) async fn relaunch<SE: ShellExtensions>(
     {
         cmd.argv0 = Some(name);
     }
-    match cmd.execute().await? {
+    match cmd.in_place_of_builtin().execute().await? {
         ExecutionSpawnResult::StartedProcess(child) => crate::launch::wait(child).await,
         other => Ok(other.wait().await?.into()),
     }

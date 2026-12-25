@@ -92,7 +92,7 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for ReadCommand {
             limit = numeric::count(word);
             if limit.is_none() {
                 let problem = numeric::problem(word);
-                writeln!(context.stderr(), "{command}: {word}: {problem}")?;
+                writeln!(context.complaint(), "{command}: {word}: {problem}")?;
                 return Ok(ExecutionResult::general_error());
             }
         }
@@ -101,7 +101,7 @@ impl<SE: ShellExtensions> builtins::Builtin<SE> for ReadCommand {
             timeout = seconds(word);
             if timeout.is_none() {
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{command}: {word}: invalid timeout specification"
                 )?;
                 return Ok(ExecutionResult::general_error());

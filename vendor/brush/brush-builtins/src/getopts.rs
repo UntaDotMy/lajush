@@ -98,7 +98,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for GetOptsCommand {
         // Validate the target variable name.
         if !env::valid_variable_name(&self.variable_name) {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{}: `{}': not a valid identifier",
                 context.command_name,
                 self.variable_name
@@ -277,7 +277,7 @@ fn resolve_option_argument<SE: brush_core::ShellExtensions>(
             } else {
                 if is_opterr_enabled(context) {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "getopts: option requires an argument -- {c}"
                     )?;
                 }
@@ -306,7 +306,7 @@ fn report_unknown_option<SE: brush_core::ShellExtensions>(
     c: char,
 ) -> Result<(String, Option<String>), brush_core::Error> {
     if !spec.silent_errors && is_opterr_enabled(context) {
-        writeln!(context.stderr(), "getopts: illegal option -- {c}")?;
+        writeln!(context.complaint(), "getopts: illegal option -- {c}")?;
     }
 
     let optarg = if spec.silent_errors {

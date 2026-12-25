@@ -1,0 +1,41 @@
+sha512sum words.txt
+sha512sum words.txt utf8.txt empty.txt all.bin
+sha512sum < words.txt
+sha512sum - < words.txt
+sha512sum -b words.txt
+sha512sum -t words.txt
+sha512sum --tag words.txt
+sha512sum --tag -b words.txt
+sha512sum --tag -t words.txt
+sha512sum -z words.txt | od -c | tail -n 2
+sha512sum nofile words.txt
+sha512sum sub words.txt
+sha512sum "a b.txt"
+cp words.txt 'x\y'; sha512sum 'x\y'; sha512sum --tag 'x\y'; sha512sum -z 'x\y' | od -c | tail -n 2; sha512sum 'x\y' | sha512sum -c
+cp words.txt "$(printf 'n\nl')"; sha512sum n*l; sha512sum n*l | sha512sum -c; sha512sum --tag n*l | sha512sum -c
+sha512sum words.txt utf8.txt > S; sha512sum -c S; sha512sum --check S; sha512sum -c < S; sha512sum -c --quiet S; sha512sum -c --status S; echo $?
+sha512sum --tag words.txt utf8.txt > T; sha512sum -c T; sha512sum -c -w T
+sha512sum -b words.txt | sha512sum -c
+sed 's/^./0/;s/^\(.\)./\11/' S > B; sha512sum -c B; sha512sum -c --quiet B; sha512sum -c --status B; echo $?; sha512sum -c -w B
+(cat S; echo nonsense; echo; echo '# note') > M; sha512sum -c M; sha512sum -c -w M; sha512sum -c --strict M; echo $?; sha512sum -c --status M; echo $?
+sed 's/words/nowhere/' S > N; sha512sum -c N; sha512sum -c --ignore-missing N; sha512sum -c --quiet N; sha512sum -c --status N; echo $?
+sed 's/words/nowhere/;s/utf8/neither/' S > O; sha512sum -c --ignore-missing O; sha512sum -c --ignore-missing --status O; echo $?
+echo nonsense > P; sha512sum -c P; sha512sum -c --status P; echo $?; sha512sum -c empty.txt
+sha512sum -c S B M; echo $?
+sha512sum -c nofile
+sha512sum -c sub
+sha512sum --quiet words.txt
+sha512sum --status words.txt
+sha512sum --strict words.txt
+sha512sum -w words.txt
+sha512sum --ignore-missing words.txt
+sha512sum -c --tag S
+sha512sum -c -b S
+sha512sum -c -t S
+sha512sum -c -z S
+sha512sum --foo
+sha512sum -x
+sed 's/$/\r/' S > R; sha512sum -c R
+tr a-f A-F < S > U; sha512sum -c U
+sed 's/  / /' S > V; sha512sum -c V
+sed 's/^/ /' S > X; sha512sum -c X

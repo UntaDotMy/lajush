@@ -30,7 +30,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for BgCommand {
                     warn_if_running(&context, running)?;
                 } else {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{}: {}: no such job",
                         context.command_name,
                         job_spec
@@ -44,7 +44,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for BgCommand {
                 job.move_to_background()?;
                 warn_if_running(&context, running)?;
             } else {
-                writeln!(context.stderr(), "{}: no current job", context.command_name)?;
+                writeln!(
+                    context.complaint(),
+                    "{}: no current job",
+                    context.command_name
+                )?;
                 exit_code = ExecutionResult::general_error();
             }
         }
@@ -66,7 +70,7 @@ fn warn_if_running<SE: brush_core::ShellExtensions>(
 ) -> Result<(), brush_core::Error> {
     if let Some(id) = running_job_id {
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "{}: job {id} already in background",
             context.command_name
         )?;

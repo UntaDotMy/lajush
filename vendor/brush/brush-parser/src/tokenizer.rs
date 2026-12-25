@@ -93,24 +93,24 @@ pub enum TokenizerError {
     UnterminatedEscapeSequence,
 
     /// An unterminated single-quoted substring was encountered at the end of the input stream.
-    #[error("unterminated single quote at {0}")]
+    #[error("unexpected EOF while looking for matching `''")]
     UnterminatedSingleQuote(SourcePosition),
 
     /// An unterminated ANSI C-quoted substring was encountered at the end of the input stream.
-    #[error("unterminated ANSI C quote at {0}")]
+    #[error("unexpected EOF while looking for matching `''")]
     UnterminatedAnsiCQuote(SourcePosition),
 
     /// An unterminated double-quoted substring was encountered at the end of the input stream.
-    #[error("unterminated double quote at {0}")]
+    #[error("unexpected EOF while looking for matching `\"'")]
     UnterminatedDoubleQuote(SourcePosition),
 
     /// An unterminated back-quoted substring was encountered at the end of the input stream.
-    #[error("unterminated backquote near {0}")]
+    #[error("unexpected EOF while looking for matching ``'")]
     UnterminatedBackquote(SourcePosition),
 
     /// An unterminated extended glob (extglob) pattern was encountered at the end of the input
     /// stream.
-    #[error("unterminated extglob near {0}")]
+    #[error("unexpected EOF while looking for matching `)'")]
     UnterminatedExtendedGlob(SourcePosition),
 
     /// The input ended within a subscript.
@@ -118,17 +118,17 @@ pub enum TokenizerError {
     UnterminatedSubscript,
 
     /// An unterminated variable expression was encountered at the end of the input stream.
-    #[error("unterminated variable expression")]
-    UnterminatedVariable,
+    #[error("unexpected EOF while looking for matching `}}'")]
+    UnterminatedVariable(SourcePosition),
 
     /// An unterminated command substitiion was encountered at the end of the input stream.
-    #[error("unterminated command substitution")]
+    #[error("unexpected EOF while looking for matching `)'")]
     UnterminatedCommandSubstitution,
 
-    /// An unterminated arithmetic or other expansion was encountered at the end of the input
-    /// stream.
-    #[error("unterminated expansion")]
-    UnterminatedExpansion,
+    /// An unterminated arithmetic expansion, which this character would end, was encountered at
+    /// the end of the input stream.
+    #[error("unexpected EOF while looking for matching `{0}'")]
+    UnterminatedExpansion(char, SourcePosition),
 
     /// An error occurred decoding UTF-8 characters in the input stream.
     #[error("failed to decode UTF-8 characters")]
@@ -161,12 +161,30 @@ pub enum TokenizerError {
     #[error("expansions nested too deeply")]
     ExpansionNestingTooDeep,
 
+    /// There's something wrong with the command of a `$(…)`.
+    #[error(transparent)]
+    InSubstitution(Box<crate::ParseError>),
+
     /// An I/O error occurred while reading from the input stream.
     #[error("failed to read input")]
     ReadError(#[from] std::io::Error),
 }
 
 impl TokenizerError {
+    /// Returns where what the input ends in started, if that's where bash says the error is.
+    pub(crate) const fn start(&self) -> Option<&SourcePosition> {
+        match self {
+            Self::UnterminatedSingleQuote(start)
+            | Self::UnterminatedAnsiCQuote(start)
+            | Self::UnterminatedDoubleQuote(start)
+            | Self::UnterminatedBackquote(start)
+            | Self::UnterminatedExtendedGlob(start)
+            | Self::UnterminatedVariable(start)
+            | Self::UnterminatedExpansion(_, start) => Some(start),
+            _ => None,
+        }
+    }
+
     /// Returns true if the error represents an error that could possibly be due
     /// to an incomplete input stream.
     pub const fn is_incomplete(&self) -> bool {
@@ -178,8 +196,8 @@ impl TokenizerError {
                 | Self::UnterminatedDoubleQuote(..)
                 | Self::UnterminatedBackquote(..)
                 | Self::UnterminatedCommandSubstitution
-                | Self::UnterminatedExpansion
-                | Self::UnterminatedVariable
+                | Self::UnterminatedExpansion(..)
+                | Self::UnterminatedVariable(..)
                 | Self::UnterminatedExtendedGlob(..)
                 | Self::UnterminatedSubscript
                 | Self::UnterminatedHereDocuments(..)
@@ -308,10 +326,16 @@ impl NestedExpansion {
     }
 
     /// Returns the error for input that ends before the expansion is closed.
-    const fn unterminated_error(self) -> TokenizerError {
+    ///
+    /// # Arguments
+    ///
+    /// * `start` - Where its contents start.
+    const fn unterminated_error(self, start: SourcePosition) -> TokenizerError {
         match self {
-            Self::ParameterExpansion => TokenizerError::UnterminatedVariable,
-            _ => TokenizerError::UnterminatedExpansion,
+            Self::ParameterExpansion => TokenizerError::UnterminatedVariable(start),
+            Self::CommandSubstitution => TokenizerError::UnterminatedCommandSubstitution,
+            Self::ArithmeticExpansion => TokenizerError::UnterminatedExpansion(')', start),
+            Self::LegacyArithmeticExpansion => TokenizerError::UnterminatedExpansion(']', start),
         }
     }
 }
@@ -378,6 +402,33 @@ impl Subscripts {
             }
         }
     }
+}
+
+/// Returns a text without the line continuations in it: the backslashes, with the line breaks after
+/// them, that no single quotes are around.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+fn without_line_continuations(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    let mut is_quoted = false;
+    while let Some(c) = chars.next() {
+        is_quoted ^= c == '\'';
+        if c != '\\' || is_quoted {
+            kept.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\n') => (),
+            escaped => {
+                kept.push(c);
+                kept.extend(escaped);
+            }
+        }
+    }
+    kept
 }
 
 /// Where the tokens of a `case` command being read are.
@@ -519,10 +570,16 @@ pub(crate) struct Tokenizer<'a, R: ?Sized + std::io::BufRead> {
     /// see [`Tokenizer::read_here_doc_bodies_left_pending`]. [`command_substitution_body`]
     /// doesn't: it wants only the text before the `)`, and the bodies follow it.
     read_bodies_left_pending: bool,
+    /// The options to parse the command of every `$(…)` with, if that's done.
+    checked: Option<crate::ParserOptions>,
     cross_state: CrossTokenParseState,
     options: TokenizerOptions,
     /// Where a subscript can stand in the next word.
     subscripts: Subscripts,
+    /// Whether a `((...))` command can stand next.
+    expects_arithmetic: bool,
+    /// Whether a regular expression comes next.
+    expects_regex: bool,
     /// The here-documents that the input's end cut short.
     unended_here_docs: Vec<crate::ast::UnendedHereDocument>,
     /// The aliases whose text is being read, innermost last.
@@ -870,7 +927,7 @@ pub fn uncached_tokenize_str(
 /// # Errors
 ///
 /// Returns an error if the closing `)` can't be found: either the input ends first
-/// ([`TokenizerError::UnterminatedExpansion`]), or tokenizing the command fails before
+/// ([`TokenizerError::UnterminatedCommandSubstitution`]), or tokenizing the command fails before
 /// reaching it (e.g., an unterminated quote or here-document). This is not a syntax
 /// check of the command itself; it's parsed separately, when it is executed.
 pub(crate) fn command_substitution_body<'a>(
@@ -909,7 +966,7 @@ fn expansion_body<'a>(
     let body_len = tokenizer.cross_state.cursor.byte_offset.saturating_sub(1);
     input
         .get(..body_len)
-        .ok_or_else(|| expansion.unterminated_error())
+        .ok_or_else(|| expansion.unterminated_error(SourcePosition::default()))
 }
 
 impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
@@ -933,17 +990,29 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         Tokenizer {
             options: options.clone(),
             subscripts: Subscripts::None,
+            expects_arithmetic: false,
+            expects_regex: false,
             unended_here_docs: Vec::new(),
             aliases: Vec::new(),
             char_reader: CharReader::new(reader.chars()),
             unread: None,
             read_bodies_left_pending: true,
+            checked: None,
             cross_state: CrossTokenParseState {
                 cursor,
                 queued_tokens: vec![],
                 frame: ExpansionFrame::default(),
             },
         }
+    }
+
+    /// Has the command of every `$(…)` be parsed too: a mistake in one is an error then.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - The options to parse it with.
+    pub fn check_substitutions(&mut self, options: &crate::ParserOptions) {
+        self.checked = Some(options.clone());
     }
 
     /// Notes where a subscript can stand in the next word.
@@ -953,6 +1022,25 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
     /// * `subscripts` - Where.
     pub const fn expect_subscripts(&mut self, subscripts: Subscripts) {
         self.subscripts = subscripts;
+    }
+
+    /// Notes whether a `((...))` command can stand next.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_expected` - Whether it can.
+    pub const fn expect_arithmetic(&mut self, is_expected: bool) {
+        self.expects_arithmetic = is_expected;
+    }
+
+    /// Notes whether a regular expression comes next, as behind `=~`. In it `|` and what is in
+    /// parentheses belong to the word.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_expected` - Whether one does.
+    pub const fn expect_regex(&mut self, is_expected: bool) {
+        self.expects_regex = is_expected;
     }
 
     #[expect(clippy::unnecessary_wraps)]
@@ -1119,10 +1207,11 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         }
     }
 
-    /// Returns whether a `((...))` command starts here, behind its first `(`. As in bash, one ends
+    /// Returns how many chars a `((...))` command has behind its first `(` and before its last `)`,
+    /// if one starts here, behind that `(`. As in bash, one ends
     /// where the paren that closes the second `(` has another right behind it; otherwise they are
     /// two subshells, as in `((a); b)`.
-    fn is_at_arithmetic_command(&mut self) -> Result<bool, TokenizerError> {
+    fn arithmetic_command_length(&mut self) -> Result<Option<usize>, TokenizerError> {
         let start = self.cross_state.cursor.clone();
         let unread_before = self.unread.as_ref().map_or(0, |unread| unread.chars.len());
         let mut chars = vec![];
@@ -1150,8 +1239,42 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
             }
         }
 
+        let length = is_arithmetic.then_some(chars.len());
         self.put_back(chars, start, unread_before);
-        Ok(is_arithmetic)
+        Ok(length)
+    }
+
+    /// Queues the tokens of a `((...))` command that has begun: behind its first `(`, there's the
+    /// other one, the expression as it's written in one word, unless it's empty, and each `)`.
+    ///
+    /// # Arguments
+    ///
+    /// * `length` - What [`Self::arithmetic_command_length`] says of it.
+    fn queue_arithmetic_command(&mut self, length: usize) -> Result<(), TokenizerError> {
+        let parts = [
+            (1, true),
+            (length.saturating_sub(2), false),
+            (1, true),
+            (1, true),
+        ];
+        for (length, is_operator) in parts {
+            let mut state = TokenParseState::new(&self.cross_state.cursor);
+            state.token_is_operator = is_operator;
+            for _ in 0..length {
+                if let Some(c) = self.next_char()? {
+                    state.append_char(c);
+                }
+            }
+            if !is_operator {
+                state.token_so_far = without_line_continuations(&state.token_so_far);
+            }
+            let token =
+                state.delimit_current_token(TokenEndReason::OperatorEnd, &mut self.cross_state)?;
+            if let Some(token) = token.filter(|result| result.token.is_some()) {
+                self.cross_state.queued_tokens.push(token);
+            }
+        }
+        Ok(())
     }
 
     /// Puts back chars that were read ahead, to be read again before all others.
@@ -1279,6 +1402,8 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
         expansion: NestedExpansion,
     ) -> Result<(), TokenizerError> {
         let mut bodies = String::new();
+        let start = self.cross_state.cursor.clone();
+        let opening = state.token_so_far.len();
 
         loop {
             let result = self.next_token()?;
@@ -1288,9 +1413,10 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                 TokenEndReason::UnescapedNewLine => state.append_str(&std::mem::take(&mut bodies)),
                 TokenEndReason::ExpansionClosingChar => {
                     // The closing char comes next; consume it too.
+                    let closing = Arc::new(self.cross_state.cursor.clone());
                     let closing_char = self
                         .next_char()?
-                        .ok_or_else(|| expansion.unterminated_error())?;
+                        .ok_or_else(|| expansion.unterminated_error(start.clone()))?;
 
                     let here_state = &self.cross_state.frame.here_state;
                     if here_state.awaiting_tag() {
@@ -1303,10 +1429,22 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                         self.read_here_doc_bodies_left_pending(state)?;
                     }
 
+                    if matches!(expansion, NestedExpansion::CommandSubstitution)
+                        && let Some(options) = &self.checked
+                    {
+                        let location = SourceSpan {
+                            start: closing,
+                            end: Arc::new(self.cross_state.cursor.clone()),
+                        };
+                        let closing = Token::Operator(closing_char.to_string(), location);
+                        let command = state.token_so_far.get(opening..).unwrap_or_default();
+                        crate::parser::check_substitution(command, options, &start, &closing)
+                            .map_err(|error| TokenizerError::InSubstitution(Box::new(error)))?;
+                    }
                     state.append_char(closing_char);
                     return Ok(());
                 }
-                TokenEndReason::EndOfInput => return Err(expansion.unterminated_error()),
+                TokenEndReason::EndOfInput => return Err(expansion.unterminated_error(start)),
                 _ => (),
             }
 
@@ -1493,6 +1631,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
     pub fn next_token(&mut self) -> Result<TokenizeResult, TokenizerError> {
         let mut state = TokenParseState::new(&self.cross_state.cursor);
         let mut result: Option<TokenizeResult> = None;
+        let mut arithmetic_command = None;
 
         let expansion = self.cross_state.frame.expansion;
         let closing_char = expansion.map(NestedExpansion::closing_char);
@@ -1714,16 +1853,23 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                             HereState::NextTokenIsHereTag { remove_tabs: true };
                     } else if state.is_specific_operator("(")
                         && c == '('
-                        && self.is_at_arithmetic_command()?
+                        && let Some(length) = self.arithmetic_command_length()?
                     {
                         // A `((...))` command starts with this `(`.
-                        self.cross_state.frame.arithmetic_command_parens = 1;
+                        if self.expects_arithmetic && expansion.is_none() {
+                            arithmetic_command = Some(length);
+                        } else {
+                            self.cross_state.frame.arithmetic_command_parens = 1;
+                        }
                     }
 
                     result = state.delimit_current_token(
                         TokenEndReason::OperatorEnd,
                         &mut self.cross_state,
                     )?;
+                    if let Some(length) = arithmetic_command {
+                        self.queue_arithmetic_command(length)?;
+                    }
                 }
             //
             // See if this is a character that changes the current escaping/quoting state.
@@ -1778,6 +1924,25 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                 // TODO(tokenizer): handle quoted $ or ` in a double quote
                 let in_double_quotes = matches!(state.quote_mode, QuoteMode::Double(_));
                 self.consume_dollar_or_backquote(&mut state, c, in_double_quotes)?;
+            }
+            //
+            // [Extension]
+            // The groups and alternatives of a regular expression are part of its word.
+            //
+            else if self.expects_regex
+                && matches!(c, '(' | '|')
+                && expansion.is_none()
+                && state.unquoted()
+                && !state.in_operator()
+            {
+                self.consume_char()?;
+                state.append_char(c);
+                if c == '(' {
+                    let start = self.cross_state.cursor.clone();
+                    if !self.consume_balanced(&mut state, '(', ')')? {
+                        return Err(TokenizerError::UnterminatedExtendedGlob(start));
+                    }
+                }
             }
             //
             // [Extension]
@@ -1865,8 +2030,9 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                 self.consume_char()?;
             }
             //
-            // N.B. Inside a parameter expansion, everything left belongs to the word, even
-            // where no token was started: a `#` there never starts a comment (e.g., `${#x}`).
+            // N.B. Inside a parameter expansion or arithmetic, everything left belongs to the
+            // word, even where no token was started: a `#` there never starts a comment (e.g.,
+            // `${#x}`).
             //
             // Elsewhere, the `!only_blanks_so_far` clause keeps a comment recognizable inside a
             // nested expansion. Blanks are kept in tokens there, so a `#` after them follows a
@@ -1875,6 +2041,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
             //
             else if !state.token_is_operator
                 && (in_parameter_expansion
+                    || in_arithmetic_expansion
                     || (state.started_token() && !(c == '#' && state.only_blanks_so_far())))
             {
                 self.consume_char()?;
@@ -2671,15 +2838,20 @@ SOMETHING
         for input in [
             "<<E$[\t\t",
             "<<-E$[\t\t",
-            "<<E$(\t\t",
             "<<E$((\t\t",
             "<<E\"$[\t\t",
             "x <<$(( )",
-            "cat <<'' $(",
         ] {
             assert_matches!(
                 tokenize_str(input),
-                Err(TokenizerError::UnterminatedExpansion),
+                Err(TokenizerError::UnterminatedExpansion(..)),
+                "for {input:?}"
+            );
+        }
+        for input in ["<<E$(\t\t", "cat <<'' $("] {
+            assert_matches!(
+                tokenize_str(input),
+                Err(TokenizerError::UnterminatedCommandSubstitution),
                 "for {input:?}"
             );
         }
@@ -2962,11 +3134,9 @@ HERE2
 
     #[test]
     fn tokenize_unterminated_command_substitution() {
-        // $( is consumed before the tokenizer knows whether it's $( or $((,
-        // so it goes through consume_nested_expansion and yields UnterminatedExpansion.
         assert_matches!(
             tokenize_str("$("),
-            Err(TokenizerError::UnterminatedExpansion)
+            Err(TokenizerError::UnterminatedCommandSubstitution)
         );
     }
 
@@ -3035,7 +3205,7 @@ HERE2
         let options = TokenizerOptions::default();
         assert_matches!(
             command_substitution_body("echo hi", &options),
-            Err(TokenizerError::UnterminatedExpansion)
+            Err(TokenizerError::UnterminatedCommandSubstitution)
         );
         assert_matches!(
             command_substitution_body("echo 'hi)", &options),
@@ -3047,7 +3217,7 @@ HERE2
     fn tokenize_unterminated_arithmetic_expansion() {
         assert_matches!(
             tokenize_str("$(("),
-            Err(TokenizerError::UnterminatedExpansion)
+            Err(TokenizerError::UnterminatedExpansion(..))
         );
     }
 
@@ -3055,7 +3225,7 @@ HERE2
     fn tokenize_unterminated_legacy_arithmetic_expansion() {
         assert_matches!(
             tokenize_str("$["),
-            Err(TokenizerError::UnterminatedExpansion)
+            Err(TokenizerError::UnterminatedExpansion(..))
         );
     }
 
@@ -3177,7 +3347,7 @@ HERE2
     fn tokenize_unterminated_parameter_expansion() {
         assert_matches!(
             tokenize_str("${x"),
-            Err(TokenizerError::UnterminatedVariable)
+            Err(TokenizerError::UnterminatedVariable(_))
         );
     }
 
