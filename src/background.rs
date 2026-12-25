@@ -173,6 +173,14 @@ struct State {
 static ENDED: AtomicU64 = AtomicU64::new(0);
 /// Tells whoever waits for the first of several jobs that one is over.
 static OVER: Notify = Notify::const_new();
+/// Tells [`until_outside`] that some work has started a program, or is over.
+static AT_ALL: Notify = Notify::const_new();
+
+/// Tells of work that is over.
+fn tell_of_end() {
+    OVER.notify_waiters();
+    AT_ALL.notify_waiters();
+}
 
 /// How many jobs a signal has ended in this process.
 pub(crate) fn ended() -> u64 {
@@ -225,6 +233,11 @@ impl Work {
     /// The work of a command that `timeout` waits for: no job of the shell's. @param signals: those of the shell that runs it. @param job: is to hold its programs.
     pub(crate) fn timed(signals: Arc<Signals>, job: Arc<crate::job::Job>) -> Arc<Self> {
         Self::of(Shape::default(), signals, None, Some(job))
+    }
+
+    /// Whether it is what `timeout` waits for.
+    pub(crate) const fn is_timed(&self) -> bool {
+        self.holds.is_some()
     }
 
     /// Notes how it went. @param result: what its shell ended with.
@@ -498,7 +511,7 @@ impl Work {
         }
         self.changed.notify_waiters();
         if has_ended {
-            OVER.notify_waiters();
+            tell_of_end();
         }
         sent
     }
@@ -533,7 +546,7 @@ impl Drop for Ends {
         drop(state);
         self.0.signals.is_over();
         self.0.changed.notify_waiters();
-        OVER.notify_waiters();
+        tell_of_end();
     }
 }
 
@@ -556,6 +569,7 @@ pub(crate) fn started(work: &Work, pid: u32, group: Option<u32>) -> Option<i32> 
     let ended = state.ended_by.or_else(|| work.signals.ending().and_then(|signal| i32::try_from(signal).ok()));
     drop(state);
     work.changed.notify_waiters();
+    AT_ALL.notify_waiters();
     ended
 }
 
@@ -637,10 +651,10 @@ pub(crate) async fn launch(root: &Arc<Signals>, grace: Duration) {
     }
 }
 
-/// Whether anything a shell of this process started runs in it, rather than as programs only.
-pub(crate) fn is_any_inside() -> bool {
+/// Whether anything a shell of this process started runs in it, rather than as programs only. @param root: the signals of the shell, if one alone is asked about.
+pub(crate) fn is_any_inside(root: Option<&Arc<Signals>>) -> bool {
     let all = ALL.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    all.iter().filter_map(Weak::upgrade).any(|work| {
+    all.iter().filter_map(Weak::upgrade).filter(|work| root.is_none_or(|root| Arc::ptr_eq(work.signals.root(), root))).any(|work| {
         let state = work.state();
         !state.over && state.ended_by.is_none() && (work.shape.programs == 0 || state.started < work.shape.programs)
     })
@@ -649,15 +663,13 @@ pub(crate) fn is_any_inside() -> bool {
 /// Waits until nothing runs in this process that a shell of it started, but programs.
 #[cfg(target_os = "linux")]
 pub(crate) async fn until_outside() {
-    /// How long a program's start may go unnoticed.
-    const MOST: Duration = Duration::from_millis(50);
     loop {
-        let mut over = std::pin::pin!(OVER.notified());
-        over.as_mut().enable();
-        if !is_any_inside() {
+        let mut changed = std::pin::pin!(AT_ALL.notified());
+        changed.as_mut().enable();
+        if !is_any_inside(None) {
             return;
         }
-        let _ = tokio::time::timeout(MOST, over).await;
+        changed.await;
     }
 }
 

@@ -84,8 +84,11 @@ static PIPE: AtomicI32 = AtomicI32::new(-1);
 /// How many it has written, and how many of them have reached the shell.
 static WRITTEN: AtomicU32 = AtomicU32::new(0);
 static ARRIVED: AtomicU32 = AtomicU32::new(0);
-/// How long a program's end waits at most for the signals that this process was sent before it.
-const SETTLING: std::time::Duration = std::time::Duration::from_millis(50);
+/// How long a program's end waits at most for the signals that this process was sent before it. Only one that is known to be under way is waited for: on a busy machine the thread that has it may not run for a while.
+const SETTLING: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long threads that woke up are waited for at most.
+#[cfg(target_os = "linux")]
+const WAKING: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Passes signals on to a shell from now on: each it sets a `trap` for, with an `EXIT` trap each that would end it, and an interrupt once it waits for a program. @param signals: the shell's.
 pub(crate) fn pass_on(signals: &Arc<Signals>) {
@@ -130,6 +133,16 @@ impl Source for Process {
         }
         crate::foreground::end(ended_by == Some(libc::SIGINT))
     }
+
+    #[cfg(target_os = "linux")]
+    fn program_ended(&self) {
+        crate::front::settle();
+    }
+
+    /// The shell's thread is the process's first, so the handler has run in it for all that came; the thread that hands signals over may not have had its turn on a busy machine.
+    fn settle(&self) {
+        arrive();
+    }
 }
 
 /// Waits until whoever a signal was sent to has got what came so far.
@@ -140,11 +153,20 @@ pub(crate) fn arrive() {
     }
 }
 
-/// Waits until the shell has got what this process was sent so far. A signal to its whole group ends a program, which the shell may see before a thread has taken the shell's own.
+/// Waits until the shell has got what this process was sent so far. A signal to its whole group ends a program, which the shell may see before a thread has taken the shell's own. Two looks in a row have to find nothing under way: between the system's list and the handler there is a moment in which a signal is in neither.
 fn settle() {
     let started = std::time::Instant::now();
-    while (is_coming() || ARRIVED.load(Ordering::Acquire) != WRITTEN.load(Ordering::Acquire)) && started.elapsed() < SETTLING {
+    #[cfg(target_os = "linux")]
+    while is_first_awake() && started.elapsed() < WAKING {
         std::thread::sleep(std::time::Duration::from_micros(50));
+    }
+    let mut quiet = 0;
+    while quiet < 2 && started.elapsed() < SETTLING {
+        let is_under_way = is_coming() || is_in_hand() || ARRIVED.load(Ordering::Acquire) != WRITTEN.load(Ordering::Acquire);
+        quiet = if is_under_way { 0 } else { quiet + 1 };
+        if quiet < 2 {
+            std::thread::sleep(std::time::Duration::from_micros(50));
+        }
     }
 }
 
@@ -152,7 +174,7 @@ fn settle() {
 #[cfg(target_os = "linux")]
 pub(crate) fn go_on() {
     let started = std::time::Instant::now();
-    while is_another_awake() && started.elapsed() < SETTLING {
+    while is_another_awake() && started.elapsed() < WAKING {
         std::thread::sleep(std::time::Duration::from_micros(50));
     }
     settle();
@@ -170,11 +192,33 @@ fn is_another_awake() -> bool {
     })
 }
 
+/// Whether the first thread of this process, to which the system gives a signal if it can, is running or could, and is not the one that asks. It may have been put aside with a signal in hand that nothing tells of yet.
+#[cfg(target_os = "linux")]
+fn is_first_awake() -> bool {
+    // SAFETY: neither takes anything.
+    let (own, first) = unsafe { (libc::gettid(), libc::getpid()) };
+    let line = std::fs::read_to_string(format!("/proc/self/task/{first}/stat")).unwrap_or_default();
+    own != first && line.rsplit_once(") ").is_some_and(|(_, after)| after.starts_with('R'))
+}
+
 /// Whether the system has a signal for this process that no thread has taken yet.
 fn is_coming() -> bool {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let coming = status.lines().find_map(|line| u64::from_str_radix(line.strip_prefix("ShdPnd:")?.trim(), 16).ok()).unwrap_or(0);
-    coming & TAKEN.load(Ordering::Acquire) != 0
+    signals_of(std::path::Path::new("/proc/self/status"), "ShdPnd:") & TAKEN.load(Ordering::Acquire) != 0
+}
+
+/// Whether a thread of this process is about to hand a signal over: the system holds one back from a thread that is in its handler. It may have been put aside for others right then. A thread that holds back more than such signals never takes one: see [`leave_to_first`].
+fn is_in_hand() -> bool {
+    let threads = std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten();
+    threads.into_iter().any(|thread| {
+        let held = signals_of(&thread.path().join("status"), "SigBlk:");
+        held & TAKEN.load(Ordering::Acquire) != 0 && held & (1 << (libc::SIGIO - 1)) == 0
+    })
+}
+
+/// A set of signals, one bit each. @param file: what the system says of a process or a thread. @param name: the set's name there.
+fn signals_of(file: &std::path::Path, name: &str) -> u64 {
+    let status = std::fs::read_to_string(file).unwrap_or_default();
+    status.lines().find_map(|line| u64::from_str_radix(line.strip_prefix(name)?.trim(), 16).ok()).unwrap_or(0)
 }
 
 /// Whether the shell gets a signal that is sent to the process, later than the system would. @param signal: its number.
@@ -289,10 +333,27 @@ pub(crate) fn take_ending() {
     ENDING.into_iter().filter(|&signal| !is_ignored(signal)).for_each(take);
 }
 
+/// Leaves what this process is sent to its first thread, which is the shell's: a handler has run in that one before the shell goes on. Called by any other thread as it starts. What a thread's own work sends to it, and the end of a child, still comes to it.
+pub(crate) fn leave_to_first() {
+    /// The signals of the calling thread's own faults and writes, and the one for a child.
+    const OWN: [i32; 8] =
+        [libc::SIGCHLD, libc::SIGPIPE, libc::SIGXFSZ, libc::SIGSEGV, libc::SIGBUS, libc::SIGFPE, libc::SIGILL, libc::SIGTRAP];
+    // SAFETY: a set of its own, which the calls fill and read.
+    unsafe {
+        let mut set = std::mem::zeroed();
+        libc::sigemptyset(&raw mut set);
+        for signal in (1..32).filter(|signal| !OWN.contains(signal)) {
+            libc::sigaddset(&raw mut set, signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut());
+    }
+}
+
 /// Starts the thread that hands signals to the shell. @returns whether it runs.
 fn listen() -> bool {
     let Ok((mut reader, writer)) = std::io::pipe() else { return false };
     let read = move || {
+        leave_to_first();
         let mut word = [[0; size_of::<i32>()]; 2];
         while reader.read_exact(word.as_flattened_mut()).is_ok() {
             let [signal, whose] = word.map(i32::from_ne_bytes);

@@ -116,6 +116,13 @@ impl Server {
         refused
     }
 
+    /// The process that serves: on Linux the only child of the one that was started, which stands in front of it.
+    fn server(&self) -> u32 {
+        let started = self.child.id();
+        let children = std::fs::read_to_string(format!("/proc/{started}/task/{started}/children")).unwrap_or_default();
+        children.trim().parse().unwrap_or(started)
+    }
+
     /// @returns the memory and the threads once every job that the load left running has ended and nothing new is asked: what the server holds for good. While the load runs, how many such jobs there are at once is up to its speed.
     fn at_rest(&mut self) -> (u64, usize) {
         std::thread::sleep(LEFT_FOR + Duration::from_secs(1));
@@ -124,7 +131,7 @@ impl Server {
         let mut samples: Vec<_> = (0..3)
             .map(|_| {
                 std::thread::sleep(Duration::from_millis(250));
-                sample(self.child.id())
+                sample(self.server())
             })
             .collect();
         samples.sort_unstable();
@@ -235,7 +242,7 @@ fn thread_names(pid: u32) -> String {
 fn mixed_operations_do_not_leak() {
     let ops: usize = std::env::var("LAJUSH_SOAK_OPS").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000);
     let mut server = Server::start();
-    let pid = server.child.id();
+    let pid = server.server();
     let start = Instant::now();
     let mut refused = 0usize;
     let mut samples: Vec<(usize, u64, usize)> = Vec::new();

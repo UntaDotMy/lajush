@@ -151,10 +151,22 @@ pub struct ExecutionParameters {
     /// Whether the next pipeline is all that its shell runs: the shell's parent says
     /// which signal ended it, if anything does.
     pub(crate) is_whole_shell: bool,
+    /// Whether the next pipeline is all of a background job, and if so, whether `!` stands before
+    /// it: that only tells what a compound command comes to whose redirections fail.
+    whole_job: Option<bool>,
     /// Whether the next pipeline's shell is a background job that ignores `INT` and `QUIT`.
     is_in_job: bool,
     /// Whether the command is one that a background job consists of, and ignores them too.
     pub(crate) is_job_command: bool,
+    /// Whether the redirections of the next command are the shell's own, which runs nothing else.
+    redirects_shell: bool,
+    /// Whether the next pipeline is all that a `( … )` runs and `!` stands before it, or it's one
+    /// more `( … )`: bash negates the status of the first where it ends the subshell, and runs the
+    /// `ERR` trap for the last only within it.
+    is_body: bool,
+    /// Whether `time` stands before the next command, a `( … )`, and if so, whether it's
+    /// `time -p`: the subshell itself tells of the times.
+    times_body: Option<bool>,
     /// Whether the shell is done once these commands are.
     pub(crate) ends_shell: bool,
     /// Whether the command's program is one that bash starts in the shell's place.
@@ -167,9 +179,9 @@ pub struct ExecutionParameters {
 
 impl ExecutionParameters {
     /// Whether there is something about the next pipeline that sets it apart from others: it's all
-    /// that its shell runs, or a background job.
+    /// that its shell or a `( … )` runs, or a background job.
     pub(crate) const fn is_apart(&self) -> bool {
-        self.is_whole_shell || self.is_in_job || self.is_job_command
+        self.is_whole_shell || self.is_in_job || self.is_job_command || self.is_body
     }
 
     /// Has programs stay in the process group they're started from, whatever `set -m` says.
@@ -298,6 +310,18 @@ impl ExecutionParameters {
         self.open_files.set_fd(fd, file);
     }
 
+    /// Gives the files to the shell, which runs nothing but the command that these are for. It lets
+    /// go of those that the command's redirections replaced, as in bash, where the redirections are
+    /// the process's own: whoever reads from one of them doesn't wait for the command.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    fn give_files(&mut self, shell: &mut Shell<impl extensions::ShellExtensions>) {
+        shell.replace_open_files(self.iter_lasting_fds(shell));
+        self.open_files = openfiles::OpenFiles::default();
+    }
+
     /// Iterates over all open file descriptors in this context.
     ///
     /// # Arguments
@@ -316,10 +340,10 @@ impl ExecutionParameters {
     /// # Arguments
     ///
     /// * `shell` - The shell context.
-    pub fn iter_lasting_fds(
+    pub fn iter_lasting_fds<SE: extensions::ShellExtensions>(
         &self,
-        shell: &Shell<impl extensions::ShellExtensions>,
-    ) -> impl Iterator<Item = (ShellFd, openfiles::OpenFile)> {
+        shell: &Shell<SE>,
+    ) -> impl Iterator<Item = (ShellFd, openfiles::OpenFile)> + use<SE> {
         let our_fds = self.open_files.iter_fds();
         let shell_fds = shell
             .persistent_open_files()
@@ -717,12 +741,15 @@ fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
         let result = match &compound {
             ast::CompoundCommand::Subshell(subshell) => {
                 shell.is_in_parentheses = true;
-                params.in_place = InPlace::in_subshell(&subshell.list);
-                signals
-                    .run(subshell.list.execute(&mut shell, &params))
-                    .await
+                let body = Body::begin(&subshell.list, &mut shell, &mut params);
+                let run = subshell.list.execute(&mut shell, &params);
+                let result = signals.run(run).await;
+                body.end(result, &mut shell, &params)
             }
-            compound => signals.run(compound.execute(&mut shell, &params)).await,
+            compound => {
+                shell.takes_errors = true;
+                signals.run(compound.execute(&mut shell, &params)).await
+            }
         };
         Ok(shell.end_subshell(result, &params).await)
     })
@@ -768,10 +795,17 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
     let mut cloned_ao_list = ao_list.clone();
     let command_line: Arc<str> = ao_list.job_text().into();
 
+    // As in bash, `!` before all of a job has `set -e` not end it, and doesn't negate its status.
+    if cloned_ao_list.additional.is_empty() {
+        let is_negated = std::mem::take(&mut cloned_ao_list.first.bang);
+        cloned_params.suppress_errexit |=
+            is_negated && shell.options().exit_on_nonzero_command_exit;
+        cloned_params.whole_job = Some(is_negated);
+    }
+
     // A job that's one `( … )` runs it in the job's own shell, as in bash, not in another one.
     cloned_shell.is_in_parentheses = false;
     if cloned_ao_list.additional.is_empty()
-        && !cloned_ao_list.first.bang
         && let [ast::Command::Compound(command, _)] = cloned_ao_list.first.seq.as_mut_slice()
         && let ast::CompoundCommand::Subshell(ast::SubshellCommand { list, loc }) = command
     {
@@ -805,14 +839,12 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
         cloned_params.set_fd(openfiles::OpenFiles::STDIN_FD, null);
     }
 
-    // Let go of the standard output the job's own redirections replace, as a forked bash
-    // child does: otherwise the job's copy keeps a pipe open (e.g., a command substitution's,
-    // whose reader then waits for the job to end).
-    if job_replaces_stdout(ao_list) {
-        cloned_params
-            .open_files
-            .remove_fd(openfiles::OpenFiles::STDOUT_FD);
-    }
+    cloned_params.give_files(&mut cloned_shell);
+    cloned_params.redirects_shell = cloned_params.is_whole_shell;
+    let is_one_command = cloned_params.is_whole_shell
+        && cloned_ao_list.first.timed.is_none()
+        && cloned_ao_list.first.seq.len() == 1;
+    cloned_shell.takes_errors |= !is_one_command;
 
     // The job runs in a shell of its own, so only its status leaves it.
     let signals = Arc::clone(cloned_shell.signals());
@@ -861,100 +893,6 @@ fn calls_own_command(
                     .get(&word.value)
                     .is_some_and(|builtin| builtin.is_enabled() && !builtin.is_program())
         })
-}
-
-/// Whether a background job is one command whose own redirections replace its standard
-/// output before anything could use it, as in `sleep 9 >/dev/null 2>&1 &`: no redirection
-/// of it, then or later, refers to the job's standard output as it started. Its words, which
-/// a simple command expands before its redirections apply, never write to standard output.
-/// Anything not plain enough to follow here (a process substitution, or a duplicate that's
-/// expanded or moves a descriptor) keeps standard output.
-fn job_replaces_stdout(ao_list: &ast::AndOrList) -> bool {
-    use std::collections::HashMap;
-
-    const STDOUT: ShellFd = openfiles::OpenFiles::STDOUT_FD;
-
-    // @param word: a word.
-    let runs_beside = |word: &ast::Word| word.value.contains("<(") || word.value.contains(">(");
-
-    if !ao_list.additional.is_empty() || ao_list.first.seq.len() != 1 {
-        return false;
-    }
-    let redirects: Vec<&ast::IoRedirect> = match &ao_list.first.seq[0] {
-        ast::Command::Simple(simple) => {
-            let mut redirects = vec![];
-            let prefix = simple.prefix.iter().flat_map(|p| p.0.iter());
-            let suffix = simple.suffix.iter().flat_map(|s| s.0.iter());
-            for item in prefix.chain(suffix) {
-                match item {
-                    CommandPrefixOrSuffixItem::IoRedirect(redirect) => redirects.push(redirect),
-                    CommandPrefixOrSuffixItem::Word(word)
-                    | CommandPrefixOrSuffixItem::AssignmentWord(_, word)
-                        if runs_beside(word) =>
-                    {
-                        return false;
-                    }
-                    _ => (),
-                }
-            }
-            redirects
-        }
-        ast::Command::Compound(_, Some(list)) => list.0.iter().collect(),
-        _ => return false,
-    };
-
-    // What each descriptor the redirections set refers to: `Some(n)` for the job's descriptor
-    // `n` as it started, `None` for something opened (or closed) here. Any other descriptor
-    // still refers to its own starting one.
-    let mut refers_to: HashMap<ShellFd, Option<ShellFd>> = HashMap::new();
-    let lookup = |map: &HashMap<ShellFd, Option<ShellFd>>, fd: ShellFd| -> Option<ShellFd> {
-        map.get(&fd).copied().unwrap_or(Some(fd))
-    };
-    for redirect in redirects {
-        match redirect {
-            ast::IoRedirect::File(fd, kind, target) => {
-                let default_fd = match kind {
-                    ast::IoFileRedirectKind::Read
-                    | ast::IoFileRedirectKind::ReadAndWrite
-                    | ast::IoFileRedirectKind::DuplicateInput => 0,
-                    _ => 1,
-                };
-                let dest = fd.unwrap_or(default_fd);
-                let source = match target {
-                    ast::IoFileRedirectTarget::Filename(name) if runs_beside(name) => {
-                        return false;
-                    }
-                    ast::IoFileRedirectTarget::Filename(_) => None,
-                    ast::IoFileRedirectTarget::Fd(source) => lookup(&refers_to, *source),
-                    ast::IoFileRedirectTarget::Duplicate(word) => {
-                        let text = word.value.as_str();
-                        if text == "-" {
-                            None
-                        } else if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) {
-                            let Ok(source) = text.parse::<ShellFd>() else {
-                                return false;
-                            };
-                            lookup(&refers_to, source)
-                        } else {
-                            return false;
-                        }
-                    }
-                };
-                refers_to.insert(dest, source);
-            }
-            ast::IoRedirect::HereDocument(fd, _) | ast::IoRedirect::HereString(fd, _) => {
-                refers_to.insert(fd.unwrap_or(0), None);
-            }
-            ast::IoRedirect::OutputAndError(name, _) if runs_beside(name) => return false,
-            ast::IoRedirect::OutputAndError(..) => {
-                refers_to.insert(1, None);
-                refers_to.insert(2, None);
-            }
-            ast::IoRedirect::Assigned(..) => return false,
-        }
-    }
-
-    lookup(&refers_to, STDOUT).is_none() && !refers_to.values().any(|v| *v == Some(STDOUT))
 }
 
 #[async_trait::async_trait]
@@ -1021,119 +959,200 @@ impl Execute for ast::Pipeline {
         shell: &mut Shell<impl extensions::ShellExtensions>,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
-        // Capture current timing if so requested.
-        let stopwatch = self
-            .timed
-            .is_some()
-            .then(timing::start_timing)
-            .transpose()?;
-
-        let ends_shell = params.ends_shell
-            && self.timed.is_none()
-            && !self.bang
-            && matches!(self.seq.as_slice(), [ast::Command::Simple(_)]);
-        let in_place = params.in_place.in_pipeline(self, shell);
-        let mut params = shell.next_params(params);
-        params.ends_shell = ends_shell;
-        params.in_place = in_place;
-        let is_whole_shell = std::mem::take(&mut params.is_whole_shell);
-        params.is_job_command = false;
-
-        // Bash asks before a command whether its failure runs the ERR trap: one that the
-        // command sets isn't for itself.
-        let had_err_trap = shell.traps().handles(crate::traps::TrapSignal::Err);
-
-        let ends_in_subshell = matches!(self.seq.as_slice(), [_, .., last] if is_subshell(last));
-        let is_exempt = params.suppress_errexit;
-
-        // If this pipeline is negated, suppress errexit for commands within it
-        if self.bang {
-            params.suppress_errexit = true;
+        if let Some(timed) = &self.timed {
+            return Box::pin(run_timed(self, timed.is_posix_output(), shell, params)).await;
         }
-
-        // Spawn all the processes required for the pipeline, connecting outputs/inputs with pipes
-        // as needed.
-        let spawn_results = spawn_pipeline_processes(self, shell, &params).await?;
-        let never_ran = matches!(spawn_results.front(), Some(ExecutionSpawnResult::NotRun(_)));
-
-        // Wait for the processes. This also has a side effect of updating pipeline status.
-        let mut endings = vec![];
-        let ending = wait_for_pipeline_processes_and_update_status(
-            self,
-            spawn_results,
-            &mut endings,
-            shell,
-            &params,
-        );
-        let mut result = Box::pin(ending).await?;
-
-        // Say which signal ended the last of them, or have the shell that waits for this one say it.
-        if result.ended_by.is_some() {
-            if is_whole_shell {
-                if let [_, _, ..] = endings.as_slice() {
-                    let commands = with_texts(&endings, &self.seq);
-                    shell.signals().note_commands(commands);
-                }
-            } else {
-                report_ended_by(&mut result, &self.seq, &endings, shell, &params);
-            }
-        }
-
-        // A last `( … )` has the ERR trap run for itself, whatever the pipeline comes to.
-        let is_checked = !is_exempt && !shell.options().exit_on_nonzero_command_exit;
-        if self.bang && ends_in_subshell && is_checked {
-            let end = End {
-                checks_failure: true,
-                had_err_trap,
-                ends_in_subshell: false,
-            };
-            result = end_quickly_or(result, end, shell, &params).await?;
-        }
-
-        // Invert the exit code if requested.
-        if self.bang && !result.is_return_or_exit() {
-            result.exit_code = ExecutionExitCode::from(if result.is_success() { 1 } else { 0 });
-        }
-
-        // Bash checks a status for `errexit` and the ERR trap where the failure happens, not
-        // again for the compound command around it: `if true; then false && x; fi` fails with
-        // `false`'s status, which the `&&` list exempted, and the shell goes on. A compound
-        // command that never ran, for a redirection that failed, has had no such check.
-        let end = End {
-            checks_failure: !params.suppress_errexit
-                && !self.bang
-                && (never_ran || !is_checked_by_its_own_commands(self)),
-            had_err_trap,
-            ends_in_subshell,
-        };
-        let result = end_quickly_or(result, end, shell, &params).await?;
-
-        // If requested, report timing.
-        if let (Some(timed), Some(stopwatch)) = (&self.timed, &stopwatch)
-            && let Some(mut stderr) = params.try_fd(shell, openfiles::OpenFiles::STDERR_FD)
-        {
-            let timing = stopwatch.stop()?;
-            if timed.is_posix_output() {
-                std::write!(
-                    stderr,
-                    "real {}\nuser {}\nsys {}\n",
-                    timing::format_duration_posixly(&timing.wall),
-                    timing::format_duration_posixly(&timing.user),
-                    timing::format_duration_posixly(&timing.system),
-                )?;
-            } else {
-                std::write!(
-                    stderr,
-                    "\nreal\t{}\nuser\t{}\nsys\t{}\n",
-                    timing::format_duration_non_posixly(&timing.wall),
-                    timing::format_duration_non_posixly(&timing.user),
-                    timing::format_duration_non_posixly(&timing.system),
-                )?;
-            }
-        }
-
-        Ok(result)
+        run_pipeline(self, shell, params).await
     }
+}
+
+/// Runs a pipeline that `time` stands before, and tells of the times, whatever else than `return`
+/// or a signal it ends with.
+///
+/// # Arguments
+///
+/// * `pipeline` - The pipeline.
+/// * `is_posix` - Whether it's `time -p`.
+/// * `shell` - The shell.
+/// * `params` - The pipeline's parameters.
+async fn run_timed(
+    pipeline: &ast::Pipeline,
+    is_posix: bool,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<ExecutionResult, error::Error> {
+    if let [command] = pipeline.seq.as_slice()
+        && is_subshell(command)
+    {
+        let mut params = params.clone();
+        params.times_body = Some(is_posix);
+        return run_pipeline(pipeline, shell, &params).await;
+    }
+
+    // An exit trap may time what it does once a signal has ended the shell.
+    let had_ended = shell.signals().root().is_left();
+    let is_of_shell = pipeline.seq.is_empty() && shell.options().posix_mode;
+    let timer = timing::Timer::start(params, is_posix, is_of_shell)?;
+    let count = shell.timers.len();
+    shell.timers.push(timer);
+    let result = run_pipeline(pipeline, shell, params).await;
+    let result = result.map_err(|error| shell.reported_to(params, error));
+    let timer = if shell.timers.len() > count {
+        shell.timers.drain(count..).next()
+    } else {
+        None
+    };
+
+    // A shell that a signal ends right now has no time for it.
+    let is_ending = !had_ended && shell.signals().root().is_left();
+    let returns = result
+        .as_ref()
+        .is_ok_and(|result| result.is_return_or_exit() && !result.is_exit());
+    if let (Some(timer), false) = (timer, is_ending || returns) {
+        timer.report(shell)?;
+    }
+    result
+}
+
+/// Runs a pipeline, without its `time`.
+///
+/// # Arguments
+///
+/// * `pipeline` - The pipeline.
+/// * `shell` - The shell.
+/// * `params` - The pipeline's parameters.
+async fn run_pipeline(
+    pipeline: &ast::Pipeline,
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+) -> Result<ExecutionResult, error::Error> {
+    let ends_shell = params.ends_shell
+        && pipeline.timed.is_none()
+        && !pipeline.bang
+        && matches!(pipeline.seq.as_slice(), [ast::Command::Simple(_)]);
+    let in_place = params.in_place.in_pipeline(pipeline, shell);
+    let mut params = shell.next_params(params);
+    params.ends_shell = ends_shell;
+    params.in_place = in_place;
+    let is_whole_shell = std::mem::take(&mut params.is_whole_shell);
+    let whole_job = std::mem::take(&mut params.whole_job);
+    params.is_job_command = false;
+    // Bash checks no such status in a shell that the command is all there is to.
+    let is_job_command = params.is_in_job
+        && pipeline.timed.is_none()
+        && matches!(pipeline.seq.as_slice(), [ast::Command::Simple(_)]);
+    let is_body = std::mem::take(&mut params.is_body);
+    let negates = pipeline.bang && !is_body;
+    // What `time` says goes where the pipeline's own redirections don't lead.
+    let redirects_shell = std::mem::take(&mut params.redirects_shell) && pipeline.timed.is_none();
+    params.redirects_shell = redirects_shell && pipeline.seq.len() == 1;
+
+    // Bash asks before a command whether its failure runs the ERR trap: one that the
+    // command sets isn't for itself.
+    let had_err_trap = shell.traps().handles(crate::traps::TrapSignal::Err);
+
+    let ends_in_subshell = matches!(pipeline.seq.as_slice(), [_, .., last] if is_subshell(last));
+    let is_exempt = params.suppress_errexit;
+
+    // As in bash, only under `set -e` does a negated pipeline keep its commands from ending the
+    // shell, and from the ERR trap.
+    if negates && shell.options().exit_on_nonzero_command_exit {
+        params.suppress_errexit = true;
+    }
+
+    // Spawn all the processes required for the pipeline, connecting outputs/inputs with pipes
+    // as needed.
+    let spawn_results = spawn_pipeline_processes(pipeline, shell, &params).await?;
+    let never_ran = pipeline.seq.len() == 1
+        && matches!(spawn_results.front(), Some(ExecutionSpawnResult::NotRun(_)));
+    // A shell that only waits for several stages, each in a shell of its own, needs no files.
+    if redirects_shell
+        && pipeline.seq.len() > 1
+        && !shell.options().run_last_pipeline_cmd_in_current_shell
+    {
+        shell.replace_open_files(std::iter::empty());
+    }
+
+    // Wait for the processes. This also has a side effect of updating pipeline status.
+    let mut endings = vec![];
+    let ending = wait_for_pipeline_processes_and_update_status(
+        pipeline,
+        spawn_results,
+        &mut endings,
+        shell,
+        &params,
+    );
+    let mut result = Box::pin(ending).await?;
+
+    // Say which signal ended the last of them, or have the shell that waits for this one say it.
+    if result.ended_by.is_some() {
+        if is_whole_shell {
+            if let [_, _, ..] = endings.as_slice() {
+                let commands = with_texts(&endings, &pipeline.seq);
+                shell.signals().note_commands(commands);
+            }
+        } else {
+            report_ended_by(&mut result, &pipeline.seq, &endings, shell, &params);
+        }
+    }
+
+    // A last `( … )` has the ERR trap run for itself, whatever the pipeline comes to.
+    let is_checked = !is_exempt && !shell.options().exit_on_nonzero_command_exit;
+    if negates && ends_in_subshell && is_checked {
+        let end = End {
+            checks_failure: true,
+            had_err_trap,
+            ends_in_subshell: false,
+        };
+        result = end_quickly_or(result, end, shell, &params).await?;
+    }
+
+    // Invert the exit code if requested. Bash doesn't for a command that never ran, but in a job.
+    let negates_status = if never_ran {
+        whole_job == Some(true)
+    } else {
+        negates
+    };
+    if negates_status && !result.is_return_or_exit() {
+        result.exit_code = ExecutionExitCode::from(if result.is_success() { 1 } else { 0 });
+    }
+
+    // Bash checks a status for `errexit` and the ERR trap where the failure happens, not
+    // again for the compound command around it: `if true; then false && x; fi` fails with
+    // `false`'s status, which the `&&` list exempted, and the shell goes on. A compound
+    // command that never ran, for a redirection that failed, has had no such check, and in a job
+    // it gets none.
+    let end = End {
+        checks_failure: !params.suppress_errexit
+            && !negates
+            && (!is_body || pipeline.bang)
+            && !is_job_command
+            && !is_replaced_by(pipeline, shell)
+            && if never_ran {
+                whole_job.is_none()
+            } else {
+                !is_checked_by_its_own_commands(pipeline)
+            },
+        had_err_trap,
+        ends_in_subshell,
+    };
+    end_quickly_or(result, end, shell, &params).await
+}
+
+/// Returns whether bash has a program take the place of the subshell that a pipeline is all of: it
+/// has none for a command with redirections.
+///
+/// # Arguments
+///
+/// * `pipeline` - The pipeline, which has run.
+/// * `shell` - The shell it ran in.
+fn is_replaced_by(
+    pipeline: &ast::Pipeline,
+    shell: &Shell<impl extensions::ShellExtensions>,
+) -> bool {
+    shell.leaving == crate::shell::Leaving::ForProgram
+        && shell.is_subshell()
+        && matches!(pipeline.seq.as_slice(), [ast::Command::Simple(command)] if !is_redirected(command))
 }
 
 /// Whether the pipeline is a lone compound command that only runs other commands in this shell, so
@@ -1180,6 +1199,106 @@ const fn is_subshell(command: &ast::Command) -> bool {
         command,
         ast::Command::Compound(ast::CompoundCommand::Subshell(_), _)
     )
+}
+
+/// Whether a list is only one `( … )`, whose status is that of the list.
+///
+/// # Arguments
+///
+/// * `list` - The list.
+const fn is_one_subshell(list: &ast::CompoundList) -> bool {
+    let [ast::CompoundListItem(only, ast::SeparatorOperator::Sequence)] = list.0.as_slice() else {
+        return false;
+    };
+    only.additional.is_empty()
+        && !only.first.bang
+        && matches!(only.first.seq.as_slice(), [command] if is_subshell(command))
+}
+
+/// What is done around the list of a `( … )`, in the shell that runs it.
+struct Body {
+    /// Whether `!` stands before the only pipeline in there.
+    negates: bool,
+    /// Whether `time` stands before it all.
+    is_timed: bool,
+}
+
+impl Body {
+    /// Begins.
+    ///
+    /// # Arguments
+    ///
+    /// * `list` - The list.
+    /// * `shell` - The shell that runs it.
+    /// * `params` - The parameters of the `( … )`, which become the list's.
+    fn begin(
+        list: &ast::CompoundList,
+        shell: &mut Shell<impl extensions::ShellExtensions>,
+        params: &mut ExecutionParameters,
+    ) -> Self {
+        shell.takes_errors = true;
+        params.in_place = InPlace::in_subshell(list);
+        let only = match list.0.as_slice() {
+            [ast::CompoundListItem(only, ast::SeparatorOperator::Sequence)]
+                if only.additional.is_empty() =>
+            {
+                Some(&only.first)
+            }
+            _ => None,
+        };
+        let is_subshell = |only: &ast::Pipeline| {
+            only.timed.is_none() && matches!(only.seq.as_slice(), [command] if is_subshell(command))
+        };
+        let negates = only.is_some_and(|only| only.bang);
+        params.is_body = negates || params.times_body.is_none() && only.is_some_and(is_subshell);
+
+        // As in bash, of two `time` only the inner one tells.
+        let is_posix = params.times_body.take();
+        let timer = is_posix
+            .filter(|_| only.is_none_or(|only| only.timed.is_none()))
+            .and_then(|is_posix| timing::Timer::start(params, is_posix, false).ok());
+        let is_timed = timer.is_some();
+        if is_timed {
+            // The shell stays for that.
+            params.in_place = InPlace::No;
+        }
+        shell.timers.extend(timer);
+        Self { negates, is_timed }
+    }
+
+    /// Ends. Returns what the list comes to.
+    ///
+    /// # Arguments
+    ///
+    /// * `result` - What it ended with.
+    /// * `shell` - The shell.
+    /// * `params` - The list's parameters.
+    fn end(
+        self,
+        result: Result<ExecutionResult, error::Error>,
+        shell: &mut Shell<impl extensions::ShellExtensions>,
+        params: &ExecutionParameters,
+    ) -> Result<ExecutionResult, error::Error> {
+        if !self.negates && !self.is_timed {
+            return result;
+        }
+        let result = result.map_err(|error| shell.reported_to(params, error));
+        let returns = result
+            .as_ref()
+            .is_ok_and(|result| result.is_return_or_exit() && !result.is_exit());
+        if shell.leaving != crate::shell::Leaving::ForProgram
+            && !returns
+            && shell.signals().ended_by().is_none()
+            && let Some(timer) = shell.timers.pop()
+        {
+            timer.report(shell)?;
+        }
+        if !self.negates || shell.leaving != crate::shell::Leaving::No {
+            return result;
+        }
+        let has_worked = result.is_ok_and(|result| result.is_success());
+        Ok(ExecutionResult::new(has_worked.into()))
+    }
 }
 
 /// Returns the subshell for a command of a pipeline: it knows the jobs of its shell only if the
@@ -1346,7 +1465,7 @@ async fn spawn_pipeline_processes(
                     return Err(error);
                 };
                 shell.report_error(stage_params.try_stderr(shell), &error);
-                ExecutionResult::from(ExecutionExitCode::from(&error)).into()
+                ExecutionResult::from(error.exit_code_in(shell)).into()
             }
         };
 
@@ -1588,6 +1707,11 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
             return Ok(ExecutionSpawnResult::Completed(ExecutionResult::success()));
         }
 
+        // So are those of a stage in a shell of its own.
+        params.redirects_shell |= matches!(
+            pipeline_context.shell,
+            commands::ShellForCommand::OwnedShell { .. }
+        );
         pipeline_context.shell.task_spawner().command_begins();
         pipeline_context.shell.follow_variables();
         // Updates the shell with information about the currently executing command, which has that
@@ -1600,6 +1724,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
             Self::Simple(simple) => simple.execute_in_pipeline(pipeline_context, params).await,
             Self::Compound(compound, redirects) => {
                 // Set up any additional redirects.
+                let redirects_shell = std::mem::take(&mut params.redirects_shell);
                 if let Some(redirects) = redirects {
                     for redirect in &redirects.0 {
                         if let Err(e) =
@@ -1609,15 +1734,25 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
                             let is_in_subshell =
                                 matches!(compound, ast::CompoundCommand::Subshell(_));
                             if e.is_fatal() && !is_in_subshell {
+                                if redirects_shell {
+                                    params.give_files(&mut pipeline_context.shell);
+                                }
                                 return Err(e);
                             }
 
                             let shell = &pipeline_context.shell;
                             let _ = shell.display_error(&mut params.stderr(shell), &e);
-                            return Ok(ExecutionSpawnResult::NotRun(
-                                ExecutionResult::general_error(),
-                            ));
+                            let result = ExecutionResult::from(e.exit_code_in(shell));
+                            // An error that ends the subshell is how it ended.
+                            return Ok(if e.is_fatal() {
+                                result.into()
+                            } else {
+                                ExecutionSpawnResult::NotRun(result)
+                            });
                         }
+                    }
+                    if redirects_shell {
+                        params.give_files(&mut pipeline_context.shell);
                     }
                 }
 
@@ -1629,6 +1764,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::Command {
                         Ok(ExecutionSpawnResult::StartedTask(task.await))
                     }
                     commands::ShellForCommand::ParentShell(shell) => {
+                        shell.takes_errors |= redirects_shell;
                         match compound.execute(shell, &params).await {
                             Ok(result) => Ok(result.into()),
                             Err(error) => Err(shell.reported_to(&params, error)),
@@ -1677,8 +1813,10 @@ pub(crate) fn run_compound<'a>(
         ast::CompoundCommand::BraceGroup(group) if params.in_place == InPlace::InGroup => {
             Box::pin(async {
                 let mut params = params.clone();
-                params.in_place = InPlace::in_subshell(&group.list);
-                run_list(&group.list, shell, &params, false).await
+                let body = Body::begin(&group.list, shell, &mut params);
+                params.redirects_shell = is_one_subshell(&group.list);
+                let result = run_list(&group.list, shell, &params, false).await;
+                body.end(result, shell, &params)
             })
         }
         ast::CompoundCommand::BraceGroup(group) => {
@@ -1724,7 +1862,7 @@ async fn run_subshell(
     subshell.leave_loops();
     subshell.is_in_parentheses = true;
     let mut params = params.clone();
-    params.in_place = InPlace::in_subshell(list);
+    let body = Body::begin(list, &mut subshell, &mut params);
     let params = &params;
 
     // Handle errors within the subshell context to prevent fatal errors
@@ -1732,6 +1870,7 @@ async fn run_subshell(
     let signals = Arc::clone(subshell.signals());
     let mut waiting = shell.signals().wait_for_children();
     let result = signals.run(list.execute(&mut subshell, params)).await;
+    let result = body.end(result, &mut subshell, params);
     let result = subshell.end_subshell(result, params).await;
     waiting.child_ended(result.ended_by);
     shell.note_child_ended();
@@ -1766,6 +1905,30 @@ async fn run_extended_test(
         Some(true) => ExecutionResult::success(),
         Some(false) | None => ExecutionResult::general_error(),
     })
+}
+
+/// Returns the subshell that a coprocess runs in.
+///
+/// # Arguments
+///
+/// * `shell` - The shell that starts it.
+/// * `ends` - The descriptors by which that shell reaches it, which it doesn't get.
+fn coprocess_shell<SE: extensions::ShellExtensions>(
+    shell: &Shell<SE>,
+    ends: [ShellFd; 2],
+) -> Box<Shell<SE>> {
+    let mut coprocess = shell.to_subshell_without_jobs();
+    coprocess.options_mut().interactive = false;
+    coprocess.leave_loops();
+    coprocess.is_in_parentheses = true;
+    coprocess.takes_errors = true;
+    for fd in ends {
+        coprocess.open_files_mut().remove_fd(fd);
+    }
+    if !shell.options().enable_job_control {
+        coprocess.traps_mut().ignore_interrupts();
+    }
+    coprocess
 }
 
 #[async_trait::async_trait]
@@ -1803,16 +1966,7 @@ impl Execute for ast::CoprocessCommand {
         let stdout_fd = shell.open_files_mut().add(stdout_reader.into())?;
         let stdin_fd = shell.open_files_mut().add(stdin_writer.into())?;
 
-        // Crete a subshell that the coprocess will own and run in.
-        let mut child_shell = shell.to_subshell_without_jobs();
-        child_shell.options_mut().interactive = false;
-        child_shell.leave_loops();
-        child_shell.is_in_parentheses = true;
-        child_shell.open_files_mut().remove_fd(stdout_fd);
-        child_shell.open_files_mut().remove_fd(stdin_fd);
-        if !shell.options().enable_job_control {
-            child_shell.traps_mut().ignore_interrupts();
-        }
+        let mut child_shell = coprocess_shell(shell, [stdout_fd, stdin_fd]);
 
         // Setup redirection for the coprocess's shell's stdin/stdout.
         let mut child_params = params.clone();
@@ -1825,6 +1979,8 @@ impl Execute for ast::CoprocessCommand {
         child_params
             .open_files
             .set_fd(OpenFiles::STDOUT_FD, stdout_writer.into());
+        child_params.give_files(&mut child_shell);
+        child_params.redirects_shell = is_subshell(&self.body);
 
         let body = self.body.clone();
         let command_line: Arc<str> = self.to_string().into();
@@ -2679,7 +2835,7 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                 // assignment is, an error ends the stage alone.
                 Err(err) if in_owned_shell => {
                     parent_shell.report_error(stderr, &err);
-                    Ok(ExecutionResult::from(ExecutionExitCode::from(&err)).into())
+                    Ok(ExecutionResult::from(err.exit_code_in(parent_shell)).into())
                 }
                 Err(err) => Ok(parent_shell.failed_command(stderr, err)?.into()),
             }
@@ -2752,6 +2908,29 @@ async fn redirect_nothing(
     redirect_all(shell, params, redirects).await
 }
 
+/// Sets up a program's redirections, as [`redirect_all`] does. Bash expands their words in the
+/// program's process: neither what they assign nor `$!` changes in the shell.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The program's parameters, which get the files.
+/// * `redirects` - The redirections.
+async fn redirect_apart(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &mut ExecutionParameters,
+    redirects: &[&ast::IoRedirect],
+) -> Result<bool, error::Error> {
+    let last = shell.jobs().last_background();
+    let result = if redirects.iter().any(|redirect| redirect.assigns()) {
+        Box::pin(redirect_all(&mut shell.to_subshell(), params, redirects)).await
+    } else {
+        redirect_all(shell, params, redirects).await
+    };
+    shell.jobs_mut().restore_last_background(last);
+    result
+}
+
 /// Sets up a command's redirections, in order. Returns whether that worked; if not, it has said
 /// why.
 ///
@@ -2811,6 +2990,24 @@ fn ends_posix_shell(shell: &Shell<impl extensions::ShellExtensions>, name: &str)
     !shell.options().interactive && is_special_in_posix(shell, name)
 }
 
+/// Shows a command that is about to run, under `set -x`.
+///
+/// # Arguments
+///
+/// * `shell` - The shell it runs in.
+/// * `params` - Its parameters.
+/// * `args` - Its arguments, with its name.
+async fn show_command(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    args: &[CommandArg],
+) {
+    if shell.options().print_commands_and_arguments {
+        let words = args.iter().map(|arg| arg.quote_for_tracing()).join(" ");
+        shell.trace_command(params, words).await;
+    }
+}
+
 /// Runs a simple command whose words have been expanded.
 ///
 /// # Arguments
@@ -2833,6 +3030,7 @@ async fn execute_command(
 ) -> Result<ExecutionSpawnResult, error::Error> {
     let ends_shell = std::mem::take(&mut params.ends_shell);
     let is_in_place = std::mem::take(&mut params.in_place) == InPlace::Yes;
+    let redirects_shell = std::mem::take(&mut params.redirects_shell);
 
     // Run the command in a new ephemeral environment scope, for its variable assignments.
     let mut scoped = None;
@@ -2882,19 +3080,18 @@ async fn execute_command(
     }
     shell.follow_variables();
 
-    if shell.options().print_commands_and_arguments {
-        shell
-            .trace_command(
-                &params,
-                args.iter().map(|arg| arg.quote_for_tracing()).join(" "),
-            )
-            .await;
-    }
+    show_command(&mut shell, &params, &args).await;
 
     // The command's own variables aren't there yet for its redirections.
     if !redirects.is_empty() {
         let scope = shell.env_mut().take_command_scope();
-        let mut is_redirected = redirect_all(&mut shell, &mut params, redirects).await;
+        let changes_shell = |redirect: &&ast::IoRedirect| redirect.changes_shell();
+        let mut is_redirected =
+            if redirects.iter().any(changes_shell) && !runs_in_shell(&shell, &cmd_name) {
+                redirect_apart(&mut shell, &mut params, redirects).await
+            } else {
+                redirect_all(&mut shell, &mut params, redirects).await
+            };
         // A program's words are expanded in its own process.
         let mut status = ExecutionExitCode::GeneralError;
         if let Err(err) = is_redirected {
@@ -2916,8 +3113,13 @@ async fn execute_command(
             }
             return Ok(result.into());
         }
+        let is_program = || !runs_in_shell(&shell, &cmd_name);
+        if redirects_shell || is_in_place && shell.is_subshell() && is_program() {
+            params.give_files(&mut shell);
+        }
         *stderr = params.try_stderr(&shell);
     }
+    shell.takes_errors |= redirects_shell && shell.funcs().get(&cmd_name).is_none();
     // One of the variables may have turned POSIX mode on.
     let outlast = !assignments.is_empty() && is_special_in_posix(&shell, &cmd_name);
 

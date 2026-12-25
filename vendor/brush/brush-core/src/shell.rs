@@ -129,6 +129,19 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) is_in_parentheses: bool,
 
+    /// Whether an error that ends a shell only ends what this subshell runs: bash goes back to
+    /// where `-c` runs its text after one in a subshell that hasn't got that far.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) takes_errors: bool,
+
+    /// Whether and how the shell is left.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) leaving: Leaving,
+
+    /// What `time` measures right now, the innermost last.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) timers: Vec<crate::timing::Timer>,
+
     /// `$?` before the trap that's running, but for a `DEBUG` trap: what `exit` and `return`
     /// use there when they're given no status.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -248,6 +261,18 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     history: Shared<crate::history::History>,
 }
 
+/// How a shell is left.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Leaving {
+    /// It isn't, or a failure ends it.
+    #[default]
+    No,
+    /// `exit` was called.
+    AsTold,
+    /// A program took its place.
+    ForProgram,
+}
+
 impl<SE: extensions::ShellExtensions> Clone for Shell<SE> {
     fn clone(&self) -> Self {
         self.copy_with(self.jobs.for_subshell())
@@ -295,6 +320,9 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             has_logged_out: self.has_logged_out,
             is_starting: self.is_starting,
             is_in_parentheses: self.is_in_parentheses,
+            takes_errors: self.takes_errors,
+            leaving: Leaving::No,
+            timers: Vec::new(),
             status_before_trap: self.status_before_trap,
             open_files: self.open_files.clone(),
             working_dir: self.working_dir.clone(),

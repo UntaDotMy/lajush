@@ -74,13 +74,14 @@ impl LajushErrorFormatter {
 }
 
 impl brush_core::extensions::ErrorFormatter for LajushErrorFormatter {
-    /// @param error: the error. @param shell: the shell, which knows the script and the line that it runs.
+    /// Names the script and the line in front of the error, as bash does. It gives a bad interpreter as the system's word, without a line. @param error: the error. @param shell: the shell, which knows the script and the line that it runs.
     fn format_error(&self, error: &brush_core::Error, shell: &brush_core::Shell<impl brush_core::extensions::ShellExtensions>) -> String {
         if let brush_core::ErrorKind::ParseError(error, source) = error.kind() {
             return self.syntax_error(error, &source.source, shell);
         }
         let place = if self.is_bash {
             let (name, line) = Self::bash_place(shell, None);
+            let line = if matches!(error.kind(), brush_core::ErrorKind::BadInterpreter(..)) { "" } else { &line };
             format!("{name}: {line}").trim_end_matches(": ").to_owned()
         } else {
             let place = shell.call_stack().place_in_file();
@@ -207,7 +208,7 @@ pub(crate) async fn end(shell: Shell, status: u8) {
         drop(shell);
     }
     #[cfg(target_os = "linux")]
-    if crate::front::is_behind() && crate::background::is_any_inside() {
+    if crate::front::is_behind() && crate::background::is_any_inside(None) {
         crate::front::leave(&signals, status).await;
     }
     #[cfg(not(target_os = "linux"))]

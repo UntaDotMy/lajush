@@ -18,7 +18,7 @@ use brush_core::endings::{EndedJob, Ending};
 use brush_core::openfiles::{OpenFile, OpenFiles};
 use brush_core::sys::actions::{self, Action};
 
-use crate::calm::{Calm, LOOK};
+use crate::calm::Calm;
 use crate::config::{CallTimeout, Config};
 use crate::direct::Direct;
 use crate::pipe_reader::available;
@@ -29,6 +29,9 @@ pub const END_SESSION: &str = "end-session";
 
 /// What this program is called with to end a run that is held up past its time (see [`out_of_time`]). The children that are not the run's follow.
 pub const END_CHILDREN: &str = "end-children";
+
+/// What this program is called with to end what a killed server left. How that ended follows.
+pub const END_LEFT: &str = "end-left";
 
 /// The signal by which the system tells the shell that the process it runs for is gone. No script can trap or send it: C libraries keep it for themselves, to cancel threads, which nothing here does.
 const PARENT_GONE: libc::c_int = 33;
@@ -74,11 +77,16 @@ enum Word {
     Program { guard: libc::pid_t, command: String },
     /// The shell has waited for that program, which ended like this, as the system says it.
     Ended { how: i32 },
+    /// The command is over, and what it left below the shell does nothing for now ([`Calm`]).
+    Calm,
 }
 
 impl Word {
     /// What [`Word::Ended`] begins with.
     const ENDED: u8 = 2;
+
+    /// What [`Word::Calm`] is.
+    const CALM: u8 = 3;
 
     /// Tells it to the process that the copy runs for.
     fn say(&self) -> io::Result<()> {
@@ -96,6 +104,7 @@ impl Word {
                 bytes.push(Self::ENDED);
                 bytes.extend(how.to_le_bytes());
             }
+            Self::Calm => bytes.push(Self::CALM),
         }
         WORD.get().ok_or(io::ErrorKind::NotConnected)?.write_all(&bytes)
     }
@@ -112,6 +121,7 @@ impl Word {
                 (Self::Program { guard: libc::pid_t::from_le_bytes(*guard), command }, 9 + len)
             }
             [Self::ENDED, rest @ ..] => (Self::Ended { how: i32::from_le_bytes(*rest.first_chunk()?) }, 5),
+            [Self::CALM, ..] => (Self::Calm, 1),
             _ => return None,
         };
         heard.drain(..len);
@@ -209,6 +219,8 @@ struct Forked {
     exit: Option<u8>,
     /// Whether the shell has said that it ends by itself.
     is_leaving: bool,
+    /// Whether nothing is left below the shell that may still write something soon, as it says.
+    is_calm: bool,
     start: Instant,
     /// When the command is stopped.
     deadline: Instant,
@@ -250,6 +262,7 @@ impl Forked {
             room: None,
             exit: None,
             is_leaving: false,
+            is_calm: false,
             start,
             deadline,
             until: deadline,
@@ -318,7 +331,8 @@ impl Forked {
     /// The pipes that something may still come from.
     fn pipes(&self) -> [Option<&PipeReader>; PIPES] {
         let [out, err] = &self.streams;
-        [out.as_ref(), err.as_ref(), self.word.as_ref().filter(|_| self.exit.is_none() && !self.is_program)]
+        let says_more = !self.is_program && (self.exit.is_none() || !self.is_calm);
+        [out.as_ref(), err.as_ref(), self.word.as_ref().filter(|_| says_more)]
     }
 
     /// What to ask the system for this command.
@@ -346,6 +360,7 @@ impl Forked {
                     self.is_program = true;
                     crate::startup_trace::mark("program-started");
                 }
+                0 if self.exit.is_some() => self.word = None,
                 0 => return Ok(News::Gone),
                 count => self.heard.extend(&said[..count]),
             }
@@ -360,6 +375,7 @@ impl Forked {
                         }
                     }
                     Word::Ended { how } => self.program_is_over(ending(how), chunk, sink),
+                    Word::Calm => (self.is_calm, self.until) = (true, self.until.min(Instant::now())),
                 }
             }
         }
@@ -381,10 +397,10 @@ impl Forked {
 
     /// Notes that the command is over. @param exit: its status. @param is_leaving: whether its shell ends by itself.
     fn is_over(&mut self, exit: u8, is_leaving: bool) {
-        (self.exit, self.is_leaving) = (Some(exit), is_leaving);
+        (self.exit, self.is_leaving, self.is_calm) = (Some(exit), is_leaving, is_leaving);
         let now = Instant::now();
-        self.until = self.deadline.min(now + LOOK);
         self.drained = self.deadline.min(now + self.drain);
+        self.until = if is_leaving { self.deadline.min(now + self.calm.pause()) } else { self.drained };
     }
 
     /// Looks whether a program that has no shell is over: first whether what waits for it is gone, which says before how the program ended. @param parent: what this process knows of itself. @param chunk: holds what is read. @param sink: takes the output.
@@ -442,14 +458,17 @@ impl Forked {
             Some(exit) if is_closed && self.is_leaving => return Some(Status::Done { exit }),
             Some(exit) if is_closed => return Some(Status::Background { exit }),
             Some(exit) if now >= self.until => {
-                let is_over = now >= self.drained || self.calm.look(&crate::job::below(of_command(others, self.shell)));
+                let mut left = of_command(others, self.shell);
+                left.retain(|&pid| pid != self.shell.cast_unsigned());
+                let left = crate::job::below(left);
+                let is_over = now >= self.drained || self.is_calm && (left.is_empty() || self.calm.look(&left, false));
                 if is_over && has_company(self) {
                     return Some(Status::Background { exit });
                 }
                 if now >= self.deadline {
                     return Some(Status::Timeout);
                 }
-                self.until = if is_over { self.deadline } else { self.deadline.min(now + LOOK) };
+                self.until = if is_over { self.deadline } else { self.deadline.min(now + self.calm.pause()) };
             }
             _ if now >= self.deadline => return Some(Status::Timeout),
             _ => {}
@@ -698,6 +717,12 @@ pub fn end_children(others: &str) -> ! {
     std::process::exit(OUT_OF_TIME)
 }
 
+/// Ends what a killed server left, which came to this process, and this process as the server ended: what the server's front starts it for (see [`crate::front`]). @param status: how that was, as the system tells it.
+pub fn end_left(status: &str) -> ! {
+    end_all(&[]);
+    crate::front::server::end_as(status.parse().unwrap_or(1 << 8))
+}
+
 /// Has the system call [`out_of_time`] after a while, or not at all. @param after: the while, or nothing.
 fn ring_in(after: Duration) {
     let once = libc::itimerval {
@@ -774,6 +799,7 @@ fn run_shell(task: &Task<'_>, config: &Config, parent: libc::pid_t, pipes: (Pipe
         let left = crate::exec_core::background_work(tokio::runtime::Handle::current().metrics().num_alive_tasks(), &spawner);
         let _ = Word::Over { exit, is_leaving: left == 0 }.say();
         if left > 0 {
+            std::thread::spawn(say_once_calm);
             std::future::pending::<()>().await;
         }
     };
@@ -848,6 +874,18 @@ fn take_streams(has_input: bool) -> io::Result<OpenFile> {
     Ok(if input == -1 { null.into() } else { std::fs::File::from(unsafe { OwnedFd::from_raw_fd(input) }).into() })
 }
 
+/// Says so once what the command left below this process does nothing for a while. It has a thread of its own, whose time does not count.
+fn say_once_calm() {
+    let mut calm = Calm::default();
+    loop {
+        std::thread::sleep(calm.pause());
+        if calm.look(&crate::job::programs(), crate::background::is_any_inside(None)) {
+            let _ = Word::Calm.say();
+            return;
+        }
+    }
+}
+
 /// Has this process and its session end once its parent does. @param parent: the parent, which may be gone already.
 fn end_with(parent: libc::pid_t) {
     crate::os_signals::call_on_kept(PARENT_GONE, parent_gone);
@@ -901,7 +939,8 @@ mod tests {
 
     #[test]
     fn the_handler_calls_this_program_as_it_is_to_be_called() {
-        assert_eq!((crate::self_exe::TO_ITSELF, END_SESSION, END_CHILDREN), ("--to-lajush-itself", "end-session", "end-children"));
+        let names = [crate::self_exe::TO_ITSELF, END_SESSION, END_CHILDREN, END_LEFT];
+        assert_eq!(names, ["--to-lajush-itself", "end-session", "end-children", "end-left"]);
         assert_eq!((listed(&[]), listed(&[7, 81])), (String::new(), "7,81".to_owned()));
     }
 
@@ -917,6 +956,8 @@ mod tests {
         assert_eq!(Word::take(&mut heard), None);
         heard.push(0);
         assert_eq!(Word::take(&mut heard), Some(Word::Ended { how: 0x300 }));
+        heard.extend([Word::CALM, 0]);
+        assert_eq!((Word::take(&mut heard), &heard), (Some(Word::Calm), &vec![0]));
     }
 
     #[test]

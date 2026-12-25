@@ -170,7 +170,7 @@ pub(crate) fn not_run(e: &brush_core::Error) -> Ended {
         ErrorKind::BuiltinError(..) => Ended::Failed(e.to_string()),
         ErrorKind::FailedToExecuteCommand(_, e) if is_too_long(e) => Ended::TooLong,
         ErrorKind::FailedToExecuteCommand(_, e) if is_shortage(e) => Ended::Busy(os_error_text(e)),
-        ErrorKind::FailedToExecuteCommand(_, e) => Ended::NotRun(CANNOT_INVOKE, os_error_text(e)),
+        ErrorKind::FailedToExecuteCommand(_, e) | ErrorKind::BadInterpreter(_, _, e) => Ended::NotRun(CANNOT_INVOKE, os_error_text(e)),
         _ => Ended::NotRun(CANNOT_INVOKE, e.to_string()),
     }
 }

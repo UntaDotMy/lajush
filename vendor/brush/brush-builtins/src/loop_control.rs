@@ -51,10 +51,12 @@ pub(crate) fn leave(
 
     let depth = context.shell.loop_depth();
     if depth == 0 {
-        writeln!(
-            context.complaint(),
-            "{name}: only meaningful in a `for', `while', or `until' loop"
-        )?;
+        if !context.shell.options().posix_mode {
+            writeln!(
+                context.complaint(),
+                "{name}: only meaningful in a `for', `while', or `until' loop"
+            )?;
+        }
         return Ok(ExecutionResult::success());
     }
 

@@ -296,6 +296,20 @@ impl JobManager {
         &mut self.inherited
     }
 
+    /// Returns what was started in the background last, for `$!`.
+    pub(crate) fn last_background(&self) -> Option<Arc<dyn tasks::JobInfo>> {
+        self.last_background.clone()
+    }
+
+    /// Has `$!` stand for what it did before.
+    ///
+    /// # Arguments
+    ///
+    /// * `info` - What [`Self::last_background`] returned.
+    pub(crate) fn restore_last_background(&mut self, info: Option<Arc<dyn tasks::JobInfo>>) {
+        self.last_background = info;
+    }
+
     /// Notes what was started in the background last, for `$!`, where it's no job.
     ///
     /// # Arguments

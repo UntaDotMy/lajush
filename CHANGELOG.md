@@ -11,7 +11,7 @@ published version.
 In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
 
-- **Right answers.** The shell is held against 9,075 recorded answers of bash, and
+- **Right answers.** The shell is held against 9,569 recorded answers of bash, and
   72 tools against 6,924 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
   `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
   bytes are lajush's own now, in place of bundled copies.
@@ -646,8 +646,9 @@ the numbers.
   - `LAJUSH_OUTPUT_CAP` and `--cap` say how much of a stream is shown whole,
     and default to 30,000.
   - Past 4096 bytes, three or more search hits in one file, and four or more
-    paths in one folder, stand under that name once instead of repeating it
-    on every line, and a line says so; nothing is left out. Over real
+    paths in one folder (names, or a hit or two in each of several files), stand
+    under that name once instead of repeating it on every line, and a line says
+    so; nothing is left out. Over real
     outputs `grep -rn` and `rg -n` got 11 to 19 % smaller, `find` 40 to 45 %.
     `LAJUSH_FOLD=off` turns it off.
 - `sort` reads the key of each line once, not at each comparison, and sorts on
@@ -739,9 +740,39 @@ the numbers.
   pooled its shell engines. An ignored timing test in
   `tests/soak.rs` prints p50, p95 and output bytes for twenty small
   commands, so the CI soak step measures both sides of the change.
+- The reply to a command that leaves a `sleep` running, alone or in a list, does not
+  wait for it: `sleep 5 & echo done` answers in 2 ms, where it took 27, through the
+  server and with `lajush run`.
+- `grep -P` and `rg -P` on Linux for arm64 have PCRE2 make machine code of a pattern,
+  as everywhere else.
 
 ### Fixed
 
+- A signal that a program sends its shell runs the shell's `trap` before the next
+  command. On a busy machine the shell could go on first, or end without having run
+  the trap at all.
+- `! { …; } >file` where the file cannot be opened has the status 1 and runs no `ERR`
+  trap, as in bash, and the same before `&` the status 0.
+- An interrupt to a whole group (`kill -INT 0`, Ctrl-C) that ended a program ends the
+  shell too on a machine so busy that the shell had not seen its own yet: 5 of 1,500
+  such scripts went on with their next command. `find -exec`, `xargs` and `time`
+  then have nothing more to say, as in bash.
+- `timeout` runs its command also while as many background jobs run as are allowed.
+- A background job lets go of the output that its own redirections replace, so
+  `bash -c '(server; echo ended) >log 2>&1 & echo started'` gives whoever reads its
+  output the end of it at once, as in bash, and not when the job is over. What an
+  `EXIT` trap of such a job writes goes where the job writes, and `time server &`
+  says how long it took, also when the shell has ended.
+- `time` takes `TIMEFORMAT` with all it can hold (`%3lR`, `%P`), rounds as bash does,
+  says how long something took also when it ended the shell, and says it where the
+  shell's messages go, not where the command's do. `! cmd &` gives `wait` the status
+  turned round. An `ERR` trap runs once for each subshell of `( ( false ) )` that
+  inherits it, and not for what stands behind `!`. An error that ends a shell, such
+  as `${x?gone}`, gives 127 with `-c` and 1 in a file.
+- A script or program that cannot run is told of in bash's words and with its status:
+  `x.sh: /no/such: bad interpreter: No such file or directory`, `cannot execute:
+  required file not found`, `cannot execute binary file`. `exec` names the whole path,
+  and says that a folder is one.
 - What the shell says about errors is what bash says, with its `name: line N: ` in
   front: syntax errors, `test`, arithmetic and all built-in commands. Of 812 wrong
   scripts 792 get bash's words and all get its status. A command whose `$(…)`
@@ -824,8 +855,10 @@ the numbers.
 - A script named `worker` or `core`, or like a bundled command (`seq`, `vdir`),
   is one: a lajush that stands in as `bash` took the name for work of its own.
   For the same reason `vdir` failed in a folder that has a file of that name.
-- On Linux, programs that had detached themselves went on when the server was
-  killed with `KILL`. They end with it now.
+- On Linux, programs went on when the server was killed with `KILL`, and those of
+  `lajush mcp --http` however it ended, also with `TERM` or Ctrl-C. They end with
+  it now, whichever way the server is started and ended, also programs that had
+  detached themselves.
 - Bytes that are not UTF-8, and the `C` locale (`docs/commands.md`):
   - names with such bytes, as an old archive leaves them, can be listed,
     globbed, copied, searched and removed. The shell gave programs another name
@@ -992,9 +1025,9 @@ the numbers.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 9,075
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,844
-  are answered as by bash, the other 231 are listed. `docs/engine.md` says
+- **The shell engine stands in this repository** (`vendor/brush`), and 9,569
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 9,341
+  are answered as by bash, the other 228 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,
     changed the whole server and every later call of every session.

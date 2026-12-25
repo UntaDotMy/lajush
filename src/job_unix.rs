@@ -1264,9 +1264,12 @@ fn time_on(clock: libc::clockid_t) -> u64 {
     time.tv_sec.unsigned_abs().wrapping_mul(1_000_000_000).wrapping_add(time.tv_nsec.unsigned_abs())
 }
 
-/// The processes below this one.
+/// The processes below this one, but for those that only stand for a part of it.
 pub(crate) fn programs() -> Vec<u32> {
-    below(child_pids(std::process::id()))
+    let mut children = child_pids(std::process::id());
+    #[cfg(target_os = "linux")]
+    children.retain(|&pid| !crate::stand_in::is_one(pid));
+    below(children)
 }
 
 /// Processes, and those below them. @param found: the processes.

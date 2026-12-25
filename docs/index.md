@@ -18,7 +18,7 @@ Review date: 22 December 2026
 - Architecture: [Architecture](architecture.md).
 - Security model: [Security](security.md).
 - Binary size and memory budget: [Binary budget](binary-budget.md).
-- Benchmark method and results: current figures are in the project README and the release notes; [Benchmark](benchmark.md) is the historical v0.0.1 record and [fastsh comparison](fastsh-comparison.md) is the historical v0.0.8 record.
+- Speed: [Benchmark](benchmark.md) has the method and every run, against Git Bash, PowerShell, bash and the native programs; [fastsh comparison](fastsh-comparison.md) has those against fastsh.
 - What differs from bash and the GNU tools, by choice or by system: [the shell](engine.md#what-differs-from-bash) and [the commands](commands.md).
 - Troubleshooting: [Troubleshooting](troubleshooting.md).
 - Release history: [Changelog](../CHANGELOG.md), [v0.0.11 release notes](../release-notes/v0.0.11.md), [v0.0.10 release notes](../release-notes/v0.0.10.md) and [v0.0.9 release notes](../release-notes/v0.0.9.md).

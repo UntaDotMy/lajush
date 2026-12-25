@@ -114,6 +114,10 @@ pub enum ErrorKind {
     #[error("{0}: {text}", text = crate::scripts::system_text(.1))]
     FailedToExecuteCommand(String, #[source] std::io::Error),
 
+    /// The program that a script names to run it couldn't be started.
+    #[error("{0}: {1}: bad interpreter: {text}", text = crate::scripts::system_text(.2))]
+    BadInterpreter(String, String, #[source] std::io::Error),
+
     /// History item was not found.
     #[error("no command found")]
     HistoryItemNotFound,
@@ -487,6 +491,7 @@ impl BuiltinError for Error {
             ErrorKind::CommandNotFound(_)
                 | ErrorKind::ProgramNotFound(..)
                 | ErrorKind::FailedToExecuteCommand(..)
+                | ErrorKind::BadInterpreter(..)
                 | ErrorKind::FailedSourcingFile(..)
                 | ErrorKind::ParseError(..)
                 | ErrorKind::AssigningListToArrayMember(_)
@@ -528,7 +533,9 @@ impl From<&ErrorKind> for results::ExecutionExitCode {
             ErrorKind::FunctionParseError(..) => Self::InvalidUsage,
             ErrorKind::TestCommandParseError(..) => Self::InvalidUsage,
             ErrorKind::IntegerExpressionExpected(..) => Self::InvalidUsage,
-            ErrorKind::FailedToExecuteCommand(..) => Self::CannotExecute,
+            ErrorKind::FailedToExecuteCommand(..) | ErrorKind::BadInterpreter(..) => {
+                Self::CannotExecute
+            }
             ErrorKind::FunctionNameShadowsSpecialBuiltin { .. } => Self::InvalidUsage,
             ErrorKind::BuiltinError(inner, ..) => inner.as_exit_code(),
             _ => Self::GeneralError,
@@ -754,28 +761,39 @@ impl Error {
         self,
         shell: &Shell<impl extensions::ShellExtensions>,
     ) -> results::ExecutionResult {
-        let next_control_flow = self.to_control_flow(shell);
-        let is_about_value = self.ends_shell()
-            || matches!(
-                *self.kind,
-                ErrorKind::RequiredParameterMissing(..) | ErrorKind::BadSubstitution(_)
-            );
-        let exit_code = if is_about_value
-            && self.is_fatal()
-            && shell.runs_command_string()
-            && !shell.options().interactive
-            && !shell.options().exit_on_nonzero_command_exit
+        results::ExecutionResult {
+            next_control_flow: self.to_control_flow(shell),
+            exit_code: self.exit_code_in(shell),
+            ..results::ExecutionResult::default()
+        }
+    }
+
+    /// Returns the status that this error leaves a shell with, or what it ends of one.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell.
+    pub(crate) fn exit_code_in(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+    ) -> results::ExecutionExitCode {
+        let options = shell.options();
+        let is_posix = options.posix_mode;
+        let is_about_value = match &*self.kind {
+            ErrorKind::RequiredParameterMissing(..) | ErrorKind::BadSubstitution(_) => true,
+            ErrorKind::EvalError(_) | ErrorKind::ReadonlyVariable(_) => is_posix,
+            _ => self.ends_shell(),
+        };
+        if is_about_value
+            && (self.is_fatal() || is_posix && !self.spares_shell)
+            && shell.fails_as_command_string()
+            && !options.interactive
+            && !options.exit_on_nonzero_command_exit
         {
-            // As in bash, where a script, a subshell, and a shell under `set -e` end with 1.
+            // As in bash, where a script, a `( … )`, and a shell under `set -e` end with 1.
             results::ExecutionExitCode::NotFound
         } else {
-            results::ExecutionExitCode::from(&self)
-        };
-
-        results::ExecutionResult {
-            next_control_flow,
-            exit_code,
-            ..results::ExecutionResult::default()
+            results::ExecutionExitCode::from(self)
         }
     }
 }

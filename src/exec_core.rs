@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use brush_core::openfiles::{OpenFile, OpenFiles};
 
-use crate::calm::{Calm, LOOK};
+use crate::calm::Calm;
 use crate::engine::Shell;
 use crate::pipe_reader::{Waker, available, is_closed, look};
 use crate::session::Stream;
@@ -182,7 +182,8 @@ pub async fn run_one(
     crate::background::settle(signals.root(), Duration::ZERO).await;
 
     let mut pipes = Pipes { told, closed: readers.finish(), caught_up: [false; 2] };
-    pipes.wait(Instant::now() + drain, &|| others.programs());
+    let is_inside = || crate::background::is_any_inside(Some(signals.root()));
+    pipes.wait(Instant::now() + drain, &|| others.programs(), &is_inside);
     if !pipes.all_closed() {
         if others_running(&others, spawner) {
             pipes.catch_up(&lines);
@@ -252,13 +253,13 @@ impl Pipes {
     }
 
     /// Waits for both pipes to close, as long as something that may write to them goes on working.
-    /// @param until: when to give up. @param programs: tells what programs may.
-    fn wait(&mut self, until: Instant, programs: &dyn Fn() -> Vec<u32>) {
+    /// @param until: when to give up. @param programs: tells what programs may. @param is_inside: tells whether anything in this process may.
+    fn wait(&mut self, until: Instant, programs: &dyn Fn() -> Vec<u32>, is_inside: &dyn Fn() -> bool) {
         let mut calm = Calm::default();
         loop {
-            let next = until.min(Instant::now() + LOOK);
+            let next = until.min(Instant::now() + calm.pause());
             while !self.all_closed() && self.hear(Some(next)) {}
-            if self.all_closed() || Instant::now() >= until || calm.look(&programs()) {
+            if self.all_closed() || Instant::now() >= until || calm.look(&programs(), is_inside()) {
                 return;
             }
         }

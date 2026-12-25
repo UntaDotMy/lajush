@@ -277,6 +277,32 @@ fn the_exit_trap_runs_however_the_script_is_given() {
     }
 }
 
+/// Whoever reads what a script writes does not wait for what it left in the background, if that writes elsewhere.
+#[test]
+fn work_that_writes_elsewhere_holds_nobody_up() {
+    let d = fresh_dir("elsewhere");
+    std::fs::write(d.join("work.sh"), "sleep 25; echo x\n").unwrap();
+    for command in [
+        "(sleep 25; echo x) >/dev/null 2>&1 &",
+        "{ sleep 25; echo x; } >/dev/null 2>&1 &",
+        "f() { sleep 25; echo x; }; f >/dev/null 2>&1 &",
+        "while sleep 25; do break; done >/dev/null 2>&1 &",
+        "eval 'sleep 25; echo x' >/dev/null 2>&1 &",
+        ". ./work.sh >/dev/null 2>&1 &",
+        "sleep 25 2>&1 | (cat; echo x) >/dev/null 2>&1 &",
+        "((sleep 25; echo x) >/dev/null 2>&1) &",
+        "((sleep 25; echo x) &) >/dev/null 2>&1;",
+        "coproc sleep 25 2>/dev/null;",
+        "(exec >/dev/null 2>&1; sleep 25; echo x) &",
+        "x=$( (sleep 25; echo x) >/dev/null 2>&1 & );",
+    ] {
+        let start = Instant::now();
+        let o = bash(&d, &["-c", &format!("{command} echo done")], None);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "done\n", ""), "{command}");
+        assert!(start.elapsed() < Duration::from_secs(15), "{command}: {:?}", start.elapsed());
+    }
+}
+
 /// The shape of a coding agent's tool call: source the shell snapshot by its MSYS path, run
 /// the command, and leave the working directory in a file named by its MSYS path.
 #[cfg(windows)]

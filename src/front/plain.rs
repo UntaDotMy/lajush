@@ -115,8 +115,15 @@ extern "C" fn front(shell: isize) -> ! {
     }
 }
 
-/// Passes a signal on that has come, unless the shell has it from the same sender. @param shell: its process.
+/// Passes a signal on that has come, and tells the shell while it is in hand. @param shell: its process.
 fn pass_on(shell: usize) {
+    super::HAS_SIGNAL.store(true, Ordering::SeqCst);
+    hand_over(shell);
+    super::HAS_SIGNAL.store(false, Ordering::SeqCst);
+}
+
+/// Takes a signal and sends it to the shell, unless the shell has it from the same sender. @param shell: its process.
+fn hand_over(shell: usize) {
     // SAFETY: a number of zeros is a valid one.
     let mut came: libc::signalfd_siginfo = unsafe { std::mem::zeroed() };
     let len = ask(libc::SYS_read, [SIGNALS, (&raw mut came).addr(), size_of::<libc::signalfd_siginfo>()]);
@@ -147,14 +154,16 @@ fn stop_as(signal: c_int) {
     ask(libc::SYS_rt_sigprocmask, [libc::SIG_BLOCK as usize, (&raw const only).addr(), 0, SET]);
 }
 
-/// Ends this process as the shell ended. @param status: that, as the system tells it.
-fn end_as(status: c_int) -> ! {
+/// Ends this process as the shell ended, or with its status where no signal does that: in the first process of a container. @param status: that, as the system tells it.
+pub(super) fn end_as(status: c_int) -> ! {
+    let mut exit = libc::WEXITSTATUS(status);
     if libc::WIFSIGNALED(status) {
         let none = [0_u64; 2];
         ask(libc::SYS_prlimit64, [0, libc::RLIMIT_CORE as usize, none.as_ptr().addr(), null::<u8>().addr()]);
         take(libc::WTERMSIG(status), ALL);
+        exit = 128 + libc::WTERMSIG(status);
     }
     loop {
-        ask(libc::SYS_exit_group, [libc::WEXITSTATUS(status) as usize]);
+        ask(libc::SYS_exit_group, [exit as usize]);
     }
 }

@@ -49,7 +49,23 @@ fn spawn_copied(command: &mut Command) -> Child {
     }
 }
 
+/// The process that serves whoever started one: on Linux that is the only child of what was started, which stands in front of it. @param started: the process that was started.
+fn server_of(started: u32) -> u32 {
+    #[cfg(target_os = "linux")]
+    {
+        let children = std::fs::read_to_string(format!("/proc/{started}/task/{started}/children")).unwrap();
+        children.trim().parse().unwrap_or_else(|_| panic!("not one child: {children:?}"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    started
+}
+
 impl Client {
+    /// The process that serves.
+    fn server(&self) -> u32 {
+        server_of(self.child.id())
+    }
+
     fn start() -> Self {
         Self::start_with(0, "50")
     }
@@ -400,7 +416,7 @@ fn renders_output_and_status() {
 fn the_shell_runs_in_the_core_process() {
     for relay in ["off", "on"] {
         let mut c = Client::start_env(0, &[("LAJUSH_RELAY", relay)]);
-        let server = c.child.id();
+        let server = c.server();
         for _ in 0..2 {
             let (text, error) = c.call(json!({"command": "echo $$"}));
             assert!(!error, "relay {relay}: {text}");
@@ -455,11 +471,55 @@ fn processes_with(word: &str) -> Vec<String> {
     lines.filter(|line| line.split('\0').any(|w| w == word)).collect()
 }
 
+/// Waits until no process has a word on its command line. @param word: the word. @param what: what was done, for the message.
+#[cfg(target_os = "linux")]
+fn all_gone(word: &str, what: &str) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !processes_with(word).is_empty() {
+        assert!(Instant::now() < until, "{what}: left behind: {:?}", processes_with(word));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// `KILL` ends a server that is asked over HTTP, or that several clients share, as any other: with what its commands started, whether it is sent to the process that was started or to the one that serves.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_program_outlives_any_kind_of_server() {
+    for is_front in [true, false] {
+        let time = format!("8{}{}", std::process::id(), u8::from(is_front));
+        let command = format!("/bin/sleep {time} >/dev/null 2>&1 & setsid -f /bin/sleep {time} >/dev/null 2>&1; echo $$");
+
+        let (mut server, port, stderr) = http_server(&[]);
+        let session = http_initialize(port, &stderr).1.unwrap();
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run", "arguments": {"command": command}}});
+        let with = [("Authorization", "Bearer t0ken"), ("Mcp-Session-Id", session.as_str())];
+        let (_, _, said) = http(port, "POST", &with, &call.to_string(), "a command that leaves programs", &stderr);
+        assert_eq!(processes_with(&time).len(), 2, "{said}");
+        kill_pid(if is_front { server.id() } else { server_of(server.id()) });
+        server.wait().unwrap();
+        all_gone(&time, "over HTTP");
+
+        let pipe = std::env::temp_dir().join(format!("lajush-test-kill-{}-{}.sock", std::process::id(), u8::from(is_front)));
+        let pipe = pipe.to_str().unwrap();
+        let mut c = Client::start_env(0, &[("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe), ("LAJUSH_CORE_IDLE_MS", "3000")]);
+        let (text, _) = c.call(json!({"command": command}));
+        assert_eq!(processes_with(&time).len(), 2, "{text}");
+        let core: u32 = text.lines().next().unwrap().parse().unwrap();
+        let front = std::fs::read_to_string(format!("/proc/{core}/stat")).unwrap();
+        let front = front.rsplit_once(") ").unwrap().1.split(' ').nth(1).unwrap().parse().unwrap();
+        kill_pid(if is_front { front } else { core });
+        all_gone(&time, "shared");
+        c.close_stdin();
+        assert!(c.exited_within(Duration::from_secs(5)));
+    }
+}
+
 /// However the server ends, what its commands started ends with it, also a program whose own parent is gone or that left for a session of its own. The time tells the programs from those of any other test.
 #[cfg(target_os = "linux")]
 #[test]
 fn no_program_outlives_the_server() {
-    for (row, signal) in [None, Some(libc::SIGTERM), Some(libc::SIGHUP), Some(libc::SIGINT)].into_iter().enumerate() {
+    let signals = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGKILL].map(Some);
+    for (row, signal) in [None].into_iter().chain(signals).enumerate() {
         let time = format!("7{}{row}", std::process::id());
         let commands = [
             format!("/bin/sleep {time}"),
@@ -482,6 +542,9 @@ fn no_program_outlives_the_server() {
             Some(signal) => assert_eq!(unsafe { libc::kill(c.child.id().try_into().unwrap(), signal) }, 0),
         }
         assert!(c.exited_within(Duration::from_secs(5)), "{signal:?}: the server is still up");
+        if signal == Some(libc::SIGKILL) {
+            all_gone(&time, "killed");
+        }
         assert_eq!(processes_with(&time), Vec::<String>::new(), "{signal:?}: left behind");
     }
 }
@@ -534,7 +597,7 @@ fn no_zombie_stays() {
     let mut c = Client::start();
     let (text, error) = c.call(json!({"command": "for i in 1 2 3 4 5; do /bin/sh -c '/bin/sleep 0.2 >/dev/null 2>&1 & exit'; done"}));
     assert!(!error, "{text}");
-    let children = format!("/proc/{0}/task/{0}/children", c.child.id());
+    let children = format!("/proc/{0}/task/{0}/children", c.server());
     let until = Instant::now() + Duration::from_secs(10);
     while !std::fs::read_to_string(&children).unwrap().trim().is_empty() {
         assert!(Instant::now() < until, "left: {}", std::fs::read_to_string(&children).unwrap());
@@ -550,7 +613,7 @@ fn a_core_that_dies_leaves_no_program_and_is_replaced() {
     let program = dir.join("lajush.exe");
     std::fs::copy(env!("CARGO_BIN_EXE_lajush"), &program).unwrap();
     let mut c = Client::start_program(&program, 0, &[("LAJUSH_RELAY", "on"), ("LAJUSH_READY_MS", "10000")], None);
-    let relay = c.child.id();
+    let relay = c.server();
     let update = dir.join("lajush.exe.update");
     let mut later = std::fs::read(&program).unwrap();
     later.push(0);
@@ -587,7 +650,7 @@ fn memory_a_command_has_freed_goes_back() {
         let (text, error) = c.call(json!({"command": command}));
         assert!(!error, "{command}: {text}");
     }
-    let status = std::fs::read_to_string(format!("/proc/{}/status", c.child.id())).unwrap();
+    let status = std::fs::read_to_string(format!("/proc/{}/status", c.server())).unwrap();
     let held = status.lines().find_map(|l| l.strip_prefix("RssAnon:")).unwrap().trim().trim_end_matches(" kB").parse::<u64>().unwrap();
     assert!(held < 24 * 1024, "the server holds {held} KiB after its commands");
 }
@@ -618,9 +681,9 @@ fn a_timeout_ends_a_busy_command() {
     }
     let end = Instant::now() + Duration::from_secs(60);
     loop {
-        let before = time_used(c.child.id());
+        let before = time_used(c.server());
         std::thread::sleep(Duration::from_millis(500));
-        let used = time_used(c.child.id()) - before;
+        let used = time_used(c.server()) - before;
         if used < 5 {
             break;
         }
@@ -747,7 +810,7 @@ fn a_call_cancelled_while_queued_never_runs() {
     let pid = std::fs::read_to_string(dir.join("started")).unwrap();
     let (text, _) = c.call(json!({"command": "echo $$"}));
     assert!(text.starts_with(&pid), "shell pid changed: {pid:?} then {text:?}");
-    assert_eq!(pid.trim(), c.child.id().to_string(), "the shell is not the server: {pid:?}");
+    assert_eq!(pid.trim(), c.server().to_string(), "the shell is not the server: {pid:?}");
     assert!(!dir.join("queued").exists(), "a cancelled queued call ran");
 }
 
@@ -759,10 +822,10 @@ fn closing_stdin_mid_call_ends_the_server_and_its_tree() {
     c.start_call(json!({"command": "echo $$ > pid; (sleep 2 && echo > late) & sleep 30", "cwd": cwd}));
     wait_for_file(&dir.join("pid"));
     let pid: u32 = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+    assert_eq!(pid, c.server(), "the shell was not the server process");
     let start = Instant::now();
     c.close_stdin();
     assert!(c.exited_within(Duration::from_secs(3)), "server still up after {:?}", start.elapsed());
-    assert_eq!(pid, c.child.id(), "the shell was not the server process");
     assert!(!alive(pid), "server {pid} still alive after exiting");
     std::thread::sleep(Duration::from_secs(3).saturating_sub(start.elapsed()));
     assert!(!dir.join("late").exists(), "background work outlived the server");
@@ -780,6 +843,18 @@ fn closing_stdin_after_a_background_call_ends_that_work() {
     assert!(c.exited_within(Duration::from_secs(3)));
     std::thread::sleep(Duration::from_secs(3).saturating_sub(start.elapsed()));
     assert!(!dir.join("late").exists(), "background work outlived the server");
+}
+
+/// What sleeps goes on behind the reply, on its own or in a list; what is written before it does is still in it.
+#[test]
+fn a_reply_tells_of_what_sleeps() {
+    let mut c = Client::start();
+    for command in ["sleep 9 & echo done", "sleep 9 & sleep 8 & echo done", "(sleep 9; echo x) & echo done", "cat <(sleep 9) & echo done"] {
+        let (text, _) = c.call(json!({"command": command}));
+        assert!(text.contains("done") && text.contains("background work still running"), "{command}: {text}");
+    }
+    let (text, _) = c.call(json!({"command": "(echo early; sleep 9) & echo done"}));
+    assert!(text.contains("early"), "{text}");
 }
 
 /// A server that a client starts with `&` stays up whatever is started after it, by other calls and by a batch, until lajush's own server ends.
@@ -916,9 +991,9 @@ fn closing_stdin_stops_every_running_call() {
     wait_for_file(&dir.join("one"));
     wait_for_file(&dir.join("two"));
     let pids: Vec<u32> = ["one", "two"].iter().map(|f| std::fs::read_to_string(dir.join(f)).unwrap().trim().parse().unwrap()).collect();
+    assert!(pids.iter().all(|pid| *pid == c.server()), "the shells were not the server process: {pids:?}");
     c.close_stdin();
     assert!(c.exited_within(Duration::from_secs(3)), "server still up");
-    assert!(pids.iter().all(|pid| *pid == c.child.id()), "the shells were not the server process: {pids:?}");
     for pid in pids {
         assert!(!alive(pid), "server {pid} still alive after exiting");
     }
@@ -1197,6 +1272,12 @@ fn a_name_that_lines_share_is_said_once() {
     let (text, _) = c.call(ask("ls -d some/long/folder/*.txt | sort -V"));
     let names = (0..150).map(|i| format!("name-{i}.txt\n")).collect::<String>();
     assert_eq!(mask(&text), format!("{note}\nsome/long/folder/\n{names}[exit 0 · N ms]"));
+    for i in 0..150 {
+        std::fs::write(dir.join(format!("some/long/folder/name-{i}.txt")), format!("before\nvalue {i}\n")).unwrap();
+    }
+    let (text, _) = c.call(ask("grep -rn value some --include='*.txt' | sort -V"));
+    let few = (0..150).map(|i| format!("name-{i}.txt:2:value {i}\n")).collect::<String>();
+    assert_eq!(mask(&text), format!("{note}\nsome/long/folder/\n{few}[exit 0 · N ms]"));
     let (text, _) = Client::start_env(0, &[("LAJUSH_FOLD", "off")]).call(ask(search));
     assert_eq!(mask(&text), format!("{}{}[exit 0 · N ms]", hits(first), hits(second)));
 }
@@ -1609,7 +1690,9 @@ fn a_shared_core_that_dies_is_replaced() {
         .filter(|f| std::fs::read_to_string(f.path().join("cmdline")).is_ok_and(|line| line.split('\0').skip(1).eq(["core", &pipe, ""])))
         .map(|f| f.file_name().to_string_lossy().parse().unwrap())
         .collect();
-    let [core] = cores[..] else { panic!("not one core: {cores:?}") };
+    let front = *cores.iter().min().unwrap();
+    let core = server_of(front);
+    assert_eq!((cores.len(), cores.contains(&core)), (2, true), "not one core with its front: {cores:?}");
     kill_pid(core);
     let (text, error) = result_of(&a.reply(open));
     assert!(error && text.contains("killed or crashed while this ran"), "{text}");
@@ -1818,7 +1901,7 @@ fn a_relay_moves_to_an_update_between_calls() {
     age(&dir.join("f.txt"), 60);
     let cwd = dir.to_str().unwrap();
     let mut c = Client::start_program(&program, 0, &[("LAJUSH_RELAY", "on"), ("LAJUSH_SAME_MIN", "off")], None);
-    let relay = c.child.id();
+    let relay = c.server();
     let names = |pid| children_of(pid).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
     assert_eq!(names(relay), Vec::<String>::new(), "the first core and its shell are the relay process");
 
@@ -1882,7 +1965,7 @@ fn background_work_survives_a_relay_move_from_the_local_core() {
     assert_eq!(text.lines().next(), Some("moved"), "{text}");
     // The new core process is a child of the relay (the local core and
     // its shell are the relay itself): the move really happened.
-    let children = relay_core_pids(c.child.id());
+    let children = relay_core_pids(c.server());
     assert!(!children.is_empty(), "no new core beside the local core: {children:?}; stderr {:?}", c.stderr.lock().unwrap());
     wait_for_file(&dir.join("late"));
     drop(c.stdin.take());
@@ -1896,7 +1979,7 @@ fn background_work_survives_a_relay_move_from_the_local_core() {
 #[test]
 fn a_relay_has_no_worker_child() {
     let mut c = Client::start_env(0, &[("LAJUSH_RELAY", "on")]);
-    let relay = c.child.id();
+    let relay = c.server();
     assert_eq!(c.call(json!({"command": "echo hi"})).0.lines().next(), Some("hi"));
     let children = children_of(relay);
     assert!(children.is_empty(), "no worker child and no core process: {children:?}");
@@ -1977,7 +2060,7 @@ fn a_relay_caps_old_cores_and_reaps_dead_ones() {
     let update = dir.join(format!("lajush{}.update", std::env::consts::EXE_SUFFIX));
     let vars = [("LAJUSH_RELAY", "on"), ("LAJUSH_READY_MS", "5000")];
     let mut c = Client::start_program(&program, 0, &vars, None);
-    let relay = c.child.id();
+    let relay = c.server();
     assert_eq!(c.call(json!({"command": "echo start"})).0.lines().next(), Some("start"));
     assert_eq!(relay_core_pids(relay).len(), 0, "the first core is the relay process itself");
     let mut current = relay;
@@ -2361,7 +2444,7 @@ fn queued_calls_after_a_batch_reuse_threads() {
     assert!(result_of(&c.reply(batch)).0.contains("[batch: 2 commands, 2 exited 0"));
     assert_eq!(result_of(&c.reply(queued)).0.lines().next(), Some("qwarm"));
     std::thread::sleep(Duration::from_millis(500));
-    let baseline = thread_count(c.child.id());
+    let baseline = thread_count(c.server());
     for round in 0..8 {
         // A batch of two takes both places; a call queued meanwhile starts
         // in a place the batch gives back.
@@ -2373,7 +2456,7 @@ fn queued_calls_after_a_batch_reuse_threads() {
     }
     // Let stopped engines' threads end before counting.
     std::thread::sleep(Duration::from_millis(500));
-    let after = thread_count(c.child.id());
+    let after = thread_count(c.server());
     assert!(after <= baseline + 2, "threads grew from {baseline} to {after} across batches");
 }
 
@@ -2395,7 +2478,7 @@ fn idle_pooled_sessions_do_not_hold_zombie_children() {
         let (text, is_error) = c.call(json!({"command": "echo settle"}));
         assert!(!is_error && text.contains("settle"), "{text}");
     }
-    let server = c.child.id();
+    let server = c.server();
     let mut zombies = Vec::new();
     for entry in std::fs::read_dir("/proc").unwrap().flatten() {
         let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };

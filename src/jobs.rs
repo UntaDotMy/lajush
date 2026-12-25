@@ -474,6 +474,9 @@ pub(crate) fn shape<SE: brush_core::extensions::ShellExtensions>(shell: &brush_c
     let Ok(program) = shell.parse_string(text) else { return Shape::default() };
     let [ast::CompoundList(items)] = program.complete_commands.as_slice() else { return Shape::default() };
     let [ast::CompoundListItem(list, _)] = items.as_slice() else { return Shape::default() };
+    if list.first.timed.is_some() {
+        return Shape::default();
+    }
     if let Some(only) = becoming(list) {
         return Shape { programs: usize::from(becomes_program(shell, only)), is_group: false };
     }

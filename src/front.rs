@@ -2,6 +2,7 @@
 //! The two share their memory, as a program and one that it starts do for a moment, for a copy would take several times as long. So the front has a stack of its own, and asks nothing but the system ([`plain`]).
 
 mod plain;
+pub(crate) mod server;
 
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -24,6 +25,38 @@ static FRONT: AtomicI32 = AtomicI32::new(0);
 static WORD: OnceLock<OwnedFd> = OnceLock::new();
 /// Set once the shell has ended and only work is left.
 static LEFT: OnceLock<()> = OnceLock::new();
+
+/// Whether the front has a signal in hand: it sets this before it takes one from the system, and clears it once the shell has it.
+static HAS_SIGNAL: AtomicBool = AtomicBool::new(false);
+
+/// Waits until the front has passed on what it was sent so far. The system's list is looked at first: a signal that is no longer in it is in the front's hand, or the shell has it. A child's end is for the front alone.
+pub(crate) fn settle() {
+    use std::os::unix::fs::FileExt;
+    /// How long that may take at most.
+    const LONGEST: std::time::Duration = std::time::Duration::from_secs(1);
+    static STATUS: OnceLock<Option<File>> = OnceLock::new();
+    let front = FRONT.load(Ordering::Acquire);
+    if front == 0 || has_left() {
+        return;
+    }
+    let Some(status) = STATUS.get_or_init(|| File::open(format!("/proc/{front}/status")).ok()) else { return };
+    let started = std::time::Instant::now();
+    let mut text = [0; 4096];
+    loop {
+        let len = status.read_at(&mut text, 0).unwrap_or(0);
+        let is_coming = memchr::memmem::find(&text[..len], b"\nShdPnd:\t").is_some_and(|at| {
+            let set = text[at + 9..len].split(|&byte| byte == b'\n').next().unwrap_or_default();
+            let set = std::str::from_utf8(set).ok().and_then(|set| u64::from_str_radix(set, 16).ok()).unwrap_or(0);
+            set & !(1 << (libc::SIGCHLD - 1)) != 0
+        });
+        if !is_coming && !HAS_SIGNAL.load(Ordering::Acquire) || started.elapsed() > LONGEST {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_micros(20));
+    }
+    // SAFETY: takes nothing. A signal that was sent to this process comes at the latest when a call to the system returns.
+    unsafe { libc::getppid() };
+}
 
 /// Whether this is a shell that has a front.
 pub(crate) fn is_behind() -> bool {

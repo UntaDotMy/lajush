@@ -587,6 +587,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         {
             self.is_in_place = false;
             self.shell.count_no_level(&self.params, false)?;
+            self.shell.left_for_program();
         }
         Ok(())
     }
@@ -958,10 +959,7 @@ pub(crate) fn execute_external_command(
                 let child = child.started_by(context.shell.signals());
                 return Ok(ExecutionSpawnResult::StartedProcess(child));
             }
-            Err(error) => scripts::Refusal {
-                error,
-                is_missing: false,
-            },
+            Err(error) => scripts::Refusal::not_to_be_run(error),
         },
         Err(refusal) => refusal,
     };
@@ -979,21 +977,17 @@ fn spawn_error(
     refusal: scripts::Refusal,
 ) -> error::Error {
     let name = context.command_name;
-    if !refusal.is_missing {
-        error::ErrorKind::FailedToExecuteCommand(name, refusal.error).into()
-    } else if !context.shell.working_dir().exists() {
-        error::ErrorKind::WorkingDirMissing(context.shell.working_dir().to_owned()).into()
-    } else {
-        // One that's no longer where the shell found it is missing there.
-        let is_gone =
-            !sys::fs::contains_path_separator(&name) && !context.shell.absolute_path(path).exists();
-        let name = if is_gone {
-            crate::rawbytes::path_text(path).into_owned()
-        } else {
-            name
-        };
-        error::ErrorKind::ProgramNotFound(name, scripts::system_text(&refusal.error)).into()
+    if refusal.is_missing && !context.shell.working_dir().exists() {
+        return error::ErrorKind::WorkingDirMissing(context.shell.working_dir().to_owned()).into();
     }
+    // One that the shell found is told of by where that was.
+    let is_found = !sys::fs::contains_path_separator(&name)
+        && (cfg!(unix) || !context.shell.absolute_path(path).exists());
+    refusal.into_error(if is_found {
+        crate::rawbytes::path_text(path).into_owned()
+    } else {
+        name
+    })
 }
 
 /// The signal for writing to a pipe that nobody reads.
@@ -1266,6 +1260,7 @@ pub(crate) async fn run_substitution_command(
     // Bash puts a command that's all there is in the shell's place, and doesn't say which
     // signal ended it.
     params.is_whole_shell = parse_result.as_ref().is_ok_and(is_one_pipeline);
+    shell.takes_errors = true;
     params.in_place = in_place;
 
     let source_info = crate::SourceInfo {

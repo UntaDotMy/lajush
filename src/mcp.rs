@@ -141,8 +141,20 @@ pub(crate) fn sweep_later(files: &output::OutputFiles) {
     });
 }
 
+/// Makes this process a server, whichever way it is asked: the programs that commands start get pipes of their own and hold none of the client's, are not tied to a terminal, and end with it.
+fn be_a_server() {
+    crate::job::keep_std_handles_private();
+    #[cfg(unix)]
+    {
+        crate::job::leave_terminal();
+        crate::os_signals::end_programs_first();
+    }
+    #[cfg(target_os = "linux")]
+    crate::orphans::adopt(Duration::ZERO);
+}
+
 /// `lajush mcp --http <address>`: serves MCP over Streamable HTTP at
-/// `address`, every session over one core (see [`http`]).
+/// `address`, every session over one core (see [`http`]). @param address: the host and the port.
 pub fn http_main(address: &str) -> i32 {
     let config = match Config::from_env() {
         Ok(c) => c,
@@ -151,7 +163,7 @@ pub fn http_main(address: &str) -> i32 {
             return 2;
         }
     };
-    crate::job::keep_std_handles_private();
+    be_a_server();
     sweep_later(&config.output_files);
     i32::from(http::main(config, address))
 }
@@ -175,16 +187,7 @@ fn main_as(relaying: bool) -> i32 {
             return 2;
         }
     };
-    // Programs a command starts get their own pipes; none of them may
-    // also hold the client's.
-    crate::job::keep_std_handles_private();
-    #[cfg(unix)]
-    {
-        crate::job::leave_terminal();
-        crate::os_signals::end_programs_first();
-    }
-    #[cfg(target_os = "linux")]
-    crate::orphans::adopt(Duration::ZERO);
+    be_a_server();
     if relaying && config.shared {
         return i32::from(crate::relay::shared::main(&config));
     }
@@ -212,6 +215,8 @@ fn main_as(relaying: bool) -> i32 {
 
 /// The shared core: serves every client that connects to `name` until none has been connected for `LAJUSH_CORE_IDLE_MS`. @param name: its pipe's.
 pub fn core_main(name: &str) -> u8 {
+    #[cfg(target_os = "linux")]
+    crate::front::server::stand();
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -219,7 +224,7 @@ pub fn core_main(name: &str) -> u8 {
             return 2;
         }
     };
-    crate::job::keep_std_handles_private();
+    be_a_server();
     let mut listener = match crate::pipe::Listener::bind(name) {
         Ok(l) => l,
         Err(e) => {
@@ -268,6 +273,7 @@ pub fn core_main(name: &str) -> u8 {
     }
     drop(listener);
     // Kept files stay for later readers (#54); a later sweep bounds them.
+    crate::orphans::end();
     0
 }
 

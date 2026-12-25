@@ -16,6 +16,8 @@ pub mod cat;
 pub(crate) mod cfmt;
 #[cfg(windows)]
 pub mod chmod;
+#[cfg(all(target_arch = "aarch64", target_env = "musl"))]
+mod clear_cache;
 pub mod cli;
 mod clock;
 pub mod cmp;

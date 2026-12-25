@@ -100,7 +100,7 @@ An agent that gets half an answer asks again, and every further turn costs more 
   [... 471 more lines like it; all output in "/tmp/lajush-output/lajush-output-7-1.txt" ...]
   test result: ok. 472 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.05s
   ```
-- **A name that lines in a row share is said once.** In a stream past 4096 bytes, three or more hits of a search in one file (`src/fold.rs:12:…`, with their lines of context) stand under that file's name, and so do four or more paths in one folder, as `find` and `git ls-files` print them. Nothing is left out: the heading is just what was taken off, and one line says so. It is done only where it saves 400 bytes or more, and `LAJUSH_FOLD=off` turns it off too. What a command writes to a pipe or a file is never touched.
+- **A name that lines in a row share is said once.** In a stream past 4096 bytes, three or more hits of a search in one file (`src/fold.rs:12:…`, with their lines of context) stand under that file's name, and so do four or more lines that start with a path in one folder: names, as `find` and `git ls-files` print them, or a hit or two in each of several files. Nothing is left out: the heading is just what was taken off, and one line says so. It is done only where it saves 400 bytes or more, and `LAJUSH_FOLD=off` turns it off too. What a command writes to a pipe or a file is never touched.
 
   ```text
   [each line under a heading was printed with that heading in front of it, up to the next blank line]
@@ -144,7 +144,7 @@ When the server ends it writes one line to standard error that counts its calls,
 
 ## When the core dies
 
-Commands run inside the core process, which is what makes a small one take less than a millisecond. The client talks to a relay in front of it. A program that kills the core (`/bin/kill -9 $$`) ends the calls that are running: each is answered with an error that says what became of it, and every program that they had started ends. The next call starts a new core, in the folder the client began in and without the variables and background work of the old one. With `LAJUSH_SHARED=on` this holds for every client of the core. A lajush that runs from a single program file outside the installed layout has its first core in the relay, and ends with it.
+Commands run inside the core process, which is what makes a small one take less than a millisecond. The client talks to a relay in front of it. A program that kills the core (`/bin/kill -9 $$`) ends the calls that are running: each is answered with an error that says what became of it, and every program that they had started ends. The next call starts a new core, in the folder the client began in and without the variables and background work of the old one. With `LAJUSH_SHARED=on` this holds for every client of the core. A lajush that runs from a single program file outside the installed layout has its first core in the relay, and ends with it, as does what its commands started.
 
 ## Relay and shared core
 

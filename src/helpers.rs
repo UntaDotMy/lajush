@@ -216,7 +216,12 @@ impl Call<'_> {
         }
         for number in waiting..count {
             let part = Part { work, crew: Arc::clone(&self.crew) };
-            if thread::Builder::new().name("lajush-helper".into()).spawn(move || part.first()).is_err() {
+            let begin = move || {
+                #[cfg(unix)]
+                crate::os_signals::leave_to_first();
+                part.first();
+            };
+            if thread::Builder::new().name("lajush-helper".into()).spawn(begin).is_err() {
                 held(&self.crew.state).count -= count - number;
                 HELPERS.are_done(held(&HELPERS.rest), count - number);
                 return false;

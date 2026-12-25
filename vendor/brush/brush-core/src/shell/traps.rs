@@ -43,6 +43,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &ExecutionParameters,
     ) -> ExecutionResult {
         Box::pin(self.run_logout_file(params)).await;
+        self.leaving = super::Leaving::AsTold;
         let is_left_first = self.runs_command_string() && !self.call_stack.in_function();
         let exit_code = if is_left_first {
             status
@@ -54,6 +55,11 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             next_control_flow: ExecutionControlFlow::ExitShell,
             ..ExecutionResult::default()
         }
+    }
+
+    /// Notes that a program has taken the shell's place.
+    pub const fn left_for_program(&mut self) {
+        self.leaving = super::Leaving::ForProgram;
     }
 
     /// Does for a shell that ends because a command failed (`set -e`) what [`Self::leave`] does. If
@@ -98,6 +104,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
         if let Some(text) = self.outer_command_text.take() {
             self.command_text = text;
+        }
+        // What is timed is over before the trap runs.
+        while let Some(timer) = self.timers.pop() {
+            let _ = timer.report(self);
         }
         let status = self.run_last_traps(status, params).await;
         self.traps.remove_handlers(TrapSignal::Exit);
