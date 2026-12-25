@@ -3,7 +3,7 @@ import json, os, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 top = Path(r'C:\Program Files\Git')
 outer = top / 'cmd' / 'git.exe'
-inner = [p for p in (top / 'mingw64' / 'bin' / 'git.exe', top / 'clangarm64' / 'bin' / 'git.exe', top / 'mingw64' / 'libexec' / 'git-core' / 'git.exe') if p.exists()]
+inner = [p for m in ('ucrt64', 'mingw64', 'clangarm64') for p in (top / m / 'bin' / 'git.exe', top / m / 'libexec' / 'git-core' / 'git.exe') if p.exists()]
 for p in [outer, top / 'bin' / 'git.exe', *inner]:
     print(p, p.stat().st_size)
 print('cmd holds', sorted(p.name for p in (top / 'cmd').iterdir()))
@@ -36,7 +36,7 @@ for name, extra in more.items():
     for how in ('', ' ext'):
         want = got[str(outer) + how]
         for k in sorted(set(want) | set(env)):
-            if want.get(k) != env.get(k): print(' given by outer' + how, k, '=', want.get(k), '| before', env.get(k))
+            if name == 'bare' and want.get(k) != env.get(k): print(' given by outer' + how, k, '=', want.get(k), '| before', env.get(k))
         for p in inner:
             have = got[str(p) + how]
             for k in sorted(set(want) | set(have)):

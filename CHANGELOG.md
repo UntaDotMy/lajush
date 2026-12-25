@@ -599,6 +599,10 @@ the numbers.
   memory table for each, which cost more the more jobs there were; now it
   shares the memory with the new process until that has begun, as
   `posix_spawn` does.
+- On Linux a shell has room for 4,096 open files from its start, which takes 3 µs.
+  The system had made its table larger while threads were at work, and stopped the
+  shell for 10 to 30 ms each time: at the 45th job in the background, the 109th, the
+  237th and so on. 1,000 jobs of `sleep` now start in 0.16 s (bash: 0.30).
 - Commands that read thousands of small files ask the system less: each file is
   opened once, its end is known from its size, and the room to read it in is
   used again. Over 2,000 files, against v0.0.10: `wc -l` takes 21 ms instead of
