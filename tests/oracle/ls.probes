@@ -111,3 +111,9 @@ mkdir p; printf '%2000s' x > p/a; POSIXLY_CORRECT=1 ls -1 p; echo "[$?]"; rm -r 
 mkdir w; cd w; touch n1 nn2 nnn3 nnnn4 nnnnn5 nnnnnn6 longername; for w in 11 12 18 19 20 26 27 28 32 33 34 80; do echo "$w"; ls -C -w $w; done
 cd w; for w in 18 19 20 26 27 28 32 33 34 80; do echo "$w"; ls -x -w $w; done; for w in 11 12 17 18 19 27 28; do echo "$w"; ls -m -w $w; done
 cd w; COLUMNS=27 ls -C; COLUMNS=28 ls -C; COLUMNS=x ls -C; COLUMNS=0 ls -C
+mkdir u; cd u; touch "$(printf 'a\tb')" "$(printf 'c\nd')" "$(printf 'e\001f')" "$(printf 'g\033h')" "$(printf 'i\177j')" "$(printf 'k\rl')" 'm n' $'\u00e9t\u00e9' $'\u4e2d\u6587' $'z\u200bz' "$(printf 'q\377r')"; ls -N -C -w 40; ls -N -x -w 60; ls -N -m -w 30; ls -N -1; ls -N
+mkdir u; cd u; touch "$(printf 'a\tb')" "$(printf 'c\nd')" "$(printf 'e\001f')" "$(printf 'g\033h')" "$(printf 'i\177j')" "$(printf 'k\rl')" 'm n' $'\u00e9t\u00e9' $'\u4e2d\u6587' $'z\u200bz' "$(printf 'q\377r')"; ls -C -w 40; ls -x -w 60; ls -m -w 30; ls -1
+mkdir u; cd u; touch "$(printf 'a\tb')" "$(printf 'c\nd')" "$(printf 'e\001f')" "$(printf 'g\033h')" "$(printf 'i\177j')" "$(printf 'k\rl')" 'm n' $'\u00e9t\u00e9' $'\u4e2d\u6587' $'z\u200bz' "$(printf 'q\377r')"; ls -q -C -w 40; ls -q -N -C -w 40; ls --show-control-chars -C -w 40; ls --show-control-chars -N -C -w 40
+mkdir u; cd u; touch "$(printf 'a\tb')" "$(printf 'c\nd')" "$(printf 'e\001f')" "$(printf 'g\033h')" "$(printf 'i\177j')" "$(printf 'k\rl')" 'm n' $'\u00e9t\u00e9' $'\u4e2d\u6587' $'z\u200bz' "$(printf 'q\377r')"; for q in literal shell shell-always shell-escape shell-escape-always c c-maybe escape locale clocale; do echo "$q"; ls --quoting-style=$q -C -w 50; done
+cd w; for c in x -1 '' 1 0 99999999999999999999 ' 5' 5x; do echo "$c"; COLUMNS=$c ls -C; COLUMNS=$c ls -m; COLUMNS=$c ls -w 20; done
+cd w; for c in x -1 '' 1 0 3 9; do echo "$c"; TABSIZE=$c ls -C -w 40; done; ls -T x -C; ls -T -1 -C; ls -w -1

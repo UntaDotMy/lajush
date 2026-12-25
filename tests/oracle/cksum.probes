@@ -62,3 +62,9 @@ cksum --quiet words.txt
 cksum --foo
 cksum --debug words.txt 2> /dev/null
 cp words.txt 'x\y'; cksum 'x\y'; cksum -a md5 'x\y'; cksum -a md5 --untagged 'x\y'
+for a in sha2 sha3 blake2b md5 crc sm3 shake128 shake256; do for l in 0 7 8 100 160 224 256 384 512 520 99999999999999999999 x -1 ''; do echo "$a $l"; cksum -a $a -l "$l" words.txt; done; done
+for a in crc crc32b bsd sysv md5 sha1 sha224 sha256 sha384 sha512 sha2 sha3 blake2b sm3 shake128 shake256 foo ''; do echo "$a"; cksum -a "$a" words.txt; cksum -a "$a" --untagged words.txt; cksum -a "$a" --base64 words.txt; cksum -a "$a" -z words.txt | od -c | tail -n 2; done
+cksum -a sha2 -l 256 words.txt > T; cksum -a sha2 -l 512 utf8.txt >> T; cat T; cksum -c T; cksum -a sha2 -c T; cksum -a sha256 -c T; cksum -a sha512 -c T; cksum -a sha224 -c T; cksum -a sha3 -c T; cksum -a sha2 -l 256 -c T
+cksum -a sha2 -l 256 --untagged words.txt > V; cksum -a sha2 -l 512 --untagged utf8.txt >> V; cat V; cksum -a sha2 -c V; cksum -a sha256 -c V; cksum -a sha2 -l 256 -c V; cksum -a sha2 -l 512 -c V
+cksum -a sha256 words.txt | sed 's/SHA256/SHA2-256/' > T; cksum -a sha384 words.txt | sed 's/SHA384/SHA2-384/' >> T; cksum -c T; cksum -a sha2 -c T; cksum -a sha256 -c T
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; cksum -a sha256 x* it* a:* t*b c*d b\\s > S; cat S; cksum -c S; cksum -a md5 --untagged x* it* a:* t*b c*d b\\s > U; cksum -a md5 -c U; cksum -a md5 --base64 x* t*b b\\s | cksum -c

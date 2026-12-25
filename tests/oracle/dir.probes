@@ -21,3 +21,4 @@ dir -F sub
 mkdir e; cd e; touch "$(printf 'a\tb')" "$(printf 'c\nd')" 'x y' "it's"; dir; dir -N; dir -1; dir -C; dir -q; dir -Q; dir -m
 dir e nofile sub
 dir -l --time-style=+ -g -G sub
+mkdir u; cd u; touch "$(printf 'a\tb')" "$(printf 'c\nd')" "$(printf 'e\001f')" "$(printf 'g\033h')" "$(printf 'i\177j')" "$(printf 'k\rl')" 'm n' $'\u00e9t\u00e9' $'\u4e2d\u6587' $'z\u200bz' "$(printf 'q\377r')"; dir -N -w 40; dir -w 40; dir -q -w 40; dir -N -x -w 60; dir --show-control-chars -N

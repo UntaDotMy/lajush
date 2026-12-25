@@ -39,3 +39,7 @@ sed 's/$/\r/' S > R; md5sum -c R
 tr a-f A-F < S > U; md5sum -c U
 sed 's/  / /' S > V; md5sum -c V
 sed 's/^/ /' S > X; md5sum -c X
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; md5sum x* it* a:* a\"* '$x' t*b '~u' '#x' a=* ./words.txt $'\u00e9' c*d b\\s > S; cat S; md5sum -c S; md5sum --tag x* it* a:* t*b b\\s | md5sum -c
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; md5sum x* it* a:* a\"* '$x' t*b c*d b\\s > S; sed 's/^\(\\*\)../\100/' S > B; md5sum -c B; md5sum -c --quiet B
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; md5sum x* it* a:* a\"* '$x' t*b c*d b\\s | sed 's/  /  no/' > S; md5sum -c S; md5sum -c --ignore-missing S; md5sum -c --quiet S
+mkdir 'd e'; (md5sum words.txt | sed 's/words.txt/d e/'; md5sum words.txt | sed 's/words.txt/sub/') > S; md5sum -c S; md5sum nofile 'no file' 'd e' "$(printf 'n\nl')"; md5sum -c 'no file'
