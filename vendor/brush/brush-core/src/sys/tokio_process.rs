@@ -121,7 +121,15 @@ pub(crate) fn exec(command: LaunchRequest) -> std::io::Error {
 
 /// Composes the `std::process::Command` that starts a process.
 fn compose_std_command(command: LaunchRequest) -> std::io::Result<std::process::Command> {
-    let mut cmd = std::process::Command::new(command.program);
+    #[cfg(windows)]
+    let (program, more) =
+        match crate::sys::platform::git::behind(&command.program, command.env.iter()) {
+            Some(git) => (git.program, git.variables),
+            None => (command.program, vec![]),
+        };
+    #[cfg(not(windows))]
+    let program = command.program;
+    let mut cmd = std::process::Command::new(program);
 
     // Override argv[0].
     // NOTE: Not supported on all platforms.
@@ -131,6 +139,8 @@ fn compose_std_command(command: LaunchRequest) -> std::io::Result<std::process::
     cmd.env_clear();
     command.env.check()?;
     cmd.envs(command.env.iter());
+    #[cfg(windows)]
+    cmd.envs(more);
     cmd.ignore_signals(command.ignored_signals);
 
     let mut open_files = command.open_files;
