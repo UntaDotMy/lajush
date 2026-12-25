@@ -11,3 +11,9 @@ pub(super) fn system() -> Option<&'static dyn super::Disk> {
     #[cfg(not(windows))]
     None
 }
+
+/// Lets this thread work only while nobody else wants to.
+pub(super) fn step_back() {
+    #[cfg(windows)]
+    windows::step_back();
+}

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::index::volume::Volume;
-use crate::index::{View, needed};
+use crate::index::{Seen, View, needed};
 
 type Volumes = Mutex<Vec<(u64, Arc<Mutex<Volume>>)>>;
 
@@ -33,14 +33,16 @@ impl Place {
     fn search(&self) -> (Vec<(String, String)>, Vec<String>) {
         let (view, id) = View::on(&Windows, &self.volumes, &self.folder).unwrap();
         let (mut found, mut known) = (Vec::new(), Vec::new());
-        for item in view.folder(id, &self.folder).unwrap().iter().filter(|item| item.kind == Kind::File) {
+        let folder: Seen = view.folder(id, Spot::at(&self.folder)).unwrap();
+        for item in folder.items.iter().filter(|item| item.kind == Kind::File) {
             let name = item.name.to_str().unwrap().to_owned();
             let path = self.folder.join(&name);
             let text = view.text(item.id);
             if text.is_some() {
                 known.push(name.clone());
             }
-            let bytes = text.or_else(|| view.read(&path)).map_or_else(|| fs::read(&path).unwrap(), |text| text.bytes.to_vec());
+            let bytes =
+                text.or_else(|| view.read(folder.spot(item, &path))).map_or_else(|| fs::read(&path).unwrap(), |text| text.bytes.to_vec());
             found.push((name, String::from_utf8(bytes).unwrap()));
         }
         found.sort();
@@ -85,7 +87,7 @@ fn a_folder_is_listed_as_std_does() {
     }
     fs::create_dir(place.folder.join("folder")).unwrap();
     let _ = symlink_file("a", place.folder.join("link"));
-    let (serial, id, items) = Windows.list(&place.folder).unwrap();
+    let Listing { serial, id, items, open } = Windows.list(Spot::at(&place.folder), 0).unwrap();
     assert_eq!(Windows.place(&place.folder), Some((serial, id)));
     let expected: Vec<_> = fs::read_dir(&place.folder)
         .unwrap()
@@ -104,11 +106,49 @@ fn a_folder_is_listed_as_std_does() {
         .collect();
     let names: Vec<_> = items.iter().map(|item| (item.name.clone(), item.kind)).collect();
     assert_eq!(names, expected);
-    let one = items.iter().find(|item| item.name == "漢字.txt").unwrap();
-    assert_eq!(Windows.read(&place.folder.join("漢字.txt"), 100), Some((serial, one.id, "漢字.txt".into())));
-    let empty = place.folder.join("folder");
-    assert_eq!(Windows.list(&empty).unwrap().2.len(), 0);
-    assert!(Windows.list(&place.folder.join("none")).is_none() && Windows.list(&place.folder.join("a")).is_none());
+    let folder = open.unwrap();
+    // @param name: something in the folder. @returns where it is, with and without the open folder.
+    let ways = |name: &str| {
+        let path = place.folder.join(name);
+        let id = items.iter().find(|item| item.name == *name).map_or(0, |item| item.id);
+        (path, id)
+    };
+    for name in ["漢字.txt", "ä ö", "Z", "file 7 with a long name"] {
+        let (path, id) = ways(name);
+        let text = if name.starts_with("file") { "" } else { name };
+        let expected = Some((serial, id, text.as_bytes().into()));
+        assert_eq!(Windows.read(Spot::at(&path), 0, 100), expected, "{name}");
+        assert_eq!(Windows.read(Spot { path: &path, listed: Some((&folder, id)) }, serial, 100), expected, "{name}");
+    }
+    for (name, is_folder) in [("folder", true), ("none", false), ("a", false)] {
+        let (path, id) = ways(name);
+        for spot in [Spot::at(&path), Spot { path: &path, listed: Some((&folder, id)) }] {
+            let listing = Windows.list(spot, serial);
+            assert_eq!(
+                listing.map(|listing| (listing.serial, listing.id, listing.items.len())),
+                is_folder.then_some((serial, id, 0)),
+                "{name}"
+            );
+            assert_eq!(Windows.read(spot, serial, 100).is_some(), name == "a", "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_file_is_read_whole_however_long_it_is() {
+    let Some(place) = Place::new("long") else { return };
+    let folder = Windows.list(Spot::at(&place.folder), 0).unwrap().open.unwrap();
+    let path = place.folder.join("a");
+    let text: Vec<u8> = (0..3 * ROOM + 5).map(|n| (n % 251) as u8).collect();
+    for len in [0, 1, ROOM - 1, ROOM, ROOM + 1, 2 * ROOM, 3 * ROOM + 5] {
+        fs::write(&path, &text[..len]).unwrap();
+        for spot in [Spot::at(&path), Spot { path: &path, listed: Some((&folder, 1)) }] {
+            // @param most: so much may be read.
+            let read = |most: usize| Windows.read(spot, 1, most).map(|(_, _, bytes)| bytes);
+            assert_eq!(read(len).as_deref(), Some(&text[..len]), "{len}");
+            assert!(len == 0 || read(len - 1).is_none(), "{len}");
+        }
+    }
 }
 
 #[test]
@@ -117,8 +157,8 @@ fn a_file_that_somebody_uses_is_not_kept() {
     place.write("a", "text");
     let path = place.folder.join("a");
     // @returns whether it can be kept.
-    let is_kept = || Windows.read(&path, 100).is_some();
-    assert!(is_kept() && Windows.read(&path, 3).is_none() && Windows.read(&place.folder, 100).is_none());
+    let is_kept = || Windows.read(Spot::at(&path), 0, 100).is_some();
+    assert!(is_kept() && Windows.read(Spot::at(&path), 0, 3).is_none() && Windows.read(Spot::at(&place.folder), 0, 100).is_none());
     let reader = File::open(&path).unwrap();
     assert!(!is_kept());
     drop(reader);
@@ -246,10 +286,11 @@ fn nothing_old_is_seen_while_others_write() {
             place.write(&name, &turn.to_string());
             let _ = fs::remove_file(place.folder.join(&gone));
             let (view, id) = View::on(&Windows, &place.volumes, &place.folder).unwrap();
-            let folder = view.folder(id, &place.folder).unwrap();
-            assert!(folder.iter().all(|item| item.name != *gone), "{gone} is gone, {turn}");
-            let own = folder.iter().find(|item| item.name == *name).unwrap_or_else(|| panic!("{name} is there, {turn}"));
-            let text = view.text(own.id).or_else(|| view.read(&place.folder.join(&name)));
+            let folder = view.folder(id, Spot::at(&place.folder)).unwrap();
+            assert!(folder.items.iter().all(|item| item.name != *gone), "{gone} is gone, {turn}");
+            let own = folder.items.iter().find(|item| item.name == *name).unwrap_or_else(|| panic!("{name} is there, {turn}"));
+            let path = place.folder.join(&name);
+            let text = view.text(own.id).or_else(|| view.read(folder.spot(own, &path)));
             if let Some(text) = text {
                 assert_eq!(*text.bytes, *turn.to_string().as_bytes(), "{name}");
             }
@@ -262,8 +303,9 @@ fn nothing_old_is_seen_while_others_write() {
 fn a_long_text_is_told_without_being_read() {
     let Some(place) = Place::new("sign") else { return };
     place.write("a", &"some words in many lines\n".repeat(10_000));
-    let (_, _, bytes) = Windows.read(&place.folder.join("a"), 1 << 20).unwrap();
+    let (_, _, bytes) = Windows.read(Spot::at(&place.folder.join("a")), 0, 1 << 20).unwrap();
     let text = crate::index::Text::new(bytes);
+    text.sign();
     // @param pattern: what is looked for.
     let holds = |pattern: &str| text.may_hold(&needed(&regex_syntax::parse(pattern).unwrap()).unwrap());
     assert!(holds("many lines") && !holds("needle"));

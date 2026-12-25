@@ -20,7 +20,7 @@ use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, named_stream
 use crate::fnmatch::fnmatch;
 use crate::getopt::{Item, Spec, argmatch, scan_with_origins};
 use crate::gnu_regex::{self, Syntax};
-use crate::index::{self, Kept, Kind as Listed, Text, View};
+use crate::index::{self, Kept, Kind as Listed, Seen, Spot, Text, View};
 use crate::input::{Room, Source};
 use crate::line_search::{Hits, LineSearch, Way, lines_in};
 use crate::pcre::{self, Pcre};
@@ -849,7 +849,7 @@ impl<'a, W: Write> Search<'a, W> {
         match (is_dir, self.o.recursive) {
             (true, Some(_)) => {
                 let view = View::of(path);
-                self.walk(path, name, view.as_ref().map(|(view, id)| (view, *id)), &mut Vec::new())
+                self.walk(path, name, view.as_ref().map(|(view, id)| (view, *id, Spot::at(path))), &mut Vec::new())
             }
             (true, None) => {
                 self.fail(name, "Is a directory");
@@ -860,8 +860,14 @@ impl<'a, W: Write> Search<'a, W> {
     }
 
     /// Searches the files under a directory in the order it lists them. @param dir: the directory. @param shown: how it is shown.
-    /// @param view: what is known, and the directory's number there. @param inside: for -R, the directories being walked; a link back to one is a loop.
-    fn walk(&mut self, dir: &Path, shown: &str, view: Option<(&Arc<View>, index::Id)>, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
+    /// @param known: what is known, with the directory's number there and where it is listed. @param inside: for -R, the directories being walked; a link back to one is a loop.
+    fn walk(
+        &mut self,
+        dir: &Path,
+        shown: &str,
+        known: Option<(&Arc<View>, index::Id, Spot<'_>)>,
+        inside: &mut Vec<PathBuf>,
+    ) -> Result<(), Failure> {
         let follow = self.o.recursive == Some(true);
         let depth = inside.len();
         if follow && let Ok(real) = std::fs::canonicalize(dir) {
@@ -871,11 +877,11 @@ impl<'a, W: Write> Search<'a, W> {
             }
             inside.push(real);
         }
-        if let Some((view, id)) = view
-            && let Some(folder) = view.folder(id, dir)
+        if let Some((view, id, spot)) = known
+            && let Some(folder) = view.folder(id, spot)
         {
-            for item in folder.iter() {
-                self.listed(dir, shown, view, item, inside)?;
+            for item in folder.items.iter() {
+                self.listed(dir, shown, (view, &folder), item, inside)?;
                 if self.quit {
                     break;
                 }
@@ -940,8 +946,15 @@ impl<'a, W: Write> Search<'a, W> {
     }
 
     /// Searches what a directory is known to hold, as [`Search::entry`] does; a file that is known to hold nothing of what is looked for is passed over.
-    /// @param dir: the directory. @param shown: how it is shown. @param view: what is known. @param item: the entry. @param inside: as for [`Search::walk`].
-    fn listed(&mut self, dir: &Path, shown: &str, view: &Arc<View>, item: &index::Item, inside: &mut Vec<PathBuf>) -> Result<(), Failure> {
+    /// @param dir: the directory. @param shown: how it is shown. @param view: what is known, and the directory there. @param item: the entry. @param inside: as for [`Search::walk`].
+    fn listed(
+        &mut self,
+        dir: &Path,
+        shown: &str,
+        (view, folder): (&Arc<View>, &Seen),
+        item: &index::Item,
+        inside: &mut Vec<PathBuf>,
+    ) -> Result<(), Failure> {
         crate::stop::check();
         let is_dir = match item.kind {
             Listed::File => false,
@@ -958,14 +971,14 @@ impl<'a, W: Write> Search<'a, W> {
         }
         if is_dir {
             let (path, child) = (dir.join(&item.name), child_name(shown, &name));
-            return stack::with_room(|| self.walk(&path, &child, Some((view, item.id)), inside));
+            return stack::with_room(|| self.walk(&path, &child, Some((view, item.id, folder.spot(item, &path))), inside));
         }
         let text = view.text(item.id);
         let is_silent = !self.o.invert && !matches!(self.o.mode, Mode::Count | Mode::FilesWithout);
         if is_silent && text.as_ref().is_some_and(|text| self.m.is_absent(text)) {
             return Ok(());
         }
-        self.next(&dir.join(&item.name), &child_name(shown, &name), Some(Kept::new(Arc::clone(view), text)))
+        self.next(&dir.join(&item.name), &child_name(shown, &name), Some(Kept::new(Arc::clone(view), text, folder, item)))
     }
 
     /// Searches what was opened, or tells why it was not. @param source: the file. @param name: shown name.

@@ -35,20 +35,21 @@ impl Disk for Fake {
         Some(Box::new(Fake(self.0)))
     }
 
-    /// @param folder: which.
-    fn list(&self, folder: &Path) -> Option<(u64, Id, Folder)> {
+    /// @param folder: which. @param serial: the volume.
+    fn list(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
         let mut told = locked(self.0);
         told.lists += 1;
-        let (id, items) = told.folders.get(folder)?;
-        Some((7, *id, items.iter().map(|(name, id, kind)| Item { name: (*name).into(), id: *id, kind: *kind }).collect()))
+        let (id, items) = told.folders.get(folder.path)?;
+        let items = items.iter().map(|(name, id, kind)| Item { name: (*name).into(), id: *id, kind: *kind }).collect();
+        Some(Listing { serial, id: *id, items, open: None })
     }
 
-    /// @param file: which. @param most: how long it may be.
-    fn read(&self, file: &Path, most: usize) -> Option<(u64, Id, Vec<u8>)> {
+    /// @param file: which. @param serial: the volume. @param most: how long it may be.
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Box<[u8]>)> {
         let mut told = locked(self.0);
         told.reads += 1;
-        let (id, text) = told.files.get(file).filter(|(_, text)| text.len() <= most)?;
-        Some((7, *id, text.as_bytes().to_vec()))
+        let (id, text) = told.files.get(file.path).filter(|(_, text)| text.len() <= most)?;
+        Some((serial, *id, text.as_bytes().into()))
     }
 }
 
@@ -81,13 +82,13 @@ fn search(disk: &'static Fake, volumes: &Volumes, meanwhile: impl FnOnce()) -> (
     };
     let before = asked();
     let (view, id) = View::on(disk, volumes, Path::new("/a")).unwrap();
-    let folder = view.folder(id, Path::new("/a")).unwrap();
+    let folder = view.folder(id, Spot::at(Path::new("/a"))).unwrap();
     // @param item: a file.
     let text = |item: &Item| {
-        let text = view.text(item.id).or_else(|| view.read(&Path::new("/a").join(&item.name)));
+        let text = view.text(item.id).or_else(|| view.read(Spot::at(&Path::new("/a").join(&item.name))));
         String::from_utf8(text.unwrap().bytes.to_vec()).unwrap()
     };
-    let texts = folder.iter().map(text).collect();
+    let texts = folder.items.iter().map(text).collect();
     meanwhile();
     drop(view);
     let after = asked();
@@ -120,7 +121,9 @@ fn the_disk_is_asked_once_and_again_for_what_changed() {
     tell(disk, 1, 0, reason::RIGHTS);
     assert_eq!(search(disk, &volumes, || ()), (texts.clone(), 1, 0));
     tell(disk, 12, 1, reason::RIGHTS);
-    assert_eq!(search(disk, &volumes, || ()), (texts, 0, 1));
+    assert_eq!(search(disk, &volumes, || ()), (texts.clone(), 0, 1));
+    tell(disk, 12, 1, reason::RENAMED);
+    assert_eq!(search(disk, &volumes, || ()), (texts, 1, 1));
 }
 
 /// Nor where another search, begun and ended within, is the first to hear of it.
@@ -139,7 +142,7 @@ fn what_changes_while_it_is_searched_is_not_kept() {
     assert_eq!(search(disk, &volumes, || ()), (texts.clone(), 0, 1));
     let (view, id) = View::on(disk, &volumes, Path::new("/a")).unwrap();
     other();
-    view.folder(id, Path::new("/a")).unwrap();
+    view.folder(id, Spot::at(Path::new("/a"))).unwrap();
     drop(view);
     assert_eq!(search(disk, &volumes, || ()), (texts.clone(), 0, 0));
     tell(disk, 9, 9, reason::NAMES);
@@ -165,6 +168,17 @@ fn all_is_forgotten_where_the_journal_cannot_tell() {
 }
 
 #[test]
+fn what_a_search_kept_is_signed_after_it() {
+    let (disk, volumes) = new();
+    search(disk, &volumes, || ());
+    // @returns how many texts are not signed.
+    let left = || locked(&locked(&volumes)[0].1).unsigned().len();
+    assert_eq!(left(), 2);
+    sign(&volumes);
+    assert_eq!(left(), 0);
+}
+
+#[test]
 fn what_nobody_asks_for_is_forgotten() {
     let (disk, volumes) = new();
     search(disk, &volumes, || ());
@@ -178,7 +192,15 @@ fn what_nobody_asks_for_is_forgotten() {
 
 #[test]
 fn a_text_without_what_is_needed_is_told() {
-    let text = Text::new(b"The Quick brown fox\njumps over".to_vec());
+    // @param bytes: what it holds. @param is_signed: whether there was time to sign it.
+    let text = |bytes: &[u8], is_signed: bool| {
+        let text = Text::new(bytes.into());
+        if is_signed {
+            text.sign();
+        }
+        text
+    };
+    let quick = text(b"The Quick brown fox\njumps over", true);
     // @param pattern: a pattern. @returns what each match holds.
     let needs = |pattern: &str| needed(&regex_syntax::parse(pattern).unwrap());
     let cases = [
@@ -201,11 +223,12 @@ fn a_text_without_what_is_needed_is_told() {
         ("", None),
     ];
     for (pattern, may) in cases {
-        assert_eq!(needs(pattern).map(|strings| text.may_hold(&strings)), may, "{pattern}");
+        assert_eq!(needs(pattern).map(|strings| quick.may_hold(&strings)), may, "{pattern}");
     }
     assert_eq!(needs("ab.cdef.ghijk"), Some(vec![b"ghijk".to_vec()]));
-    assert!(!Text::new(b"ab".to_vec()).may_hold(&[b"abc".to_vec()]));
-    assert!(!Text::new(Vec::new()).may_hold(&[b"abc".to_vec()]));
+    for bytes in [&b"ab"[..], b""] {
+        assert!(!text(bytes, true).may_hold(&[b"abc".to_vec()]) && text(bytes, false).may_hold(&[b"abc".to_vec()]));
+    }
 }
 
 #[test]
@@ -215,7 +238,7 @@ fn no_more_is_kept_than_there_is_room_for() {
     for id in 0..count as Id {
         let (start, known) = volume.begin().unwrap();
         drop(known);
-        let text = Text::new(vec![b'a'; LARGE]);
+        let text = Text::new(vec![b'a'; LARGE].into());
         text.used.store(start, Relaxed);
         volume.end(start, Fresh { folders: Vec::new(), texts: vec![(id, Arc::new(text))] });
     }

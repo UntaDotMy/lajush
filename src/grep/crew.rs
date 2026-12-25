@@ -14,7 +14,7 @@ use brush_core::extensions::ShellExtensions;
 
 use super::{Failure, Globs, Matcher, Mode, Options, Said, Search, open_input, write_failed};
 use crate::desk::{Desk, Page, Sheet};
-use crate::index::{Kept, View};
+use crate::index::{Kept, Spot, View};
 use crate::stop::{Here, Watched, caught, check};
 use crate::text_out::TextOut;
 
@@ -239,7 +239,7 @@ pub(super) fn search<SE: ShellExtensions>(
                 None => {
                     let here = context.absolute_path(".");
                     let view = View::of(&here);
-                    walker.walk(&here, "", view.as_ref().map(|(view, id)| (view, *id)), &mut Vec::new()).is_ok()
+                    walker.walk(&here, "", view.as_ref().map(|(view, id)| (view, *id, Spot::at(&here))), &mut Vec::new()).is_ok()
                 }
                 Some(files) => files.iter().all(|file| match open_input(context, file) {
                     Some(mut input) => {

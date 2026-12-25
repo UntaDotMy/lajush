@@ -15,10 +15,12 @@ const NAMES: usize = 1 << 17;
 /// The reasons for a record of the change journal, as Windows numbers them, for which something kept may be wrong.
 pub(super) mod reason {
     /// Written over, made longer, made shorter.
+    #[cfg(any(windows, test))]
     pub(crate) const TEXT: u32 = 0x1 | 0x2 | 0x4;
     pub(crate) const MADE: u32 = 0x100;
     pub(crate) const REMOVED: u32 = 0x200;
     /// Who may read it.
+    #[cfg(any(windows, test))]
     pub(crate) const RIGHTS: u32 = 0x800;
     /// From one name, and to another.
     pub(crate) const RENAMED: u32 = 0x1000 | 0x2000;
@@ -113,6 +115,11 @@ impl Volume {
         }
     }
 
+    /// The texts that were kept without the time to sign them.
+    pub(super) fn unsigned(&self) -> Vec<Arc<Text>> {
+        self.known.texts.values().filter(|text| text.sign.get().is_none()).map(Arc::clone).collect()
+    }
+
     /// Reads the journal, and forgets what it says is no longer so.
     fn sync(&mut self) {
         self.time += 1;
@@ -126,6 +133,7 @@ impl Volume {
         }
     }
 
+    /// Forgets what a change is about. A file that was read by its name in an open folder is kept under the number that the folder gave for the name, so one that lost its name is forgotten too: another may have had it by then.
     /// @param change: what the journal says.
     fn change(&mut self, change: Change) {
         // @param reasons: some of them.
@@ -136,9 +144,7 @@ impl Volume {
                 (Arc::make_mut(&mut self.known).folders, self.names) = (HashMap::default(), 0);
             }
         }
-        if is_for(reason::TEXT | reason::REMOVED | reason::RIGHTS | reason::LINK) {
-            self.forget(change.id);
-        }
+        self.forget(change.id);
         if is_for(reason::MADE | reason::REMOVED | reason::RENAMED | reason::LINK) {
             self.forget(change.parent);
         }

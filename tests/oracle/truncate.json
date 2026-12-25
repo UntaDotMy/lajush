@@ -3,7 +3,7 @@
     "version": "truncate (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/truncate",
     "locale": "C.UTF-8",
-    "commit": "041e8f417ad2dbf242ac7b515fc0a759a0fe4c21"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
