@@ -269,3 +269,4 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "same $i"; echo 'same 1'; done > E;
 printf '%s\n' 1234567890123456789012345678901234567890 1234567890123456789012345678901234567891 -1234567890123456789012345678901234567890 1234567890123456789012345678901234567890.5 0.00000000000000000000000000000000000000001 0 -0 +1 1 > G; sort -n G; sort -g G; sort -rn G; sort -un G; sort -h G; sort -V G
 printf '%s\n' exactly-15-bytes exactly-15-byte exactly-15-byt exactly-15-bytes-and-more exactly-15-bytes-and-mor exactly-15-bytes-and-moreover > F; sort F F; sort -r F F; sort -u F F; sort -f F F; sort -k1.3 F F; sort -k1.1,1.15 F F; sort -k1.1,1.15 -s -r F F
 sort -c E; echo $?; sort E | sort -c; echo $?; sort -C E; echo $?; sort -cu E; echo $?
+sort a:b; sort --files0-from=a:b; sort -o no:dir/x words.txt

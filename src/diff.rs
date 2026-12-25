@@ -324,7 +324,7 @@ fn regex(patterns: &[String], chars: Chars) -> Result<Option<Regex>, Stop> {
     let mut one = None;
     for pattern in patterns {
         let parsed = gnu_regex::parse(pattern, Syntax::Basic, false, chars, &mut Vec::new());
-        let parsed = parsed.map_err(|e| Stop::Fatal(format!("{}: {e}", crate::ls::quotef(pattern))))?;
+        let parsed = parsed.map_err(|e| Stop::Fatal(format!("{}: {e}", crate::ls::shell_escaped(pattern))))?;
         one = Some((parsed, pattern.clone()));
     }
     if patterns.len() > 1 {

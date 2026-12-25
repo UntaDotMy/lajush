@@ -20,3 +20,4 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; : > 'a b'; : > $'c\td'; :
 # Options that are not known
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df --no /proc; r df --a /proc; r df --s /proc; r df --p /proc; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r df -Z .; r df --t .; r df -B; r df -B0 .; r df -Bx .; r df -B1x .; r df --block-size=1x; r df -B 99999999999999999999; r df --total=1; r df -t; r df --type; cd ../..; rm -rf t
+df a:b

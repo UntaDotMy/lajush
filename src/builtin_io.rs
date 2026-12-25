@@ -412,11 +412,17 @@ pub(crate) fn quote(name: &str) -> String {
 }
 
 /// A name as GNU's tools show it where quotes are optional: bare unless the shell would read it differently.
-/// On Windows a backslash alone, which stands between names there, does not call for quotes. @param name: the name.
+/// On Windows a backslash alone, which stands between names there, does not call for quotes, nor does the colon behind a drive. @param name: the name.
 pub(crate) fn maybe_quote(name: &str) -> String {
     let shown = crate::ls::quotef(name);
-    let is_path = cfg!(windows) && shown.len() > name.len() && crate::ls::quotef(&name.replace('\\', "/")).len() == name.len();
-    if is_path { name.to_owned() } else { shown }
+    if cfg!(windows) && shown.len() > name.len() {
+        let path = name.replace('\\', "/");
+        let path = path.strip_prefix(|drive: char| drive.is_ascii_alphabetic()).and_then(|path| path.strip_prefix(':')).unwrap_or(&path);
+        if !path.is_empty() && crate::ls::quotef(path) == path {
+            return name.to_owned();
+        }
+    }
+    shown
 }
 
 /// Fills a block; returns how much there was. @param from: what to read. @param block: where the bytes go.
@@ -763,6 +769,7 @@ mod tests {
             (r"C:\x\y.rs", if cfg!(windows) { r"C:\x\y.rs" } else { r"'C:\x\y.rs'" }),
             (r"a b\c", r"'a b\c'"),
             ("a b", "'a b'"),
+            ("a:b", "'a:b'"),
             ("a$b", "'a$b'"),
             ("it's", "\"it's\""),
             ("~x", "'~x'"),

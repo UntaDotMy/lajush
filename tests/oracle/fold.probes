@@ -77,3 +77,4 @@ printf '\346\227\245\346\234\254\350\252\236\n' | fold -c -w 2
 printf '\346\227\245\346\234\254\350\252\236\n' | fold -b -w 3
 printf 'e\314\201e\314\201e\314\201\n' | fold -w 2 | od -c
 printf 'a bcdef gh ijklmnopq\n' | fold -sw 5
+fold a:b

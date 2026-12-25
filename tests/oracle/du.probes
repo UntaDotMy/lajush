@@ -25,3 +25,4 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e d/g; printf 
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du --time=no d; r du --time=m d; r du --time=a -s --time-style=+x -b d/a; r du --time --time-style=no d; r du --time-style=no -b d/a; r du --time=status --time-style=+y -b d/a; TIME_STYLE=no r du --time d; TIME_STYLE=locale TZ=UTC0 r du --time=mtime -b d/a; cd ../..; rm -rf t
 # Options that are not known
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d/e d/g; printf %0100d 0 > d/a; printf %02000d 0 > d/e/b; printf 1 > d/g/c; printf %030d 0 > d/g/.h; r du -Z d; r du -b --no d/a; r du --a d; r du --s d; r du -B; r du -B0 d; r du -Bx d; r du -B1x d; r du --block-size=1x d; r du -B 99999999999999999999 d; r du --block-size=9Z d; r du --max-depth; r du --total=1 d; cd ../..; rm -rf t
+du a:b

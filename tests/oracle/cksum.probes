@@ -68,3 +68,4 @@ cksum -a sha2 -l 256 words.txt > T; cksum -a sha2 -l 512 utf8.txt >> T; cat T; c
 cksum -a sha2 -l 256 --untagged words.txt > V; cksum -a sha2 -l 512 --untagged utf8.txt >> V; cat V; cksum -a sha2 -c V; cksum -a sha256 -c V; cksum -a sha2 -l 256 -c V; cksum -a sha2 -l 512 -c V
 cksum -a sha256 words.txt | sed 's/SHA256/SHA2-256/' > T; cksum -a sha384 words.txt | sed 's/SHA384/SHA2-384/' >> T; cksum -c T; cksum -a sha2 -c T; cksum -a sha256 -c T
 cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; cksum -a sha256 x* it* a:* t*b c*d b\\s > S; cat S; cksum -c S; cksum -a md5 --untagged x* it* a:* t*b c*d b\\s > U; cksum -a md5 -c U; cksum -a md5 --base64 x* t*b b\\s | cksum -c
+cksum a:b

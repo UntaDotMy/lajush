@@ -130,6 +130,20 @@ struct Options {
     is_strict: bool,
 }
 
+/// How many bits a digest is to have; more than a number can hold are the most there are. @param text: as it is written.
+fn bits_of(text: &str) -> Result<usize, Refusal> {
+    let number = text.trim_start();
+    let digits = number.trim_start_matches(['+', '-']);
+    if digits.is_empty() || number.len() - digits.len() > 1 || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return Err(Refusal::Wrong(format!("invalid length: {}", gnu_quote(text))));
+    }
+    let bits = digits.parse().unwrap_or(usize::MAX);
+    if number.starts_with('-') && bits > 0 {
+        return Err(Refusal::Wrong(format!("invalid length: {}: Value too large for defined data type", gnu_quote(text))));
+    }
+    Ok(bits)
+}
+
 /// Why a command line is not run.
 enum Refusal {
     /// Something is wrong; the message.
@@ -216,13 +230,9 @@ impl Options {
             }
             "l" | "length" => {
                 let text = value.unwrap_or_default();
-                let bits = text.trim_start().trim_start_matches('+').parse::<usize>();
-                let bits = bits.map_err(|_| Refusal::Wrong(format!("invalid length: {}", gnu_quote(&text))))?;
+                self.length = Some((bits_of(&text)?, text));
                 if self.tool == "b2sum" {
-                    self.length = Some((bits, text));
                     self.fits_blake(io)?;
-                } else {
-                    self.length = Some((bits, text));
                 }
             }
             "base64" => self.is_base64 = true,
@@ -251,10 +261,10 @@ impl Options {
     /// Whether the length is one that BLAKE2b has. @param io: the command's streams, for the first of two messages.
     fn fits_blake(&self, io: &mut Io) -> Result<(), Refusal> {
         let Some((bits, text)) = &self.length else { return Ok(()) };
-        let why = if !bits.is_multiple_of(8) {
-            "length is not a multiple of 8".to_owned()
-        } else if *bits > LONGEST {
+        let why = if *bits > LONGEST {
             format!("maximum digest length for 'BLAKE2b' is {LONGEST} bits")
+        } else if !bits.is_multiple_of(8) {
+            "length is not a multiple of 8".to_owned()
         } else {
             return Ok(());
         };
@@ -319,9 +329,8 @@ impl Options {
             };
         };
         match self.kind {
-            _ if !bits.is_multiple_of(8) => self.fits_blake(io),
             Kind::Blake2b => self.fits_blake(io),
-            Kind::Sha2 | Kind::Sha3 if matches!(bits, 224 | 256 | 384 | 512) => Ok(()),
+            Kind::Sha2 | Kind::Sha3 if hash::LENGTHS.contains(bits) => Ok(()),
             Kind::Sha2 | Kind::Sha3 => {
                 io.complain(self.tool, &format!("invalid length: {}", gnu_quote(text)));
                 let name = if self.kind == Kind::Sha2 { "SHA2" } else { "SHA3" };

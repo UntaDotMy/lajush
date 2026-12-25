@@ -120,3 +120,4 @@ cd w; for c in x -1 '' 1 0 3 9; do echo "$c"; TABSIZE=$c ls -C -w 40; done; ls -
 cd w; for n in 010 0x1e 0X1E 0b101 08 0x +20 -0 0 18446744073709551615 9223372036854775808 9223372036854775807; do echo "$n"; ls -C -w "$n"; ls -m -w "$n"; COLUMNS=$n ls -x; ls -C -T "$n"; TABSIZE=$n ls -C; done
 cd sub; for q in lit literal foo shell-e shell shell-escape-always loc c '' e; do echo "$q"; QUOTING_STYLE=$q ls -a; QUOTING_STYLE=$q ls -Q; done
 mkdir u; cd u; touch a bb ccc "$(printf 'd\te')" 'f g' "$(printf 'h\001')"; ls --sort=width | cat -v; ls -N --sort=width -C | cat -v; ls -r --sort=width -Q | cat -v
+ls a:b; mkdir c:d; touch c:d/e; ls c:d; ls -R c:d; ls -l c:d/nofile

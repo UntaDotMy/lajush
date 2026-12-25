@@ -6,11 +6,14 @@ use base64::Engine;
 use brush_core::rawbytes;
 
 use super::crew::{self, Job};
-use super::hash::{Kind, LONGEST, Sum};
+use super::hash::{Kind, LENGTHS, LONGEST, Sum};
 use super::{ALGORITHMS, Options};
 use crate::builtin_io::maybe_quote;
 use crate::text::Stop;
 use crate::tool::Io;
+
+/// SHA-2's name where its length stands behind a `-`.
+const SHA2: &[u8] = b"SHA2";
 
 /// Bytes as hexadecimal digits. @param bytes: those.
 pub(super) fn hex(bytes: &[u8]) -> String {
@@ -18,7 +21,7 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().flat_map(|byte| [byte >> 4, byte & 15]).map(|half| char::from(DIGITS[usize::from(half)])).collect()
 }
 
-/// Whether a name has characters that a line cannot hold as they are. @param name: the name.
+/// Whether a name has characters that a line with a digest cannot hold as they are. @param name: the name.
 pub(super) fn is_odd(name: &[u8]) -> bool {
     memchr::memchr3(b'\\', b'\n', b'\r', name).is_some()
 }
@@ -78,6 +81,8 @@ struct Reader<'a> {
     bits: usize,
     /// Whether the name stands right behind one space, as BSD's programs have it; told by the first such line.
     is_reversed: Option<bool>,
+    /// Which of SHA-2's lengths the first line has that writes it without a `-`: all others of that kind are to have it too.
+    sha2: Option<usize>,
 }
 
 impl Reader<'_> {
@@ -90,8 +95,8 @@ impl Reader<'_> {
         }
         let is_cksum = self.o.tool == "cksum";
         if is_cksum && !self.o.is_named {
-            self.kind = ALGORITHMS.iter().map(|(_, kind)| *kind).filter(|kind| *kind != Kind::Sha2).find(|kind| {
-                let tag = kind.tag(0).as_bytes();
+            self.kind = ALGORITHMS.iter().map(|(_, kind)| *kind).find(|kind| {
+                let tag = if *kind == Kind::Sha2 { SHA2 } else { kind.tag(0).as_bytes() };
                 rest.strip_prefix(tag).is_some_and(|rest| matches!(rest.first(), Some(b' ' | b'(' | b'-')))
             })?;
             if self.kind.is_short() {
@@ -99,7 +104,8 @@ impl Reader<'_> {
             }
             self.bits = self.kind.bits();
         }
-        let (digest, name) = match rest.strip_prefix(self.kind.tag(self.bits).as_bytes()) {
+        let behind_tag = if self.kind == Kind::Sha2 { self.behind_sha2(rest)? } else { rest.strip_prefix(self.kind.tag(self.bits).as_bytes()) };
+        let (digest, name) = match behind_tag {
             Some(rest) => self.tagged(rest)?,
             None => self.plain(rest)?,
         };
@@ -108,14 +114,25 @@ impl Reader<'_> {
         Some(Line { digest, job: Job { name, kind: self.kind, bits: self.bits } })
     }
 
+    /// What stands behind SHA-2's name in a line, `SHA2` or a `SHA256`, if that begins with it; nothing at all if it is not the one of the lines before. @param line: the line.
+    fn behind_sha2<'l>(&mut self, line: &'l [u8]) -> Option<Option<&'l [u8]>> {
+        // @param bits: a length.
+        let behind = |bits: &usize| line.strip_prefix(Kind::Sha2.tag(*bits).as_bytes()).map(|rest| (*bits, rest));
+        let Some((bits, rest)) = LENGTHS.iter().find_map(behind) else { return Some(line.strip_prefix(SHA2)) };
+        self.bits = bits;
+        (*self.sha2.get_or_insert(bits) == bits).then_some(Some(rest))
+    }
+
     /// The digest and the name in a line that names the kind first. @param rest: what comes behind that.
     fn tagged<'l>(&mut self, mut rest: &'l [u8]) -> Option<(Vec<u8>, &'l [u8])> {
         if self.kind.has_lengths() {
-            self.bits = self.kind.bits();
+            if self.kind != Kind::Sha2 {
+                self.bits = self.kind.bits();
+            }
             if let Some(length) = rest.strip_prefix(b"-") {
                 let digits = length.iter().take_while(|byte| byte.is_ascii_digit()).count();
                 self.bits = std::str::from_utf8(&length[..digits]).ok()?.parse().ok()?;
-                if self.bits == 0 || self.bits > LONGEST || !self.bits.is_multiple_of(8) {
+                if !self.has_length() {
                     return None;
                 }
                 rest = &length[digits..];
@@ -133,10 +150,10 @@ impl Reader<'_> {
         let (digest, rest) = rest.split_at(digits);
         if self.kind.has_lengths() {
             let digits = digest.iter().take_while(|byte| byte.is_ascii_hexdigit()).count();
-            if digits < 2 || !digits.is_multiple_of(2) || digits * 4 > LONGEST {
+            self.bits = digits * 4;
+            if !self.has_length() {
                 return None;
             }
-            self.bits = digits * 4;
         }
         let (digest, rest) = (self.bytes(digest)?, rest.get(1..)?);
         let is_marked = rest.len() != 1 && matches!(rest.first(), Some(b' ' | b'*'));
@@ -145,6 +162,14 @@ impl Reader<'_> {
         }
         let is_reversed = *self.is_reversed.get_or_insert(!is_marked);
         Some((digest, if is_reversed { rest } else { &rest[1..] }))
+    }
+
+    /// Whether the kind has the length that a line says.
+    fn has_length(&self) -> bool {
+        match self.kind {
+            Kind::Sha2 | Kind::Sha3 => LENGTHS.contains(&self.bits),
+            _ => (1..=LONGEST).contains(&self.bits) && self.bits.is_multiple_of(8),
+        }
     }
 
     /// A digest's bytes, if it is one of the length wanted; what could be either is base64 to `cksum`. @param text: as it is written.
@@ -173,7 +198,7 @@ struct Counts {
 
 /// Checks what files say of others. @param io: the command's streams. @param o: its options. @param names: the files. @returns the status.
 pub(super) fn files(io: &mut Io, o: &Options, names: &[String]) -> Result<u8, Stop> {
-    let mut reader = Reader { o, kind: o.kind, bits: o.bits(), is_reversed: None };
+    let mut reader = Reader { o, kind: o.kind, bits: o.bits(), is_reversed: None, sha2: None };
     let mut status = 0;
     for name in names {
         if !file(io, &mut reader, name)? {
@@ -255,12 +280,7 @@ fn check(io: &mut Io, o: &Options, lines: Vec<Line>, counts: &mut Counts) -> Res
             }
         };
         if !o.only_status {
-            let name = rawbytes::encode(&job.name);
-            let is_odd = is_odd(&name);
-            if is_odd {
-                io.out.write_all(b"\\")?;
-            }
-            write_name(&mut io.out, &name, is_odd)?;
+            io.out.write_all(&rawbytes::encode(&maybe_quote(&job.name)))?;
             writeln!(io.out, ": {verdict}")?;
         }
         Ok(())

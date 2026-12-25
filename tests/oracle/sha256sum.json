@@ -3,7 +3,7 @@
     "version": "sha256sum (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sha256sum",
     "locale": "C.UTF-8",
-    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
   },
   "cases": [
     {
@@ -251,6 +251,30 @@
       "stdout": "words.txt: OK\nutf8.txt: OK\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x y'; cp words.txt \"it's\"; cp words.txt 'a:b'; cp words.txt 'a\"b'; cp words.txt '$x'; cp words.txt \"$(printf 't\\tb')\"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\\u00e9'; cp words.txt 'x[1]'; cp words.txt \"$(printf 'c\\rd')\"; cp words.txt 'b\\s'; sha256sum x* it* a:* a\\\"* '$x' t*b '~u' '#x' a=* ./words.txt $'\\u00e9' c*d b\\\\s > S; cat S; sha256sum -c S; sha256sum --tag x* it* a:* t*b b\\\\s | sha256sum -c",
+      "stdout": "de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  x y\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  x[1]\n\\de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  x\\\\y\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  it's\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  a:b\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  a\"b\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  $x\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  t\tb\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  ~u\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  #x\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  a=b\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  ./words.txt\nde6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  é\n\\de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  c\\rd\n\\de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  b\\\\s\n'x y': OK\n'x[1]': OK\n'x\\y': OK\n\"it's\": OK\n'a:b': OK\n'a\"b': OK\n'$x': OK\n't'$'\\t''b': OK\n'~u': OK\n'#x': OK\n'a=b': OK\n./words.txt: OK\né: OK\n'c'$'\\r''d': OK\n'b\\s': OK\n'x y': OK\n'x[1]': OK\n'x\\y': OK\n\"it's\": OK\n'a:b': OK\n't'$'\\t''b': OK\n'b\\s': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x y'; cp words.txt \"it's\"; cp words.txt 'a:b'; cp words.txt 'a\"b'; cp words.txt '$x'; cp words.txt \"$(printf 't\\tb')\"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\\u00e9'; cp words.txt 'x[1]'; cp words.txt \"$(printf 'c\\rd')\"; cp words.txt 'b\\s'; sha256sum x* it* a:* a\\\"* '$x' t*b c*d b\\\\s > S; sed 's/^\\(\\\\*\\)../\\100/' S > B; sha256sum -c B; sha256sum -c --quiet B",
+      "stdout": "'x y': FAILED\n'x[1]': FAILED\n'x\\y': FAILED\n\"it's\": FAILED\n'a:b': FAILED\n'a\"b': FAILED\n'$x': FAILED\n't'$'\\t''b': FAILED\n'c'$'\\r''d': FAILED\n'b\\s': FAILED\n'x y': FAILED\n'x[1]': FAILED\n'x\\y': FAILED\n\"it's\": FAILED\n'a:b': FAILED\n'a\"b': FAILED\n'$x': FAILED\n't'$'\\t''b': FAILED\n'c'$'\\r''d': FAILED\n'b\\s': FAILED\n",
+      "stderr": "sha256sum: WARNING: 10 computed checksums did NOT match\nsha256sum: WARNING: 10 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "cp words.txt 'x y'; cp words.txt \"it's\"; cp words.txt 'a:b'; cp words.txt 'a\"b'; cp words.txt '$x'; cp words.txt \"$(printf 't\\tb')\"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\\u00e9'; cp words.txt 'x[1]'; cp words.txt \"$(printf 'c\\rd')\"; cp words.txt 'b\\s'; sha256sum x* it* a:* a\\\"* '$x' t*b c*d b\\\\s | sed 's/  /  no/' > S; sha256sum -c S; sha256sum -c --ignore-missing S; sha256sum -c --quiet S",
+      "stdout": "'nox y': FAILED open or read\n'nox[1]': FAILED open or read\n'nox\\y': FAILED open or read\n\"noit's\": FAILED open or read\n'noa:b': FAILED open or read\n'noa\"b': FAILED open or read\n'no$x': FAILED open or read\n'not'$'\\t''b': FAILED open or read\n'noc'$'\\r''d': FAILED open or read\n'nob\\s': FAILED open or read\n'nox y': FAILED open or read\n'nox[1]': FAILED open or read\n'nox\\y': FAILED open or read\n\"noit's\": FAILED open or read\n'noa:b': FAILED open or read\n'noa\"b': FAILED open or read\n'no$x': FAILED open or read\n'not'$'\\t''b': FAILED open or read\n'noc'$'\\r''d': FAILED open or read\n'nob\\s': FAILED open or read\n",
+      "stderr": "sha256sum: 'nox y': No such file or directory\nsha256sum: 'nox[1]': No such file or directory\nsha256sum: 'nox\\y': No such file or directory\nsha256sum: \"noit's\": No such file or directory\nsha256sum: 'noa:b': No such file or directory\nsha256sum: 'noa\"b': No such file or directory\nsha256sum: 'no$x': No such file or directory\nsha256sum: 'not'$'\\t''b': No such file or directory\nsha256sum: 'noc'$'\\r''d': No such file or directory\nsha256sum: 'nob\\s': No such file or directory\nsha256sum: WARNING: 10 listed files could not be read\nsha256sum: S: no file was verified\nsha256sum: 'nox y': No such file or directory\nsha256sum: 'nox[1]': No such file or directory\nsha256sum: 'nox\\y': No such file or directory\nsha256sum: \"noit's\": No such file or directory\nsha256sum: 'noa:b': No such file or directory\nsha256sum: 'noa\"b': No such file or directory\nsha256sum: 'no$x': No such file or directory\nsha256sum: 'not'$'\\t''b': No such file or directory\nsha256sum: 'noc'$'\\r''d': No such file or directory\nsha256sum: 'nob\\s': No such file or directory\nsha256sum: WARNING: 10 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "mkdir 'd e'; (sha256sum words.txt | sed 's/words.txt/d e/'; sha256sum words.txt | sed 's/words.txt/sub/') > S; sha256sum -c S; sha256sum nofile 'no file' 'd e' \"$(printf 'n\\nl')\"; sha256sum -c 'no file'",
+      "stdout": "'d e': FAILED open or read\nsub: FAILED open or read\n\\de6157eb6996902cbb637de3ac6a3eb26b9f3ea80f21b4630d216c4692d6e4a3  n\\nl\n",
+      "stderr": "sha256sum: 'd e': Is a directory\nsha256sum: sub: Is a directory\nsha256sum: WARNING: 2 listed files could not be read\nsha256sum: nofile: No such file or directory\nsha256sum: 'no file': No such file or directory\nsha256sum: 'd e': Is a directory\nsha256sum: 'no file': No such file or directory\n",
+      "status": 1
     }
   ]
 }

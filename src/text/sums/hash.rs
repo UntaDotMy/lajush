@@ -9,6 +9,9 @@ use super::md5::Md5;
 use super::sha512::Sha512;
 use super::sm3::Sm3;
 
+/// The lengths of SHA-2 and SHA-3, in bits.
+pub(super) const LENGTHS: [usize; 4] = [224, 256, 384, 512];
+
 /// The longest BLAKE2b digest, in bits.
 pub(super) const LONGEST: usize = 512;
 

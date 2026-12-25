@@ -21,3 +21,4 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; chmod 500 d; r m
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r mkdir -x; r mkdir --foo; r mkdir -m; r mkdir --mode; r mkdir --pa a/b; r mkdir -Z c; r mkdir --context d; r mkdir --context=foo e; r mkdir --v f; r mkdir -- -x; ls; cd ../..; rm -rf t
 # POSIXLY_CORRECT, and variables that are not exported
 mkdir t; cd t; POSIXLY_CORRECT=1 mkdir a -p; echo "[$?]"; ls -1; cd ..; rm -r t
+mkdir no:dir/x; mkdir -p words.txt/a:b

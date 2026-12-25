@@ -527,9 +527,19 @@ impl std::fmt::Display for Quoted<'_> {
     }
 }
 
-/// `quotef`.
+/// `quotef`: a name in front of a colon, in quotes only where it needs them, as one with a colon does.
 /// @param name: the name.
 pub(crate) fn quotef(name: &(impl Named + ?Sized)) -> String {
+    const COLON: ByteSet = {
+        let mut set = [false; 256];
+        set[b':' as usize] = true;
+        set
+    };
+    String::from_utf8_lossy(&quotearg(&name.named(), Style::ShellEscape, Some(&COLON))).into_owned()
+}
+
+/// A name as `cmp`, `diff` and `patch` show it, in quotes only where a shell would read it otherwise. @param name: the name.
+pub(crate) fn shell_escaped(name: &(impl Named + ?Sized)) -> String {
     String::from_utf8_lossy(&quotearg(&name.named(), Style::ShellEscape, None)).into_owned()
 }
 
@@ -749,7 +759,7 @@ fn parse(
             Item::Short('v', _) => sort_opt = Some(SortType::Version),
             Item::Short('w', v) | Item::Long("width", v) => {
                 let v = value(v);
-                width_opt = Some(plain_number(&v).ok_or_else(|| Stop::Fatal(format!("invalid line width: {}", quote_arg(&v))))?);
+                width_opt = Some(width_of(&v).ok_or_else(|| Stop::Fatal(format!("invalid line width: {}", quote_arg(&v))))?);
             }
             Item::Short('x', _) => format_opt = Some(Format::Horizontal),
             Item::Short('A', _) | Item::Long("almost-all", _) => o.ignore_mode = IgnoreMode::DotAndDotDot,
@@ -776,7 +786,8 @@ fn parse(
             Item::Short('S', _) => sort_opt = Some(SortType::Size),
             Item::Short('T', v) | Item::Long("tabsize", v) => {
                 let v = value(v);
-                tabsize_opt = Some(plain_number(&v).ok_or_else(|| Stop::Fatal(format!("invalid tab size: {}", quote_arg(&v))))?);
+                let size = plain_number(&v).ok_or("").and_then(|size| if is_length(size) { Ok(size) } else { Err(TOO_LARGE) });
+                tabsize_opt = Some(size.map_err(|why| Stop::Fatal(format!("invalid tab size: {}{why}", quote_arg(&v))))?);
             }
             Item::Short('U', _) => sort_opt = Some(SortType::None),
             Item::Short('X', _) => sort_opt = Some(SortType::Extension),
@@ -854,7 +865,7 @@ fn parse(
         && linelen.is_none()
         && let Some(p) = env("COLUMNS").filter(|p| !p.is_empty())
     {
-        linelen = plain_number(&p);
+        linelen = width_of(&p);
         if linelen.is_none() {
             o.complaints.push(format!("ignoring invalid width in environment variable COLUMNS: {}", quote_arg(&p)));
         }
@@ -962,6 +973,19 @@ fn parse(
 /// @param text: it.
 fn quote_arg(text: &str) -> String {
     crate::builtin_io::gnu_quote(text)
+}
+
+/// What is said of a number that a length cannot be.
+const TOO_LARGE: &str = ": Value too large for defined data type";
+
+/// Whether a number can be a length. @param number: it.
+fn is_length(number: usize) -> bool {
+    isize::try_from(number).is_ok()
+}
+
+/// How long lines may be; one that is too long to be a length has no end. @param spec: as it is written.
+fn width_of(spec: &str) -> Option<usize> {
+    plain_number(spec).map(|width| if is_length(width) { width } else { 0 })
 }
 
 /// A number as C writes them, with nothing after it. @param spec: it.
@@ -1992,8 +2016,8 @@ impl Lister<'_> {
             let len = if line_length != 0 { self.frills_length(&self.files[filesno]) } else { 0 };
             if filesno != 0 {
                 let next = 2 + usize::from(sep == b',' && filesno < n - 1);
-                let fits = line_length == 0
-                    || pos.wrapping_add(len).wrapping_add(next) <= line_length && pos <= (usize::MAX - 2).wrapping_sub(len);
+                let end = pos.checked_add(len).and_then(|end| end.checked_add(next));
+                let fits = line_length == 0 || end.is_some_and(|end| end <= line_length);
                 let separator = if fits {
                     pos += 2;
                     b' '

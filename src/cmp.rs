@@ -9,7 +9,7 @@ use memchr::memchr_iter;
 
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, fill, os_error_text};
 use crate::getopt::{Item, Spec, scan};
-use crate::ls::quotef;
+use crate::ls::shell_escaped;
 use crate::stop::Watched;
 use crate::tool::{Io, broken_pipe, tool};
 
@@ -360,7 +360,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         Err(Fault::Write(e)) => io.complain_out("cmp", &e),
         Err(Fault::Read(_, e)) if o.mode == Mode::Silent && e.kind() == io::ErrorKind::NotFound => {}
         Err(Fault::Read(at, e)) => {
-            let message = format!("{}: {}", quotef(&o.names[at]), os_error_text(&e));
+            let message = format!("{}: {}", shell_escaped(&o.names[at]), os_error_text(&e));
             let _ = io.out.flush();
             io.complain("cmp", &message);
         }

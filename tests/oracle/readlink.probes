@@ -15,3 +15,4 @@ readlink -k; echo $?
 readlink --canon; echo $?
 readlink --can x; echo $?
 POSIXLY_CORRECT=1 readlink no; echo $?; POSIXLY_CORRECT=1 readlink -q no; echo $?
+readlink -v a:b

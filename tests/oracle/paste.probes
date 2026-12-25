@@ -61,3 +61,4 @@ printf 'a\0b\0' > n1; printf 'c\0d' > n2; paste -z n1 n2 | od -c; paste -sz n1 n
 printf 'a\n\nb' > n1; paste -s n1 | od -c; paste n1 n1 | od -c; rm n1
 paste -d , -d ';' s1.txt s2.txt
 paste --serial --delimiters=: s1.txt
+paste a:b

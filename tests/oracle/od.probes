@@ -180,3 +180,4 @@ seq 5000 | od -tfD | cksum
 seq 5000 | od -tfF | cksum
 seq 5000 | od -a -w40 | cksum
 seq 5000 > n1; od -j 20000 n1 | cksum; od -c -j 5000 -N 100 n1; rm n1
+od a:b

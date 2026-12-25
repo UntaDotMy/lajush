@@ -58,3 +58,4 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p a/b d; umask 022
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r cp; r cp f; r cp --foo; r cp -y; r cp --no; r cp --re f g; r cp -t; r cp --suffix; r cp --back=t f g; r cp -S; r cp -T f; r cp --parents f g; r cp -rt no f; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; r cp f -v g; r cp -- f -v; ls; r cp ./-v x; r cp -- -v y; r cp --verb f z; r cp --recurs f z; r cp -R f w; r cp --arch f u; r cp -vxuf f u; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; POSIXLY_CORRECT=1 cp f -v g; echo "[$?]"; ls; ln -s no n; POSIXLY_CORRECT=1 cp f n; echo "[$?]"; cat no; POSIXLY_CORRECT=1; r cp f n g; ls; cd ../..; rm -rf t
+cp a:b x; mkdir s; cp s t:u; cp words.txt no:dir/x

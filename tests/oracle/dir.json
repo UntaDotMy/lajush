@@ -3,7 +3,7 @@
     "version": "dir (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/dir",
     "locale": "C.UTF-8",
-    "commit": "6ae846a73344aa5be6f382a19becfac720649acc"
+    "commit": "1760f74e09a2e1c9253b4a7e2cf40cbfbaee6daa"
   },
   "cases": [
     {
@@ -142,6 +142,18 @@
       "cmd": "dir -l --time-style=+ -g -G sub",
       "stdout": "total 4\n-rw-r--r-- 1 2  x.txt\n",
       "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir u; cd u; touch \"$(printf 'a\\tb')\" \"$(printf 'c\\nd')\" \"$(printf 'e\\001f')\" \"$(printf 'g\\033h')\" \"$(printf 'i\\177j')\" \"$(printf 'k\\rl')\" 'm n' $'\\u00e9t\\u00e9' $'\\u4e2d\\u6587' $'z\\u200bz' \"$(printf 'q\\377r')\"; { dir -N -w 40; dir -w 40; dir -q -w 40; dir -N -x -w 60; dir --show-control-chars -N; } | cat -v",
+      "stdout": "a\tbe^Af\ti^?j    m n\tzM-bM-^@M-^Kz   M-dM-8M--M-fM-^VM-^G\nc?d  g^[h\tk^Ml    qM-^?r\tM-CM-)tM-CM-)\na\\tb  e\\001f  i\\177j  m\\ n    zM-bM-^@M-^Kz   M-dM-8M--M-fM-^VM-^G\nc\\nd  g\\033h  k\\rl    q\\377r  M-CM-)tM-CM-)\na\\tb  e\\001f  i\\177j  m\\ n    zM-bM-^@M-^Kz   M-dM-8M--M-fM-^VM-^G\nc\\nd  g\\033h  k\\rl    q\\377r  M-CM-)tM-CM-)\na\tbc?d\te^Af    g^[h    i^?j\t k^Ml    m n  qM-^?r    zM-bM-^@M-^Kz\tM-CM-)tM-CM-)  M-dM-8M--M-fM-^VM-^G\na\tbc\nd    e^Af\t g^[h    i^?j    k^Ml\t  m n  qM-^?r\t  zM-bM-^@M-^Kz  M-CM-)tM-CM-)  M-dM-8M--M-fM-^VM-^G\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd sub; for q in lit literal foo shell; do echo \"$q\"; QUOTING_STYLE=$q dir -a; done",
+      "stdout": "lit\n.  ..  x.txt\nliteral\n.  ..  x.txt\nfoo\n.  ..  x.txt\nshell\n.  ..  x.txt\n",
+      "stderr": "dir: ignoring invalid value of environment variable QUOTING_STYLE: ‘foo’\n",
       "status": 0
     }
   ]

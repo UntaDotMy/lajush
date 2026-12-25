@@ -16,7 +16,7 @@ use super::text::{Text, lower, without_returns};
 use crate::builtin_io::{About, fill, os_error_text};
 use crate::clock;
 use crate::fnmatch::fnmatch;
-use crate::ls::{quotearg, quotef};
+use crate::ls::{quotearg, shell_escaped};
 use crate::stop::{self, Watched};
 use crate::tool::Io;
 use crate::utf8::step;
@@ -98,7 +98,7 @@ struct Trail<'t> {
 
 /// A name for a message, quoted where the shell would need it. @param name: the name.
 fn shown(name: &str) -> String {
-    quotef(name)
+    shell_escaped(name)
 }
 
 /// A name inside a folder. @param folder: the folder. @param name: the name.

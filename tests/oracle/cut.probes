@@ -175,3 +175,4 @@ cut -f "1,x'\\" cutf.txt
 cut -f $'1,\t' cutf.txt
 # POSIXLY_CORRECT, and variables that are not exported
 printf 'abc\n' > p1; POSIXLY_CORRECT=1 cut -c1 p1 -c2; echo "[$?]"; rm p1
+cut -c1 a:b
