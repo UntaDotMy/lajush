@@ -128,9 +128,9 @@ impl Entry {
         })
     }
 
-    /// The folder that is walked. @param path: it. @returns nothing where it is gone.
-    fn root(path: &Path) -> Option<Self> {
-        let data = fs::metadata(path).ok()?;
+    /// The folder that is walked. @param path: it. @param data: what the system says of it, if it was asked. @returns nothing where it is gone.
+    fn root(path: &Path, data: Option<Metadata>) -> Option<Self> {
+        let data = data.or_else(|| fs::metadata(path).ok())?;
         Some(Self {
             path: path.to_owned(),
             kind: data.file_type().into(),
@@ -287,8 +287,46 @@ pub(crate) struct Root {
 }
 
 impl Root {
+    /// Writes how a path is shown behind a text, where that is plain: that of the folder, and what comes behind it in the path. @param path: one below the folder. @param to: the text. @returns whether it was so.
+    pub(crate) fn show(&self, path: &Path, to: &mut Vec<u8>) -> bool {
+        // @param text: a path. @returns whether it ends so that a name can follow.
+        let is_open = |text: &[u8]| text.last().is_some_and(|last| is_separator_byte(*last));
+        let [own, path] = [&*self.path, path].map(|path| path.as_os_str().as_encoded_bytes());
+        let Some(below) = path.strip_prefix(own) else { return false };
+        let below = match below.split_first() {
+            Some((first, below)) if is_separator_byte(*first) && !is_open(own) => below,
+            Some(_) if !is_open(own) => return false,
+            _ => below,
+        };
+        let shown = self.shown.as_deref().map(str::as_bytes);
+        let is_odd = shown.is_some_and(|shown| shown.is_empty() || (cfg!(windows) && (shown.ends_with(b":") || shown.starts_with(br"\\"))));
+        if is_odd || below.first().is_some_and(|first| is_separator_byte(*first)) || (cfg!(windows) && std::str::from_utf8(below).is_err())
+        {
+            return false;
+        }
+        let start = to.len();
+        if let Some(shown) = shown {
+            to.extend_from_slice(shown);
+            if !below.is_empty() && !is_open(shown) {
+                to.push(b'/');
+            }
+        }
+        to.extend_from_slice(below);
+        if cfg!(windows) {
+            to[start..].iter_mut().filter(|byte| **byte == b'\\').for_each(|byte| *byte = b'/');
+        }
+        true
+    }
+
     /// @param path: one below the folder. @returns how it is shown.
     pub(crate) fn shown(&self, path: &Path) -> PathBuf {
+        let mut plain = Vec::with_capacity(path.as_os_str().len());
+        if self.show(path, &mut plain) {
+            #[cfg(unix)]
+            return PathBuf::from(<OsString as std::os::unix::ffi::OsStringExt>::from_vec(plain));
+            #[cfg(windows)]
+            return PathBuf::from(String::from_utf8_lossy(&plain).into_owned());
+        }
         let below = path.strip_prefix(&self.path).unwrap_or(path);
         let shown = match &self.shown {
             Some(root) if below.as_os_str().is_empty() => PathBuf::from(root),
@@ -360,6 +398,18 @@ impl Plan {
     }
 }
 
+/// The path of something in a folder, put together in one piece. @param folder: where that is. @param name: the name in it.
+fn inside(folder: &Path, name: &OsStr) -> PathBuf {
+    let folder = folder.as_os_str();
+    let mut path = OsString::with_capacity(folder.len() + 1 + name.len());
+    path.push(folder);
+    if !folder.as_encoded_bytes().last().is_some_and(|last| is_separator_byte(*last)) {
+        path.push(std::path::MAIN_SEPARATOR_STR);
+    }
+    path.push(name);
+    path.into()
+}
+
 /// How two paths below one folder follow each other: name by name. @param a: a path. @param b: another. @param root: how long the folder's own is.
 pub(crate) fn order(a: &Path, b: &Path, root: usize) -> Ordering {
     let [a, b] = [a, b].map(|path| &path.as_os_str().as_encoded_bytes()[root..]);
@@ -370,21 +420,28 @@ pub(crate) fn order(a: &Path, b: &Path, root: usize) -> Ordering {
     }
 }
 
-/// Finds what is below a folder. @param root: the folder. @param how: how to walk it, and what to leave out. @param plan: how to look.
+/// Finds what is below a folder. @param root: the folder. @param data: what the system says of it, if it was asked. @param how: how to walk it, and what to leave out. @param plan: how to look.
 /// @param keep: whether an entry is wanted; it is asked of every one that is not left out, folders too.
-pub(crate) fn below(root: &Path, how: &How, plan: Plan, keep: impl Fn(&Entry) -> bool + Sync) -> Found {
+pub(crate) fn below(root: &Path, data: Option<Metadata>, how: &How, plan: Plan, keep: impl Fn(&Entry) -> bool + Sync) -> Found {
     if how.follow || how.one_file_system {
         return linked(root, how, plan, keep);
     }
-    with(View::of(root), root, how, plan, keep)
+    with(View::of(root), root, data, how, plan, keep)
 }
 
-/// Does the same, but for links and file systems. @param view: what the index has, and the folder's number there. @param root: the folder. @param how: how to walk it. @param plan: how to look. @param keep: whether an entry is wanted.
-fn with(view: Option<(Arc<View>, Id)>, root: &Path, how: &How, plan: Plan, keep: impl Fn(&Entry) -> bool + Sync) -> Found {
+/// Does the same, but for links and file systems. @param view: what the index has, and the folder's number there. @param root: the folder. @param data: what the system says of it, if it was asked. @param how: how to walk it. @param plan: how to look. @param keep: whether an entry is wanted.
+fn with(
+    view: Option<(Arc<View>, Id)>,
+    root: &Path,
+    data: Option<Metadata>,
+    how: &How,
+    plan: Plan,
+    keep: impl Fn(&Entry) -> bool + Sync,
+) -> Found {
     let (common, rules, fault) = Common::new(how, root);
     let first = Job { path: root.to_owned(), depth: 0, rules: Arc::new(rules), book: None };
     let mut steps = Vec::from_iter(fault.map(|e| Step::Fault(false, e)));
-    let entry = Entry::root(root).filter(&keep);
+    let entry = Entry::root(root, data).filter(&keep);
     let ends = (entry.is_some() && (plan.prune || plan.want == Want::Any)) || how.max_depth == Some(0);
     steps.extend(entry.map(Step::Entry));
     if ends {
@@ -581,7 +638,7 @@ impl<K: Fn(&Entry) -> bool> Crew<'_, K> {
         steps.extend(wrong.map(|e| Step::Fault(true, e)));
         let mut below = Vec::new();
         for line in &lines {
-            let path = job.path.join(line.name());
+            let path = inside(&job.path, line.name());
             let entry = match line {
                 Line::Read(_, entry) => Entry::of(entry, path, job.depth + 1),
                 Line::Known(_, at) => shelf

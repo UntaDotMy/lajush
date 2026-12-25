@@ -177,7 +177,7 @@ fn find<SE: ShellExtensions>(
             Want::Any if !all.is_empty() => break,
             _ => plan,
         };
-        let found = crate::walk::below(&root.path, &how, plan, wanted);
+        let found = crate::walk::below(&root.path, None, &how, plan, wanted);
         let mut paths: Vec<(PathBuf, bool)> = found
             .entries
             .into_iter()

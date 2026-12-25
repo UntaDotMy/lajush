@@ -387,8 +387,8 @@ fn find<SE: ShellExtensions>(
             continue;
         }
         let root = Root { path: place.context.absolute_path(given).components().collect(), shown };
-        match std::fs::metadata(&root.path).about(&root.path) {
-            Ok(data) if data.is_dir() => {}
+        let data = match std::fs::metadata(&root.path).about(&root.path) {
+            Ok(data) if data.is_dir() => data,
             Ok(data) => {
                 found.single &= data.is_file();
                 found.items.push(Item::Named(root.shown.unwrap_or_default(), root.path));
@@ -401,7 +401,7 @@ fn find<SE: ShellExtensions>(
                 }
                 continue;
             }
-        }
+        };
         found.single = false;
         let mut how = walk(o, &cwd, filters);
         for file in &extra {
@@ -424,7 +424,7 @@ fn find<SE: ShellExtensions>(
             }
             !is_out
         };
-        let below = crate::walk::below(&root.path, &how, Plan { threads, want: Want::All, prune: false }, wanted);
+        let below = crate::walk::below(&root.path, Some(data), &how, Plan { threads, want: Want::All, prune: false }, wanted);
         for (minor, e) in &below.errors {
             found.errored |= !minor;
             if !o.no_messages && !(*minor && o.no_ignore_messages) {
@@ -440,6 +440,15 @@ fn find<SE: ShellExtensions>(
 }
 
 impl Found {
+    /// Writes how an item is shown behind a text. @param item: something to search. @param to: the text.
+    fn show(&self, item: &Item, to: &mut Vec<u8>) {
+        match item {
+            Item::Below(root, path, _) if self.roots[*root].show(path, to) => {}
+            _ if cfg!(windows) => to.extend_from_slice(self.shown(item).to_string_lossy().as_bytes()),
+            _ => to.extend_from_slice(self.shown(item).as_os_str().as_encoded_bytes()),
+        }
+    }
+
     /// @param item: something to search. @returns how it is shown.
     fn shown(&self, item: &Item) -> PathBuf {
         match item {
@@ -493,7 +502,8 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
     let threads = o.threads.unwrap_or_else(crate::walk::threads);
     let mut place = Place { context, consumed: false };
     let patterns = if o.mode == Mode::Files { Vec::new() } else { patterns(&mut o, &mut place)? };
-    let filters = (types(&o)?, globs(&o, context.shell.working_dir()).map_err(|e| e.to_string())?);
+    let types = if o.types.is_empty() { Types::empty() } else { types(&o)? };
+    let filters = (types, globs(&o, context.shell.working_dir()).map_err(|e| e.to_string())?);
     if o.mode != Mode::Files && ((patterns.is_empty() && !o.invert) || o.max_count == Some(0)) {
         return Ok(1);
     }

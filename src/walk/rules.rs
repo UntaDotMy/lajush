@@ -3,7 +3,7 @@
 use std::fs::{self, File, FileType};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::overrides::Override;
@@ -126,17 +126,86 @@ impl How {
 
     /// Reads one file of rules. @param dir: the folder that they are for. @param file: the file. @param faults: gets what is wrong with it. @returns the rules, if there are any.
     fn read(&self, dir: &Path, file: &Path, faults: &mut Faults) -> Option<Arc<Gitignore>> {
+        let text = match fs::read(file) {
+            Ok(bytes) => String::from_utf8(bytes).ok(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Err(_) => None,
+        };
+        if let Some(rules) = text.as_ref().and_then(|text| kept(dir, file, self.ignore_case, text)) {
+            return rules;
+        }
         let mut builder = GitignoreBuilder::new(dir);
         let _ = builder.case_insensitive(self.ignore_case);
-        faults.add(builder.add(file).filter(|e| !e.is_io()));
+        let fault = match &text {
+            Some(text) => add(&mut builder, file, text),
+            None => builder.add(file).filter(|e| !e.is_io()),
+        };
+        let is_sound = fault.is_none();
+        faults.add(fault);
         match builder.build() {
-            Ok(rules) => (!rules.is_empty()).then(|| Arc::new(rules)),
+            Ok(rules) => {
+                let rules = (!rules.is_empty()).then(|| Arc::new(rules));
+                if let Some(text) = text.filter(|_| is_sound) {
+                    keep(Made { dir: dir.to_owned(), file: file.to_owned(), ignore_case: self.ignore_case, text, rules: rules.clone() });
+                }
+                rules
+            }
             Err(e) => {
                 faults.add(Some(e));
                 None
             }
         }
     }
+}
+
+/// Adds the lines of a file as [`GitignoreBuilder::add`] does. @param builder: what they are added to. @param file: where it is. @param text: what it holds. @returns what is wrong with it.
+fn add(builder: &mut GitignoreBuilder, file: &Path, text: &str) -> Option<Error> {
+    let mut faults = Faults::default();
+    for (line, rule) in (1..).zip(text.trim_start_matches('\u{feff}').lines()) {
+        if let Err(e) = builder.add_line(Some(file.to_owned()), rule) {
+            let err = Box::new(Error::WithLineNumber { line, err: Box::new(e) });
+            faults.add(Some(Error::WithPath { path: file.to_owned(), err }));
+        }
+    }
+    faults.whole()
+}
+
+/// What came of the files of rules that were read last. They are read anew each time, but to make rules of what stands in them takes many times as long, and it is mostly the same.
+static MADE: Mutex<Vec<Made>> = Mutex::new(Vec::new());
+/// So many are kept, of files that are no longer than this.
+const MOST: usize = 32;
+const LONGEST: usize = 1 << 15;
+
+/// The rules of one file.
+struct Made {
+    dir: PathBuf,
+    file: PathBuf,
+    ignore_case: bool,
+    text: String,
+    rules: Option<Arc<Gitignore>>,
+}
+
+/// The rules made of the same text before. @param dir: the folder that they are for. @param file: where it stands. @param ignore_case: how they were made. @param text: what stands there now. @returns nothing where none were.
+fn kept(dir: &Path, file: &Path, ignore_case: bool, text: &str) -> Option<Option<Arc<Gitignore>>> {
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    // @param one: rules that were made.
+    let is_it = |one: &Made| one.text == text && one.ignore_case == ignore_case && one.file == file && one.dir == dir;
+    let at = made.iter().rposition(is_it)?;
+    made[at..].rotate_left(1);
+    made.last().map(|one| one.rules.clone())
+}
+
+/// Keeps what was made of a file, in place of what was asked for longest ago. @param one: the rules.
+fn keep(one: Made) {
+    if one.text.len() > LONGEST {
+        return;
+    }
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    made.retain(|other| (&other.file, &other.dir, other.ignore_case) != (&one.file, &one.dir, one.ignore_case));
+    if made.len() >= MOST {
+        made.remove(0);
+    }
+    made.push(one);
 }
 
 /// Which files of rules are in a folder, as far as its list says.
@@ -158,14 +227,53 @@ impl Signs {
         if name.first() != Some(&b'.') && how.named.is_none_or(|named| named.starts_with('.')) {
             return;
         }
-        match name {
-            b".ignore" => self.dot = true,
-            b".gitignore" => self.git = true,
-            b".git" => self.repository = true,
-            b".jj" => self.jj = true,
-            _ => {}
+        // @param own: a name that counts. @returns whether the system would open this one by it.
+        let is = |own: &str| if cfg!(windows) { name.eq_ignore_ascii_case(own.as_bytes()) } else { name == own.as_bytes() };
+        self.dot |= is(".ignore");
+        self.git |= is(".gitignore");
+        self.repository |= is(".git");
+        self.jj |= is(".jj");
+        self.named |= how.named.is_some_and(is);
+    }
+
+    /// Those of a folder above. Windows is asked once for all names that begin with a dot, as to look for each takes it as long. @param dir: the folder. @param how: how to walk.
+    #[cfg(windows)]
+    fn above(dir: &Path, how: &How) -> Self {
+        use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, WIN32_FIND_DATAW,
+        };
+        if how.named.is_some_and(|named| !named.starts_with('.')) {
+            return Self::UNKNOWN;
         }
-        self.named |= how.named.is_some_and(|named| named.as_bytes() == name);
+        let pattern: Vec<u16> = dir.join(".*").as_os_str().encode_wide().chain([0]).collect();
+        let mut found = WIN32_FIND_DATAW::default();
+        let place = (&raw mut found).cast();
+        // SAFETY: the pattern ends with a 0, and there is room for the answer.
+        let search = unsafe { FindFirstFileExW(pattern.as_ptr(), FindExInfoBasic, place, FindExSearchNameMatch, std::ptr::null(), 0) };
+        if search == INVALID_HANDLE_VALUE {
+            let is_none = io::Error::last_os_error().raw_os_error() == Some(ERROR_FILE_NOT_FOUND.cast_signed());
+            return if is_none { Self::default() } else { Self::UNKNOWN };
+        }
+        let mut signs = Self::default();
+        loop {
+            let name = found.cFileName.split(|unit| *unit == 0).next().unwrap_or_default();
+            signs.see(std::ffi::OsString::from_wide(name).as_encoded_bytes(), how);
+            // SAFETY: the search is open, and there is room for the answer.
+            if unsafe { FindNextFileW(search, &raw mut found) } == 0 {
+                break;
+            }
+        }
+        // SAFETY: nothing uses the search after this.
+        unsafe { FindClose(search) };
+        signs
+    }
+
+    /// Those of a folder above, which are as quickly looked for one by one. @param _dir: the folder. @param _how: how to walk.
+    #[cfg(not(windows))]
+    const fn above(_dir: &Path, _how: &How) -> Self {
+        Self::UNKNOWN
     }
 
     /// Whether there are none.
@@ -194,7 +302,8 @@ pub(super) struct Common<'a> {
     /// The folder that is walked, and where it really is: that is what the rules above it are for.
     root: &'a Path,
     real: Option<PathBuf>,
-    global: Option<Arc<Gitignore>>,
+    /// The user's own rules, read once a repository is there that they count in.
+    global: OnceLock<Option<Arc<Gitignore>>>,
 }
 
 /// Rules that count for what is in a folder, those first that count first; the flag says of which they come from above the walk.
@@ -206,23 +315,30 @@ pub(super) struct Rules {
 impl<'a> Common<'a> {
     /// Reads the rules above a folder. @param how: how to walk. @param root: the folder. @returns with them, and with what is wrong with their files.
     pub(super) fn new(how: &'a How, root: &'a Path) -> (Self, Rules, Option<Error>) {
-        let mut builder = GitignoreBuilder::new(&how.cwd);
-        let _ = builder.case_insensitive(how.ignore_case);
-        let global = how.global.then(|| builder.build_global().0).filter(|rules| !rules.is_empty()).map(Arc::new);
         let is_deaf = !(how.parents || how.git || how.exclude || how.global);
         let real = if is_deaf { None } else { root.canonicalize().ok() };
         let mut faults = Faults::default();
         let mut level = None;
         for above in real.iter().flat_map(|real| real.ancestors().skip(1)).collect::<Vec<_>>().into_iter().rev() {
-            let (mut next, fault) = Level::read(how, above, Signs::UNKNOWN, level.as_ref());
+            let (mut next, fault) = Level::read(how, above, Signs::above(above, how), level.as_ref());
             faults.add(fault);
             next.is_above = true;
             next.has_git &= how.git;
             level = Some(Arc::new(next));
         }
-        let common = Self { how, root, real, global };
+        let common = Self { how, root, real, global: OnceLock::new() };
         let rules = common.rules(level);
         (common, rules, faults.whole())
+    }
+
+    /// The user's own rules, if there are any.
+    fn global(&self) -> Option<&Arc<Gitignore>> {
+        let read = || {
+            let mut builder = GitignoreBuilder::new(&self.how.cwd);
+            let _ = builder.case_insensitive(self.how.ignore_case);
+            self.how.global.then(|| builder.build_global().0).filter(|rules| !rules.is_empty()).map(Arc::new)
+        };
+        self.global.get_or_init(read).as_ref()
     }
 
     /// The rules in a folder and in those around it, in one row. @param level: the folder's.
@@ -241,7 +357,9 @@ impl<'a> Common<'a> {
                 is_over = kind >= GIT && level.has_git;
             }
         }
-        all.extend(self.global.iter().filter(|_| has_git).map(|rules| (Arc::clone(rules), false)));
+        if has_git {
+            all.extend(self.global().map(|rules| (Arc::clone(rules), false)));
+        }
         all.extend(self.how.given.iter().rev().map(|(_, rules)| (Arc::clone(rules), false)));
         Rules { level, all }
     }

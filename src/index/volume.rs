@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
@@ -96,6 +97,42 @@ impl Fresh {
     }
 }
 
+/// The next state of any volume.
+static STATES: AtomicU64 = AtomicU64::new(0);
+
+/// What a search for a program looks at on a volume, by the numbers that all of that has there.
+#[derive(Default)]
+pub(super) struct Way {
+    /// All that is on the way to the folders of `PATH`.
+    pub(super) ids: HashSet<Id, FixedState>,
+    /// These folders themselves, in which everything counts.
+    pub(super) folders: HashSet<Id, FixedState>,
+    /// The last that is there on the way to one that is not.
+    pub(super) gaps: HashSet<Id, FixedState>,
+}
+
+impl Way {
+    /// Whether a search may find something else after a change. @param change: what the journal says.
+    fn is_hit(&self, change: &Change) -> bool {
+        self.ids.contains(&change.id)
+            || self.folders.contains(&change.parent)
+            || (change.reason & (reason::MADE | reason::RENAMED) != 0 && self.gaps.contains(&change.parent))
+            || (change.reason & reason::NAMES != 0 && !self.folders.is_empty())
+    }
+
+    /// @param id: something on the volume.
+    fn holds(&self, id: Id) -> bool {
+        [&self.ids, &self.folders, &self.gaps].iter().any(|all| all.contains(&id))
+    }
+
+    /// @param other: what counts too.
+    fn add(&mut self, other: Self) {
+        self.ids.extend(other.ids);
+        self.folders.extend(other.folders);
+        self.gaps.extend(other.gaps);
+    }
+}
+
 /// What is known of a volume.
 pub(super) struct Volume {
     journal: Box<dyn Journal>,
@@ -112,6 +149,9 @@ pub(super) struct Volume {
     relisted: u64,
     lost: u64,
     is_dead: bool,
+    /// What is looked at for programs, and a number that becomes another when something about that changes.
+    way: Way,
+    state: u64,
     /// When it was last asked for.
     pub(super) asked: Instant,
 }
@@ -130,6 +170,8 @@ impl Volume {
             relisted: 0,
             lost: 0,
             is_dead: false,
+            way: Way::default(),
+            state: STATES.fetch_add(1, Relaxed),
             asked: Instant::now(),
         }
     }
@@ -157,6 +199,23 @@ impl Volume {
         if self.searches == 0 {
             self.recent = Vec::new();
         }
+    }
+
+    /// The state now: as long as it is the same, nothing has changed in what [`Volume::watch`] was told of. @returns nothing if the journal is of no more use.
+    pub(super) fn state(&mut self) -> Option<u64> {
+        self.asked = Instant::now();
+        self.sync();
+        (!self.is_dead).then_some(self.state)
+    }
+
+    /// Watches something more. @param start: when it was begun to look what that is. @param way: it. @returns the state since; nothing if some of it changed meanwhile.
+    pub(super) fn watch(&mut self, start: u64, way: Way) -> Option<u64> {
+        let state = self.state()?;
+        if self.lost > start || self.recent.iter().any(|(time, id)| *time > start && way.holds(*id)) {
+            return None;
+        }
+        self.way.add(way);
+        Some(state)
     }
 
     /// The texts that were kept without the time to sign them.
@@ -234,6 +293,9 @@ impl Volume {
     fn change(&mut self, change: Change) {
         // @param reasons: some of them.
         let is_for = |reasons: u32| change.reason & reasons != 0;
+        if self.way.is_hit(&change) {
+            (self.way, self.state) = (Way::default(), STATES.fetch_add(1, Relaxed));
+        }
         if is_for(reason::NAMES) {
             self.relisted = self.time;
             if !self.known.folders.is_empty() {

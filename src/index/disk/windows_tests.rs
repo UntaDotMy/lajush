@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::index::volume::Volume;
 use crate::index::{LARGE, Seen, View, needed};
+use brush_core::pathsearch::{Outcome, Wanted};
 
 type Volumes = Mutex<Vec<(u64, Arc<Mutex<Volume>>)>>;
 
@@ -375,4 +376,64 @@ fn a_long_text_is_told_without_being_read() {
     // @param pattern: what is looked for.
     let holds = |pattern: &str| text.may_hold(&needed(&regex_syntax::parse(pattern).unwrap()).unwrap());
     assert!(holds("many lines") && !holds("needle"));
+}
+
+#[test]
+fn a_program_is_found_where_it_is_now() {
+    let Some(place) = Place::new("routes") else { return };
+    let routes = Mutex::default();
+    let [one, two, there, way] = ["one", "two", "there", "way"].map(|name| place.folder.join(name));
+    [&one, &two, &there].iter().for_each(|folder| fs::create_dir(folder).unwrap());
+    let is_linked = std::os::windows::fs::symlink_dir(&two, &way).is_ok();
+    let path = std::env::join_paths([&one, &way, &there.join("bin")]).unwrap().into_string().unwrap();
+    let has_searched = std::cell::Cell::new(false);
+    // Looks for a program as the shell does.
+    let look = || {
+        has_searched.set(false);
+        crate::index::routes::recall(&Windows, &place.volumes, &routes, &path, ("prog".to_owned(), Wanted::Executable), &|| {
+            has_searched.set(true);
+            let mut folders = std::env::split_paths(&path);
+            let found = folders.find_map(|folder| brush_core::sys::fs::resolve_executable(folder.join("prog")));
+            Outcome { path: found, is_lasting: true }
+        })
+    };
+    // @param what: what was done. @param expected: where the program is now, by the folder.
+    let check = |what: &str, expected: Option<&Path>| {
+        let mut searches = 0;
+        for _ in 0..80 {
+            assert_eq!(look().as_deref().and_then(Path::parent), expected, "{what}");
+            searches += usize::from(has_searched.get());
+        }
+        assert!(!has_searched.get(), "{what}: {searches} searches");
+    };
+    check("nothing", None);
+    fs::write(one.join("prog.exe"), "").unwrap();
+    check("made", Some(&one));
+    fs::remove_file(one.join("prog.exe")).unwrap();
+    check("removed", None);
+    fs::write(place.folder.join("prog.exe"), "").unwrap();
+    fs::rename(place.folder.join("prog.exe"), one.join("prog.exe")).unwrap();
+    check("moved there", Some(&one));
+    fs::rename(&one, place.folder.join("other")).unwrap();
+    check("folder renamed", None);
+    fs::rename(place.folder.join("other"), &one).unwrap();
+    check("folder renamed back", Some(&one));
+    fs::rename(one.join("prog.exe"), one.join("else.exe")).unwrap();
+    fs::write(one.join("prog"), "text").unwrap();
+    check("no script", None);
+    fs::write(one.join("prog"), "#!/bin/sh").unwrap();
+    check("a script", Some(&one));
+    fs::remove_file(one.join("prog")).unwrap();
+    fs::create_dir_all(there.join("bin")).unwrap();
+    check("folder made", None);
+    fs::write(there.join("bin").join("prog.cmd"), "").unwrap();
+    check("made in that", Some(&there.join("bin")));
+    if is_linked {
+        fs::hard_link(there.join("bin").join("prog.cmd"), two.join("prog.exe")).unwrap();
+        check("made behind a link", Some(&way));
+        fs::remove_dir(&way).unwrap();
+        check("link removed", Some(&there.join("bin")));
+        std::os::windows::fs::symlink_dir(&two, &way).unwrap();
+        check("link made", Some(&way));
+    }
 }

@@ -84,7 +84,7 @@ pub fn resolve_executable(path: PathBuf) -> Option<PathBuf> {
         Some(names) if names.iter().all(|name| !name.leads_elsewhere) => {
             return resolve_listed(path, &names);
         }
-        _ => {}
+        _ => crate::pathsearch::is_unsure(),
     }
     if is_executable_file(&path) {
         return Some(path);

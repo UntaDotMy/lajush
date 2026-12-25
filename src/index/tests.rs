@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::block::Filling;
+use super::routes::{Routes, recall};
 use super::volume::reason;
 use super::*;
+use brush_core::pathsearch::{Outcome, Wanted};
 
 /// A folder's number, and what is in it.
 type Listed = (Id, Vec<(&'static str, Id, Kind)>);
@@ -15,6 +17,7 @@ type Listed = (Id, Vec<(&'static str, Id, Kind)>);
 struct Told {
     folders: HashMap<PathBuf, Listed>,
     files: HashMap<PathBuf, (Id, &'static str)>,
+    links: HashMap<PathBuf, (Id, PathBuf)>,
     changes: Vec<Change>,
     is_gone: bool,
     lists: usize,
@@ -28,6 +31,13 @@ impl Disk for Fake {
     /// @param folder: which.
     fn place(&self, folder: &Path) -> Option<(u64, Id)> {
         Some((7, locked(self.0).folders.get(folder)?.0))
+    }
+
+    /// @param path: which.
+    fn step(&self, path: &Path) -> Option<Step> {
+        let told = locked(self.0);
+        let link = told.links.get(path).map(|(id, target)| Step::Link(7, *id, target.clone()));
+        Some(link.or_else(|| told.folders.get(path).map(|(id, _)| Step::Here(7, *id))).unwrap_or(Step::Nothing))
     }
 
     /// @param _folder: any on it.
@@ -310,4 +320,111 @@ fn no_more_is_kept_than_there_is_room_for() {
     let mut kept: Vec<_> = known.texts.keys().copied().collect();
     kept.sort_unstable();
     assert_eq!(kept, (count as Id / 2..count as Id).collect::<Vec<_>>());
+}
+
+/// What a test asks for programs.
+struct Shell {
+    disk: &'static Fake,
+    volumes: Volumes,
+    routes: Routes,
+}
+
+impl Shell {
+    /// A disk with the folders `one` and `two/bin`, a link `now` to `two`, and nothing else.
+    fn new() -> Self {
+        let (disk, volumes) = new();
+        let mut told = locked(disk.0);
+        for (at, id) in [("", 1), ("one", 2), ("two", 3), ("two/bin", 4), ("three", 5)] {
+            told.folders.insert(Self::path(at), (id, Vec::new()));
+        }
+        told.links.insert(Self::path("now"), (6, Self::path("two")));
+        told.links.insert(Self::path("round"), (7, "round".into()));
+        drop(told);
+        Self { disk, volumes, routes: Mutex::default() }
+    }
+
+    /// @param at: a place on the disk.
+    fn path(at: &str) -> PathBuf {
+        Path::new(if cfg!(windows) { r"C:\" } else { "/" }).join(at)
+    }
+
+    /// Looks for a program. @param folders: those of `PATH`. @param name: its name. @param found: what a search finds. @param meanwhile: done while that is on. @returns whether there was one.
+    fn look(&self, folders: &[&str], name: &str, found: (Option<&str>, bool), meanwhile: impl Fn()) -> bool {
+        let path = std::env::join_paths(folders.iter().map(|at| if at.starts_with('.') { at.into() } else { Self::path(at) })).unwrap();
+        let has_searched = std::cell::Cell::new(false);
+        let outcome = Outcome { path: found.0.map(PathBuf::from), is_lasting: found.1 };
+        let asked = (name.to_owned(), Wanted::Executable);
+        let result = recall(self.disk, &self.volumes, &self.routes, path.to_str().unwrap(), asked, &|| {
+            has_searched.set(true);
+            meanwhile();
+            outcome.clone()
+        });
+        assert_eq!(result, outcome.path);
+        has_searched.get()
+    }
+
+    /// How many searches there are until none is needed, of ten. @param folders: those of `PATH`.
+    fn needed(&self, folders: &[&str]) -> usize {
+        (0..10).take_while(|_| self.look(folders, "a", (Some("a"), true), || ())).count()
+    }
+}
+
+#[test]
+fn a_program_is_looked_for_until_its_place_is_known() {
+    let shell = Shell::new();
+    assert_eq!(shell.needed(&["one", "now/bin", "none/bin"]), 2);
+    for (name, found) in [("b", Some("b")), ("c", None)] {
+        assert!(shell.look(&["one", "now/bin", "none/bin"], name, (found, true), || ()));
+        assert!(!shell.look(&["one", "now/bin", "none/bin"], name, (found, true), || ()));
+    }
+    for _ in 0..3 {
+        assert!(shell.look(&["one", "now/bin", "none/bin"], "link", (Some("x"), false), || ()));
+    }
+    assert_eq!(shell.needed(&["one"]), 2);
+    assert_eq!(shell.needed(&["one", "now/bin", "none/bin"]), 0);
+    for odd in [&["one", "."][..], &["round/bin"]] {
+        assert_eq!(shell.needed(odd), 10, "{odd:?}");
+    }
+}
+
+#[test]
+fn a_change_where_programs_are_has_them_looked_for_again() {
+    let folders = ["one", "now/bin", "none/bin"];
+    let any = [reason::TEXT, reason::MADE, reason::REMOVED, reason::RIGHTS, reason::RENAMED, reason::LINK, reason::BASIC];
+    let made = [reason::MADE, reason::RENAMED];
+    let shell = Shell::new();
+    assert_eq!(shell.needed(&folders), 2);
+    // @param change: what the journal says. @returns whether there was a search after it.
+    let is_heard = |(id, parent, reason): (Id, Id, u32)| {
+        tell(shell.disk, id, parent, reason);
+        let needed = shell.needed(&folders);
+        assert!(needed <= 2, "{needed}");
+        needed > 0
+    };
+    for reason in any {
+        for (id, parent) in [(90, 2), (90, 4), (2, 1), (3, 1), (4, 3), (6, 1), (1, 0)] {
+            assert!(is_heard((id, parent, reason)), "{id} {parent} {reason:x}");
+        }
+        for (id, parent) in [(90, 3), (5, 1), (90, 5), (90, 91)] {
+            assert_eq!(is_heard((id, parent, reason)), parent == 1 && made.contains(&reason), "{id} {parent} {reason:x}");
+        }
+    }
+    assert!(is_heard((90, 91, reason::NAMES)));
+}
+
+#[test]
+fn what_is_found_while_something_changes_is_not_kept() {
+    let shell = Shell::new();
+    let change = || tell(shell.disk, 90, 2, reason::MADE);
+    assert!(shell.look(&["one"], "a", (None, true), || ()));
+    for _ in 0..9 {
+        assert!(shell.look(&["one"], "a", (None, true), change));
+    }
+    assert!((1..=9).contains(&shell.needed(&["one"])));
+    assert_eq!(shell.needed(&["one"]), 0);
+    assert!(shell.look(&["one"], "b", (None, true), change));
+    assert!(shell.look(&["one"], "b", (None, true), || ()));
+    assert_eq!(shell.needed(&["one"]), 1);
+    locked(shell.disk.0).is_gone = true;
+    assert_eq!(shell.needed(&["one"]), 2);
 }

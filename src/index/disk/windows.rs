@@ -23,9 +23,10 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_ID_EXTD_DIR_INFO,
-    FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_TRAVERSE, FileIdExtdDirectoryInfo, FileIdInfo,
-    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, ReadFile, SYNCHRONIZE,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_ID_EXTD_DIR_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
+    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_TRAVERSE, FileAttributeTagInfo, FileIdExtdDirectoryInfo, FileIdInfo, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, ReadFile, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::{DeviceIoControl, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Ioctl::{
@@ -38,6 +39,7 @@ use windows_sys::Win32::System::Memory::VirtualUnlock;
 use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
 
 use super::super::block::{Bytes, Filling};
+use super::super::routes::Step;
 use super::super::volume::reason;
 use super::super::{Change, Disk, Folder, Id, Item, Journal, Kind, Listing, Spot, Unread, locked};
 
@@ -47,6 +49,8 @@ const FIXED: u32 = 3;
 const WORDS: usize = 8 << 10;
 /// More of the journal than this takes longer to read than what it would save.
 const BACKLOG: i64 = 4 << 20;
+/// The bit in the tag of what stands for something elsewhere, as links do.
+const SURROGATE: u32 = 0x2000_0000;
 /// How long it may take until a closed file is let go of, unless another program has got hold of the handle.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// The files that a thread read are closed once the search is over, and others wait for them until then: not for longer than this, and not for more files.
@@ -61,6 +65,7 @@ pub(super) struct Windows;
 /// A structure of Windows' that holds numbers only.
 trait Plain: Copy {}
 impl Plain for FILE_ID_INFO {}
+impl Plain for FILE_ATTRIBUTE_TAG_INFO {}
 impl Plain for USN_JOURNAL_DATA_V1 {}
 impl Plain for USN_RECORD_COMMON_HEADER {}
 impl Plain for USN_RECORD_V2 {}
@@ -138,6 +143,24 @@ impl Disk for Windows {
     /// @param folder: where it is.
     fn place(&self, folder: &Path) -> Option<(u64, Id)> {
         place(&open(folder, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS).ok()?)
+    }
+
+    /// @param path: it.
+    fn step(&self, path: &Path) -> Option<Step> {
+        let file = match open(path, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT) {
+            Ok(file) => file,
+            Err(e) => {
+                let is_nothing =
+                    matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidFilename);
+                return is_nothing.then_some(Step::Nothing);
+            }
+        };
+        let (serial, id) = place(&file)?;
+        let mut words = [0_u64; 1];
+        ask(&file, FileAttributeTagInfo, &mut words).ok()?;
+        let info: FILE_ATTRIBUTE_TAG_INFO = plain(bytes(&words, usize::MAX), 0)?;
+        let is_link = info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && info.ReparseTag & SURROGATE != 0;
+        Some(if is_link { Step::Link(serial, id, std::fs::read_link(path).ok()?) } else { Step::Here(serial, id) })
     }
 
     /// @param folder: where it is.

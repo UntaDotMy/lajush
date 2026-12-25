@@ -3,6 +3,7 @@
 
 mod block;
 mod disk;
+mod routes;
 mod shelf;
 mod sign;
 mod volume;
@@ -17,6 +18,7 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use block::{Bytes, Filling};
+use routes::Step;
 pub(crate) use shelf::{Book, Names, Shelf, number};
 use sign::Sign;
 pub(crate) use sign::needed;
@@ -217,6 +219,10 @@ trait Journal: Send {
 trait Disk: Sync {
     /// The volume a folder is on, and its number there. @param folder: where it is.
     fn place(&self, folder: &Path) -> Option<(u64, Id)>;
+    /// What stands at a path itself, whatever it leads to. @param _path: it. @returns nothing where that can't be told.
+    fn step(&self, _path: &Path) -> Option<Step> {
+        None
+    }
     /// The journal of the volume that a folder is on, from now on. @param folder: where it is.
     fn journal(&self, folder: &Path) -> Option<Box<dyn Journal>>;
     /// What a folder holds. @param folder: where it is. @param serial: the volume of the open folder that lists it, if one does.
@@ -237,6 +243,9 @@ trait Disk: Sync {
 /// Has this process keep what it finds.
 pub(crate) fn keep() {
     KEEPS.store(true, Relaxed);
+    if disk::system().is_some() {
+        brush_core::pathsearch::remember_with(&routes::Programs);
+    }
 }
 
 /// Whether this process keeps what it finds, on a system where that is worth it.

@@ -555,12 +555,16 @@ the numbers.
   own code on every system, with the same rules for `.gitignore` and hidden files.
 - A search that is followed by `head` writes what it finds first at once, and stops as
   soon as `head` has seen enough.
+- The rules of `.gitignore`, `.ignore` and `.rgignore` are read again for each search
+  of `rg` and `fd`, but only made anew where they say something else than last time.
 - `grep -v`, `grep -c` and `sed 's/text/other/g'` go over many lines at once, also
   where nearly every line has what is searched for.
 - `timeout` runs lajush's own commands without a process for them: `timeout 5 cat f`
   takes as long as `cat f`. On Windows it starts a program directly too, `sleep`
-  ends to the millisecond, a program is found with one question for each folder of
-  `PATH`, and `ls -l` asks once for each file.
+  ends to the millisecond, and `ls -l` asks once for each file.
+- On Windows a program is found with one question for each folder of `PATH`, and the
+  server remembers where it was: the change journal says when a folder on the way
+  there has changed, and it is looked for anew.
 - `rev` and `strings` write as they read, so `rev big | head` need not read it all.
 - `find`, `ls -R`, `du` and `grep -r` read folders ahead with several threads, and
   answer in the order the original programs do: about twice as fast as GNU's.
@@ -751,6 +755,8 @@ the numbers.
 - On Windows, scripts whose lines end in a carriage return too run as in Git Bash,
   however they are given: from a file, on standard input, after `-c`, with `eval` or
   `.`. `$(…)` drops it from the last line of what a program wrote.
+- On Windows `read`, `mapfile` and the like find the end of an input that is nothing
+  (`NUL`), as a program gives that starts `bash -c` without one; they waited for ever.
 - For a user that the system does not list, as in many containers, `~` is `/`, `\u` in
   a prompt is `I have no name!` and `SHELL` is `/bin/sh`, as in bash.
 - `bash nosuch.sh` says so in bash's words, and errors of `find` stand where they

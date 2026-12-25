@@ -1124,12 +1124,19 @@ struct Link {
     target: Option<Stat>,
 }
 
+/// So few files are asked about by their whole paths: to open their folder too would take as long.
+#[cfg(windows)]
+const FEW: usize = 4;
+
 /// The folder a file is read from.
 #[derive(Clone, Copy)]
 struct Folder<'a> {
     /// As it is written.
     name: &'a str,
     path: &'a Path,
+    /// Windows finds what is in a folder sooner from the open folder than by its whole path.
+    #[cfg(windows)]
+    open: Option<&'a win::Handle>,
 }
 
 impl FileInfo {
@@ -1401,6 +1408,19 @@ fn path_inside(folder: &Path, name: &str, odd: Option<&[u8]>) -> PathBuf {
     folder.join(name)
 }
 
+/// What the system says of a file itself. @param folder: the folder it was read from. @param name: its name there. @param path: where it is. @param owner: whether its owner and group are asked for too.
+fn facts(folder: Option<Folder<'_>>, name: &str, path: &Path, owner: bool) -> io::Result<Stat> {
+    #[cfg(windows)]
+    if let Some(open) = folder.and_then(|folder| folder.open)
+        && !dot_or_dotdot(name.as_bytes())
+    {
+        return win::listed_in(open, name, path, owner);
+    }
+    #[cfg(not(windows))]
+    let _ = (folder, name);
+    win::listed(path, false, owner)
+}
+
 /// Whether a name is of a link that leads nowhere, or round in a circle. @param err: what reading what it leads to failed with.
 fn leads_nowhere(err: &io::Error) -> bool {
     is_link_loop(err) || err.kind() == io::ErrorKind::NotFound
@@ -1494,7 +1514,7 @@ impl Lister<'_> {
                     follows = !need_lstat;
                     if need_lstat { win::listed(&path, false, need_owner) } else { there }
                 }
-                _ => win::listed(&path, false, need_owner),
+                _ => facts(folder, &f.name, &path, need_owner),
             };
             match result {
                 Err(e) => {
@@ -1645,7 +1665,14 @@ impl Lister<'_> {
         if let Err(e) = folder.each(|name, kind| names.push((name, kind))) {
             self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(name), os_error_text(&e)));
         }
-        let folder = Folder { name, path: &path };
+        #[cfg(windows)]
+        let open = if names.len() > FEW && (o.format == Format::Long || o.sort != SortType::Name) { win::folder(&path) } else { None };
+        let folder = Folder {
+            name,
+            path: &path,
+            #[cfg(windows)]
+            open: open.as_ref(),
+        };
         for (entry, ftype) in names {
             if here.is_told() {
                 break;
@@ -2526,12 +2553,14 @@ pub(crate) mod win {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_ALL_INFORMATION, FileAllInformation, FileFsVolumeInformation, NtQueryInformationFile, NtQueryVolumeInformationFile,
+        FILE_ALL_INFORMATION, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, FileAllInformation,
+        FileFsVolumeInformation, NtOpenFile, NtQueryInformationFile, NtQueryVolumeInformationFile,
     };
     use windows_sys::Wdk::System::SystemServices::FILE_FS_VOLUME_INFORMATION;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW,
+        CloseHandle, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW, UNICODE_STRING,
     };
     use windows_sys::Win32::Security::{
         GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity, GetSecurityDescriptorGroup, GetSecurityDescriptorOwner, LookupAccountSidW,
@@ -2539,8 +2568,8 @@ pub(crate) mod win {
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-        READ_CONTROL,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+        OPEN_EXISTING, READ_CONTROL, SYNCHRONIZE,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -2590,13 +2619,44 @@ pub(crate) mod win {
 
     /// The file's information. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
-        let (file, stat) = opened(path, follow, owner)?;
+        let (file, stat) = opened(path, follow, owner, |access| open(path, follow, access))?;
         Ok(Stat { dev: u64::from(volume(&file)?), ..stat })
     }
 
     /// As [`stat`], but without the number of the volume, for which the system has to be asked once more. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
     pub(crate) fn listed(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
-        opened(path, follow, owner).map(|(_, stat)| stat)
+        opened(path, follow, owner, |access| open(path, follow, access)).map(|(_, stat)| stat)
+    }
+
+    /// As [`listed`] for what an open folder lists, links not followed. @param folder: the folder. @param name: the file's name there. @param path: the file. @param owner: whether its owner and group are read too.
+    pub(crate) fn listed_in(folder: &Handle, name: &str, path: &Path, owner: bool) -> io::Result<Stat> {
+        opened(path, false, owner, |access| open_in(folder, name, access)).map(|(_, stat)| stat)
+    }
+
+    /// Opens a folder to open what is in it. @param path: where it is.
+    pub(crate) fn folder(path: &Path) -> Option<Handle> {
+        open(path, true, FILE_TRAVERSE | SYNCHRONIZE).ok()
+    }
+
+    /// Opens what an open folder lists. @param folder: the folder. @param name: the very name that it has there. @param access: what for.
+    fn open_in(folder: &Handle, name: &str, access: u32) -> io::Result<Handle> {
+        const OPTIONS: u32 = FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT;
+        let mut name: Vec<u16> = name.encode_utf16().collect();
+        let len = u16::try_from(size_of_val(&*name)).map_err(|_| io::Error::from(io::ErrorKind::InvalidFilename))?;
+        let name = UNICODE_STRING { Length: len, MaximumLength: len, Buffer: name.as_mut_ptr() };
+        let what = OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: folder.0,
+            ObjectName: &raw const name,
+            Attributes: 0,
+            SecurityDescriptor: std::ptr::null(),
+            SecurityQualityOfService: std::ptr::null(),
+        };
+        let (mut state, mut file) = (IO_STATUS_BLOCK::default(), std::ptr::null_mut());
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        // SAFETY: the folder is open, and all that is given stays until the call is over, the name behind its pointer too.
+        let status = unsafe { NtOpenFile(&raw mut file, access | SYNCHRONIZE, &raw const what, &raw mut state, share, OPTIONS) };
+        if status < 0 { Err(error(status)) } else { Ok(Handle(file)) }
     }
 
     /// The error that a status of the system's stands for. @param status: it.
@@ -2616,15 +2676,15 @@ pub(crate) mod win {
         if status < 0 && status != STATUS_BUFFER_OVERFLOW { Err(error(status)) } else { Ok(info.VolumeSerialNumber) }
     }
 
-    /// Opens a file and asks for all that one question tells. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
-    fn opened(path: &Path, follow: bool, owner: bool) -> io::Result<(Handle, Stat)> {
+    /// Opens a file and asks for all that one question tells. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too. @param open: opens it for some access.
+    fn opened(path: &Path, follow: bool, owner: bool, open: impl Fn(u32) -> io::Result<Handle>) -> io::Result<(Handle, Stat)> {
         let (file, with_owner) = if owner {
-            match open(path, follow, FILE_READ_ATTRIBUTES | READ_CONTROL) {
+            match open(FILE_READ_ATTRIBUTES | READ_CONTROL) {
                 Ok(file) => (file, true),
-                Err(_) => (open(path, follow, FILE_READ_ATTRIBUTES)?, false),
+                Err(_) => (open(FILE_READ_ATTRIBUTES)?, false),
             }
         } else {
-            (open(path, follow, FILE_READ_ATTRIBUTES)?, false)
+            (open(FILE_READ_ATTRIBUTES)?, false)
         };
         let mut state = IO_STATUS_BLOCK::default();
         let mut info = FILE_ALL_INFORMATION::default();

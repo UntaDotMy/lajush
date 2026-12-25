@@ -1,12 +1,107 @@
 //! Path searching utilities.
 
 use std::{
+    cell::Cell,
     collections::VecDeque,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use crate::sys;
 use crate::sys::fs::PathExt;
+
+/// What is looked for in the directories of `PATH`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Wanted {
+    /// The first file that can be run, as [`search_for_executable`] finds it.
+    Executable,
+    /// What the shell takes for the command, as [`resolve_command`] finds it.
+    Command,
+}
+
+/// What a search came to.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    /// What was found.
+    pub path: Option<PathBuf>,
+    /// Whether a search finds the same as long as nothing changes in the directories themselves.
+    /// It need not once there was a link, which may lead to something else by then.
+    pub is_lasting: bool,
+}
+
+/// Remembers where programs are, in a process that lives long enough for that.
+pub trait Memory: Send + Sync {
+    /// Returns what a search finds, without doing it where that is known for certain.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The value of `PATH`.
+    /// * `name` - The name to look for.
+    /// * `wanted` - What counts as found.
+    /// * `search` - Does the search.
+    fn recall(
+        &self,
+        path: &str,
+        name: &str,
+        wanted: Wanted,
+        search: &dyn Fn() -> Outcome,
+    ) -> Option<PathBuf>;
+}
+
+/// The process's memory, if it has one.
+static MEMORY: OnceLock<&'static dyn Memory> = OnceLock::new();
+
+thread_local! {
+    /// Whether this thread's search came across a link, or a name that is told in no usual way.
+    static IS_UNSURE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Has the process remember where programs are. Only the first memory that it's given counts.
+///
+/// # Arguments
+///
+/// * `memory` - The memory.
+pub fn remember_with(memory: &'static dyn Memory) {
+    let _ = MEMORY.set(memory);
+}
+
+/// Notes that the search that is on may find something else though its directories stay the same.
+#[cfg_attr(
+    not(any(windows, test)), // ast-grep-ignore: platform-cfg-outside-sys
+    expect(dead_code, reason = "elsewhere no process has a memory")
+)]
+pub(crate) fn is_unsure() {
+    IS_UNSURE.set(true);
+}
+
+/// Returns what a search finds, from the process's memory if that knows.
+///
+/// # Arguments
+///
+/// * `path` - The value of `PATH`.
+/// * `name` - The name to look for.
+/// * `wanted` - What counts as found.
+/// * `search` - Does the search.
+pub(crate) fn recall(
+    path: &str,
+    name: &str,
+    wanted: Wanted,
+    search: impl Fn() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match MEMORY.get() {
+        Some(memory) if !sys::fs::contains_path_separator(name) => {
+            memory.recall(path, name, wanted, &|| {
+                IS_UNSURE.set(false);
+                let path = search();
+                Outcome {
+                    path,
+                    is_lasting: !IS_UNSURE.get(),
+                }
+            })
+        }
+        _ => search(),
+    }
+}
 
 /// Encapsulates the result of a path search.
 pub struct ExecutablePathSearch<PI, N> {
@@ -260,6 +355,46 @@ mod tests {
         assert_eq!(found.next(), None);
 
         Ok(())
+    }
+
+    /// A process's memory is asked for every plain name, and learns whether a search came
+    /// across a link.
+    #[test]
+    fn a_memory_is_asked_before_a_search() {
+        struct Echo;
+
+        impl Memory for Echo {
+            fn recall(
+                &self,
+                path: &str,
+                name: &str,
+                wanted: Wanted,
+                search: &dyn Fn() -> Outcome,
+            ) -> Option<PathBuf> {
+                let Outcome {
+                    path: found,
+                    is_lasting,
+                } = search();
+                if path == "echo" {
+                    Some(format!("{name} {wanted:?} {is_lasting}").into())
+                } else {
+                    found
+                }
+            }
+        }
+
+        remember_with(&Echo);
+        let ask = |name, has_link: bool| {
+            recall("echo", name, Wanted::Command, || {
+                if has_link {
+                    is_unsure();
+                }
+                None
+            })
+        };
+        assert_eq!(ask("a", true), Some(PathBuf::from("a Command false")));
+        assert_eq!(ask("a", false), Some(PathBuf::from("a Command true")));
+        assert_eq!(ask("./a", false), None);
     }
 
     /// A script needs to be readable only, and a folder is none.

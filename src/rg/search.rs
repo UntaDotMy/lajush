@@ -537,13 +537,20 @@ pub(super) fn list(o: &Options, found: &Found, out: Outlet) -> io::Result<bool> 
     }
     let desk = Desk::new("rg", out, io::sink(), None, o.at_once);
     let mut page = Page::new(&desk, o.color);
-    let mut builder = PathPrinterBuilder::new();
-    builder.color_specs(colors(o)).hyperlink(links(o)).separator(o.path_separator).terminator(if o.null { 0 } else { b'\n' });
-    let mut printer = builder.build(&mut page);
-    for item in &found.items {
-        if printer.write(&found.shown(item)).is_err() {
-            break;
-        }
+    let end = if o.null { 0 } else { b'\n' };
+    if o.color || o.path_separator.is_some() {
+        let mut builder = PathPrinterBuilder::new();
+        builder.color_specs(colors(o)).hyperlink(links(o)).separator(o.path_separator).terminator(end);
+        let mut printer = builder.build(&mut page);
+        let _ = found.items.iter().try_for_each(|item| printer.write(&found.shown(item)));
+    } else {
+        let mut line = Vec::new();
+        let _ = found.items.iter().try_for_each(|item| {
+            line.clear();
+            found.show(item, &mut line);
+            line.push(end);
+            page.write_all(&line)
+        });
     }
     page.end(Sheet::default());
     page.hand_in();

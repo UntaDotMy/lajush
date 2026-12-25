@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use ignore::overrides::OverrideBuilder;
 use ignore::types::TypesBuilder;
 
-use super::{How, Plan, View, Want, below, error_text, with};
+use super::{How, Plan, Root, View, Want, below, error_text, inside, with};
 
 /// A folder for one test, which goes with it.
 struct Scratch(PathBuf);
@@ -157,7 +157,7 @@ fn a_walk_leaves_out_what_the_crate_does() {
             }
         }
         for (threads, want) in [(1, Want::All), (4, Want::All), (4, Want::First(5)), (1, Want::First(usize::MAX))] {
-            let found = with(View::of_test(&root), &root, &how, Plan { threads, want, prune: false }, |_| true);
+            let found = with(View::of_test(&root), &root, None, &how, Plan { threads, want, prune: false }, |_| true);
             let own: Vec<_> =
                 found.entries.into_iter().map(|entry| (entry.path().to_owned(), entry.depth(), entry.kind().is_dir())).collect();
             let most = if let Want::First(most) = want { most.min(entries.len()) } else { entries.len() };
@@ -178,10 +178,10 @@ fn a_wanted_folder_is_not_looked_in_where_that_is_asked_for() {
     }
     let how = How::new(scratch.path());
     let plan = Plan { threads: 2, want: Want::All, prune: true };
-    let found = below(scratch.path(), &how, plan, |entry| entry.path().ends_with("b"));
+    let found = below(scratch.path(), None, &how, plan, |entry| entry.path().ends_with("b"));
     let names: Vec<_> = found.entries.iter().map(|entry| entry.path().strip_prefix(scratch.path()).unwrap().to_owned()).collect();
     assert_eq!(names, ["a/b", "b", "c/d/b"].map(PathBuf::from));
-    let any = below(scratch.path(), &how, Plan { want: Want::Any, ..plan }, |entry| entry.path().ends_with("d"));
+    let any = below(scratch.path(), None, &how, Plan { want: Want::Any, ..plan }, |entry| entry.path().ends_with("d"));
     assert_eq!(any.entries.len(), 1);
 }
 
@@ -189,9 +189,60 @@ fn a_wanted_folder_is_not_looked_in_where_that_is_asked_for() {
 fn a_folder_that_is_not_there_is_told_of() {
     let scratch = Scratch::new("none");
     let path = scratch.path().join("none");
-    let found = below(&path, &How::new(scratch.path()), Plan { threads: 1, want: Want::All, prune: false }, |_| true);
+    let found = below(&path, None, &How::new(scratch.path()), Plan { threads: 1, want: Want::All, prune: false }, |_| true);
     assert!(found.entries.is_empty());
     let [(false, ignore::Error::WithPath { path: told, err })] = &found.errors[..] else { panic!("{:?}", found.errors) };
     assert_eq!(told, &path);
     assert!(matches!(&**err, ignore::Error::Io(e) if error_text(e).starts_with("No such file")));
+}
+
+#[test]
+fn rules_are_those_that_stand_in_the_files_now() {
+    let scratch = Scratch::new("kept");
+    for name in ["a.txt", "b.txt", "A.TXT"] {
+        fs::write(scratch.path().join(name), "").unwrap();
+    }
+    let has_two = fs::read_dir(scratch.path()).unwrap().count() == 2;
+    // @param rules: what stands in the file. @param ignore_case: whether that counts for capitals too. @returns how many files are left.
+    let left = |rules: &str, ignore_case: bool| {
+        fs::write(scratch.path().join(".ignore"), rules).unwrap();
+        let how = How { ignore_case, ..How::new(scratch.path()) };
+        below(scratch.path(), None, &how, Plan { threads: 1, want: Want::All, prune: false }, |entry| entry.kind().is_file()).entries.len()
+    };
+    for _ in 0..3 {
+        assert_eq!(left("a.txt", false), if has_two { 1 } else { 2 });
+        assert_eq!(left("a.txt", true), 1);
+        assert_eq!(left("b.txt\n\u{feff}a.txt\r\n", true), if has_two { 1 } else { 2 });
+        assert_eq!(left("\u{feff}*.txt\r\n", true), 0);
+        assert_eq!(left("", true), if has_two { 2 } else { 3 });
+    }
+}
+
+#[test]
+fn a_path_is_shown_behind_the_folder_as_that_was_given() {
+    let top = if cfg!(windows) { r"C:\a" } else { "/a" };
+    let cases = [
+        (Some("src"), "b/c.rs", "src/b/c.rs"),
+        (Some("src/"), "b/c.rs", "src/b/c.rs"),
+        (Some("./src"), "", "./src"),
+        (Some("src/"), "", "src/"),
+        (Some("."), "é/b c", "./é/b c"),
+        (Some("/"), "b", "/b"),
+        (None, "b/c", "b/c"),
+        (None, "", ""),
+    ];
+    for (shown, below, expected) in cases {
+        let root = Root { shown: shown.map(str::to_owned), path: PathBuf::from(top) };
+        let path = below.split('/').filter(|name| !name.is_empty()).fold(root.path.clone(), |path, name| inside(&path, name.as_ref()));
+        let mut plain = b"x".to_vec();
+        assert!(root.show(&path, &mut plain));
+        assert_eq!((&plain[1..], root.shown(&path)), (expected.as_bytes(), PathBuf::from(expected)));
+    }
+    let root = Root { shown: None, path: PathBuf::from(top) };
+    let other = PathBuf::from(format!("{top}b"));
+    let mut plain = Vec::new();
+    assert!(!root.show(&other, &mut plain) && plain.is_empty());
+    let above = Path::new(top).parent().unwrap();
+    assert_eq!(Root { shown: None, path: above.to_owned() }.shown(Path::new(top)), Path::new("a"));
+    assert_eq!(inside(above, "a".as_ref()), Path::new(top));
 }

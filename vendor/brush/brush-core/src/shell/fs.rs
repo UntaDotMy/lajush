@@ -153,8 +153,11 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         &self,
         candidate_name: S,
     ) -> Option<PathBuf> {
-        self.find_executables_in_path(candidate_name.as_ref())
-            .next()
+        let name = candidate_name.as_ref();
+        let path_var = self.env.get_str("PATH", self).unwrap_or_default();
+        pathsearch::recall(&path_var, name, pathsearch::Wanted::Executable, || {
+            self.find_executables_in_path(name).next()
+        })
     }
 
     /// Uses the shell's hash-based path cache to check whether the given filename is the name
@@ -191,11 +194,13 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ///
     /// * `candidate_name` - The name of the command to resolve.
     pub fn resolve_command_in_path<S: AsRef<str>>(&self, candidate_name: S) -> Option<PathBuf> {
+        let name = candidate_name.as_ref();
         let path_var = self.env.get_str("PATH", self).unwrap_or_default();
-        let path_var = to_os(&path_var);
-        let paths = crate::sys::fs::split_paths(&path_var);
-        let name = to_os(candidate_name.as_ref());
-        pathsearch::resolve_command(self.working_dir(), paths, name)
+        pathsearch::recall(&path_var, name, pathsearch::Wanted::Command, || {
+            let path_var = to_os(&path_var);
+            let paths = crate::sys::fs::split_paths(&path_var);
+            pathsearch::resolve_command(self.working_dir(), paths, to_os(name))
+        })
     }
 
     /// Finds a script in the folders of the shell's current PATH: the first file of that name
