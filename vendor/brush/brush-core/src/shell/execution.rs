@@ -703,7 +703,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let script_path = { script_path }.as_ref().to_path_buf();
         let params = self.default_exec_params();
         let signals = std::sync::Arc::clone(self.signals());
-        self.name = Some(script_path.to_string_lossy().into_owned());
+        let name = script_path.to_string_lossy().into_owned();
+        let own_name = self.name.replace(name);
         self.args = args.map(Into::into).collect::<Vec<_>>().into();
         let env_file = async {
             let left = Box::pin(self.run_env_file(&params)).await?;
@@ -720,6 +721,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                         .await?
                 }
                 Err(err) => {
+                    if !crate::scripts::is_of_content(&err) {
+                        self.name = own_name;
+                    }
                     let _ = self.display_error(&mut params.stderr(self), &err);
                     err.into_result(self)
                 }

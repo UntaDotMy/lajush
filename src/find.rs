@@ -38,6 +38,7 @@ use std::borrow::Cow;
 #[cfg(unix)]
 use std::ffi::CString;
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::{self, File, FileType, Metadata};
 use std::future::Future;
 use std::io::{self, BufWriter, Read, Write};
@@ -2264,10 +2265,16 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         }
     }
 
+    /// Reports that something went wrong, after what was found before it, as GNU's does. @param text: what.
+    fn complain(&mut self, text: fmt::Arguments<'_>) {
+        let _ = self.out.flush();
+        let _ = writeln!(self.err, "find: {text}");
+        self.status = 1;
+    }
+
     /// Reports what went wrong with a file. @param path: the file; @param e: what the system said.
     fn error(&mut self, path: &str, e: &io::Error) {
-        let _ = writeln!(self.err, "find: {}: {}", quoted(path), os_error_text(e));
-        self.status = 1;
+        self.complain(format_args!("{}: {}", quoted(path), os_error_text(e)));
     }
 
     /// @param out: where to; @param bytes: what.
@@ -2387,13 +2394,11 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                         && let Ok(c) = fs::canonicalize(e.fs())
                     {
                         if let Some((_, first)) = ancestors.iter().find(|(a, _)| *a == c) {
-                            let _ = writeln!(
-                                self.err,
-                                "find: File system loop detected; {} is part of the same file system loop as {}.",
+                            self.complain(format_args!(
+                                "File system loop detected; {} is part of the same file system loop as {}.",
                                 quoted(&e.path),
                                 quoted(first)
-                            );
-                            self.status = 1;
+                            ));
                             continue;
                         }
                         canonical = Some(c);
@@ -2571,6 +2576,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
 
     /// `-ok`'s question; true for an answer starting with `y` or `Y`.
     fn confirm(&mut self, command: &str, path: &str) -> bool {
+        let _ = self.out.flush();
         let _ = self.out.flush();
         let _ = write!(self.err, "< {command} ... {path} > ? ");
         let _ = self.err.flush();
@@ -2773,8 +2779,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         match if e.kind.is_dir() { crate::builtin_io::remove_folder(&e.fs()) } else { crate::builtin_io::remove(&e.fs()) } {
             Ok(()) => true,
             Err(err) => {
-                let _ = writeln!(self.err, "find: cannot delete {}: {}", quoted(&e.path), os_error_text(&err));
-                self.status = 1;
+                self.complain(format_args!("cannot delete {}: {}", quoted(&e.path), os_error_text(&err)));
                 false
             }
         }
@@ -3043,8 +3048,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             }
             if finder.o.files0_from.is_some() && start.is_empty() {
                 let from = finder.o.files0_from.clone().unwrap_or_default();
-                let _ = writeln!(finder.err, "find: {}:{}: invalid zero-length file name", quoted(&from), n + 1);
-                finder.status = 1;
+                finder.complain(format_args!("{}:{}: invalid zero-length file name", quoted(&from), n + 1));
                 continue;
             }
             finder.level = None;

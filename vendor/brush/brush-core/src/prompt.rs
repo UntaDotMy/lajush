@@ -85,7 +85,10 @@ fn format_prompt_piece(
             // It's of the command that is yet to come.
             (shell.history().count() + 1).to_string()
         }
-        brush_parser::prompt::PromptPiece::CurrentUser => users::get_current_username()?,
+        brush_parser::prompt::PromptPiece::CurrentUser => {
+            // As bash says it where the system has no name for the user, as in many containers.
+            users::get_current_username().unwrap_or_else(|_| "I have no name!".to_owned())
+        }
         brush_parser::prompt::PromptPiece::CurrentWorkingDirectory {
             tilde_replaced,
             basename,

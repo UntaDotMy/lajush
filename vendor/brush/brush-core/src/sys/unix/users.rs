@@ -16,12 +16,18 @@ pub(crate) fn get_user_home_dir(username: &str) -> Option<PathBuf> {
     accounts::user_by_name(OsStr::new(username)).map(|user| user.home)
 }
 
+/// As in bash the root folder is the home of a user that the system does not list.
+#[expect(clippy::unnecessary_wraps)]
 pub(crate) fn get_current_user_home_dir() -> Option<PathBuf> {
-    current_user().map(|user| user.home)
+    Some(current_user().map_or_else(|| PathBuf::from("/"), |user| user.home))
 }
 
+/// As in bash `/bin/sh` is the shell of a user that the system does not list, or lists without one.
+#[expect(clippy::unnecessary_wraps)]
 pub(crate) fn get_current_user_default_shell() -> Option<PathBuf> {
-    current_user().map(|user| user.shell)
+    let shell = current_user().map(|user| user.shell);
+    let shell = shell.filter(|shell| !shell.as_os_str().is_empty());
+    Some(shell.unwrap_or_else(|| PathBuf::from("/bin/sh")))
 }
 
 #[expect(clippy::unnecessary_wraps)]

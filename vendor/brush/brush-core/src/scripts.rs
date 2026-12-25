@@ -127,6 +127,17 @@ pub(crate) fn to_run(
     Ok(path)
 }
 
+/// Whether an error of [`to_run`] is about what a file is or holds. As in bash the shell speaks of
+/// that in the script's name, and of a file that it can't open in its own.
+///
+/// # Arguments
+///
+/// * `error` - The error.
+pub(crate) fn is_of_content(error: &error::Error) -> bool {
+    use std::io::ErrorKind::{IsADirectory, Other};
+    matches!(error.kind(), error::ErrorKind::FailedToExecuteCommand(_, e) if matches!(e.kind(), IsADirectory | Other))
+}
+
 /// Returns the start of a file.
 fn sample(file: &Path) -> std::io::Result<Vec<u8>> {
     let mut sample = Vec::with_capacity(SAMPLE);
