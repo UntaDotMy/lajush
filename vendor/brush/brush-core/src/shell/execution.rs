@@ -100,6 +100,23 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.may_ask_statuses
     }
 
+    /// Returns whether who reads what the shell writes is likely to want its beginning only: what
+    /// is found first is worth more then than to be done with all sooner.
+    pub const fn is_read_briefly(&self) -> bool {
+        self.is_read_briefly
+    }
+
+    /// Notes which stage of a pipeline reads what the shell writes.
+    ///
+    /// # Arguments
+    ///
+    /// * `next` - The stage.
+    pub(crate) fn note_reader(&mut self, next: &brush_parser::ast::Command) {
+        use brush_parser::ast::Command;
+        self.is_read_briefly = matches!(next, Command::Simple(simple)
+            if simple.word_or_name.as_ref().is_some_and(|word| word.value == "head"));
+    }
+
     /// Notes whether a text that the shell is to run names `PIPESTATUS`.
     ///
     /// # Arguments

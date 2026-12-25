@@ -147,6 +147,7 @@ fn print_runs(out: &mut (impl Write + ?Sized), bytes: &[u8], before: usize, o: &
 mod tests {
     use super::{Options, print_runs};
 
+    /// @param bytes: what is looked through. @param min: the shortest run. @param radix: how places are written.
     fn runs(bytes: &[u8], min: usize, radix: Option<char>) -> String {
         let mut out = Vec::new();
         print_runs(&mut out, bytes, 0, &Options { min, radix, names: false }, "f").unwrap();

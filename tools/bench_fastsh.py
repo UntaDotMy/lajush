@@ -292,11 +292,10 @@ class WarmShell:
     """
 
     def __init__(self, argv, cwd, kind):
-        """Starts it. @param argv: its command line. @param cwd: where it runs. @param kind: `bash` or `pwsh`."""
+        """Starts it. @param argv: its command line. @param cwd: where it runs. @param kind: `bash` or `pwsh`, which on Linux writes a terminal's codes before each answer unless `TERM` is `dumb`."""
         self.kind = kind  # "bash" or "pwsh"
         self.seq = 0
         self.dead = False
-        # PowerShell on Linux writes the terminal's codes before each answer, a pipe or not.
         env = {**os.environ, "TERM": "dumb"} if kind == "pwsh" else None
         self.child = subprocess.Popen(
             argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

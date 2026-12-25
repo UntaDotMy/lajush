@@ -295,7 +295,9 @@ fn walk<SE: ShellExtensions>(shell: &Shell<SE>, o: &Options, left_out: &Override
     };
     if !o.ignore_contain.is_empty() {
         let names = o.ignore_contain.clone();
-        how.skip = Some(Arc::new(move |folder| names.iter().any(|name| folder.join(name).exists())));
+        // @param folder: one that is come to. @returns whether it is left out.
+        let is_skipped = move |folder: &Path| names.iter().any(|name| folder.join(name).exists());
+        how.skip = Some(Arc::new(is_skipped));
     }
     let own = global_rules(shell).filter(|file| dot && !o.unheeded.global && file.is_file());
     let own = own.map(|path| (Root { shown: None, path }, "global"));

@@ -296,6 +296,11 @@ impl Desk {
         state.failed.take().or_else(|| state.out.end().err())
     }
 
+    /// Whether there are results yet.
+    pub(crate) fn has_begun(&self) -> bool {
+        self.has_begun.load(Ordering::Relaxed)
+    }
+
     /// The status of the command, if a file ended it.
     pub(crate) fn ended(&self) -> Option<u8> {
         self.state().ended

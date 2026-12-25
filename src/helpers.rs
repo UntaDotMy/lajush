@@ -79,10 +79,16 @@ mod slice {
         period: u64,
     }
 
+    const SIZE: u32 = size_of::<Slice>() as u32;
+
     impl Slice {
+        /// What is left of the time when nobody else wants any.
+        pub(super) fn rest() -> Self {
+            Self { size: SIZE, policy: libc::SCHED_IDLE.cast_unsigned(), ..Self::default() }
+        }
+
         /// That of this thread; nothing where the system gives none, or by other rules than usual.
         pub(super) fn own() -> Option<Self> {
-            const SIZE: u32 = size_of::<Slice>() as u32;
             let mut own = Self::default();
             // SAFETY: the system writes so many bytes at most, which are there.
             let done = unsafe { libc::syscall(libc::SYS_sched_getattr, 0, &raw mut own, SIZE, 0) };
@@ -100,6 +106,18 @@ mod slice {
             // SAFETY: the system only reads it.
             unsafe { libc::syscall(libc::SYS_sched_setattr, 0, std::ptr::from_ref(self), 0) };
         }
+    }
+}
+
+/// Has this thread give way to all others until its end: for work that nobody waits for. Whoever is not root cannot take that back on Linux.
+pub(crate) fn step_back() {
+    #[cfg(target_os = "linux")]
+    slice::Slice::rest().set();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+        // SAFETY: it takes a word for the calling thread, and a number.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
     }
 }
 

@@ -40,7 +40,7 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     status
 }
 
-/// Writes `bytes` with every line reversed; line ends stay where they are.
+/// Writes text with every line reversed; line ends stay where they are. @param out: where to. @param bytes: the text.
 fn reverse(out: &mut (impl Write + ?Sized), bytes: &[u8]) -> io::Result<()> {
     let mut turned = Vec::new();
     for line in bytes.split_inclusive(|&b| b == b'\n') {

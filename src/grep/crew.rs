@@ -30,6 +30,9 @@ const SOON: Duration = Duration::from_millis(1);
 const MANY: usize = 1 << 10;
 /// And so long at first, one file and then twice as many each time, for who wants no more than the first matches, as `| head` does, has them by then.
 const ALONE: Duration = Duration::from_micros(400);
+/// Twice as long before `head`, and longer once something was found: the rest of what it wants is then not far, and would only wait for the threads that wake.
+const BRIEFLY: Duration = Duration::from_micros(800);
+const FOUND: Duration = Duration::from_millis(3);
 
 /// Files to search, and the number of the first of them.
 struct Found {
@@ -209,7 +212,7 @@ impl<'a> Crew<'a> {
 }
 
 /// Searches operands, and the folders among them with all below them where that is asked for; returns the status.
-/// @param context: the running command. @param o: its options. @param m: the patterns. @param with_filename: whether names are shown. @param globs: what is left out. @param files: the operands; none is the working folder, unnamed.
+/// @param context: the running command. @param o: its options. @param m: the patterns. @param with_filename: whether names are shown. @param globs: what is left out. @param files: the operands; none is the working folder, unnamed. They are there whatever becomes of `grep`, where who writes to a pipe that it reads may have more to do.
 pub(super) fn search<SE: ShellExtensions>(
     context: &ExecutionContext<'_, SE>,
     o: &Options,
@@ -220,7 +223,6 @@ pub(super) fn search<SE: ShellExtensions>(
 ) -> u8 {
     let between = o.group_separator.as_ref().filter(|_| o.mode == Mode::Lines);
     let between = between.map(|text| [text.as_bytes(), b"\n"].concat());
-    // Files are there whatever becomes of `grep`; who writes what it reads otherwise may have more to do.
     let is_input = files.is_some_and(|files| files.iter().any(|file| *file == "-" || named_stream(context, file).is_some()));
     let block = if is_input || is_status_asked(context.shell) { o.block() } else { None };
     let crew = Crew {
@@ -253,6 +255,14 @@ pub(super) fn search<SE: ShellExtensions>(
             let began = Instant::now();
             let (batch, count, given) = (RefCell::new(Vec::new()), Cell::new(0), Cell::new(began));
             let most = Cell::new(1);
+            let is_alone = || {
+                let while_alone = match (context.shell.is_read_briefly(), crew.desk.has_begun()) {
+                    (false, _) => ALONE,
+                    (true, false) => BRIEFLY,
+                    (true, true) => FOUND,
+                };
+                began.elapsed() < while_alone
+            };
             // @param files: to be searched. @returns whether more are wanted.
             let hand_on = |files: Files| {
                 let mut rest = Some(files);
@@ -267,7 +277,7 @@ pub(super) fn search<SE: ShellExtensions>(
                     count.set(0);
                     given.set(Instant::now());
                     let waiting = crew.add(batch.take());
-                    if !is_helped.get() && began.elapsed() < ALONE && crew.is_small() {
+                    if !is_helped.get() && is_alone() && crew.is_small() {
                         crew.clear(&mut own.borrow_mut());
                         most.set(BATCH.min(most.get() * 2));
                         continue;

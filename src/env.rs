@@ -351,6 +351,7 @@ fn split(text: &str, look: &Look<'_>) -> Result<Vec<String>, String> {
 /// The command that `env` becomes, where it need not say anything itself. @param shell: the shell. @param args: the name `env` and its arguments.
 /// The variables are put together only once they are asked for: `_` is where `env` is, for which every folder of `PATH` may have to be looked in.
 pub(crate) fn successor<SE: ShellExtensions>(shell: &mut Shell<SE>, args: &[CommandArg]) -> Option<Successor<SE>> {
+    // @param shell: the shell.
     let itself = |shell: &Shell<SE>| given(shell, shell.find_first_executable_in_path("env").as_deref());
     let known = OnceCell::new();
     let words = args.iter().skip(1).map(ToString::to_string).collect();

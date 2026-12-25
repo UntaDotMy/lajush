@@ -387,7 +387,6 @@ fn a_program_is_found_where_it_is_now() {
     let is_linked = std::os::windows::fs::symlink_dir(&two, &way).is_ok();
     let path = std::env::join_paths([&one, &way, &there.join("bin")]).unwrap().into_string().unwrap();
     let has_searched = std::cell::Cell::new(false);
-    // Looks for a program as the shell does.
     let look = || {
         has_searched.set(false);
         crate::index::routes::recall(&Windows, &place.volumes, &routes, &path, ("prog".to_owned(), Wanted::Executable), &|| {
@@ -397,7 +396,7 @@ fn a_program_is_found_where_it_is_now() {
             Outcome { path: found, is_lasting: true }
         })
     };
-    // @param what: what was done. @param expected: where the program is now, by the folder.
+    // @param what: what was done. @param expected: the folder that the program is in now.
     let check = |what: &str, expected: Option<&Path>| {
         let mut searches = 0;
         for _ in 0..80 {

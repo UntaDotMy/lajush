@@ -555,8 +555,14 @@ the numbers.
   own code on every system, with the same rules for `.gitignore` and hidden files.
 - A search that is followed by `head` writes what it finds first at once, and stops as
   soon as `head` has seen enough.
+- What a server does of itself gives way to every command. After its start it hashes its
+  own program, some 20 ms of work, and a command that needed the processor it did so on
+  had to wait for up to 4 ms. The check for a program changed in place, once a minute, held
+  up the call that it came with for as long as that; now no call waits for it.
 - The rules of `.gitignore`, `.ignore` and `.rgignore` are read again for each search
   of `rg` and `fd`, but only made anew where they say something else than last time.
+- `ls -l`, and `ls` by time or size, ask about the files of a folder with several
+  threads where that is sooner done: on Windows from 8 files on.
 - `grep -v`, `grep -c` and `sed 's/text/other/g'` go over many lines at once, also
   where nearly every line has what is searched for.
 - `timeout` runs lajush's own commands without a process for them: `timeout 5 cat f`

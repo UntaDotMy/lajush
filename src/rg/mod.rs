@@ -513,7 +513,6 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
     if let Some((by, backwards)) = o.sort {
         found.sort(by, backwards);
     }
-    // Who writes what is read from a pipe may have more to do than anybody wants to see.
     let is_input = !o.at_once && found.items.iter().any(|item| matches!(item, Item::Open(..)));
     let block = is_input.then_some(BLOCK);
     let matched = match &finder {

@@ -36,7 +36,7 @@ use windows_sys::Win32::System::Ioctl::{
     USN_RECORD_V3,
 };
 use windows_sys::Win32::System::Memory::VirtualUnlock;
-use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+use windows_sys::Win32::System::Threading::CreateEventW;
 
 use super::super::block::{Bytes, Filling};
 use super::super::routes::Step;
@@ -235,12 +235,6 @@ impl Disk for Windows {
     fn rest(&self) {
         CLOSER.hurry();
     }
-}
-
-/// Lets this thread work only while nobody else wants to.
-pub(super) fn step_back() {
-    // SAFETY: it takes a word for the calling thread, and a number.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
 }
 
 /// Takes some memory out of what this process has in use. @param start: where it is. @param size: how much.

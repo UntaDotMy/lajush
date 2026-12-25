@@ -950,10 +950,6 @@ async fn follow<SE: ShellExtensions>(
             if writer_ended {
                 break;
             }
-            // GNU checks that its reader is still there each time it would
-            // sleep, so an idle `tail -f | head -1` ends; quietly, as a failed
-            // write ends it.
-            // As GNU's `check_output_alive`.
             if context.try_fd(OpenFiles::STDOUT_FD).as_ref().is_some_and(is_left) {
                 return BROKEN_PIPE_STATUS;
             }

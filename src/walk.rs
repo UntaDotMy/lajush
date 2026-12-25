@@ -683,7 +683,6 @@ impl<K: Fn(&Entry) -> bool> Crew<'_, K> {
         jobs.read += count;
         jobs.next += below.len();
         let wakes = jobs.idle.min(below.len());
-        // Those that come first wait last, and so are looked in first.
         let below: Vec<_> = (first..).zip(below).collect();
         jobs.waiting.extend(below.into_iter().rev());
         drop(jobs);
@@ -716,7 +715,7 @@ fn linked(root: &Path, how: &How, plan: Plan, keep: impl Fn(&Entry) -> bool + Sy
     let (all, here) = (Mutex::new(Found::default()), Here::now());
     walk.threads(1).build_parallel().run(|| {
         // @param result: what the walk came to.
-        Box::new(|result| {
+        let each = |result: Result<ignore::DirEntry, Error>| {
             if here.is_told() {
                 return WalkState::Quit;
             }
@@ -724,7 +723,8 @@ fn linked(root: &Path, how: &How, plan: Plan, keep: impl Fn(&Entry) -> bool + Sy
             let before = all.entries.len();
             all.take(result, &keep);
             if all.entries.len() > before { WalkState::Skip } else { WalkState::Continue }
-        })
+        };
+        Box::new(each)
     });
     check();
     found = all.into_inner().unwrap_or_else(PoisonError::into_inner);

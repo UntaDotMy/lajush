@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::atomic::{self, AtomicUsize};
+use std::sync::{Arc, OnceLock, Weak};
 #[cfg(target_os = "linux")]
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
@@ -20,6 +21,7 @@ use crate::ahead::{self, Desk, Reads};
 use crate::builtin_io::{BROKEN_PIPE_STATUS, Named, Places, describe, is_link_loop, os_error_text};
 use crate::clock;
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::helpers;
 use crate::human::Unit;
 use crate::stop::Here;
 use crate::utf8::Chars;
@@ -1139,6 +1141,59 @@ struct Folder<'a> {
     open: Option<&'a win::Handle>,
 }
 
+/// Asks about all that a folder lists. @param folder: the folder. @param entries: what it lists. @param owner: whether for owners and groups too. @param count: how many helpers do it with this thread. @param here: what the command does.
+/// @returns what the system said of each; nothing of those that nobody came to before the command was told to stop.
+fn ask(folder: Folder<'_>, entries: &[Entry], owner: bool, count: usize, here: &Here) -> Vec<Option<io::Result<Stat>>> {
+    let told = std::iter::repeat_with(OnceLock::new).take(entries.len()).collect();
+    let asked = Asked { folder, entries, owner, next: AtomicUsize::new(0), told };
+    helpers::with(&|| asked.work(here), |call| {
+        call.help(count);
+        asked.work(here);
+    });
+    asked.told.into_iter().map(OnceLock::into_inner).collect()
+}
+
+impl Options {
+    /// Whether the system is asked about every file, for what is shown or for the order.
+    fn needs_stat(&self) -> bool {
+        matches!(self.sort, SortType::Time | SortType::Size) || self.format == Format::Long || self.print_block_size
+    }
+
+    /// Whether it is asked for owners and groups too.
+    fn needs_owner(&self) -> bool {
+        self.format == Format::Long && (self.print_owner || self.print_group || self.print_author)
+    }
+}
+
+/// The least that a helper is called to ask about: it takes about as long to come. Windows takes some 15 µs for a file.
+const FOR_ONE: usize = if cfg!(windows) { 8 } else { 256 };
+
+/// What a folder lists: its name, the name's bytes where they differ, and what kind of file it is.
+type Entry = (String, Option<Box<[u8]>>, FileType);
+
+/// Asks about all that a folder lists, by several threads.
+struct Asked<'a> {
+    folder: Folder<'a>,
+    entries: &'a [Entry],
+    /// Whether for owners and groups too.
+    owner: bool,
+    next: AtomicUsize,
+    told: Vec<OnceLock<io::Result<Stat>>>,
+}
+
+impl Asked<'_> {
+    /// Asks about one after the other until somebody has asked about each. @param here: what the command does.
+    fn work(&self, here: &Here) {
+        while !here.is_told()
+            && let number = self.next.fetch_add(1, atomic::Ordering::Relaxed)
+            && let Some((name, odd, _)) = self.entries.get(number)
+        {
+            let path = path_inside(self.folder.path, name, odd.as_deref());
+            let _ = self.told[number].set(facts(Some(self.folder), name, &path, self.owner));
+        }
+    }
+}
+
 impl FileInfo {
     /// Its name as the file system has it, for sorting and printing.
     fn bytes(&self) -> &[u8] {
@@ -1444,8 +1499,9 @@ impl Lister<'_> {
     }
 
     /// `gobble_file`: adds a file to the table; returns its blocks.
-    /// @param name: its name. @param odd: the name's bytes, where they differ. @param ftype: its type, where known. @param folder: the folder it was read from; none for a file that the command line names.
-    fn gobble_file(&mut self, name: String, odd: Option<Box<[u8]>>, mut ftype: FileType, folder: Option<Folder<'_>>) -> u64 {
+    /// @param entry: what is known of it. @param folder: the folder it was read from; none for a file that the command line names. @param told: what the system said of the file itself, if it was asked already.
+    fn gobble_file(&mut self, entry: Entry, folder: Option<Folder<'_>>, told: Option<io::Result<Stat>>) -> u64 {
+        let (name, odd, mut ftype) = entry;
         let o = self.o;
         let command_line_arg = folder.is_none();
         let mut f = FileInfo {
@@ -1468,7 +1524,7 @@ impl Lister<'_> {
             }
         }
         let is_long = o.format == Format::Long;
-        let format_needs_stat = matches!(o.sort, SortType::Time | SortType::Size) || is_long || o.print_block_size;
+        let format_needs_stat = o.needs_stat();
         let colors = o.colors.as_ref();
         let format_needs_type =
             !format_needs_stat && (o.recursive || colors.is_some() || o.dirs_first || o.indicator != Indicator::None || o.print_scontext);
@@ -1499,7 +1555,7 @@ impl Lister<'_> {
         if o.host.is_some() {
             f.place = Some(crate::realpath::unlinked(&path));
         }
-        let need_owner = is_long && (o.print_owner || o.print_group || o.print_author);
+        let need_owner = o.needs_owner();
         let mut follows = o.deref == Deref::Always;
         if check_stat {
             let result = match o.deref {
@@ -1514,7 +1570,7 @@ impl Lister<'_> {
                     follows = !need_lstat;
                     if need_lstat { win::listed(&path, false, need_owner) } else { there }
                 }
-                _ => facts(folder, &f.name, &path, need_owner),
+                _ => told.unwrap_or_else(|| facts(folder, &f.name, &path, need_owner)),
             };
             match result {
                 Err(e) => {
@@ -1673,14 +1729,19 @@ impl Lister<'_> {
             #[cfg(windows)]
             open: open.as_ref(),
         };
-        for (entry, ftype) in names {
+        names.retain(|(name, _)| !self.file_ignored(name.as_encoded_bytes()));
+        // @param entry: what the folder gave.
+        let named = |entry: (OsString, FileType)| {
+            let (name, odd) = entry_name(entry.0);
+            (name, odd, entry.1)
+        };
+        let entries: Vec<Entry> = names.into_iter().map(named).collect();
+        let told = self.asked(folder, &entries, here);
+        for (entry, told) in entries.into_iter().zip(told.into_iter().chain(std::iter::repeat_with(|| None))) {
             if here.is_told() {
                 break;
             }
-            if !self.file_ignored(entry.as_encoded_bytes()) {
-                let (entry, odd) = entry_name(entry);
-                total_blocks += self.gobble_file(entry, odd, ftype, Some(folder));
-            }
+            total_blocks += self.gobble_file(entry, Some(folder), told);
         }
         self.sort_files();
         if o.recursive {
@@ -1695,6 +1756,16 @@ impl Lister<'_> {
         if !self.files.is_empty() {
             self.print_current_files();
         }
+    }
+
+    /// What the system says of each file of a folder; nothing where that is not wanted of all, or where they are few. @param folder: the folder. @param entries: what it lists. @param here: what the thread does.
+    fn asked(&self, folder: Folder<'_>, entries: &[Entry], here: &Here) -> Vec<Option<io::Result<Stat>>> {
+        let o = self.o;
+        let count = (entries.len() / FOR_ONE).min(crate::walk::threads() - 1);
+        if count == 0 || o.recursive || o.deref == Deref::Always || !(o.needs_stat() || o.print_inode) {
+            return Vec::new();
+        }
+        ask(folder, entries, o.needs_owner(), count, here)
     }
 
     /// `file_ignored`.
@@ -2575,6 +2646,11 @@ pub(crate) mod win {
 
     pub(crate) struct Handle(pub(crate) HANDLE);
 
+    // SAFETY: the system lets any thread use a handle, several at once too.
+    unsafe impl Send for Handle {}
+    // SAFETY: as above.
+    unsafe impl Sync for Handle {}
+
     impl Drop for Handle {
         fn drop(&mut self) {
             // SAFETY: the handle came from CreateFileW and is closed once.
@@ -2665,18 +2741,17 @@ pub(crate) mod win {
         io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) }.cast_signed())
     }
 
-    /// The number of the volume that a file is on. @param file: the open file.
+    /// The number of the volume that a file is on, whose name need not have room in the answer. @param file: the open file.
     fn volume(file: &Handle) -> io::Result<u32> {
         let mut state = IO_STATUS_BLOCK::default();
         let mut info = FILE_FS_VOLUME_INFORMATION::default();
         let len = size_of::<FILE_FS_VOLUME_INFORMATION>() as u32;
         // SAFETY: the handle is open, and the structures are as large as is said.
         let status = unsafe { NtQueryVolumeInformationFile(file.0, &raw mut state, (&raw mut info).cast(), len, FileFsVolumeInformation) };
-        // The volume's name need not have room.
         if status < 0 && status != STATUS_BUFFER_OVERFLOW { Err(error(status)) } else { Ok(info.VolumeSerialNumber) }
     }
 
-    /// Opens a file and asks for all that one question tells. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too. @param open: opens it for some access.
+    /// Opens a file and asks for all that one question tells; only its name, which comes last, need not have room. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too. @param open: opens it for some access.
     fn opened(path: &Path, follow: bool, owner: bool, open: impl Fn(u32) -> io::Result<Handle>) -> io::Result<(Handle, Stat)> {
         let (file, with_owner) = if owner {
             match open(FILE_READ_ATTRIBUTES | READ_CONTROL) {
@@ -2691,7 +2766,6 @@ pub(crate) mod win {
         let len = size_of::<FILE_ALL_INFORMATION>() as u32;
         // SAFETY: the handle is open, and the structures are as large as is said.
         let status = unsafe { NtQueryInformationFile(file.0, &raw mut state, (&raw mut info).cast(), len, FileAllInformation) };
-        // The file's name, which comes last, need not have room.
         if status < 0 && status != STATUS_BUFFER_OVERFLOW {
             return Err(error(status));
         }
@@ -3004,7 +3078,7 @@ impl<'a> Lists<'a> {
         let mut ls = self.lister();
         let (o, n_files) = (self.o, files.len());
         if files.is_empty() && o.immediate_dirs {
-            ls.gobble_file(".".into(), None, FileType::Directory, None);
+            ls.gobble_file((".".into(), None, FileType::Directory), None, None);
         } else if files.is_empty() {
             let here = Spot { name: ".".into(), realname: None, command_line_arg: true, shows_name: false };
             ls.told.pending.push(Pending::Folder(Arc::new(ahead::Folder::new(here))));
@@ -3014,7 +3088,7 @@ impl<'a> Lists<'a> {
                 Cow::Borrowed(_) => None,
                 Cow::Owned(bytes) => Some(bytes.into_boxed_slice()),
             };
-            ls.gobble_file(name, odd, FileType::Unknown, None);
+            ls.gobble_file((name, odd, FileType::Unknown), None, None);
         }
         if !ls.files.is_empty() {
             ls.sort_files();
@@ -3243,6 +3317,37 @@ mod tests {
         assert_eq!(q("", Style::Shell), "''");
         assert_eq!(q("a\\b", Style::Shell), "'a\\b'");
         assert_eq!(q("x", Style::Literal), "x");
+    }
+
+    /// Several threads ask about a long folder: each file is told of what is its own, in the order of the folder.
+    #[test]
+    fn each_file_of_a_long_folder_is_told_of_its_own() {
+        let path = std::env::temp_dir().join(format!("lajush_ls_asked_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        // @param number: of a file. @returns its entry; the last few are not there.
+        let entry = |number: usize| (format!("f{number}"), None, FileType::Normal);
+        let entries: Vec<Entry> = (0..FOR_ONE * 4 + 3).map(entry).collect();
+        let there = entries.len() - 3;
+        for (number, (name, ..)) in entries[..there].iter().enumerate() {
+            std::fs::write(path.join(name), vec![b'x'; number % 97]).unwrap();
+        }
+        #[cfg(windows)]
+        let open = win::folder(&path);
+        let folder = Folder {
+            name: "",
+            path: &path,
+            #[cfg(windows)]
+            open: open.as_ref(),
+        };
+        let here = Here::now();
+        for count in [0, 1, 3] {
+            let told = ask(folder, &entries, true, count, &here);
+            let sizes: Vec<_> = told.into_iter().map(|told| told.unwrap().ok().map(|stat| stat.size)).collect();
+            let right: Vec<_> = (0..entries.len()).map(|number| (number < there).then_some(number as u64 % 97)).collect();
+            assert_eq!(sizes, right, "{count} helpers");
+        }
+        std::fs::remove_dir_all(&path).unwrap();
     }
 
     #[test]

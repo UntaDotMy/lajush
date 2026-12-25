@@ -2574,7 +2574,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         self.run(words, dir, ask).await == 0
     }
 
-    /// `-ok`'s question; true for an answer starting with `y` or `Y`.
+    /// `-ok`'s question; true for an answer starting with `y` or `Y`. @param command: the command. @param path: what it is asked about.
     fn confirm(&mut self, command: &str, path: &str) -> bool {
         let _ = self.out.flush();
         let _ = self.out.flush();

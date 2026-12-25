@@ -395,7 +395,8 @@ fn a_change_where_programs_are_has_them_looked_for_again() {
     let shell = Shell::new();
     assert_eq!(shell.needed(&folders), 2);
     // @param change: what the journal says. @returns whether there was a search after it.
-    let is_heard = |(id, parent, reason): (Id, Id, u32)| {
+    let is_heard = |change: (Id, Id, u32)| {
+        let (id, parent, reason) = change;
         tell(shell.disk, id, parent, reason);
         let needed = shell.needed(&folders);
         assert!(needed <= 2, "{needed}");

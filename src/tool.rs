@@ -206,9 +206,8 @@ impl Io<'_> {
         Ok(bytes)
     }
 
-    /// Goes through an input operand piece by piece, so that what needs only its start is not kept waiting for its end.
-    /// @param name: the operand. @param take: gets the bytes that it has left over and new ones behind them, where the new ones start, and whether that is all; it says how many it is done with.
-    /// @returns why it cannot be read, with what `take` failed with within.
+    /// Goes through an input operand piece by piece, so that what needs only its start is not kept waiting for its end. @param name: the operand.
+    /// @param take: gets the bytes that it has left over and new ones behind them, where the new ones start, and whether that is all; it says how many it is done with. @returns why it cannot be read, with what `take` failed with within.
     pub fn in_pieces(
         &mut self,
         name: &str,

@@ -520,14 +520,13 @@ enum Running {
 }
 
 impl Running {
-    /// Sends it a signal. @param signal: the signal. @param job: holds what it started; none if that is to go on. @returns whether that ends it for sure.
+    /// Sends it a signal: to the process first, so that it starts nothing more, and then to its job. @param signal: the signal. @param job: holds what it started; none if that is to go on. @returns whether that ends it for sure.
     #[cfg(windows)]
     fn signal(&self, signal: u32, job: Option<&Job>) -> bool {
         if NOT_ENDING.contains(&signal) {
             return false;
         }
         match self {
-            // The process first, so it starts nothing more; then its job.
             Self::Process(pid) => {
                 if let Some(pid) = pid {
                     let _ = terminate_process(*pid, 128 + signal);
@@ -569,7 +568,7 @@ impl Running {
     }
 }
 
-/// Runs the command and watches it. @param context: the running command. @param plan: the command and its limits. @returns `timeout`'s status.
+/// Runs the command and watches it: once it is ended only its status is waited for, else `-k` sends KILL later. @param context: the running command. @param plan: the command and its limits. @returns `timeout`'s status.
 async fn run<SE: ShellExtensions>(context: ExecutionContext<'_, SE>, plan: &Plan) -> u8 {
     let mut stderr = context.stderr();
     let name = job_name();
@@ -652,7 +651,6 @@ async fn watch(waiting: impl Future<Output = u8>, running: &Running, job: &Job, 
         if running.signal(signal, (!plan.foreground).then_some(job)) {
             ended_by = Some(signal);
         }
-        // Once ended, only the reaping is left; else `-k` sends KILL later.
         deadline = match running {
             Running::Here(_) if ended_by.is_some() => Some(LEAVES),
             _ if ended_by.is_some() => None,
@@ -682,13 +680,14 @@ fn is_inside<SE: ShellExtensions>(shell: &mut Shell<SE>, plan: &Plan) -> bool {
         let mut names = word.split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')));
         names.any(|name| SHELL_NAMES.contains(&name.strip_suffix(".exe").unwrap_or(name)) || name.ends_with(".sh"))
     };
-    // @param word: one of the command line.
     #[cfg(unix)]
+    // @param word: one of the command line.
     let is_pipe = |word: &String| {
         use std::os::unix::fs::FileTypeExt as _;
         std::fs::metadata(shell.absolute_path(word)).is_ok_and(|about| about.file_type().is_fifo())
     };
     #[cfg(windows)]
+    // @param _word: one of the command line, where no file is a pipe.
     let is_pipe = |_word: &String| false;
     !plan.command.iter().any(is_shell) && !plan.command.iter().skip(1).any(is_pipe)
 }

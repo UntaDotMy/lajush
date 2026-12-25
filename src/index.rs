@@ -403,7 +403,7 @@ impl Drop for View {
 
 /// Signs what searches find, and has their memory rest whenever they pause, until all of it is forgotten. A search that ends just as the memory is put to rest found this thread waiting and did not wake it, so it looks for one afterwards.
 fn watch() {
-    disk::step_back();
+    crate::helpers::step_back();
     let mut before = None;
     loop {
         if HAS_NEWS.swap(false, SeqCst) {

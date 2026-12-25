@@ -2058,6 +2058,7 @@ impl<'h> Editor<'h> {
             _ => None,
         };
         let swaps: Vec<Swap> = if self.o.quiet { None } else { self.cmds.iter().map(swap).collect() }?;
+        // @param swap: one of them. @returns whether it leaves each line one line.
         let is_apart = |swap: &Swap| !swap.to.contains(&b'\n');
         (swaps.len() == 1 || !swaps.is_empty() && swaps.iter().all(is_apart)).then_some(swaps)
     }

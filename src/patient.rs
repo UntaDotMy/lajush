@@ -72,23 +72,18 @@ pub(crate) fn is_left(output: &OpenFile) -> bool {
     use std::os::fd::AsRawFd as _;
     #[cfg(windows)]
     use std::os::windows::io::AsRawHandle as _;
-    #[cfg(unix)]
-    macro_rules! raw {
-        ($f:expr) => {
-            $f.as_raw_fd()
-        };
-    }
-    #[cfg(windows)]
-    macro_rules! raw {
-        ($f:expr) => {
-            $f.as_raw_handle()
-        };
-    }
-    match output {
-        OpenFile::PipeWriter(pipe) => crate::job::pipe_reader_gone(raw!(pipe)),
-        OpenFile::Stdout(stdout) => crate::job::pipe_reader_gone(raw!(stdout)),
-        _ => false,
-    }
+    let raw = match output {
+        #[cfg(unix)]
+        OpenFile::PipeWriter(pipe) => pipe.as_raw_fd(),
+        #[cfg(unix)]
+        OpenFile::Stdout(stdout) => stdout.as_raw_fd(),
+        #[cfg(windows)]
+        OpenFile::PipeWriter(pipe) => pipe.as_raw_handle(),
+        #[cfg(windows)]
+        OpenFile::Stdout(stdout) => stdout.as_raw_handle(),
+        _ => return false,
+    };
+    crate::job::pipe_reader_gone(raw)
 }
 
 #[cfg(test)]
@@ -114,9 +109,9 @@ mod tests {
         }
     }
 
+    /// Each case: what the reader takes, what is written in all, whether each write goes well, and whether the end does.
     #[test]
     fn a_program_learns_by_whole_blocks_that_its_reader_left() {
-        // What the reader takes, what is written in all, and whether each write goes well, and the end.
         let cases = [
             (10, 100, true, true),
             (10, 4096, true, true),
