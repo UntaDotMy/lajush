@@ -57,8 +57,6 @@ fn command() -> u8 {
     // still runs as the version the pointer names.
     let supervisor = first == Some("mcp") || (first == Some("update") && args.len() == 2 && args[1].to_str() == Some("--rollback"));
     if !supervisor && let Some(code) = lajush::layout::shim(&args, shell) {
-        // The child's whole status: on Windows it may be over 255,
-        // which a `u8` cannot carry.
         end(code);
     }
     lajush::startup_trace::mark("shim-done");

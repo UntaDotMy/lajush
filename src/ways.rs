@@ -1,6 +1,4 @@
-//! Matches of `awk`'s as gawk 5.4 finds them: where one ends whose pattern has a repetition that takes as little as it can, as `.*?` does, and what each group holds.
-//!
-//! No automaton knows either: of the matches that start at the leftmost place, the one wins whose short repetitions take the fewest bytes between them, and of those the longest. One that goes through no such repetition only counts by its length.
+//! Matches of `awk`'s as gawk 5.4 finds them: where one ends whose pattern has a repetition that takes as little as it can, as `.*?` does, and what each group holds. No automaton knows either: of the matches that start at the leftmost place, the one wins whose short repetitions take the fewest bytes between them, and of those the longest. One that goes through no such repetition only counts by its length.
 //! Of the ways to one match, the one wins that is ahead wherever two of them meet: that came later to the innermost part of the pattern that both are in, or, from the outermost inwards, to a part around it; a group has what the last round of its repetition gave it.
 
 use std::collections::BTreeSet;
@@ -113,8 +111,9 @@ impl Ways {
             HirKind::Class(Class::Bytes(class)) => {
                 self.program.push(take(Taken::Bytes(class.ranges().iter().map(|range| (range.start(), range.end())).collect())));
             }
-            // The two crates' assertions share one encoding.
-            HirKind::Look(look) => self.program.push((Step::Look(Look::from_repr(look.as_repr()).expect("a known assertion")), depth)),
+            HirKind::Look(look) => {
+                self.program.push((Step::Look(Look::from_repr(look.as_repr()).expect("the two crates number the assertions alike")), depth))
+            }
             HirKind::Repetition(repetition) => self.compile_repetition(repetition, depth),
             HirKind::Capture(group) => {
                 let (own, inner) = (group.index as usize, group.sub.properties().explicit_captures_len());

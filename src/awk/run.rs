@@ -1550,6 +1550,7 @@ impl<'p> Interp<'p> {
         self.rooms.push(room);
     }
 
+    /// The name a variable has in the program. @param v: the variable.
     fn var_name(&self, v: Var) -> String {
         match v {
             Var::Global(i) => self.prog.globals[i].clone(),
@@ -1567,9 +1568,9 @@ impl<'p> Interp<'p> {
         // @param cell: another variable's. @returns whether it is the same array.
         let is_it = |cell: &Cell| matches!(cell, Cell::Arr(other) if Rc::ptr_eq(array, other));
         // @param call: a function being called. @returns the name it has there.
-        let within = |(f, base): &(usize, usize)| {
-            let params = &self.prog.funcs[*f].params;
-            params.iter().zip(&self.locals[*base..]).find(|(_, cell)| is_it(cell)).map(|(name, _)| name)
+        let within = |call: &(usize, usize)| {
+            let params = &self.prog.funcs[call.0].params;
+            params.iter().zip(&self.locals[call.1..]).find(|(_, cell)| is_it(cell)).map(|(name, _)| name)
         };
         let outer = self.calls.iter().rev().skip(1).map_while(within);
         let global = self.globals.iter().position(is_it).map(|i| &self.prog.globals[i]);
@@ -4608,7 +4609,6 @@ impl<'p> Interp<'p> {
                 if let Expr::Var(v) = e {
                     match self.cell(*v) {
                         Cell::Arr(a) => return Ok(a.borrow().len() as f64),
-                        // It is no array from now on.
                         cell @ Cell::Uninit => *cell = Cell::Val(Value::Uninit),
                         Cell::Val(_) => {}
                     }
@@ -5384,7 +5384,7 @@ pub(super) fn assignment(arg: &str) -> Option<(&str, &str)> {
     Some((name, value))
 }
 
-/// Which parameters of each function are used as arrays.
+/// Which parameters of each function are used as arrays. @param prog: the program.
 fn array_params(prog: &Program) -> Vec<Vec<bool>> {
     let mut arrays: Vec<Vec<bool>> = prog.funcs.iter().map(|f| vec![false; f.params.len()]).collect();
     let mut calls: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); prog.funcs.len()];
@@ -5688,6 +5688,7 @@ mod tests {
 
     #[test]
     fn awk_patterns_become_gnu_ere() {
+        // @param src: a pattern.
         let read = |src: &str| gnu_text(src, &mut Told::default());
         assert_eq!(read("a\\/b"), "a/b");
         assert_eq!(read("\\yword\\y"), "\\bword\\b");

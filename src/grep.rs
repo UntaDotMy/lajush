@@ -946,7 +946,7 @@ impl<'a, W: Write> Search<'a, W> {
     }
 
     /// Searches what a directory is known to hold, as [`Search::entry`] does; a file that is known to hold nothing of what is looked for is passed over.
-    /// @param dir: the directory. @param shown: how it is shown. @param view: what is known, and the directory there. @param item: the entry. @param inside: as for [`Search::walk`].
+    /// @param dir: the directory. @param shown: how it is shown. @param view: what is known. @param folder: the directory there. @param item: the entry. @param inside: as for [`Search::walk`].
     fn listed(
         &mut self,
         dir: &Path,

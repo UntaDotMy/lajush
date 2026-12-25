@@ -673,10 +673,9 @@ impl Sources {
         (format!("{name}:{line}"), chars[begin..end].iter().collect(), off - begin)
     }
 
-    /// Where a program or a line of it ends too early, as [`Self::locate`] tells it, and what is said of that.
+    /// Where a program or a line of it ends too early, as [`Self::locate`] tells it, and what is said of that. It matters whether a file has the end of its last line, which a program on the command line is given.
     /// @param at: the last end of a line. @param last: the last word. @param why: how the end was come to.
     fn cut(&self, at: usize, last: usize, why: Cut) -> (String, String, usize, &'static str) {
-        // Whether the file has the end of its last line, which a program on the command line is given.
         let is_whole = self.piece(at).is_none_or(|(origin, chars, off)| matches!(origin, Origin::CmdLine) || off < chars.len());
         let (place, line, col) = self.locate(at, usize::from(why != Cut::Program) + usize::from(why == Cut::Word && is_whole));
         if is_whole && why != Cut::Word {
@@ -686,6 +685,7 @@ impl Sources {
         (place, "(END OF FILE)".into(), last, "source files / command-line arguments must contain complete functions or rules")
     }
 
+    /// The place alone, for a message. @param at: where in the program.
     fn place(&self, at: usize) -> String {
         self.locate(at, 0).0
     }
@@ -694,6 +694,7 @@ impl Sources {
 /// Reads what `-F` and `-v` assign, which is done before the program is read. @returns the names and their values, or what is wrong.
 /// @param preassigns: the options, in their order. @param chars: what a character is. @param told: what has been warned about.
 fn preassigned<'a>(preassigns: &'a [Preassign], chars: Chars, told: &mut Told) -> Result<Vec<(&'a str, String)>, String> {
+    // @param pre: an option.
     let read = |pre: &'a Preassign| {
         let (name, value) = match pre {
             Preassign::Fs(fs) => ("FS", fs.as_str()),
@@ -776,7 +777,6 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
     }
     let mut told = Told::default();
     let assigned = preassigned(&o.preassigns, io.chars, &mut told);
-    // One that itself fails to write leaves standard error's indicator standing in the interpreter, as a warning in the program would.
     let mut diagnostic_failed = false;
     for (_, message) in std::mem::take(&mut told.news) {
         diagnostic_failed |= writeln!(err, "awk: warning: {message}").and_then(|()| err.flush()).is_err();
@@ -819,6 +819,7 @@ fn awk_main(args: &[String], io: ShellIo<'_>, mut out: Box<dyn Write>, mut err: 
             return EXIT_FATAL;
         }
     };
+    // @param at: where in the program.
     let place = |at: usize| sources.place(at);
     let host = Host {
         stdin: io.stdin,

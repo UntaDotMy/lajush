@@ -424,7 +424,7 @@ impl Regex {
         Ok(Some((start, end)))
     }
 
-    /// The match as `awk` has it, where that is another. @param hay: the text. @param longest: the longest match. @param groups: whether the groups are wanted. @returns where each group starts and ends, group 0 first.
+    /// The match as `awk` has it, where that is another. @param hay: the text. @param start: where the longest match starts. @param end: where that ends. @param groups: whether the groups are wanted. @returns where each group starts and ends, group 0 first.
     fn as_awk(&self, hay: &[u8], (start, end): (usize, usize), groups: bool) -> Option<Vec<Option<usize>>> {
         let Engine::Automata(automata) = &self.engine else { return None };
         let awk = automata.awk.as_ref().filter(|awk| awk.is_short || groups && self.groups > 0)?;

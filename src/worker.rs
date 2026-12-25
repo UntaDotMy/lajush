@@ -42,6 +42,7 @@ struct Replies {
 }
 
 impl Replies {
+    /// @param reply: what to send.
     fn send(&self, reply: Reply) {
         let sent = match self.frames.lock() {
             Ok(mut frames) => write_frame(&mut *frames, &reply.encode(), self.limit).is_ok(),

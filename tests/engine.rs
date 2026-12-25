@@ -4209,6 +4209,7 @@ fn replay(golden: &Path, failures: &mut Vec<String>) {
 #[test]
 fn oracle_goldens_match() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("oracle");
+    // @param path: a file there.
     let is_golden = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
     let mut goldens: Vec<PathBuf> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).filter(is_golden).collect();
     assert!(!goldens.is_empty(), "no goldens in {}", root.display());

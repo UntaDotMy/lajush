@@ -420,9 +420,8 @@ impl Reader {
         Some(text.into())
     }
 
-    /// Reads once, and waits for it. @param file: the file. @param from: where. @param to: gets it. @param most: so much at most. @returns how much came: nothing at the end.
-    /// # Safety
-    /// There must be room for `most` bytes.
+    /// Reads once, and waits for it. # Safety: there must be room for `most` bytes.
+    /// @param file: the file. @param from: where. @param to: gets it. @param most: so much at most. @returns how much came: nothing at the end.
     unsafe fn some(&mut self, file: &File, from: usize, to: *mut u8, most: usize) -> Option<usize> {
         let state = &raw mut self.read.state;
         let most = u32::try_from(most).unwrap_or(u32::MAX);

@@ -157,6 +157,7 @@ fn keyword(name: &str) -> Option<Tok> {
 }
 
 impl Lexer {
+    /// @param src: the program. @param chars: what a character is. @param told: what has been warned about.
     pub(super) fn new(src: &str, chars: Chars, told: Told) -> Lexer {
         Lexer { src: src.chars().collect(), at: 0, is_line_over: false, told, chars }
     }
@@ -359,7 +360,7 @@ impl Lexer {
         text.parse().unwrap_or(0.0)
     }
 
-    /// A string constant after its `"`, escapes done.
+    /// A string constant after its `"`, escapes done. @param start: where that is.
     fn string(&mut self, start: usize) -> Result<String, LexError> {
         let mut out = String::new();
         loop {
@@ -386,7 +387,7 @@ impl Lexer {
         }
     }
 
-    /// The character `\e` stands for in a string, after its backslash.
+    /// The character `\e` stands for in a string, after its backslash. @param e: the letter. @param out: gets it.
     fn escape(&mut self, e: char, out: &mut String) {
         match e {
             '"' | '\\' => out.push(e),
@@ -464,7 +465,7 @@ impl Lexer {
     }
 
     /// A regular expression after its `/`, up to the closing `/`, with its
-    /// escapes left for [`gnu_text`].
+    /// escapes left for [`gnu_text`]. @param slash: where the first `/` is.
     pub(super) fn regex(&mut self, slash: usize) -> Result<Word, LexError> {
         self.at = slash + 1;
         let mut out = String::new();

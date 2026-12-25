@@ -512,12 +512,8 @@ pub(crate) trait Client: Send {
 impl<W: Write + Send> Client for W {
     /// Writes it. @param line: the message. @param _id: what it answers.
     fn take(&mut self, line: &[u8], _id: Option<&Value>) -> io::Result<()> {
-        crate::laps::mark("write");
         self.write_all(line)?;
-        let r = self.flush();
-        crate::laps::mark("written");
-        crate::laps::show();
-        r
+        self.flush()
     }
 }
 

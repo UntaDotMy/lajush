@@ -23,6 +23,7 @@ pub(super) struct Told {
 }
 
 impl Told {
+    /// Notes something to warn about. @param message: what.
     fn say(&mut self, message: String) {
         self.news.push((self.at, message));
     }
@@ -232,6 +233,7 @@ mod tests {
 
     #[test]
     fn code_points_have_up_to_eight_digits() {
+        // @param text: what follows the `u`.
         let read = |text: &str| code_point(&text.chars().collect::<Vec<_>>());
         assert_eq!(read("41"), Some((0x41, 2)));
         assert_eq!(read("1F600x"), Some((0x1f600, 5)));

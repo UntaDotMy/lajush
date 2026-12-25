@@ -246,7 +246,9 @@ pub(super) enum Cut {
 }
 
 impl From<LexError> for ParseError {
-    fn from(LexError { message, at, is_regex }: LexError) -> Self {
+    /// @param error: what is wrong with a word.
+    fn from(error: LexError) -> Self {
+        let LexError { message, at, is_regex } = error;
         if is_regex { ParseError::Error { at, message } } else { ParseError::Syntax { at, message } }
     }
 }
