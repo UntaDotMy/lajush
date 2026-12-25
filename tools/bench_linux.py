@@ -54,8 +54,7 @@ def timed(argv, cwd, env=None, *, expected_stdout=None):
 
 AWK_ROWS = 2000
 AWK_COMMAND = "awk '{s += $1} END {print s}' awk-data.txt"
-TRACE_STAGES = ("main", "shim-done", "cli-session", "worker-ready",
-                "session-request-sent", "session-done-received", "session-release-done")
+TRACE_STAGES = ("main", "shim-done", "run-dispatch", "shell-ready", "guard-over", "cli-run-raw-done")
 
 
 def cold_lane(lajush, command, cwd, rounds, samples, *, expected_stdout):

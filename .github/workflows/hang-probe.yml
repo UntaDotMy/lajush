@@ -5,11 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  ps:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  cr:
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: python3 probe/ps.py
+      - run: python -B probe/cr.py

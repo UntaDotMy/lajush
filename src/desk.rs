@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use termcolor::{Ansi, ColorSpec, WriteColor};
 
-/// So much is put together before it is written, unless [`SOON`] is over.
+/// So much is put together before it is written, unless the results have waited long enough.
 const PIECE: usize = 1 << 15;
-/// How long results wait for more.
+/// How long results wait for more: the first not at all, as whoever reads them may want no others, those after them for this time, and then twice as long each time, up to [`SOON`].
+const FIRST: Duration = Duration::from_micros(50);
 const SOON: Duration = Duration::from_millis(20);
 /// A thread with this much from one file waits for the file's turn.
 const LARGE: usize = 1 << 22;
@@ -49,6 +50,8 @@ struct State {
     err: Box<dyn Write + Send>,
     pending: Vec<u8>,
     written: Instant,
+    /// How long results wait now.
+    gap: Duration,
     /// The number of the file whose turn it is, and what waits for a later one.
     turn: usize,
     ready: BTreeMap<usize, Sheet>,
@@ -76,6 +79,10 @@ pub(crate) struct Desk {
     over: AtomicBool,
     /// Whether more than [`HELD`] waits.
     is_full: AtomicBool,
+    /// Whether results wait that would be written before [`KEPT`] is over, were it not for the files before them.
+    is_urgent: AtomicBool,
+    /// Whether any results were handed in.
+    has_begun: AtomicBool,
 }
 
 impl Desk {
@@ -93,6 +100,7 @@ impl Desk {
             err: Box::new(err),
             pending: Vec::new(),
             written: Instant::now(),
+            gap: Duration::ZERO,
             turn: 0,
             ready: BTreeMap::new(),
             held: 0,
@@ -111,6 +119,8 @@ impl Desk {
             at_once,
             over: AtomicBool::new(false),
             is_full: AtomicBool::new(false),
+            is_urgent: AtomicBool::new(false),
+            has_begun: AtomicBool::new(false),
         }
     }
 
@@ -176,6 +186,7 @@ impl Desk {
         if state.turn != number {
             state.held += sheet.bytes.len();
             self.is_full.store(state.held > HELD, Ordering::Relaxed);
+            self.is_urgent.store(state.held > 0 && state.gap < KEPT, Ordering::Relaxed);
             state.ready.insert(number, sheet);
             return;
         }
@@ -201,7 +212,11 @@ impl Desk {
             next = state.ready.remove(&turn);
             state.held -= next.as_ref().map_or(0, |sheet| sheet.bytes.len());
         }
+        if !state.pending.is_empty() && state.written.elapsed() >= state.gap {
+            self.flush(state);
+        }
         self.is_full.store(state.held > HELD, Ordering::Relaxed);
+        self.is_urgent.store(state.held + state.pending.len() > 0 && state.gap < KEPT, Ordering::Relaxed);
         if state.waiting > 0 {
             self.moved.notify_all();
         }
@@ -220,7 +235,7 @@ impl Desk {
         }
         (state.printed, state.begun) = (true, true);
         state.pending.extend_from_slice(bytes);
-        if state.pending.len() >= PIECE || self.at_once || state.written.elapsed() >= SOON {
+        if state.pending.len() >= PIECE || self.at_once || state.written.elapsed() >= state.gap {
             self.flush(state);
         }
     }
@@ -228,12 +243,12 @@ impl Desk {
     /// @param state: the desk's.
     fn flush(&self, state: &mut State) {
         let bytes = take(&mut state.pending);
-        if !bytes.is_empty()
-            && !self.is_over()
-            && let Err(e) = state.out.write_all(&bytes)
-        {
-            state.failed = Some(e);
-            self.over.store(true, Ordering::Relaxed);
+        if !bytes.is_empty() && !self.is_over() {
+            state.gap = (state.gap * 2).clamp(FIRST, SOON);
+            if let Err(e) = state.out.write_all(&bytes) {
+                state.failed = Some(e);
+                self.over.store(true, Ordering::Relaxed);
+            }
         }
         state.pending = bytes;
         state.pending.clear();
@@ -294,7 +309,10 @@ impl<'a> Page<'a> {
             }
             _ => self.sheets.push((self.number, sheet)),
         }
-        if is_last || self.desk.at_once || self.sheets.len() >= SHEETS || self.kept >= PIECE || self.since.elapsed() >= KEPT {
+        let is_enough = self.sheets.len() >= SHEETS || self.kept >= PIECE || self.since.elapsed() >= KEPT;
+        // The first results of all go to whoever reads them at once.
+        let is_first = self.kept > 0 && !self.desk.has_begun.load(Ordering::Relaxed);
+        if is_last || self.desk.at_once || is_enough || is_first || self.desk.is_urgent.load(Ordering::Relaxed) {
             self.hand_in();
         }
     }
@@ -303,6 +321,9 @@ impl<'a> Page<'a> {
     pub(crate) fn hand_in(&mut self) {
         if !self.sheets.is_empty() {
             let mut state = self.desk.state();
+            if self.kept > 0 {
+                self.desk.has_begun.store(true, Ordering::Relaxed);
+            }
             self.sheets.drain(..).for_each(|(number, sheet)| self.desk.take_in(&mut state, number, sheet));
             let from = state.rooms.len().saturating_sub(SHEETS - self.rooms.len().min(SHEETS));
             self.rooms.extend(state.rooms.drain(from..));
