@@ -97,6 +97,8 @@ pub(crate) fn run<T>(work: impl Future<Output = T>) -> std::io::Result<T> {
     let driver = match DRIVER.get() {
         Some(driver) => driver,
         None => {
+            #[cfg(target_os = "linux")]
+            crate::room::make();
             let driver = Driver::new()?;
             DRIVER.get_or_init(|| driver)
         }

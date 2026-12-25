@@ -6,9 +6,9 @@ permissions:
   contents: read
   actions: read
 jobs:
-  rg:
+  calls:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -19,7 +19,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          gh run download 51843286421 -R ${{ github.repository }} -n lajush-windows --dir built
+          gh run download 51853658856 -R ${{ github.repository }} -n lajush-windows --dir built
           if ($LASTEXITCODE) { exit 1 }
           $want = '3623fb92307a8c8a8ccd74666a30551531201717bc58008f7e88824d9c90a809'
           New-Item -ItemType Directory fastsh | Out-Null
@@ -27,11 +27,22 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           $got = (Get-FileHash fastsh/fastsh-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $want) { throw "fastsh v2.0.3 checksum mismatch: $got vs $want" }
-          $exe = (Get-ChildItem -Recurse built -Filter lajush.exe | Select-Object -First 1).FullName
-          Get-Volume | Format-Table -AutoSize | Out-String -Width 200
-          "C:"; fsutil usn queryjournal C:
-          "D:"; fsutil usn queryjournal D:
-          python -B probe/stale.py $exe fastsh/fastsh-windows-x86_64.exe
-          fsutil usn createjournal m=33554432 a=8388608 D:
-          fsutil usn queryjournal D:
-          python -B probe/rgp.py $exe fastsh/fastsh-windows-x86_64.exe
+          New-Item -ItemType Directory new | Out-Null
+          Copy-Item (Get-ChildItem -Recurse built -Filter lajush.exe | Select-Object -First 1).FullName new/lajush.exe
+      - run: python -B probe/rgp.py new/lajush.exe fastsh/fastsh-windows-x86_64.exe
+      - if: ${{ !cancelled() }}
+        run: python -B probe/small.py new/lajush.exe fastsh/fastsh-windows-x86_64.exe
+      - if: ${{ !cancelled() }}
+        run: python -B probe/stale.py new/lajush.exe fastsh/fastsh-windows-x86_64.exe
+      - if: ${{ !cancelled() }}
+        run: python -B probe/first.py new/lajush.exe fastsh/fastsh-windows-x86_64.exe
+      - if: ${{ !cancelled() }}
+        run: python -B probe/mem.py new/lajush.exe fastsh/fastsh-windows-x86_64.exe
+      - if: ${{ !cancelled() }}
+        run: python -B probe/many.py new/lajush.exe 60 8 1
+      - if: ${{ !cancelled() }}
+        run: python -B probe/crlf.py new/lajush.exe 20
+      - if: ${{ !cancelled() }}
+        run: python -B probe/tokens.py new/lajush.exe command tokens-lajush.json
+      - if: ${{ !cancelled() }}
+        run: python -B probe/tokens.py fastsh/fastsh-windows-x86_64.exe cmd tokens-fastsh.json

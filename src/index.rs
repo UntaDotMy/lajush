@@ -202,14 +202,12 @@ struct Digest {
     used: AtomicU64,
 }
 
-/// What a volume's change journal says of one file or folder: its number, that of the folder it is in, and Windows' reasons for the record.
+/// What a volume's change journal says of one file or folder: its number, that of the folder it is in, and Windows' reasons for the record. Its name is not told to a program without an administrator's rights.
 #[derive(Clone, Copy, Debug)]
 struct Change {
     id: Id,
     parent: Id,
     reason: u32,
-    /// Whether its name begins with a dot.
-    is_dotted: bool,
 }
 
 /// The change journal of a volume, from some place on.

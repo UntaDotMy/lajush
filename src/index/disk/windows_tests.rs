@@ -478,6 +478,8 @@ fn rules_are_those_that_stand_there_now() {
     fs::write(&files[0], "b").unwrap();
     check("b|||");
     fs::write(place.folder.join("new"), "c").unwrap();
+    check("b|||");
+    fs::write(place.folder.join("new"), "c").unwrap();
     assert_eq!((read().as_str(), has_read.get()), ("b|||", false));
     fs::rename(place.folder.join("new"), &files[2]).unwrap();
     check("b||c|");

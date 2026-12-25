@@ -307,7 +307,6 @@ impl Survey<'_> {
         let mut at = root(path)?;
         let (mut last, mut rest, mut links) = (self.begin(&at)?, names(path)?, 0);
         while let Some(name) = rest.pop() {
-            let is_dotted = name.as_encoded_bytes().first() == Some(&b'.');
             let next = at.join(name);
             let step = match self.steps.get(&next) {
                 Some(step) => step.clone(),
@@ -316,8 +315,7 @@ impl Survey<'_> {
             self.steps.insert(next.clone(), step.clone());
             match step {
                 Step::Nothing => {
-                    let way = self.way(last.0, &at);
-                    if is_dotted { &mut way.dotted } else { &mut way.gaps }.insert(last.1);
+                    self.way(last.0, &at).gaps.insert(last.1);
                     return Some(());
                 }
                 Step::Here(serial, id) => {

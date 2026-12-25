@@ -2954,9 +2954,8 @@ impl Summary {
         quotes.push((self.lines, line));
     }
 
-    /// The summary lines, quoting from the lines `cut` (first and last,
-    /// counted from 1) when the reply leaves lines out. With `None` every
-    /// quoted line is shown: the byte-cut case, as CLI `run` cuts by bytes.
+    /// The summary lines. @param cut: the lines that the reply leaves out, the first and the last of them, counted from 1: only from these are any quoted.
+    /// With `None` every quoted line is shown: the byte-cut case, as CLI `run` cuts by bytes.
     pub(crate) fn render(mut self, cut: Option<(u64, u64)>) -> String {
         if !self.over && !self.partial.is_empty() {
             let line = std::mem::take(&mut self.partial);
@@ -3957,6 +3956,7 @@ mod tests {
     #[test]
     fn a_long_output_is_kept_whole() {
         let files = files_in("kept_whole");
+        // @param number: which line it is.
         let line = |number: usize| format!("line {number} of many, and some more of it\n");
         let text: String = (0..150_000).map(line).collect();
         let mut stream = Capped::with_files(Room::new(4000), &files);

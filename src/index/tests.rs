@@ -112,7 +112,7 @@ fn search(disk: &'static Fake, volumes: &Volumes, meanwhile: impl FnOnce()) -> (
 
 /// Has the journal tell of a change. @param disk: the disk. @param id: what changed. @param parent: where it is. @param reason: how.
 fn tell(disk: &Fake, id: Id, parent: Id, reason: u32) {
-    locked(disk.0).changes.push(Change { id, parent, reason, is_dotted: false });
+    locked(disk.0).changes.push(Change { id, parent, reason });
 }
 
 #[test]
@@ -453,34 +453,27 @@ fn what_comes_of_files_is_kept_until_one_of_them_changes() {
     };
     assert_eq!((made(1, true), made(1, true), made(2, true), made(1, true)), (2, 0, 2, 0));
     assert_eq!((made(3, false), made(3, false)), (10, 10));
-    // @param change: what the journal says, and whether the name begins with a dot. @returns whether it is made again.
-    let is_heard = |change: (Id, Id, u32, bool)| {
-        let (id, parent, reason, is_dotted) = change;
-        locked(shell.disk.0).changes.push(Change { id, parent, reason, is_dotted });
+    // @param change: what the journal says. @returns whether it is made again.
+    let is_heard = |change: (Id, Id, u32)| {
+        let (id, parent, reason) = change;
+        tell(shell.disk, id, parent, reason);
         let needed = made(1, true);
         assert!(needed <= 2, "{needed}");
         needed > 0
     };
     for change in [
-        (8, 3, reason::TEXT, true),
-        (8, 3, reason::REMOVED, true),
-        (3, 1, reason::RENAMED, false),
-        (6, 1, reason::LINK, false),
-        (90, 4, reason::MADE, true),
-        (90, 4, reason::RENAMED, true),
-        (90, 5, reason::MADE, false),
-        (90, 91, reason::NAMES, false),
+        (8, 3, reason::TEXT),
+        (8, 3, reason::REMOVED),
+        (3, 1, reason::RENAMED),
+        (6, 1, reason::LINK),
+        (90, 4, reason::MADE),
+        (90, 4, reason::RENAMED),
+        (90, 5, reason::MADE),
+        (90, 91, reason::NAMES),
     ] {
         assert!(is_heard(change), "{change:?}");
     }
-    for change in [
-        (90, 4, reason::MADE, false),
-        (90, 4, reason::TEXT, true),
-        (90, 3, reason::MADE, true),
-        (90, 2, reason::MADE, true),
-        (90, 1, reason::MADE, true),
-        (90, 5, reason::TEXT, false),
-    ] {
+    for change in [(90, 4, reason::TEXT), (90, 3, reason::MADE), (90, 2, reason::MADE), (90, 1, reason::MADE), (90, 5, reason::TEXT)] {
         assert!(!is_heard(change), "{change:?}");
     }
 }

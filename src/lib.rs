@@ -136,6 +136,8 @@ pub mod relay;
 pub mod rev;
 pub mod rg;
 pub mod rm;
+#[cfg(target_os = "linux")]
+mod room;
 pub mod same;
 pub mod sed;
 pub mod self_exe;

@@ -521,8 +521,8 @@ the numbers.
 
 - On Linux lajush is one program without needs: it runs on every distribution,
   whatever its C library, and starts faster than bash. `bash -c true` with
-  lajush as `bash` takes 0.9 to 1.1 ms (bash 5.2: 1.7 to 2.2), `lajush run` 1.8
-  (v0.0.10: 5.8), and ten commands with `lajush run_batch` 4.3 (v0.0.10: 32,
+  lajush as `bash` takes 0.9 to 1.1 ms (bash 5.2: 1.7 to 2.2), `lajush run` 1.1
+  (v0.0.10: 7.0), and ten commands with `lajush run_batch` 4.3 (v0.0.10: 32,
   a `bash -c` for each: 10). A command that is only a program is started at once,
   without a shell in between, and gets what a shell would have handed on.
 - The shell's own work is faster than bash's: loops with `$((…))`, `[ … ]`,
@@ -558,12 +558,19 @@ the numbers.
   had to wait for up to 4 ms. The check for a program changed in place, once a minute, held
   up the call that it came with for as long as that; now no call waits for it.
 - The rules of `.gitignore`, `.ignore` and `.rgignore` are read again for each search
-  of `rg` and `fd`, but only made anew where they say something else than last time.
+  of `rg` and `fd`, but only made anew where they say something else than last time. A
+  server on Windows does not even read those in and above the searched folder again, nor
+  git's own settings, until the change journal says that one of them changed.
+- Long output is taken in two to seven times as fast: the MCP server hides secrets in
+  it, sums it up and writes it to a file at the pace at which it comes. `cat` of a
+  4.6 MB table takes 6 ms where v0.0.10 took 43, `cat` of a 13 MB log 18 instead of 67,
+  and `seq 1 200000` 4 instead of 10.
 - `ls -l`, and `ls` by time or size, ask Windows about the files of a folder with
   several threads.
 - `tr` changes, takes out and squeezes many bytes at once, not one after the other.
 - `grep -v`, `grep -c` and `sed 's/text/other/g'` go over many lines at once, also
-  where nearly every line has what is searched for.
+  where nearly every line has what is searched for: `grep -c .` over 13 MB takes 5 ms
+  (GNU: 8).
 - `timeout` runs lajush's own commands without a process for them: `timeout 5 cat f`
   takes as long as `cat f`. On Windows it starts a program directly too, `sleep`
   ends to the millisecond, and `ls -l` asks once for each file.
@@ -584,8 +591,8 @@ the numbers.
   `{a[NR]=$0}` printed backwards 629, 98 and 123, a loop that counts to
   2,000,000 426, 70 and 55.
 - `find` asks for a file's status only where a test or an action needs it: over
-  `/usr/share`, `find -name '*.txt'` takes 27 ms where v0.0.10 took 66 and GNU's
-  `find` takes 33. `ls -la /usr/bin` takes 8 ms instead of 12 (GNU: 7).
+  `/usr/share`, `find -name '*.txt'` takes 13 ms where v0.0.10 took 69 and GNU's
+  `find` takes 32. `ls -la /usr/bin` takes 8 ms instead of 12 (GNU: 7).
 - On Linux the shell starts 300 programs one after another in 0.31 s instead of
   1.07 (bash: 0.32), and runs 500 jobs with `&` and `wait` in 32 ms instead of 123
   (bash: 60). It copied its whole
@@ -741,7 +748,7 @@ the numbers.
   commands, so the CI soak step measures both sides of the change.
 - The reply to a command that leaves a `sleep` running, alone or in a list, does not
   wait for it: `sleep 5 & echo done` answers in 2 ms, where it took 27, through the
-  server and with `lajush run`.
+  server and with `lajush run`, wherever the system keeps its `sleep`.
 - `grep -P` and `rg -P` on Linux for arm64 have PCRE2 make machine code of a pattern,
   as everywhere else.
 
