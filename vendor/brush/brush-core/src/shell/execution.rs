@@ -94,6 +94,38 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.env.add("SHLVL", level, scope)
     }
 
+    /// Returns whether `PIPESTATUS` may be read: a text that the shell ran names it, or one that it
+    /// reads as it goes may do so further on.
+    pub const fn may_ask_statuses(&self) -> bool {
+        self.may_ask_statuses
+    }
+
+    /// Returns whether who reads what the shell writes is likely to want its beginning only: what
+    /// is found first is worth more then than to be done with all sooner.
+    pub const fn is_read_briefly(&self) -> bool {
+        self.is_read_briefly
+    }
+
+    /// Notes which stage of a pipeline reads what the shell writes.
+    ///
+    /// # Arguments
+    ///
+    /// * `next` - The stage.
+    pub(crate) fn note_reader(&mut self, next: &brush_parser::ast::Command) {
+        use brush_parser::ast::Command;
+        self.is_read_briefly = matches!(next, Command::Simple(simple)
+            if simple.word_or_name.as_ref().is_some_and(|word| word.value == "head"));
+    }
+
+    /// Notes whether a text that the shell is to run names `PIPESTATUS`.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    pub(crate) fn look_for_statuses(&mut self, text: &str) {
+        self.may_ask_statuses |= text.contains("PIPESTATUS");
+    }
+
     /// Whether the shell runs a `( … )`, or a coprocess.
     pub const fn is_in_parentheses(&self) -> bool {
         self.is_in_parentheses
@@ -262,6 +294,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             // each other deeply don't keep one open each.
             let mut text = vec![];
             std::io::Read::read_to_end(&mut decoder, &mut text)?;
+            self.look_for_statuses(&String::from_utf8_lossy(&text));
             Box::new(std::io::Cursor::new(text))
         } else {
             Box::new(std::io::BufReader::with_capacity(SCRIPT_BUFFER, decoder))
@@ -357,8 +390,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         source_info: &crate::SourceInfo,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
-        let command = command.into();
+        let command = super::parsing::program_text(command.into());
         let options = self.parser_options();
+        self.look_for_statuses(&command);
 
         // Only the last command is one that the shell may end with.
         let is_apart = params.ends_shell || params.in_place != InPlace::No;
@@ -474,6 +508,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ) -> Result<ExecutionResult, error::Error> {
         let is_recorded = !matches!(origin, Origin::Text);
         let is_typed = matches!(origin, Origin::Typed(_));
+        // What comes after a command isn't read before that is run.
+        self.may_ask_statuses |= is_recorded;
         let mut result = ExecutionResult::success();
         loop {
             if let Origin::Typed(prompts) = origin
@@ -703,7 +739,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let script_path = { script_path }.as_ref().to_path_buf();
         let params = self.default_exec_params();
         let signals = std::sync::Arc::clone(self.signals());
-        self.name = Some(script_path.to_string_lossy().into_owned());
+        let name = script_path.to_string_lossy().into_owned();
+        let own_name = self.name.replace(name);
         self.args = args.map(Into::into).collect::<Vec<_>>().into();
         let env_file = async {
             let left = Box::pin(self.run_env_file(&params)).await?;
@@ -720,6 +757,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                         .await?
                 }
                 Err(err) => {
+                    if !crate::scripts::is_of_content(&err) {
+                        self.name = own_name;
+                    }
                     let _ = self.display_error(&mut params.stderr(self), &err);
                     err.into_result(self)
                 }

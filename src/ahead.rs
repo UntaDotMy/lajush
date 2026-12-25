@@ -223,6 +223,7 @@ impl<'a, R: Reads> Desk<'a, R> {
 
     /// Reads folders ahead of the one who goes through them, until that is over. Those that come last are read first: the one who goes through them comes from the other side. @param here: what the thread does.
     fn help(&self, here: &Here) {
+        let _polite = crate::helpers::Polite::new();
         while let Some(folders) = self.next(here) {
             for folder in folders.iter().filter_map(Weak::upgrade).filter(|folder| folder.is_free()) {
                 let mut owed = Owed(&folder, R::Listing::default());

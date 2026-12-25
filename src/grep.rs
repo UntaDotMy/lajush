@@ -24,6 +24,7 @@ use crate::gnu_regex::{self, Syntax};
 use crate::index::{self, Kind as Listed, Seen, Spot, Text, View};
 use crate::input::{Room, Source};
 use crate::line_search::{Hits, LineSearch, Way, lines_in};
+use crate::patient::{BLOCK, Patient};
 use crate::pcre::{self, Pcre};
 use crate::text_out::TextOut;
 use crate::utf8::Chars;
@@ -155,6 +156,8 @@ pub(crate) struct Options {
     /// `-H` (true) or `-h` (false); otherwise names show for several files.
     pub with_filename: Option<bool>,
     pub only_matching: bool,
+    /// `--line-buffered`: every line is written on its own.
+    pub by_line: bool,
     pub max_count: Option<u64>,
     /// `-r` (`Some(false)`) or `-R`, which also follows symbolic links met
     /// on the way (`Some(true)`).
@@ -240,6 +243,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
         line_number: false,
         with_filename: None,
         only_matching: false,
+        by_line: false,
         max_count: None,
         recursive: None,
         before: 0,
@@ -362,7 +366,7 @@ pub(crate) fn parse(args: &[&str]) -> Result<Parsed, ParseError> {
             Item::Short('b', _) | Item::Long("byte-offset", _) => o.byte_offset = true,
             Item::Long("unix-byte-offsets", _) => o.byte_offset = true,
             Item::Short('U', _) | Item::Long("binary", _) => {}
-            Item::Long("line-buffered", _) => {}
+            Item::Long("line-buffered", _) => o.by_line = true,
             Item::Short('d', Some(action)) | Item::Long("directories", Some(action)) => {
                 let table = [("read", 0), ("recurse", 1), ("skip", 2)];
                 match argmatch("--directories", &action, &table).map_err(ParseError::Usage1)? {
@@ -1216,6 +1220,19 @@ impl<'a, W: Write> Search<'a, W> {
             st.binary_selected |= st.binary && count > 0;
             return Ok(false);
         }
+        if self.o.invert
+            && self.is_plain(st)
+            && let Some(way) = lines
+        {
+            let mut done = Ok(());
+            way.others(&hay[from..], &mut |start, end| {
+                if done.is_ok() {
+                    done = self.lines(&block[from + start..from + end], st);
+                    st.lastout = Some(from + end);
+                }
+            });
+            return done.map(|()| false);
+        }
         let mut lines = lines.map(|way| (way, Hits::uncounted()));
         let mut pos = from;
         if self.o.invert {
@@ -1789,6 +1806,13 @@ fn read_text(path: &Path) -> io::Result<String> {
     all_of(File::open(path).about_file(path)?)
 }
 
+impl Options {
+    /// So much does GNU's put together before it writes into a pipe; nothing where it does not wait for more.
+    fn block(&self) -> Option<u64> {
+        (!self.by_line).then_some(BLOCK)
+    }
+}
+
 /// Runs `grep`; returns the status. @param context: the running command. @param o: its options.
 fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> u8 {
     let complain = |message: &str| {
@@ -1890,8 +1914,14 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         let files = if implied_dot { None } else { Some(&*files) };
         return crew::search(context, o, &matcher, with_filename, &globs, files);
     }
-    let mut search =
-        Search::new(o, &matcher, TextOut::with_capacity(CHUNK, context.stdout()), with_filename, &globs, Said::Written(&complain));
+    let mut search = Search::new(
+        o,
+        &matcher,
+        TextOut::with_capacity(CHUNK, Patient::new(context.stdout(), o.block())),
+        with_filename,
+        &globs,
+        Said::Written(&complain),
+    );
     for &file in &files {
         let searched = match open_input(context, file) {
             Some(mut input) => search.waiting_input(&mut input, file),
@@ -1907,7 +1937,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
     if search.quit {
         return 0;
     }
-    if let Err(e) = search.out.flush() {
+    if let Err(e) = search.out.flush().and_then(|()| search.out.target().end()) {
         return write_failed(context, &e);
     }
     match (search.error, search.success) {

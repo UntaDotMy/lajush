@@ -1,5 +1,5 @@
 //! Finds the lines of a text that a pattern matches, 64 bytes of the text at a time.
-//! Most patterns that are searched for are a few characters or classes in a row, perhaps at a line's start or end. For each block of the text, one comparison per character says where that character stands, as one bit per byte; shifted by its place in the pattern and combined, they say where the pattern does. Which lines hold a match then comes from one addition: see [`Lines::add`].
+//! Most patterns that are searched for are a few characters or classes in a row, perhaps at a line's start or end. For each block of the text, one comparison per character says where that character stands, as one bit per byte; shifted by its place in the pattern and combined, they say where the pattern does. Which lines hold a match then comes from one addition: see [`Lines::take`].
 
 use regex_automata::dfa::{Automaton, StartKind, dense};
 use regex_automata::util::primitives::StateID;
@@ -33,15 +33,20 @@ macro_rules! search {
                 Some(Self { at: place.at, test, with })
             }
 
-            /// Where the bytes of a block are that it is for, one bit for each. No `map` here: it is compiled without these instructions, and would call one that has them for each part. @param block: them.
+            /// Makes the bytes of a block 0xff that it is for, and the others 0. No `map` here: it is compiled without these instructions, and would call one that has them for each part. @param block: them.
             #[target_feature(enable = $features)]
             #[inline]
-            fn mask(&self, block: [Many; PARTS]) -> u64 {
+            fn fits(&self, block: [Many; PARTS]) -> [Many; PARTS] {
                 let ((first, second), mut found) = (self.with[0], block);
                 match self.test {
-                    Test::Byte(_) | Test::Not(_) => {
+                    Test::Byte(_) => {
                         for part in &mut found {
                             *part = same(*part, first);
+                        }
+                    }
+                    Test::Not(_) => {
+                        for part in &mut found {
+                            *part = same(same(*part, first), second);
                         }
                     }
                     Test::Letter(_) => {
@@ -64,8 +69,7 @@ macro_rules! search {
                         }
                     }
                 }
-                let found = bits(found);
-                if matches!(self.test, Test::Not(_)) { !found } else { found }
+                found
             }
         }
 
@@ -82,13 +86,15 @@ macro_rules! search {
             /// The two for a row. @param row: it, of which one place at least has a test.
             #[target_feature(enable = $features)]
             fn of(row: &Row) -> [Self; 2] {
-                // @param place: a place of the row.
-                let of = |place: &Place| {
-                    let (set, first, more) = place.test?.run();
-                    Some(Self { at: place.at, set: all(set), first: all(first), more: all(more) })
-                };
-                let one = of(&row.places[0]).unwrap_or(Self { at: 0, set: all(0), first: all(0), more: all(u8::MAX) });
-                [one, row.places.get(1).and_then(of).unwrap_or(one)]
+                let one = Self::new(&row.places[0]).unwrap_or(Self { at: 0, set: all(0), first: all(0), more: all(u8::MAX) });
+                [one, row.places.get(1).and_then(|place| Self::new(place)).unwrap_or(one)]
+            }
+
+            /// @param place: a place that has a test.
+            #[target_feature(enable = $features)]
+            fn new(place: &Place) -> Option<Self> {
+                let (set, first, more) = place.test?.run();
+                Some(Self { at: place.at, set: all(set), first: all(first), more: all(more) })
             }
 
             /// Where the bytes are that it is for, or some more. @param bytes: some of a text.
@@ -175,29 +181,114 @@ macro_rules! search {
             }
         }
 
+        /// A row, ready to be looked for in many blocks at once.
+        struct Dense {
+            /// Its first places.
+            near: Vec<Quick>,
+            /// Whether each of these is for one byte.
+            is_byte: bool,
+            /// What these leave open.
+            rest: Vec<Ready>,
+        }
+
+        impl Dense {
+            /// @param row: the row.
+            #[target_feature(enable = $features)]
+            fn new(row: &Row) -> Self {
+                let (mut near, mut rest) = (Vec::with_capacity(NEAR), Vec::new());
+                for place in &row.places {
+                    let quick = if near.len() < NEAR { Quick::new(place) } else { None };
+                    if quick.is_none() || !place.test.is_some_and(Test::is_run) {
+                        rest.extend(Ready::new(place));
+                    }
+                    near.extend(quick);
+                }
+                let is_byte = row.places.iter().take(near.len()).all(|place| matches!(place.test, Some(Test::Byte(_))));
+                Self { near, is_byte, rest }
+            }
+
+            /// Where the row starts in some blocks. @param row: it. @param text: holds them, and as much behind them as the row reaches. @param at: where they start. @param ends: where lines end in them. @param found: gets the places, with those that it has.
+            #[target_feature(enable = $features)]
+            fn look(&self, row: &Row, text: &[u8], at: usize, ends: &[u64; BLOCKS], found: &mut [u64; BLOCKS]) {
+                let mut here = [0; BLOCKS];
+                let behind = &text[at..];
+                match (self.near.len(), self.is_byte) {
+                    (1, true) => fit::<1, true>(&self.near, behind, &mut here),
+                    (1, false) => fit::<1, false>(&self.near, behind, &mut here),
+                    (2, true) => fit::<2, true>(&self.near, behind, &mut here),
+                    (2, false) => fit::<2, false>(&self.near, behind, &mut here),
+                    (3, true) => fit::<3, true>(&self.near, behind, &mut here),
+                    (3, false) => fit::<3, false>(&self.near, behind, &mut here),
+                    (_, true) => fit::<NEAR, true>(&self.near, behind, &mut here),
+                    (_, false) => fit::<NEAR, false>(&self.near, behind, &mut here),
+                }
+                let known = row.places.iter().take_while(|place| place.test.is_some()).count();
+                if row.at_start || !self.rest.is_empty() || known < row.places.len() {
+                    let mut is_start = at == 0 || text[at - 1] == b'\n';
+                    for (number, (here, ends)) in here.iter_mut().zip(ends).enumerate() {
+                        let at = at + number * BLOCK;
+                        if row.at_start {
+                            *here &= ends << 1 | u64::from(is_start);
+                            is_start = ends >> (BLOCK - 1) != 0;
+                        }
+                        for place in &self.rest {
+                            if *here == 0 {
+                                break;
+                            }
+                            *here &= bits(place.fits(load(&text[at + place.at..])));
+                        }
+                        *here = row.checked(known, text, at, *here);
+                    }
+                }
+                for (found, here) in found.iter_mut().zip(here) {
+                    *found |= here;
+                }
+            }
+        }
+
+        /// Where some places fit all at once in some blocks. @param places: them. @param text: the blocks, and as much behind them as the places reach. @param found: gets one bit for each byte.
+        #[target_feature(enable = $features)]
+        fn fit<const PLACES: usize, const IS_BYTE: bool>(places: &[Quick], text: &[u8], found: &mut [u64; BLOCKS]) {
+            let places: &[Quick; PLACES] = places.first_chunk().expect("so many places");
+            // @param place: one of them. @returns the blocks as it sees them.
+            let blocks = |place: &Quick| text[place.at..].as_chunks::<BLOCK>().0.first_chunk::<BLOCKS>().expect("so many blocks");
+            let mut texts = [blocks(&places[0]); PLACES];
+            for (text, place) in texts.iter_mut().zip(places) {
+                *text = blocks(place);
+            }
+            let ones = same(places[0].first, places[0].first);
+            for (number, found) in found.iter_mut().enumerate() {
+                let mut fits = [ones; PARTS];
+                for (text, place) in texts.iter().zip(places) {
+                    for (fit, bytes) in fits.iter_mut().zip(load(&text[number])) {
+                        *fit = both(*fit, place.mask::<IS_BYTE>(bytes));
+                    }
+                }
+                *found = bits(fits);
+            }
+        }
+
         /// How many lines hold one of some rows. @param rows: them. @param text: whole lines; the last need not have an end.
         #[target_feature(enable = $features)]
         pub(super) fn count(rows: &[Row], text: &[u8]) -> u64 {
             let mut lines = Lines::default();
+            let mut count = 0;
             each_block::<false>(rows, text, |_, found, ends, _| {
-                if found != 0 || lines.is_held {
-                    lines.add(found, ends.mask());
-                }
+                count += u64::from(lines.take(found, ends).count_ones());
                 if lines.is_held { Next::Any } else { Next::Found }
             });
-            lines.count
+            count
         }
 
         /// Where some row starts first in each line that has one. @param rows: them. @param text: whole lines; the last need not have an end. @param take: gets the places, each with how many lines end before it, and some behind the text's end. @returns how many lines end in it; no number is right unless `COUNTS` is set.
         #[target_feature(enable = $features)]
         pub(super) fn places<const COUNTS: bool>(rows: &[Row], text: &[u8], take: &mut dyn FnMut(usize, u64)) -> u64 {
             let (mut is_held, mut count) = (false, 0);
-            each_block::<COUNTS>(rows, text, |at, mut found, ends, passed| {
+            each_block::<COUNTS>(rows, text, |at, mut found, mut ends, passed| {
                 if !COUNTS && !is_held && found == 0 {
                     return Next::Found;
                 }
                 count += passed;
-                let mut ends = ends.mask();
                 if at + BLOCK > text.len() {
                     ends &= !(u64::MAX << (text.len() - at.min(text.len())));
                 }
@@ -218,7 +309,59 @@ macro_rules! search {
             count
         }
 
-        /// Where one of some bytes stands, each time. @param row: a row of nothing but these. @param text: the text. @param take: gets the places.
+        /// The lines that hold none of some rows, those that follow each other at once: `from` is where the first of them starts that were not given yet, `line` where the last line starts that a block before `seen` begins; a line that holds a row is in neither. @param rows: them. @param text: whole lines; the last need not have an end. @param take: gets where the first of some lines starts, and where the last ends.
+        #[target_feature(enable = $features)]
+        pub(super) fn others(rows: &[Row], text: &[u8], take: &mut dyn FnMut(usize, usize)) {
+            let mut lines = Lines::default();
+            let (mut from, mut line, mut seen) = (0, 0, 0);
+            each_block::<false>(rows, text, |at, mut found, mut ends, _| {
+                if seen != at {
+                    if found == 0 {
+                        return Next::Found;
+                    }
+                    line = memchr::memrchr(b'\n', &text[from..at]).map_or(from, |end| from + end + 1);
+                }
+                if at + BLOCK > text.len() {
+                    let inside = !(u64::MAX << (text.len() - at.min(text.len())));
+                    (found, ends) = (found & inside, ends & inside);
+                }
+                let with = lines.take(found, ends);
+                let is_any = with != 0 || lines.is_held;
+                if with == ends {
+                    if is_any && from < line {
+                        take(from, line);
+                    }
+                    if ends != 0 {
+                        line = at + BLOCK - ends.leading_zeros() as usize;
+                    }
+                } else {
+                    let mut left = ends;
+                    while left != 0 {
+                        if with & left.isolate_lowest_one() != 0 {
+                            if from < line {
+                                take(from, line);
+                            }
+                            from = at + left.trailing_zeros() as usize + 1;
+                        }
+                        line = at + left.trailing_zeros() as usize + 1;
+                        left &= left - 1;
+                    }
+                    if lines.is_held && from < line {
+                        take(from, line);
+                    }
+                }
+                if lines.is_held || with == ends && is_any {
+                    from = line;
+                }
+                seen = at + BLOCK;
+                if lines.is_held { Next::Any } else { Next::Found }
+            });
+            if !lines.is_held && from < text.len() {
+                take(from, text.len());
+            }
+        }
+
+        /// Where a row starts, each time. @param row: it. @param text: the text. @param take: gets the places.
         #[target_feature(enable = $features)]
         pub(super) fn each(row: &[Row; 1], text: &[u8], take: &mut dyn FnMut(usize)) {
             each_block::<false>(row, text, |at, mut found, _, _| {
@@ -275,57 +418,54 @@ macro_rules! search {
         }
 
         /// Goes through a text, 64 bytes at a time.
-        /// The other places of a row are looked at one by one until that was done often enough to have them all ready. @param rows: what to look for. @param text: whole lines; the last need not have an end. @param take: gets where a block starts, where in it a row does, where its lines end, and, if `COUNTS` is set, how many lines end in what was gone over just before; says what is next.
+        /// Blocks in which no row can start are passed over, until that has not helped for some time: then many are looked at in one go. In the first blocks the other places of a row are looked at one by one, which asks for nothing to be made ready. @param rows: what to look for. @param text: whole lines; the last need not have an end. @param take: gets where a block starts, where in it a row does, where its lines end, and, if `COUNTS` is set, how many lines end in what was gone over just before; says what is next.
         #[target_feature(enable = $features)]
         #[inline]
-        fn each_block<const COUNTS: bool>(rows: &[Row], text: &[u8], mut take: impl FnMut(usize, u64, Ends, u64) -> Next) {
+        fn each_block<const COUNTS: bool>(rows: &[Row], text: &[u8], mut take: impl FnMut(usize, u64, u64, u64) -> Next) {
             let reach = rows.iter().map(|row| row.reach).max().unwrap_or(0);
-            let is_bound = rows.iter().any(|row| row.at_start);
             let first = First::new(rows);
             let is_byte = rows.iter().all(|row| row.places.iter().take(2).all(|place| matches!(place.test, Some(Test::Byte(_)))));
             let quick = first.as_ref().map_or(&[][..], First::rows);
             let (mut tried, mut ready) = (0, None);
             let (newline, whole) = (all(b'\n'), text);
-            // @param text: holds the block, and as much behind it as a row reaches. @param at: where the block starts. @param before: how much of the text was before that. @param passed: how many lines end in what was gone over.
-            let mut block = |text: &[u8], at: usize, before: usize, passed: u64| {
-                let ends = Ends(load(&text[at..]), newline);
-                let mut starts = u64::MAX;
-                if is_bound {
-                    let is_start = (before + at).checked_sub(1).is_none_or(|last| whole[last] == b'\n');
-                    starts = ends.mask() << 1 | u64::from(is_start);
-                }
+            // @param text: holds the block, and as much behind it as a row reaches. @param at: where the block starts. @param before: how much of the text was before that.
+            let mut block = |text: &[u8], at: usize, before: usize| {
+                let ends = Ends(load(&text[at..]), newline).mask();
+                let is_start = (before + at).checked_sub(1).is_none_or(|last| whole[last] == b'\n');
                 let mut all = 0;
-                for (number, (row, [one, other])) in rows.iter().zip(quick).enumerate() {
-                    let mut found = if row.at_start { starts } else { u64::MAX };
+                for (number, row) in rows.iter().enumerate() {
+                    let mut found = if row.at_start { ends << 1 | u64::from(is_start) } else { u64::MAX };
+                    let mut known = 0;
                     if tried < MOST_TRIED {
+                        let [one, other] = &quick[number];
                         found &= one.block(is_byte, load(&text[at + one.at..]));
                         if found != 0 {
                             found &= other.block(is_byte, load(&text[at + other.at..]));
                         }
                         tried += found.count_ones();
-                        all |= row.checked(0, text, at, found);
-                        continue;
-                    }
-                    let ready: &Vec<Vec<Ready>> = ready.get_or_insert_with(|| {
-                        rows.iter().map(|row| row.places.iter().map_while(|place| Ready::new(place)).collect()).collect()
-                    });
-                    let places = &ready[number];
-                    for place in places {
-                        found &= place.mask(load(&text[at + place.at..]));
-                        if found == 0 {
-                            break;
+                    } else {
+                        let ready: &Vec<Vec<Ready>> = ready.get_or_insert_with(|| {
+                            rows.iter().map(|row| row.places.iter().map_while(|place| Ready::new(place)).collect()).collect()
+                        });
+                        for place in &ready[number] {
+                            if found == 0 {
+                                break;
+                            }
+                            found &= bits(place.fits(load(&text[at + place.at..])));
                         }
+                        known = ready[number].len();
                     }
-                    if found != 0 && places.len() < row.places.len() {
-                        found = row.checked(places.len(), text, at, found);
-                    }
-                    all |= found;
+                    all |= row.checked(known, text, at, found);
                 }
-                take(before + at, all, ends, passed)
+                (all, ends)
             };
+            let line_end = Quick { at: 0, set: newline, first: newline, more: newline };
+            let mut dense: Option<Vec<Dense>> = None;
             let until = (text.len() + 1).saturating_sub(BLOCK + reach);
             let (mut at, mut passed, mut next, mut lost) = (0, 0, Next::Found, 0);
+            let (mut found, mut ends) = ([0; BLOCKS], [0; BLOCKS]);
             while at < until {
+                let is_dense = lost >= MOST_LOST && at + (BLOCKS - 1) * BLOCK < until;
                 if let (Next::Found, Some(first)) = (&next, &first)
                     && lost < MOST_LOST
                 {
@@ -336,14 +476,30 @@ macro_rules! search {
                         break;
                     }
                 }
-                next = block(text, at, 0, passed);
-                (at, passed) = (at + BLOCK, 0);
+                if is_dense {
+                    let dense = dense.get_or_insert_with(|| rows.iter().map(|row| Dense::new(row)).collect());
+                    fit::<1, true>(&[line_end], &text[at..], &mut ends);
+                    found = [0; BLOCKS];
+                    for (row, dense) in rows.iter().zip(dense) {
+                        dense.look(row, text, at, &ends, &mut found);
+                    }
+                } else {
+                    (found[0], ends[0]) = block(text, at, 0);
+                }
+                for (found, ends) in found.iter().zip(&ends).take(if is_dense { BLOCKS } else { 1 }) {
+                    next = take(at, *found, *ends, passed);
+                    (at, passed) = (at + BLOCK, 0);
+                }
+                if is_dense && matches!(next, Next::Found) && found == [0; BLOCKS] {
+                    lost = MOST_LOST - 1;
+                }
             }
             let mut tail = [b'\n'; TAIL];
             let rest = &text[at..];
             tail[..rest.len()].copy_from_slice(rest);
             for number in 0..=rest.len() / BLOCK {
-                block(&tail, number * BLOCK, at, passed);
+                let (found, ends) = block(&tail, number * BLOCK, at);
+                take(at + number * BLOCK, found, ends, passed);
                 passed = 0;
             }
         }
@@ -374,6 +530,12 @@ const MOST_MEMORY: (usize, usize) = (1 << 18, 1 << 20);
 
 /// So many blocks may be looked at twice, for they may have a row, before each is looked at only once.
 const MOST_LOST: usize = 16;
+
+/// So many blocks are looked at in one go where many have a row: 1 KiB.
+const BLOCKS: usize = 16;
+
+/// So many places of a row are then looked at without asking whether those before fit anywhere: the processor would often guess that wrong.
+const NEAR: usize = 4;
 
 /// So many places that may start a row are looked at one by one before that is done for all of a block at once.
 const MOST_TRIED: u32 = 64;
@@ -497,6 +659,11 @@ impl Test {
             *place = (range.0, range.1 - range.0);
         }
         (1..=MOST_RANGES).contains(&ranges.len()).then_some(Self::Ranges(given, ranges.len()))
+    }
+
+    /// Whether the run that [`Self::run`] gives holds no other byte.
+    fn is_run(self) -> bool {
+        !matches!(self, Self::Ranges(_, 2..))
     }
 
     /// A run that holds all of the bytes, once some bits are set in them: these bits, the first byte of it, and how many follow that.
@@ -645,21 +812,21 @@ impl Row {
     }
 }
 
-/// Counts the lines that hold a match.
+/// Tells the lines that hold a match.
 #[derive(Default)]
 struct Lines {
-    count: u64,
     /// Whether the line that the last block ended in holds one so far.
     is_held: bool,
 }
 
 impl Lines {
-    /// Takes the next block. Where no line ends, the bits of `!ends` are one run of ones for each line: a match added anywhere in a run carries over into the bit behind it, that of the line's end, and any more matches in the line stay in the run. @param found: where matches start. @param ends: where lines end.
-    fn add(&mut self, found: u64, ends: u64) {
+    /// Takes the next block. Where no line ends, the bits of `!ends` are one run of ones for each line: a match added anywhere in a run carries over into the bit behind it, that of the line's end, and any more matches in the line stay in the run. @param found: where matches start. @param ends: where lines end. @returns where those end that hold one.
+    #[inline]
+    fn take(&mut self, found: u64, ends: u64) -> u64 {
         let (sum, is_over) = (!ends).overflowing_add(found);
         let (sum, is_over_too) = sum.overflowing_add(u64::from(self.is_held));
         self.is_held = is_over || is_over_too;
-        self.count += u64::from((sum & ends).count_ones());
+        sum & ends
     }
 }
 
@@ -761,6 +928,27 @@ impl Way {
                 let mut count = 0;
                 self.each::<false>(text, &mut |_, _| count += 1);
                 count
+            }
+        }
+    }
+
+    /// The lines without a match, those that follow each other at once. @param text: whole lines; the last need not have an end. @param take: gets where the first of some lines starts, and where the last ends.
+    pub(crate) fn others(&self, text: &[u8], take: &mut dyn FnMut(usize, usize)) {
+        match self {
+            Self::All => {}
+            Self::Rows(rows) => others_in(rows, text, take),
+            Self::Automaton(..) => {
+                let mut from = 0;
+                self.each::<false>(text, &mut |place, _| {
+                    let start = memchr::memrchr(b'\n', &text[from..place]).map_or(from, |end| from + end + 1);
+                    if from < start {
+                        take(from, start);
+                    }
+                    from = memchr::memchr(b'\n', &text[place..]).map_or(text.len(), |end| place + end + 1);
+                });
+                if from < text.len() {
+                    take(from, text.len());
+                }
             }
         }
     }
@@ -911,10 +1099,26 @@ impl Hits {
     }
 }
 
-/// Finds some bytes in texts.
+/// Finds one of some bytes, or a few bytes in a row, in texts.
 pub(crate) struct Finder([Row; 1]);
 
 impl Finder {
+    /// @param text: what to find. @returns nothing for an empty text, a long one, or one with a line's end.
+    pub(crate) fn of(text: &[u8]) -> Option<Self> {
+        let is_row = !text.is_empty() && text.len() <= MOST.0 && !text.contains(&b'\n');
+        let parts: Vec<Part> = text.iter().map(|byte| Part::One(Set::of(*byte))).collect();
+        if is_row { Row::new(&parts, false).map(|row| Self([row])) } else { None }
+    }
+
+    /// Where the first of them starts in each line that has one. @param text: whole lines. @param take: gets the places.
+    pub(crate) fn first_in_lines(&self, text: &[u8], take: &mut dyn FnMut(usize)) {
+        places_in::<false>(&self.0, text, &mut |place, _| {
+            if place < text.len() {
+                take(place);
+            }
+        });
+    }
+
     /// @param ranges: the first and the last of the bytes that are one behind the other. @returns nothing if they are too many ranges.
     pub(crate) fn new(ranges: &[(u8, u8)]) -> Option<Self> {
         let mut set = Set::default();
@@ -924,7 +1128,7 @@ impl Finder {
         Row::new(&[Part::One(set)], false).map(|row| Self([row]))
     }
 
-    /// Where one of them stands, each time. @param text: the text. @param take: gets the places.
+    /// Where one of them starts, each time. @param text: the text. @param take: gets the places.
     pub(crate) fn each(&self, text: &[u8], take: &mut dyn FnMut(usize)) {
         #[cfg(target_arch = "x86_64")]
         if has_avx2() {
@@ -981,6 +1185,21 @@ fn places_in<const COUNTS: bool>(rows: &[Row], text: &[u8], take: &mut dyn FnMut
     return unsafe { neon::places::<COUNTS>(rows, text, take) };
 }
 
+/// The lines that hold none of some rows, those that follow each other at once. @param rows: them. @param text: whole lines; the last need not have an end. @param take: gets where the first of some lines starts, and where the last ends.
+fn others_in(rows: &[Row], text: &[u8], take: &mut dyn FnMut(usize, usize)) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        // SAFETY: the processor has these instructions.
+        return unsafe { avx2::others(rows, text, take) };
+    }
+    // SAFETY: every processor of this kind has these instructions.
+    #[cfg(target_arch = "x86_64")]
+    return unsafe { sse2::others(rows, text, take) };
+    // SAFETY: every processor of this kind has these instructions.
+    #[cfg(target_arch = "aarch64")]
+    return unsafe { neon::others(rows, text, take) };
+}
+
 /// How many lines hold one of some rows. @param rows: them. @param text: whole lines; the last need not have an end.
 fn count_in(rows: &[Row], text: &[u8]) -> u64 {
     #[cfg(target_arch = "x86_64")]
@@ -1034,15 +1253,18 @@ mod tests {
         ParserBuilder::new().multi_line(true).utf8(false).build().parse(pattern).unwrap()
     }
 
-    /// Texts of all lengths around a block's, with matches at all places.
+    /// Texts of all lengths around a block's, with matches at all places, and long ones where they are close to each other, far from each other, and close again.
     fn texts() -> Vec<Vec<u8>> {
         let mut texts = vec![b"".to_vec(), b"\n".to_vec(), b"\n\n\n".to_vec()];
         let words = ["", "a", "ab", "abc", "xabcx", "ABC", "7", "a7", "7b8", "-", "abcabc", "\u{e9}7", "a b"];
         let mut state = 1usize;
-        for size in (0..140).chain([191, 192, 193, 255, 256, 257, 400, 1000]) {
+        for size in (0..140).chain([191, 192, 193, 255, 256, 257, 400, 1000, 2047, 2300, 9000]) {
             for _ in 0..3 {
                 let mut text = String::new();
                 while text.len() < size {
+                    if (4000..4100).contains(&text.len()) {
+                        text += &"none here\n".repeat(300);
+                    }
                     state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                     text += words[(state >> 33) % words.len()];
                     text += if (state >> 40).is_multiple_of(3) { "\n" } else { "" };
@@ -1053,6 +1275,20 @@ mod tests {
             }
         }
         texts
+    }
+
+    /// Processors of this kind that compare fewer bytes at once find the same. @param rows: what to look for. @param text: the text.
+    #[cfg(target_arch = "x86_64")]
+    fn older_ones_agree(rows: &[Row], text: &[u8]) {
+        let (mut hits, mut others) = ([vec![], vec![]], [vec![], vec![]]);
+        let counts = [places_in::<true>(rows, text, &mut |at, number| hits[0].push((at, number))), count_in(rows, text)];
+        others_in(rows, text, &mut |from, to| others[0].push((from, to)));
+        // SAFETY: every processor of this kind has these instructions.
+        let older = unsafe {
+            sse2::others(rows, text, &mut |from, to| others[1].push((from, to)));
+            [sse2::places::<true>(rows, text, &mut |at, number| hits[1].push((at, number))), sse2::count(rows, text)]
+        };
+        assert!(counts == older && hits[0] == hits[1] && others[0] == others[1], "{:?}", String::from_utf8_lossy(text));
     }
 
     #[test]
@@ -1093,6 +1329,20 @@ mod tests {
                 let shown = String::from_utf8_lossy(&text);
                 let way = search.way(|| text.is_ascii()).unwrap();
                 assert_eq!(way.count(&text), matched.len() as u64, "{pattern}: {shown:?}");
+                #[cfg(target_arch = "x86_64")]
+                if let Way::Rows(rows) = way {
+                    older_ones_agree(rows, &text);
+                }
+                let ended: Vec<&[u8]> = text.split_inclusive(|byte| *byte == b'\n').collect();
+                let others: Vec<u8> =
+                    (0..lines.len()).filter(|line| !matched.contains(line)).flat_map(|line| ended[line]).copied().collect();
+                let (mut gone, mut last) = (vec![], None);
+                way.others(&text, &mut |start, end| {
+                    assert!(start < end && last.is_none_or(|last| last < start), "{pattern}: {shown:?}");
+                    gone.extend_from_slice(&text[start..end]);
+                    last = Some(end);
+                });
+                assert_eq!(gone, others, "{pattern}: {shown:?}");
                 let (mut found, mut from, mut next, mut hits) = (vec![], 0, 0, Hits::default());
                 while let Some((at, number)) = hits.next(way, &text, from, next) {
                     let line = memchr::memchr_iter(b'\n', &text[..at]).count();
@@ -1142,6 +1392,29 @@ mod tests {
             // @param at: a place.
             let is_one = |at: &usize| matches!(text[*at], b'a' | b'b' | b'7' | 128..);
             assert_eq!(found, (0..text.len()).filter(is_one).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_few_bytes_are_found_each_time_or_once_a_line() {
+        for wanted in ["7", "ab", "abc", "bcab", "\u{e9}7", "cabcab"] {
+            let finder = Finder::of(wanted.as_bytes()).unwrap();
+            for text in texts() {
+                let all: Vec<usize> = (0..text.len()).filter(|at| text[*at..].starts_with(wanted.as_bytes())).collect();
+                let mut found = vec![];
+                finder.each(&text, &mut |at| found.push(at));
+                assert_eq!(found, all, "{wanted}");
+                // @param at: a place.
+                let line = |at: &usize| text[..*at].iter().filter(|byte| **byte == b'\n').count();
+                let mut first = all;
+                first.dedup_by_key(|at| line(at));
+                found.clear();
+                finder.first_in_lines(&text, &mut |at| found.push(at));
+                assert_eq!(found, first, "{wanted}");
+            }
+        }
+        for not in ["", "a\nb", "0123456789012345678901234567890123"] {
+            assert!(Finder::of(not.as_bytes()).is_none());
         }
     }
 

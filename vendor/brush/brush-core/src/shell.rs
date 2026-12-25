@@ -175,6 +175,12 @@ pub struct Shell<SE: extensions::ShellExtensions = extensions::DefaultShellExten
     /// The status of each of the commands in the last pipeline.
     last_pipeline_statuses: Vec<u8>,
 
+    /// Whether a text that the shell ran names `PIPESTATUS`, or may name it further on.
+    may_ask_statuses: bool,
+
+    /// Whether `head` reads what the shell writes: it's a stage of a pipeline, and that's the next.
+    is_read_briefly: bool,
+
     /// Clone depth from the original ancestor shell.
     depth: usize,
 
@@ -262,7 +268,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
     /// them. The time it takes doesn't depend on how many jobs there are.
     #[inline(never)]
     #[must_use]
-    pub(crate) fn to_subshell_without_jobs(&self) -> Box<Self> {
+    pub fn to_subshell_without_jobs(&self) -> Box<Self> {
         Box::new(self.copy_with(self.jobs.for_subshell_without_jobs()))
     }
 
@@ -302,6 +308,8 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             last_exit_status: self.last_exit_status,
             last_exit_status_change_count: self.last_exit_status_change_count,
             last_pipeline_statuses: self.last_pipeline_statuses.clone(),
+            may_ask_statuses: self.may_ask_statuses,
+            is_read_briefly: self.is_read_briefly,
             name: self.name.clone(),
             args: self.args.clone(),
             version: self.version.clone(),

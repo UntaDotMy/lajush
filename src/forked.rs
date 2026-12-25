@@ -850,7 +850,7 @@ fn take_streams(has_input: bool) -> io::Result<OpenFile> {
 
 /// Has this process and its session end once its parent does. @param parent: the parent, which may be gone already.
 fn end_with(parent: libc::pid_t) {
-    actions::set(PARENT_GONE, Action::Call(parent_gone));
+    crate::os_signals::call_on_kept(PARENT_GONE, parent_gone);
     // SAFETY: plain numbers.
     unsafe {
         libc::prctl(libc::PR_SET_PDEATHSIG, PARENT_GONE);

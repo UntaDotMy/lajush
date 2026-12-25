@@ -117,7 +117,7 @@ pub(crate) fn close_all_but(kept: [c_int; 2]) {
     }
 }
 
-/// Gives back the memory of this process, which takes the system a while at its end otherwise: all between its variables and its stack, and what it has read of the program, which comes again when it is needed. What is left is enough to ask the system for things, and to become another program.
+/// Gives back the memory of this process, which takes the system a while at its end otherwise: all between its variables and its stack, unless libraries that the program needs are there, and what it has read of the program, which comes again when it is needed. What is left is enough to ask the system for things, and to become another program.
 /// # Safety: nothing else uses the memory, and the caller never returns, and uses only its own variables and those of the program.
 pub(crate) unsafe fn give_back_memory() {
     /// The least that is left below the variables of the caller.
@@ -133,7 +133,7 @@ pub(crate) unsafe fn give_back_memory() {
     // SAFETY: a plain number.
     let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(1 << 16);
     let (from, to) = (variables.next_multiple_of(page), (&raw const here).addr().saturating_sub(STACK) / page * page);
-    if from < to {
+    if cfg!(target_feature = "crt-static") && from < to {
         ask(libc::SYS_munmap, [from, to - from]);
     }
     let start = program / page * page;

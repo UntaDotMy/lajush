@@ -403,6 +403,9 @@ pub struct SimpleCommand<'a, SE: extensions::ShellExtensions> {
 
     /// Whether the command's program is one that bash starts in the shell's place.
     pub(crate) is_in_place: bool,
+
+    /// Whether the command is run as a program even if it's a builtin.
+    is_program: bool,
 }
 
 impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
@@ -435,7 +438,17 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             is_given: false,
             ends_shell: false,
             is_in_place: false,
+            is_program: false,
         }
+    }
+
+    /// Has the command run as `find` or `env` would start it: never as a function, and as a
+    /// program of its own, so that a builtin that nobody reads ends without its shell.
+    #[must_use]
+    pub const fn as_program(mut self) -> Self {
+        self.use_functions = false;
+        self.is_program = true;
+        self
     }
 
     /// Has the command run in the place of the builtin that these are the parameters of, which does
@@ -656,7 +669,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
                 Ok(Self::execute_via_builtin_in_owned_shell(
                     target,
                     self.params,
-                    builtin,
+                    (builtin, self.is_program),
                     self.command_name,
                     self.args,
                 )
@@ -673,7 +686,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     fn execute_via_builtin_in_owned_shell(
         mut shell: Box<Shell<SE>>,
         params: ExecutionParameters,
-        builtin: builtins::Registration<SE>,
+        (builtin, is_program): (builtins::Registration<SE>, bool),
         command_name: String,
         args: Vec<CommandArg>,
     ) -> impl Future<Output = ExecutionSpawnResult> + use<SE> {
@@ -691,7 +704,12 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             let cmd_context = ExecutionContext::new(&mut shell, command_name, params);
 
             let result = signals
-                .run(execute_builtin_command(&builtin, cmd_context, args))
+                .run(execute_builtin_command(
+                    &builtin,
+                    is_program,
+                    cmd_context,
+                    args,
+                ))
                 .await;
             let result = shell.end_subshell(result, &stage_params).await;
 
@@ -715,7 +733,8 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         params.ends_with_builtin = self.ends_shell;
         let cmd_context = ExecutionContext::new(&mut shell, self.command_name, params);
 
-        let result = execute_builtin_command(&builtin, cmd_context, self.args).await;
+        let result =
+            execute_builtin_command(&builtin, self.is_program, cmd_context, self.args).await;
 
         // Update $_ after command execution.
         shell.update_last_arg_variable(last_arg);
@@ -980,12 +999,22 @@ fn spawn_error(
 /// The signal for writing to a pipe that nobody reads.
 const BROKEN_PIPE: traps::TrapSignal = traps::TrapSignal::Signal(sys::signal::Signal::SIGPIPE);
 
+/// Runs a builtin, and returns what comes of it.
+///
+/// # Arguments
+///
+/// * `builtin` - The builtin.
+/// * `is_program` - Whether it's run as a program although it may be none in bash.
+/// * `context` - What it runs in.
+/// * `args` - Its name and arguments.
 async fn execute_builtin_command<SE: extensions::ShellExtensions>(
     builtin: &builtins::Registration<SE>,
+    is_program: bool,
     mut context: ExecutionContext<'_, SE>,
     args: Vec<CommandArg>,
 ) -> Result<ExecutionResult, error::Error> {
-    if !builtin.is_program() && std::mem::take(&mut context.params.is_job_command) {
+    let is_program = is_program || builtin.is_program();
+    if !is_program && std::mem::take(&mut context.params.is_job_command) {
         context.shell.traps_mut().heed_interrupts();
     }
 
@@ -997,10 +1026,10 @@ async fn execute_builtin_command<SE: extensions::ShellExtensions>(
 
     let signals = context.shell.signals().clone();
     context.shell.limits().enter();
-    let _waiting = builtin.is_program().then(|| signals.wait_for_children());
+    let _waiting = is_program.then(|| signals.wait_for_children());
     match builtin.execute(context, args).await {
         Ok(result) => Ok(result),
-        Err(e) => failed_builtin(&signals, builtin.is_program(), mark_errors_fatal, e),
+        Err(e) => failed_builtin(&signals, is_program, mark_errors_fatal, e),
     }
 }
 
@@ -1165,7 +1194,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     let cmd_join_handle = shell
         .task_spawner()
         .spawn_blocking(async move {
-            run_substitution_command(&mut subshell, params, s, interp::InPlace::AtEnd).await
+            run_substitution_command(&mut subshell, &mut params, s, interp::InPlace::AtEnd).await
         })
         .await;
 
@@ -1210,12 +1239,12 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
 /// # Arguments
 ///
 /// * `shell` - The subshell it runs in, which is over with it.
-/// * `params` - Its parameters.
+/// * `params` - Its parameters. They hold its end of the pipe.
 /// * `command` - The command, as it was written.
 /// * `in_place` - Whether its program is one that bash starts in the subshell's place.
 pub(crate) async fn run_substitution_command(
     shell: &mut Shell<impl extensions::ShellExtensions>,
-    mut params: ExecutionParameters,
+    params: &mut ExecutionParameters,
     command: String,
     in_place: interp::InPlace,
 ) -> Result<ExecutionResult, error::Error> {
@@ -1227,7 +1256,7 @@ pub(crate) async fn run_substitution_command(
     // If we failed to parse, then we'll fall below and handle it there.
     if let Ok(program) = &parse_result {
         if let Some(redir) = try_unwrap_bare_input_redir_program(program) {
-            interp::setup_redirect(shell, &mut params, redir).await?;
+            interp::setup_redirect(shell, params, redir).await?;
             // As in bash, what can't be read, such as a folder, is just nothing.
             let _ = std::io::copy(&mut params.stdin(shell), &mut params.stdout(shell));
             return Ok(ExecutionResult::new(0));
@@ -1247,9 +1276,9 @@ pub(crate) async fn run_substitution_command(
 
     let signals = std::sync::Arc::clone(shell.signals());
     let result = signals
-        .run(shell.run_string(command, &source_info, &params))
+        .run(shell.run_string(command, &source_info, params))
         .await;
-    Ok(shell.end_subshell(result, &params).await)
+    Ok(shell.end_subshell(result, params).await)
 }
 
 /// Returns whether a program is a single pipeline.

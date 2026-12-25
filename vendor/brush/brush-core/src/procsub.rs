@@ -147,7 +147,7 @@ pub(crate) fn start<SE: extensions::ShellExtensions>(
         let stderr = child_params.try_stderr(&subshell);
         let run = commands::run_substitution_command(
             &mut subshell,
-            child_params,
+            &mut child_params,
             command,
             crate::interp::InPlace::AtEndRedirected,
         );
@@ -155,10 +155,11 @@ pub(crate) fn start<SE: extensions::ShellExtensions>(
             subshell.report_error(stderr, &error);
             ExecutionExitCode::from(&error).into()
         });
-        // Whatever reads from it sees the end before the shell hears that it's over.
-        drop(subshell);
+        // The shell hears that it's over before what reads from it can see the end and be over too:
+        // a trap for `CHLD` then runs right behind that command, as in bash.
         its_signals.report_ended_by(&result);
         parent_signals.send(TrapSignal::Signal(sys::signal::Signal::SIGCHLD));
+        drop((child_params, subshell));
         Ok(result)
     };
     let mut handle =

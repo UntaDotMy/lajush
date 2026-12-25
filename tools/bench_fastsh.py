@@ -26,7 +26,7 @@ COMMANDS = [
     ("echo hello-agent", "Write-Output hello-agent", "hello-agent"),
     ("head -5 f300.txt", "Get-Content f300.txt -TotalCount 5", "line 5"),
     ("grep -n 'line 29' f300.txt",
-     "Select-String 'line 29' f300.txt -NoEmphasis", "line 299"),
+     "Select-String 'line 29' f300.txt | ForEach-Object { \"$($_.LineNumber):$($_.Line)\" }", "line 299"),
 ]
 
 
@@ -292,13 +292,14 @@ class WarmShell:
     """
 
     def __init__(self, argv, cwd, kind):
-        """Starts it. @param argv: its command line. @param cwd: where it runs. @param kind: `bash` or `pwsh`."""
+        """Starts it. @param argv: its command line. @param cwd: where it runs. @param kind: `bash` or `pwsh`, which on Linux writes a terminal's codes before each answer unless `TERM` is `dumb`."""
         self.kind = kind  # "bash" or "pwsh"
         self.seq = 0
         self.dead = False
+        env = {**os.environ, "TERM": "dumb"} if kind == "pwsh" else None
         self.child = subprocess.Popen(
             argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, bufsize=1)
+            stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
         self.patience = Patience(self.child)
 
     def call(self, cmd):

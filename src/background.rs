@@ -131,6 +131,8 @@ pub(crate) struct Work {
     signals: Arc<Signals>,
     /// Whether a signal ended it, for whoever asks often.
     has_signal: AtomicBool,
+    /// Holds what its programs start, for the work that `timeout` runs.
+    holds: Option<Arc<crate::job::Job>>,
 }
 
 #[derive(Default)]
@@ -192,15 +194,7 @@ pub(crate) async fn first_over<'a, T>(all: impl Iterator<Item = (T, &'a Arc<Work
 impl Work {
     /// Work that the shell on this thread starts now. @param shape: from [`crate::jobs::shape`]. @param signals: those of the shell that runs it. @param beside: for a process substitution.
     pub(crate) fn start(shape: Shape, signals: Arc<Signals>, beside: Option<Beside>) -> Arc<Self> {
-        let work = Arc::new(Self {
-            shape,
-            beside,
-            state: Mutex::default(),
-            changed: Notify::new(),
-            began: Instant::now(),
-            signals,
-            has_signal: AtomicBool::new(false),
-        });
+        let work = Self::of(shape, signals, beside, None);
         let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
         add(&mut all, Arc::downgrade(&work), |work| work.strong_count() > 0);
         drop(all);
@@ -212,6 +206,25 @@ impl Work {
             }
         }
         work
+    }
+
+    /// @param shape: what it is made of. @param signals: those of the shell that runs it. @param beside: for a process substitution. @param holds: holds what its programs start.
+    fn of(shape: Shape, signals: Arc<Signals>, beside: Option<Beside>, holds: Option<Arc<crate::job::Job>>) -> Arc<Self> {
+        Arc::new(Self {
+            shape,
+            beside,
+            state: Mutex::default(),
+            changed: Notify::new(),
+            began: Instant::now(),
+            signals,
+            has_signal: AtomicBool::new(false),
+            holds,
+        })
+    }
+
+    /// The work of a command that `timeout` waits for: no job of the shell's. @param signals: those of the shell that runs it. @param job: is to hold its programs.
+    pub(crate) fn timed(signals: Arc<Signals>, job: Arc<crate::job::Job>) -> Arc<Self> {
+        Self::of(Shape::default(), signals, None, Some(job))
     }
 
     /// Notes how it went. @param result: what its shell ended with.
@@ -527,6 +540,12 @@ impl Drop for Ends {
 /// Notes a program that this work started. @param work: the work. @param pid: the program. @param group: the process group it is in, if job control gave it one.
 /// @returns the signal to send to it at once, where one ended the work meanwhile.
 pub(crate) fn started(work: &Work, pid: u32, group: Option<u32>) -> Option<i32> {
+    if let Some(job) = &work.holds {
+        #[cfg(windows)]
+        let _ = job.assign_pid(pid);
+        #[cfg(unix)]
+        let _ = job.adopt(pid);
+    }
     let mut state = work.state();
     if state.programs.len() >= 16 {
         state.programs.retain(|&(pid, start, _)| crate::psub::live(pid, start));

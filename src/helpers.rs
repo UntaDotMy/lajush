@@ -1,7 +1,7 @@
 //! Threads that help with what one command does, and stay a while for the next: to start one takes longer than many a search.
 
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -62,15 +62,108 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How long the system lets threads run at a time, which Linux can be told since 6.12.
+#[cfg(target_os = "linux")]
+mod slice {
+    /// `struct sched_attr` of the system, as it was at first; it takes this size too.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub(super) struct Slice {
+        size: u32,
+        policy: u32,
+        flags: u64,
+        nice: i32,
+        priority: u32,
+        runtime: u64,
+        deadline: u64,
+        period: u64,
+    }
+
+    const SIZE: u32 = size_of::<Slice>() as u32;
+
+    impl Slice {
+        /// What is left of the time when nobody else wants any.
+        pub(super) fn rest() -> Self {
+            Self { size: SIZE, policy: libc::SCHED_IDLE.cast_unsigned(), ..Self::default() }
+        }
+
+        /// That of this thread; nothing where the system gives none, or by other rules than usual.
+        pub(super) fn own() -> Option<Self> {
+            let mut own = Self::default();
+            // SAFETY: the system writes so many bytes at most, which are there.
+            let done = unsafe { libc::syscall(libc::SYS_sched_getattr, 0, &raw mut own, SIZE, 0) };
+            (done == 0 && own.policy == libc::SCHED_OTHER.cast_unsigned() && own.runtime > 0).then_some(own)
+        }
+
+        /// One that is several times as long as is usual; nothing for one that is already, as of a thread that such a one started. The system's own are of 3 ms at most.
+        pub(super) fn longer(self) -> Option<Self> {
+            const LONG: u64 = 20_000_000;
+            (self.runtime < LONG).then_some(Self { runtime: LONG, ..self })
+        }
+
+        /// Gives it to this thread.
+        pub(super) fn set(&self) {
+            // SAFETY: the system only reads it.
+            unsafe { libc::syscall(libc::SYS_sched_setattr, 0, std::ptr::from_ref(self), 0) };
+        }
+    }
+}
+
+/// Has this thread give way to all others until its end: for work that nobody waits for. Whoever is not root cannot take that back on Linux.
+pub(crate) fn step_back() {
+    #[cfg(target_os = "linux")]
+    slice::Slice::rest().set();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+        // SAFETY: it takes a word for the calling thread, and a number.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+    }
+}
+
+/// While this is there, a thread of others that wakes up runs at once, also where this one has the processor: who reads the first results of a search would wait for up to 3 ms otherwise, with every processor taken by those who search.
+/// The system has whoever may run for a shorter time go first. Windows does so by itself.
+pub(crate) struct Polite {
+    #[cfg(target_os = "linux")]
+    before: Option<slice::Slice>,
+}
+
+impl Polite {
+    pub(crate) fn new() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let own = slice::Slice::own();
+            let longer = own.and_then(slice::Slice::longer);
+            if let Some(longer) = longer {
+                longer.set();
+            }
+            Self { before: longer.and(own) }
+        }
+        #[cfg(not(target_os = "linux"))]
+        Self {}
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Polite {
+    fn drop(&mut self) {
+        if let Some(before) = self.before {
+            before.set();
+        }
+    }
+}
+
 /// Calls helpers to the work of one command.
 pub(crate) struct Call<'a> {
     work: &'a (dyn Fn() + Sync),
     crew: Arc<Crew>,
+    /// This thread shares the processors with them.
+    polite: OnceCell<Polite>,
 }
 
 /// Does something that others can help with. @param work: what each helper does, until nothing of it is left. @param main: what this thread does itself, and may call helpers in. @returns what that gives, once every helper is done.
 pub(crate) fn with<T>(work: &(dyn Fn() + Sync), main: impl FnOnce(&Call<'_>) -> T) -> T {
-    let call = Call { work, crew: Arc::default() };
+    let call = Call { work, crew: Arc::default(), polite: OnceCell::new() };
     let done = {
         let _waiting = Waiting(&call.crew);
         main(&call)
@@ -82,12 +175,21 @@ pub(crate) fn with<T>(work: &(dyn Fn() + Sync), main: impl FnOnce(&Call<'_>) -> 
     }
 }
 
-/// Waits for the helpers of a command, however it ends.
-struct Waiting<'a>(&'a Crew);
+/// Waits for the helpers of a command, however it ends, but not for those who have not begun.
+struct Waiting<'a>(&'a Arc<Crew>);
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
+        if held(&self.0.state).count == 0 {
+            return;
+        }
+        let mut rest = held(&HELPERS.rest);
+        let before = rest.work.len();
+        rest.work.retain(|part| !Arc::ptr_eq(&part.crew, self.0));
+        let spared = before - rest.work.len();
+        HELPERS.are_done(rest, spared);
         let mut state = held(&self.0.state);
+        state.count -= spared;
         while state.count > 0 {
             state = self.0.is_back.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
@@ -96,24 +198,27 @@ impl Drop for Waiting<'_> {
 
 impl Call<'_> {
     /// Has more threads do the work. @param count: how many. @returns false where the system has no more threads.
+    /// Only the first is woken here, and wakes the next: woken at once, the system often has two of them share a processor while another has nothing to do.
     pub(crate) fn help(&self, count: usize) -> bool {
         // SAFETY: only the lifetime changes: `with` does not return before every part is done.
         let work = unsafe { std::mem::transmute::<*const (dyn Fn() + Sync + '_), *const (dyn Fn() + Sync + 'static)>(self.work) };
-        for _ in 0..count {
-            held(&self.crew.state).count += 1;
+        if count > 0 {
+            self.polite.get_or_init(Polite::new);
+        }
+        held(&self.crew.state).count += count;
+        let mut rest = held(&HELPERS.rest);
+        rest.busy += count;
+        let waiting = count.min(rest.idle.saturating_sub(rest.work.len()));
+        rest.work.extend((0..waiting).map(|_| Part { work, crew: Arc::clone(&self.crew) }));
+        drop(rest);
+        if waiting > 0 {
+            HELPERS.arrived.notify_one();
+        }
+        for number in waiting..count {
             let part = Part { work, crew: Arc::clone(&self.crew) };
-            let mut rest = held(&HELPERS.rest);
-            rest.busy += 1;
-            if rest.idle > rest.work.len() {
-                rest.work.push_back(part);
-                drop(rest);
-                HELPERS.arrived.notify_one();
-                continue;
-            }
-            drop(rest);
             if thread::Builder::new().name("lajush-helper".into()).spawn(move || part.first()).is_err() {
-                held(&self.crew.state).count -= 1;
-                HELPERS.is_done();
+                held(&self.crew.state).count -= count - number;
+                HELPERS.are_done(held(&HELPERS.rest), count - number);
                 return false;
             }
         }
@@ -125,13 +230,14 @@ impl Part {
     /// Does this, and then whatever else comes, until nothing does for as long as [`STAY`].
     fn first(self) {
         IS_HELPER.set(true);
+        let _polite = Polite::new();
         let mut next = Some(self);
         while let Some(part) = next {
             part.go();
             if let Some(work) = AFTERWARDS.take() {
                 work();
             }
-            HELPERS.is_done();
+            HELPERS.are_done(held(&HELPERS.rest), 1);
             next = HELPERS.next();
         }
     }
@@ -152,20 +258,25 @@ impl Part {
 }
 
 impl Helpers {
-    /// The next part, if one comes in time.
+    /// The next part, if one comes in time. If more wait, others are woken for them: one for few, so that each finds a processor of its own.
     fn next(&self) -> Option<Part> {
         let mut rest = held(&self.rest);
         rest.idle += 1;
         rest = self.arrived.wait_timeout_while(rest, STAY, |rest| rest.work.is_empty()).unwrap_or_else(PoisonError::into_inner).0;
         rest.idle -= 1;
-        rest.work.pop_front()
+        let part = rest.work.pop_front();
+        let more = rest.work.len().div_ceil(4).min(rest.idle);
+        drop(rest);
+        (0..more).for_each(|_| self.arrived.notify_one());
+        part
     }
 
-    /// Counts a helper as done with all it had to do.
-    fn is_done(&self) {
-        let mut rest = held(&self.rest);
-        rest.busy -= 1;
-        if rest.busy == 0 {
+    /// Counts parts as done, with all there was to do. @param rest: what is known of all. @param count: how many.
+    fn are_done(&self, mut rest: MutexGuard<'_, Rest>, count: usize) {
+        rest.busy -= count;
+        let is_all = count > 0 && rest.busy == 0;
+        drop(rest);
+        if is_all {
             self.done.notify_all();
         }
     }
@@ -211,13 +322,38 @@ mod tests {
         }
     }
 
+    /// Waits until so many have begun: who has not when the command is done, is not waited for. @param begun: counts them. @param count: how many.
+    fn until(begun: &AtomicUsize, count: usize) {
+        while begun.load(Relaxed) < count {
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn who_has_not_begun_is_not_waited_for() {
+        for _ in 0..2_000 {
+            let done = AtomicUsize::new(0);
+            let work = || {
+                done.fetch_add(1, Relaxed);
+            };
+            with(&work, |call| assert!(call.help(3)));
+            assert!(done.into_inner() <= 3);
+        }
+        settle(Duration::from_secs(10));
+    }
+
     #[test]
     fn a_failure_of_a_helper_is_that_of_the_command() {
-        let main = AtomicUsize::new(0);
+        let (main, begun) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let work = || {
+            begun.fetch_add(1, Relaxed);
+            resume_unwind(Box::new("told"));
+        };
         let failed = catch_unwind(AssertUnwindSafe(|| {
-            with(&|| resume_unwind(Box::new("told")), |call| {
+            with(&work, |call| {
                 call.help(3);
                 main.fetch_add(1, Relaxed);
+                until(&begun, 3);
             });
         }));
         assert_eq!(failed.unwrap_err().downcast_ref(), Some(&"told"));
@@ -232,7 +368,15 @@ mod tests {
             DONE.fetch_add(1, Relaxed);
         }
         assert!(!afterwards(count));
-        with(&|| assert!(afterwards(count)), |call| assert!(call.help(2)));
+        let begun = AtomicUsize::new(0);
+        let work = || {
+            assert!(afterwards(count));
+            begun.fetch_add(1, Relaxed);
+        };
+        with(&work, |call| {
+            assert!(call.help(2));
+            until(&begun, 2);
+        });
         settle(Duration::from_secs(10));
         assert_eq!(DONE.load(Relaxed), 2);
     }

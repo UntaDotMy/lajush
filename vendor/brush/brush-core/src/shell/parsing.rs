@@ -27,7 +27,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
         &self,
         s: S,
     ) -> Result<brush_parser::ast::Program, brush_parser::ParseError> {
-        let s: String = s.into();
+        let s = program_text(s.into());
         parse_string_impl(&s, &self.parser_options())
     }
 
@@ -45,6 +45,19 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             parser_impl: self.parser_impl,
         }
     }
+}
+
+/// Returns the text of a program as the shell reads it: on Windows without carriage returns, as the
+/// bash of Git for Windows does.
+///
+/// # Arguments
+///
+/// * `text` - The text.
+pub(super) fn program_text(mut text: String) -> String {
+    if cfg!(windows) && text.contains('\r') {
+        text.retain(|c| c != '\r');
+    }
+    text
 }
 
 #[cached::macros::cached(

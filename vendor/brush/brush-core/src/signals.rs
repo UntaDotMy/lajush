@@ -837,7 +837,11 @@ impl Signals {
     /// # Arguments
     ///
     /// * `body` - Runs the body.
-    pub(crate) async fn run<F>(self: &Arc<Self>, body: F) -> Result<ExecutionResult, error::Error>
+    ///
+    /// # Errors
+    ///
+    /// Returns the body's error.
+    pub async fn run<F>(self: &Arc<Self>, body: F) -> Result<ExecutionResult, error::Error>
     where
         F: Future<Output = Result<ExecutionResult, error::Error>>,
     {

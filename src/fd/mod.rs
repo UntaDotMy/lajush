@@ -8,6 +8,7 @@ mod run;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
 use brush_core::commands::{CommandArg, ExecutionContext};
@@ -15,15 +16,15 @@ use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFiles;
 use brush_core::rawbytes::{self, path_text};
 use brush_core::{ExecutionResult, Shell};
+use ignore::Error;
 use ignore::overrides::{Override, OverrideBuilder};
-use ignore::{DirEntry, Error, WalkBuilder};
 
 use self::colors::Colors;
 use self::filter::{Filter, Seen};
 use self::flags::{Asked, Options, Strip};
 use crate::builtin_io::slashed;
 use crate::text_out::TextOut;
-use crate::walk::{Plan, Root, Want, broken_link};
+use crate::walk::{Entry, How, Plan, Root, Want, broken_link};
 
 /// The `fd` builtin.
 pub struct Fd {
@@ -153,7 +154,7 @@ fn find<SE: ShellExtensions>(
         };
     let mut all = Vec::new();
     for (number, root) in roots.iter().enumerate() {
-        let (walk, faults) = walk(shell, o, &root.path, &left_out);
+        let (how, faults) = walk(shell, o, &left_out);
         for fault in faults.iter().filter(|_| number == 0) {
             complain(context, fault);
         }
@@ -166,8 +167,8 @@ fn find<SE: ShellExtensions>(
             if cfg!(windows) { path.to_string_lossy().replace('\\', "/").into() } else { path }
         };
         // @param entry: one below the folder.
-        let wanted = |entry: &DirEntry| {
-            let seen = Seen { path: entry.path(), depth: entry.depth(), kind: entry.file_type() };
+        let wanted = |entry: &Entry| {
+            let seen = Seen { path: entry.path(), depth: entry.depth(), kind: Some(entry.kind()) };
             filter.has(&seen, || whole(entry.path()), || entry.metadata().ok())
         };
         let plan = match plan.want {
@@ -176,15 +177,19 @@ fn find<SE: ShellExtensions>(
             Want::Any if !all.is_empty() => break,
             _ => plan,
         };
-        let found = crate::walk::below(&root.path, &walk, plan, wanted);
-        let mut paths: Vec<(PathBuf, bool)> =
-            found.entries.into_iter().map(|e| (e.path().to_owned(), e.file_type().is_some_and(|kind| kind.is_dir()))).collect();
+        let found = crate::walk::below(&root.path, None, &how, plan, wanted);
+        let mut paths: Vec<(PathBuf, bool)> = found
+            .entries
+            .into_iter()
+            .map(|entry| (entry.kind().is_dir(), entry))
+            .map(|(is_dir, entry)| (entry.into_path(), is_dir))
+            .collect();
         let whole_ones = paths.len();
         for (_, e) in found.errors.iter().filter(|(minor, _)| !minor) {
             if let Some(path) = broken_link(e, None) {
                 let data = || path.symlink_metadata().ok();
                 let depth = path.strip_prefix(&root.path).map_or(0, |below| below.components().count());
-                let seen = Seen { path, depth, kind: data().map(|data| data.file_type()) };
+                let seen = Seen { path, depth, kind: data().map(|data| data.file_type().into()) };
                 if filter.has(&seen, || whole(path), data) {
                     paths.push((path.to_owned(), false));
                 }
@@ -270,46 +275,40 @@ fn left_out(o: &Options, root: &Path) -> Result<Override, Error> {
     globs.build()
 }
 
-/// How to walk a folder, and what is wrong with the files of rules.
-type Walk = (WalkBuilder, Vec<String>);
-
-/// @param shell: where it is. @param o: what is asked for. @param root: the folder.
-/// @param left_out: what `-E` says.
-fn walk<SE: ShellExtensions>(shell: &Shell<SE>, o: &Options, root: &Path, left_out: &Override) -> Walk {
+/// How to walk, and what is wrong with the files of rules. @param shell: where it is. @param o: what is asked for. @param left_out: what `-E` says.
+fn walk<SE: ShellExtensions>(shell: &Shell<SE>, o: &Options, left_out: &Override) -> (How, Vec<String>) {
     let (dot, vcs) = (!o.unheeded.all, !o.unheeded.all && !o.unheeded.vcs);
-    let mut walk = WalkBuilder::new(root);
-    walk.hidden(!o.hidden)
-        .ignore(dot)
-        .parents(!o.unheeded.parent && dot)
-        .git_ignore(vcs)
-        .git_global(vcs)
-        .git_exclude(vcs)
-        .require_git(!o.no_require_git)
-        .overrides(left_out.clone())
-        .follow_links(o.follow)
-        .same_file_system(o.one_file_system)
-        .max_depth(o.max_depth)
-        .current_dir(shell.working_dir());
-    if dot {
-        walk.add_custom_ignore_filename(".fdignore");
-    }
+    let mut how = How {
+        hidden: !o.hidden,
+        dot,
+        parents: !o.unheeded.parent && dot,
+        git: vcs,
+        exclude: vcs,
+        global: vcs,
+        named: dot.then_some(".fdignore"),
+        require_git: !o.no_require_git,
+        globs: left_out.clone(),
+        follow: o.follow,
+        one_file_system: o.one_file_system,
+        max_depth: o.max_depth,
+        ..How::new(shell.working_dir())
+    };
     if !o.ignore_contain.is_empty() {
         let names = o.ignore_contain.clone();
-        walk.filter_entry(move |entry| {
-            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-            !(is_dir && names.iter().any(|name| entry.path().join(name).exists()))
-        });
+        // @param folder: one that is come to. @returns whether it is left out.
+        let is_skipped = move |folder: &Path| names.iter().any(|name| folder.join(name).exists());
+        how.skip = Some(Arc::new(is_skipped));
     }
     let own = global_rules(shell).filter(|file| dot && !o.unheeded.global && file.is_file());
     let own = own.map(|path| (Root { shown: None, path }, "global"));
     let given = o.ignore_files.iter().map(|name| (Root { shown: Some(name.clone()), path: shell.absolute_path(name) }, "custom"));
     let mut faults = Vec::new();
     for (file, which) in own.into_iter().chain(given) {
-        if let Some(e) = walk.add_ignore(&file.path).filter(|e| !matches!(e, Error::Partial(_))) {
+        if let Some(e) = how.heed(&file.path).filter(|e| !matches!(e, Error::Partial(_))) {
             faults.push(format!("Malformed pattern in {which} ignore file. {}.", file.error(&e)));
         }
     }
-    (walk, faults)
+    (how, faults)
 }
 
 /// The user's own file of rules. @param shell: whose variables say where it is.

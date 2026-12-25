@@ -1,7 +1,7 @@
 //! What `fd` looks at to choose an entry: its name, kind, size, times and owner.
 
 use std::ffi::OsStr;
-use std::fs::{FileType, Metadata};
+use std::fs::Metadata;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,6 +14,7 @@ use regex_syntax::ast::{Ast, ClassSetItem, Visitor};
 use regex_syntax::hir::{Hir, HirKind, Look};
 
 use super::flags::{Kind, Options};
+use crate::walk::Kind as Nature;
 
 /// What a name must match: every one of the patterns.
 pub(super) enum Names {
@@ -164,7 +165,7 @@ impl Types {
     }
 
     /// @param path: an entry. @param kind: its kind.
-    fn has(&self, path: &Path, kind: FileType) -> bool {
+    fn has(&self, path: &Path, kind: Nature) -> bool {
         let either = self.empty && !self.file && !self.folder;
         let named = (kind.is_file() && (self.file || either))
             || (kind.is_dir() && (self.folder || either))
@@ -175,8 +176,9 @@ impl Types {
 
     /// Whether an entry is a device, socket or pipe that is asked for. @param kind: its kind.
     #[cfg(unix)]
-    fn is_special(&self, kind: FileType) -> bool {
+    fn is_special(&self, kind: Nature) -> bool {
         use std::os::unix::fs::FileTypeExt;
+        let Some(kind) = kind.told() else { return false };
         (kind.is_block_device() && self.block)
             || (kind.is_char_device() && self.char)
             || (kind.is_socket() && self.socket)
@@ -185,7 +187,7 @@ impl Types {
 
     /// Windows has none of these in its folders. @param _kind: an entry's kind.
     #[cfg(windows)]
-    fn is_special(&self, _kind: FileType) -> bool {
+    fn is_special(&self, _kind: Nature) -> bool {
         false
     }
 }
@@ -206,7 +208,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// @param path: a file or folder. @param kind: which it is.
-fn is_empty(path: &Path, kind: FileType) -> bool {
+fn is_empty(path: &Path, kind: Nature) -> bool {
     if kind.is_dir() {
         return std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
     }
@@ -327,7 +329,7 @@ impl Owner {
 pub(super) struct Seen<'a> {
     pub(super) path: &'a Path,
     pub(super) depth: usize,
-    pub(super) kind: Option<FileType>,
+    pub(super) kind: Option<Nature>,
 }
 
 /// Everything that an entry must be.

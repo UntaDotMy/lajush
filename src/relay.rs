@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 #[cfg(windows)]
@@ -28,10 +28,11 @@ const COPY: &str = ".core-";
 /// Old cores kept beside the current one; past this the oldest is ended.
 const OLD_CORES_CAP: usize = 2;
 
-/// How long housekeeping (stale copies, the kept-output sweep, the
-/// baseline hash) waits after start, so it cannot compete with
-/// `initialize` and the first call for the machine.
+/// How long housekeeping (stale copies, the kept-output sweep, the baseline hash) waits after start, so it cannot compete with `initialize` and the first call for the machine.
 const HOUSEKEEPING_DELAY: Duration = Duration::from_millis(250);
+
+/// How long after a program was read it is read again, though it looks the same.
+const REREAD_AFTER: Duration = Duration::from_secs(60);
 
 /// One core: a child `lajush core`.
 struct Core {
@@ -298,9 +299,8 @@ struct Relay {
     /// How many copies this relay has made; the next copy's number.
     made: usize,
     said: Start,
-    /// The baseline hash of `program`, from the housekeeping thread
-    /// when it lands; taken once.
-    baseline: Option<Receiver<Option<String>>>,
+    /// The baseline hash of `program`, from the housekeeping thread when it lands; taken once.
+    baseline: Option<Content>,
 }
 
 /// Relays this process's stdin and stdout to a core of its own until stdin ends; returns the status to end with. @param config: the settings.
@@ -370,29 +370,42 @@ pub fn main(config: &Config) -> i32 {
     relay.end()
 }
 
-/// The delayed housekeeping thread: stale copies beside `program`, the kept-output sweep, and the baseline hash of `program` (sent back for [`Known::baseline`]). Detached on purpose: a relay that ends before the delay leaves all three to the next relay, and ending never waits on them.
+/// The delayed housekeeping thread: stale copies beside `program`, the kept-output sweep, and the baseline hash of `program` (for [`Known::baseline`]), for which it gives way to every command. Detached on purpose: a relay that ends before the delay leaves all three to the next relay, and ending never waits on them.
 /// @param program: the program this process runs. @param config: where kept output is.
-fn housekeeping(program: &Path, config: &Config) -> Receiver<Option<String>> {
-    let (tx, rx) = channel();
+fn housekeeping(program: &Path, config: &Config) -> Content {
+    let content = Content::default();
+    let told = Arc::clone(&content);
     let program = program.to_path_buf();
     let files = config.output_files.clone();
     std::thread::spawn(move || {
         std::thread::sleep(HOUSEKEEPING_DELAY);
         remove_stale_copies(&program);
         crate::output::sweep(&files);
-        let hash = crate::update::sha256_file(&program).ok();
-        let _ = tx.send(hash);
+        crate::helpers::step_back();
+        let _ = told.set(crate::update::sha256_file(&program).ok());
     });
-    rx
+    content
+}
+
+/// Reads a program while others go on: it takes some 20 ms, which nobody is to wait for. @param program: its file. @returns where its hash will be.
+fn read_aside(program: PathBuf) -> Content {
+    let content = Content::default();
+    let told = Arc::clone(&content);
+    let read = move || {
+        crate::helpers::step_back();
+        let _ = told.set(crate::update::sha256_file(&program).ok());
+    };
+    if std::thread::Builder::new().name("lajush-look".into()).spawn(read).is_err() {
+        let _ = content.set(None);
+    }
+    content
 }
 
 impl Relay {
     /// Takes the baseline hash if the housekeeping thread has sent it.
     fn check_baseline(&mut self) {
-        if let Some(rx) = &self.baseline
-            && let Ok(hash) = rx.try_recv()
-        {
-            self.known.baseline = hash;
+        if let Some(hash) = self.baseline.as_ref().and_then(|content| content.get()) {
+            self.known.baseline.clone_from(hash);
             self.baseline = None;
         }
     }
@@ -708,6 +721,9 @@ impl Relay {
     }
 }
 
+/// The hash of a program's content, once it is read; nothing within where it could not be.
+type Content = Arc<OnceLock<Option<String>>>;
+
 /// The updates a relay has looked at.
 #[derive(Clone, Default)]
 struct Known {
@@ -731,13 +747,11 @@ struct Known {
     /// to a different tag with identical bytes.
     core_tag: Option<String>,
     core_content: Option<String>,
-    /// Versioned layout: the current core version's binary stat
-    /// (write time and length) when its content was last read, and
-    /// when that read happened. Bytes changed under an unchanged
-    /// tag (#25) are caught by the stat changing, and by a forced
-    /// re-read at most once a minute when the stat was preserved.
+    /// Versioned layout: the current core version's binary stat (write time and length) when its content was last read, and when that read happened. Bytes changed under an unchanged tag (#25) are caught by the stat changing, and by another read at most once a minute when the stat was preserved.
+    /// That read goes on beside the calls, and the first look after its end takes what it found.
     core_stat: Option<(SystemTime, u64)>,
     core_checked: Option<Instant>,
+    core_read: Option<Content>,
     /// Versioned layout: the tag last reported as not installed yet, so
     /// a version the pointer names before its binary appears is logged
     /// once, not on every idle request while it stays missing.
@@ -810,28 +824,26 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
             }
             known.apply_baseline(program);
         }
-        // The pointer names the version the core already runs,
-        // including after a rollback to the relay's starting version.
-        // The tag alone is not the whole story (#25): bytes changed
-        // under it are a move too. A stat on every look (cheap)
-        // catches the usual rewrite; a forced re-read at most once
-        // a minute catches a same-size change with a preserved
-        // write time. The binary is ~26 MB, so it is never re-read
-        // on every idle request.
         if known.core_tag.as_deref() == Some(tag.as_str()) {
             let exe = crate::layout::version_exe(&root, &tag);
             let stat = stat_of(&exe);
-            let revalidate = known.core_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
-            if stat.is_some() && stat == known.core_stat && !revalidate {
-                known.pointer_tag = Some(tag);
-                return None;
-            }
-            let hash = match crate::update::sha256_file(&exe) {
-                Ok(hash) => {
+            let stat_changed = stat.is_none() || stat != known.core_stat;
+            let read = known.core_read.take_if(|read| stat_changed || read.get().is_some());
+            let hash = if stat_changed {
+                crate::update::sha256_file(&exe).ok()
+            } else {
+                known.pointer_tag = Some(tag.clone());
+                if known.core_read.is_none() && read.is_none() && known.core_checked.is_none_or(|at| at.elapsed() >= REREAD_AFTER) {
+                    known.core_read = Some(read_aside(exe.clone()));
+                }
+                read?.get().cloned().flatten()
+            };
+            let hash = match hash {
+                Some(hash) => {
                     known.missing_logged = None;
                     hash
                 }
-                Err(_) => {
+                None => {
                     if known.missing_logged.as_deref() != Some(tag.as_str()) {
                         known.missing_logged = Some(tag.clone());
                         eprintln!("lajush: {tag} is not installed yet; waiting for its binary to appear");
@@ -840,7 +852,6 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
                 }
             };
             known.pointer_tag = Some(tag);
-            let stat_changed = stat != known.core_stat;
             known.core_stat = stat;
             known.core_checked = Some(Instant::now());
             if known.core_content.as_deref() == Some(hash.as_str()) {
@@ -888,6 +899,7 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
         known.pointer_tag = Some(tag.clone());
         // Identical bytes under a new tag: the core already serves
         // them, so a move would change nothing.
+        known.core_read = None;
         known.core_stat = stat_of(&update);
         known.core_checked = Some(Instant::now());
         if known.core_content.as_deref() == Some(hash.as_str()) {
@@ -1052,6 +1064,15 @@ fn remove_stale_copies(program: &Path) {
 mod tests {
     use super::*;
 
+    /// What the first look after the read beside it says. @param program: the program that runs. @param known: what is known, with such a read under way.
+    fn after_the_read(program: &Path, known: &mut Known) -> Option<PathBuf> {
+        let read = Arc::clone(known.core_read.as_ref().expect("a read is under way"));
+        while read.get().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        new_update(program, known)
+    }
+
     /// An update is moved to once per content: written again with the same
     /// bytes (a new write time) or with the program's own, it is passed over.
     #[test]
@@ -1123,8 +1144,14 @@ mod tests {
         file.set_modified(stamp).unwrap();
         drop(file);
         assert_eq!(new_update(&program, &mut known), None, "inside the revalidation minute the stat latch stands");
-        known.core_checked = Some(Instant::now() - Duration::from_secs(61));
-        assert_eq!(new_update(&program, &mut known), Some(exe9), "forced revalidation catches preserved-stat bytes");
+        known.core_checked = Some(Instant::now() - REREAD_AFTER);
+        assert_eq!(new_update(&program, &mut known), None, "nobody waits for the read");
+        assert_eq!(after_the_read(&program, &mut known), Some(exe9), "it catches preserved-stat bytes");
+        assert_eq!(new_update(&program, &mut known), None, "and is over then");
+        known.core_checked = Some(Instant::now() - REREAD_AFTER);
+        assert_eq!(new_update(&program, &mut known), None, "nobody waits for the next one");
+        assert_eq!(after_the_read(&program, &mut known), None, "the same bytes are none");
+        assert!(known.core_checked.is_some_and(|at| at.elapsed() < REREAD_AFTER), "that counts as looked at");
         // A rollback moves back, and a second move goes forward again.
         std::fs::write(crate::layout::pointer_path(&root), "v0.0.8").unwrap();
         assert_eq!(new_update(&program, &mut known), Some(crate::layout::version_exe(&root, "v0.0.8")));

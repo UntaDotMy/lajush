@@ -1307,6 +1307,9 @@ async fn spawn_pipeline_processes(
 
             let mut target = subshell_for(command, shell);
             target.is_in_parentheses = false;
+            if let Some(next) = pipeline.seq.get(current_pipeline_index + 1) {
+                target.note_reader(next);
+            }
             if matches!(command, ast::Command::Simple(_)) {
                 target.count_level_later();
             }

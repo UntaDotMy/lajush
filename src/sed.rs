@@ -17,7 +17,7 @@
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, device, move_over, named_stream, os_error_text, remove};
 use crate::gnu_regex::{self, Syntax};
 use crate::input::{self, Room};
-use crate::line_search::{Hits, LineSearch, Passed};
+use crate::line_search::{Finder, Hits, LineSearch, Passed};
 use crate::posix_match::Regex;
 use crate::stop::{Unfinished, Watched};
 use crate::utf8;
@@ -28,6 +28,7 @@ use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::OpenFile;
 use brush_core::rawbytes;
+use regex_syntax::hir::HirKind;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1070,6 +1071,52 @@ struct Idle {
     watched: Vec<usize>,
     /// Finds the lines that a pattern matches, if there are patterns.
     lines: Option<LineSearch>,
+    /// What is done with every line, if the commands do nothing else.
+    swaps: Vec<Swap>,
+}
+
+/// An `s` command that puts one text in the place of another, which is done in many lines at once.
+struct Swap {
+    from: Finder,
+    /// The size of the text it finds.
+    size: usize,
+    to: Vec<u8>,
+    is_global: bool,
+}
+
+impl Swap {
+    /// @param sub: the command. @param text: the text that it finds. @returns nothing for one that does more.
+    fn new(sub: &Subst, text: &[u8]) -> Option<Self> {
+        let is_more = sub.print != 0 || sub.eval || sub.numb > 1 || sub.outf.is_some();
+        if is_more || sub.parts.iter().any(|part| part.id.is_some() || part.kind != 0) {
+            return None;
+        }
+        let to = sub.parts.iter().flat_map(|part| &part.prefix).copied().collect();
+        Some(Self { from: Finder::of(text)?, size: text.len(), to, is_global: sub.global })
+    }
+
+    /// @param text: whole lines. @param into: gets them with what is changed, if anything is. @returns whether that is so.
+    fn swap(&self, text: &[u8], into: &mut Vec<u8>) -> bool {
+        into.clear();
+        let mut done = 0;
+        // @param at: where the text was found.
+        let mut take = |at: usize| {
+            if at >= done {
+                into.extend_from_slice(&text[done..at]);
+                into.extend_from_slice(&self.to);
+                done = at + self.size;
+            }
+        };
+        if self.is_global {
+            self.from.each(text, &mut take)
+        } else {
+            self.from.first_in_lines(text, &mut take)
+        }
+        if done > 0 {
+            into.extend_from_slice(&text[done..]);
+        }
+        done > 0
+    }
 }
 
 /// The whole of one `sed` run.
@@ -1078,6 +1125,8 @@ struct Editor<'h> {
     o: Settings,
     cmds: Vec<Cmd>,
     idle: Option<Idle>,
+    /// Hold what each [`Swap`] makes of some lines.
+    swapped: [Vec<u8>; 2],
     regexes: Vec<Regex>,
     rfiles: Vec<ReadFile>,
     out: Outputs,
@@ -1129,6 +1178,7 @@ impl<'h> Editor<'h> {
             },
             cmds: Vec::new(),
             idle: None,
+            swapped: Default::default(),
             regexes: Vec::new(),
             rfiles: Vec::new(),
             out: Outputs {
@@ -1958,6 +2008,9 @@ impl<'h> Editor<'h> {
         if self.o.debug || self.o.unbuffered || self.o.delim != b'\n' {
             return None;
         }
+        if let Some(swaps) = self.swaps() {
+            return Some(Idle { watched: vec![], lines: None, swaps });
+        }
         let (mut watched, mut patterns, mut pc) = (vec![], vec![], 0);
         while let Some(cmd) = self.cmds.get(pc) {
             let is_block = matches!(cmd.op, Op::Block(_));
@@ -1991,7 +2044,23 @@ impl<'h> Editor<'h> {
             return None;
         }
         let lines = if patterns.is_empty() { None } else { Some(LineSearch::any_of(patterns)?) };
-        Some(Idle { watched, lines })
+        Some(Idle { watched, lines, swaps: vec![] })
+    }
+
+    /// The commands, if each puts one text in the place of another in every line and all lines are printed. One that breaks a line in two has to be the only one, for the line is still one to the next.
+    fn swaps(&self) -> Option<Vec<Swap>> {
+        // @param cmd: a command.
+        let swap = |cmd: &Cmd| match &cmd.op {
+            Op::Subst(sub) if cmd.a1.is_none() && !cmd.bang => match self.regexes[sub.regex?].of_lines()?.kind() {
+                HirKind::Literal(text) => Swap::new(sub, &text.0),
+                _ => None,
+            },
+            _ => None,
+        };
+        let swaps: Vec<Swap> = if self.o.quiet { None } else { self.cmds.iter().map(swap).collect() }?;
+        // @param swap: one of them. @returns whether it leaves each line one line.
+        let is_apart = |swap: &Swap| !swap.to.contains(&b'\n');
+        (swaps.len() == 1 || !swaps.is_empty() && swaps.iter().all(is_apart)).then_some(swaps)
     }
 
     /// The next line a watched command does something for by its number, if no pattern finds one before. The last line of the input that is read is never gone over. @param idle: what is watched.
@@ -2028,8 +2097,15 @@ impl<'h> Editor<'h> {
         } else if let Some(reader) = &mut self.input.reader {
             let (text, count) = reader.pass(idle.lines.as_ref(), next.abs_diff(self.input.line_number) - 1);
             if count > 0 && !self.o.quiet {
+                let ([mut made, mut spare], mut is_made) = (std::mem::take(&mut self.swapped), false);
+                for swap in &idle.swaps {
+                    if swap.swap(if is_made { &made } else { text }, &mut spare) {
+                        (made, spare, is_made) = (spare, made, true);
+                    }
+                }
                 self.out.missing_newline(Out::Main)?;
-                self.out.raw(text, Out::Main)?;
+                self.out.raw(if is_made { &made } else { text }, Out::Main)?;
+                self.swapped = [made, spare];
             }
             self.input.line_number += count.cast_signed();
         }

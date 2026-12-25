@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::atomic::{self, AtomicUsize};
+use std::sync::{Arc, OnceLock, Weak};
 #[cfg(target_os = "linux")]
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
@@ -20,6 +21,7 @@ use crate::ahead::{self, Desk, Reads};
 use crate::builtin_io::{BROKEN_PIPE_STATUS, Named, Places, describe, is_link_loop, os_error_text};
 use crate::clock;
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::helpers;
 use crate::human::Unit;
 use crate::stop::Here;
 use crate::utf8::Chars;
@@ -1124,12 +1126,72 @@ struct Link {
     target: Option<Stat>,
 }
 
+/// So few files are asked about by their whole paths: to open their folder too would take as long.
+#[cfg(windows)]
+const FEW: usize = 4;
+
 /// The folder a file is read from.
 #[derive(Clone, Copy)]
 struct Folder<'a> {
     /// As it is written.
     name: &'a str,
     path: &'a Path,
+    /// Windows finds what is in a folder sooner from the open folder than by its whole path.
+    #[cfg(windows)]
+    open: Option<&'a win::Handle>,
+}
+
+/// Asks about all that a folder lists. @param folder: the folder. @param entries: what it lists. @param owner: whether for owners and groups too. @param count: how many helpers do it with this thread. @param here: what the command does.
+/// @returns what the system said of each; nothing of those that nobody came to before the command was told to stop.
+fn ask(folder: Folder<'_>, entries: &[Entry], owner: bool, count: usize, here: &Here) -> Vec<Option<io::Result<Stat>>> {
+    let told = std::iter::repeat_with(OnceLock::new).take(entries.len()).collect();
+    let asked = Asked { folder, entries, owner, next: AtomicUsize::new(0), told };
+    helpers::with(&|| asked.work(here), |call| {
+        call.help(count);
+        asked.work(here);
+    });
+    asked.told.into_iter().map(OnceLock::into_inner).collect()
+}
+
+impl Options {
+    /// Whether the system is asked about every file, for what is shown or for the order.
+    fn needs_stat(&self) -> bool {
+        matches!(self.sort, SortType::Time | SortType::Size) || self.format == Format::Long || self.print_block_size
+    }
+
+    /// Whether it is asked for owners and groups too.
+    fn needs_owner(&self) -> bool {
+        self.format == Format::Long && (self.print_owner || self.print_group || self.print_author)
+    }
+}
+
+/// The least that a helper is called to ask about: it takes about as long to come. Windows takes some 15 µs for a file; Linux takes less than one, and is asked by one thread alone.
+const FOR_ONE: usize = 8;
+
+/// What a folder lists: its name, the name's bytes where they differ, and what kind of file it is.
+type Entry = (String, Option<Box<[u8]>>, FileType);
+
+/// Asks about all that a folder lists, by several threads.
+struct Asked<'a> {
+    folder: Folder<'a>,
+    entries: &'a [Entry],
+    /// Whether for owners and groups too.
+    owner: bool,
+    next: AtomicUsize,
+    told: Vec<OnceLock<io::Result<Stat>>>,
+}
+
+impl Asked<'_> {
+    /// Asks about one after the other until somebody has asked about each. @param here: what the command does.
+    fn work(&self, here: &Here) {
+        while !here.is_told()
+            && let number = self.next.fetch_add(1, atomic::Ordering::Relaxed)
+            && let Some((name, odd, _)) = self.entries.get(number)
+        {
+            let path = path_inside(self.folder.path, name, odd.as_deref());
+            let _ = self.told[number].set(facts(Some(self.folder), name, &path, self.owner));
+        }
+    }
 }
 
 impl FileInfo {
@@ -1401,6 +1463,19 @@ fn path_inside(folder: &Path, name: &str, odd: Option<&[u8]>) -> PathBuf {
     folder.join(name)
 }
 
+/// What the system says of a file itself. @param folder: the folder it was read from. @param name: its name there. @param path: where it is. @param owner: whether its owner and group are asked for too.
+fn facts(folder: Option<Folder<'_>>, name: &str, path: &Path, owner: bool) -> io::Result<Stat> {
+    #[cfg(windows)]
+    if let Some(open) = folder.and_then(|folder| folder.open)
+        && !dot_or_dotdot(name.as_bytes())
+    {
+        return win::listed_in(open, name, path, owner);
+    }
+    #[cfg(not(windows))]
+    let _ = (folder, name);
+    win::listed(path, false, owner)
+}
+
 /// Whether a name is of a link that leads nowhere, or round in a circle. @param err: what reading what it leads to failed with.
 fn leads_nowhere(err: &io::Error) -> bool {
     is_link_loop(err) || err.kind() == io::ErrorKind::NotFound
@@ -1424,8 +1499,9 @@ impl Lister<'_> {
     }
 
     /// `gobble_file`: adds a file to the table; returns its blocks.
-    /// @param name: its name. @param odd: the name's bytes, where they differ. @param ftype: its type, where known. @param folder: the folder it was read from; none for a file that the command line names.
-    fn gobble_file(&mut self, name: String, odd: Option<Box<[u8]>>, mut ftype: FileType, folder: Option<Folder<'_>>) -> u64 {
+    /// @param entry: what is known of it. @param folder: the folder it was read from; none for a file that the command line names. @param told: what the system said of the file itself, if it was asked already.
+    fn gobble_file(&mut self, entry: Entry, folder: Option<Folder<'_>>, told: Option<io::Result<Stat>>) -> u64 {
+        let (name, odd, mut ftype) = entry;
         let o = self.o;
         let command_line_arg = folder.is_none();
         let mut f = FileInfo {
@@ -1448,7 +1524,7 @@ impl Lister<'_> {
             }
         }
         let is_long = o.format == Format::Long;
-        let format_needs_stat = matches!(o.sort, SortType::Time | SortType::Size) || is_long || o.print_block_size;
+        let format_needs_stat = o.needs_stat();
         let colors = o.colors.as_ref();
         let format_needs_type =
             !format_needs_stat && (o.recursive || colors.is_some() || o.dirs_first || o.indicator != Indicator::None || o.print_scontext);
@@ -1479,22 +1555,22 @@ impl Lister<'_> {
         if o.host.is_some() {
             f.place = Some(crate::realpath::unlinked(&path));
         }
-        let need_owner = is_long && (o.print_owner || o.print_group || o.print_author);
+        let need_owner = o.needs_owner();
         let mut follows = o.deref == Deref::Always;
         if check_stat {
             let result = match o.deref {
-                Deref::Always => win::stat(&path, true, need_owner),
+                Deref::Always => win::listed(&path, true, need_owner),
                 Deref::CommandLineArguments | Deref::CommandLineSymlinkToDir if command_line_arg => {
-                    let there = win::stat(&path, true, need_owner);
+                    let there = win::listed(&path, true, need_owner);
                     let need_lstat = o.deref == Deref::CommandLineSymlinkToDir
                         && match &there {
                             Err(e) => leads_nowhere(e),
                             Ok(stat) => !stat.is_dir,
                         };
                     follows = !need_lstat;
-                    if need_lstat { win::stat(&path, false, need_owner) } else { there }
+                    if need_lstat { win::listed(&path, false, need_owner) } else { there }
                 }
-                _ => win::stat(&path, false, need_owner),
+                _ => told.unwrap_or_else(|| facts(folder, &f.name, &path, need_owner)),
             };
             match result {
                 Err(e) => {
@@ -1645,15 +1721,27 @@ impl Lister<'_> {
         if let Err(e) = folder.each(|name, kind| names.push((name, kind))) {
             self.fail(command_line_arg, format!("reading directory {}: {}", quoteaf(name), os_error_text(&e)));
         }
-        let folder = Folder { name, path: &path };
-        for (entry, ftype) in names {
+        #[cfg(windows)]
+        let open = if names.len() > FEW && (o.format == Format::Long || o.sort != SortType::Name) { win::folder(&path) } else { None };
+        let folder = Folder {
+            name,
+            path: &path,
+            #[cfg(windows)]
+            open: open.as_ref(),
+        };
+        names.retain(|(name, _)| !self.file_ignored(name.as_encoded_bytes()));
+        // @param entry: what the folder gave.
+        let named = |entry: (OsString, FileType)| {
+            let (name, odd) = entry_name(entry.0);
+            (name, odd, entry.1)
+        };
+        let entries: Vec<Entry> = names.into_iter().map(named).collect();
+        let told = self.asked(folder, &entries, here);
+        for (entry, told) in entries.into_iter().zip(told.into_iter().chain(std::iter::repeat_with(|| None))) {
             if here.is_told() {
                 break;
             }
-            if !self.file_ignored(entry.as_encoded_bytes()) {
-                let (entry, odd) = entry_name(entry);
-                total_blocks += self.gobble_file(entry, odd, ftype, Some(folder));
-            }
+            total_blocks += self.gobble_file(entry, Some(folder), told);
         }
         self.sort_files();
         if o.recursive {
@@ -1668,6 +1756,16 @@ impl Lister<'_> {
         if !self.files.is_empty() {
             self.print_current_files();
         }
+    }
+
+    /// What the system says of each file of a folder; nothing where that is not wanted of all, or where they are few. @param folder: the folder. @param entries: what it lists. @param here: what the thread does.
+    fn asked(&self, folder: Folder<'_>, entries: &[Entry], here: &Here) -> Vec<Option<io::Result<Stat>>> {
+        let o = self.o;
+        let count = (entries.len() / FOR_ONE).min(crate::walk::threads() - 1);
+        if !cfg!(windows) || count == 0 || o.recursive || o.deref == Deref::Always || !(o.needs_stat() || o.print_inode) {
+            return Vec::new();
+        }
+        ask(folder, entries, o.needs_owner(), count, here)
     }
 
     /// `file_ignored`.
@@ -2526,17 +2624,32 @@ pub(crate) mod win {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
-    use windows_sys::Win32::Security::{GROUP_SECURITY_INFORMATION, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSID, SID_NAME_USE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileBasicInfo, FileStandardInfo, GetFileInformationByHandle,
-        GetFileInformationByHandleEx, OPEN_EXISTING, READ_CONTROL,
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_ALL_INFORMATION, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, FileAllInformation,
+        FileFsVolumeInformation, NtOpenFile, NtQueryInformationFile, NtQueryVolumeInformationFile,
     };
+    use windows_sys::Wdk::System::SystemServices::FILE_FS_VOLUME_INFORMATION;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Security::{
+        GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity, GetSecurityDescriptorGroup, GetSecurityDescriptorOwner, LookupAccountSidW,
+        OWNER_SECURITY_INFORMATION, PSID, SID_NAME_USE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+        OPEN_EXISTING, READ_CONTROL, SYNCHRONIZE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     pub(crate) struct Handle(pub(crate) HANDLE);
+
+    // SAFETY: the system lets any thread use a handle, several at once too.
+    unsafe impl Send for Handle {}
+    // SAFETY: as above.
+    unsafe impl Sync for Handle {}
 
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -2580,63 +2693,107 @@ pub(crate) mod win {
         if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) }.ok()?.created().ok()
     }
 
-    /// @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
+    /// The file's information. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
-        let (h, with_owner) = if owner {
-            match open(path, follow, FILE_READ_ATTRIBUTES | READ_CONTROL) {
-                Ok(h) => (h, true),
-                Err(_) => (open(path, follow, FILE_READ_ATTRIBUTES)?, false),
+        let (file, stat) = opened(path, follow, owner, |access| open(path, follow, access))?;
+        Ok(Stat { dev: u64::from(volume(&file)?), ..stat })
+    }
+
+    /// As [`stat`], but without the number of the volume, for which the system has to be asked once more. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
+    pub(crate) fn listed(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
+        opened(path, follow, owner, |access| open(path, follow, access)).map(|(_, stat)| stat)
+    }
+
+    /// As [`listed`] for what an open folder lists, links not followed. @param folder: the folder. @param name: the file's name there. @param path: the file. @param owner: whether its owner and group are read too.
+    pub(crate) fn listed_in(folder: &Handle, name: &str, path: &Path, owner: bool) -> io::Result<Stat> {
+        opened(path, false, owner, |access| open_in(folder, name, access)).map(|(_, stat)| stat)
+    }
+
+    /// Opens a folder to open what is in it. @param path: where it is.
+    pub(crate) fn folder(path: &Path) -> Option<Handle> {
+        open(path, true, FILE_TRAVERSE | SYNCHRONIZE).ok()
+    }
+
+    /// Opens what an open folder lists. @param folder: the folder. @param name: the very name that it has there. @param access: what for.
+    fn open_in(folder: &Handle, name: &str, access: u32) -> io::Result<Handle> {
+        const OPTIONS: u32 = FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT;
+        let mut name: Vec<u16> = name.encode_utf16().collect();
+        let len = u16::try_from(size_of_val(&*name)).map_err(|_| io::Error::from(io::ErrorKind::InvalidFilename))?;
+        let name = UNICODE_STRING { Length: len, MaximumLength: len, Buffer: name.as_mut_ptr() };
+        let what = OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: folder.0,
+            ObjectName: &raw const name,
+            Attributes: 0,
+            SecurityDescriptor: std::ptr::null(),
+            SecurityQualityOfService: std::ptr::null(),
+        };
+        let (mut state, mut file) = (IO_STATUS_BLOCK::default(), std::ptr::null_mut());
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        // SAFETY: the folder is open, and all that is given stays until the call is over, the name behind its pointer too.
+        let status = unsafe { NtOpenFile(&raw mut file, access | SYNCHRONIZE, &raw const what, &raw mut state, share, OPTIONS) };
+        if status < 0 { Err(error(status)) } else { Ok(Handle(file)) }
+    }
+
+    /// The error that a status of the system's stands for. @param status: it.
+    fn error(status: NTSTATUS) -> io::Error {
+        // SAFETY: any status may be asked about.
+        io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) }.cast_signed())
+    }
+
+    /// The number of the volume that a file is on, whose name need not have room in the answer. @param file: the open file.
+    fn volume(file: &Handle) -> io::Result<u32> {
+        let mut state = IO_STATUS_BLOCK::default();
+        let mut info = FILE_FS_VOLUME_INFORMATION::default();
+        let len = size_of::<FILE_FS_VOLUME_INFORMATION>() as u32;
+        // SAFETY: the handle is open, and the structures are as large as is said.
+        let status = unsafe { NtQueryVolumeInformationFile(file.0, &raw mut state, (&raw mut info).cast(), len, FileFsVolumeInformation) };
+        if status < 0 && status != STATUS_BUFFER_OVERFLOW { Err(error(status)) } else { Ok(info.VolumeSerialNumber) }
+    }
+
+    /// Opens a file and asks for all that one question tells; only its name, which comes last, need not have room. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too. @param open: opens it for some access.
+    fn opened(path: &Path, follow: bool, owner: bool, open: impl Fn(u32) -> io::Result<Handle>) -> io::Result<(Handle, Stat)> {
+        let (file, with_owner) = if owner {
+            match open(FILE_READ_ATTRIBUTES | READ_CONTROL) {
+                Ok(file) => (file, true),
+                Err(_) => (open(FILE_READ_ATTRIBUTES)?, false),
             }
         } else {
-            (open(path, follow, FILE_READ_ATTRIBUTES)?, false)
+            (open(FILE_READ_ATTRIBUTES)?, false)
         };
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is a valid out-pointer for this call.
-        if unsafe { GetFileInformationByHandle(h.0, &raw mut info) } == 0 {
-            return Err(io::Error::last_os_error());
+        let mut state = IO_STATUS_BLOCK::default();
+        let mut info = FILE_ALL_INFORMATION::default();
+        let len = size_of::<FILE_ALL_INFORMATION>() as u32;
+        // SAFETY: the handle is open, and the structures are as large as is said.
+        let status = unsafe { NtQueryInformationFile(file.0, &raw mut state, (&raw mut info).cast(), len, FileAllInformation) };
+        if status < 0 && status != STATUS_BUFFER_OVERFLOW {
+            return Err(error(status));
         }
-        let attrs = info.dwFileAttributes;
-        let mut s = Stat {
+        let (basic, standard) = (info.BasicInformation, info.StandardInformation);
+        let attrs = basic.FileAttributes;
+        let mut stat = Stat {
             is_dir: attrs & FILE_ATTRIBUTE_DIRECTORY != 0,
             is_symlink: !follow && attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && is_link_reparse(path),
             readonly: attrs & FILE_ATTRIBUTE_READONLY != 0,
-            size: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
-            nlink: u64::from(info.nNumberOfLinks),
-            ino: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-            dev: u64::from(info.dwVolumeSerialNumber),
+            size: standard.EndOfFile.cast_unsigned(),
+            blocks: u64::try_from(standard.AllocationSize).unwrap_or(0).div_ceil(512),
+            nlink: u64::from(standard.NumberOfLinks),
+            ino: info.InternalInformation.IndexNumber.cast_unsigned(),
+            mtime: filetime(basic.LastWriteTime),
+            atime: filetime(basic.LastAccessTime),
+            btime: filetime(basic.CreationTime),
+            ctime: filetime(basic.ChangeTime).or_else(|| filetime(basic.LastWriteTime)),
             ..Stat::default()
         };
-        let ft = |t: windows_sys::Win32::Foundation::FILETIME| filetime((i64::from(t.dwHighDateTime) << 32) | i64::from(t.dwLowDateTime));
-        s.mtime = ft(info.ftLastWriteTime);
-        s.atime = ft(info.ftLastAccessTime);
-        s.btime = ft(info.ftCreationTime);
-        s.ctime = s.mtime;
-        let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
-        // SAFETY: `basic` is a valid buffer of the size given.
-        if unsafe { GetFileInformationByHandleEx(h.0, FileBasicInfo, (&raw mut basic).cast(), size_of::<FILE_BASIC_INFO>() as u32) } != 0 {
-            s.ctime = filetime(basic.ChangeTime).or(s.mtime);
-        }
-        let mut standard: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
-        // SAFETY: as above.
-        if unsafe {
-            GetFileInformationByHandleEx(h.0, FileStandardInfo, (&raw mut standard).cast(), size_of::<FILE_STANDARD_INFO>() as u32)
-        } != 0
-        {
-            s.blocks = u64::try_from(standard.AllocationSize).unwrap_or(0).div_ceil(512);
-        } else {
-            s.blocks = s.size.div_ceil(512);
-        }
-        if s.is_symlink {
-            s.is_dir = false;
-            s.blocks = 0;
-            s.size = crate::builtin_io::link_size(path);
+        if stat.is_symlink {
+            stat.is_dir = false;
+            stat.blocks = 0;
+            stat.size = crate::builtin_io::link_size(path);
         }
         if with_owner {
-            let (owner, group) = owners(&h);
-            s.owner = owner;
-            s.group = group;
+            (stat.owner, stat.group) = owners(&file);
         }
-        Ok(s)
+        Ok((file, stat))
     }
 
     /// Whether the reparse point at `path` is a link (a symbolic link or a
@@ -2650,29 +2807,29 @@ pub(crate) mod win {
     /// The names of a file's owner and group.
     /// @param h: the open file.
     fn owners(h: &Handle) -> (Option<Arc<str>>, Option<Arc<str>>) {
-        let mut owner: PSID = std::ptr::null_mut();
-        let mut group: PSID = std::ptr::null_mut();
-        let mut sd = std::ptr::null_mut();
-        // SAFETY: out-pointers are valid; the descriptor is freed below.
-        let rc = unsafe {
-            GetSecurityInfo(
-                h.0,
-                SE_FILE_OBJECT,
-                OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
-                &raw mut owner,
-                &raw mut group,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &raw mut sd,
-            )
-        };
-        if rc != 0 {
+        const WHAT: u32 = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION;
+        let mut few = [0_u64; 32];
+        let mut many = Vec::new();
+        let mut needed = 0;
+        let mut told = few.as_mut_ptr().cast();
+        // SAFETY: the handle is open, and the room as large as is said.
+        let mut done = unsafe { GetKernelObjectSecurity(h.0, WHAT, told, size_of_val(&few) as u32, &raw mut needed) };
+        if done == 0 && needed as usize > size_of_val(&few) {
+            many.resize((needed as usize).div_ceil(8), 0_u64);
+            told = many.as_mut_ptr().cast();
+            // SAFETY: as above.
+            done = unsafe { GetKernelObjectSecurity(h.0, WHAT, told, size_of_val(&*many) as u32, &raw mut needed) };
+        }
+        if done == 0 {
             return (None, None);
         }
-        let result = (sid_name(owner), sid_name(group));
-        // SAFETY: `sd` was allocated by GetSecurityInfo.
-        unsafe { LocalFree(sd) };
-        result
+        let (mut owner, mut group): (PSID, PSID) = (std::ptr::null_mut(), std::ptr::null_mut());
+        let mut is_default = 0;
+        // SAFETY: the call above filled the room, into which both answers point.
+        unsafe { GetSecurityDescriptorOwner(told, &raw mut owner, &raw mut is_default) };
+        // SAFETY: as above.
+        unsafe { GetSecurityDescriptorGroup(told, &raw mut group, &raw mut is_default) };
+        (sid_name(owner), sid_name(group))
     }
 
     /// An account's name, kept once it is known.
@@ -2735,6 +2892,8 @@ pub(crate) mod win {
         let m = if follow { std::fs::metadata(path)? } else { std::fs::symlink_metadata(path)? };
         Ok(Stat { btime: born(path, follow), ..from_metadata(&m, owner) })
     }
+
+    pub(crate) use stat as listed;
 
     /// What `statx` tells of a file, or nothing where the system has no such call or a sandbox takes it away. The standard library does not use it in a program linked with musl.
     /// @param path: the file. @param follow: whether to answer for what a link leads to. @param wanted: what to ask for.
@@ -2919,7 +3078,7 @@ impl<'a> Lists<'a> {
         let mut ls = self.lister();
         let (o, n_files) = (self.o, files.len());
         if files.is_empty() && o.immediate_dirs {
-            ls.gobble_file(".".into(), None, FileType::Directory, None);
+            ls.gobble_file((".".into(), None, FileType::Directory), None, None);
         } else if files.is_empty() {
             let here = Spot { name: ".".into(), realname: None, command_line_arg: true, shows_name: false };
             ls.told.pending.push(Pending::Folder(Arc::new(ahead::Folder::new(here))));
@@ -2929,7 +3088,7 @@ impl<'a> Lists<'a> {
                 Cow::Borrowed(_) => None,
                 Cow::Owned(bytes) => Some(bytes.into_boxed_slice()),
             };
-            ls.gobble_file(name, odd, FileType::Unknown, None);
+            ls.gobble_file((name, odd, FileType::Unknown), None, None);
         }
         if !ls.files.is_empty() {
             ls.sort_files();
@@ -3158,6 +3317,37 @@ mod tests {
         assert_eq!(q("", Style::Shell), "''");
         assert_eq!(q("a\\b", Style::Shell), "'a\\b'");
         assert_eq!(q("x", Style::Literal), "x");
+    }
+
+    /// Several threads ask about a long folder: each file is told of what is its own, in the order of the folder.
+    #[test]
+    fn each_file_of_a_long_folder_is_told_of_its_own() {
+        let path = std::env::temp_dir().join(format!("lajush_ls_asked_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        // @param number: of a file. @returns its entry; the last few are not there.
+        let entry = |number: usize| (format!("f{number}"), None, FileType::Normal);
+        let entries: Vec<Entry> = (0..FOR_ONE * 4 + 3).map(entry).collect();
+        let there = entries.len() - 3;
+        for (number, (name, ..)) in entries[..there].iter().enumerate() {
+            std::fs::write(path.join(name), vec![b'x'; number % 97]).unwrap();
+        }
+        #[cfg(windows)]
+        let open = win::folder(&path);
+        let folder = Folder {
+            name: "",
+            path: &path,
+            #[cfg(windows)]
+            open: open.as_ref(),
+        };
+        let here = Here::now();
+        for count in [0, 1, 3] {
+            let told = ask(folder, &entries, true, count, &here);
+            let sizes: Vec<_> = told.into_iter().map(|told| told.unwrap().ok().map(|stat| stat.size)).collect();
+            let right: Vec<_> = (0..entries.len()).map(|number| (number < there).then_some(number as u64 % 97)).collect();
+            assert_eq!(sizes, right, "{count} helpers");
+        }
+        std::fs::remove_dir_all(&path).unwrap();
     }
 
     #[test]

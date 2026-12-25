@@ -4,7 +4,7 @@ use std::arch::x86_64::{
     __m128i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_min_epu8, _mm_movemask_epi8, _mm_or_si128, _mm_set1_epi8, _mm_sub_epi8,
 };
 
-use super::{BLOCK, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, Next, Place, Row, TAIL, Test};
+use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = __m128i;

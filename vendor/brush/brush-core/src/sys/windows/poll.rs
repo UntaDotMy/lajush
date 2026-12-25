@@ -61,7 +61,11 @@ fn held(pipe: RawHandle) -> Option<usize> {
 ///
 /// * `file` - The file.
 pub fn may_wait(file: &OpenFile) -> bool {
-    handle(file).is_some_and(|handle| matches!(type_of(handle), FILE_TYPE_PIPE | FILE_TYPE_CHAR))
+    match handle(file).map(type_of) {
+        Some(FILE_TYPE_PIPE) => true,
+        Some(FILE_TYPE_CHAR) => file.is_terminal(),
+        _ => false,
+    }
 }
 
 /// Reads what is there. Says that it would have to wait if there's nothing yet.
@@ -80,6 +84,9 @@ pub fn read_at_once(file: &OpenFile, into: &mut [u8]) -> std::io::Result<usize> 
 
 /// Waits until there's something to read from a file, be it its end. Returns whether that came
 /// in time.
+///
+/// Of devices only a console is waited for: the null device has its end there at once, and the
+/// system wouldn't ever tell of that.
 ///
 /// # Arguments
 ///
@@ -110,7 +117,7 @@ pub fn poll_for_input(file: &OpenFile, timeout: Duration) -> std::io::Result<boo
                 pause = (pause * 2).min(PAUSES.1);
             }
         }
-        FILE_TYPE_CHAR => {
+        FILE_TYPE_CHAR if file.is_terminal() => {
             let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
             // SAFETY: the file the handle is of is open.
             Ok(unsafe { WaitForSingleObject(handle, milliseconds) } == WAIT_OBJECT_0)
@@ -187,4 +194,30 @@ pub fn step_back(file: &OpenFile, count: usize) -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_null_device_has_its_end_at_once() {
+        let null = OpenFile::from(std::fs::File::open("NUL").unwrap());
+        assert!(!may_wait(&null));
+        assert!(poll_for_input(&null, Duration::from_secs(20)).unwrap());
+        assert_eq!(read_at_once(&null, &mut [0; 8]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_pipe_has_something_once_it_was_written() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let (reader, mut writer) = (OpenFile::from(reader), OpenFile::from(writer));
+        assert!(may_wait(&reader));
+        assert!(!poll_for_input(&reader, Duration::from_millis(5)).unwrap());
+        std::io::Write::write_all(&mut writer, b"a").unwrap();
+        assert!(poll_for_input(&reader, Duration::from_secs(20)).unwrap());
+        assert_eq!(read_at_once(&reader, &mut [0; 8]).unwrap(), 1);
+        drop(writer);
+        assert!(poll_for_input(&reader, Duration::from_secs(20)).unwrap());
+    }
 }

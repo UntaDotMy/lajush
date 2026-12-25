@@ -691,47 +691,198 @@ fn parse(args: &[Vec<u8>], warn: &mut impl FnMut(String)) -> Result<Plan, Stop> 
     plan(s1, s2, &o).map_err(Stop::Fatal)
 }
 
-/// Moves the bytes of `buf` that `keep` accepts, in order, to its front;
-/// returns how many there are.
+/// Moves some bytes of a text, in order, to its front. @param buf: the text. @param keep: whether a byte is one of them. @returns how many there are.
 fn compact(buf: &mut [u8], mut keep: impl FnMut(u8) -> bool) -> usize {
     let mut kept = 0;
     let mut read = 0;
     while read < buf.len() {
         let c = buf[read];
-        if keep(c) {
-            buf[kept] = c;
-            kept += 1;
-        }
+        buf[kept] = c;
+        kept += usize::from(keep(c));
         read += 1;
     }
     kept
 }
 
+/// Bytes one behind the other, all in a set: the first, and how many more. @param set: the bytes.
+fn ranges_of(set: &[bool; 256]) -> Vec<(u8, u8)> {
+    let mut ranges: Vec<(u8, u8)> = Vec::new();
+    for (byte, _) in (0..=u8::MAX).zip(set).filter(|(_, is_in)| **is_in) {
+        match ranges.last_mut() {
+            Some((first, more)) if *first + *more == byte - 1 => *more += 1,
+            _ => ranges.push((byte, 0)),
+        }
+    }
+    ranges
+}
+
+/// How many bytes are looked at together.
+const PIECE: usize = 64;
+
+/// Copies what stays of a text. @param text: the text. @param out: the copy, with room for a piece more. @param set: the bytes that go, or, where `AGAIN`, those that go when they are like the one before. @param ranges: the same, unless they are too many. @param last: the byte before the text, and then the text's last. @returns how much stays.
+fn thin<const AGAIN: bool, const N: usize>(
+    text: &[u8],
+    out: &mut [u8],
+    set: &[bool; 256],
+    ranges: [(u8, u8); N],
+    last: &mut Option<u8>,
+) -> usize {
+    let (mut kept, mut from) = (0, 0);
+    while from < text.len() {
+        let before = if AGAIN && from == 0 { None } else { text[from.saturating_sub(1)..].first_chunk::<PIECE>() };
+        let Some((ones, nexts)) = before.zip(text[from..].first_chunk::<{ 2 * PIECE }>()) else {
+            let byte = text[from];
+            out[kept] = byte;
+            let is_again = last.replace(byte) == Some(byte);
+            kept += usize::from(!(set[usize::from(byte)] && (is_again || !AGAIN)));
+            from += 1;
+            continue;
+        };
+        let mut goes = [0; PIECE];
+        for (first, more) in ranges {
+            goes.iter_mut().zip(nexts).for_each(|(goes, next)| *goes |= u8::from(next.wrapping_sub(first) <= more));
+        }
+        if N == 0 {
+            goes.iter_mut().zip(nexts).for_each(|(goes, next)| *goes = u8::from(AGAIN || set[usize::from(*next)]));
+        }
+        if AGAIN {
+            goes.iter_mut().zip(ones).zip(nexts).for_each(|((goes, one), next)| *goes &= u8::from(one == next));
+        }
+        *last = Some(nexts[PIECE - 1]);
+        from += PIECE;
+        if goes.iter().fold(0, |any, goes| any | goes) == 0 {
+            out[kept..kept + PIECE].copy_from_slice(&nexts[..PIECE]);
+            kept += PIECE;
+            continue;
+        }
+        let mut all = 0;
+        for (eight, at) in goes.as_chunks().0.iter().zip((0..).step_by(8)) {
+            all |= (u64::from_le_bytes(*eight).wrapping_mul(0x0102_0408_1020_4080) >> 56) << at;
+        }
+        let mut at = 0;
+        while at < PIECE {
+            let stay = ((all >> at).trailing_zeros() as usize).min(PIECE - at);
+            out[kept..kept + PIECE].copy_from_slice(&nexts[at..at + PIECE]);
+            kept += stay;
+            at += stay;
+            while at < PIECE && (all >> at) & 1 == 1 {
+                if N == 0 && !set[usize::from(nexts[at])] {
+                    out[kept] = nexts[at];
+                    kept += 1;
+                }
+                at += 1;
+            }
+        }
+    }
+    kept
+}
+
+/// Takes bytes out of texts.
+struct Thinner<'a> {
+    set: &'a [bool; 256],
+    ranges: Vec<(u8, u8)>,
+    /// Whether only those go that are like the one before.
+    again: bool,
+    last: Option<u8>,
+    out: Vec<u8>,
+}
+
+impl<'a> Thinner<'a> {
+    /// @param set: the bytes. @param again: whether only those go that are like the one before.
+    fn new(set: &'a [bool; 256], again: bool) -> Self {
+        Self { set, ranges: ranges_of(set), again, last: None, out: Vec::new() }
+    }
+
+    /// @param text: the text; it may be changed. @returns what stays of it.
+    fn thin<'b>(&'b mut self, text: &'b mut [u8]) -> &'b mut [u8] {
+        let set = self.set;
+        let start = &text[..text.len().min(1024)];
+        if !self.again && start.iter().filter(|byte| set[usize::from(**byte)]).count() * 16 >= start.len() {
+            let kept = compact(text, |byte| !set[usize::from(byte)]);
+            return &mut text[..kept];
+        }
+        self.out.resize(self.out.len().max(text.len() + PIECE), 0);
+        let (out, last) = (self.out.as_mut_slice(), &mut self.last);
+        let kept = match (self.again, self.ranges.as_slice()) {
+            (true, [a]) => thin::<true, 1>(text, out, set, [*a], last),
+            (true, [a, b]) => thin::<true, 2>(text, out, set, [*a, *b], last),
+            (true, _) => thin::<true, 0>(text, out, set, [], last),
+            (false, [a]) => thin::<false, 1>(text, out, set, [*a], last),
+            (false, [a, b]) => thin::<false, 2>(text, out, set, [*a, *b], last),
+            (false, _) => thin::<false, 0>(text, out, set, [], last),
+        };
+        &mut self.out[..kept]
+    }
+}
+
+/// Bytes one behind the other that all become others by the same number added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shift {
+    first: u8,
+    /// How many there are besides the first.
+    more: u8,
+    by: u8,
+}
+
+/// What a table does to the bytes that it changes. @param table: what becomes of each byte.
+fn shifts(table: &[u8; 256]) -> Vec<Shift> {
+    let mut all: Vec<Shift> = Vec::new();
+    for (byte, new) in (0..=u8::MAX).zip(table) {
+        let by = new.wrapping_sub(byte);
+        match all.last_mut() {
+            _ if by == 0 => {}
+            Some(last) if last.by == by && last.first + last.more == byte - 1 => last.more += 1,
+            _ => all.push(Shift { first: byte, more: 0, by }),
+        }
+    }
+    all
+}
+
+/// Changes bytes, many at once. @param bytes: the bytes. @param shifts: what becomes of them.
+fn shift<const N: usize>(bytes: &mut [u8], shifts: [Shift; N]) {
+    for byte in bytes {
+        let mut by = 0;
+        for it in shifts {
+            by |= if byte.wrapping_sub(it.first) <= it.more { it.by } else { 0 };
+        }
+        *byte = byte.wrapping_add(by);
+    }
+}
+
+/// Changes bytes as a table says. @param bytes: the bytes. @param table: what becomes of each. @param shifts: the same, which is sooner done where they are few.
+fn translate(bytes: &mut [u8], table: &[u8; 256], shifts: &[Shift]) {
+    match *shifts {
+        [] => {}
+        [a] => shift(bytes, [a]),
+        [a, b] => shift(bytes, [a, b]),
+        [a, b, c] => shift(bytes, [a, b, c]),
+        [a, b, c, d] => shift(bytes, [a, b, c, d]),
+        _ => bytes.iter_mut().for_each(|byte| *byte = table[usize::from(*byte)]),
+    }
+}
+
 /// Copies as a plan says, in large reads. @param from: the source; @param plan: what becomes of each byte; @param to: where they go.
 fn filter(from: &mut impl Read, plan: &Plan, to: &mut impl Write) -> Result<(), Failure> {
     let mut buf = Room::new();
-    let mut last: Option<u8> = None;
+    let mut deleted = plan.delete.as_ref().map(|set| Thinner::new(set, false));
+    let shifts = plan.xlate.as_ref().map(shifts).unwrap_or_default();
+    let mut squeezed = plan.squeeze.as_ref().map(|set| Thinner::new(set, true));
     loop {
-        let mut len = read_some(from, &mut buf)?;
+        let len = read_some(from, &mut buf)?;
         if len == 0 {
             return Ok(());
         }
-        if let Some(delete) = &plan.delete {
-            len = compact(&mut buf[..len], |c| !delete[usize::from(c)]);
+        let mut text = &mut buf[..len];
+        if let Some(thinner) = &mut deleted {
+            text = thinner.thin(text);
         }
         if let Some(xlate) = &plan.xlate {
-            buf[..len].iter_mut().for_each(|c| *c = xlate[usize::from(*c)]);
+            translate(text, xlate, &shifts);
         }
-        if let Some(squeeze) = &plan.squeeze {
-            len = compact(&mut buf[..len], |c| {
-                let keep = !(squeeze[usize::from(c)] && last == Some(c));
-                if keep {
-                    last = Some(c);
-                }
-                keep
-            });
+        if let Some(thinner) = &mut squeezed {
+            text = thinner.thin(text);
         }
-        to.write_all(&buf[..len]).map_err(Failure::Write)?;
+        to.write_all(text).map_err(Failure::Write)?;
     }
 }
 
@@ -915,6 +1066,59 @@ mod tests {
         ] {
             let (whole, trickled) = both_ways(args, input);
             assert_eq!((whole.as_slice(), trickled.as_slice()), (want, want), "{args:?}");
+        }
+    }
+
+    /// Whatever the sets, many bytes at once become what each becomes by itself, where few of them go as well as where many do.
+    #[test]
+    fn many_bytes_at_once_become_what_each_does() {
+        let mut state = 7_u32;
+        // @returns some number, the same ones in each run.
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as u8
+        };
+        let every: Vec<u8> = (0..70_000).map(|_| next()).collect();
+        let text: Vec<u8> = every.iter().map(|byte| if byte % 41 == 0 { b'\n' } else { b' ' + byte % 95 }).collect();
+        let spaces: Vec<u8> = every
+            .iter()
+            .flat_map(|byte| std::iter::repeat_n(if byte % 9 == 0 { b' ' } else { *byte }, usize::from(byte % 9 == 0) * 6 + 1))
+            .collect();
+        for sets in [
+            &["-d", "\\n"][..],
+            &["-d", " "],
+            &["-d", "a-z"],
+            &["-d", "aeiou"],
+            &["-cd", "0-9\\n"],
+            &["-cd", "[:print:]"],
+            &["-d", "\\000-\\377"],
+            &["a-z", "A-Z"],
+            &["[:upper:]", "[:lower:]"],
+            &[" ", "\\n"],
+            &["a-zA-Z", "n-za-mN-ZA-M"],
+            &["\\000-\\377", "\\001-\\377\\000"],
+            &["abcdefgh", "hgfedcba"],
+            &["-c", "a-z", " "],
+            &["-s", " "],
+            &["-s", "a-z", "x"],
+            &["-s", "a-z"],
+            &["-s", "[:space:]"],
+            &["-s", "aeiou ."],
+            &["-ds", "a", "b"],
+        ] {
+            for input in [&every, &text, &spaces] {
+                let plan = plan_of(sets);
+                let mut whole = Vec::new();
+                assert!(filter(&mut &input[..], &plan, &mut whole).is_ok());
+                let (mut right, mut last) = (Vec::new(), None);
+                for &byte in input.iter().filter(|byte| !plan.delete.as_ref().is_some_and(|set| set[usize::from(**byte)])) {
+                    let byte = plan.xlate.as_ref().map_or(byte, |table| table[usize::from(byte)]);
+                    if last.replace(byte) != Some(byte) || !plan.squeeze.as_ref().is_some_and(|set| set[usize::from(byte)]) {
+                        right.push(byte);
+                    }
+                }
+                assert!(whole == right, "{sets:?}");
+            }
         }
     }
 }

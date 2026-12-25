@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use brush_core::signals::Signals;
-use brush_core::sys::actions::{self, Action};
 
 /// The signal by which the system tells the shell that the front is gone, which nothing but `KILL` ends before the shell. No script can trap or send it: C libraries keep it for themselves.
 const FRONT_GONE: libc::c_int = 33;
@@ -128,7 +127,7 @@ pub(crate) fn stand(program: &Program<'_>, reads_more: bool) {
         brush_core::sys::terminal::has_parent(parent);
         FRONT.store(me, Ordering::Release);
         let _ = WORD.set(said.into());
-        actions::set(FRONT_GONE, Action::Call(front_gone));
+        crate::os_signals::call_on_kept(FRONT_GONE, front_gone);
         // SAFETY: plain numbers.
         unsafe {
             libc::prctl(libc::PR_SET_PDEATHSIG, FRONT_GONE);

@@ -39,10 +39,10 @@ FIXTURE = "".join(f"line {i}\n" for i in range(1, 301))
 
 
 class CommandTable(unittest.TestCase):
-    def test_pwsh_grep_disables_emphasis(self):
-        self.assertIn("-NoEmphasis", GREP[1],
-                      "pwsh Select-String must not embed ANSI emphasis "
-                      "in pipe-captured output")
+    def test_powershell_grep_writes_plain_lines(self):
+        """PowerShell 7 marks matches in what Select-String shows itself, and 5.1 has no switch against that: both show the lines as text."""
+        self.assertIn('| ForEach-Object { "$($_.LineNumber):$($_.Line)" }', GREP[1])
+        self.assertNotIn("-NoEmphasis", GREP[1])
 
     def test_expected_substring_is_the_last_match(self):
         self.assertEqual(GREP[2], "line 299")

@@ -83,6 +83,43 @@ fn timeout_ends_the_whole_process_tree() {
     assert!(start.elapsed() < std::time::Duration::from_secs(30), "took {:?}", start.elapsed());
 }
 
+/// `timeout` runs lajush's own commands in its own process: each has to end in time wherever it waits, and what it started with it. The statuses are GNU's.
+#[test]
+fn timeout_ends_commands_that_wait_or_work() {
+    let rows = [
+        ("sleep 2 | timeout 0.3 cat; echo ${PIPESTATUS[1]}", "124\n"),
+        ("timeout 0.3 cat /dev/zero > /dev/null; echo $?", "124\n"),
+        ("echo a > f; timeout 0.3 tail -f f; echo $?", "a\n124\n"),
+        ("{ timeout 0.3 yes; echo $? > s; } | sleep 1; cat s", "124\n"),
+        ("timeout 20 timeout 0.3 sleep 60; echo $?", "124\n"),
+        ("timeout 0.3 timeout 20 sleep 60; echo $?", "124\n"),
+        ("echo 60 | timeout 0.3 xargs sleep; echo $?", "124\n"),
+        ("timeout 0.3 find . -maxdepth 0 -exec sleep 60 \\; ; echo $?", "124\n"),
+        ("timeout -v 0.3 sleep 60 2>&1; echo $?", "timeout: sending signal TERM to command 'sleep'\n124\n"),
+        ("timeout -k 9 0.3 sleep 60; echo $?", "124\n"),
+        ("timeout --foreground 0.3 sleep 60; echo $?", "124\n"),
+        ("timeout --preserve-status 0.3 sleep 60; echo $?", "143\n"),
+        ("timeout -s KILL 0.3 sleep 60 2> e; echo $?", "137\n"),
+        ("timeout 9 echo a; echo $?; timeout 9 false; echo $?; timeout 9 nosuch 2> e; echo $?", "a\n0\n1\n127\n"),
+        ("seq 3 | timeout 9 grep 2; echo a > f; timeout 9 grep -q x f; echo $?", "2\n1\n"),
+        ("x=$(timeout 0.3 sleep 60); echo $?; for i in 1 2 3; do timeout 9 printf $i; done; echo", "124\n123\n"),
+    ];
+    let dir = std::env::temp_dir().join(format!("lajush_cli_in_time_{}", std::process::id()));
+    std::thread::scope(|scope| {
+        for (number, (command, expected)) in rows.iter().enumerate() {
+            let dir = dir.join(number.to_string());
+            scope.spawn(move || {
+                std::fs::create_dir_all(&dir).unwrap();
+                let start = std::time::Instant::now();
+                let out = lajush().args(["run", command]).current_dir(&dir).output().expect("run lajush");
+                assert_eq!(text(&out.stdout), *expected, "{command}: {}", text(&out.stderr));
+                assert!(start.elapsed() < std::time::Duration::from_secs(30), "{command} took {:?}", start.elapsed());
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The command heeds the signal of `timeout` even where its starter ignores it, as a background job of a shell ignores `INT`; others stay ignored. The answers are GNU's.
 #[cfg(unix)]
 #[test]

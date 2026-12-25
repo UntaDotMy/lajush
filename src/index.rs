@@ -1,8 +1,10 @@
-//! The names and texts below the folders that were searched, kept in the server so that the next search need not ask the disk for them again.
+//! The names and texts below the folders that were searched, kept in the server so that the next search need not ask the disk for them again: for `grep`, `find`, `rg`, `fd` and `tree`, and for what reads many files that it is told of, as `wc` does.
 //! Only on Windows, where to open a file costs most; its change journal says before each search what is no longer so. See docs/architecture.md.
 
 mod block;
 mod disk;
+mod routes;
+mod shelf;
 mod sign;
 mod volume;
 
@@ -16,6 +18,8 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use block::{Bytes, Filling};
+use routes::Step;
+pub(crate) use shelf::{Book, Names, Shelf, number};
 use sign::Sign;
 pub(crate) use sign::needed;
 use volume::{Fresh, Known, Volume};
@@ -63,6 +67,8 @@ pub(crate) struct Item {
     pub(crate) kind: Kind,
     /// How long the file was said to be, which need not be so any more.
     pub(crate) size: u64,
+    /// Whether the system hides it.
+    pub(crate) is_hidden: bool,
 }
 
 /// What a folder holds, in the order the disk lists it.
@@ -86,23 +92,46 @@ struct Listing {
     open: Option<File>,
 }
 
+/// So many folders are kept open at once by all searches together: what is in further ones opens by its path.
+const OPEN: usize = 1 << 12;
+static OPENED: AtomicUsize = AtomicUsize::new(0);
+
+/// A folder that a search keeps open.
+struct Opened(File);
+
+impl Opened {
+    /// @param folder: it. @returns nothing where too many are open.
+    fn new(folder: File) -> Option<Arc<Self>> {
+        let opened = Arc::new(Self(folder));
+        (OPENED.fetch_add(1, Relaxed) < OPEN).then_some(opened)
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        OPENED.fetch_sub(1, Relaxed);
+    }
+}
+
 /// A folder as a search has it.
 #[derive(Clone)]
 pub(crate) struct Seen {
     pub(crate) items: Arc<Folder>,
     /// It itself, where this search has listed it.
-    open: Option<Arc<File>>,
+    open: Option<Arc<Opened>>,
+    /// Whether another search had listed it.
+    is_known: bool,
 }
 
 impl Seen {
     /// Something that the folder holds. @param item: which. @returns nothing where only its path tells where it is.
     pub(crate) fn spot<'a>(&'a self, item: &'a Item) -> Option<Spot<'a>> {
-        self.open.as_deref().map(|folder| Spot::In(folder, item))
+        self.open.as_deref().map(|folder| Spot::In(&folder.0, item))
     }
 
     /// Whether another search had listed it.
     pub(crate) const fn is_known(&self) -> bool {
-        self.open.is_none()
+        self.is_known
     }
 }
 
@@ -129,6 +158,11 @@ impl Text {
     /// What the file holds.
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// Whether it says that its letters take two bytes each: a search that heeds that does not look for the bytes of its pattern.
+    pub(crate) fn is_wide(&self) -> bool {
+        matches!(*self.bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..])
     }
 
     /// The same text elsewhere. @param to: where.
@@ -185,6 +219,10 @@ trait Journal: Send {
 trait Disk: Sync {
     /// The volume a folder is on, and its number there. @param folder: where it is.
     fn place(&self, folder: &Path) -> Option<(u64, Id)>;
+    /// What stands at a path itself, whatever it leads to. @param _path: it. @returns nothing where that can't be told.
+    fn step(&self, _path: &Path) -> Option<Step> {
+        None
+    }
     /// The journal of the volume that a folder is on, from now on. @param folder: where it is.
     fn journal(&self, folder: &Path) -> Option<Box<dyn Journal>>;
     /// What a folder holds. @param folder: where it is. @param serial: the volume of the open folder that lists it, if one does.
@@ -193,6 +231,11 @@ trait Disk: Sync {
     /// @returns the volume, its number there, and the bytes.
     fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Bytes), Unread>;
 
+    /// The volume of an open file, and its number there. @param _file: the file.
+    fn number(&self, _file: &File) -> Option<(u64, Id)> {
+        None
+    }
+
     /// Is told that a search is over.
     fn rest(&self) {}
 }
@@ -200,6 +243,14 @@ trait Disk: Sync {
 /// Has this process keep what it finds.
 pub(crate) fn keep() {
     KEEPS.store(true, Relaxed);
+    if disk::system().is_some() {
+        brush_core::pathsearch::remember_with(&routes::Programs);
+    }
+}
+
+/// Whether this process keeps what it finds, on a system where that is worth it.
+pub(crate) fn keeps() -> bool {
+    KEEPS.load(Relaxed) && disk::system().is_some()
 }
 
 /// @param lock: any of the locks here; what a thread that failed left is whole.
@@ -248,10 +299,21 @@ impl View {
         ))
     }
 
+    /// The number of a folder, unless it is on another volume. @param folder: where it is.
+    fn place(&self, folder: &Path) -> Option<Id> {
+        self.disk.place(folder).filter(|(serial, _)| *serial == self.serial).map(|(_, id)| id)
+    }
+
+    /// The same as [`View::of`] where a test has this process keep nothing. @param folder: where it is.
+    #[cfg(test)]
+    pub(crate) fn of_test(folder: &Path) -> Option<(Arc<Self>, Id)> {
+        Self::on(disk::system()?, &VOLUMES, folder)
+    }
+
     /// What a folder holds. @param id: its number. @param spot: where it is. @returns nothing where the disk is to be asked as it always was.
     pub(crate) fn folder(&self, id: Id, spot: Spot<'_>) -> Option<Seen> {
         if let Some(folder) = self.known.as_ref()?.folders.get(&id) {
-            return Some(Seen { items: Arc::clone(folder), open: None });
+            return Some(Seen { items: Arc::clone(folder), open: None, is_known: true });
         }
         let Listing { serial, id, items, open } = self.disk.list(spot, self.serial)?;
         let items = Arc::new(items);
@@ -259,7 +321,7 @@ impl View {
         if is_here {
             locked(&self.fresh).folders.push((id, Arc::clone(&items)));
         }
-        Some(Seen { items, open: open.filter(|_| is_here).map(Arc::new) })
+        Some(Seen { items, open: open.filter(|_| is_here).and_then(Opened::new), is_known: false })
     }
 
     /// What a file is known to hold. @param id: its number.
@@ -341,7 +403,7 @@ impl Drop for View {
 
 /// Signs what searches find, and has their memory rest whenever they pause, until all of it is forgotten. A search that ends just as the memory is put to rest found this thread waiting and did not wake it, so it looks for one afterwards.
 fn watch() {
-    disk::step_back();
+    crate::helpers::step_back();
     let mut before = None;
     loop {
         if HAS_NEWS.swap(false, SeqCst) {

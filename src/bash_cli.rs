@@ -322,6 +322,7 @@ pub fn main(shell_name: &str, args: &[OsString]) -> u8 {
             Script::Command(text) => shell.run_dash_c_command(text.as_str()).await,
             Script::File(path) => {
                 let args = shell.current_shell_args().to_vec();
+                shell.set_current_shell_name(shell_name.to_owned());
                 shell.run_script(Path::new(path), args.into_iter()).await
             }
             Script::Stdin => shell.run_standard_input().await,

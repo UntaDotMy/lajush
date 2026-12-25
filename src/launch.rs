@@ -62,8 +62,8 @@ pub(crate) async fn run<SE: ShellExtensions>(shell: &mut Shell<SE>, params: Exec
     }
     let own = shell.builtins().get(&words[0]).is_some_and(|b| b.is_enabled());
     let name = words[0].clone();
-    let mut command = SimpleCommand::new(ShellForCommand::ParentShell(shell), params, name, words.into_iter().map(CommandArg::String));
-    command.use_functions = false;
+    let command =
+        SimpleCommand::new(ShellForCommand::ParentShell(shell), params, name, words.into_iter().map(CommandArg::String)).as_program();
     let work = async move {
         let done = match command.execute().await {
             Ok(ExecutionSpawnResult::StartedProcess(child)) => wait(child).await,

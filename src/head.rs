@@ -24,6 +24,7 @@ use crate::builtin_io::{
 use crate::count;
 use crate::getopt::{Item, Spec, scan};
 use crate::input::{Room, Source};
+use crate::patient::{BLOCK, Patient};
 use crate::text_out::{AtOnce, TextOut};
 
 /// What to print of each input.
@@ -369,7 +370,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
     let headers = options.verbose || (options.files.len() > 1 && !options.quiet);
     let sep = if options.zero { 0 } else { b'\n' };
     let zero_output = matches!(options.mode, Mode::FirstLines(0) | Mode::FirstBytes(0));
-    let mut out = TextOut::with_capacity(CHUNK, context.stdout());
+    let mut out = TextOut::with_capacity(CHUNK, Patient::new(context.stdout(), Some(BLOCK)));
     let mut status = 0;
     let mut first = true;
     for name in &options.files {
@@ -444,7 +445,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, options: &Option
             }
         }
     }
-    match out.flush() {
+    match out.flush().and_then(|()| out.target().end()) {
         Ok(()) => status,
         Err(e) => write_failed(context, &e).exit_code.into(),
     }

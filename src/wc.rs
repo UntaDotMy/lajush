@@ -28,6 +28,7 @@ use crate::builtin_io::{
     BROKEN_PIPE_STATUS, CHUNK, Failure, describe, maybe_quote, named_stream, os_error_text, quote, read_some, regular_file,
 };
 use crate::getopt::{Item, Spec, argmatch, scan};
+use crate::index::{Names, Text};
 use crate::input::{Room, Source};
 use crate::line_search::Finder;
 use crate::stop::Watched;
@@ -700,8 +701,11 @@ fn list<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, from: &str, sta
     Some((names, streamed))
 }
 
-/// What an input is, before counting; `None` if it cannot be examined. @param context: the running command. @param name: the operand.
-fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> Option<Kind> {
+/// What an input is, before counting; `None` if it cannot be examined. @param context: the running command. @param name: the operand. @param text: what it holds, where the index knows that.
+fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str, text: Option<&Text>) -> Option<Kind> {
+    if let Some(text) = text {
+        return Some(Kind::Regular(text.bytes().len() as u64));
+    }
     if name == "-" {
         return Some(match regular_file(context.try_fd(OpenFiles::STDIN_FD)).and_then(|f| f.metadata().ok()) {
             Some(m) => Kind::Regular(m.len()),
@@ -716,12 +720,19 @@ fn kind<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, name: &str) -> 
 }
 
 /// Counts one named input, or says why it could not be opened. A folder can be, as in GNU's, but not read.
-/// @param context: the running command; @param name: the input's name; @param want: the counts asked for.
+/// @param context: the running command; @param name: the input's name; @param text: what it holds, where the index knows that. @param want: the counts asked for.
 fn count_input<SE: ShellExtensions>(
     context: &ExecutionContext<'_, SE>,
     name: &str,
+    text: Option<&Text>,
     want: Want,
 ) -> Result<(Counts, Option<String>), String> {
+    if let Some(text) = text {
+        crate::stop::check();
+        let mut counter = Counter::new(want);
+        counter.feed(text.bytes());
+        return Ok((counter.finish(), None));
+    }
     if name == "-" {
         let (counts, error) = match regular_file(context.try_fd(OpenFiles::STDIN_FD)) {
             Some(mut file) => count_file(&mut file, want),
@@ -767,10 +778,14 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
         None => Inputs { names: o.files.clone(), unnamed_stdin: false, streamed: false },
     };
     let from_stdin = o.files0_from.as_deref() == Some("-");
+    let texts = Names::texts(inputs.names.iter().map(|name| context.absolute_path(name)));
+    // @param index: the place of an input.
+    let text = |index: usize| texts.get(index).and_then(Option::as_deref);
     let width = if inputs.streamed {
         1
     } else {
-        let kinds: Vec<Option<Kind>> = inputs.names.iter().map(|n| if n.is_empty() { None } else { kind(context, n) }).collect();
+        let kinds: Vec<Option<Kind>> =
+            inputs.names.iter().enumerate().map(|(i, n)| if n.is_empty() { None } else { kind(context, n, text(i)) }).collect();
         column_width(o.want, o.total, &kinds)
     };
     let mut out = TextOut::with_capacity(CHUNK, context.stdout());
@@ -792,7 +807,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, o: &Options) -> 
             status = 1;
             continue;
         }
-        let (counts, error) = match count_input(context, name, o.want) {
+        let (counts, error) = match count_input(context, name, text(index), o.want) {
             Ok(counted) => counted,
             Err(why) => {
                 complain(&mut out, &why);
