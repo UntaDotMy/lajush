@@ -15,6 +15,9 @@ use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 
+/// So much of an input is read in one step.
+const PIECE: usize = 1 << 16;
+
 /// What opens but cannot be read: the reason, told once.
 struct Refuses(Option<io::Error>);
 
@@ -201,6 +204,43 @@ impl Io<'_> {
         let mut bytes = Vec::new();
         self.open(name)?.read_to_end(&mut bytes)?;
         Ok(bytes)
+    }
+
+    /// Goes through an input operand piece by piece, so that what needs only its start is not kept waiting for its end.
+    /// @param name: the operand. @param take: gets the bytes that it has left over and new ones behind them, where the new ones start, and whether that is all; it says how many it is done with.
+    /// @returns why it cannot be read, with what `take` failed with within.
+    pub fn in_pieces(
+        &mut self,
+        name: &str,
+        mut take: impl FnMut(&mut dyn Write, &[u8], usize, bool) -> io::Result<usize>,
+    ) -> io::Result<io::Result<()>> {
+        let opened;
+        let from: &mut dyn Read = if name == "-" {
+            &mut self.stdin
+        } else {
+            opened = self.opener(name)()?;
+            &mut { opened }
+        };
+        let (mut room, mut held) = (vec![0; PIECE], 0);
+        loop {
+            if held == room.len() {
+                room.resize(2 * held, 0);
+            }
+            let read = match from.read(&mut room[held..]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
+            let fresh = held;
+            held += read;
+            match take(&mut self.out, &room[..held], fresh, read == 0) {
+                Ok(_) if read == 0 => return Ok(Ok(())),
+                Ok(done) => {
+                    room.copy_within(done..held, 0);
+                    held -= done;
+                }
+                Err(e) => return Ok(Err(e)),
+            }
+        }
     }
 
     /// Standard input.

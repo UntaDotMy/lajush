@@ -74,7 +74,7 @@ What another C library would do otherwise is kept as on other programs of the sy
 
 ### What a search keeps on Windows
 
-On Windows a server that searches the same folders again and again spends nearly all the time opening files: each open passes the filter drivers of the system. So the server keeps what `grep -r` and `find` read, for the next search ([`src/index.rs`](../src/index.rs)). Nothing is read ahead. What a search has opened is closed as soon as its answer is out, by the threads that read it.
+On Windows a server that searches the same folders again and again spends nearly all the time opening files: each open passes the filter drivers of the system. So the server keeps what `grep -r`, `rg`, `find`, `fd` and `tree` read, for the next search ([`src/index.rs`](../src/index.rs)), and `wc` over many files uses it too. Nothing is read ahead. What a search has opened is closed as soon as its answer is out, by the threads that read it.
 
 What is kept is never older than the search that uses it. Each search first reads what the volume's change journal has recorded since the last one, which takes microseconds, and drops every file and folder that it names. A file is kept only if nobody else has it open or mapped to memory at that moment, since the journal hears of a write as it is made but a program may hold what it writes to a mapped file until the system stores it: Windows itself says so when it grants an oplock on the file, and refuses one otherwise. The same oplock has any program that opens the file in the meantime wait until it is closed again, which is when the search is over and 25 ms later at the latest, so none is told that the file is in use. A volume without a journal (FAT, most network shares) is searched as before, file by file.
 

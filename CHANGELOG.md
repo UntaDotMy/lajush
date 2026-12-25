@@ -11,7 +11,7 @@ published version.
 In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
 
-- **Right answers.** The shell is held against 9,092 recorded answers of bash, and
+- **Right answers.** The shell is held against 9,075 recorded answers of bash, and
   72 tools against 6,924 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
   `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
   bytes are lajush's own now, in place of bundled copies.
@@ -550,6 +550,18 @@ the numbers.
   programs write, `xz` and `tar -c` to the last bit: `gzip` 3 to 7 times as fast
   as GNU's, `bzip2` 2 to 3 times, `xz` 1.2 to 4.7 times at every level, and
   `tar -cz` 5 times. `bzip2 -d` uses every processor too.
+- `rg`, `fd` and `tree` use what a Windows server knows of a folder as `grep -r` and
+  `find` do, and so does `wc` over many files. `rg` and `fd` walk folders by lajush's
+  own code on every system, with the same rules for `.gitignore` and hidden files.
+- A search that is followed by `head` writes what it finds first at once, and stops as
+  soon as `head` has seen enough.
+- `grep -v`, `grep -c` and `sed 's/text/other/g'` go over many lines at once, also
+  where nearly every line has what is searched for.
+- `timeout` runs lajush's own commands without a process for them: `timeout 5 cat f`
+  takes as long as `cat f`. On Windows it starts a program directly too, `sleep`
+  ends to the millisecond, a program is found with one question for each folder of
+  `PATH`, and `ls -l` asks once for each file.
+- `rev` and `strings` write as they read, so `rev big | head` need not read it all.
 - `find`, `ls -R`, `du` and `grep -r` read folders ahead with several threads, and
   answer in the order the original programs do: about twice as fast as GNU's.
 - `file` is lajush's own and starts the system's program only for kinds it does
@@ -732,6 +744,17 @@ the numbers.
   function's `local` of an exported variable, name references to elements and the
   order of associative arrays are as in bash, and `set -x` writes what bash writes.
 - `lajush run` that is killed no longer lets its shell go on to the next command.
+- A command whose reader has left ends when it would in bash, and not before:
+  `make | grep error | head -n 1` lets `make` finish, where lajush stopped it as soon
+  as `head` had its line. `grep`, `rg`, `head`, `tail`, `find -exec` and `xargs` give
+  the status that bash sees, also in `PIPESTATUS` and with `set -o pipefail`.
+- On Windows, scripts whose lines end in a carriage return too run as in Git Bash,
+  however they are given: from a file, on standard input, after `-c`, with `eval` or
+  `.`. `$(…)` drops it from the last line of what a program wrote.
+- For a user that the system does not list, as in many containers, `~` is `/`, `\u` in
+  a prompt is `I have no name!` and `SHELL` is `/bin/sh`, as in bash.
+- `bash nosuch.sh` says so in bash's words, and errors of `find` stand where they
+  happened between its results with `2>&1`.
 - On Linux a list, loop or function in the background is a process of its own to the
   rest of the system, as with bash: `$!` names it, and `ps`, `kill`, `pkill -P $$`
   and `tail --pid` find it. It also goes on after `bash -c`, a script or
@@ -954,8 +977,8 @@ the numbers.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 9,092
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,861
+- **The shell engine stands in this repository** (`vendor/brush`), and 9,075
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 8,844
   are answered as by bash, the other 231 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,

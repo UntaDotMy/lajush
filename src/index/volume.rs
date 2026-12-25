@@ -32,8 +32,10 @@ pub(super) mod reason {
     pub(crate) const NAMES: u32 = 0x1_0000;
     /// It became a link, or was one.
     pub(crate) const LINK: u32 = 0x10_0000;
+    /// It may be hidden now, or not any more.
+    pub(crate) const BASIC: u32 = 0x8000;
     #[cfg(any(windows, test))]
-    pub(crate) const ALL: u32 = TEXT | MADE | REMOVED | RIGHTS | RENAMED | NAMES | LINK;
+    pub(crate) const ALL: u32 = TEXT | MADE | REMOVED | RIGHTS | RENAMED | NAMES | LINK | BASIC;
 }
 
 /// Folders and files by their numbers.
@@ -167,8 +169,8 @@ impl Volume {
         let Known { folders, texts, digests } = &*self.known;
         // @param id: a folder's number. @param folder: what it holds.
         let whole = |(id, folder): (&Id, &Arc<Folder>)| {
-            // @param text: one of a file that the folder holds. @returns whether it is signed, and no other folder's too.
-            let is_fit = |text: &&Arc<Text>| text.sign.get().is_some() && text.home.get().is_none_or(|home| home == id);
+            // @param text: one of a file that the folder holds. @returns whether it is signed, no other folder's too, and what its bytes say.
+            let is_fit = |text: &&Arc<Text>| text.sign.get().is_some() && text.home.get().is_none_or(|home| home == id) && !text.is_wide();
             let files = folder.iter().filter(|item| item.kind == Kind::File);
             let texts: Option<Vec<_>> = files.map(|item| Some((item.id, Arc::clone(texts.get(&item.id).filter(is_fit)?)))).collect();
             texts.filter(|texts| texts.len() >= FEW).map(|texts| Whole { id: *id, folder: Arc::clone(folder), texts })
@@ -240,7 +242,7 @@ impl Volume {
             }
         }
         self.forget(change.id);
-        if is_for(reason::MADE | reason::REMOVED | reason::RENAMED | reason::LINK) {
+        if is_for(reason::MADE | reason::REMOVED | reason::RENAMED | reason::LINK | reason::BASIC) {
             self.forget(change.parent);
         }
     }

@@ -94,6 +94,21 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.env.add("SHLVL", level, scope)
     }
 
+    /// Returns whether `PIPESTATUS` may be read: a text that the shell ran names it, or one that it
+    /// reads as it goes may do so further on.
+    pub const fn may_ask_statuses(&self) -> bool {
+        self.may_ask_statuses
+    }
+
+    /// Notes whether a text that the shell is to run names `PIPESTATUS`.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    pub(crate) fn look_for_statuses(&mut self, text: &str) {
+        self.may_ask_statuses |= text.contains("PIPESTATUS");
+    }
+
     /// Whether the shell runs a `( … )`, or a coprocess.
     pub const fn is_in_parentheses(&self) -> bool {
         self.is_in_parentheses
@@ -262,6 +277,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             // each other deeply don't keep one open each.
             let mut text = vec![];
             std::io::Read::read_to_end(&mut decoder, &mut text)?;
+            self.look_for_statuses(&String::from_utf8_lossy(&text));
             Box::new(std::io::Cursor::new(text))
         } else {
             Box::new(std::io::BufReader::with_capacity(SCRIPT_BUFFER, decoder))
@@ -357,8 +373,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         source_info: &crate::SourceInfo,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
-        let command = command.into();
+        let command = super::parsing::program_text(command.into());
         let options = self.parser_options();
+        self.look_for_statuses(&command);
 
         // Only the last command is one that the shell may end with.
         let is_apart = params.ends_shell || params.in_place != InPlace::No;
@@ -474,6 +491,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ) -> Result<ExecutionResult, error::Error> {
         let is_recorded = !matches!(origin, Origin::Text);
         let is_typed = matches!(origin, Origin::Typed(_));
+        // What comes after a command isn't read before that is run.
+        self.may_ask_statuses |= is_recorded;
         let mut result = ExecutionResult::success();
         loop {
             if let Origin::Typed(prompts) = origin

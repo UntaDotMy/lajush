@@ -20,6 +20,7 @@ use crate::builtin_io::{
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::input::{Room, Source};
+use crate::patient::{BLOCK, Patient, is_left};
 use crate::text_out::{AtOnce, TextOut};
 
 /// `tail`'s options.
@@ -538,7 +539,8 @@ fn run<SE: ShellExtensions>(
     }
     let headers = o.headers.unwrap_or(o.files.len() > 1);
     let sep = if o.zero { 0 } else { b'\n' };
-    let mut out = TextOut::with_capacity(CHUNK, context.stdout());
+    let block = if o.follow.is_some() { None } else { Some(BLOCK) };
+    let mut out = TextOut::with_capacity(CHUNK, Patient::new(context.stdout(), block));
     let mut status = 0;
     // @param out: what was printed so far, which comes first; @param message: what went wrong.
     let complain = |out: &mut dyn Write, message: &str| {
@@ -640,7 +642,7 @@ fn run<SE: ShellExtensions>(
             }
         }
     }
-    match out.flush() {
+    match out.flush().and_then(|()| out.target().end()) {
         Ok(()) => Ok(status),
         Err(e) => Err(write_failed(context, &e)),
     }
@@ -846,33 +848,6 @@ fn process_alive(pid: u32) -> bool {
     crate::job::process_alive(pid)
 }
 
-/// Whether standard output is a pipe whose reader has gone (GNU's
-/// `check_output_alive`), asked without writing to it.
-fn reader_gone<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> bool {
-    use brush_core::openfiles::OpenFile;
-    #[cfg(unix)]
-    use std::os::fd::AsRawFd;
-    #[cfg(windows)]
-    use std::os::windows::io::AsRawHandle;
-    #[cfg(unix)]
-    macro_rules! raw {
-        ($f:expr) => {
-            $f.as_raw_fd()
-        };
-    }
-    #[cfg(windows)]
-    macro_rules! raw {
-        ($f:expr) => {
-            $f.as_raw_handle()
-        };
-    }
-    match context.try_fd(OpenFiles::STDOUT_FD) {
-        Some(OpenFile::PipeWriter(pipe)) => crate::job::pipe_reader_gone(raw!(pipe)),
-        Some(OpenFile::Stdout(stdout)) => crate::job::pipe_reader_gone(raw!(stdout)),
-        _ => false,
-    }
-}
-
 /// Follows files (GNU `tail_forever`, as when polling) until the processes `--pid` names have ended or none is left. @param context: the running command. @param o: its options. @param files: the files.
 /// @param first: whether no header was printed yet. @param status: the status so far. @returns that, or a failed write's.
 async fn follow<SE: ShellExtensions>(
@@ -978,7 +953,8 @@ async fn follow<SE: ShellExtensions>(
             // GNU checks that its reader is still there each time it would
             // sleep, so an idle `tail -f | head -1` ends; quietly, as a failed
             // write ends it.
-            if reader_gone(context) {
+            // As GNU's `check_output_alive`.
+            if context.try_fd(OpenFiles::STDOUT_FD).as_ref().is_some_and(is_left) {
                 return BROKEN_PIPE_STATUS;
             }
             writer_ended = !o.pids.is_empty() && !o.pids.iter().any(|&pid| process_alive(pid));

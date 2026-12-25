@@ -118,7 +118,7 @@ fn a_folder_is_listed_as_std_does() {
     let names: Vec<_> = items.iter().map(|item| (item.name.clone(), item.kind)).collect();
     assert_eq!(names, expected);
     let folder = open.unwrap();
-    let none = Item { name: "none".into(), id: 0, kind: Kind::File, size: 0 };
+    let none = Item { name: "none".into(), id: 0, kind: Kind::File, size: 0, is_hidden: false };
     // @param name: something in the folder. @returns where it is, and what the folder says of it.
     let ways = |name: &str| (place.folder.join(name), items.iter().find(|item| item.name == *name).unwrap_or(&none));
     for name in ["漢字.txt", "ä ö", "Z", "file 7 with a long name"] {
@@ -154,7 +154,7 @@ fn a_file_is_read_whole_however_long_it_is() {
     for len in [0, 1, ROOM - 1, ROOM, ROOM + 1, 2 * ROOM, 3 * ROOM + 5] {
         fs::write(&path, &text[..len]).unwrap();
         let sizes = [0, 1, len / 2, len.saturating_sub(1), len, len + 1, len + ROOM];
-        let items = sizes.map(|size| Item { name: "a".into(), id: 1, kind: Kind::File, size: size as u64 });
+        let items = sizes.map(|size| Item { name: "a".into(), id: 1, kind: Kind::File, size: size as u64, is_hidden: false });
         for spot in [Spot::At(&path)].into_iter().chain(items.iter().map(|item| Spot::In(&folder, item))) {
             // @param most: so much may be read.
             let read = |most: usize| read(spot, 1, most).map(|(.., bytes)| bytes);

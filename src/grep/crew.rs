@@ -11,11 +11,13 @@ use brush_core::commands::ExecutionContext;
 use brush_core::extensions::ShellExtensions;
 
 use super::{Failure, Files, Globs, Matcher, Mode, Options, Said, Search, open_input, write_failed};
-use crate::desk::{Desk, Page, Sheet};
+use crate::builtin_io::named_stream;
+use crate::desk::{Desk, Outlet, Page, Sheet};
 use crate::helpers;
 use crate::index::{Spot, View};
 use crate::input::Source;
-use crate::stop::{Here, Watched, caught, check};
+use crate::patient::is_status_asked;
+use crate::stop::{Here, caught, check};
 use crate::text_out::TextOut;
 
 /// So many files, if they are no larger than [`SMALL`] together, are searched by one thread: others cost more than they save.
@@ -26,6 +28,8 @@ const BATCH: usize = 16;
 const SOON: Duration = Duration::from_millis(1);
 /// The caller searches itself while so many batches wait.
 const MANY: usize = 1 << 10;
+/// And so long at first, one file and then twice as many each time, for who wants no more than the first matches, as `| head` does, has them by then.
+const ALONE: Duration = Duration::from_micros(400);
 
 /// Files to search, and the number of the first of them.
 struct Found {
@@ -216,11 +220,14 @@ pub(super) fn search<SE: ShellExtensions>(
 ) -> u8 {
     let between = o.group_separator.as_ref().filter(|_| o.mode == Mode::Lines);
     let between = between.map(|text| [text.as_bytes(), b"\n"].concat());
+    // Files are there whatever becomes of `grep`; who writes what it reads otherwise may have more to do.
+    let is_input = files.is_some_and(|files| files.iter().any(|file| *file == "-" || named_stream(context, file).is_some()));
+    let block = if is_input || is_status_asked(context.shell) { o.block() } else { None };
     let crew = Crew {
         o,
         with_filename,
         globs,
-        desk: Desk::new("grep", Watched(context.stdout()), context.stderr(), between, false),
+        desk: Desk::new("grep", Outlet::of(context, block), context.stderr(), between, false),
         matchers: Mutex::default(),
         waiting: Mutex::default(),
         arrived: Condvar::new(),
@@ -243,21 +250,29 @@ pub(super) fn search<SE: ShellExtensions>(
         };
         let whole = caught(|| {
             let own = RefCell::new(crew.searcher(m));
-            let (batch, count, given) = (RefCell::new(Vec::new()), Cell::new(0), Cell::new(Instant::now()));
+            let began = Instant::now();
+            let (batch, count, given) = (RefCell::new(Vec::new()), Cell::new(0), Cell::new(began));
+            let most = Cell::new(1);
             // @param files: to be searched. @returns whether more are wanted.
             let hand_on = |files: Files| {
                 let mut rest = Some(files);
                 while let Some(files) = rest {
-                    let (files, others) = files.split(BATCH - count.get());
+                    let (files, others) = files.split(most.get() - count.get());
                     rest = others;
                     count.set(count.get() + files.count());
                     batch.borrow_mut().push(Found { number: number(files.count()), files });
-                    if count.get() < BATCH && given.get().elapsed() < SOON {
+                    if count.get() < most.get() && given.get().elapsed() < SOON {
                         continue;
                     }
                     count.set(0);
                     given.set(Instant::now());
                     let waiting = crew.add(batch.take());
+                    if !is_helped.get() && began.elapsed() < ALONE && crew.is_small() {
+                        crew.clear(&mut own.borrow_mut());
+                        most.set(BATCH.min(most.get() * 2));
+                        continue;
+                    }
+                    most.set(BATCH);
                     if next.get() > FEW {
                         help();
                     }

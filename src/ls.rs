@@ -1483,18 +1483,18 @@ impl Lister<'_> {
         let mut follows = o.deref == Deref::Always;
         if check_stat {
             let result = match o.deref {
-                Deref::Always => win::stat(&path, true, need_owner),
+                Deref::Always => win::listed(&path, true, need_owner),
                 Deref::CommandLineArguments | Deref::CommandLineSymlinkToDir if command_line_arg => {
-                    let there = win::stat(&path, true, need_owner);
+                    let there = win::listed(&path, true, need_owner);
                     let need_lstat = o.deref == Deref::CommandLineSymlinkToDir
                         && match &there {
                             Err(e) => leads_nowhere(e),
                             Ok(stat) => !stat.is_dir,
                         };
                     follows = !need_lstat;
-                    if need_lstat { win::stat(&path, false, need_owner) } else { there }
+                    if need_lstat { win::listed(&path, false, need_owner) } else { there }
                 }
-                _ => win::stat(&path, false, need_owner),
+                _ => win::listed(&path, false, need_owner),
             };
             match result {
                 Err(e) => {
@@ -2526,15 +2526,23 @@ pub(crate) mod win {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
-    use windows_sys::Win32::Security::{GROUP_SECURITY_INFORMATION, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSID, SID_NAME_USE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileBasicInfo, FileStandardInfo, GetFileInformationByHandle,
-        GetFileInformationByHandleEx, OPEN_EXISTING, READ_CONTROL,
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_ALL_INFORMATION, FileAllInformation, FileFsVolumeInformation, NtQueryInformationFile, NtQueryVolumeInformationFile,
     };
+    use windows_sys::Wdk::System::SystemServices::FILE_FS_VOLUME_INFORMATION;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW,
+    };
+    use windows_sys::Win32::Security::{
+        GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity, GetSecurityDescriptorGroup, GetSecurityDescriptorOwner, LookupAccountSidW,
+        OWNER_SECURITY_INFORMATION, PSID, SID_NAME_USE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        READ_CONTROL,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     pub(crate) struct Handle(pub(crate) HANDLE);
 
@@ -2580,63 +2588,78 @@ pub(crate) mod win {
         if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) }.ok()?.created().ok()
     }
 
-    /// @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
+    /// The file's information. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
     pub(crate) fn stat(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
-        let (h, with_owner) = if owner {
+        let (file, stat) = opened(path, follow, owner)?;
+        Ok(Stat { dev: u64::from(volume(&file)?), ..stat })
+    }
+
+    /// As [`stat`], but without the number of the volume, for which the system has to be asked once more. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
+    pub(crate) fn listed(path: &Path, follow: bool, owner: bool) -> io::Result<Stat> {
+        opened(path, follow, owner).map(|(_, stat)| stat)
+    }
+
+    /// The error that a status of the system's stands for. @param status: it.
+    fn error(status: NTSTATUS) -> io::Error {
+        // SAFETY: any status may be asked about.
+        io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) }.cast_signed())
+    }
+
+    /// The number of the volume that a file is on. @param file: the open file.
+    fn volume(file: &Handle) -> io::Result<u32> {
+        let mut state = IO_STATUS_BLOCK::default();
+        let mut info = FILE_FS_VOLUME_INFORMATION::default();
+        let len = size_of::<FILE_FS_VOLUME_INFORMATION>() as u32;
+        // SAFETY: the handle is open, and the structures are as large as is said.
+        let status = unsafe { NtQueryVolumeInformationFile(file.0, &raw mut state, (&raw mut info).cast(), len, FileFsVolumeInformation) };
+        // The volume's name need not have room.
+        if status < 0 && status != STATUS_BUFFER_OVERFLOW { Err(error(status)) } else { Ok(info.VolumeSerialNumber) }
+    }
+
+    /// Opens a file and asks for all that one question tells. @param path: the file. @param follow: whether a link is followed. @param owner: whether its owner and group are read too.
+    fn opened(path: &Path, follow: bool, owner: bool) -> io::Result<(Handle, Stat)> {
+        let (file, with_owner) = if owner {
             match open(path, follow, FILE_READ_ATTRIBUTES | READ_CONTROL) {
-                Ok(h) => (h, true),
+                Ok(file) => (file, true),
                 Err(_) => (open(path, follow, FILE_READ_ATTRIBUTES)?, false),
             }
         } else {
             (open(path, follow, FILE_READ_ATTRIBUTES)?, false)
         };
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is a valid out-pointer for this call.
-        if unsafe { GetFileInformationByHandle(h.0, &raw mut info) } == 0 {
-            return Err(io::Error::last_os_error());
+        let mut state = IO_STATUS_BLOCK::default();
+        let mut info = FILE_ALL_INFORMATION::default();
+        let len = size_of::<FILE_ALL_INFORMATION>() as u32;
+        // SAFETY: the handle is open, and the structures are as large as is said.
+        let status = unsafe { NtQueryInformationFile(file.0, &raw mut state, (&raw mut info).cast(), len, FileAllInformation) };
+        // The file's name, which comes last, need not have room.
+        if status < 0 && status != STATUS_BUFFER_OVERFLOW {
+            return Err(error(status));
         }
-        let attrs = info.dwFileAttributes;
-        let mut s = Stat {
+        let (basic, standard) = (info.BasicInformation, info.StandardInformation);
+        let attrs = basic.FileAttributes;
+        let mut stat = Stat {
             is_dir: attrs & FILE_ATTRIBUTE_DIRECTORY != 0,
             is_symlink: !follow && attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && is_link_reparse(path),
             readonly: attrs & FILE_ATTRIBUTE_READONLY != 0,
-            size: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
-            nlink: u64::from(info.nNumberOfLinks),
-            ino: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-            dev: u64::from(info.dwVolumeSerialNumber),
+            size: standard.EndOfFile.cast_unsigned(),
+            blocks: u64::try_from(standard.AllocationSize).unwrap_or(0).div_ceil(512),
+            nlink: u64::from(standard.NumberOfLinks),
+            ino: info.InternalInformation.IndexNumber.cast_unsigned(),
+            mtime: filetime(basic.LastWriteTime),
+            atime: filetime(basic.LastAccessTime),
+            btime: filetime(basic.CreationTime),
+            ctime: filetime(basic.ChangeTime).or_else(|| filetime(basic.LastWriteTime)),
             ..Stat::default()
         };
-        let ft = |t: windows_sys::Win32::Foundation::FILETIME| filetime((i64::from(t.dwHighDateTime) << 32) | i64::from(t.dwLowDateTime));
-        s.mtime = ft(info.ftLastWriteTime);
-        s.atime = ft(info.ftLastAccessTime);
-        s.btime = ft(info.ftCreationTime);
-        s.ctime = s.mtime;
-        let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
-        // SAFETY: `basic` is a valid buffer of the size given.
-        if unsafe { GetFileInformationByHandleEx(h.0, FileBasicInfo, (&raw mut basic).cast(), size_of::<FILE_BASIC_INFO>() as u32) } != 0 {
-            s.ctime = filetime(basic.ChangeTime).or(s.mtime);
-        }
-        let mut standard: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
-        // SAFETY: as above.
-        if unsafe {
-            GetFileInformationByHandleEx(h.0, FileStandardInfo, (&raw mut standard).cast(), size_of::<FILE_STANDARD_INFO>() as u32)
-        } != 0
-        {
-            s.blocks = u64::try_from(standard.AllocationSize).unwrap_or(0).div_ceil(512);
-        } else {
-            s.blocks = s.size.div_ceil(512);
-        }
-        if s.is_symlink {
-            s.is_dir = false;
-            s.blocks = 0;
-            s.size = crate::builtin_io::link_size(path);
+        if stat.is_symlink {
+            stat.is_dir = false;
+            stat.blocks = 0;
+            stat.size = crate::builtin_io::link_size(path);
         }
         if with_owner {
-            let (owner, group) = owners(&h);
-            s.owner = owner;
-            s.group = group;
+            (stat.owner, stat.group) = owners(&file);
         }
-        Ok(s)
+        Ok((file, stat))
     }
 
     /// Whether the reparse point at `path` is a link (a symbolic link or a
@@ -2650,29 +2673,29 @@ pub(crate) mod win {
     /// The names of a file's owner and group.
     /// @param h: the open file.
     fn owners(h: &Handle) -> (Option<Arc<str>>, Option<Arc<str>>) {
-        let mut owner: PSID = std::ptr::null_mut();
-        let mut group: PSID = std::ptr::null_mut();
-        let mut sd = std::ptr::null_mut();
-        // SAFETY: out-pointers are valid; the descriptor is freed below.
-        let rc = unsafe {
-            GetSecurityInfo(
-                h.0,
-                SE_FILE_OBJECT,
-                OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
-                &raw mut owner,
-                &raw mut group,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &raw mut sd,
-            )
-        };
-        if rc != 0 {
+        const WHAT: u32 = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION;
+        let mut few = [0_u64; 32];
+        let mut many = Vec::new();
+        let mut needed = 0;
+        let mut told = few.as_mut_ptr().cast();
+        // SAFETY: the handle is open, and the room as large as is said.
+        let mut done = unsafe { GetKernelObjectSecurity(h.0, WHAT, told, size_of_val(&few) as u32, &raw mut needed) };
+        if done == 0 && needed as usize > size_of_val(&few) {
+            many.resize((needed as usize).div_ceil(8), 0_u64);
+            told = many.as_mut_ptr().cast();
+            // SAFETY: as above.
+            done = unsafe { GetKernelObjectSecurity(h.0, WHAT, told, size_of_val(&*many) as u32, &raw mut needed) };
+        }
+        if done == 0 {
             return (None, None);
         }
-        let result = (sid_name(owner), sid_name(group));
-        // SAFETY: `sd` was allocated by GetSecurityInfo.
-        unsafe { LocalFree(sd) };
-        result
+        let (mut owner, mut group): (PSID, PSID) = (std::ptr::null_mut(), std::ptr::null_mut());
+        let mut is_default = 0;
+        // SAFETY: the call above filled the room, into which both answers point.
+        unsafe { GetSecurityDescriptorOwner(told, &raw mut owner, &raw mut is_default) };
+        // SAFETY: as above.
+        unsafe { GetSecurityDescriptorGroup(told, &raw mut group, &raw mut is_default) };
+        (sid_name(owner), sid_name(group))
     }
 
     /// An account's name, kept once it is known.
@@ -2735,6 +2758,8 @@ pub(crate) mod win {
         let m = if follow { std::fs::metadata(path)? } else { std::fs::symlink_metadata(path)? };
         Ok(Stat { btime: born(path, follow), ..from_metadata(&m, owner) })
     }
+
+    pub(crate) use stat as listed;
 
     /// What `statx` tells of a file, or nothing where the system has no such call or a sandbox takes it away. The standard library does not use it in a program linked with musl.
     /// @param path: the file. @param follow: whether to answer for what a link leads to. @param wanted: what to ask for.

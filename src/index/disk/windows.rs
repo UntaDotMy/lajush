@@ -22,9 +22,9 @@ use windows_sys::Win32::Foundation::{
     ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_NO_MORE_FILES, GENERIC_READ, STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_PENDING, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_ID_EXTD_DIR_INFO, FILE_ID_INFO,
-    FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_TRAVERSE, FileIdExtdDirectoryInfo, FileIdInfo,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_ID_EXTD_DIR_INFO,
+    FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_TRAVERSE, FileIdExtdDirectoryInfo, FileIdInfo,
     GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, ReadFile, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::{DeviceIoControl, GetOverlappedResult, OVERLAPPED};
@@ -204,6 +204,11 @@ impl Disk for Windows {
         Ok((serial, id, text.ok_or(Unread::Never)?))
     }
 
+    /// @param file: which.
+    fn number(&self, file: &File) -> Option<(u64, Id)> {
+        place(file)
+    }
+
     fn rest(&self) {
         CLOSER.hurry();
     }
@@ -252,7 +257,7 @@ fn entries(from: &[u8], items: &mut Folder) -> Option<()> {
             _ => Kind::File,
         };
         if name != "." && name != ".." {
-            items.push(Item { name, id: Id::from_le_bytes(*id), kind, size });
+            items.push(Item { name, id: Id::from_le_bytes(*id), kind, size, is_hidden: attributes & FILE_ATTRIBUTE_HIDDEN != 0 });
         }
         match number(offset_of!(FILE_ID_EXTD_DIR_INFO, NextEntryOffset))? {
             0 => return Some(()),

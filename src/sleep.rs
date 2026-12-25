@@ -41,9 +41,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Sleep {
     async fn execute(self, context: ExecutionContext<'_, SE>) -> Result<ExecutionResult, Self::Error> {
         let status = match read(&crate::builtin_io::arg_texts(&self.args)) {
             Ask::Wait(time) => {
-                if !time.is_zero() {
-                    tokio::time::sleep(time).await;
-                }
+                wait(time).await;
                 0
             }
             Ask::Never => std::future::pending().await,
@@ -61,6 +59,27 @@ impl<SE: ShellExtensions> Builtin<SE> for Sleep {
             }
         };
         Ok(ExecutionResult::new(status))
+    }
+}
+
+/// Waits as long as it is told to, and no longer: a timer of the runtime ends only with a tick of the clock on Windows, 15.6 milliseconds apart, so the last stretch is a thread's sleep there, which has a finer clock. @param time: how long.
+async fn wait(time: Duration) {
+    #[cfg(windows)]
+    {
+        const LAST: Duration = Duration::from_millis(40);
+        const TICK: Duration = Duration::from_millis(16);
+        let began = std::time::Instant::now();
+        if time > LAST {
+            tokio::time::sleep(time - TICK).await;
+        }
+        let rest = time.saturating_sub(began.elapsed());
+        if !rest.is_zero() {
+            let _ = tokio::task::spawn_blocking(move || std::thread::sleep(rest)).await;
+        }
+    }
+    #[cfg(not(windows))]
+    if !time.is_zero() {
+        tokio::time::sleep(time).await;
     }
 }
 

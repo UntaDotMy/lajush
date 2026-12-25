@@ -42,7 +42,8 @@ impl Disk for Fake {
         told.lists += 1;
         let Spot::At(folder) = folder else { return None };
         let (id, items) = told.folders.get(folder)?;
-        let items = items.iter().map(|(name, id, kind)| Item { name: (*name).into(), id: *id, kind: *kind, size: 0 }).collect();
+        let items =
+            items.iter().map(|(name, id, kind)| Item { name: (*name).into(), id: *id, kind: *kind, size: 0, is_hidden: false }).collect();
         Some(Listing { serial, id: *id, items, open: None })
     }
 
@@ -117,7 +118,7 @@ fn the_disk_is_asked_once_and_again_for_what_changed() {
     tell(disk, 99, 98, reason::ALL & !reason::NAMES);
     assert_eq!(search(disk, &volumes, || ()), (texts.clone(), 0, 0));
 
-    for reason in [reason::MADE, reason::REMOVED, reason::RENAMED, reason::LINK, reason::NAMES] {
+    for reason in [reason::MADE, reason::REMOVED, reason::RENAMED, reason::LINK, reason::NAMES, reason::BASIC] {
         tell(disk, 13, 1, reason);
         assert_eq!(search(disk, &volumes, || ()), (texts.clone(), 1, 0), "{reason:x}");
     }

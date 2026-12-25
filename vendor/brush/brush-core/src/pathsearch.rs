@@ -166,26 +166,19 @@ where
     PI: AsRef<Path>,
     N: AsRef<Path>,
 {
-    let mut first_non_executable = None;
-
-    for dir in paths {
-        let path = directory(dir.as_ref()).join(filename.as_ref());
-
-        // Remember the first non-directory entry seen, in case no executable turns up.
-        let is_file = |path: &Path| {
+    let paths: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|dir| directory(dir.as_ref()).join(filename.as_ref()))
+        .collect();
+    let executable = paths
+        .iter()
+        .find_map(|path| resolve_executable_in(working_dir, path.clone()));
+    executable.or_else(|| {
+        paths.into_iter().find(|path| {
             let metadata = working_dir.join(path).metadata();
             metadata.is_ok_and(|metadata| !metadata.is_dir())
-        };
-        if first_non_executable.is_none() && is_file(&path) {
-            first_non_executable = Some(path.clone());
-        }
-
-        if let Some(resolved) = resolve_executable_in(working_dir, path) {
-            return Some(resolved);
-        }
-    }
-
-    first_non_executable
+        })
+    })
 }
 
 /// Finds the first file of a name that can be read, whether or not it can be run.

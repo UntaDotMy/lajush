@@ -425,8 +425,9 @@ impl<SE: ShellExtensions> Builtin<SE> for Env {
                     yield_to_program(&mut own, &plan);
                     let words = plan.command.iter().cloned().map(CommandArg::String);
                     let mut command =
-                        SimpleCommand::new(ShellForCommand::ParentShell(&mut own), context.params, plan.command[0].clone(), words);
-                    (command.use_functions, command.argv0) = (false, plan.argv0);
+                        SimpleCommand::new(ShellForCommand::ParentShell(&mut own), context.params, plan.command[0].clone(), words)
+                            .as_program();
+                    command.argv0 = plan.argv0;
                     return Ok(command.execute().await?.wait().await?.into());
                 }
             },

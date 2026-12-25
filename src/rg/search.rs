@@ -14,12 +14,16 @@ use grep_printer::{
     SummaryBuilder, SummaryKind,
 };
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
-use grep_searcher::{BinaryDetection, MmapChoice, Searcher, SearcherBuilder};
+use grep_searcher::{BinaryDetection, MmapChoice, Searcher, SearcherBuilder, Sink};
+use regex_syntax::ParserBuilder;
+use regex_syntax::hir::Hir;
 
 use super::flags::{Binary, Boundary, Case, Coding, Engine, Mode, Options};
 use super::{Found, Item, error_text};
 use crate::builtin_io::About;
-use crate::desk::{Desk, Page, Sheet};
+use crate::desk::{Desk, Outlet, Page, Sheet};
+use crate::helpers;
+use crate::index::{self, Text};
 use crate::stop::{Here, Watched, caught, check};
 
 /// So many files, if they are no larger than this together, are searched by one thread: others cost more than they save.
@@ -56,6 +60,26 @@ impl Finder {
             }),
         }
     }
+}
+
+/// Strings of which every file with a match holds one. @param o: what is asked for. @param finder: what finds the patterns. @param patterns: what to search for. @returns nothing if there are none, or if a file without a match counts for something too.
+pub(super) fn needed(o: &Options, finder: &Finder, patterns: &[String]) -> Option<Vec<Vec<u8>>> {
+    let is_silent = match o.mode {
+        Mode::Lines | Mode::WithMatch => true,
+        Mode::Count | Mode::CountMatches => !o.include_zero,
+        _ => false,
+    };
+    let is_plain = matches!(finder, Finder::Rust(_)) && !matches!(o.coding, Coding::Given(_));
+    if !is_silent || !is_plain || o.invert || o.stats || o.context.all || o.zip {
+        return None;
+    }
+    let mut parser = ParserBuilder::new();
+    parser.utf8(false).unicode(!o.ascii).multi_line(true).case_insensitive(o.case != Case::Sensitive);
+    let mut parser = parser.build();
+    // @param pattern: one of them.
+    let one = |pattern: &String| if o.fixed { parser.parse(&regex_syntax::escape(pattern)).ok() } else { parser.parse(pattern).ok() };
+    let all: Vec<_> = patterns.iter().map(one).collect::<Option<_>>()?;
+    index::needed(&Hir::alternation(all))
 }
 
 /// PCRE2 may use this much memory of its own for its place in a line, as in ripgrep.
@@ -179,6 +203,22 @@ fn links(o: &Options) -> HyperlinkConfig {
     HyperlinkConfig::new(environment, o.hyperlink.clone())
 }
 
+/// What is searched: read on the way, or all of it at once.
+enum Input<'a> {
+    Read(&'a mut dyn Read),
+    Whole(&'a [u8]),
+}
+
+impl Input<'_> {
+    /// @param searcher: what reads. @param matcher: what finds the patterns. @param sink: what prints.
+    fn search<S: Sink>(self, searcher: &mut Searcher, matcher: impl Matcher, sink: S) -> Result<(), S::Error> {
+        match self {
+            Self::Read(from) => searcher.search_reader(matcher, from, sink),
+            Self::Whole(bytes) => searcher.search_slice(matcher, bytes, sink),
+        }
+    }
+}
+
 /// What prints the matches of a file.
 enum Printer<'a> {
     Lines(Standard<Page<'a>>),
@@ -255,22 +295,22 @@ impl<'a> Printer<'a> {
         matcher: impl Matcher,
         searcher: &mut Searcher,
         path: &Path,
-        from: impl Read,
+        from: Input<'_>,
     ) -> io::Result<(bool, Option<Stats>)> {
         match self {
             Self::Lines(printer) => {
                 let mut sink = printer.sink_with_path(&matcher, path);
-                searcher.search_reader(&matcher, from, &mut sink)?;
+                from.search(searcher, &matcher, &mut sink)?;
                 Ok((sink.has_match(), sink.stats().cloned()))
             }
             Self::Summary(printer) => {
                 let mut sink = printer.sink_with_path(&matcher, path);
-                searcher.search_reader(&matcher, from, &mut sink)?;
+                from.search(searcher, &matcher, &mut sink)?;
                 Ok((sink.has_match(), sink.stats().cloned()))
             }
             Self::Json(printer) => {
                 let mut sink = printer.sink_with_path(&matcher, path);
-                searcher.search_reader(&matcher, from, &mut sink)?;
+                from.search(searcher, &matcher, &mut sink)?;
                 Ok((sink.has_match(), Some(sink.stats().clone())))
             }
         }
@@ -323,20 +363,32 @@ fn one(
         _ => BinaryDetection::convert(0),
     });
     // @param from: what to read.
-    let mut go = |from: &mut dyn Read| match finder {
+    let mut go = |from: Input<'_>| match finder {
         Finder::Rust(matcher) => printer.search(matcher, searcher, path, from),
         Finder::Perl(matcher) => printer.search(matcher, searcher, path, from),
     };
     match item {
         Item::Open(_, file) => {
             let file = file.lock().unwrap_or_else(PoisonError::into_inner).take();
-            file.map_or(Ok((false, None)), |file| go(&mut Watched(file)))
+            file.map_or(Ok((false, None)), |file| go(Input::Read(&mut Watched(file))))
         }
-        Item::Named(_, file) | Item::Below(_, file) => {
-            let file = Watched(File::open(file).about_file(file)?);
-            if o.zip { go(&mut unpacked(path, file)?) } else { go(&mut { file }) }
+        Item::Below(_, file, Some(book))
+            if !o.zip
+                && let Some(text) = book.text(file) =>
+        {
+            let mut bytes = text.bytes();
+            go(if is_whole(o, &text) { Input::Whole(bytes) } else { Input::Read(&mut bytes) })
+        }
+        Item::Named(_, file) | Item::Below(_, file, _) => {
+            let mut file = Watched(File::open(file).about_file(file)?);
+            if o.zip { go(Input::Read(&mut unpacked(path, file)?)) } else { go(Input::Read(&mut file)) }
         }
     }
+}
+
+/// Whether a text can be searched as a whole with the same result as piece by piece: what counts only so far as it was read, a byte 0 for one, does not matter. @param o: what is asked for. @param text: the text.
+const fn is_whole(o: &Options, text: &Text) -> bool {
+    !text.has_nul && !o.stats && !matches!(o.mode, Mode::Json) && o.max_bytes.is_none()
 }
 
 /// Searches everything, with as many threads as it is worth. @param o: what is asked for. @param finder: what finds the patterns. @param found: what to search.
@@ -346,7 +398,7 @@ pub(super) fn search(
     finder: &Finder,
     found: &mut Found,
     threads: usize,
-    out: impl Write + Send + 'static,
+    out: Outlet,
     err: impl Write + Send + 'static,
 ) -> Result<bool, String> {
     let started = Instant::now();
@@ -408,15 +460,14 @@ pub(super) fn search(
     };
     let threads = if is_small(items) { 1 } else { threads.min(items.items.len()) };
     let here = Here::now();
-    std::thread::scope(|scope| {
-        for _ in 1..threads {
-            scope.spawn(|| {
-                let _before = here.clone().enter();
-                if caught(work).is_none() {
-                    desk.end();
-                }
-            });
+    let help = || {
+        let _before = here.clone().enter();
+        if caught(work).is_none() {
+            desk.end();
         }
+    };
+    helpers::with(&help, |call| {
+        call.help(threads.saturating_sub(1));
         if caught(work).is_none() {
             desk.end();
         }
@@ -440,7 +491,8 @@ fn is_small(found: &Found) -> bool {
     // @param item: something to search. @returns its size; an open file may be of any.
     let size = |item: &Item| match item {
         Item::Open(..) => None,
-        Item::Named(_, path) | Item::Below(_, path) => path.metadata().ok().map(|data| data.len()),
+        Item::Below(.., Some(book)) => Some(book.item().size),
+        Item::Named(_, path) | Item::Below(_, path, None) => path.metadata().ok().map(|data| data.len()),
     };
     found.items.len() <= FEW
         && found
@@ -479,11 +531,11 @@ fn summary(mode: Mode, stats: &Stats, started: Instant) -> Vec<u8> {
 }
 
 /// `--files`: prints the names. @param o: what is asked for. @param found: the files. @param out: where to. @returns whether there are any.
-pub(super) fn list(o: &Options, found: &Found, out: impl Write + Send + 'static) -> io::Result<bool> {
+pub(super) fn list(o: &Options, found: &Found, out: Outlet) -> io::Result<bool> {
     if o.quiet {
         return Ok(!found.items.is_empty());
     }
-    let desk = Desk::new("rg", Watched(out), io::sink(), None, o.at_once);
+    let desk = Desk::new("rg", out, io::sink(), None, o.at_once);
     let mut page = Page::new(&desk, o.color);
     let mut builder = PathPrinterBuilder::new();
     builder.color_specs(colors(o)).hyperlink(links(o)).separator(o.path_separator).terminator(if o.null { 0 } else { b'\n' });

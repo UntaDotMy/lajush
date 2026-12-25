@@ -4,6 +4,8 @@
 
 use std::io::{self, Write};
 
+use memchr::memrchr;
+
 use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
 use crate::tool::{Io, broken_pipe, tool};
 
@@ -14,15 +16,20 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     let files: Vec<&str> = if args.is_empty() { vec!["-"] } else { args.to_vec() };
     let mut status = 0;
     for name in files {
-        let bytes = match io.read_all(name) {
-            Ok(b) => b,
+        // @param out: where to. @param bytes: lines. @param fresh: where those are that no line ended in before. @param is_all: whether the last one may be without its end. @returns how many bytes they are.
+        let lines = |out: &mut dyn Write, bytes: &[u8], fresh: usize, is_all: bool| {
+            let whole = if is_all { bytes.len() } else { memrchr(b'\n', &bytes[fresh..]).map_or(0, |end| fresh + end + 1) };
+            reverse(out, &bytes[..whole]).map(|()| whole)
+        };
+        let written = match io.in_pieces(name, lines) {
+            Ok(written) => written,
             Err(e) => {
                 io.warn("rev", &format!("cannot open {name}: {}", os_error_text(&e)));
                 status = 1;
                 continue;
             }
         };
-        if let Err(e) = reverse(&mut io.out, &bytes) {
+        if let Err(e) = written {
             if broken_pipe(&e) {
                 return BROKEN_PIPE_STATUS;
             }
@@ -34,15 +41,20 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
 }
 
 /// Writes `bytes` with every line reversed; line ends stay where they are.
-fn reverse(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+fn reverse(out: &mut (impl Write + ?Sized), bytes: &[u8]) -> io::Result<()> {
+    let mut turned = Vec::new();
     for line in bytes.split_inclusive(|&b| b == b'\n') {
         let (body, ended) = match line.strip_suffix(b"\n") {
             Some(body) => (body, true),
             None => (line, false),
         };
         match std::str::from_utf8(body) {
-            Ok(text) => out.write_all(text.chars().rev().collect::<String>().as_bytes())?,
-            Err(_) => out.write_all(&body.iter().rev().copied().collect::<Vec<u8>>())?,
+            Ok(text) if !text.is_ascii() => out.write_all(text.chars().rev().collect::<String>().as_bytes())?,
+            _ => {
+                turned.clear();
+                turned.extend(body.iter().rev());
+                out.write_all(&turned)?;
+            }
         }
         if ended {
             out.write_all(b"\n")?;

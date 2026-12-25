@@ -110,7 +110,7 @@ class BenchLinux(unittest.TestCase):
 
     def test_missing_trace_stage_fails_gate(self):
         report = copy.deepcopy(GOOD)
-        del report["startup_trace_ms"]["worker-ready"]
+        del report["startup_trace_ms"]["shell-ready"]
         failures = bench.evaluate(report)
         self.assertTrue(any(f.startswith("startup-trace") for f in failures))
 

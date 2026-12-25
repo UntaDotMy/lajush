@@ -1818,9 +1818,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
                     cmd_output.retain(|c| c != '\0');
                 }
 
-                // We trim trailing newlines, per spec.
-                let trimmed_len = cmd_output.trim_end_matches('\n').len();
-                cmd_output.truncate(trimmed_len);
+                cmd_output.truncate(without_last_ends(&cmd_output, cfg!(windows)).len());
 
                 Expansion::from(ExpansionPiece::Splittable(cmd_output))
             }
@@ -3463,6 +3461,21 @@ fn may_contain_braces_to_expand(s: &str) -> bool {
     saw_opening_brace && saw_closing_brace
 }
 
+/// Returns what a command wrote without the line ends behind it.
+///
+/// # Arguments
+///
+/// * `text` - What it wrote.
+/// * `with_returns` - Whether a carriage return before each is part of it, as in the bash of Git for
+///   Windows, where many a program ends its lines so.
+fn without_last_ends(mut text: &str, with_returns: bool) -> &str {
+    while let Some(rest) = text.strip_suffix('\n') {
+        let end = if with_returns { '\r' } else { '\n' };
+        text = rest.strip_suffix(end).unwrap_or(rest);
+    }
+    text
+}
+
 #[expect(clippy::panic_in_result_fn)]
 #[cfg(test)]
 mod tests {
@@ -3618,6 +3631,25 @@ mod tests {
             assert_eq!(replacement.replace_in(text, &regex, true).await?, expected);
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_substitution_loses_its_last_line_ends() {
+        for (text, plain, with_returns) in [
+            ("a\n\n", "a", "a"),
+            ("a\r\nb\r\n\r\n", "a\r\nb\r\n\r", "a\r\nb"),
+            ("a\r\r\n", "a\r\r", "a\r"),
+            ("a\r", "a\r", "a\r"),
+            ("\r\n\n", "\r", ""),
+            ("", "", ""),
+        ] {
+            assert_eq!(super::without_last_ends(text, false), plain, "{text:?}");
+            assert_eq!(
+                super::without_last_ends(text, true),
+                with_returns,
+                "{text:?}"
+            );
+        }
     }
 
     #[test]

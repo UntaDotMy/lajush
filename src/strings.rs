@@ -73,16 +73,25 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     }
     let mut status = 0;
     for name in files {
-        let bytes = match io.read_all(name) {
-            Ok(b) => b,
+        let shown = if name == "-" { "{standard input}" } else { name };
+        let mut before = 0;
+        // @param out: where to. @param bytes: what follows. @param fresh: where those are that no run ended in before. @param is_all: whether nothing comes behind them. @returns how many of them are done with.
+        let runs = |out: &mut dyn Write, bytes: &[u8], fresh: usize, is_all: bool| {
+            let last = || bytes[fresh..].iter().rposition(|&b| !printable(b));
+            let whole = if is_all { bytes.len() } else { last().map_or(0, |end| fresh + end + 1) };
+            print_runs(out, &bytes[..whole], before, &o, shown)?;
+            before += whole;
+            Ok(whole)
+        };
+        let written = match io.in_pieces(name, runs) {
+            Ok(written) => written,
             Err(e) => {
                 io.complain("strings", &format!("'{name}': {}", os_error_text(&e)));
                 status = 1;
                 continue;
             }
         };
-        let shown = if name == "-" { "{standard input}" } else { name };
-        if let Err(e) = print_runs(&mut io.out, &bytes, &o, shown) {
+        if let Err(e) = written {
             if broken_pipe(&e) {
                 return BROKEN_PIPE_STATUS;
             }
@@ -107,7 +116,8 @@ fn printable(b: u8) -> bool {
     b == b'\t' || (0x20..0x7f).contains(&b)
 }
 
-fn print_runs(out: &mut impl Write, bytes: &[u8], o: &Options, name: &str) -> io::Result<()> {
+/// Prints the runs that are long enough. @param out: where to. @param bytes: where they are. @param before: so many bytes of the file are before these. @param o: how to print them. @param name: the file's name.
+fn print_runs(out: &mut (impl Write + ?Sized), bytes: &[u8], before: usize, o: &Options, name: &str) -> io::Result<()> {
     let mut start = 0;
     while start < bytes.len() {
         if !printable(bytes[start]) {
@@ -120,9 +130,9 @@ fn print_runs(out: &mut impl Write, bytes: &[u8], o: &Options, name: &str) -> io
                 write!(out, "{name}: ")?;
             }
             match o.radix {
-                Some('d') => write!(out, "{start:7} ")?,
-                Some('o') => write!(out, "{start:7o} ")?,
-                Some('x') => write!(out, "{start:7x} ")?,
+                Some('d') => write!(out, "{:7} ", before + start)?,
+                Some('o') => write!(out, "{:7o} ", before + start)?,
+                Some('x') => write!(out, "{:7x} ", before + start)?,
                 _ => {}
             }
             out.write_all(&bytes[start..end])?;
@@ -139,7 +149,7 @@ mod tests {
 
     fn runs(bytes: &[u8], min: usize, radix: Option<char>) -> String {
         let mut out = Vec::new();
-        print_runs(&mut out, bytes, &Options { min, radix, names: false }, "f").unwrap();
+        print_runs(&mut out, bytes, 0, &Options { min, radix, names: false }, "f").unwrap();
         String::from_utf8(out).unwrap()
     }
 

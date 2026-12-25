@@ -61,6 +61,18 @@ pub(crate) fn ignored_at_start() -> Vec<i32> {
     (1..32).filter(is_ignored).collect()
 }
 
+/// Has a function called on a signal that C libraries keep for themselves. glibc takes one of them back once a program starts its first thread, so with it one is started here, before there is any other.
+/// @param signal: its number. @param work: the function, which may only do what a handler may.
+#[cfg(target_os = "linux")]
+pub(crate) fn call_on_kept(signal: libc::c_int, work: extern "C" fn(libc::c_int, *const libc::siginfo_t)) {
+    #[cfg(target_env = "gnu")]
+    {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| drop(std::thread::spawn(|| ()).join()));
+    }
+    actions::set(signal, Action::Call(work));
+}
+
 /// The shell that gets them.
 static TO: Mutex<Weak<Signals>> = Mutex::new(Weak::new());
 /// The signals taken from the system so far, one bit each: the lowest for signal 1, as the system has them.

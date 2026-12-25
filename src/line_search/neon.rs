@@ -5,7 +5,7 @@ use std::arch::aarch64::{
     vsubq_u8,
 };
 
-use super::{BLOCK, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, Next, Place, Row, TAIL, Test};
+use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = uint8x16_t;

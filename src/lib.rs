@@ -107,6 +107,7 @@ pub mod outline;
 pub mod output;
 pub mod patch;
 pub mod pathname;
+pub(crate) mod patient;
 pub(crate) mod pcre;
 pub mod peek;
 #[cfg(windows)]

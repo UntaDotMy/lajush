@@ -49,7 +49,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::SystemTime;
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
-use brush_core::commands::{self, CommandArg, ExecutionContext};
+use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::stack::{self, Branch};
 use brush_core::strftime::Moment;
@@ -66,9 +66,9 @@ use crate::clock;
 use crate::fnmatch::Wild;
 use crate::gnu_regex::{self, Dialect, Syntax};
 use crate::index::{self, Kind as Listed, View};
+use crate::launch::{self, Ended};
 use crate::ls::{self, Stat};
 use crate::mounts::Kinds;
-use crate::program::findable;
 use crate::stop::{Here, Watched};
 use crate::text_out::TextOut;
 use crate::utf8::Chars;
@@ -2541,7 +2541,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             return;
         }
         let words = [&x.words[..], &batch.files].concat();
-        if self.run(&words, batch.dir, false).await != 0 {
+        if self.run(words, batch.dir, false).await != 0 {
             self.status = 1;
         }
     }
@@ -2571,7 +2571,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         if ask && !self.confirm(&words[0], &e.path) {
             return false;
         }
-        self.run(&words, dir, ask).await == 0
+        self.run(words, dir, ask).await == 0
     }
 
     /// `-ok`'s question; true for an answer starting with `y` or `Y`.
@@ -2594,55 +2594,34 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
 
     /// Runs a command as `execvp` would find it; returns its status. @param words: its name and arguments.
     /// @param dir: the folder it runs in, if not this one. @param null_stdin: whether it reads the null device, not `find`'s input.
-    async fn run(&mut self, words: &[String], dir: Option<PathBuf>, null_stdin: bool) -> u8 {
+    async fn run(&mut self, words: Vec<String>, dir: Option<PathBuf>, null_stdin: bool) -> u8 {
         let _ = self.out.flush();
-        if let Err((_, why)) = findable(self.ctx.shell, &words[0]) {
-            let _ = writeln!(self.err, "find: {}: {why}", quoted(&words[0]));
-            return 1;
-        }
         let mut params = self.ctx.params.clone();
         if null_stdin && let Ok(null) = brush_core::openfiles::null() {
             params.set_fd(0, null);
         }
-        let args: Vec<CommandArg> = words.iter().cloned().map(CommandArg::String).collect();
-        let name = words[0].clone();
-        let result = match dir {
-            None => {
-                let mut cmd =
-                    commands::SimpleCommand::new(commands::ShellForCommand::ParentShell(&mut *self.ctx.shell), params, name, args);
-                cmd.use_functions = false;
-                cmd.execute().await
-            }
+        let name = quoted(&words[0]);
+        let ended = match dir {
+            None => launch::run(&mut *self.ctx.shell, params, words).await,
             Some(dir) => {
                 let mut sub = self.ctx.shell.to_subshell();
                 if let Err(e) = sub.set_working_dir(dir) {
                     let _ = writeln!(self.err, "find: {e}");
                     return 1;
                 }
-                let mut cmd = commands::SimpleCommand::new(
-                    commands::ShellForCommand::OwnedShell { target: sub, parent: &mut *self.ctx.shell },
-                    params,
-                    name,
-                    args,
-                );
-                cmd.use_functions = false;
-                cmd.execute().await
+                launch::run(&mut sub, params, words).await
             }
         };
-        match result {
-            Ok(spawned) => match spawned.wait().await {
-                Ok(done) => ExecutionResult::from(done).exit_code.into(),
-                Err(e) => {
-                    let _ = writeln!(self.err, "find: {e}");
-                    1
-                }
-            },
-            Err(e) => {
-                let name = if matches!(e.kind(), brush_core::ErrorKind::BuiltinError(..)) { "" } else { "find: " };
-                let _ = writeln!(self.err, "{name}{e}");
-                1
-            }
-        }
+        let why = match ended {
+            Ended::Exited(status) => return status,
+            Ended::Killed(signal) => format!("find: {name} terminated by signal {signal}"),
+            Ended::Failed(why) => why,
+            Ended::NotRun(_, why) => format!("find: {name}: {why}"),
+            Ended::TooLong => format!("find: {name}: Argument list too long"),
+            Ended::Busy(why) => format!("find: cannot fork: {why}"),
+        };
+        let _ = writeln!(self.err, "{why}");
+        1
     }
 
     /// Evaluates a test on an entry.

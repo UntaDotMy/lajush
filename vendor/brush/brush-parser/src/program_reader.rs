@@ -52,6 +52,7 @@ impl<R: BufRead> ProgramReader<R> {
                 text: vec![],
                 start: 0,
                 read: 0,
+                drops_returns: cfg!(windows),
             },
             at: SourcePosition {
                 byte_offset: 0,
@@ -796,6 +797,9 @@ struct Source<R> {
     start: usize,
     /// The offset to read on from.
     read: usize,
+    /// Whether carriage returns read as if they weren't there either, as in the bash of Git for
+    /// Windows, where the lines of many a script end in one.
+    drops_returns: bool,
 }
 
 impl<R> Source<R> {
@@ -854,7 +858,9 @@ impl<R: BufRead> BufRead for Source<R> {
                 break;
             }
             let count = more.len();
-            self.text.extend(more.iter().filter(|&&byte| byte != 0));
+            let dropped = if self.drops_returns { b'\r' } else { 0 };
+            self.text
+                .extend(more.iter().filter(|&&byte| byte != 0 && byte != dropped));
             self.inner.consume(count);
         }
         Ok(&self.text[self.read - self.start..])
@@ -886,6 +892,24 @@ mod tests {
                 Err(error) => format!("error: {error}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn carriage_returns_are_part_of_a_program_except_on_windows() {
+        let text = "a 'b\r\nc'\r\nif d\r\nthen e\rf \\\r\n g; fi\r\ncat <<X\r\nh\r\nX\r\n";
+        let plain = text.replace('\r', "");
+        let options = ParserOptions::default();
+        for drops_returns in [true, false] {
+            let mut reader = ProgramReader::new(text.as_bytes());
+            reader.source.drops_returns = drops_returns;
+            let mut expected = ProgramReader::new(plain.as_bytes());
+            let programs = [&mut reader, &mut expected].map(|reader| {
+                std::iter::from_fn(|| reader.next_command(&options, None))
+                    .map(|read| read.map_or_else(|e| e.to_string(), |program| program.to_string()))
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(programs[0] == programs[1], drops_returns, "{programs:?}");
+        }
     }
 
     #[test]

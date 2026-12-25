@@ -1,12 +1,17 @@
 //! Filesystem utilities for Windows.
 
 use std::ffi::{OsStr, OsString};
-use std::os::windows::ffi::OsStringExt as _;
+use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_NAME_NORMALIZED, FILE_TYPE_CHAR, FILE_TYPE_DISK, GetFinalPathNameByHandleW,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_TYPE_CHAR,
+    FILE_TYPE_DISK, FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW,
+    FindNextFileW, GetFinalPathNameByHandleW, WIN32_FIND_DATAW,
 };
 
 use crate::error;
@@ -74,6 +79,13 @@ fn is_script(path: &Path) -> bool {
 /// in turn and the first existing file is returned; last, the path itself, if
 /// it's a script.
 pub fn resolve_executable(path: PathBuf) -> Option<PathBuf> {
+    match names_like(&path) {
+        Some(names) if names.is_empty() => return None,
+        Some(names) if names.iter().all(|name| !name.leads_elsewhere) => {
+            return resolve_listed(path, &names);
+        }
+        _ => {}
+    }
     if is_executable_file(&path) {
         return Some(path);
     }
@@ -87,6 +99,105 @@ pub fn resolve_executable(path: PathBuf) -> Option<PathBuf> {
         }
     }
     is_script(&path).then_some(path)
+}
+
+/// A name in a folder.
+struct Listed {
+    name: String,
+    is_folder: bool,
+    /// Whether it's a link, so that only the system knows what it is.
+    leads_elsewhere: bool,
+}
+
+/// Does as [`resolve_executable`] for a path of which the folder's names are known that begin
+/// with its own.
+///
+/// # Arguments
+///
+/// * `path` - The path.
+/// * `names` - The names.
+fn resolve_listed(path: PathBuf, names: &[Listed]) -> Option<PathBuf> {
+    let own = path.file_name()?.to_str()?;
+    let is_file = |ext: &str| {
+        names.iter().any(|listed| {
+            let split = listed.name.split_at_checked(own.len());
+            !listed.is_folder
+                && split.is_some_and(|(stem, end)| {
+                    stem.eq_ignore_ascii_case(own) && end.eq_ignore_ascii_case(ext)
+                })
+        })
+    };
+    if has_executable_extension(&path) && is_file("") {
+        return Some(path);
+    }
+    if let Some(ext) = PATHEXT_EXTENSIONS.iter().find(|ext| is_file(ext)) {
+        let mut name = path.into_os_string();
+        name.push(ext);
+        return Some(PathBuf::from(name));
+    }
+    (is_file("") && is_script(&path)).then_some(path)
+}
+
+/// Returns the names in a path's folder that begin with the path's own name. It asks the system
+/// once, where each extension that the name could have would take a question of its own: most
+/// folders of `PATH` have none of them.
+///
+/// Returns `None` for a name that the system reads in a way of its own, and where it doesn't
+/// answer.
+///
+/// # Arguments
+///
+/// * `path` - The path.
+#[expect(unsafe_code)]
+fn names_like(path: &Path) -> Option<Vec<Listed>> {
+    /// The longest path that every system takes as it is.
+    const LONGEST: usize = 240;
+
+    let own = path.file_name()?.to_str()?;
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '.');
+    if !own.chars().all(is_plain) || own.ends_with('.') {
+        return None;
+    }
+    let pattern: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if pattern.len() > LONGEST || pattern.contains(&0) || !path.is_absolute() {
+        return None;
+    }
+    let pattern: Vec<u16> = pattern.into_iter().chain([u16::from(b'*'), 0]).collect();
+    let mut found = WIN32_FIND_DATAW::default();
+    // SAFETY: `pattern` ends with a 0, and `found` has room for the answer.
+    let handle = unsafe {
+        FindFirstFileExW(
+            pattern.as_ptr(),
+            FindExInfoBasic,
+            (&raw mut found).cast(),
+            FindExSearchNameMatch,
+            std::ptr::null(),
+            0,
+        )
+    };
+    let mut names = Vec::new();
+    if handle == INVALID_HANDLE_VALUE {
+        let code = std::io::Error::last_os_error().raw_os_error()?;
+        let is_absent =
+            [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].contains(&code.cast_unsigned());
+        return is_absent.then_some(names);
+    }
+    loop {
+        let end = found.cFileName.iter().position(|unit| *unit == 0);
+        let name = found.cFileName.get(..end.unwrap_or(found.cFileName.len()));
+        names.push(Listed {
+            name: String::from_utf16_lossy(name.unwrap_or_default()),
+            is_folder: found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0,
+            leads_elsewhere: found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+        });
+        // SAFETY: the handle is that of the search, and `found` has room for the answer.
+        if unsafe { FindNextFileW(handle, &raw mut found) } == 0 {
+            break;
+        }
+    }
+    // SAFETY: the handle is that of the search, which nothing uses after this.
+    unsafe { FindClose(handle) };
+    Some(names)
 }
 
 /// Resolves a path to a potential executable.
@@ -554,8 +665,48 @@ pub(crate) const fn same_dir_by_name(
 }
 
 #[cfg(test)]
+#[expect(clippy::panic_in_result_fn)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_are_found_by_the_extensions_that_they_may_have() -> std::io::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let folder = scratch.path();
+        for name in [
+            "one.EXE",
+            "one.txt",
+            "two.cmd",
+            "two.exe",
+            "three",
+            "four.txt",
+            "none.exex",
+        ] {
+            std::fs::write(folder.join(name), "")?;
+        }
+        std::fs::write(folder.join("five"), "#!/bin/sh\n")?;
+        std::fs::create_dir(folder.join("six.exe"))?;
+        std::fs::write(folder.join("six.bat"), "")?;
+        for (name, found) in [
+            ("one", Some("one.exe")),
+            ("ONE", Some("ONE.exe")),
+            ("one.exe", Some("one.exe")),
+            ("two", Some("two.exe")),
+            ("two.cmd", Some("two.cmd")),
+            ("three", None),
+            ("four", None),
+            ("four.txt", None),
+            ("none", None),
+            ("five", Some("five")),
+            ("six", Some("six.bat")),
+            ("missing", None),
+        ] {
+            let resolved = resolve_executable(folder.join(name));
+            assert_eq!(resolved, found.map(|found| folder.join(found)), "{name}");
+        }
+        assert_eq!(resolve_executable(folder.join("no").join("one")), None);
+        Ok(())
+    }
 
     #[test]
     fn path_separator_helpers_both_slashes() {

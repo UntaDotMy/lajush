@@ -5,7 +5,7 @@ use std::arch::x86_64::{
     _mm256_set1_epi8, _mm256_sub_epi8,
 };
 
-use super::{BLOCK, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, Next, Place, Row, TAIL, Test};
+use super::{BLOCK, BLOCKS, Lines, MOST, MOST_LOST, MOST_RANGES, MOST_TRIED, NEAR, Next, Place, Row, TAIL, Test};
 
 /// The bytes compared at once.
 type Many = __m256i;

@@ -142,6 +142,7 @@ fn import_func(
     use brush_parser::ast;
 
     let text = std::format!("{name} {text}");
+    shell.look_for_statuses(&text);
     let command = brush_parser::ProgramReader::new(text.as_bytes())
         .next_command(&shell.parser_options(), None);
     let mut lists = match command {

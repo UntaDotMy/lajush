@@ -174,8 +174,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Nohup {
             return Ok(ExecutionResult::new(status));
         }
         let args = command.iter().cloned().map(CommandArg::String);
-        let mut run = SimpleCommand::new(ShellForCommand::ParentShell(&mut own), context.params, command[0].clone(), args);
-        run.use_functions = false;
-        Ok(run.execute().await?.wait().await?.into())
+        let run = SimpleCommand::new(ShellForCommand::ParentShell(&mut own), context.params, command[0].clone(), args);
+        Ok(run.as_program().execute().await?.wait().await?.into())
     }
 }
