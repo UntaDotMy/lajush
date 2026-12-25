@@ -30,7 +30,9 @@ What agents call most (`grep`, `sed`, `awk`, `jq`, `rg`, `find`, `sort`, `tar`, 
 
 One server process runs the commands of all sessions. Of what a command changes, only this command sees it, or its session:
 
-- `umask` and `ulimit` hold for the shell that sets them and the programs it starts. The server's own mask and limits stay.
+- `umask` and `ulimit` hold for the shell that sets them and the programs it starts. The server's own mask and limits stay. A shell that is all there is to its process, as in `bash -c` and scripts, is itself held to `ulimit -t` and `ulimit -f`.
+- On Linux each list, loop or function in the background has a process of its own that stands for it ([`src/stand_in.rs`](../src/stand_in.rs)): `$!` is its number, `ps`, `kill`, `pkill -P $$` and `tail --pid` of other programs find it, and what they send it reaches the list. It shares the memory of the shell and takes about 50 µs to start.
+- A program that a signal ended is told of in bash's words, with bash's line numbers (`build.sh: line 7:  4242 Killed                  make`), and in the replies of the MCP server in short ones.
 - `kill -9 $$`, `kill $$`, `exit` and `exec PROGRAM` end the command's shell with the status bash gives (137, 143, …), not the server.
 - The programs of a command share a process group of their own, so a script's `kill 0` ends them, and neither the server nor the agent's client.
 - `trap`, `set`, `shopt`, variables, functions and the folder belong to the session, or to the subshell they are set in.
@@ -114,7 +116,7 @@ By choice:
 - An interactive shell (`bash -i`) reads lines as the terminal gives them, without readline's keys, and Ctrl-Z stops programs, not what runs in the shell itself.
 - In the replies of the MCP server and of `lajush run`, messages of the shell itself start with `error:` or the command's name, which costs an agent fewer tokens than `bash: line 1:`. Started as `bash` or `sh`, they have bash's words and its name and line before them, and in a script file they name the file and the line in both (`build.sh: line 12: …`).
 - `enable -n NAME` works for each command that runs in process, such as `enable -n sort`: the system's program is run instead.
-- A loop or list in the background, such as `(sleep 5; rm x) &`, ends with `bash -c` or `lajush run`, for the shell that would go on is this process. Programs go on. In the MCP server both do.
+- On Windows a loop or list in the background, such as `(sleep 5; rm x) &`, ends with `bash -c` or `lajush run`, for the shell that would go on is this process. Programs go on. In the MCP server, and on Linux everywhere, both do.
 
 Known, and listed under `differing` in `tests/shell/bash.json`: a listing of `/dev/fd` shows what lajush has open; `declare -p PIPESTATUS` knows the variable before the first command has run; of a here-document that is opened inside a `$(…)` on one line, nothing is said when its end is missing.
 

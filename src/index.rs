@@ -141,6 +141,16 @@ impl Text {
     }
 }
 
+/// Why a file is not read to be kept.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows' disks are asked"))]
+pub(crate) enum Unread {
+    /// Somebody else has it for a moment: this search itself, perhaps, which came to it by another of its names. That is its number.
+    Busy(Id),
+    /// It is too large, not to be read, or used by another program.
+    Never,
+}
+
 /// What the files of a folder hold between them, so that one look tells that none of them holds what is looked for.
 struct Digest {
     sign: Sign,
@@ -174,7 +184,10 @@ trait Disk: Sync {
     fn list(&self, folder: Spot<'_>, serial: u64) -> Option<Listing>;
     /// What a file holds that nobody else has open or mapped, as it can change without a word else. @param file: where it is. @param serial: the volume of the open folder that lists it, if one does. @param most: a larger one is left.
     /// @returns the volume, its number there, and the bytes.
-    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Bytes)>;
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Bytes), Unread>;
+
+    /// Is told that a search is over.
+    fn rest(&self) {}
 }
 
 /// Has this process keep what it finds.
@@ -269,7 +282,13 @@ impl View {
         if room == 0 {
             return None;
         }
-        let (serial, id, bytes) = self.disk.read(spot, self.serial, room.min(LARGE))?;
+        let (serial, id, bytes) = match self.disk.read(spot, self.serial, room.min(LARGE)) {
+            Ok(read) => read,
+            Err(Unread::Busy(id)) => {
+                return locked(&self.fresh).texts.iter().find(|(other, _)| *other == id).map(|(_, text)| Arc::clone(text));
+            }
+            Err(Unread::Never) => return None,
+        };
         let text = Text::new(bytes);
         text.used.store(self.start, Relaxed);
         let text = Arc::new(text);
@@ -288,6 +307,7 @@ impl View {
 
 impl Drop for View {
     fn drop(&mut self) {
+        self.disk.rest();
         self.known = None;
         let fresh = std::mem::take(&mut *locked(&self.fresh));
         let is_more = !fresh.is_empty();

@@ -47,12 +47,12 @@ impl Disk for Fake {
     }
 
     /// @param file: which. @param serial: the volume. @param most: how long it may be.
-    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Bytes)> {
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Bytes), Unread> {
         let mut told = locked(self.0);
         told.reads += 1;
-        let Spot::At(file) = file else { return None };
-        let (id, text) = told.files.get(file).filter(|(_, text)| text.len() <= most)?;
-        Some((serial, *id, text.as_bytes().into()))
+        let Spot::At(file) = file else { return Err(Unread::Never) };
+        let (id, text) = told.files.get(file).filter(|(_, text)| text.len() <= most).ok_or(Unread::Never)?;
+        Ok((serial, *id, text.as_bytes().into()))
     }
 }
 

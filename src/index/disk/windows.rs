@@ -10,14 +10,16 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    FILE_COMPLETE_IF_OPLOCKED, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_NO_MORE_FILES, GENERIC_READ, STATUS_PENDING, UNICODE_STRING,
+    ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_NO_MORE_FILES, GENERIC_READ, STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_PENDING, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
@@ -36,7 +38,7 @@ use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetT
 
 use super::super::block::{Bytes, Filling};
 use super::super::volume::reason;
-use super::super::{Change, Disk, Folder, Id, Item, Journal, Kind, Listing, Spot};
+use super::super::{Change, Disk, Folder, Id, Item, Journal, Kind, Listing, Spot, Unread, locked};
 
 /// What `GetDriveTypeW` says of a disk that stays where it is.
 const FIXED: u32 = 3;
@@ -46,9 +48,11 @@ const WORDS: usize = 8 << 10;
 const BACKLOG: i64 = 4 << 20;
 /// How long it may take until a closed file is let go of, unless another program has got hold of the handle.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// A helper closes the files that it read once the search is over, and others wait for them until then: not for longer than this, and not for more files.
+/// The files that a thread read are closed once the search is over, and others wait for them until then: not for longer than this, and not for more files.
 const LATE: Duration = Duration::from_millis(25);
 const MANY: usize = 1 << 10;
+/// How long the thread stays that sees to that.
+const STAY: Duration = Duration::from_secs(10);
 
 /// The disks of the system.
 pub(super) struct Windows;
@@ -86,9 +90,9 @@ fn open(path: &Path, access: u32, flags: u32) -> io::Result<File> {
 }
 
 /// Opens what an open folder lists, by the very name that it has there. @param folder: the folder. @param item: what. @param access: what for. @param options: the system's own.
-fn open_in(folder: &File, item: &Item, access: u32, options: u32) -> Option<File> {
+fn open_in(folder: &File, item: &Item, access: u32, options: u32) -> Result<File, Unread> {
     let mut name: Vec<u16> = item.name.encode_wide().collect();
-    let len = u16::try_from(size_of_val(&*name)).ok()?;
+    let len = u16::try_from(size_of_val(&*name)).map_err(|_| Unread::Never)?;
     let name = UNICODE_STRING { Length: len, MaximumLength: len, Buffer: name.as_mut_ptr() };
     let what = OBJECT_ATTRIBUTES {
         Length: size::<OBJECT_ATTRIBUTES>(),
@@ -101,11 +105,16 @@ fn open_in(folder: &File, item: &Item, access: u32, options: u32) -> Option<File
     let mut handle = null_mut();
     // SAFETY: zeros are a valid value.
     let mut state = unsafe { zeroed() };
+    let options = options | FILE_COMPLETE_IF_OPLOCKED;
     // SAFETY: the folder is open, and all that is given stays until the call is over, the name behind its pointer too.
     let status =
         unsafe { NtCreateFile(&raw mut handle, access, &raw const what, &raw mut state, null(), 0, 7, FILE_OPEN, options, null(), 0) };
-    // SAFETY: where the call went well, the handle was just made, and nobody else has it.
-    (status == 0).then(|| unsafe { File::from_raw_handle(handle) })
+    if status < 0 {
+        return Err(Unread::Never);
+    }
+    // SAFETY: the call went well, so the handle was just made, and nobody else has it.
+    let file = unsafe { File::from_raw_handle(handle) };
+    if status == STATUS_OPLOCK_BREAK_IN_PROGRESS { Err(Unread::Busy(item.id)) } else { Ok(file) }
 }
 
 /// The volume that something open is on, and its number there. @param file: the file or folder.
@@ -157,20 +166,24 @@ impl Disk for Windows {
     }
 
     /// @param file: where it is. @param serial: the volume of the open folder that lists it. @param most: a larger one is left.
-    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Option<(u64, Id, Bytes)> {
+    fn read(&self, file: Spot<'_>, serial: u64, most: usize) -> Result<(u64, Id, Bytes), Unread> {
         let (file, serial, id, size) = match file {
             Spot::In(folder, item) => (crate::laps::time(1, || open_in(folder, item, GENERIC_READ, FILE_NON_DIRECTORY_FILE))?, serial, item.id, item.size),
             Spot::At(path) => {
-                let file = open(path, GENERIC_READ, FILE_FLAG_OVERLAPPED).ok()?;
-                let (serial, id) = place(&file)?;
-                let size = file.metadata().ok()?.len();
+                let file = open(path, GENERIC_READ, FILE_FLAG_OVERLAPPED).map_err(|_| Unread::Never)?;
+                let (serial, id) = place(&file).ok_or(Unread::Never)?;
+                let size = file.metadata().map_err(|_| Unread::Never)?.len();
                 (file, serial, id, size)
             }
         };
-        let mut reader = READER.take().map_or_else(Reader::new, Some)?;
+        let mut reader = READER.take().map_or_else(Reader::new, Some).ok_or(Unread::Never)?;
         let text = reader.read(file, usize::try_from(size).unwrap_or(usize::MAX), most);
         READER.set(Some(reader));
-        Some((serial, id, text?))
+        Ok((serial, id, text.ok_or(Unread::Never)?))
+    }
+
+    fn rest(&self) {
+        CLOSER.hurry();
     }
 }
 
@@ -178,7 +191,9 @@ impl Windows {
     fn list_it(&self, folder: Spot<'_>, serial: u64) -> Option<Listing> {
         let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
         let (folder, serial, id) = match folder {
-            Spot::In(above, item) => (open_in(above, item, access, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)?, serial, item.id),
+            Spot::In(above, item) => {
+                (open_in(above, item, access, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT).ok()?, serial, item.id)
+            }
             Spot::At(path) => {
                 let folder = open(path, access, FILE_FLAG_BACKUP_SEMANTICS).ok()?;
                 let (serial, id) = place(&folder)?;
@@ -392,9 +407,99 @@ impl Held {
             if begun.elapsed() > PATIENCE {
                 return false;
             }
-            std::thread::yield_now();
+            thread::yield_now();
         }
         true
+    }
+}
+
+// SAFETY: the pointers in it are the system's, which does not mind who has them.
+unsafe impl Send for Held {}
+
+/// The files that a thread has read and not closed yet, and places for others.
+#[derive(Default)]
+#[expect(clippy::vec_box, reason = "the system writes to each until it is closed")]
+struct Late {
+    files: Vec<Box<Held>>,
+    free: Vec<Box<Held>>,
+}
+
+/// Closes files. @param late: those of a thread, which may go on reading.
+fn close(late: &Mutex<Late>) {
+    let files = std::mem::take(&mut locked(late).files);
+    for mut held in files {
+        if crate::laps::time(5, || held.close()) {
+            locked(late).free.push(held);
+        } else {
+            Box::leak(held);
+        }
+    }
+}
+
+/// Sees to it that no file stays open for long, whatever the threads that read them wait for: the search may, for one, write to a program that wants one of the files.
+struct Closer {
+    state: Mutex<Closing>,
+    told: Condvar,
+}
+
+#[derive(Default)]
+struct Closing {
+    /// The files of each thread.
+    all: Vec<Weak<Mutex<Late>>>,
+    /// Whether some thread has some.
+    is_begun: bool,
+    /// Whether the search is over.
+    is_over: bool,
+    /// Whether there is a thread that sees to it.
+    is_there: bool,
+}
+
+static CLOSER: Closer =
+    Closer { state: Mutex::new(Closing { all: Vec::new(), is_begun: false, is_over: false, is_there: false }), told: Condvar::new() };
+
+impl Closer {
+    /// Has files closed in time. @param late: those of a thread, which has had none so far. @returns false where nobody can.
+    fn begin(&'static self, late: &Arc<Mutex<Late>>) -> bool {
+        let mut state = locked(&self.state);
+        if !state.all.iter().any(|other| other.as_ptr() == Arc::as_ptr(late)) {
+            state.all.retain(|late| late.strong_count() > 0);
+            state.all.push(Arc::downgrade(late));
+        }
+        if !state.is_there {
+            state.is_there = thread::Builder::new().name("lajush-closer".into()).stack_size(64 << 10).spawn(|| self.work()).is_ok();
+        }
+        if state.is_there && !state.is_begun {
+            (state.is_begun, state.is_over) = (true, false);
+            self.told.notify_one();
+        }
+        state.is_there
+    }
+
+    /// Has all files closed now.
+    fn hurry(&self) {
+        let mut state = locked(&self.state);
+        if state.is_begun && !state.is_over {
+            state.is_over = true;
+            self.told.notify_one();
+        }
+    }
+
+    /// Closes files in time, as long as searches come.
+    fn work(&self) {
+        let mut state = locked(&self.state);
+        loop {
+            state = self.told.wait_timeout_while(state, STAY, |state| !state.is_begun).unwrap_or_else(PoisonError::into_inner).0;
+            if !state.is_begun {
+                state.is_there = false;
+                return;
+            }
+            state = self.told.wait_timeout_while(state, LATE, |state| !state.is_over).unwrap_or_else(PoisonError::into_inner).0;
+            state.is_begun = false;
+            let all = state.all.clone();
+            drop(state);
+            all.iter().filter_map(Weak::upgrade).for_each(|late| close(&late));
+            state = locked(&self.state);
+        }
     }
 }
 
@@ -402,13 +507,7 @@ impl Held {
 struct Reader {
     event: OwnedHandle,
     filling: Filling,
-    /// The files that are to be closed later, and since when the first of them waits for that.
-    #[expect(clippy::vec_box, reason = "the system writes to each until it is closed")]
-    late: Vec<Box<Held>>,
-    since: Option<Instant>,
-    /// Those that are used again.
-    #[expect(clippy::vec_box, reason = "each of them had such a place")]
-    free: Vec<Box<Held>>,
+    late: Arc<Mutex<Late>>,
 }
 
 impl Reader {
@@ -420,38 +519,25 @@ impl Reader {
         }
         // SAFETY: the handle was just made, and nobody else has it.
         let event = unsafe { OwnedHandle::from_raw_handle(event) };
-        Some(Self { event, filling: Filling::default(), late: Vec::new(), since: None, free: Vec::new() })
+        Some(Self { event, filling: Filling::default(), late: Arc::default() })
     }
 
-    /// Reads a file that nobody else uses, and closes it, be it later. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
+    /// Reads a file that nobody else uses, and has it closed, now or soon. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
     fn read(&mut self, file: File, size: usize, most: usize) -> Option<Bytes> {
-        let mut held = self.free.pop().unwrap_or_else(Held::new);
+        let mut held = locked(&self.late).free.pop().unwrap_or_else(Held::new);
         let text = crate::laps::time(2, || held.hold(file)).and_then(|file| crate::laps::time(3, || self.whole(file, size, most)));
-        let is_late = held.file.is_some() && self.late.len() < MANY && self.since.is_none_or(|since| since.elapsed() < LATE);
-        if is_late && crate::helpers::afterwards(let_go) {
-            self.since.get_or_insert_with(Instant::now);
-            self.late.push(held);
+        let mut late = locked(&self.late);
+        // One that was not read is asked for again, by its path.
+        let is_late = text.is_some() && late.files.len() < MANY && (!late.files.is_empty() || CLOSER.begin(&self.late));
+        if is_late {
+            crate::helpers::afterwards(let_go);
+            late.files.push(held);
+        } else if crate::laps::time(9, || held.close()) {
+            late.free.push(held);
         } else {
-            self.close(held);
-            self.close_late();
+            Box::leak(held);
         }
         text
-    }
-
-    /// Closes a file. @param held: what holds it.
-    fn close(&mut self, mut held: Box<Held>) {
-        if !crate::laps::time(5, || held.close()) {
-            Box::leak(held);
-        } else if self.free.len() < MANY {
-            self.free.push(held);
-        }
-    }
-
-    /// Closes those that were left for later.
-    fn close_late(&mut self) {
-        while let Some(held) = self.late.pop() {
-            self.close(held);
-        }
     }
 
     /// All that a file holds. @param file: the file. @param size: how long it was said to be. @param most: a longer one is left.
@@ -502,15 +588,14 @@ impl Reader {
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        self.close_late();
+        close(&self.late);
     }
 }
 
-/// Closes the files that this thread was to close later.
+/// Closes the files that this thread has read.
 fn let_go() {
-    if let Some(mut reader) = READER.take() {
-        reader.close_late();
-        reader.since = None;
+    if let Some(reader) = READER.take() {
+        close(&reader.late);
         READER.set(Some(reader));
     }
 }

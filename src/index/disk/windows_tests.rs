@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::index::volume::Volume;
-use crate::index::{Seen, View, needed};
+use crate::index::{LARGE, Seen, View, needed};
 
 type Volumes = Mutex<Vec<(u64, Arc<Mutex<Volume>>)>>;
 
@@ -116,7 +116,7 @@ fn a_folder_is_listed_as_std_does() {
         assert_eq!(item.size, text.len() as u64, "{name}");
         for spot in [Spot::At(&path), Spot::In(&folder, item)] {
             let read = Windows.read(spot, serial, 100).map(|(serial, id, bytes)| (serial, id, bytes.to_vec()));
-            assert_eq!(read, Some((serial, item.id, text.as_bytes().to_vec())), "{name}");
+            assert_eq!(read, Ok((serial, item.id, text.as_bytes().to_vec())), "{name}");
         }
     }
     for (name, is_folder) in [("folder", true), ("none", false), ("a", false)] {
@@ -128,7 +128,7 @@ fn a_folder_is_listed_as_std_does() {
                 is_folder.then_some((serial, item.id, 0)),
                 "{name}"
             );
-            assert_eq!(Windows.read(spot, serial, 100).is_some(), name == "a", "{name}");
+            assert_eq!(Windows.read(spot, serial, 100).is_ok(), name == "a", "{name}");
         }
     }
 }
@@ -148,8 +148,8 @@ fn a_file_is_read_whole_however_long_it_is() {
         for spot in [Spot::At(&path)].into_iter().chain(items.iter().map(|item| Spot::In(&folder, item))) {
             // @param most: so much may be read.
             let read = |most: usize| Windows.read(spot, 1, most).map(|(_, _, bytes)| bytes.to_vec());
-            assert_eq!(read(len + ROOM).as_deref(), Some(&text[..len]), "{len}");
-            assert!(len == 0 || read(len - 1).is_none(), "{len}");
+            assert_eq!(read(len + ROOM).as_deref(), Ok(&text[..len]), "{len}");
+            assert!(len == 0 || read(len - 1) == Err(Unread::Never), "{len}");
         }
         assert_eq!(Windows.read(Spot::At(&path), 1, len).unwrap().2.len(), len);
     }
@@ -161,8 +161,8 @@ fn a_file_that_somebody_uses_is_not_kept() {
     place.write("a", "text");
     let path = place.folder.join("a");
     // @returns whether it can be kept.
-    let is_kept = || Windows.read(Spot::At(&path), 0, 100).is_some();
-    assert!(is_kept() && Windows.read(Spot::At(&path), 0, 3).is_none() && Windows.read(Spot::At(&place.folder), 0, 100).is_none());
+    let is_kept = || Windows.read(Spot::At(&path), 0, 100).is_ok();
+    assert!(is_kept() && Windows.read(Spot::At(&path), 0, 3).is_err() && Windows.read(Spot::At(&place.folder), 0, 100).is_err());
     let reader = File::open(&path).unwrap();
     assert!(!is_kept());
     drop(reader);
@@ -181,30 +181,54 @@ fn a_file_that_somebody_uses_is_not_kept() {
 }
 
 #[test]
-fn others_wait_for_a_file_until_a_helper_has_closed_it() {
+fn others_wait_until_a_file_is_closed() {
     let Some(place) = Place::new("late") else { return };
     let paths: Vec<_> = (0..300).map(|at| place.folder.join(format!("file {at}"))).collect();
     paths.iter().for_each(|path| fs::write(path, "text").unwrap());
+    let read = || paths.iter().for_each(|path| assert_eq!(*Windows.read(Spot::At(path), 0, 100).unwrap().2, *b"text"));
+    // Whoever shares a file with nobody would be refused if it were only open. The thread that read them does nothing more: some other has to close them.
     let is_read = AtomicBool::new(false);
     let work = || {
-        for path in &paths {
-            assert_eq!(*Windows.read(Spot::At(path), 0, 100).unwrap().2, *b"text");
-        }
+        read();
         is_read.store(true, Relaxed);
-        std::thread::sleep(LATE);
+        std::thread::sleep(LATE * 20);
     };
     crate::helpers::with(&work, |call| {
         assert!(call.help(1));
         while !is_read.load(Relaxed) {
             std::thread::yield_now();
         }
-        // Whoever shares a file with nobody would be refused if it were only open.
-        OpenOptions::new().write(true).share_mode(0).open(&paths[299]).unwrap();
+        let begun = Instant::now();
+        paths.iter().for_each(|path| drop(OpenOptions::new().write(true).share_mode(0).open(path).unwrap()));
+        assert!(begun.elapsed() < LATE * 19, "{:?}", begun.elapsed());
     });
-    crate::helpers::settle(PATIENCE);
-    for path in &paths {
-        fs::write(path, "other text").unwrap();
-        fs::remove_file(path).unwrap();
+    for _ in 0..10 {
+        read();
+        Windows.rest();
+        paths.iter().for_each(|path| fs::write(path, "text").unwrap());
+    }
+    read();
+    paths.iter().for_each(|path| fs::remove_file(path).unwrap());
+}
+
+#[test]
+fn a_search_does_not_wait_for_itself() {
+    let Some(place) = Place::new("twice") else { return };
+    let large = vec![b'x'; LARGE + 1];
+    for (name, text) in [("a", &b"text"[..]), ("large", &large)] {
+        fs::write(place.folder.join(name), text).unwrap();
+        fs::hard_link(place.folder.join(name), place.folder.join(format!("{name} too"))).unwrap();
+    }
+    let volumes: Volumes = Mutex::default();
+    let (view, id) = View::on(&Windows, &volumes, &place.folder).unwrap();
+    let folder = view.folder(id, Spot::At(&place.folder)).unwrap();
+    // @param name: something in the folder. @returns what is read there.
+    let read = |name: &str| view.read(folder.spot(folder.items.iter().find(|item| item.name == *name).unwrap()).unwrap());
+    let texts = ["a", "a too"].map(|name| read(name).unwrap());
+    assert!(Arc::ptr_eq(&texts[0], &texts[1]) && texts[0].bytes() == b"text");
+    for name in ["large", "large too"] {
+        assert!(read(name).is_none());
+        assert_eq!(fs::read(place.folder.join(name)).unwrap().len(), large.len());
     }
 }
 

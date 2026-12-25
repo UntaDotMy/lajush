@@ -732,6 +732,15 @@ the numbers.
   function's `local` of an exported variable, name references to elements and the
   order of associative arrays are as in bash, and `set -x` writes what bash writes.
 - `lajush run` that is killed no longer lets its shell go on to the next command.
+- On Linux a list, loop or function in the background is a process of its own to the
+  rest of the system, as with bash: `$!` names it, and `ps`, `kill`, `pkill -P $$`
+  and `tail --pid` find it. It also goes on after `bash -c`, a script or
+  `lajush run` has ended, where it was ended with it.
+- Programs that a signal ended are told of in bash's words, with its line numbers
+  and its silence where it keeps silent (`$(…)`, `PIPE`, a job that `INT` ended).
+- `ulimit -t` and `ulimit -f` hold for the shell itself in `bash -c` and scripts.
+- `tail -f` follows devices and named pipes: `tail -f /dev/null` ended at once,
+  where scripts wait with it. With `-n 0` it shows nothing that was there before.
 - A search with the index on Windows could make the server wait for itself for
   ever, after another program had refused it a file.
 - On Windows about one `lajush run` in 10,000 gave its answer and then did not end

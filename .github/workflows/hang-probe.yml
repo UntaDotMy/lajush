@@ -36,7 +36,8 @@ jobs:
           "" | Add-Content $env:GITHUB_STEP_SUMMARY
           "FASTSH_EXE=$PWD\fastsh\fastsh-windows-x86_64.exe" | Add-Content $env:GITHUB_ENV
       - run: python probe/first.py target/release/lajush.exe fastsh/fastsh-windows-x86_64.exe
-      - run: |
+      - if: ${{ !cancelled() }}
+        run: |
           python -B tools/bench_rivals.py --lajush target/release/lajush.exe --fastsh fastsh/fastsh-windows-x86_64.exe --pwsh pwsh --powershell powershell --rounds 5 --out bench-out
           cat bench-out/rivals.md
         shell: bash
@@ -50,6 +51,6 @@ jobs:
       - run: |
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
-      - run: cargo test --locked --no-fail-fast
+      - run: cargo test --locked --no-fail-fast --lib
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"

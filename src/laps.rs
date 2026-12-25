@@ -23,7 +23,7 @@ pub(crate) fn show() {
     for (what, at) in &marks {
         out.push_str(&format!("{what} {:.2}; ", (*at - first.1).as_secs_f64() * 1000.0));
     }
-    const NAMES: [&str; 12] = ["list", "open", "hold", "read", "copy", "close", "search", "wait", "keep", "after", "kept", ""];
+    const NAMES: [&str; 12] = ["list", "open", "hold", "read", "copy", "close", "search", "wait", "keep", "closed at once", "kept", ""];
     for (n, (sum, count)) in SUMS.iter().enumerate() {
         let (sum, count) = (sum.swap(0, Relaxed), count.swap(0, Relaxed));
         if count > 0 {

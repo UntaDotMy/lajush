@@ -129,7 +129,7 @@ impl Part {
         while let Some(part) = next {
             part.go();
             if let Some(work) = AFTERWARDS.take() {
-                crate::laps::time(9, work);
+                work();
             }
             HELPERS.is_done();
             next = HELPERS.next();
