@@ -410,6 +410,10 @@ def check_pinned_route():
         tags = re.findall(r"releases/download/(v\d+\.\d+\.\d+)", text)
         check(f"no other release tag pinned in {name}",
               all(tag == PINNED_RELEASE for tag in tags), str(tags))
+    for windows in (False, True):
+        tags = re.findall(r"v\d+\.\d+\.\d+", bootstrap_line(windows))
+        check(f"installer and program of one release in the README, windows={windows}",
+              tags == [PINNED_RELEASE] * 2, str(tags))
     check("Linux bootstrap pins redirect protocols",
           texts["README.md"].count(
               '--proto "=https,file" --proto-redir "=https"') == 1
