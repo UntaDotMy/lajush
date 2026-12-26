@@ -16,6 +16,7 @@
 lajush is one native program that runs bash command lines for Claude Code, Codex, Cursor and 19 more agents, on Windows and Linux. `grep`, `sed`, `awk`, `jq`, `find`, `tar` and some ninety more tools are built in, so there is no Git Bash and no WSL to install, and nothing to start before a command runs.
 
 ![lajush run and run_batch in a terminal](docs/demo.svg)
+[Watch the lajush video](docs/media/lajush.mp4)
 
 - **Instant.** A small command comes back in a fifth of a millisecond. On Windows the usual work of an agent is done 2.1 to 360 times as fast as in Git Bash, and faster than in PowerShell or fastsh.
 - **Exact.** Every change is checked against 16,000 recorded answers of bash and the GNU tools themselves, on four systems.
