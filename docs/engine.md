@@ -1,6 +1,6 @@
 # The shell engine
 
-Status: current for v0.0.12
+Status: current for v0.0.13
 Owner role: Documentation
 Review date: 24 December 2026
 

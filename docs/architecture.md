@@ -1,6 +1,6 @@
 # Architecture
 
-Status: current for v0.0.12
+Status: current for v0.0.13
 Owner role: Documentation
 Review date: 22 December 2026
 
@@ -63,7 +63,8 @@ Most calls to a server are over in a fraction of a millisecond, so what they cos
 
 - **The thread that runs a call reads the client's line itself.** Whether an update waits is looked at on the way ([`src/relay.rs`](../src/relay.rs)), at most every 20 milliseconds, and another thread takes over the reading before the call starts, so that a cancel or the next call is heard.
 - **The shell has a thread of its own**, for a command that cannot be stopped must not keep its call from ending in time ([`src/core_shell.rs`](../src/core_shell.rs)). It gets the command, and its answer goes back to the thread that waits.
-- **It also reads what the command wrote**, once that is over: a pipe holds 64 KiB, and most commands write less. One that takes longer than 300 microseconds gets threads that read while it writes ([`src/exec_core.rs`](../src/exec_core.rs)). Windows gives a pipe 4 KiB unless asked for more, and ends a wait up to 15.6 milliseconds late unless a timer of its own is used ([`src/moment.rs`](../src/moment.rs)); lajush does both there.
+- **A second thread comes only when the shell's own is not enough.** While the shell's thread waits, it sees to timers and to the ends of programs. In `cat <(git log)` it reads a pipe instead, which closes once somebody has seen `git` end. So a second thread starts when a job, a coprocess or a process substitution waits while the shell's thread is busy ([`src/driver.rs`](../src/driver.rs)), and goes when the command is over.
+- **The shell's thread also reads what the command wrote**, once that is over: a pipe holds 64 KiB, and most commands write less. One that takes longer than 300 microseconds gets threads that read while it writes ([`src/exec_core.rs`](../src/exec_core.rs)). Windows gives a pipe 4 KiB unless asked for more, and ends a wait up to 15.6 milliseconds late unless a timer of its own is used ([`src/moment.rs`](../src/moment.rs)); lajush does both there.
 - **The next command's shell is copied ahead**, after the answer has gone.
 
 ### Another C library

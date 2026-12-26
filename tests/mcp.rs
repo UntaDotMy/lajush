@@ -596,6 +596,59 @@ fn endless_nesting_does_not_end_the_server() {
     assert_eq!((mask(&text).as_str(), error), ("next\n[exit 0 · N ms]", false));
 }
 
+/// A built-in command that waits for what a program writes, at the server's own thread, does not keep the server from seeing the program end.
+#[test]
+fn a_command_may_read_what_a_program_beside_it_writes() {
+    let mut c = Client::start();
+    let program = env!("CARGO_BIN_EXE_lajush").replace('\\', "/");
+    for (command, said) in [
+        ("cat <(p a)", "a\n"),
+        ("cat <(p a | cat); echo end", "a\nend\n"),
+        ("sort <(p b) <(p a)", "a\nb\n"),
+        ("diff <(p a) <(p a) && echo same", "same\n"),
+        ("(cat <(p a))", "a\n"),
+        ("exec 3< <(p a); cat <&3", "a\n"),
+        (". <(p echo read)", "read\n"),
+        ("coproc C { p a; }; cat <&${C[0]}", "a\n"),
+        ("shopt -s lastpipe; { p a; sleep 0.05; p b; } | cat", "a\nb\n"),
+        ("shopt -s lastpipe; cat <({ p a; p b; } | cat)", "a\nb\n"),
+        ("trap 'cat <(p t) >&2' DEBUG; p a | cat | cat", "a\n"),
+        ("cat <(sleep 0.05; p a) $(p)", "a\n"),
+        ("cat <(sleep 0.05; echo late)", "late\n"),
+        ("cat <(cat <(p a); p b)", "a\nb\n"),
+        ("awk 'BEGIN { system(\"cat <(\\\"$P\\\" run \\\"echo a\\\")\") }'", "a\n"),
+    ] {
+        let command = format!("export P='{program}'; p() {{ \"$P\" run \"echo $*\"; }}; {command}");
+        let (text, _) = c.call(json!({"command": command, "timeout_ms": 20_000}));
+        assert!(text.starts_with(said) && text.contains("[exit 0"), "{command}: {text}");
+    }
+}
+
+/// The characters that stand for bytes inside the shell are characters like others in a command.
+#[test]
+fn every_character_of_a_command_is_itself() {
+    let mut c = Client::start();
+    let (text, _) = c.call(json!({"command": "printf '\u{10fe80}é\u{10feff}' | od -An -tx1"}));
+    assert!(text.starts_with(" f4 8f ba 80 c3 a9 f4 8f bb bf\n"), "{text}");
+}
+
+/// The same for a named pipe that a job writes to; and a command that writes to a program hears that it has ended.
+#[cfg(unix)]
+#[test]
+fn a_command_may_read_the_named_pipe_of_a_job() {
+    let mut c = Client::start();
+    let dir = scratch("job-pipe");
+    for command in ["/bin/echo a > p & cat p", "(sleep 0.05; /bin/echo a) > p & cat p", "cat p & /bin/echo a > p; wait"] {
+        let (text, _) =
+            c.call(json!({"command": format!("rm -f p; mkfifo p; {command}"), "cwd": dir.to_str().unwrap(), "timeout_ms": 20_000}));
+        assert!(text.starts_with("a\n[exit 0"), "{command}: {text}");
+    }
+    for command in ["seq 300000 > >(/bin/true); echo $?", "coproc C { /bin/true; }; seq 300000 >&${C[1]}; echo $?"] {
+        let (text, _) = c.call(json!({"command": command, "timeout_ms": 20_000}));
+        assert!(text.starts_with("141\n[exit 0"), "{command}: {text}");
+    }
+}
+
 /// Programs whose parent ends first come to the server, which leaves none of them a zombie.
 #[cfg(target_os = "linux")]
 #[test]

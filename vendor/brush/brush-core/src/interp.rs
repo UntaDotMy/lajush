@@ -1345,32 +1345,40 @@ fn note_stage(
     }
 }
 
+/// One end of each pipe of a pipeline, in the order its commands take them from the back. `None`
+/// stands for the standard input that the first command keeps.
+type PipeEnds = Vec<Option<openfiles::OpenFile>>;
+
+/// The pipes between the commands of a pipeline, the ends to read and the ends to write; none for
+/// a command alone.
+///
+/// # Arguments
+///
+/// * `len` - How many commands the pipeline has.
+fn pipes_between(len: usize) -> Result<(PipeEnds, PipeEnds), error::Error> {
+    if len < 2 {
+        return Ok((vec![], vec![]));
+    }
+    let mut readers = Vec::with_capacity(len);
+    let mut writers = Vec::with_capacity(len - 1);
+    for _ in 1..len {
+        let (reader, writer) = sys::pipes::pipe()?;
+        readers.push(Some(reader.into()));
+        writers.push(Some(writer.into()));
+    }
+    readers.push(None);
+    Ok((readers, writers))
+}
+
 async fn spawn_pipeline_processes(
     pipeline: &ast::Pipeline,
     shell: &mut Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
 ) -> Result<VecDeque<ExecutionSpawnResult>, error::Error> {
     let pipeline_len = pipeline.seq.len();
-    let mut pipe_readers = vec![];
-    let mut pipe_writers = vec![];
+    let (mut pipe_readers, mut pipe_writers) = pipes_between(pipeline_len)?;
     let mut spawn_results = VecDeque::new();
     let mut process_group_id: Option<i32> = None;
-
-    // Create pipes to use between commands, but only bother doing so if there's more than one
-    // command.
-    if pipeline_len > 1 {
-        pipe_readers.reserve_exact(pipeline_len - 1);
-        pipe_writers.reserve_exact(pipeline_len - 1);
-
-        for _ in 0..(pipeline_len - 1) {
-            let (reader, writer) = sys::pipes::pipe()?;
-            pipe_readers.push(Some(reader.into()));
-            pipe_writers.push(Some(writer.into()));
-        }
-        // Push `None` to the readers; it will be popped off by the *first* command, which will
-        // mean that command gets its stdin from the execution parameters' current stdin.
-        pipe_readers.push(None);
-    }
 
     for (current_pipeline_index, command) in pipeline.seq.iter().enumerate() {
         //
@@ -1385,6 +1393,12 @@ async fn spawn_pipeline_processes(
             || (current_pipeline_index == pipeline_len - 1
                 && shell.options().run_last_pipeline_cmd_in_current_shell
                 && !shell.options().enable_job_control);
+
+        if current_pipeline_index > 0
+            && (run_in_current_shell || shell.traps().handles(TrapSignal::Debug))
+        {
+            shell.task_spawner().runs_beside_others();
+        }
 
         // Set up parameters appropriate for this command.
         let mut cmd_params = params.clone();

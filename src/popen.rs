@@ -86,10 +86,11 @@ fn start<SE: ShellExtensions>(
                 .max_blocking_threads(crate::config::MAX_BLOCKING_THREADS)
                 .build()
                 .map_err(|e| e.to_string())?;
-            let spawner = crate::spawner::ShellTaskSpawner::within(&here);
+            let own = crate::driver::Own::new(runtime);
+            let spawner = crate::spawner::ShellTaskSpawner::within(&here, own.helper());
             let whole = run_in_new_shell(inherited, command, spawner.clone());
-            let result = here.run(whole, |whole| runtime.block_on(whole)).unwrap_or_else(|| Err(STOPPED.into()));
-            crate::spawner::finish_in_background(runtime, spawner);
+            let result = here.run(whole, |whole| own.run(whole)).unwrap_or_else(|| Err(STOPPED.into()));
+            crate::spawner::finish_in_background(own.into_runtime(), spawner);
             result
         })
         .map_err(|e| crate::builtin_io::os_error_text(&e))?;

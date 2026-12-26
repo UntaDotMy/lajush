@@ -6,6 +6,24 @@ published version.
 
 ## Unreleased
 
+## 0.0.13 — 2026-12-26
+
+[The release notes](release-notes/v0.0.13.md) have more on each.
+
+- **A command that reads what a program beside it writes no longer hangs in the
+  server.** `cat <(git log)`, `diff <(…) <(…)`, `sort <(…)`, `source <(…)`, `cat` on
+  a coprocess or on a named pipe that a job writes to, and the last part of a
+  pipeline under `lastpipe` waited until the call timed out, where the writer was a
+  program or slept and the reader one of lajush's own commands; so did one that
+  writes to `>(…)` where a program ends without reading all. The shell's thread
+  was busy with the pipe and could not see the program end, which closes it. A
+  second thread now sees to that while the shell is busy and work beside it waits.
+  Reads that did end took up to 20 ms too long: `mapfile < <(…)`,
+  `while read … < <(…)`. The same is mended in the shells that `awk` and `sed`
+  start. `lajush run` was not affected.
+- **Every character of a command given to the server is itself.** Of the 128
+  characters from U+10FE80 to U+10FEFF each came out as one byte that is no text.
+
 ## 0.0.12 — 2026-12-26
 
 [The release notes](release-notes/v0.0.12.md) have more on each.

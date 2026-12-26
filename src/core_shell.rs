@@ -9,6 +9,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use crate::config::{CallTimeout, Config};
+use crate::driver::Own;
 use crate::exec_core::{Call, Others, Prepared, Readers, Reads};
 use crate::output::Room;
 use crate::proto::chunk_capacity;
@@ -426,7 +427,7 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
     crate::startup_trace::mark("core-shell-main");
     shared.threads.lock().unwrap_or_else(PoisonError::into_inner).push(crate::job::current_thread_id());
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(&config, &shared, &events)));
-    let (runtime, spawner, template, readers) = match built {
+    let (own, spawner, template, readers) = match built {
         Ok(Ok(built)) => built,
         _ => {
             shared.done.store(true, Ordering::Release);
@@ -442,7 +443,7 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
     crate::startup_trace::mark("core-shell-prepared");
     let readers = Arc::new(readers);
     if events.send(Event::Ready(Arc::clone(&readers))).is_err() || shared.stop.is_stopped() {
-        end_engine(runtime, &shared);
+        end_engine(own, &shared);
         return;
     }
     crate::startup_trace::mark("core-shell-ready-sent");
@@ -460,7 +461,7 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
                 let is_any = || containment.has_live() || crate::orphans::came_since(begun);
                 let others = Others::Check { is_any: &is_any, programs: &|| containment.programs() };
                 let call = Call { id: request.id, cwd: request.cwd.as_deref(), command: &request.command, others };
-                let outcome = runtime.block_on(async {
+                let outcome = own.run(async {
                     let ended = Ended {
                         stop: &shared_loop.stop,
                         cancel: &request.cancel,
@@ -489,6 +490,7 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
                 // The next call's shell copy, made while this engine
                 // waits — unless it was retired or stopped meanwhile.
                 if !shared_loop.drop_output.load(Ordering::Acquire) && !shared_loop.stop.is_stopped() {
+                    own.rest();
                     next = prepare(&template).ok();
                 }
             }
@@ -496,7 +498,7 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
                 (next, template) = (None, None);
                 #[cfg(target_os = "linux")]
                 crate::memory::give_back();
-                runtime.block_on(wait_until_idle(&readers, &spawner, &shared_loop));
+                own.run(wait_until_idle(&readers, &spawner, &shared_loop));
             }
         });
     }));
@@ -508,7 +510,7 @@ fn engine_main(config: Config, shared: Arc<Shared>, requests: Receiver<Request>,
         }
         let _ = events.send(Event::Died);
     }
-    end_engine(runtime, &shared);
+    end_engine(own, &shared);
 }
 
 /// Builds an engine's runtime, spawner, template shell and readers. @param config: the settings. @param shared: what the engine shares with its session. @param events: takes what commands write.
@@ -516,7 +518,7 @@ fn build(
     config: &Config,
     shared: &Arc<Shared>,
     events: &SyncSender<Event>,
-) -> Result<(tokio::runtime::Runtime, crate::spawner::ShellTaskSpawner, crate::engine::Shell, Readers), String> {
+) -> Result<(Own, crate::spawner::ShellTaskSpawner, crate::engine::Shell, Readers), String> {
     // A current-thread runtime on the engine thread itself: shell
     // tasks all run on the blocking pool (see `crate::spawner`), so
     // the async side only drives timers, child waits and the call's
@@ -541,10 +543,14 @@ fn build(
         .build()
         .map_err(|e| format!("cannot start runtime: {e}"))?;
     crate::startup_trace::mark("core-shell-runtime");
-    let spawner = crate::spawner::ShellTaskSpawner::with_stop(config.max_shell_tasks, shared.stop.clone(), shared.threads.clone());
+    let own = Own::new(runtime);
+    let spawner =
+        crate::spawner::ShellTaskSpawner::with_stop(config.max_shell_tasks, shared.stop.clone(), shared.threads.clone(), own.helper());
     let launcher = Launcher::with_containment(shared.containment.clone());
-    let template =
-        runtime.block_on(crate::engine::new_core_shell(spawner.clone(), launcher)).map_err(|e| format!("cannot create shell: {e}"))?;
+    let template = own
+        .runtime()
+        .block_on(crate::engine::new_core_shell(spawner.clone(), launcher))
+        .map_err(|e| format!("cannot create shell: {e}"))?;
     crate::startup_trace::mark("core-shell-shell");
     let sink_events = events.clone();
     let sink_shared = shared.clone();
@@ -552,7 +558,7 @@ fn build(
         send_chunk(&sink_shared, &sink_events, id, stream, bytes.to_vec());
     });
     let readers = Readers::new(sink, chunk_capacity(config.frame_limit).min(64 * 1024), "core-shell-readers-ready", shared.reads());
-    Ok((runtime, spawner, template, readers))
+    Ok((own, spawner, template, readers))
 }
 
 /// Sends one output chunk to the session, unless the engine's output
@@ -608,8 +614,8 @@ async fn wait_until_idle(readers: &Readers, spawner: &crate::spawner::ShellTaskS
 }
 
 /// Ends an engine thread: the runtime is shut down, waiting a bounded moment for its threads to end, for else they linger in the blocking pool's keep-alive and pile up in the core process, and the engine is marked done so its session can reap or replace it.
-/// @param runtime: the engine's runtime; a task on it that cannot be stopped outlasts the bound and keeps its thread. @param shared: the engine.
-fn end_engine(runtime: tokio::runtime::Runtime, shared: &Shared) {
-    runtime.shutdown_timeout(Duration::from_millis(250));
+/// @param own: the engine's runtime; a task on it that cannot be stopped outlasts the bound and keeps its thread. @param shared: the engine.
+fn end_engine(own: Own, shared: &Shared) {
+    own.into_runtime().shutdown_timeout(Duration::from_millis(250));
     shared.done.store(true, Ordering::Release);
 }

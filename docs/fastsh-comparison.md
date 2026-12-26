@@ -1,6 +1,6 @@
 # lajush and fastsh compared
 
-Status: current for v0.0.12
+Status: current for v0.0.13
 Owner role: Documentation
 Review date: 25 December 2026
 

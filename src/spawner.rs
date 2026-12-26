@@ -14,6 +14,7 @@ use brush_core::tasks::TaskHandle;
 
 use crate::background::{self, Beside, Ends, Work};
 use crate::config;
+use crate::driver::Helper;
 use crate::stop::Here;
 
 /// Starts brush's tasks on the blocking pool under one shared admission
@@ -46,6 +47,8 @@ struct Admission {
     /// The blocking-pool threads running admitted tasks, named so a
     /// stopped engine can lower their priority (see `stop`).
     threads: Option<Arc<Mutex<Vec<u64>>>>,
+    /// Sees to the runtime while the shell's own thread is busy; `None` where other threads do.
+    helper: Option<Arc<Helper>>,
 }
 
 /// A task thread's place in the registry, removed when the task ends.
@@ -86,7 +89,7 @@ impl ShellTaskSpawner {
     /// A spawner for a shell that ends with its process. @param cap: how many shell tasks it admits at once.
     pub fn new(cap: usize) -> Self {
         assert!((1..=config::MAX_SHELL_TASKS).contains(&cap), "shell task cap {cap} out of range");
-        Self::of(Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: None, threads: None }))
+        Self::of(Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: None, threads: None, helper: None }))
     }
 
     /// The spawner of a shell that has started nothing yet. @param inner: admits its tasks.
@@ -95,16 +98,17 @@ impl ShellTaskSpawner {
     }
 
     /// A spawner for a shell that must be stoppable without ending the process. @param cap: how many shell tasks it admits at once.
-    /// @param stop: once set, drops every admitted task that yields and admits no more. @param threads: gets the threads tasks run on.
-    pub(crate) fn with_stop(cap: usize, stop: Arc<StopGate>, threads: Arc<Mutex<Vec<u64>>>) -> Self {
+    /// @param stop: once set, drops every admitted task that yields and admits no more. @param threads: gets the threads tasks run on. @param helper: of the shell's runtime.
+    pub(crate) fn with_stop(cap: usize, stop: Arc<StopGate>, threads: Arc<Mutex<Vec<u64>>>, helper: Arc<Helper>) -> Self {
         assert!((1..=config::MAX_SHELL_TASKS).contains(&cap), "shell task cap {cap} out of range");
-        Self::of(Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: Some(stop), threads: Some(threads) }))
+        Self::of(Arc::new(Admission { cap, active: AtomicUsize::new(0), stop: Some(stop), threads: Some(threads), helper: Some(helper) }))
     }
 
-    /// A spawner for a shell that a command starts: what stops the command stops its tasks. @param here: what the command's thread does.
-    pub(crate) fn within(here: &Here) -> Self {
+    /// A spawner for a shell that a command starts: what stops the command stops its tasks. @param here: what the command's thread does. @param helper: of the shell's runtime.
+    pub(crate) fn within(here: &Here, helper: Arc<Helper>) -> Self {
         let gate = here.gate.clone();
-        let inner = Admission { cap: config::DEFAULT_SHELL_TASKS, active: AtomicUsize::new(0), stop: gate, threads: None };
+        let inner =
+            Admission { cap: config::DEFAULT_SHELL_TASKS, active: AtomicUsize::new(0), stop: gate, threads: None, helper: Some(helper) };
         Self::of(Arc::new(inner))
     }
 
@@ -201,7 +205,7 @@ impl ShellTaskSpawner {
     }
 
     /// Drives a shell future on the blocking pool, where a stretch that never yields holds only its own thread. It looks first whether it is to stop, for the end of a program may wake it at that moment, and a
-    /// job that a signal ended tells its other parts nothing, for they would report it. @param future: it. @param work: its job. @param whole: whether it is all of it.
+    /// job that a signal ended tells its other parts nothing, for they would report it. @param future: it. @param work: its job. @param whole: whether it is all of it, and so goes on beside what the shell does next.
     fn dispatch_future<F>(&self, future: F, work: Option<Arc<Work>>, whole: bool) -> TaskHandle<F::Output>
     where
         F: Future + Send + 'static,
@@ -210,12 +214,19 @@ impl ShellTaskSpawner {
         let runtime = tokio::runtime::Handle::current();
         let within = if whole { Within::default() } else { Within::now() };
         let here = Here { work: work.clone(), gate: self.inner.stop.clone(), within };
+        if whole && let Some(helper) = &self.inner.helper {
+            helper.goes_apart();
+        }
+        let helper = self.inner.helper.clone();
         let is_waited_for = !whole && work.as_ref().is_some_and(|work| work.is_timed());
         let (job, part) = if whole { (work.clone(), None) } else { (None, Some(here.clone())) };
         let ends = job.clone().map(Ends);
         let run = move || {
             let _ends = ends;
-            here.run(future, |whole| runtime.block_on(whole))
+            here.run(future, |whole| match helper {
+                Some(helper) => runtime.block_on(helper.watch(whole)),
+                None => runtime.block_on(whole),
+            })
         };
         let handle = match self.dispatch(run, is_waited_for) {
             Ok(join) => TaskHandle::from_future(async move {
@@ -359,6 +370,13 @@ impl TaskSpawner for ShellTaskSpawner {
     /// Leaves the shell here if it was told to stop, before the command so much as makes a file: a program that the stop ended may just have woken it.
     fn command_begins(&self) {
         crate::stop::check();
+    }
+
+    /// What the shell runs now may read what the other parts write, and their programs are to be seen ending meanwhile.
+    fn runs_beside_others(&self) {
+        if let Some(helper) = &self.inner.helper {
+            helper.goes_apart();
+        }
     }
 
     /// @param future: the job. @param shell: starts it. @param command_line: its text. @param signals: those of the job's own shell.
