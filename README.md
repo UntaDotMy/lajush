@@ -1,8 +1,14 @@
+<div align="center">
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/assets/logo/lockup-dark-transparent.svg">
   <source media="(prefers-color-scheme: light)" srcset="site/assets/logo/lockup-light.svg">
-  <img alt="lajush" src="site/assets/logo/lockup-light.svg" width="215" height="64">
+  <img alt="lajush" src="site/assets/logo/lockup-light.svg" width="258" height="77">
 </picture>
+
+### The bash shell built for AI agents
+
+Fast, faithful to bash, and economical with tokens, on Windows and Linux.
 
 <p>
   <a href="https://github.com/UntaDotMy/lajush/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/UntaDotMy/lajush?label=release"></a>
@@ -11,142 +17,206 @@
   <a href="CONTRIBUTORS.md"><img alt="3 contributors" src="https://img.shields.io/badge/contributors-3-blue"></a>
 </p>
 
-**The shell your AI agent deserves: instant, exact and light on tokens.**
+[Install](#install) · [Usage](#usage) · [Performance](#performance) · [Compatibility](#compatibility) · [Security](#security) · [Documentation](#documentation) · [Changelog](CHANGELOG.md)
 
-lajush is one native program that runs bash command lines for Claude Code, Codex, Cursor and 19 more agents, on Windows and Linux. `grep`, `sed`, `awk`, `jq`, `find`, `tar` and some ninety more tools are built in, so there is no Git Bash and no WSL to install, and nothing to start before a command runs.
+</div>
+
+lajush is a single native program that runs bash command lines for AI coding agents over the [Model Context Protocol](https://modelcontextprotocol.io). The shell, `grep`, `sed`, `awk`, `jq`, `find`, `tar` and the other everyday tools are built in, so agents get the same bash on every machine, with no Git Bash and no WSL to set up.
+
+<div align="center">
 
 ![lajush run and run_batch in a terminal](docs/demo.svg)
-[Watch the lajush video](docs/media/lajush.mp4)
 
-- **Instant.** A small command comes back in a fifth of a millisecond. On Windows the usual work of an agent is done 2.1 to 360 times as fast as in Git Bash, and faster than in PowerShell or fastsh.
-- **Exact.** Every change is checked against 16,000 recorded answers of bash and the GNU tools themselves, on four systems.
-- **Light on tokens.** Useful output comes back whole, so the agent does not ask twice. Routine lines are counted, and what the agent has already seen is not sent again.
-- **Safe.** Secrets are redacted, updates are checked against signed provenance, and no process is left behind when a command, a session or the server itself ends.
-- **Always there.** A client's server replaces its core by itself, should that ever stop, and updates itself in the background.
+[Watch the video](docs/media/lajush.mp4)
 
-[Install](#install) · [Use](#use) · [Speed](#speed) · [Accuracy](#accuracy) · [Documentation](docs/index.md) · [Changelog](CHANGELOG.md)
+</div>
+
+| 0.2 ms | 20 of 20 | 16,500 | 22 |
+|:---:|:---:|:---:|:---:|
+| per small command | fastest on Windows | reference answers checked | agent clients set up |
+
+## Why lajush
+
+- **Speed.** Built-in tools run inside a server that is already warm, so a small command costs no process start. In all 20 Windows workloads measured, lajush is faster than fastsh, Git Bash and PowerShell. Searches, sorts and archives use several processor cores.
+- **Fidelity.** Behaviour is compared with bash and the original tools themselves: output, errors and exit status. Every change is checked against 16,500 recorded answers.
+- **Fewer tokens.** Up to 30,000 bytes of output come back whole, routine lines are counted instead of repeated, and output the agent has already seen is not sent again.
+- **Clean processes.** Background work ends with the session that started it, and no process is left behind, even when the server itself is killed.
+- **Protection by default.** Recognised tokens, keys and passwords are redacted from replies, and every update is verified against its signed build provenance.
+- **No maintenance.** Updates install in the background, a stopped core is replaced at the next call, and one command returns to the previous version.
 
 ## Install
 
-One line installs lajush and sets up every agent it finds. For Windows (x64, arm64) and any Linux (x86_64, aarch64); no GitHub account, no sign-in, no other program needed.
+One command installs lajush and configures every agent client it finds. It needs `curl`, which Windows includes, and no GitHub account.
 
-Linux:
+| Platform | Architectures |
+|---|---|
+| Windows | x64, arm64 |
+| Linux, any distribution | x86_64, aarch64 |
 
-```
+**Linux**
+
+```sh
 sh -c 'set -eu; b=${LAJUSH_BOOTSTRAP_BASE_URL:-https://github.com/UntaDotMy/lajush/releases/download/v0.0.12}; case "$b" in https://*|file://*) ;; *) echo "lajush installer: refusing non-HTTPS bootstrap URL: $b" >&2; exit 1;; esac; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; dl(){ dl_t=$(date +%s); dl_s=0; dl_n=0; while [ "$dl_n" -lt 100 ]; do dl_n=$((dl_n+1)); dl_r=$((1800-($(date +%s)-dl_t))); [ "$dl_r" -le 0 ] && return 1; dl_b=0; [ -f "$2" ] && dl_b=$(wc -c < "$2"); if curl -fsSL --proto "=https,file" --proto-redir "=https" --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time "$dl_r" --continue-at - -o "$2" "$1"; then return 0; fi; dl_a=0; [ -f "$2" ] && dl_a=$(wc -c < "$2"); if [ "$dl_a" -gt "$dl_b" ]; then dl_s=0; else dl_s=$((dl_s+1)); [ "$dl_s" -ge 6 ] && return 1; fi; sleep 1; done; return 1; }; dl "$b/install.sh" "$d/install.sh"; dl "$b/SHA256SUMS" "$d/SHA256SUMS"; e=$(awk "\$2==\"install.sh\"||\$2==\"*install.sh\"{print tolower(\$1);c++} END{if(c!=1)exit 1}" "$d/SHA256SUMS") || { echo "lajush installer: SHA256SUMS does not list install.sh exactly once; nothing run" >&2; exit 1; }; a=$({ sha256sum "$d/install.sh" 2>/dev/null || shasum -a 256 "$d/install.sh"; } | awk "{print \$1}"); [ -n "$a" ] && [ "$a" = "$e" ] || { echo "lajush installer: SHA-256 mismatch for install.sh; nothing run" >&2; exit 1; }; m=${LAJUSH_MODE:-install}; if [ -n "${LAJUSH_BOOTSTRAP_BASE_URL:-}" ] && [ -z "${LAJUSH_RELEASE_BASE_URL:-}" ]; then LAJUSH_RELEASE_BASE_URL=$b; export LAJUSH_RELEASE_BASE_URL; fi; if [ "$m" = install ] && [ -z "${LAJUSH_VERSION:-}" ]; then LAJUSH_VERSION=v0.0.12; export LAJUSH_VERSION; fi; sh "$d/install.sh" "$m"'
 ```
 
-Windows (PowerShell):
+**Windows** (PowerShell)
 
-```
+```powershell
 & { $ErrorActionPreference='Stop'; $b=if($env:LAJUSH_BOOTSTRAP_BASE_URL){$env:LAJUSH_BOOTSTRAP_BASE_URL.TrimEnd('/')}else{'https://github.com/UntaDotMy/lajush/releases/download/v0.0.12'}; if($b -notmatch '^(https|file)://'){throw "lajush installer: refusing non-HTTPS bootstrap URL: $b"}; $m=if($env:LAJUSH_MODE){$env:LAJUSH_MODE}else{'install'}; $oldVersion=$env:LAJUSH_VERSION; $oldBase=$env:LAJUSH_RELEASE_BASE_URL; $d=Join-Path ([IO.Path]::GetTempPath()) ('lajush-bootstrap-'+[Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d|Out-Null; try{ function dl($f){ $dst=Join-Path $d $f; if($b -like 'file://*'){Copy-Item -LiteralPath (Join-Path ([Uri]$b).LocalPath $f) -Destination $dst; return}; $curl=Join-Path $env:SystemRoot 'System32\curl.exe'; if(-not (Test-Path -LiteralPath $curl -PathType Leaf)){throw "lajush installer: curl.exe is required (expected at $curl)"}; $t=Get-Date; $s=0; for($n=1; $n -le 100; $n++){ $r=1800-[int]((Get-Date)-$t).TotalSeconds; if($r -le 0){break}; $before=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; & $curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time $r --continue-at - -o $dst "$b/$f"; if($LASTEXITCODE -eq 0){return}; $after=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; if($after -gt $before){$s=0}else{$s++; if($s -ge 6){break}}; Start-Sleep -Seconds 1 }; throw "lajush installer: could not download $f (curl exit $LASTEXITCODE)" }; dl 'install.ps1'; dl 'SHA256SUMS'; $entries=@(Get-Content -LiteralPath (Join-Path $d 'SHA256SUMS')|Where-Object{$_ -match '^([0-9a-fA-F]{64})\s+\*?install\.ps1\s*$'}); if($entries.Count -ne 1){throw 'lajush installer: SHA256SUMS does not list install.ps1 exactly once; nothing run'}; $expected=($entries[0]-split '\s+')[0]; $actual=(Get-FileHash -LiteralPath (Join-Path $d 'install.ps1') -Algorithm SHA256).Hash; if($actual -ine $expected){throw 'lajush installer: SHA-256 mismatch for install.ps1; nothing run'}; if($env:LAJUSH_BOOTSTRAP_BASE_URL -and -not $env:LAJUSH_RELEASE_BASE_URL){$env:LAJUSH_RELEASE_BASE_URL=$b}; if($m -eq 'install' -and -not $env:LAJUSH_VERSION){$env:LAJUSH_VERSION='v0.0.12'}; & ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $d 'install.ps1')))) $m } finally{ $env:LAJUSH_VERSION=$oldVersion; $env:LAJUSH_RELEASE_BASE_URL=$oldBase; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
 ```
 
-Each line fetches the installer and `SHA256SUMS` of one published release, checks the one against the other and runs nothing if they do not match. The installer checks the program in the same way, puts it in `~/.local/bin` or `%LOCALAPPDATA%\lajush\bin`, and adds lajush to the agent clients it finds. Restart them afterwards.
+Restart the agent clients afterwards. In Codex, also trust the lajush hook in `/hooks`.
 
-| To | On Linux and Windows |
+Both commands download the installer and its `SHA256SUMS` from one published release, verify the checksum and run nothing if it does not match. The installer verifies the program in the same way and places it in `~/.local/bin` or `%LOCALAPPDATA%\lajush\bin`.
+
+### Manage the installation
+
+| Task | Command |
 |---|---|
-| see first what would change | `lajush install --dry-run` |
-| update | `lajush update` (also done by itself in the background) |
-| go back to the version before | `lajush update --rollback` |
-| take it out of the clients | `lajush uninstall` |
-| remove it altogether | the line above with `LAJUSH_MODE=uninstall` before it (PowerShell: `$env:LAJUSH_MODE='uninstall'` first) |
+| Preview changes to the agent clients | `lajush install --dry-run` |
+| Configure selected clients only | `lajush install codex cursor` |
+| Update now | `lajush update` |
+| Return to the previous version | `lajush update --rollback` |
+| Remove lajush from the agent clients | `lajush uninstall` |
+| Remove lajush completely | the install command, with `LAJUSH_MODE=uninstall` in front of it on Linux, or after `$env:LAJUSH_MODE='uninstall'` in PowerShell |
 
-[Releases and updates](docs/releases.md) has the variables of the installer (another version, another folder, no changes to clients) and what is checked at each step.
+[Releases and updates](docs/releases.md) covers the installer's options: another version, another folder, or no changes to clients.
 
-### Let your AI agent install it
+<details>
+<summary><b>Have an AI agent install it</b></summary>
 
-Paste this into your agent (Claude Code, Codex, Cursor, …):
+Paste this into the agent:
 
 ```text
-Install lajush (https://github.com/UntaDotMy/lajush) on this Windows PC:
-1. Find the newest release: the first entry of https://api.github.com/repos/UntaDotMy/lajush/releases (prereleases count).
-2. Download its lajush.exe and SHA256SUMS into C:\tools\lajush (make the folder). lajush stays there: install writes this path into every client.
-3. Check lajush.exe's SHA-256 against SHA256SUMS. Stop if it does not match.
-4. Run `C:\tools\lajush\lajush.exe install --dry-run`, show me its output, and wait for my OK.
-5. Run `C:\tools\lajush\lajush.exe install`. Agent sessions that are open now keep their own shell until they are restarted.
-6. Tell me to restart my agent clients, and, if Codex was changed, to trust the lajush hook in /hooks.
+Install lajush (https://github.com/UntaDotMy/lajush) on this computer:
+1. Read https://api.github.com/repos/UntaDotMy/lajush/releases/latest for the newest release.
+2. Download SHA256SUMS and the program for this system: lajush.exe (Windows x64), lajush-windows-arm64.exe (Windows arm64), lajush-linux-x86_64 or lajush-linux-aarch64.
+3. Check the program's SHA-256 against SHA256SUMS. Stop if it does not match.
+4. Move it to C:\tools\lajush\lajush.exe on Windows, or ~/.local/bin/lajush on Linux and make it executable. It stays there: install writes this path into every client.
+5. Run it with `install --dry-run`, show me the output and wait for my OK.
+6. Run it with `install`.
+7. Tell me to restart my agent clients and, if Codex was changed, to trust the lajush hook in /hooks.
 ```
 
-### By hand
+</details>
 
-1. Close your agent clients.
-2. Download `lajush.exe` and `SHA256SUMS` from the [releases page](https://github.com/UntaDotMy/lajush/releases) into a folder it will stay in, with no spaces in its path, such as `C:\tools\lajush`.
-3. Check it. In PowerShell in that folder, this prints `True`:
+<details>
+<summary><b>Install by hand</b></summary>
+
+1. Download the program for the system and `SHA256SUMS` from the [latest release](https://github.com/UntaDotMy/lajush/releases/latest).
+
+2. Verify and place the program.
+
+   Linux, with `lajush-linux-aarch64` on that architecture; the first command must print `OK`:
+
+   ```sh
+   sha256sum -c --ignore-missing SHA256SUMS
+   install -Dm755 lajush-linux-x86_64 ~/.local/bin/lajush
    ```
+
+   Windows, with both files in a permanent folder whose path has no spaces, such as `C:\tools\lajush`; the command must print `True`:
+
+   ```powershell
    (Get-FileHash lajush.exe -Algorithm SHA256).Hash -eq ((Get-Content SHA256SUMS | Select-String lajush.exe).Line -split " ")[0]
    ```
-4. Install, after a dry run that shows what would change:
+
+   On Windows arm64 the program is `lajush-windows-arm64.exe`: verify it under that name, then rename it to `lajush.exe`.
+
+3. Close the agent clients, preview the changes, install, and start the clients again. `lajush` below stands for its full path, such as `C:\tools\lajush\lajush.exe`, unless its folder is on `PATH`.
+
+   ```sh
+   lajush install --dry-run
+   lajush install
    ```
-   C:\tools\lajush\lajush.exe install --dry-run
-   C:\tools\lajush\lajush.exe install
-   ```
-5. Start the clients again. In Codex, trust the lajush hook in `/hooks`.
 
-On Linux, manual installation follows the same pattern: download the
-program for the machine's architecture (`lajush-linux-x86_64` or
-`lajush-linux-aarch64`) and `SHA256SUMS` from the
-release, verify the binary with `sha256sum -c --ignore-missing SHA256SUMS`
-and confirm its `OK` line, place it in a stable directory on `PATH` as
-`lajush`, make it executable, then run `lajush install --dry-run` before
-`lajush install`. On Windows arm64 the manual program is
-`lajush-windows-arm64.exe`, kept in its folder as `lajush.exe`.
+</details>
 
-Install adds lajush as an MCP server to every agent client it finds ([the list](docs/clients.md)), with a rule telling agents to use it and, where the client takes one, a hook that turns the client's own shell off, in every project. `lajush.exe uninstall` gives each file back as it was. [Agent clients](docs/clients.md) has the details, ZCode's hook switch included.
+<details>
+<summary><b>Build from source</b></summary>
 
-### Where a release comes from
-
-From v0.0.11 on, every release carries `lajush.sigstore.json`, the signed build provenance of all its files. `lajush update` checks it by itself and refuses a program that this repository's release workflow did not build. An installed lajush checks any file of a release with `lajush verify lajush.sigstore.json <file>...`; with the GitHub CLI, signed in, it goes without lajush:
+Requires Rust 1.99.0 and a C compiler:
 
 ```sh
-gh attestation verify <file> -R UntaDotMy/lajush --signer-workflow UntaDotMy/lajush/.github/workflows/release.yml
+cargo build --release
 ```
 
-The installer scripts check `SHA256SUMS` only.
+</details>
 
-## Use
+## Usage
 
-### From an agent
+### With an agent
 
-A client starts lajush as `lajush mcp`; `lajush install` sets that up. Each command gets a fresh shell, so `cd` and variables do not carry over to the next call.
+`lajush install` registers lajush as an MCP server, adds a rule that tells the agent to use it and, where the client supports hooks, directs the client's own shell tool to lajush. Other settings are left as they are, and `lajush uninstall` restores each file.
 
-| Tool | Takes | Gives |
+**Supported clients:** Amp · Antigravity · Claude Code · Claude Desktop · Cline · Codex · Copilot CLI · Cursor · Devin · Droid · Gemini CLI · Grok · Kilo Code · Kimi · Kiro · omp · opencode · pi · Qoder · Qwen Code · ZCode · Zed
+
+The [client reference](docs/clients.md) lists what each one receives. Any other MCP client can start the server with `lajush mcp`.
+
+Agents get two tools:
+
+| Tool | Purpose | Parameters |
 |---|---|---|
-| `run` | `command`, and if needed `cwd` and `timeout_ms` (120 seconds by default) | stdout, then stderr after a `[stderr]` line, then a status line such as `[exit 0 · 12 ms]` |
-| `run_batch` | `commands`, run side by side, and if needed `cwd`, `timeout_ms`, `fail_fast` and `after` (which earlier commands each one waits for) | each command's part in the order given, then a `[batch: …]` summary |
+| `run` | Run one command line | `command`, `cwd`, `timeout_ms` |
+| `run_batch` | Run several command lines side by side, in dependency order where needed | `commands`, `cwd`, `timeout_ms`, `after`, `fail_fast` |
 
-What keeps a reply short, and still enough to go on with:
+Each command runs in a fresh shell. A reply holds standard output, standard error and the exit status. This is one `run_batch` call with three commands:
 
-- **Up to 30,000 bytes come back whole**, so the agent need not ask again. A longer output comes back as its first and last lines, a summary of the files, errors and warnings between them, and the command that prints the next part.
-- **Routine lines are counted.** Eight or more lines in a row such as `test … ok` become the first of them and a count. A line that names an error or a warning never does.
-- **What the agent has seen is not sent again.** The same command with the same result gives a `[same output as …]` note, and with a slightly different one only the lines that changed.
-- **Secrets are redacted.** What looks like a token, a key or a password comes back as `[redacted]`.
+```text
+[1] grep -rn 'TODO' src
+src/main.rs:2:    // TODO: read the port from the environment
+[exit 0]
+[2] wc -l src/*.rs
+  4 src/main.rs
+  1 src/server.rs
+  5 total
+[exit 0]
+[3] ls missing
+[stderr]
+ls: cannot access 'missing': No such file or directory
+[exit 2]
+[batch: 3 commands, 2 exited 0 · 3 ms]
+```
 
-[Configuration](docs/configuration.md) turns each of them off, and the [MCP reference](docs/mcp.md) has the rules in full, with serving over HTTP and one core for several clients.
+### Replies that save tokens
+
+| Output | What the agent receives |
+|---|---|
+| Up to 30,000 bytes | All of it |
+| Longer | The first and last lines, a summary of the files, errors and warnings in between, and the command that prints the next part |
+| Eight or more routine lines in a row, such as `test … ok` | The first line and a count; lines that name an error or a warning are always kept |
+| The same as before | A short `[same output as …]` note |
+| Slightly different from before | Only the lines that changed |
+| Recognised tokens, keys and passwords | `[redacted]` |
+
+Each of these can be turned off in the [configuration](docs/configuration.md). The [MCP reference](docs/mcp.md) has the exact rules, serving over HTTP, and sharing one core among several clients.
 
 ### From a terminal
 
-```
-lajush run [option]... <command>          run one bash command line and exit with its status
-lajush run_batch [option]... <command>... run several side by side; report each
-lajush mcp                                serve MCP on stdin/stdout
-lajush install | uninstall [--dry-run] [client...]
-lajush update [--rollback]
-lajush verify <attestation> <file>...     check that a release's files were built here
-lajush usage <transcript.jsonl>...        count a Claude Code session's tokens and calls
+```sh
+lajush run 'grep -rn TODO src | wc -l'            # one command line, with its exit status
+lajush run_batch 'cargo fmt --check' 'cargo test' # several side by side
+lajush usage session.jsonl                        # tokens and tool calls of a Claude Code session
 ```
 
-The program can be a `bash` too, [if you ask for it](docs/bash-exe.md): under that name it takes `-c`, a script or standard input, and `bash -i` is a shell to work in, with prompts, history, job control and startup files. Your own `bash` and `sh` are left alone. The [command-line reference](docs/cli.md) has every option and exit status.
+The [command-line reference](docs/cli.md) has every option and exit status. lajush can also [serve as `bash`](docs/bash-exe.md) for scripts and interactive work; installing it leaves the system's own `bash` and `sh` untouched.
 
-### From source
+## Performance
 
-`cargo build --release`, with Rust 1.99.0 and a C compiler.
+**Windows.** Median time in milliseconds on GitHub's `windows-latest` runner, 15 rounds:
 
-## Speed
+| Work | lajush | fastsh 2.0.3 | Git Bash | PowerShell 7 | PowerShell 5.1 |
+|---|---:|---:|---:|---:|---:|
+| search a repository, few hits | **0.95** | 1.5 | 179 | 109 | 269 |
+| find files by name | **2.0** | 12 | 89 | 11 | 26 |
+| read part of a long file | **0.49** | 1.9 | 35 | 9.7 | 16 |
+| most frequent path in a log | **31** | 91 | 114 | 204 | 397 |
+| git status | **25** | 42 | 54 | 35 | 36 |
+| a job left in the background | **14** | 155 | 5,042 | 143 | 96 |
+| long output | **4.3** | 128 | 41 | 9,394 | 9,679 |
+| ten commands at once | **221** | 604 | 2,459 | 2,057 | 2,060 |
 
-Nothing has to be started for a call, so small ones cost next to nothing, and the tools themselves are built for large repositories and long logs.
-
-**On Windows**, the same work given to lajush, fastsh, Git Bash and both PowerShells on GitHub's own runner, in milliseconds (median of 15 rounds). lajush has the best time in all 20:
+<details>
+<summary><b>All 20 Windows workloads</b></summary>
 
 | Work | lajush | fastsh 2.0.3 | Git Bash | PowerShell 7 | PowerShell 5.1 |
 |---|---:|---:|---:|---:|---:|
@@ -171,7 +241,23 @@ Nothing has to be started for a call, so small ones cost next to nothing, and th
 | ten commands at once | **221** | 604 | 2,459 | 2,057 | 2,060 |
 | a new server's first search | **34** | 83 | 194 | 529 | 570 |
 
-**On Linux**, commands given to a running lajush server, against `bash -c` with the native programs, in milliseconds (median):
+</details>
+
+**Linux.** Median time in milliseconds of a running lajush server and of `bash -c` with the native programs:
+
+| | lajush | native |
+|---|---:|---:|
+| `grep -rn needle src` | **6.0** | 18 |
+| `find /usr/share -name '*.txt'` | **12** | 34 |
+| `sort -n`, 400,000 lines | **29** | 82 |
+| `awk '{c[$7]++}'`, 200,000 lines | **32** | 44 |
+| `jq -c .`, 1.2 MB | **16** | 51 |
+| `gzip -c`, 16 MB | **85** | 275 |
+| `xargs -n1 basename`, 1,000 names | **6.2** | 1,306 |
+| 500 jobs with `&` and `wait` | **34** | 60 |
+
+<details>
+<summary><b>All 17 Linux commands</b></summary>
 
 | | lajush | native |
 |---|---:|---:|
@@ -193,32 +279,55 @@ Nothing has to be started for a call, so small ones cost next to nothing, and th
 | 200 `$(expr …)` | **16** | 310 |
 | 500 jobs with `&` and `wait` | **34** | 60 |
 
-[The benchmark](docs/benchmark.md) has the method and every row, and [`tools/bench_rivals.py`](tools/bench_rivals.py) repeats the run on your machine; CI does so for every pull request.
+</details>
 
-## Accuracy
+Windows was measured with v0.0.11 on 25 December 2026, Linux with v0.0.12. The [benchmark report](docs/benchmark.md) has the method, the spread and every row. [`tools/bench_rivals.py`](tools/bench_rivals.py) repeats the comparison on any machine.
 
-An agent acts on what it reads, so every change is held against the originals:
+## Compatibility
 
-- **bash.** 9,576 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways: 97.6 % come back to the letter, and none that does may be lost again.
-- **The GNU tools and their friends.** 6,924 questions to 72 tools, with the answers of coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2.
-- **Four systems.** Windows and Linux, x64 and arm64, with warnings refused, a soak of 20,000 commands, and gates for speed, program size and memory.
+Agents act on what a command prints, so every change is tested against the originals on Windows and Linux, x64 and arm64.
 
-[The shell engine](docs/engine.md) and [the file tools](docs/file-tools.md) describe the behaviour in full.
+| Reference | Recorded answers | Scope |
+|---|---:|---|
+| bash 5.2.21 | 9,576 scripts | The shell language, chosen for the cases where shells differ; 97.6 % match exactly, and CI rejects any regression |
+| GNU and other tools | 6,924 commands | 72 tools, compared with coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2 |
+
+CI also enforces budgets for speed, program size and memory, and ends with a run of 20,000 commands that must leave no process behind. [The shell engine](docs/engine.md), [Commands](docs/commands.md) and [File tools](docs/file-tools.md) describe the behaviour in full.
+
+## Security
+
+- **Verified updates.** From v0.0.11 on, each release carries `lajush.sigstore.json`, the signed build provenance of its files. `lajush update` refuses a program that this repository's release workflow did not build.
+- **Redaction.** Recognised credentials are removed from output before it reaches the agent.
+- **Contained archives.** The built-in `patch`, `tar` and `unzip` write nothing outside their working folder.
+- **Local by default.** The server speaks over standard input and output. HTTP is optional, limited to the loopback address and protected by a token.
+
+Commands run with the permissions of the user who starts them; the [security model](docs/security.md) describes the trust boundary. Vulnerabilities are reported through the [security policy](SECURITY.md).
+
+An installed lajush verifies any file of a release:
+
+```sh
+lajush verify lajush.sigstore.json <file>...
+```
+
+The GitHub CLI, signed in, does the same without lajush:
+
+```sh
+gh attestation verify <file> -R UntaDotMy/lajush --signer-workflow UntaDotMy/lajush/.github/workflows/release.yml
+```
 
 ## Documentation
 
-| | |
+| Topic | Pages |
 |---|---|
-| Using it | [Command line](docs/cli.md) · [MCP](docs/mcp.md) · [Configuration](docs/configuration.md) · [Agent clients](docs/clients.md) · [Troubleshooting](docs/troubleshooting.md) |
-| What it runs | [Commands](docs/commands.md) · [File tools](docs/file-tools.md) · [The shell engine](docs/engine.md) · [bash.exe](docs/bash-exe.md) |
-| How it works | [Architecture](docs/architecture.md) · [Security model](docs/security.md) · [Releases and updates](docs/releases.md) |
-| Measurements | [Benchmark](docs/benchmark.md) · [Against fastsh](docs/fastsh-comparison.md) |
+| Reference | [Command line](docs/cli.md) · [MCP](docs/mcp.md) · [Configuration](docs/configuration.md) · [Agent clients](docs/clients.md) |
+| Behaviour | [Commands](docs/commands.md) · [File tools](docs/file-tools.md) · [Shell engine](docs/engine.md) · [lajush as `bash`](docs/bash-exe.md) |
+| Design | [Architecture](docs/architecture.md) · [Security model](docs/security.md) · [Releases and updates](docs/releases.md) |
+| Measurements | [Benchmark](docs/benchmark.md) · [Comparison with fastsh](docs/fastsh-comparison.md) |
+| Help | [Troubleshooting](docs/troubleshooting.md) · [Issues](https://github.com/UntaDotMy/lajush/issues) |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [standard for code comments and documentation](docs/code-comment-standard.md).
-
-### Contributors
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) describes the process, the build and the tests.
 
 <table>
   <tr>
@@ -228,8 +337,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and the [standard for code comments and d
   </tr>
 </table>
 
-[CONTRIBUTORS.md](CONTRIBUTORS.md) says what each did. An issue that proves right counts as much as a merged pull request.
+[CONTRIBUTORS.md](CONTRIBUTORS.md) lists each contribution. A confirmed issue report counts as much as a merged pull request.
 
 ## License
 
-MIT. The shell engine in `vendor/brush` grew out of [brush](https://github.com/reubeno/brush) (MIT); its licence stands beside it.
+[MIT](LICENSE). The shell engine in `vendor/brush` is based on [brush](https://github.com/reubeno/brush), also under the [MIT license](vendor/brush/LICENSE).
