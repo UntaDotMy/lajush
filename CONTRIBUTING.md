@@ -59,7 +59,8 @@ its last writer has closed it.
 
 A test that limits how long some work takes measures the processor time of its
 own thread with `job::own_time_used`, not the time on the clock, which passes
-for others too.
+for others too. A test that waits for a thread or a process it has just started
+gives it a minute, not the few milliseconds that lajush itself would wait.
 
 What the GNU tools, jq, ripgrep and fd answer is recorded in `tests/oracle/`: a
 question per line in `TOOL.probes`, the answers in `TOOL.json`. The `oracle`

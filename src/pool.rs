@@ -110,13 +110,14 @@ mod tests {
         assert_eq!(made.get(), 1);
     }
 
+    /// The thread that gives it back may take longer to start on a busy machine than a command waits.
     #[test]
     fn one_that_comes_back_soon_is_waited_for() {
         let (pool, made) = (two(), Cell::new(0));
         let (first, _second) = (lend(&pool, &made), lend(&pool, &made));
         let third = std::thread::scope(|scope| {
             scope.spawn(|| first.give_back());
-            lend(&pool, &made).shell
+            pool.lend(Duration::from_secs(60), Vec::pop, || made.replace(made.get() + 1)).shell
         });
         assert_eq!((third, made.get()), (0, 2));
     }
