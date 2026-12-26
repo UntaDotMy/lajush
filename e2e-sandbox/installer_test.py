@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PINNED_RELEASE = "v0.0.11"
+PINNED_RELEASE = "v0.0.12"
 FAILURES = []
 
 
