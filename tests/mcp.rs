@@ -624,7 +624,7 @@ fn a_command_may_read_what_a_program_beside_it_writes() {
     }
 }
 
-/// The same for a named pipe that a job writes to.
+/// The same for a named pipe that a job writes to; and a command that writes to a program hears that it has ended.
 #[cfg(unix)]
 #[test]
 fn a_command_may_read_the_named_pipe_of_a_job() {
@@ -634,6 +634,10 @@ fn a_command_may_read_the_named_pipe_of_a_job() {
         let (text, _) =
             c.call(json!({"command": format!("rm -f p; mkfifo p; {command}"), "cwd": dir.to_str().unwrap(), "timeout_ms": 20_000}));
         assert!(text.starts_with("a\n[exit 0"), "{command}: {text}");
+    }
+    for command in ["seq 300000 > >(/bin/true); echo $?", "coproc C { /bin/true; }; seq 300000 >&${C[1]}; echo $?"] {
+        let (text, _) = c.call(json!({"command": command, "timeout_ms": 20_000}));
+        assert!(text.starts_with("141\n[exit 0"), "{command}: {text}");
     }
 }
 

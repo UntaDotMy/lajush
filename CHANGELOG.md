@@ -10,8 +10,9 @@ published version.
   server.** `cat <(git log)`, `diff <(…) <(…)`, `sort <(…)`, `source <(…)`, `cat` on
   a coprocess or on a named pipe that a job writes to, and the last part of a
   pipeline under `lastpipe` waited until the call timed out, where the writer was a
-  program or slept and the reader one of lajush's own commands. The shell's thread
-  read the pipe and could not see that the program had ended, which closes it. A
+  program or slept and the reader one of lajush's own commands; so did one that
+  writes to `>(…)` where a program ends without reading all. The shell's thread
+  was busy with the pipe and could not see the program end, which closes it. A
   second thread now sees to that while the shell is busy and work beside it waits.
   Reads that did end took up to 20 ms too long: `mapfile < <(…)`,
   `while read … < <(…)`. The same is mended in the shells that `awk` and `sed`
