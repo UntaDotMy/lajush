@@ -467,7 +467,6 @@ def main():
             code = relay.close()
     check(code == 0, "relay exits 0 (stderr in %s)" % err_path)
 
-    # 5. New processes are NEW; a bash link through the shim runs as bash.
     out = version()
     check(args.new_commit in out, "--version names the NEW build after the swap: %s" % out)
     shell = os.path.join(bindir, "bash" + EXE)
