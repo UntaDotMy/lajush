@@ -389,7 +389,7 @@ def main():
     check(proc.returncode == 0, "install again exits 0: %s%s" % (proc.stdout, proc.stderr))
     check(pointer() == args.old_tag, "re-install leaves the pointer on the OLD tag: %s" % pointer())
     for name in ("bash" + EXE, "sh" + EXE):
-        check(os.path.isfile(os.path.join(bindir, name)), "launcher copy %s exists" % name)
+        check(not os.path.lexists(os.path.join(bindir, name)), "no %s put on PATH by install" % name)
         check(os.path.isfile(os.path.join(root, args.old_tag, name)),
               "version copy %s exists" % name)
     out = version()
@@ -467,12 +467,20 @@ def main():
             code = relay.close()
     check(code == 0, "relay exits 0 (stderr in %s)" % err_path)
 
-    # 5. New processes are NEW; a bash copy through the shim runs as bash.
+    # 5. New processes are NEW; a bash link through the shim runs as bash.
     out = version()
     check(args.new_commit in out, "--version names the NEW build after the swap: %s" % out)
-    proc = run_cmd([os.path.join(bindir, "bash" + EXE), "-c", "echo hi-from-bash"], env)
-    check(proc.returncode == 0 and proc.stdout.strip() == "hi-from-bash",
-          "bash copy through the shim runs as bash: %s%s" % (proc.stdout, proc.stderr))
+    shell = os.path.join(bindir, "bash" + EXE)
+    check(not os.path.lexists(shell), "no bash put on PATH by the update")
+    links = [lambda: os.link(launcher, shell)]
+    if not EXE:
+        links.append(lambda: os.symlink(os.path.basename(launcher), shell))
+    for link in links:
+        link()
+        proc = run_cmd([shell, "-c", "echo hi-from-bash"], env)
+        check(proc.returncode == 0 and proc.stdout.strip() == "hi-from-bash",
+              "bash link through the shim runs as bash: %s%s" % (proc.stdout, proc.stderr))
+        os.remove(shell)
 
     # 6. Rollback goes back, and a second rollback goes forward again.
     proc = run_cmd([launcher, "update", "--rollback"], env)
