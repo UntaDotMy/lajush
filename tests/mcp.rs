@@ -471,6 +471,16 @@ fn processes_with(word: &str) -> Vec<String> {
     lines.filter(|line| line.split('\0').any(|w| w == word)).collect()
 }
 
+/// Waits until so many processes have a word on their command line: a program that a shell starts beside itself has it a moment after the shell goes on, and `setsid -f` has it twice for a moment. @param word: the word. @param count: how many. @param said: what the command said, for the message.
+#[cfg(target_os = "linux")]
+fn all_there(word: &str, count: usize, said: &str) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while processes_with(word).len() != count {
+        assert!(Instant::now() < until, "not {count} programs: {:?} {said}", processes_with(word));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Waits until no process has a word on its command line. @param word: the word. @param what: what was done, for the message.
 #[cfg(target_os = "linux")]
 fn all_gone(word: &str, what: &str) {
@@ -494,7 +504,7 @@ fn no_program_outlives_any_kind_of_server() {
         let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run", "arguments": {"command": command}}});
         let with = [("Authorization", "Bearer t0ken"), ("Mcp-Session-Id", session.as_str())];
         let (_, _, said) = http(port, "POST", &with, &call.to_string(), "a command that leaves programs", &stderr);
-        assert_eq!(processes_with(&time).len(), 2, "{said}");
+        all_there(&time, 2, &said);
         kill_pid(if is_front { server.id() } else { server_of(server.id()) });
         server.wait().unwrap();
         all_gone(&time, "over HTTP");
@@ -503,7 +513,7 @@ fn no_program_outlives_any_kind_of_server() {
         let pipe = pipe.to_str().unwrap();
         let mut c = Client::start_env(0, &[("LAJUSH_SHARED", "on"), ("LAJUSH_PIPE", pipe), ("LAJUSH_CORE_IDLE_MS", "3000")]);
         let (text, _) = c.call(json!({"command": command}));
-        assert_eq!(processes_with(&time).len(), 2, "{text}");
+        all_there(&time, 2, &text);
         let core: u32 = text.lines().next().unwrap().parse().unwrap();
         let front = std::fs::read_to_string(format!("/proc/{core}/stat")).unwrap();
         let front = front.rsplit_once(") ").unwrap().1.split(' ').nth(1).unwrap().parse().unwrap();
@@ -531,11 +541,7 @@ fn no_program_outlives_the_server() {
         for command in &commands {
             c.start_call(json!({"command": command}));
         }
-        let until = Instant::now() + Duration::from_secs(10);
-        while processes_with(&time).len() < 5 {
-            assert!(Instant::now() < until, "the programs did not start: {:?}", processes_with(&time));
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_there(&time, 5, "");
         match signal {
             None => c.close_stdin(),
             // SAFETY: the server is a child that has not been waited for.
@@ -624,11 +630,9 @@ fn a_core_that_dies_leaves_no_program_and_is_replaced() {
     assert!(text.contains("background work still running"), "{text}");
     let cores = relay_core_pids(relay);
     let [core] = cores[..] else { panic!("no core of its own: {cores:?} {:?}", c.stderr.lock().unwrap()) };
-    assert_eq!(processes_with(&time).len(), 2);
+    all_there(&time, 2, &text);
     let open = c.start_call(json!({"command": format!("/bin/sleep {time}")}));
-    while processes_with(&time).len() < 3 {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    all_there(&time, 3, "");
     kill_pid(core);
     let (text, error) = result_of(&c.reply(open));
     assert!(error && text.contains("killed or crashed while this ran"), "{text}");
