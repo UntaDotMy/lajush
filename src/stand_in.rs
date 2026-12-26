@@ -157,6 +157,19 @@ fn end(facts: &Facts) {
     }
 }
 
+/// Waits until one that is over is gone, or until a signal stops it, and has it go on then. One that has left its room may still be on its way out.
+/// @param pid: which, or -1 for any. @returns whether there may be more to wait for.
+fn is_heard_of(pid: i32) -> bool {
+    let mut status = 0;
+    // SAFETY: `status` is writable. Only children whose end is told by another signal than that of a program are meant.
+    let found = unsafe { libc::waitpid(pid, &raw mut status, libc::__WCLONE | libc::WUNTRACED) };
+    if found > 0 && libc::WIFSTOPPED(status) {
+        // SAFETY: plain numbers, and the process is this one's child until this one takes its end.
+        unsafe { libc::kill(found, libc::SIGCONT) };
+    }
+    found > 0 || std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+}
+
 /// Has all of them end, and returns once they are gone, so that none comes to this process's own parent, which would take it for work that goes on. This process is to do nothing any more.
 pub(crate) fn end_all() {
     for room in locked(&FREE).iter().chain(locked(&TAKEN).iter()) {
@@ -164,10 +177,18 @@ pub(crate) fn end_all() {
             end(&room.facts);
         }
     }
-    // SAFETY: the status is not asked for. One that has left its room may still be on its way out. Only children whose end is told by another signal than that of a program are meant.
-    while unsafe { libc::waitpid(-1, null_mut(), libc::__WCLONE) } > 0
-        || std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-    {}
+    while is_heard_of(-1) {}
+}
+
+/// Returns once those that stand for nothing any more are gone. Until then, whoever looks at this process's children takes them for work that goes on.
+pub(crate) fn let_go() {
+    // @param room: one that nobody has. @returns it with the process that had it, if that may still be there.
+    let left_by = |room: &&'static Room| Some((*room, room.facts.pid.load(Ordering::Acquire))).filter(|&(_, pid)| pid != 0);
+    let leaving: Vec<_> = locked(&FREE).iter().filter_map(left_by).collect();
+    for (room, pid) in leaving {
+        while is_heard_of(pid) {}
+        let _is_the_same = room.facts.pid.compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Relaxed);
+    }
 }
 
 impl brush_core::signals::StandIn for StandIn {
@@ -249,5 +270,31 @@ extern "C" fn stand(given: *const u8) -> ! {
     }
     loop {
         ask(libc::SYS_exit_group, [0]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One that stands for nothing any more is gone for everybody once [`let_go`] returns, one that was stopped too; one that is still needed stays.
+    #[test]
+    fn those_that_are_over_are_gone_and_the_others_stay() {
+        // @param one: one of them. @returns whether the system still knows its number.
+        let is_known = |one: i64| std::path::Path::new(&format!("/proc/{one}")).exists();
+        for round in 0..200 {
+            let made: Vec<_> = (0..8).map(|_| StandIn::start().expect("a process can be started")).collect();
+            let kept = StandIn::start().expect("a process can be started");
+            let ids: Vec<_> = made.iter().map(StandIn::id).collect();
+            if round % 4 == 0 {
+                // SAFETY: plain numbers, of a child of this process.
+                unsafe { libc::kill(i32::try_from(ids[0]).unwrap(), libc::SIGSTOP) };
+            }
+            drop(made);
+            let_go();
+            let left: Vec<_> = ids.into_iter().filter(|&id| is_known(id)).collect();
+            assert!(left.is_empty(), "round {round}: {left:?}");
+            assert!(is_known(kept.id()), "round {round}");
+        }
     }
 }

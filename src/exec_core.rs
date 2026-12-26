@@ -128,6 +128,8 @@ fn others_running(others: &Others<'_>, spawner: &crate::spawner::ShellTaskSpawne
     if background_work(tokio::runtime::Handle::current().metrics().num_alive_tasks(), spawner) > 0 {
         return true;
     }
+    #[cfg(target_os = "linux")]
+    crate::stand_in::let_go();
     match others {
         Others::Check { is_any, .. } => is_any(),
         Others::OwnJob(baseline) => {
@@ -193,6 +195,10 @@ pub async fn run_one(
     }
     let background =
         u32::try_from(background_work(tokio::runtime::Handle::current().metrics().num_alive_tasks(), spawner)).unwrap_or(u32::MAX);
+    #[cfg(target_os = "linux")]
+    if matches!(others, Others::OwnJob(_)) {
+        crate::stand_in::let_go();
+    }
     CoreOutcome { exit, pipes_closed: pipes.all_closed(), background, note }
 }
 
