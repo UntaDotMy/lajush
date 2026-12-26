@@ -1369,6 +1369,20 @@ pub fn take_std_streams() -> io::Result<(File, File)> {
     Ok((input, output))
 }
 
+/// Starts a program and waits until Linux says that it is that one: a start returns a moment before the process has its new name and arguments. @param command: the program.
+#[cfg(test)]
+pub(crate) fn started(command: &mut Command) -> std::process::Child {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut child = command.spawn().unwrap();
+    let line = format!("/proc/{}/cmdline", child.id());
+    while std::fs::read(&line).unwrap().split(|&byte| byte == 0).next() != Some(command.get_program().as_bytes())
+        && child.try_wait().unwrap().is_none()
+    {
+        std::thread::yield_now();
+    }
+    child
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1448,7 +1462,7 @@ mod tests {
 
     #[test]
     fn processes_are_found_by_their_program() {
-        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let mut child = started(Command::new("sleep").arg("30"));
         let image = std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
         assert!(others_running(&image).unwrap());
         assert!(processes().unwrap().iter().any(|p| p.pid == child.id() && p.name == "sleep"));
