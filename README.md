@@ -135,7 +135,7 @@ lajush verify <attestation> <file>...     check that a release's files were buil
 lajush usage <transcript.jsonl>...        count a Claude Code session's tokens and calls
 ```
 
-The program is a `bash` too: under that name it takes `-c`, a script or standard input, and `bash -i` is a shell to work in, with prompts, history, job control and startup files ([bash.exe](docs/bash-exe.md)). The [command-line reference](docs/cli.md) has every option and exit status.
+The program can be a `bash` too, [if you ask for it](docs/bash-exe.md): under that name it takes `-c`, a script or standard input, and `bash -i` is a shell to work in, with prompts, history, job control and startup files. Your own `bash` and `sh` are left alone. The [command-line reference](docs/cli.md) has every option and exit status.
 
 ### From source
 

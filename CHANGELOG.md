@@ -10,6 +10,15 @@ published version.
   asked for `$BASHPID` in a pipeline or subshell was now and then, on a busy
   machine, said to have left background work running. The process that had stood
   for the subshell was on its way out, and is now waited for.
+- **Your own `bash` and `sh` stay yours.** Installing or updating lajush no longer
+  puts programs named `bash` and `sh` beside it on `PATH`, where they could stand
+  in front of the system's. Agents need none: in lajush both names are lajush
+  itself. Who wants lajush as their shell asks for it with one line
+  ([As `bash.exe`](docs/bash-exe.md)). Those that an earlier version put there
+  stay, as a tool may be set to use them; `rm ~/.local/bin/bash ~/.local/bin/sh`
+  takes them away (Windows: `bash.exe` and `sh.exe` in `%LOCALAPPDATA%\lajush\bin`).
+- **A symbolic link named `bash` or `sh`** to an installed lajush runs as that
+  shell. It printed lajush's own usage.
 
 ## 0.0.11 — 2026-12-26
 
