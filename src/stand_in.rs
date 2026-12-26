@@ -137,6 +137,16 @@ impl StandIn {
     }
 }
 
+/// Whether a signal has stopped a process that stands for a part of this one. To ask takes less time than to have it go on. @param pid: the process.
+fn is_stopped(pid: i32) -> bool {
+    // SAFETY: all zeros is a valid value, which the system fills in.
+    unsafe {
+        let mut told: libc::siginfo_t = std::mem::zeroed();
+        let options = libc::WSTOPPED | libc::WNOHANG | libc::WNOWAIT | libc::__WCLONE;
+        libc::waitid(libc::P_PID, pid.cast_unsigned(), &raw mut told, options) == 0 && told.si_pid() == pid
+    }
+}
+
 /// Has a process that stands for a part of this one end, one that a signal stopped too. @param facts: what it shares.
 fn end(facts: &Facts) {
     facts.is_over.store(true, Ordering::Release);
@@ -149,11 +159,12 @@ fn end(facts: &Facts) {
 
 /// Has all of them end, and returns once they are gone, so that none comes to this process's own parent, which would take it for work that goes on. This process is to do nothing any more.
 pub(crate) fn end_all() {
-    locked(&TAKEN).iter().for_each(|room| end(&room.facts));
-    if locked(&FREE).is_empty() && locked(&TAKEN).is_empty() {
-        return;
+    for room in locked(&FREE).iter().chain(locked(&TAKEN).iter()) {
+        if room.facts.is_there.load(Ordering::Acquire) != 0 {
+            end(&room.facts);
+        }
     }
-    // SAFETY: the status is not asked for. Only children whose end is told by another signal than that of a program are meant.
+    // SAFETY: the status is not asked for. One that has left its room may still be on its way out. Only children whose end is told by another signal than that of a program are meant.
     while unsafe { libc::waitpid(-1, null_mut(), libc::__WCLONE) } > 0
         || std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
     {}
@@ -174,7 +185,13 @@ impl brush_core::signals::StandIn for StandIn {
 
 impl Drop for StandIn {
     fn drop(&mut self) {
-        end(&self.0.facts);
+        let facts = &self.0.facts;
+        if is_stopped(facts.pid.load(Ordering::Acquire)) {
+            end(facts);
+        } else {
+            facts.is_over.store(true, Ordering::Release);
+            self.wake();
+        }
         locked(&TAKEN).retain(|room| !std::ptr::eq(*room, self.0));
         locked(&FREE).push_back(self.0);
     }
