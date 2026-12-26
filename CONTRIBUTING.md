@@ -44,7 +44,8 @@ Do not publish vulnerability details in a public issue before coordinated disclo
 A pull request that touches nothing but `docs/`, `site/`, `release-notes/` and
 the documents beside the README builds and tests no program. The `docs` job of
 the `ci` workflow checks that links and anchors lead somewhere
-(`python3 tools/check_docs.py`), that the install lines name the pinned release,
+(`python3 tools/check_docs.py`, which takes nothing between backticks for a
+link), that the install lines name the pinned release,
 and, if their pages are touched, that the lists of commands and clients are
 lajush's own. It takes a minute or two. One other file is enough for the whole
 run. After the merge `dev` is tested in full, as a release needs that.

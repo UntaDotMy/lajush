@@ -28,7 +28,7 @@ class CheckDocsTests(unittest.TestCase):
             good = ["docs/b.md", "docs/b.md#one-two--three", "docs/b.md#same-1", "#top", "https://example.com/x#y", "mailto:a@example.com",
                     "https://github.com/UntaDotMy/lajush/blob/dev/docs/b.md#same", "https://github.com/UntaDotMy/lajush/blob/v0.0.1/gone.md"]
             bad = ["docs/c.md", "docs/b.md#not-a-heading", "docs/b.md#same-2", "#gone", "../outside.md", "https://github.com/UntaDotMy/lajush/blob/dev/gone.md"]
-            (root / "a.md").write_text("# Top\n" + "".join(f"[`x`]({link})\n" for link in good + bad) + "`[x](code.md)`\n```\n[x](code.md)\n```\n[z]: none.md\n")
+            (root / "a.md").write_text("# Top\n" + "".join(f"[`x`]({link})\n" for link in good + bad) + "`[x](code.md)` and `one\n[x](code.md)`\n```\n[x](code.md)\n```\n[z]: none.md\n")
             found = docs.dead_links(root, ["a.md", "site.html"])
             self.assertEqual([line.split(": ")[1] for line in found], bad + ["none.md", "no.png"])
 
