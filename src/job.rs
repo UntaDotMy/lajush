@@ -359,6 +359,8 @@ const NAMED_PIPE_STATE: usize = 8;
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtQueryInformationFile(file: HANDLE, status: *mut [usize; 2], info: *mut core::ffi::c_void, length: u32, class: i32) -> i32;
+    /// Tells of a process. @param process: a handle. @param class: what is asked for. @param info: gets it. @param length: how much room that has. @param needed: gets how much it takes.
+    fn NtQueryInformationProcess(process: HANDLE, class: i32, info: *mut core::ffi::c_void, length: u32, needed: *mut u32) -> i32;
     /// Tells of the volume that a file is on. @param file: a handle. @param status: gets how it went. @param info: gets what is asked for. @param length: how much room that has. @param class: what is asked for.
     fn NtQueryVolumeInformationFile(file: HANDLE, status: *mut [usize; 2], info: *mut core::ffi::c_void, length: u32, class: i32) -> i32;
 }
@@ -534,6 +536,55 @@ pub fn processes() -> io::Result<Vec<ProcessEntry>> {
     // SAFETY: the snapshot is open and closed once.
     unsafe { CloseHandle(snapshot) };
     Ok(out)
+}
+
+/// `ProcessCommandLineInformation` in `PROCESSINFOCLASS`: a `UNICODE_STRING`, with the text that it points to after it.
+const PROCESS_COMMAND_LINE_INFORMATION: i32 = 60;
+
+/// A process's first argument, after the program's name. @param pid: the process.
+pub fn first_argument(pid: u32) -> Option<String> {
+    first_of_line(&command_line(pid)?)
+}
+
+/// @param line: a command line. @returns its first argument, without the quotes around it.
+fn first_of_line(line: &str) -> Option<String> {
+    let line = line.trim_start();
+    let after = match line.strip_prefix('"') {
+        Some(rest) => rest.split_once('"')?.1,
+        None => line.split_once([' ', '\t'])?.1,
+    };
+    let after = after.trim_start();
+    let first = match after.strip_prefix('"') {
+        Some(rest) => rest.split('"').next(),
+        None => after.split([' ', '\t']).next(),
+    };
+    first.filter(|first| !first.is_empty()).map(str::to_owned)
+}
+
+/// The command line that a process was started with, in room for the longest that Windows takes. @param pid: the process.
+fn command_line(pid: u32) -> Option<String> {
+    // SAFETY: plain arguments; a null result is checked.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut info = vec![0u64; 8200];
+    let mut len = 0;
+    let room = (info.len() * size_of::<u64>()) as u32;
+    // SAFETY: the process is open, and `info` has as much room as the call is told.
+    let status =
+        unsafe { NtQueryInformationProcess(process, PROCESS_COMMAND_LINE_INFORMATION, info.as_mut_ptr().cast(), room, &raw mut len) };
+    // SAFETY: the handle is open and closed once.
+    unsafe { CloseHandle(process) };
+    if status < 0 {
+        return None;
+    }
+    let bytes = usize::from(info[0] as u16);
+    let start = size_of::<usize>() * 2;
+    // SAFETY: the text follows the two words of the `UNICODE_STRING` in `info`, and is `bytes` long, which the room is checked for.
+    let text = (start + bytes <= info.len() * size_of::<u64>())
+        .then(|| unsafe { std::slice::from_raw_parts(info.as_ptr().cast::<u8>().add(start).cast::<u16>(), bytes / 2) })?;
+    Some(String::from_utf16_lossy(text))
 }
 
 /// The file name of process `pid`'s program (`conhost.exe`), if it can

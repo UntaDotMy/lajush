@@ -233,6 +233,8 @@ struct DenyTool {
     /// Where it says so there: an item of a list, or a block.
     format: Format,
     doc: &'static str,
+    /// What the client's program has in its name, if a denial also takes the tool from sessions that run already: it waits for those without lajush's tools to end.
+    waits_for: Option<&'static str>,
 }
 
 /// The program's file name uninstall knows a hook by: `lajush.exe` on
@@ -462,7 +464,7 @@ macro_rules! denied {
         fn ours(item: &Json) -> bool {
             item == $tool
         }
-        DenyTool { tool: $tool, at: None, format: Format::Hook(&$path, ours, "{\n}\n"), doc: $doc }
+        DenyTool { tool: $tool, at: None, format: Format::Hook(&$path, ours, "{\n}\n"), doc: $doc, waits_for: None }
     }};
 }
 
@@ -475,8 +477,11 @@ denyMessage = "Shell commands go through the lajush MCP server here: use its `ru
 
 /// Claude Code's own shell tools, denied whole.
 const CLAUDE_DENY: &[DenyTool] = &[
-    denied!("Bash" in ["permissions", "deny"], "https://code.claude.com/docs/en/permissions"),
-    denied!("PowerShell" in ["permissions", "deny"], "https://code.claude.com/docs/en/permissions"),
+    DenyTool { waits_for: Some("claude"), ..denied!("Bash" in ["permissions", "deny"], "https://code.claude.com/docs/en/permissions") },
+    DenyTool {
+        waits_for: Some("claude"),
+        ..denied!("PowerShell" in ["permissions", "deny"], "https://code.claude.com/docs/en/permissions")
+    },
 ];
 
 /// @param exe: this program's path. @returns OpenCode's server entry, which Kilo Code reads too; `timeout` covers tool calls.
@@ -892,6 +897,7 @@ const CLIENTS: &[Client] = &[
                 at: Some(file_at!(gemini / "policies" / "lajush.toml")),
                 format: Format::TomlBlock(GEMINI_POLICY),
                 doc: "https://geminicli.com/docs/reference/policy-engine/",
+                waits_for: None,
             }],
         }),
     },
@@ -1430,15 +1436,15 @@ fn hook(
         Action::Install => {
             let mut done = hook_edit();
             if done.is_ok() {
-                // Each goes in first in the list: last first, to keep their order.
-                for denied in hook.deny.iter().rev() {
-                    join(&mut done, deny_edit(&file, denied, places, action, dry));
-                }
+                join(&mut done, deny_all(hook, &file, places, dry));
             }
             done
         }
         // The hook last: its edit settles that copy, once the denials are out.
         Action::Uninstall => {
+            if !dry {
+                let _ = std::fs::remove_file(beside(&file, WAITING));
+            }
             let mut denials = told(String::new());
             for denied in hook.deny {
                 join(&mut denials, deny_edit(&file, denied, places, action, dry));
@@ -1458,10 +1464,93 @@ fn hook(
     Some(done)
 }
 
+/// What the name of the file beside a client's settings ends in that lists the programs its denials wait for, a process ID and when it started on each line.
+const WAITING: &str = ".lajush-waiting";
+
+/// Takes the client's own shell tools out of its tool list (the last goes in first, to keep their order), or notes which of its open programs have to end first.
+/// @param hook: the client's. @param file: the hook's file. @param places: the folders. @param dry: only say it.
+fn deny_all(hook: &Hook, file: &Path, places: &Places, dry: bool) -> Result<Done, String> {
+    let waiting = beside(file, WAITING);
+    let text = read(file)?.unwrap_or_default();
+    let open = match hook.deny.iter().find_map(|denied| denied.waits_for) {
+        Some(name) if !hook.deny.iter().all(|denied| has_entry(denied.format, &text).unwrap_or(false)) => {
+            crate::client_process::without_tools(name, &places.profile, |pid| uses(pid, file, places))
+        }
+        _ => Vec::new(),
+    };
+    if !open.is_empty() {
+        let tools: Vec<&str> = hook.deny.iter().map(|denied| denied.tool).collect();
+        let pids: Vec<String> = open.iter().map(|(pid, _)| pid.to_string()).collect();
+        let (tools, pids) = (tools.join(" and "), pids.join(", "));
+        let said = format!(
+            "its open programs without lajush (process {pids}) keep {tools}; once they have ended, lajush takes the tools out of the list"
+        );
+        if dry {
+            return told(format!("would wait: {said}"));
+        }
+        let lines: String = open.iter().map(|(pid, start)| format!("{pid} {start}\n")).collect();
+        let old = read(&waiting)?;
+        replace(&waiting, old.as_deref(), Some(&lines))?;
+        return Ok(Done(said, true));
+    }
+    let mut done = told(String::new());
+    for denied in hook.deny.iter().rev() {
+        join(&mut done, deny_edit(file, denied, places, Action::Install, dry));
+    }
+    if done.is_ok() && !dry {
+        let _ = std::fs::remove_file(waiting);
+    }
+    done
+}
+
+/// Whether a process reads the settings that a file holds. On Windows its variables cannot be asked for, and it counts as one that does.
+/// @param pid: the process. @param file: the settings. @param places: the folders.
+fn uses(pid: u32, file: &Path, places: &Places) -> bool {
+    let Ok(variables) = std::fs::read(format!("/proc/{pid}/environ")) else { return true };
+    // @param name: a variable.
+    let value = |name: &str| {
+        let mut all = variables.split(|&byte| byte == 0);
+        all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"=")).map(|value| String::from_utf8_lossy(value).into_owned())
+    };
+    let home = value("HOME").map_or_else(|| places.profile.clone(), PathBuf::from);
+    let folder = value("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()).map_or_else(|| home.join(".claude"), PathBuf::from);
+    // @param folder: with links in its path or without.
+    let real = |folder: &Path| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
+    file.parent().is_some_and(|parent| real(parent) == real(&folder))
+}
+
+/// At a server's start: takes the shell tools that still wait out of their clients' lists, once every program that they waited for has ended, unless the hook or the server was taken out by hand. Says nothing: the next server tries what fails here.
+pub fn settle() {
+    let Ok(places) = Places::from_env(env_var) else { return };
+    for client in CLIENTS {
+        let Some(hook) = client.hook.as_ref().filter(|hook| hook.deny.iter().any(|denied| denied.waits_for.is_some())) else { continue };
+        let Ok((file, _)) = (hook.at)(&places) else { continue };
+        let waiting = beside(&file, WAITING);
+        let Ok(Some(lines)) = read(&waiting) else { continue };
+        // @param line: a process and when it started.
+        let runs = |line: &str| {
+            let (pid, start) = line.split_once(' ')?;
+            Some(crate::job::process_start_time(pid.parse().ok()?)? == start.parse::<u64>().ok()?)
+        };
+        if lines.lines().any(|line| runs(line) == Some(true)) {
+            continue;
+        }
+        let hooked = matches!(read(&file), Ok(Some(text)) if has_entry(hook.format, &text).unwrap_or(false));
+        if hooked && server_on_disk(client, &places) {
+            for denied in hook.deny.iter().rev() {
+                if deny_edit(&file, denied, &places, Action::Install, false).is_err() {
+                    return;
+                }
+            }
+        }
+        let _ = std::fs::remove_file(waiting);
+    }
+}
+
 /// @param hook_file: the hook's file. @param denied: the tool to leave out. @param places: the folders. @param action: in or out.
 /// @param dry: only say it. Uninstall leaves a denial the file had before install.
 fn deny_edit(hook_file: &Path, denied: &DenyTool, places: &Places, action: Action, dry: bool) -> Result<Done, String> {
-    let &DenyTool { tool, at, format, doc } = denied;
+    let &DenyTool { tool, at, format, doc, .. } = denied;
     let file = match at {
         Some(at) => at(places)?.0,
         None => hook_file.to_owned(),

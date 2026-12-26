@@ -1,6 +1,5 @@
-//! `lajush hook <client>`: run by the hook lajush install puts in a client,
-//! before the client's own shell tool runs. It denies the call, in the form
-//! that client reads, and tells the agent to use lajush's tools instead.
+//! `lajush hook <client>`: run by the hook lajush install puts in a client, before the client's own shell tool runs. It denies the call, in the form that client reads, and
+//! tells the agent to use lajush's tools instead. A client that was open before lajush came has no tool but its own shell until it starts again: there the call goes through.
 
 use std::io::{IsTerminal, Read, Write};
 use std::sync::mpsc;
@@ -92,6 +91,9 @@ pub fn main(args: &[&str]) -> u8 {
     // Drain what the client sends, so it is never left writing to a closed
     // pipe — but only within the grace period, never to EOF.
     let _ = drain_stdin();
+    if !crate::client_process::tools_are_there() {
+        return 0;
+    }
     let out = match deny {
         Deny::Exit2 => {
             eprintln!("{REASON}");

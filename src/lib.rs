@@ -19,6 +19,7 @@ pub mod chmod;
 #[cfg(all(target_arch = "aarch64", target_env = "musl"))]
 mod clear_cache;
 pub mod cli;
+pub mod client_process;
 mod clock;
 pub mod cmp;
 pub mod column;

@@ -105,6 +105,7 @@ fn command() -> u8 {
             if let Some(code) = lajush::update::at_server_start(&args) {
                 end(code);
             }
+            lajush::install::settle();
             end_now(lajush::mcp::main())
         }
         ["mcp", "--help"] => lajush::cli::print_stdout_line("lajush", lajush::mcp::MCP_HELP),

@@ -20,11 +20,22 @@ fn copy_program(to: &Path) {
     std::fs::hard_link(EXE, to).unwrap();
 }
 
+/// Runs an MCP server for this process, which stands for a client that has lajush's tools: its hook denies then. It ends with this process.
+fn with_tools() {
+    static SERVER: std::sync::OnceLock<std::process::Child> = std::sync::OnceLock::new();
+    SERVER.get_or_init(|| {
+        let mut server = Command::new(EXE);
+        server.arg("mcp").env("HOME", env!("CARGO_TARGET_TMPDIR")).env("USERPROFILE", env!("CARGO_TARGET_TMPDIR"));
+        server.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap()
+    });
+}
+
 /// What a client sends a hook before a shell call (Claude Code's shape).
 const EVENT: &str = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
 
 /// @param args: after `lajush hook`. A client with no hook is answered without its payload, so the pipe may close first.
 fn hook(args: &[&str]) -> Output {
+    with_tools();
     let mut child =
         Command::new(EXE).arg("hook").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     if let Err(e) = child.stdin.take().unwrap().write_all(EVENT.as_bytes()) {
@@ -167,9 +178,10 @@ fn a_missing_client_is_told_before_stdin_ends() {
     assert!(line.contains("expected one client id"), "{line}");
 }
 
-/// Starts `command` with the event on stdin and waits up to a minute: its
-/// exit status, stdout and stderr, or why there are none.
+/// Starts a command with the event on stdin and waits up to a minute: its exit status, stdout and stderr, or why there are none.
+/// @param command: the command.
 fn shell(mut command: Command) -> Result<Output, String> {
+    with_tools();
     let mut child =
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("not started: {e}"))?;
     // A shell that exits before reading its input is reported by its output.
@@ -314,6 +326,7 @@ fn a_hook_with_no_client_exits_while_stdin_is_open() {
 #[test]
 fn a_hook_for_a_known_client_denies_and_exits_while_stdin_is_open() {
     use std::io::BufRead;
+    with_tools();
     let mut child =
         Command::new(EXE).arg("hook").arg("grok").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
