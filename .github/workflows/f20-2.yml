@@ -62,7 +62,25 @@ env:
   CARGO_BUILD_WARNINGS: deny
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only_docs: ${{ steps.look.outputs.only_docs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: See whether documentation alone is changed
+        id: look
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD | tee changed.txt
+          echo "only_docs=$(python3 tools/check_docs.py --only < changed.txt)" >> "$GITHUB_OUTPUT"
   windows-startup:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.only_docs != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

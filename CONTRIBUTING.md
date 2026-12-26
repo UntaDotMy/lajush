@@ -39,6 +39,16 @@ advisory at server level until a repository ruleset requires it
 
 Do not publish vulnerability details in a public issue before coordinated disclosure. Follow `SECURITY.md`.
 
+## Changes to the documentation alone
+
+A pull request that touches nothing but `docs/`, `site/`, `release-notes/` and
+the documents beside the README builds and tests no program. The `docs` job of
+the `ci` workflow checks that links and anchors lead somewhere
+(`python3 tools/check_docs.py`), that the install lines name the pinned release,
+and, if their pages are touched, that the lists of commands and clients are
+lajush's own. It takes a minute or two. One other file is enough for the whole
+run. After the merge `dev` is tested in full, as a release needs that.
+
 ## Build and test
 
 The supported toolchain is Rust 1.99.0. Build with `cargo build --release`. A C compiler is needed too, for PCRE2 (`rg -P` and `grep -P`): on Windows the one in the Visual Studio Build Tools, which Rust's linker comes from. `.cargo/config.toml` has PCRE2 built from the source its crate carries, for a system's `libpcre2` may be older and would have to be there to run lajush; the `oracle` workflow builds ripgrep and GNU grep with the same.
