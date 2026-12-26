@@ -6,6 +6,10 @@ published version.
 
 ## Unreleased
 
+## 0.0.12 — 2026-12-26
+
+[The release notes](release-notes/v0.0.12.md) have more on each.
+
 - **Linux, a command run in a worker process** (`LAJUSH_FORCE_WORKER=1`): one that
   asked for `$BASHPID` in a pipeline or subshell was now and then, on a busy
   machine, said to have left background work running. The process that had stood
@@ -17,6 +21,12 @@ published version.
   ([As `bash.exe`](docs/bash-exe.md)). Those that an earlier version put there
   stay, as a tool may be set to use them; `rm ~/.local/bin/bash ~/.local/bin/sh`
   takes them away (Windows: `bash.exe` and `sh.exe` in `%LOCALAPPDATA%\lajush\bin`).
+- **No session is left without a shell.** `lajush install` took the client's own
+  shell from sessions that were already open, while lajush's tools came only once
+  they were restarted. Now lajush's hook denies that shell only in a client that a
+  lajush server runs for, and Claude Code's `permissions.deny` is filled in only
+  once the sessions that were open at install have ended. The same holds when the
+  server is turned off or fails: the hook lets the client's own shell through.
 - **A symbolic link named `bash` or `sh`** to an installed lajush runs as that
   shell. It printed lajush's own usage.
 

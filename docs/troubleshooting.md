@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Status: current for v0.0.11
+Status: current for v0.0.12
 Owner role: Documentation
 Review date: 22 December 2026
 
@@ -15,6 +15,7 @@ Review date: 22 December 2026
 | `cannot move … aside`, "being used by another process" (Windows) | Whether a virus scanner reads the new program; v0.0.10 gives up at once | Run the installer or `lajush install` again. Later versions wait up to ten seconds for the file to come free. |
 | Searches are quick on one drive and slower on another (Windows) | `fsutil usn queryjournal D:` as an administrator | A drive whose change journal is not active is searched file by file each time. `fsutil usn createjournal m=33554432 a=8388608 D:` as an administrator turns it on for good; the next search but one is as quick as on `C:`. |
 | Client does not see lajush | Client restart state and dry-run output | Run client installation dry run, review changes, apply configuration and restart the client. |
+| The client's own shell tool is still there after install | `lajush install` again: it names the open programs that it waits for; the file `~/.claude/settings.json.lajush-waiting` | Restart the client. Its own shell is closed once lajush's tools are there, and leaves Claude Code's tool list once no session from before the install runs. |
 | A call says that lajush was `killed or crashed while this ran` | A program sent a signal to `$$` or `$PPID`, or the core crashed | Go on: the next call runs in a new core, without the variables and background jobs of the old one. In v0.0.10 the session ended, also for a script's `kill 0`; update. |
 | CPU remains busy after timeout | The version: in v0.0.10 any busy command that runs inside lajush goes on; a later one stops | End the core process if necessary; report the command if the version is later. |
 | Background process remains | Whether it detached itself (`setsid`, a daemon) and the server still runs; in v0.0.10 also any program whose parent had ended, any of a server that is asked over HTTP, and any of a server that was killed with `KILL` | End the server, which ends what its commands started, or the program itself; report the process ancestry and platform if it outlives a server that ended. |

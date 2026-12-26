@@ -1333,6 +1333,15 @@ pub fn processes() -> io::Result<Vec<ProcessEntry>> {
         .collect())
 }
 
+/// A process's first argument, after the program's name. @param pid: the process.
+pub fn first_argument(pid: u32) -> Option<String> {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    line.split(|&byte| byte == 0)
+        .nth(1)
+        .filter(|argument| !argument.is_empty())
+        .map(|argument| String::from_utf8_lossy(argument).into_owned())
+}
+
 /// A copy of this process's standard input that programs started later
 /// inherit, and its number: for a worker to pass on to its commands (see
 /// [`crate::worker::STDIN_VAR`]). Closed when the file is dropped.

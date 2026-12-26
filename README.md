@@ -63,8 +63,8 @@ Install lajush (https://github.com/UntaDotMy/lajush) on this Windows PC:
 1. Find the newest release: the first entry of https://api.github.com/repos/UntaDotMy/lajush/releases (prereleases count).
 2. Download its lajush.exe and SHA256SUMS into C:\tools\lajush (make the folder). lajush stays there: install writes this path into every client.
 3. Check lajush.exe's SHA-256 against SHA256SUMS. Stop if it does not match.
-4. Run `C:\tools\lajush\lajush.exe install --dry-run`, show me its output, and wait for my OK. Warn me that other open agent sessions lose their own shell tool until they are restarted.
-5. Run `C:\tools\lajush\lajush.exe install` as your last shell command: after it, your own shell tool may be denied. Do not work around that.
+4. Run `C:\tools\lajush\lajush.exe install --dry-run`, show me its output, and wait for my OK.
+5. Run `C:\tools\lajush\lajush.exe install`. Agent sessions that are open now keep their own shell until they are restarted.
 6. Tell me to restart my agent clients, and, if Codex was changed, to trust the lajush hook in /hooks.
 ```
 

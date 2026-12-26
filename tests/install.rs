@@ -509,6 +509,16 @@ fn codex_says_when_an_override_file_hides_the_rule() {
     assert!(text(&out.stdout).contains("AGENTS.override.md"), "{}", text(&out.stdout));
 }
 
+/// Runs an MCP server for this process, which stands for a client that has lajush's tools: its hook denies then. It ends with this process.
+fn with_tools() {
+    static SERVER: std::sync::OnceLock<std::process::Child> = std::sync::OnceLock::new();
+    SERVER.get_or_init(|| {
+        let mut server = Command::new(EXE);
+        server.arg("mcp").env("HOME", env!("CARGO_TARGET_TMPDIR")).env("USERPROFILE", env!("CARGO_TARGET_TMPDIR"));
+        server.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap()
+    });
+}
+
 /// The group lajush's hook puts in Claude Code's `PreToolUse` list.
 fn claude_hook(exe: &str) -> Value {
     json!({"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": exe, "args": ["hook", "claude-code"]}]})
@@ -537,6 +547,7 @@ fn the_claude_code_hook_goes_in_beside_its_readers_in_one_run_and_comes_out_byte
     // What the entry runs is `lajush hook` for this client, which denies the call.
     let entry = &groups[0]["hooks"][0];
     let args: Vec<&str> = entry["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    with_tools();
     let denied = Command::new(entry["command"].as_str().unwrap()).args(&args).stdin(std::process::Stdio::null()).output().unwrap();
     assert_eq!(denied.status.code(), Some(2), "{}", text(&denied.stderr));
     let installed = tree(&home);
@@ -698,6 +709,7 @@ fn the_cursor_hook_goes_in_and_comes_out_byte_for_byte_with_or_without_a_file() 
     assert_eq!(line, hook_line(EXE, "cursor"));
     // Run through PowerShell, as Cursor runs hooks on Windows (elsewhere a
     // POSIX shell), the line denies the call.
+    with_tools();
     #[cfg(windows)]
     let denied = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &line]).output().unwrap();
     #[cfg(unix)]
@@ -796,8 +808,9 @@ fn grok_hook(home: &Path) -> PathBuf {
     home.join(".grok").join("hooks").join("lajush.json")
 }
 
-/// Runs a hook command line with no shell and nothing on stdin; its stdout as JSON.
+/// Runs a hook command line with no shell and nothing on stdin; its stdout as JSON. @param line: the command line.
 fn run_line(line: &str) -> Value {
+    with_tools();
     let mut words = line.split(' ');
     let out = Command::new(words.next().unwrap()).args(words).output().unwrap();
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{line}: {e}: {}", text(&out.stdout)))
@@ -1040,6 +1053,7 @@ fn the_zcode_hook_shares_the_servers_file_and_both_come_out_byte_for_byte() {
     assert_eq!(hook["type"], "process");
     assert_eq!(hook["enabled"], true);
     assert_eq!(hook["args"], serde_json::json!(["hook", "zcode"]));
+    with_tools();
     let ran = std::process::Command::new(hook["command"].as_str().unwrap())
         .args(["hook", "zcode"])
         .stdin(std::process::Stdio::null())
@@ -1388,6 +1402,7 @@ fn run_hook(hook: &Value) -> Value {
     if hook["args"].is_null() {
         return run_line(hook["command"].as_str().unwrap());
     }
+    with_tools();
     let program = if hook["exec"].is_null() { &hook["command"] } else { &hook["exec"] };
     let mut command = Command::new(program.as_str().unwrap());
     for arg in hook["args"].as_array().unwrap() {
