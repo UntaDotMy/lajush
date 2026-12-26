@@ -25,8 +25,10 @@ published version.
   shell from sessions that were already open, while lajush's tools came only once
   they were restarted. Now lajush's hook denies that shell only in a client that a
   lajush server runs for, and Claude Code's `permissions.deny` is filled in only
-  once the sessions that were open at install have ended. The same holds when the
-  server is turned off or fails: the hook lets the client's own shell through.
+  once the sessions that were open at install have ended. Where a client has
+  only the hook, its own shell is also there again when the server is turned off
+  or fails. Claude Code, Qwen Code and Gemini CLI have it out of their tool list
+  for as long as lajush is installed; `lajush uninstall` gives it back.
 - **A symbolic link named `bash` or `sh`** to an installed lajush runs as that
   shell. It printed lajush's own usage.
 
