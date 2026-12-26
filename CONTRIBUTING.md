@@ -63,6 +63,9 @@ A test that limits how long some work takes measures the processor time of its
 own thread with `job::own_time_used`, not the time on the clock, which passes
 for others too. A test that waits for a thread or a process it has just started
 gives it a minute, not the few milliseconds that lajush itself would wait.
+A script that is compared with bash has one answer in bash, on a busy machine
+too: which of two jobs ends first is for the script to say, with a file that they
+wait for.
 
 What the GNU tools, jq, ripgrep and fd answer is recorded in `tests/oracle/`: a
 question per line in `TOOL.probes`, the answers in `TOOL.json`. The `oracle`

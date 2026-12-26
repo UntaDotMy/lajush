@@ -5205,6 +5205,7 @@ fn job_commands_answer_as_bash_does() {
     let disown = "disown: usage: disown [-h] [-ar] [jobspec ... | pid ...]\n";
     let wait = "wait: usage: wait [-fn] [-p var] [id ...]\n";
     let spin = "spin() { s=${EPOCHREALTIME/./}; while ((${EPOCHREALTIME/./} - s < 500000)); do :; done; }; ";
+    let held = "held() { until [ -e $1 ]; do :; done; exit $2; }; ";
     let three = "[1]+  Exit 3                  ( exit 3 )\n";
     let first = "[1]-  Running                 sleep 5 &\n";
     let second = "[2]+  Running                 sleep 6 &\n";
@@ -5232,13 +5233,13 @@ fn job_commands_answer_as_bash_does() {
             String::new(),
         ),
         (
-            format!("{spin}sleep 5 & (exit 3) & spin; jobs %%; jobs %%; jobs -n"),
-            "[2]+  Exit 3                  ( exit 3 )\n[1]+  Running                 sleep 5 &\n".into(),
+            format!("{spin}{held}sleep 5 & held go 3 & : > go; spin; jobs %%; jobs %%; jobs -n"),
+            "[2]+  Exit 3                  held go 3\n[1]+  Running                 sleep 5 &\n".into(),
             String::new(),
         ),
         (
-            format!("{spin}(exit 3) & (exit 4) & spin; jobs"),
-            "[1]-  Exit 3                  ( exit 3 )\n[2]+  Exit 4                  ( exit 4 )\n".into(),
+            format!("{spin}{held}held both 3 & held both 4 & : > both; spin; jobs"),
+            "[1]-  Exit 3                  held both 3\n[2]+  Exit 4                  held both 4\n".into(),
             String::new(),
         ),
         ("(exit 3) & wait %1; echo $?; wait %1; echo $?".into(), "3\n127\n".into(), "wait: %1: no such job\n".into()),
