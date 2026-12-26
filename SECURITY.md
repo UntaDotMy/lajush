@@ -6,7 +6,7 @@ Review date: 24 December 2026
 
 ## Supported versions
 
-Security fixes are provided for the current release line, v0.0.11 at the review date above. Older releases are not supported and should be upgraded unless a documented rollback is required for incident recovery.
+Security fixes are provided for the current release line, v0.0.12 at the review date above. Older releases are not supported and should be upgraded unless a documented rollback is required for incident recovery.
 
 ## Reporting a vulnerability
 

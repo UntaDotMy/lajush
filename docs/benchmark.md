@@ -1,6 +1,6 @@
 # Benchmark
 
-Status: current for v0.0.11
+Status: current for v0.0.12
 Owner role: Documentation
 Review date: 25 December 2026
 
@@ -81,6 +81,37 @@ Review date: 25 December 2026
 | a file is deleted | 7 of 7 | 7 of 7 | 7 of 7 |
 | a file is renamed and another takes its name | 7 of 7 | 7 of 7 | 7 of 7 |
 | a program writes to the log that it has open | 7 of 7 | 7 of 7 | 7 of 7 |
+
+## v0.0.12 against v0.0.11 and the native programs
+
+As in the next section, on the same machine, in two runs of 9 rounds: for the second the two versions changed places, as whichever server is asked first is up to a tenth slower in small commands. Each number is the mean of the medians of both runs, in milliseconds. v0.0.12 changes nothing that these commands run through, and is as fast as v0.0.11.
+
+| | lajush 0.0.12 | lajush 0.0.11 | native |
+|---|---:|---:|---:|
+| `grep -rn needle src` | **6.0** | 6.1 | 18 |
+| `grep -rn TODO src` | **6.7** | 6.8 | 16 |
+| `find /usr/share -name '*.txt'` | **12** | 12 | 34 |
+| `du -sh /usr/lib` | **12** | 12 | 33 |
+| `ls -lR src` | **5.6** | 5.9 | 11 |
+| `wc -l src/*/*` | **16** | 15 | 31 |
+| `sort -n`, 400,000 lines | **29** | 28 | 82 |
+| `sort`, a log of 13 MB | **44** | 43 | 84 |
+| `awk '{c[$7]++}'`, 200,000 lines | **32** | 32 | 44 |
+| `sed 's/GET/PUT/'`, 200,000 lines | **16** | 16 | 102 |
+| `cut -d' ' -f7 \| sort \| uniq -c` | **37** | 37 | 82 |
+| `jq -c .`, 1.2 MB | **16** | 17 | 51 |
+| `sha256sum`, 20 MB | **16** | 16 | 18 |
+| `gzip -c`, 16 MB | **85** | 83 | 275 |
+| `tar czf`, 2,000 files | **177** | 186 | 570 |
+| `xz -1 -c`, 13 MB | **208** | 214 | 577 |
+| a loop of 200,000 steps ¹ | **84** | 92 | 353 |
+| `while read`, 20,000 lines | **69** | 68 | 286 |
+| `xargs -n1 basename`, 1,000 names | **6.2** | 6.5 | 1,306 |
+| 200 `$(expr …)` | **16** | 16 | 310 |
+| 300 programs started one by one | **342** | 342 | 350 |
+| 500 jobs with `&` and `wait` | **34** | 35 | 60 |
+
+¹ The median over 12 servers of each version, 9 rounds each: one server takes 71 to 109 ms for it, whichever version it is.
 
 ## v0.0.11 against v0.0.10 and the native programs
 

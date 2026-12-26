@@ -1,6 +1,6 @@
 # In agent clients
 
-Status: current for v0.0.11; † marks what is new in it
+Status: current for v0.0.12; † marks what came with v0.0.11
 Owner role: Documentation
 Review date: 22 December 2026
 

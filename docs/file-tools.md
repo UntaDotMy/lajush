@@ -1,6 +1,6 @@
 # File tools, archives and small commands
 
-Status: current for v0.0.11
+Status: current for v0.0.12
 Owner role: Documentation
 Review date: 23 December 2026
 

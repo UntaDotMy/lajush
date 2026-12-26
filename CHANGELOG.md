@@ -6,6 +6,10 @@ published version.
 
 ## Unreleased
 
+## 0.0.12 — 2026-12-26
+
+[The release notes](release-notes/v0.0.12.md) have more on each.
+
 - **Linux, a command run in a worker process** (`LAJUSH_FORCE_WORKER=1`): one that
   asked for `$BASHPID` in a pipeline or subshell was now and then, on a busy
   machine, said to have left background work running. The process that had stood

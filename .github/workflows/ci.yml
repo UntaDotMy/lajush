@@ -220,25 +220,25 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-
-      - name: Build the old version (v0.0.10, release lane), without --locked as the lock names the version
+      - name: Build the old version (v0.0.11, release lane), without --locked as the lock names the version
         env:
           LAJUSH_LANE: release
           LAJUSH_COMMIT: "1111111111111111111111111111111111111111"
         run: |
-          sed -i 's/^version = "0.0.11"/version = "0.0.10"/' Cargo.toml
-          grep -m1 '^version = "0.0.10"' Cargo.toml
+          sed -i 's/^version = "0.0.12"/version = "0.0.11"/' Cargo.toml
+          grep -m1 '^version = "0.0.11"' Cargo.toml
           cargo build
       - name: Keep the old binary
         run: |
           mkdir -p shim-old
           cp target/debug/lajush.exe shim-old/lajush.exe 2>/dev/null || cp "target/$CARGO_BUILD_TARGET/debug/lajush" shim-old/lajush
-      - name: Build the new version (v0.0.11, release lane), lajush alone anew, as cargo does not watch LAJUSH_*
+      - name: Build the new version (v0.0.12, release lane), lajush alone anew, as cargo does not watch LAJUSH_*
         env:
           LAJUSH_LANE: release
           LAJUSH_COMMIT: "2222222222222222222222222222222222222222"
         run: |
-          sed -i 's/^version = "0.0.10"/version = "0.0.11"/' Cargo.toml
-          grep -m1 '^version = "0.0.11"' Cargo.toml
+          sed -i 's/^version = "0.0.11"/version = "0.0.12"/' Cargo.toml
+          grep -m1 '^version = "0.0.12"' Cargo.toml
           cargo clean -p lajush
           cargo build
       - name: Keep the new binary
@@ -252,7 +252,7 @@ jobs:
           new=shim-new/lajush; [ -f "$new.exe" ] && new="$new.exe"
           python3 e2e-sandbox/phase2_test.py \
             --old-bin "$old" --new-bin "$new" \
-            --old-tag v0.0.10 --new-tag v0.0.11 \
+            --old-tag v0.0.11 --new-tag v0.0.12 \
             --old-commit 1111111 --new-commit 2222222 2>&1 | tee shim-e2e.log
           code="${PIPESTATUS[0]}"
           test "$code" -eq 0
@@ -261,7 +261,7 @@ jobs:
         run: |
           {
             echo "## Phase 2 shim e2e (${{ matrix.os }})"
-            echo "Old build: v0.0.10 (release, 1111111). New build: v0.0.11 (release, 2222222)."
+            echo "Old build: v0.0.11 (release, 1111111). New build: v0.0.12 (release, 2222222)."
             echo "Driver: e2e-sandbox/phase2_test.py (install/migrate, corrupt refusal, relay pickup, rollback, uninstall)."
             echo "Result: ${{ steps.shim_e2e.outcome }}"
             echo '```'
