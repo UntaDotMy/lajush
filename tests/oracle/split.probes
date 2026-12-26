@@ -111,3 +111,4 @@ seq 1000 | split -l 400 --filter='cksum'
 split -l 4 words.txt sub/; echo $?; cat sub/ab; rm sub/aa sub/ab
 split -l 4 words.txt sub; echo $?; cat subab; rm subaa subab
 seq 1000 | split -l 400 --filter='head -n 1; echo $FILE'
+split a:b

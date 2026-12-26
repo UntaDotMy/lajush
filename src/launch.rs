@@ -25,6 +25,9 @@ const PIPE: i32 = 13;
 
 /// The bytes GNU leaves free in the system's own limit for a command line.
 const HEADROOM: usize = 2048;
+/// What Linux takes for a command line however small the stack may be.
+#[cfg(unix)]
+const LEAST_ROOM: usize = 128 * 1024;
 /// Windows takes 32,767 characters for a command line, the program's path included.
 pub(crate) const WINDOWS_LINE: usize = 32_000;
 
@@ -43,11 +46,11 @@ pub(crate) enum Ended {
     Busy(String),
 }
 
-/// Whether a command of this name is a process of its own: a program, or a built-in that lajush starts itself again for.
+/// Whether a command of this name is a process of its own where it matters: a program, or a built-in that lajush starts one for.
 /// @param shell: the shell that would run it. @param name: the command.
 pub(crate) fn is_process<SE: ShellExtensions>(shell: &Shell<SE>, name: &str) -> bool {
     let builtin = shell.builtins().get(name).is_some_and(|b| b.is_enabled());
-    !builtin || name == "timeout" || crate::bundled::is_shim(name)
+    !builtin || matches!(name, "sleep" | "timeout") || crate::bundled::is_shim(name)
 }
 
 /// Runs a program, or the built-in that stands for one, and waits for it: never a function, nor a built-in only a shell has.
@@ -59,8 +62,8 @@ pub(crate) async fn run<SE: ShellExtensions>(shell: &mut Shell<SE>, params: Exec
     }
     let own = shell.builtins().get(&words[0]).is_some_and(|b| b.is_enabled());
     let name = words[0].clone();
-    let mut command = SimpleCommand::new(ShellForCommand::ParentShell(shell), params, name, words.into_iter().map(CommandArg::String));
-    command.use_functions = false;
+    let command =
+        SimpleCommand::new(ShellForCommand::ParentShell(shell), params, name, words.into_iter().map(CommandArg::String)).as_program();
     let work = async move {
         let done = match command.execute().await {
             Ok(ExecutionSpawnResult::StartedProcess(child)) => wait(child).await,
@@ -129,12 +132,22 @@ pub(crate) fn line_room<SE: ShellExtensions>(shell: &Shell<SE>, name: &str) -> u
     if cfg!(windows) && is_process(shell, name) {
         return WINDOWS_LINE;
     }
-    #[cfg(unix)]
-    // SAFETY: sysconf only reads a number.
-    let space = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
-    #[cfg(windows)]
-    let space = 2 * 1024 * 1024;
-    usize::try_from(space).unwrap_or(128 * 1024).saturating_sub(HEADROOM + environment_size(shell))
+    argument_room().saturating_sub(HEADROOM + environment_size(shell))
+}
+
+/// The bytes the system takes for a program's arguments and environment: as it does itself, a quarter of what the stack may hold, and never less than 128 KiB. Not every C library's `sysconf` knows that.
+#[cfg(unix)]
+fn argument_room() -> usize {
+    let mut stack = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: there is a place for the answer.
+    unsafe { libc::getrlimit(libc::RLIMIT_STACK, &raw mut stack) };
+    usize::try_from(stack.rlim_cur / 4).unwrap_or(usize::MAX).max(LEAST_ROOM)
+}
+
+/// The bytes that MSYS2 takes for a program's arguments and environment.
+#[cfg(windows)]
+fn argument_room() -> usize {
+    2 * 1024 * 1024
 }
 
 /// What a status means. lajush's commands end with 141 where a signal ends GNU's because the reader is gone, and on Windows,
@@ -151,13 +164,13 @@ fn ended(status: u8, own: bool) -> Ended {
 }
 
 /// @param e: why a command has no status. @returns what that means.
-fn not_run(e: &brush_core::Error) -> Ended {
+pub(crate) fn not_run(e: &brush_core::Error) -> Ended {
     match e.kind() {
         ErrorKind::CommandNotFound(_) | ErrorKind::ProgramNotFound(..) => Ended::NotRun(NOT_FOUND, "No such file or directory".to_owned()),
         ErrorKind::BuiltinError(..) => Ended::Failed(e.to_string()),
         ErrorKind::FailedToExecuteCommand(_, e) if is_too_long(e) => Ended::TooLong,
         ErrorKind::FailedToExecuteCommand(_, e) if is_shortage(e) => Ended::Busy(os_error_text(e)),
-        ErrorKind::FailedToExecuteCommand(_, e) => Ended::NotRun(CANNOT_INVOKE, os_error_text(e)),
+        ErrorKind::FailedToExecuteCommand(_, e) | ErrorKind::BadInterpreter(_, _, e) => Ended::NotRun(CANNOT_INVOKE, os_error_text(e)),
         _ => Ended::NotRun(CANNOT_INVOKE, e.to_string()),
     }
 }
@@ -185,6 +198,7 @@ pub(crate) async fn wait(mut child: ChildProcess) -> Result<ExecutionResult, bru
         let signal = signal_that_ended(pid).await;
         SIGNAL.with(|s| s.set(signal));
     }
+    child.wait_briefly();
     Ok(match child.wait().await? {
         ProcessWaitResult::Completed(result) => result,
         ProcessWaitResult::Stopped(signal) => ExecutionResult::stopped(signal),

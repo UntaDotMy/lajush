@@ -309,7 +309,7 @@ async fn a_builtin_s_result_is_the_command_s_status() -> Result<()> {
 #[tokio::test]
 async fn a_registration_runs_its_builtin_given_the_name_first() -> Result<()> {
     let mut shell = new_shell().await?;
-    let registration = shell.builtins().get("show").context("no show")?.clone();
+    let registration = *shell.builtins().get("show").context("no show")?;
     let mut stdout = tempfile::tempfile()?;
     let mut params = shell.default_exec_params();
     params.set_fd(OpenFiles::STDOUT_FD, stdout.try_clone()?.into());
@@ -428,7 +428,7 @@ fn a_registration_records_what_it_was_given() {
     assert_eq!(special.declaration_role(), DeclarationRole::Utility);
 
     special.set_enabled(false);
-    let copy = special.clone();
+    let copy = special;
     assert!(!copy.is_enabled() && copy.is_special());
     special.set_enabled(true);
     assert!(!copy.is_enabled(), "a clone's flags are its own");

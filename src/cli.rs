@@ -22,7 +22,7 @@ Runs a bash command line in a fresh shell and exits with its status.
   --cwd <dir>         run the command in <dir>
   --cap <bytes>       write stdout and stderr byte for byte, up to this much
                       each; of a longer stream only the first and last parts
-                      (8000 bytes at most), with a line naming the file that
+                      (6000 bytes at most), with a line naming the file that
                       holds all of it and a [summary:] of what was cut
                       (default: LAJUSH_OUTPUT_CAP, 30000).
                       0 keeps everything, uncut and unredacted; otherwise
@@ -34,10 +34,10 @@ Runs a bash command line in a fresh shell and exits with its status.
                       for one longer than the system lets an argument be
   --help              show this text
 
-The command gets this program's standard input. On Windows it runs in this
-process, contained so nothing it starts outlives lajush;
-LAJUSH_FORCE_WORKER=1 runs it in a worker process instead, as it does on
-other systems. Exit status: the command's;
+The command gets this program's standard input. It runs in this process on
+Windows and in a copy of it on Linux, contained so nothing it starts outlives
+lajush; LAJUSH_FORCE_WORKER=1 runs it in a worker process instead.
+Exit status: the command's;
 124 when it timed out; 125 when it could not run; 137 when its shell was killed;
 141 when the reader of standard output or standard error closed the pipe;
 2 when writing standard output or standard error failed otherwise.";
@@ -47,9 +47,8 @@ pub const BATCH_HELP: &str = "usage: lajush run_batch [option]... [--] <command>
        lajush run_batch [option]... --file <path>
 Runs several bash command lines side by side, each in its own fresh shell,
 and prints each one's part in the order given ([n] command, output, status),
-then a [batch: ...] summary. Commands run in a pool of warm workers reused
-across the batch; work left in the background ends when the batch ends. A
-part's status omits that command's own elapsed time; the summary carries the
+then a [batch: ...] summary. Work left in the background goes on until the
+batch ends. A part's status omits that command's own elapsed time; the summary carries the
 batch's. At most LAJUSH_MAX_CALLS run at once (by default four per logical
 processor, and no fewer than 16); the rest wait their turn.
 
@@ -164,14 +163,12 @@ fn read_file(path: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8 text"))
 }
 
-/// The settings and the output folder swept, or the status to exit with.
+/// The settings, or the status to exit with.
 fn load_config() -> Result<Config, u8> {
-    let config = Config::from_env().map_err(|e| {
+    Config::from_env().map_err(|e| {
         eprintln!("lajush: {}", e.0);
         2
-    })?;
-    output::sweep(&config.output_files);
-    Ok(config)
+    })
 }
 
 /// The worker program, or the status to exit with.
@@ -182,14 +179,7 @@ fn load_program() -> Result<WorkerProgram, u8> {
     })
 }
 
-/// The settings, the worker program and the output folder swept, or the
-/// status to exit with.
-fn prepare() -> Result<(Config, WorkerProgram), u8> {
-    let config = load_config()?;
-    let program = load_program()?;
-    Ok((config, program))
-}
-
+/// Refuses a command line. @param message: why. @param help: where to read more. @returns the status.
 fn usage(message: &str, help: &str) -> u8 {
     eprintln!("lajush: {message}\n{help}");
     2
@@ -224,6 +214,10 @@ pub fn run(args: &[&str]) -> u8 {
         _ => return usage("give one command, or --file", RUN_HELP),
     };
     crate::startup_trace::mark("cli-command-settled");
+    #[cfg(target_os = "linux")]
+    if !crate::single_process::is_way_chosen() {
+        return run_forked(&args, &command);
+    }
     let mut program = match load_program() {
         Ok(p) => p,
         Err(code) => return code,
@@ -255,7 +249,7 @@ pub fn run(args: &[&str]) -> u8 {
     };
     let orphan_guard = crate::job::arm_orphan_guard();
     crate::startup_trace::mark(if orphan_guard { "cli-orphan-guard" } else { "cli-orphan-guard-none" });
-    let (mut backend, stdin) = match crate::single_process::try_start(&command, args.cwd.as_deref(), stdin_file, frame_limit) {
+    let (mut backend, input) = match crate::single_process::try_start(&command, args.cwd.as_deref(), stdin_file, frame_limit) {
         crate::single_process::Start::Single(single) => (RunBackend::Single(single), None),
         crate::single_process::Start::Worker(stdin_file) => {
             if let Some(raw) = stdin_raw {
@@ -269,11 +263,51 @@ pub fn run(args: &[&str]) -> u8 {
         Ok(c) => c,
         Err(code) => return code,
     };
-    let cap = args.cap.unwrap_or(config.output_cap);
-    let files = config.output_files.clone();
-    let redact = config.redact_secrets;
+    let shown = Shown { input, ..Shown::new(&args, &config) };
     backend.set_config(config);
     crate::startup_trace::mark("cli-prepared");
+    show(backend, &args, &command, shown)
+}
+
+/// `lajush run` on Linux, unless another way is asked for: see [`crate::forked`]. Returns the exit status.
+/// @param args: what it was asked. @param command: the command.
+#[cfg(target_os = "linux")]
+fn run_forked(args: &Args, command: &str) -> u8 {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    let task = crate::forked::Task { command, cwd: args.cwd.as_deref(), has_input: args.file.as_deref() != Some("-") };
+    let timeout = Some(args.timeout.unwrap_or(MAX_TIMEOUT_CALL));
+    let started = match crate::single_process::too_long(task.cwd, command, config.frame_limit) {
+        Some(message) => Err(message),
+        None => crate::forked::Run::start(&task, &config, timeout).map_err(|error| format!("cannot start the shell: {error}")),
+    };
+    match started {
+        Ok(forked) => show(RunBackend::Forked(Box::new(forked)), args, command, Shown::new(args, &config)),
+        Err(message) => exit_status(&Status::Error(message), 0, &mut std::io::stderr().lock()),
+    }
+}
+
+/// How much of a command's output `lajush run` shows, and how.
+struct Shown {
+    cap: usize,
+    files: OutputFiles,
+    redact: bool,
+    /// Its input, which is the command's alone once that is over.
+    input: Option<std::fs::File>,
+}
+
+impl Shown {
+    /// @param args: what `run` was asked. @param config: the settings.
+    fn new(args: &Args, config: &Config) -> Self {
+        Self { cap: args.cap.unwrap_or(config.output_cap), files: config.output_files.clone(), redact: config.redact_secrets, input: None }
+    }
+}
+
+/// Runs a command to its end, passes its output on, and returns the exit status of `lajush run`.
+/// @param backend: where it runs. @param args: what `run` was asked. @param command: the command. @param shown: how much of its output is shown.
+fn show(mut backend: RunBackend, args: &Args, command: &str, shown: Shown) -> u8 {
     let timeout = Some(args.timeout.unwrap_or(MAX_TIMEOUT_CALL));
     if args.cap == Some(0) {
         // No cap: the bytes go out unchanged as they come, still
@@ -287,7 +321,7 @@ pub fn run(args: &[&str]) -> u8 {
         let cancel = AtomicBool::new(false);
         let mut out_error: Option<io::Error> = None;
         let mut err_error: Option<io::Error> = None;
-        let (status, start) = backend.run_raw(&command, args.cwd.as_deref(), timeout, Some(&cancel), &mut |stream, bytes| {
+        let (status, start) = backend.run_raw(command, args.cwd.as_deref(), timeout, Some(&cancel), &mut |stream, bytes| {
             let (w, slot): (&mut dyn Write, &mut Option<io::Error>) = match stream {
                 Stream::Stdout => (&mut out, &mut out_error),
                 Stream::Stderr => (&mut err, &mut err_error),
@@ -302,20 +336,20 @@ pub fn run(args: &[&str]) -> u8 {
             }
         });
         crate::startup_trace::mark("cli-run-raw-done");
-        drop(stdin);
+        drop(shown.input);
         crate::startup_trace::mark("cli-dropped");
         return backend.finish(&status, || {
             let code = exit_status(&status, start.elapsed().as_millis(), &mut err);
             host_write_status("lajush", out_error, err_error, &mut err).unwrap_or(code)
         });
     }
-    let room = Room::new(cap);
-    let mut out = RawCap::new(std::io::stdout().lock(), room, files.clone(), redact);
-    let mut err = RawCap::new(std::io::stderr().lock(), room, files, redact);
+    let room = Room::new(shown.cap);
+    let mut out = RawCap::new(std::io::stdout().lock(), room, shown.files.clone(), shown.redact);
+    let mut err = RawCap::new(std::io::stderr().lock(), room, shown.files, shown.redact);
     // As on the `--cap=0` path: a closed pipe stops the command early,
     // and the first write failure per stream decides the status at the end.
     let cancel = AtomicBool::new(false);
-    let (status, start) = backend.run_raw(&command, args.cwd.as_deref(), timeout, Some(&cancel), &mut |stream, bytes| {
+    let (status, start) = backend.run_raw(command, args.cwd.as_deref(), timeout, Some(&cancel), &mut |stream, bytes| {
         match stream {
             Stream::Stdout => out.push(bytes),
             Stream::Stderr => err.push(bytes),
@@ -325,7 +359,7 @@ pub fn run(args: &[&str]) -> u8 {
         }
     });
     crate::startup_trace::mark("cli-run-raw-done");
-    drop(stdin);
+    drop(shown.input);
     crate::startup_trace::mark("cli-dropped");
     backend.finish(&status, || {
         let (_out, out_error) = out.finish();
@@ -335,23 +369,27 @@ pub fn run(args: &[&str]) -> u8 {
     })
 }
 
-/// Where one `lajush run` command runs: in this process
-/// ([`crate::single_process`], the Windows default) or in a worker
-/// session. Both answer the same `run_raw` contract, so everything
-/// around them — cap, streams, statuses — is shared.
+/// Where one `lajush run` command runs: in this process ([`crate::single_process`], the Windows default) or in a worker session, or in a copy of this process (`src/forked.rs`, the Linux default). All answer the same `run_raw` contract, so everything around them — cap, streams, statuses — is shared.
 enum RunBackend {
     Worker(Box<Session>),
     Single(Box<crate::single_process::SingleProcess>),
+    #[cfg(target_os = "linux")]
+    Forked(Box<crate::forked::Run>),
 }
 
 impl RunBackend {
+    /// Gives it the settings once they are read. @param config: they.
     fn set_config(&mut self, config: Config) {
         match self {
             Self::Worker(session) => session.set_config(config),
             Self::Single(single) => single.set_config(config),
+            #[cfg(target_os = "linux")]
+            Self::Forked(_) => {}
         }
     }
 
+    /// Runs one command. @param command: the command line. @param cwd: its folder. @param timeout: its limit. @param cancel: tells it to stop. @param sink: gets its output.
+    /// @returns how it ended, and when it began.
     fn run_raw(
         &mut self,
         command: &str,
@@ -365,17 +403,13 @@ impl RunBackend {
             // The command and cwd were settled when the backend started,
             // before the config loaded, as the worker's were.
             Self::Single(single) => single.run_raw(timeout, cancel, sink),
+            #[cfg(target_os = "linux")]
+            Self::Forked(forked) => forked.run_raw(cancel, sink),
         }
     }
 
-    /// Ends the backend after the call, around `finish_output` (the cap
-    /// finish and exit-status computation, which returns the code).
-    /// A clean worker is let go instead of stopped, before the output
-    /// finishes, as before: it exits by itself once its requests end,
-    /// and anything else ends everything the command left running.
-    /// Single-process finishes the output first, then ends its tree and
-    /// the process back to back, so a background task woken by its
-    /// descendant's death gets no window to run on.
+    /// Ends the backend after the call, around `finish_output` (the cap finish and exit-status computation, which returns the code). A clean worker is let go instead of stopped, before the output finishes, as before: it exits by itself once its requests end, and anything else ends everything the command left running. Single-process finishes the output first, then ends its tree and the process back to back, so a background task woken by its descendant's death gets no window to run on.
+    /// @param status: how the command ended. @param finish_output: that.
     fn finish(self, status: &Status, finish_output: impl FnOnce() -> u8) -> u8 {
         match self {
             Self::Worker(session) => {
@@ -390,6 +424,8 @@ impl RunBackend {
                 let code = finish_output();
                 single.finish(code)
             }
+            #[cfg(target_os = "linux")]
+            Self::Forked(forked) => forked.finish(finish_output),
         }
     }
 }
@@ -673,8 +709,8 @@ pub fn run_batch(args: &[&str]) -> u8 {
     if commands.is_empty() {
         return usage("the file names no command", BATCH_HELP);
     }
-    let (config, program) = match prepare() {
-        Ok(p) => p,
+    let config = match load_config() {
+        Ok(config) => config,
         Err(code) => return code,
     };
     let after = match check_after(args.after, commands.len()) {
@@ -685,13 +721,23 @@ pub fn run_batch(args: &[&str]) -> u8 {
     let room = room_for(alone, commands.len());
     let timeout = Some(args.timeout.unwrap_or(MAX_TIMEOUT_CALL));
     let batch = BatchArgs { commands: commands.clone(), cwd: args.cwd.clone(), timeout, fail_fast: args.fail_fast, after };
+    let start = Instant::now();
+    #[cfg(target_os = "linux")]
+    if !crate::single_process::is_way_chosen() {
+        let (outcomes, slots) = crate::forked::run_batch(&batch, &config, room, config.max_calls());
+        return report(&commands, outcomes, &slots, room, &config, start);
+    }
+    let program = match load_program() {
+        Ok(program) => program,
+        Err(code) => return code,
+    };
     let count = commands.len();
     let slots = Mutex::new(vec![Slot::Waiting; count]);
     let changed = Condvar::new();
     let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..count).map(|_| None).collect());
     let cancel = AtomicBool::new(false);
-    let start = Instant::now();
-    beside(count.min(config.max_calls), PATIENCE, &slots, &changed, || {
+    let left = Mutex::new(Vec::new());
+    beside(count.min(config.max_calls()), PATIENCE, &slots, &changed, || {
         let mut session = Session::cold(config.clone(), program.clone());
         while let Some(i) = next_slot(&slots, &changed, &batch, &cancel) {
             let outcome = session.run_capped(&commands[i], args.cwd.as_deref(), timeout, None, room);
@@ -700,13 +746,23 @@ pub fn run_batch(args: &[&str]) -> u8 {
             slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = done;
             changed.notify_all();
         }
-        session.shutdown();
+        session.cool();
+        if session.retired() > 0 {
+            left.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(session);
+        }
     });
-    let mut outcomes = outcomes.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    left.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner).iter_mut().for_each(Session::shutdown);
+    let outcomes = outcomes.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     let slots = slots.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let notes: Vec<_> = (0..count).map(|_| None).collect();
+    report(&commands, outcomes, &slots, room, &config, start)
+}
+
+/// Prints how a batch went, and returns the exit status of `lajush run_batch`.
+/// @param commands: its commands. @param outcomes: how each one went, if it ran. @param slots: where each one got to. @param room: how much of a stream is shown. @param config: the settings. @param start: when the batch began.
+fn report(commands: &[String], mut outcomes: Vec<Option<Outcome>>, slots: &[Slot], room: Room, config: &Config, start: Instant) -> u8 {
+    let notes: Vec<_> = commands.iter().map(|_| None).collect();
     fit_reply(&mut outcomes, &notes, room, &config.output_files);
-    let (text, _) = render_batch(&commands, &outcomes, &slots, &notes, start.elapsed().as_millis(), config.redact_secrets);
+    let (text, _) = render_batch(commands, &outcomes, slots, &notes, start.elapsed().as_millis(), config.redact_secrets);
     let written = print_stdout_line("lajush", &text);
     if written != 0 {
         return written;

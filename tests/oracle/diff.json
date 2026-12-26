@@ -3,7 +3,7 @@
     "version": "diff (GNU diffutils) 3.12",
     "path": "/home/runner/work/_temp/gnu/diffutils-3.12/src/diff",
     "locale": "C.UTF-8",
-    "commit": "66c317f691cd1688ab9529dfd277012d932bb86b"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -317,6 +317,12 @@
       "stdout": "diff -r -u --label 'a b' --label 'c\"d\te\\f' \"a b\" \"c\\\"d\\te\\\\f\"\n--- a b\n+++ c\"d\te\\f\n@@ -1 +1 @@\n-1\n+2\n   -   -   -      \\n   +   +   +       g 177 302 205   h  \\n   @\n   @       -   1       +   1       @   @  \\n   -   1  \\n   +   2\n  \\n\ndiff -r -c --label 'a b' --label 'c\"d\te\\f' \"a b\" \"c\\\"d\\te\\\\f\"\n*** a b\n--- c\"d\te\\f\n***************\n*** 1 ****\n! 1\n--- 1 ----\n! 2\n   *   *   *      \\n   -   -   -       g 177 302 205   h  \\n   *\n   *   *   *   *   *   *   *   *   *   *   *   *   *   *  \\n   *\n   *   *       1       *   *   *   *  \\n   !       1  \\n   -   -\n   -       1       -   -   -   -  \\n   !       2  \\n\nFiles a b and c\"d\te\\f differ\n   F   i   l   e   s           a   n   d       g 177 302 205   h\n       d   i   f   f   e   r  \\n\ndiff -r -s --label 'a b' --label 'c\"d\te\\f' \"a b\" \"c\\\"d\\te\\\\f\"\n1c1\n< 1\n---\n> 2\n   1   c   1  \\n   <       1  \\n   -   -   -  \\n   >       2  \\n\ndiff -r --label 'a b' --label 'c\"d\te\\f' \"a b\" \"c\\\"d\\te\\\\f\"\n1c1\n< 1\n---\n> 2\n   1   c   1  \\n   <       1  \\n   -   -   -  \\n   >       2  \\n\ndiff -r -y --label 'a b' --label 'c\"d\te\\f' \"a b\" \"c\\\"d\\te\\\\f\"\n1\t\t\t\t\t\t\t      |\t2\n   1  \\t  \\t  \\t  \\t  \\t  \\t  \\t                           |  \\t\n   2  \\n\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "diff a:b words.txt",
+      "stdout": "",
+      "stderr": "diff: a:b: No such file or directory\n",
+      "status": 2
     }
   ]
 }

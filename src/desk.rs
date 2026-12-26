@@ -7,11 +7,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use brush_core::commands::ExecutionContext;
+use brush_core::extensions::ShellExtensions;
+use brush_core::openfiles::{OpenFile, OpenFiles};
 use termcolor::{Ansi, ColorSpec, WriteColor};
 
-/// So much is put together before it is written, unless [`SOON`] is over.
+use crate::patient::{Patient, is_left};
+use crate::stop::Watched;
+
+/// So much is put together before it is written, unless the results have waited long enough.
 const PIECE: usize = 1 << 15;
-/// How long results wait for more.
+/// How long results wait for more: the first not at all, as whoever reads them may want no others, those after them for this time, and then twice as long each time, up to [`SOON`].
+const FIRST: Duration = Duration::from_micros(10);
 const SOON: Duration = Duration::from_millis(20);
 /// A thread with this much from one file waits for the file's turn.
 const LARGE: usize = 1 << 22;
@@ -20,6 +27,8 @@ const HELD: usize = 1 << 26;
 /// A thread hands in the results of so many files together, or what it has after so long: the threads would wait for each other over every small file.
 const SHEETS: usize = 16;
 const KEPT: Duration = Duration::from_millis(1);
+/// How often a thread looks whether anybody still reads the results: what comes next may be a long way off.
+const LOOK: Duration = Duration::from_micros(100);
 /// The room of results is used again if it is no larger, and so many times: to take it from the allocator in one thread and give it back in another has threads wait too.
 const ROOM: usize = 1 << 16;
 const ROOMS: usize = 64;
@@ -33,13 +42,40 @@ pub(crate) struct Sheet {
     pub(crate) has_group: bool,
     /// The status of the command, if this file is its last.
     pub(crate) ends: Option<u8>,
+    /// So many files behind this one have nothing to show.
+    pub(crate) silent: usize,
+}
+
+impl Sheet {
+    /// Whether nothing came of the file.
+    const fn is_silent(&self) -> bool {
+        self.bytes.is_empty() && self.message.is_none() && !self.has_group && self.ends.is_none()
+    }
+}
+
+/// Where the results go.
+pub(crate) struct Outlet {
+    out: Patient<Box<dyn Write + Send>>,
+    /// The same, to ask whether anybody reads it; nothing for a command that goes on without.
+    asked: Option<OpenFile>,
+}
+
+impl Outlet {
+    /// The standard output of a command. @param context: the command. @param block: as [`Patient`] has it: what the program puts together, if it is to go on when its reader has left.
+    pub(crate) fn of<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, block: Option<u64>) -> Self {
+        let out = Patient::new(Box::new(Watched(context.stdout())) as _, block);
+        let asked = if out.is_patient() { None } else { context.try_fd(OpenFiles::STDOUT_FD) };
+        Self { out, asked }
+    }
 }
 
 struct State {
-    out: Box<dyn Write + Send>,
+    out: Patient<Box<dyn Write + Send>>,
     err: Box<dyn Write + Send>,
     pending: Vec<u8>,
     written: Instant,
+    /// How long results wait now.
+    gap: Duration,
     /// The number of the file whose turn it is, and what waits for a later one.
     turn: usize,
     ready: BTreeMap<usize, Sheet>,
@@ -63,27 +99,30 @@ pub(crate) struct Desk {
     /// What stands between the results of two files.
     between: Option<Vec<u8>>,
     at_once: bool,
+    /// The output, to ask whether anybody reads it.
+    asked: Option<OpenFile>,
     /// Whether nobody wants more results.
     over: AtomicBool,
     /// Whether more than [`HELD`] waits.
     is_full: AtomicBool,
+    /// Whether results wait that would be written before [`KEPT`] is over, were it not for the files before them.
+    is_urgent: AtomicBool,
+    /// Whether results are written sooner than after [`KEPT`], as the first are.
+    is_early: AtomicBool,
+    /// Whether any results were handed in.
+    has_begun: AtomicBool,
 }
 
 impl Desk {
     /// @param name: the command. @param out: where results go. @param err: where messages go. @param between: what stands between the results of two files.
     /// @param at_once: whether nothing waits for more.
-    pub(crate) fn new(
-        name: &'static str,
-        out: impl Write + Send + 'static,
-        err: impl Write + Send + 'static,
-        between: Option<Vec<u8>>,
-        at_once: bool,
-    ) -> Self {
+    pub(crate) fn new(name: &'static str, out: Outlet, err: impl Write + Send + 'static, between: Option<Vec<u8>>, at_once: bool) -> Self {
         let state = State {
-            out: Box::new(out),
+            out: out.out,
             err: Box::new(err),
             pending: Vec::new(),
             written: Instant::now(),
+            gap: Duration::ZERO,
             turn: 0,
             ready: BTreeMap::new(),
             held: 0,
@@ -100,8 +139,12 @@ impl Desk {
             name,
             between,
             at_once,
+            asked: out.asked,
             over: AtomicBool::new(false),
             is_full: AtomicBool::new(false),
+            is_urgent: AtomicBool::new(false),
+            is_early: AtomicBool::new(true),
+            has_begun: AtomicBool::new(false),
         }
     }
 
@@ -120,6 +163,14 @@ impl Desk {
         self.over.store(true, Ordering::Relaxed);
         drop(state);
         self.moved.notify_all();
+    }
+
+    /// Ends the command if nobody reads its results any more.
+    fn look(&self) {
+        if self.asked.as_ref().is_some_and(is_left) {
+            self.state().failed.get_or_insert_with(|| io::ErrorKind::BrokenPipe.into());
+            self.end();
+        }
     }
 
     /// Waits until the turn has moved on. @param state: the desk's.
@@ -167,6 +218,7 @@ impl Desk {
         if state.turn != number {
             state.held += sheet.bytes.len();
             self.is_full.store(state.held > HELD, Ordering::Relaxed);
+            self.is_urgent.store(state.held > 0 && state.gap < KEPT, Ordering::Relaxed);
             state.ready.insert(number, sheet);
             return;
         }
@@ -186,13 +238,17 @@ impl Desk {
                 sheet.bytes.clear();
                 state.rooms.push(sheet.bytes);
             }
-            state.turn += 1;
+            state.turn += 1 + sheet.silent;
             state.begun = false;
             let turn = state.turn;
             next = state.ready.remove(&turn);
             state.held -= next.as_ref().map_or(0, |sheet| sheet.bytes.len());
         }
+        if !state.pending.is_empty() && state.written.elapsed() >= state.gap {
+            self.flush(state);
+        }
         self.is_full.store(state.held > HELD, Ordering::Relaxed);
+        self.is_urgent.store(state.held + state.pending.len() > 0 && state.gap < KEPT, Ordering::Relaxed);
         if state.waiting > 0 {
             self.moved.notify_all();
         }
@@ -211,7 +267,7 @@ impl Desk {
         }
         (state.printed, state.begun) = (true, true);
         state.pending.extend_from_slice(bytes);
-        if state.pending.len() >= PIECE || self.at_once || state.written.elapsed() >= SOON {
+        if state.pending.len() >= PIECE || self.at_once || state.written.elapsed() >= state.gap {
             self.flush(state);
         }
     }
@@ -219,12 +275,13 @@ impl Desk {
     /// @param state: the desk's.
     fn flush(&self, state: &mut State) {
         let bytes = take(&mut state.pending);
-        if !bytes.is_empty()
-            && !self.is_over()
-            && let Err(e) = state.out.write_all(&bytes)
-        {
-            state.failed = Some(e);
-            self.over.store(true, Ordering::Relaxed);
+        if !bytes.is_empty() && !self.is_over() {
+            state.gap = (state.gap * 2).clamp(FIRST, SOON);
+            self.is_early.store(state.gap < KEPT, Ordering::Relaxed);
+            if let Err(e) = state.out.write_all(&bytes) {
+                state.failed = Some(e);
+                self.over.store(true, Ordering::Relaxed);
+            }
         }
         state.pending = bytes;
         state.pending.clear();
@@ -235,7 +292,13 @@ impl Desk {
     pub(crate) fn close(&self) -> Option<io::Error> {
         let mut state = self.state();
         self.flush(&mut state);
-        state.failed.take()
+        let state = &mut *state;
+        state.failed.take().or_else(|| state.out.end().err())
+    }
+
+    /// Whether there are results yet.
+    pub(crate) fn has_begun(&self) -> bool {
+        self.has_begun.load(Ordering::Relaxed)
     }
 
     /// The status of the command, if a file ended it.
@@ -253,13 +316,16 @@ pub(crate) struct Page<'a> {
     sheets: Vec<(usize, Sheet)>,
     kept: usize,
     since: Instant,
+    /// When it was last asked whether anybody reads the results.
+    looked: Instant,
     rooms: Vec<Vec<u8>>,
 }
 
 impl<'a> Page<'a> {
     /// @param desk: where results come together. @param color: whether they have colors.
     pub(crate) fn new(desk: &'a Desk, color: bool) -> Self {
-        Self { desk, number: 0, bytes: Vec::new(), color, sheets: Vec::new(), kept: 0, since: Instant::now(), rooms: Vec::new() }
+        let now = Instant::now();
+        Self { desk, number: 0, bytes: Vec::new(), color, sheets: Vec::new(), kept: 0, since: now, looked: now, rooms: Vec::new() }
     }
 
     /// Begins with a file, once there is room for its results. @param number: that of the file.
@@ -271,15 +337,29 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Ends a file. @param sheet: what came of it beside the bytes.
+    /// Ends a file; the first results of all go to whoever reads them at once. @param sheet: what came of it beside the bytes.
     pub(crate) fn end(&mut self, sheet: Sheet) {
         let room = self.rooms.pop().unwrap_or_default();
         let bytes = std::mem::replace(&mut self.bytes, room);
         self.kept += bytes.len();
         let is_last = sheet.ends.is_some();
-        self.sheets.push((self.number, Sheet { bytes, ..sheet }));
-        if is_last || self.desk.at_once || self.sheets.len() >= SHEETS || self.kept >= PIECE || self.since.elapsed() >= KEPT {
+        let sheet = Sheet { bytes, ..sheet };
+        match self.sheets.last_mut() {
+            Some((number, last)) if sheet.is_silent() && *number + last.silent + 1 == self.number => {
+                last.silent += 1;
+                self.rooms.push(sheet.bytes);
+            }
+            _ => self.sheets.push((self.number, sheet)),
+        }
+        let now = Instant::now();
+        let is_enough = self.sheets.len() >= SHEETS || self.kept >= PIECE || now.duration_since(self.since) >= KEPT;
+        let is_first = self.kept > 0 && self.desk.is_early.load(Ordering::Relaxed);
+        if is_last || self.desk.at_once || is_enough || is_first || self.desk.is_urgent.load(Ordering::Relaxed) {
             self.hand_in();
+        }
+        if self.desk.has_begun.load(Ordering::Relaxed) && now.duration_since(self.looked) >= LOOK {
+            self.looked = now;
+            self.desk.look();
         }
     }
 
@@ -287,6 +367,9 @@ impl<'a> Page<'a> {
     pub(crate) fn hand_in(&mut self) {
         if !self.sheets.is_empty() {
             let mut state = self.desk.state();
+            if self.kept > 0 {
+                self.desk.has_begun.store(true, Ordering::Relaxed);
+            }
             self.sheets.drain(..).for_each(|(number, sheet)| self.desk.take_in(&mut state, number, sheet));
             let from = state.rooms.len().saturating_sub(SHEETS - self.rooms.len().min(SHEETS));
             self.rooms.extend(state.rooms.drain(from..));

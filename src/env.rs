@@ -1,6 +1,7 @@
 //! In-process `env` and `printenv`, after GNU coreutils 9.12.
 //! `env` becomes the command it runs, as it does natively: a program is the shell's own child, with its process number, signals and status, and a command of lajush's runs inside lajush. `-S` splits its string by GNU's rules (quotes, backslashes, `${NAME}`, `#`). Variables print sorted by name, then those that the command line adds, in its order. A value prints as it is, as every release before coreutils 9.11 has it; `QUOTING_STYLE` does not quote it. The options about signals go to the system's `env`; Windows has no signals, and there they change nothing. Windows programs need `SYSTEMROOT`, `SYSTEMDRIVE` and `WINDIR` to start, so `-i` leaves them these, as Cygwin does.
 
+use std::cell::OnceCell;
 use std::io::{self, Read, Write};
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Successor, UsageError};
@@ -81,6 +82,9 @@ Status: 0 if every NAME is set, 1 if not, 2 for a wrong option.
 /// Variables with their values, in the order in which they print.
 type Variables = Vec<(String, String)>;
 
+/// Finds the value of a variable by its name.
+type Look<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
 /// What a command line asks for.
 #[derive(Default)]
 struct Plan {
@@ -117,8 +121,8 @@ impl Plan {
         }
     }
 
-    /// Reads a command line. @param words: the arguments. @param given: the variables there are.
-    fn read(mut words: Vec<String>, given: &Variables) -> Result<Self, Stop> {
+    /// Reads a command line. @param words: the arguments. @param look: finds the variables there are, for `-S`.
+    fn read(mut words: Vec<String>, look: &Look<'_>) -> Result<Self, Stop> {
         let mut plan = Self::default();
         let mut rest = loop {
             let texts: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -146,7 +150,7 @@ impl Plan {
             }
             let mut rest = words.split_off(next);
             let Some(text) = text else { break rest };
-            words = split(&text, given).map_err(Stop::Fault)?;
+            words = split(&text, look).map_err(Stop::Fault)?;
             for (at, word) in words.iter().enumerate() {
                 let step = if at == 0 { format!("split -S:  {}\n into:     ", gnu_quote(&text)) } else { "     &     ".to_owned() };
                 plan.tell(|| step + &gnu_quote(word));
@@ -279,8 +283,13 @@ fn given<SE: ShellExtensions>(shell: &Shell<SE>, itself: Option<&std::path::Path
     variables
 }
 
-/// The words of a string, as `-S` splits it. @param text: the string. @param given: the variables that `${NAME}` stands for.
-fn split(text: &str, given: &Variables) -> Result<Vec<String>, String> {
+/// The value of a variable. @param all: the variables. @param name: its name.
+fn value(all: &Variables, name: &str) -> Option<String> {
+    all.iter().find(|(other, _)| other == name).map(|(_, value)| value.clone())
+}
+
+/// The words of a string, as `-S` splits it. @param text: the string. @param look: finds the variables that `${NAME}` stands for.
+fn split(text: &str, look: &Look<'_>) -> Result<Vec<String>, String> {
     let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
     let mut rest = text.chars();
     while let Some(c) = rest.next() {
@@ -322,8 +331,8 @@ fn split(text: &str, given: &Variables) -> Result<Vec<String>, String> {
                 let Some(name) = name.filter(|name| brush_core::env::valid_variable_name(name)) else {
                     return Err(format!("only ${{VARNAME}} expansion is supported, error at: ${after}"));
                 };
-                if let Some((_, value)) = given.iter().find(|(other, _)| other == name) {
-                    word.get_or_insert_default().push_str(value);
+                if let Some(value) = look(name) {
+                    word.get_or_insert_default().push_str(&value);
                 }
                 rest = after[name.len() + 2..].chars();
                 continue;
@@ -340,13 +349,18 @@ fn split(text: &str, given: &Variables) -> Result<Vec<String>, String> {
 }
 
 /// The command that `env` becomes, where it need not say anything itself. @param shell: the shell. @param args: the name `env` and its arguments.
+/// The variables are put together only once they are asked for: `_` is where `env` is, for which every folder of `PATH` may have to be looked in.
 pub(crate) fn successor<SE: ShellExtensions>(shell: &mut Shell<SE>, args: &[CommandArg]) -> Option<Successor<SE>> {
-    let given = given(shell, shell.find_first_executable_in_path("env").as_deref());
-    let mut plan = Plan::read(args.iter().skip(1).map(ToString::to_string).collect(), &given).ok()?;
+    // @param shell: the shell.
+    let itself = |shell: &Shell<SE>| given(shell, shell.find_first_executable_in_path("env").as_deref());
+    let known = OnceCell::new();
+    let words = args.iter().skip(1).map(ToString::to_string).collect();
+    let mut plan = Plan::read(words, &|name| value(known.get_or_init(|| itself(shell)), name)).ok()?;
     if plan.command.is_empty() || plan.steps.is_some() || plan.from.as_deref().is_some_and(|file| file == "-" || file.starts_with("/dev/"))
     {
         return None;
     }
+    let given = if plan.clears { Vec::new() } else { known.into_inner().unwrap_or_else(|| itself(shell)) };
     let variables = plan.variables(given, |file| read(shell, file)).ok()?;
     let mut own = plan.shell(shell, variables).ok()?;
     yield_to_program(&mut own, &plan);
@@ -358,7 +372,7 @@ pub(crate) fn successor<SE: ShellExtensions>(shell: &mut Shell<SE>, args: &[Comm
 
 /// The command that `env` would run, with its arguments, as far as they are known before the shell expands them. @param words: the arguments of `env`.
 pub(crate) fn command_in(words: Vec<String>) -> Vec<String> {
-    Plan::read(words, &Vec::new()).map(|plan| plan.command).unwrap_or_default()
+    Plan::read(words, &|_| None).map(|plan| plan.command).unwrap_or_default()
 }
 
 /// Why a command cannot be run, if so: the status, and what to say. @param shell: the shell. @param name: the command.
@@ -425,8 +439,9 @@ impl<SE: ShellExtensions> Builtin<SE> for Env {
                     yield_to_program(&mut own, &plan);
                     let words = plan.command.iter().cloned().map(CommandArg::String);
                     let mut command =
-                        SimpleCommand::new(ShellForCommand::ParentShell(&mut own), context.params, plan.command[0].clone(), words);
-                    (command.use_functions, command.argv0) = (false, plan.argv0);
+                        SimpleCommand::new(ShellForCommand::ParentShell(&mut own), context.params, plan.command[0].clone(), words)
+                            .as_program();
+                    command.argv0 = plan.argv0;
                     return Ok(command.execute().await?.wait().await?.into());
                 }
             },
@@ -479,7 +494,7 @@ fn read<SE: ShellExtensions>(shell: &Shell<SE>, file: &str) -> io::Result<Vec<u8
 fn prepare<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[CommandArg], err: &mut impl Write) -> Result<Ready<SE>, Stop> {
     let shell = &*context.shell;
     let given = given(shell, shell.find_first_executable_in_path(&context.command_name).as_deref());
-    let mut plan = Plan::read(args.iter().map(ToString::to_string).collect(), &given)?;
+    let mut plan = Plan::read(args.iter().map(ToString::to_string).collect(), &|name| value(&given, name))?;
     let variables = plan.variables(given, |file| {
         let mut all = Vec::new();
         if file == "-" {
@@ -585,7 +600,7 @@ mod tests {
         ];
         for (text, expected) in cases {
             let expected = expected.map(|words| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()).map_err(str::to_owned);
-            assert_eq!(split(text, &given), expected, "{text}");
+            assert_eq!(split(text, &|name| value(&given, name)), expected, "{text}");
         }
     }
 }

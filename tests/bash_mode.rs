@@ -173,6 +173,94 @@ fn a_script_comes_from_a_file_or_standard_input() {
     assert_eq!((o.code, o.stdout.as_str()), (Some(0), "pq\n"), "stderr: {}", o.stderr);
 }
 
+/// Programs whose lines end in a carriage return too, given as a file, on standard input and after `-c`: the bash of Git for Windows reads them as if that was not there, and leaves it in data. A substitution loses one before each of its last line ends. Elsewhere the scripts are asked without it, for the other answers are the same, but for those that make a program with one themselves.
+#[test]
+fn carriage_returns_are_no_part_of_a_program_on_windows() {
+    let known: serde_json::Value = serde_json::from_str(include_str!("shell/returns.json")).unwrap();
+    // @param text: a program.
+    let shown = |text: &str| if cfg!(windows) { text.to_owned() } else { text.replace('\r', "") };
+    let d = fresh_dir("returns");
+    for (name, text) in known["files"].as_object().unwrap() {
+        let text = text.as_str().unwrap();
+        std::fs::write(d.join(name), if name == "src.sh" { shown(text) } else { text.to_owned() }).unwrap();
+    }
+    for case in known["cases"].as_array().unwrap() {
+        let text = shown(case["text"].as_str().unwrap());
+        if !cfg!(windows) && case["only"].is_string() {
+            continue;
+        }
+        let (out, status) = (case["out"].as_str().unwrap(), case["status"].as_i64().and_then(|status| i32::try_from(status).ok()));
+        std::fs::write(d.join("s.sh"), &text).unwrap();
+        let mut ways = vec![(bash(&d, &["s.sh"], None), out), (bash(&d, &["-c", &text], None), out)];
+        let out_of_stdin = case["out_of_stdin"].as_str();
+        if cfg!(windows) || out_of_stdin.is_none() {
+            ways.push((bash(&d, &[], Some(&text)), out_of_stdin.unwrap_or(out)));
+        }
+        for (way, (said, out)) in ways.iter().enumerate() {
+            assert_eq!((said.code, said.stdout.as_str()), (status, *out), "way {way} of {text:?}: {}", said.stderr);
+        }
+    }
+}
+
+/// What reads its input piece by piece finds the same in it as whole: lines and runs may be longer than a piece, or go from one into the next.
+#[test]
+fn pieces_of_an_input_make_no_difference() {
+    let d = fresh_dir("pieces");
+    let lengths = [65_535, 65_536, 65_537, 3, 0, 131_072, 65_530, 200_000, 1];
+    let mut text = Vec::new();
+    for (number, length) in lengths.iter().enumerate() {
+        text.extend((0..*length).map(|at| b"abcdefghijklmnopqrstuvwxyz0123456789"[(at * 7 + number) % 36]));
+        text.push(b'\n');
+    }
+    text.extend(b"no end");
+    std::fs::write(d.join("f"), &text).unwrap();
+    let turned: Vec<Vec<u8>> = text.split(|byte| *byte == b'\n').map(|line| line.iter().rev().copied().collect()).collect();
+    let turned = String::from_utf8(turned.join(&b'\n')).unwrap();
+    let mut runs = String::new();
+    let mut at = 0;
+    for line in text.split(|byte| *byte == b'\n') {
+        if line.len() >= 4 {
+            runs += &format!("{at:7} {}\n", std::str::from_utf8(line).unwrap());
+        }
+        at += line.len() + 1;
+    }
+    for (command, out) in [("rev f", &turned), ("rev < f", &turned), ("strings -t d f", &runs), ("cat f | strings -t d", &runs)] {
+        let said = bash(&d, &["-c", command], None);
+        assert!(said.code == Some(0) && said.stdout == *out, "{command}: {:?} {} {}", said.code, said.stdout.len(), said.stderr);
+    }
+}
+
+/// `sed` replaces a fixed text in many lines at once where it can; with an address it goes line by line, and has to say the same.
+#[test]
+fn a_replacement_in_many_lines_is_the_one_in_each() {
+    let d = fresh_dir("swaps");
+    let mut seed = 7_u64;
+    for round in 0..6 {
+        let mut text = Vec::new();
+        for _ in 0..3000 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            text.push(b"aaabbc \n"[(seed >> 60) as usize % 8]);
+        }
+        if round % 2 == 0 {
+            text.push(b'\n');
+        }
+        std::fs::write(d.join("f"), &text).unwrap();
+        std::fs::write(d.join("g"), &text[..text.len() / 2]).unwrap();
+        for swaps in
+            ["s/ab/X/", "s/ab/X/g", "s/a/aa/g", "s/ab//g;s/c/ab/", "s/b/<&>/g", "s/a/x\\ny/", "s/ /b/;s/bb/a/g;s/aa/ /", "s/abc/&/g;s/q/z/"]
+        {
+            let each = swaps.split(';').map(|swap| format!("1,$ {swap}")).collect::<Vec<_>>().join(";");
+            for (options, files) in [("", "f"), ("", "f g"), ("-s", "f g"), ("", "- < f"), ("-i", "h; cat h")] {
+                // @param script: what `sed` is to do.
+                let said = |script: &str| bash(&d, &["-c", &format!("cp f h; sed {options} '{script}' {files}")], None);
+                let (all, one) = (said(swaps), said(&each));
+                assert!(all.code == one.code && all.stdout == one.stdout, "sed {options} '{swaps}' {files}: {:?} {}", all.code, all.stderr);
+                assert!(all.stdout.len() > 100, "{}", all.stderr);
+            }
+        }
+    }
+}
+
 #[test]
 fn the_exit_trap_runs_however_the_script_is_given() {
     let d = fresh_dir("exit_trap");
@@ -186,6 +274,32 @@ fn the_exit_trap_runs_however_the_script_is_given() {
             let o = bash(&d, &args, stdin);
             assert_eq!((o.code, o.stdout.as_str()), (Some(code), stdout), "{args:?} stderr: {}", o.stderr);
         }
+    }
+}
+
+/// Whoever reads what a script writes does not wait for what it left in the background, if that writes elsewhere.
+#[test]
+fn work_that_writes_elsewhere_holds_nobody_up() {
+    let d = fresh_dir("elsewhere");
+    std::fs::write(d.join("work.sh"), "sleep 25; echo x\n").unwrap();
+    for command in [
+        "(sleep 25; echo x) >/dev/null 2>&1 &",
+        "{ sleep 25; echo x; } >/dev/null 2>&1 &",
+        "f() { sleep 25; echo x; }; f >/dev/null 2>&1 &",
+        "while sleep 25; do break; done >/dev/null 2>&1 &",
+        "eval 'sleep 25; echo x' >/dev/null 2>&1 &",
+        ". ./work.sh >/dev/null 2>&1 &",
+        "sleep 25 2>&1 | (cat; echo x) >/dev/null 2>&1 &",
+        "((sleep 25; echo x) >/dev/null 2>&1) &",
+        "((sleep 25; echo x) &) >/dev/null 2>&1;",
+        "coproc sleep 25 2>/dev/null;",
+        "(exec >/dev/null 2>&1; sleep 25; echo x) &",
+        "x=$( (sleep 25; echo x) >/dev/null 2>&1 & );",
+    ] {
+        let start = Instant::now();
+        let o = bash(&d, &["-c", &format!("{command} echo done")], None);
+        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (Some(0), "done\n", ""), "{command}");
+        assert!(start.elapsed() < Duration::from_secs(15), "{command}: {:?}", start.elapsed());
     }
 }
 

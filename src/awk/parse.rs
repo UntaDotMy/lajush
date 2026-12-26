@@ -5,8 +5,10 @@ use std::collections::HashMap;
 use brush_core::stack::{self, Branch};
 
 use super::Builtin;
+use super::escapes::Told;
 use super::lex::{LexError, Lexer, Tok, Word};
 use super::text::Text;
+use crate::utf8::Chars;
 
 /// Where a variable lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +36,19 @@ pub(super) enum CmpOp {
     Ge,
     Eq,
     Ne,
+}
+
+impl CmpOp {
+    /// The same comparison with the values the other way round.
+    pub(super) fn turned(self) -> Self {
+        match self {
+            CmpOp::Lt => CmpOp::Gt,
+            CmpOp::Le => CmpOp::Ge,
+            CmpOp::Gt => CmpOp::Lt,
+            CmpOp::Ge => CmpOp::Le,
+            CmpOp::Eq | CmpOp::Ne => self,
+        }
+    }
 }
 
 /// Where `getline` reads.
@@ -102,6 +117,17 @@ const HIGHEST: usize = 100;
 impl Expr {
     fn is_lvalue(&self) -> bool {
         matches!(self, Expr::Var(_) | Expr::Field(_) | Expr::Index(..))
+    }
+
+    /// Whether it asks no more of the record than which regular expressions match it.
+    fn is_told_by_lines(&self) -> bool {
+        stack::with_room(|| match self {
+            Expr::Regex(_) => true,
+            Expr::Group(inner) | Expr::Not(inner) => inner.is_told_by_lines(),
+            Expr::And(first, second) | Expr::Or(first, second) => first.is_told_by_lines() && second.is_told_by_lines(),
+            Expr::Cmp(_, first, second) => [first, second].iter().all(|e| matches!(&***e, Expr::Num(_) | Expr::Str(_) | Expr::Var(_))),
+            _ => false,
+        })
     }
 }
 
@@ -189,7 +215,8 @@ pub(super) struct Program {
     pub(super) globals: Vec<String>,
     /// Regular expression constants, as written.
     pub(super) regexes: Vec<String>,
-    pub(super) warnings: Vec<(usize, String)>,
+    /// Whether anything but a rule's pattern looks at the record, and a pattern at more than whether a regular expression matches it.
+    pub(super) takes_record: bool,
 }
 
 /// Why a program could not be read.
@@ -201,11 +228,28 @@ pub(super) enum ParseError {
     Error { at: usize, message: String },
     /// `fatal: ...`, status 2.
     Fatal { at: usize, message: String },
+    /// Only what is wrong, status 1.
+    Plain { at: usize, message: String },
+    /// It ends, or a line does, where it should go on. @param at: the last end of a line. @param last: the last word before it. @param why: how the end was come to.
+    Unfinished { at: usize, last: usize, why: Cut },
+}
+
+/// How a program came to its end, or to that of a line, too early: by that gawk numbers the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cut {
+    /// The line may not end there.
+    Line,
+    /// Nothing follows the line.
+    Program,
+    /// Nothing follows a word that goes on in the next line.
+    Word,
 }
 
 impl From<LexError> for ParseError {
-    fn from(e: LexError) -> Self {
-        ParseError::Syntax { at: e.at, message: e.message }
+    /// @param error: what is wrong with a word.
+    fn from(error: LexError) -> Self {
+        let LexError { message, at, is_regex } = error;
+        if is_regex { ParseError::Error { at, message } } else { ParseError::Syntax { at, message } }
     }
 }
 
@@ -249,9 +293,23 @@ enum Context {
     Function,
 }
 
-struct Parser {
-    lex: Lexer,
+/// Where reading was.
+struct Saved {
+    at: usize,
+    is_line_over: bool,
     tok: Word,
+    last: usize,
+    told: Told,
+}
+
+struct Parser<'l> {
+    lex: &'l mut Lexer,
+    tok: Word,
+    /// Where the last word before the ends of lines is, and the last of those.
+    last: usize,
+    line_end: usize,
+    /// Whether only ends of lines came since a word that goes on in the next line.
+    is_going_on: bool,
     globals: HashMap<String, usize>,
     global_names: Vec<String>,
     locals: Option<HashMap<String, usize>>,
@@ -267,15 +325,27 @@ struct Parser {
     height: usize,
     /// How many statements the one being read stands in.
     level: usize,
+    /// For [`Program::takes_record`], up to here.
+    takes_record: bool,
 }
 
-/// Reads a program. @param src: its text.
-pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
-    let mut lex = Lexer::new(src);
-    let tok = lex.next()?;
+/// Reads a program. @param src: its text. @param assigned: the variables that are set before it runs. @param chars: what a character is. @param told: what has been warned about, which gets what is to be said now, also of a program that is wrong further on.
+pub(super) fn parse(src: &str, assigned: &[&str], chars: Chars, told: &mut Told) -> Result<Program, ParseError> {
+    let mut lex = Lexer::new(src, chars, std::mem::take(told));
+    let first = lex.next();
+    let read = first.map_err(ParseError::from).and_then(|tok| read_program(&mut lex, tok, assigned));
+    *told = lex.told;
+    read
+}
+
+/// Reads a program from its first word on. @param lex: gives the words after that. @param tok: that one. @param assigned: the variables that are set before it runs.
+fn read_program(lex: &mut Lexer, tok: Word, assigned: &[&str]) -> Result<Program, ParseError> {
     let mut p = Parser {
         lex,
+        line_end: tok.start,
         tok,
+        last: 0,
+        is_going_on: false,
         globals: HashMap::new(),
         global_names: Vec::new(),
         locals: None,
@@ -288,8 +358,9 @@ pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
         context: Context::Rule,
         height: 0,
         level: 0,
+        takes_record: false,
     };
-    for name in SPECIALS {
+    for name in SPECIALS.iter().chain(assigned) {
         p.global(name);
     }
     let mut program = Program::default();
@@ -303,7 +374,7 @@ pub(super) fn parse(src: &str) -> Result<Program, ParseError> {
     program.funcs = p.funcs.into_iter().flatten().collect();
     program.globals = p.global_names;
     program.regexes = p.regexes;
-    program.warnings = std::mem::take(&mut p.lex.warnings);
+    program.takes_record = p.takes_record;
     Ok(program)
 }
 
@@ -311,29 +382,53 @@ fn is_terminator(t: &Tok) -> bool {
     matches!(t, Tok::Semi | Tok::Newline | Tok::RBrace | Tok::Eof)
 }
 
-impl Parser {
+impl Parser<'_> {
     fn advance(&mut self) -> Result<Word, ParseError> {
         let next = self.lex.next()?;
+        if self.tok.tok == Tok::Newline {
+            self.line_end = self.tok.start;
+        } else {
+            (self.last, self.is_going_on) = (self.tok.start, false);
+        }
         Ok(std::mem::replace(&mut self.tok, next))
     }
 
+    /// Goes past a word that goes on in the next line, and past the ends of lines behind it.
+    fn go_on(&mut self) -> Result<(), ParseError> {
+        self.advance()?;
+        self.is_going_on = true;
+        self.opt_newlines()
+    }
+
     /// Where reading is, to come back to after looking ahead.
-    fn save(&self) -> (usize, Word, usize) {
-        (self.lex.at, self.tok.clone(), self.lex.warnings.len())
+    fn save(&self) -> Saved {
+        Saved { at: self.lex.at, is_line_over: self.lex.is_line_over, tok: self.tok.clone(), last: self.last, told: self.lex.told.clone() }
     }
 
-    fn restore(&mut self, (at, tok, warnings): (usize, Word, usize)) {
-        self.lex.at = at;
-        self.tok = tok;
-        self.lex.warnings.truncate(warnings);
+    /// Comes back. @param saved: where to.
+    fn restore(&mut self, saved: Saved) {
+        (self.lex.at, self.lex.is_line_over, self.lex.told) = (saved.at, saved.is_line_over, saved.told);
+        (self.tok, self.last) = (saved.tok, saved.last);
     }
 
+    /// The error of a word that can't stand where it does.
     fn error<T>(&self) -> Result<T, ParseError> {
-        let message = match self.tok.tok {
-            Tok::Newline | Tok::Eof => "unexpected newline or end of string",
-            _ => "syntax error",
-        };
-        Err(ParseError::Syntax { at: self.tok.start, message: message.into() })
+        let (at, last) = (self.tok.start, self.last);
+        Err(match self.tok.tok {
+            Tok::Newline => ParseError::Unfinished { at, last, why: Cut::Line },
+            Tok::Eof => ParseError::Unfinished { at: self.line_end, last, why: if self.is_going_on { Cut::Word } else { Cut::Program } },
+            _ => ParseError::Syntax { at, message: "syntax error".into() },
+        })
+    }
+
+    /// The name at a place of the program. @param at: where it starts.
+    fn name_at(&self, at: usize) -> String {
+        self.lex.src[at..].iter().take_while(|c| c.is_ascii_alphanumeric()).collect()
+    }
+
+    /// An error that is told without the line it is in. @param at: where it is. @param message: what is said.
+    fn wrong<T>(at: usize, message: String) -> Result<T, ParseError> {
+        Err(ParseError::Error { at, message })
     }
 
     fn expect(&mut self, t: &Tok) -> Result<(), ParseError> {
@@ -362,11 +457,16 @@ impl Parser {
         i
     }
 
-    fn var(&mut self, name: &str) -> Var {
+    /// The variable of a name. @param name: it.
+    fn var(&mut self, name: &str) -> Result<Var, ParseError> {
         if let Some(i) = self.locals.as_ref().and_then(|l| l.get(name)) {
-            return Var::Local(*i);
+            return Ok(Var::Local(*i));
         }
-        Var::Global(self.global(name))
+        if self.func_index.get(name).is_some_and(|slot| self.funcs[*slot].is_some()) {
+            let message = format!("function `{name}' called with space between name and `(',\nor used as a variable or an array");
+            return Self::wrong(self.tok.start, message);
+        }
+        Ok(Var::Global(self.global(name)))
     }
 
     fn func_slot(&mut self, name: &str, at: usize) -> usize {
@@ -380,6 +480,7 @@ impl Parser {
         i
     }
 
+    /// Reads a program. @param program: gets its rules and functions.
     fn program(&mut self, program: &mut Program) -> Result<(), ParseError> {
         loop {
             while matches!(self.tok.tok, Tok::Newline | Tok::Semi) {
@@ -397,8 +498,8 @@ impl Parser {
                         Tok::BeginFile => Context::BeginFile,
                         _ => Context::EndFile,
                     };
-                    if self.tok.tok != Tok::LBrace {
-                        return self.error();
+                    if matches!(self.tok.tok, Tok::Newline | Tok::Semi) {
+                        return Err(ParseError::Plain { at, message: format!("{} blocks must have an action part", self.name_at(at)) });
                     }
                     let body = self.block()?;
                     let list = match which {
@@ -411,6 +512,7 @@ impl Parser {
                 }
                 _ => {
                     self.context = Context::Rule;
+                    let takes_record = self.takes_record;
                     let pattern = if self.tok.tok == Tok::LBrace {
                         Pattern::All
                     } else {
@@ -423,9 +525,17 @@ impl Parser {
                             Pattern::Expr(first)
                         }
                     };
+                    // @param e: an expression.
+                    let is_told = |e: &Expr| e.is_told_by_lines();
+                    if matches!(&pattern, Pattern::Expr(e) if is_told(e))
+                        || matches!(&pattern, Pattern::Range(from, to) if is_told(from) && is_told(to))
+                    {
+                        self.takes_record = takes_record;
+                    }
                     let action = if self.tok.tok == Tok::LBrace {
                         Some(self.block()?)
                     } else if matches!(self.tok.tok, Tok::Newline | Tok::Semi | Tok::Eof) {
+                        self.takes_record = true;
                         None
                     } else {
                         return self.error();
@@ -441,15 +551,29 @@ impl Parser {
         self.advance()?;
         let name = match &self.tok.tok {
             Tok::Name { name, .. } => name.clone(),
+            Tok::Builtin(_) => {
+                let start = self.tok.start;
+                let message = format!("`{}' is a built-in function, it cannot be redefined", self.name_at(start));
+                return Err(ParseError::Syntax { at: start, message });
+            }
             _ => return self.error(),
         };
         self.advance()?;
         self.expect(&Tok::LParen)?;
         let mut params = HashMap::new();
         let mut names = Vec::new();
+        let mut wrong = None;
         while let Tok::Name { name: p, .. } = &self.tok.tok {
-            params.insert(p.clone(), names.len());
+            let earlier = params.insert(p.clone(), names.len());
             names.push(p.clone());
+            let what = if *p == name {
+                Some("cannot use function name as parameter name".into())
+            } else if SPECIALS.contains(&&**p) {
+                Some(format!("parameter `{p}': POSIX disallows using a special variable as a function parameter"))
+            } else {
+                earlier.map(|first| format!("parameter #{}, `{p}', duplicates parameter #{}", names.len(), first + 1))
+            };
+            wrong = wrong.or(what);
             self.advance()?;
             if self.tok.tok == Tok::Comma {
                 self.advance()?;
@@ -463,15 +587,21 @@ impl Parser {
         if self.tok.tok != Tok::LBrace {
             return self.error();
         }
-        let slot = self.func_slot(&name, at);
-        if self.funcs[slot].is_some() {
-            return Err(ParseError::Error { at, message: format!("function name `{name}' previously defined") });
+        if let Some(what) = wrong {
+            return Self::wrong(at, format!("function `{name}': {what}"));
         }
+        let slot = self.func_slot(&name, at);
+        if self.funcs[slot].is_some() || self.globals.contains_key(&name) {
+            return Self::wrong(at, format!("function name `{name}' previously defined"));
+        }
+        self.funcs[slot] = Some(Func { name, params: names, body: Vec::new() });
         self.locals = Some(params);
         self.context = Context::Function;
         let body = self.block()?;
         self.locals = None;
-        self.funcs[slot] = Some(Func { name, params: names, body });
+        if let Some(function) = &mut self.funcs[slot] {
+            function.body = body;
+        }
         Ok(())
     }
 
@@ -635,8 +765,8 @@ impl Parser {
                     self.advance()?;
                     if self.tok.tok == Tok::RParen {
                         self.advance()?;
-                        let var = self.var(&name);
-                        let array = self.var(&array);
+                        let var = self.var(&name)?;
+                        let array = self.var(&array)?;
                         self.loops += 1;
                         let body = self.body();
                         self.loops -= 1;
@@ -796,7 +926,7 @@ impl Parser {
             }
             Tok::Return => {
                 if self.context != Context::Function {
-                    return Err(ParseError::Error { at: self.tok.start, message: "`return' used outside function context".into() });
+                    return Err(ParseError::Syntax { at: self.tok.start, message: "`return' used outside function context".into() });
                 }
                 self.advance()?;
                 StmtKind::Return(if is_terminator(&self.tok.tok) { None } else { Some(self.expr(false)?) })
@@ -807,9 +937,9 @@ impl Parser {
                 if paren {
                     self.advance()?;
                 }
-                let Tok::Name { name, .. } = self.tok.tok.clone() else { return self.error() };
+                let Tok::Name { name, call: false } = self.tok.tok.clone() else { return self.error() };
                 self.advance()?;
-                let var = self.var(&name);
+                let var = self.var(&name)?;
                 let index = if self.tok.tok == Tok::LBracket {
                     self.advance()?;
                     let list = self.expr_list(false)?;
@@ -856,6 +986,7 @@ impl Parser {
             }
             _ => None,
         };
+        self.takes_record |= args.is_empty();
         Ok(StmtKind::Print { args, printf, redirect })
     }
 
@@ -897,7 +1028,6 @@ impl Parser {
             return self.error();
         }
         self.advance()?;
-        self.opt_newlines()?;
         let right = self.expr(no_gt)?;
         Ok(self.over(beside, Expr::Assign(op, Box::new(left), Box::new(right))))
     }
@@ -909,13 +1039,13 @@ impl Parser {
         if self.tok.tok != Tok::Question {
             return Ok(cond);
         }
-        self.advance()?;
-        self.opt_newlines()?;
+        self.go_on()?;
         let yes = self.expr(no_gt)?;
         beside = beside.max(self.height);
-        self.opt_newlines()?;
-        self.expect(&Tok::Colon)?;
-        self.opt_newlines()?;
+        if self.tok.tok != Tok::Colon {
+            return self.error();
+        }
+        self.go_on()?;
         let no = self.expr(no_gt)?;
         Ok(self.over(beside, Expr::Cond(Box::new(cond), Box::new(yes), Box::new(no))))
     }
@@ -925,8 +1055,7 @@ impl Parser {
         let mut left = self.and(no_gt)?;
         while self.tok.tok == Tok::Or {
             let beside = self.height;
-            self.advance()?;
-            self.opt_newlines()?;
+            self.go_on()?;
             let right = self.and(no_gt)?;
             left = self.over(beside, Expr::Or(Box::new(left), Box::new(right)));
         }
@@ -938,8 +1067,7 @@ impl Parser {
         let mut left = self.in_expr(no_gt)?;
         while self.tok.tok == Tok::And {
             let beside = self.height;
-            self.advance()?;
-            self.opt_newlines()?;
+            self.go_on()?;
             let right = self.in_expr(no_gt)?;
             left = self.over(beside, Expr::And(Box::new(left), Box::new(right)));
         }
@@ -953,7 +1081,7 @@ impl Parser {
             self.advance()?;
             let Tok::Name { name, .. } = self.tok.tok.clone() else { return self.error() };
             self.advance()?;
-            let array = self.var(&name);
+            let array = self.var(&name)?;
             let keys = match left {
                 Expr::List(list) => list,
                 other => vec![other],
@@ -1026,6 +1154,7 @@ impl Parser {
                 self.advance()?;
                 if self.tok.tok == Tok::Getline {
                     self.advance()?;
+                    self.takes_record = true;
                     let target = self.getline_target()?;
                     left = self.over(beside, Expr::Getline { source: Source::Command(Box::new(left)), target });
                     continue;
@@ -1139,14 +1268,12 @@ impl Parser {
     /// Reads a call's arguments, with their brackets.
     fn args(&mut self) -> Result<Vec<Expr>, ParseError> {
         self.expect(&Tok::LParen)?;
-        self.opt_newlines()?;
         if self.tok.tok == Tok::RParen {
             self.height = 0;
             self.advance()?;
             return Ok(Vec::new());
         }
         let list = self.expr_list(false)?;
-        self.opt_newlines()?;
         self.expect(&Tok::RParen)?;
         Ok(list)
     }
@@ -1168,14 +1295,13 @@ impl Parser {
                 let w = self.lex.regex(at)?;
                 let Tok::Regex(text) = w.tok else { unreachable!() };
                 self.regexes.push(text);
+                self.takes_record = true;
                 self.tok = self.lex.next()?;
                 Ok(Expr::Regex(self.regexes.len() - 1))
             }
             Tok::LParen => {
                 self.advance()?;
-                self.opt_newlines()?;
                 let list = self.expr_list(false)?;
-                self.opt_newlines()?;
                 self.expect(&Tok::RParen)?;
                 if list.len() > 1 {
                     if self.tok.tok != Tok::In
@@ -1207,11 +1333,15 @@ impl Parser {
                 };
                 let index = self.deep(index);
                 self.height += 1;
+                self.takes_record = true;
                 Ok(Expr::Field(Box::new(index)))
             }
             Tok::Not => Ok(Expr::Not(self.signed(Self::unary)?)),
             Tok::Minus => Ok(Expr::Neg(self.signed(Self::unary)?)),
             Tok::Name { name, call: true } => {
+                if self.locals.as_ref().is_some_and(|locals| locals.contains_key(&name)) {
+                    return Self::wrong(at, format!("attempt to use non-function `{name}' in function call"));
+                }
                 self.advance()?;
                 let args = self.args()?;
                 let slot = self.func_slot(&name, at);
@@ -1219,7 +1349,8 @@ impl Parser {
             }
             Tok::Name { name, call: false } => {
                 self.advance()?;
-                let var = self.var(&name);
+                let var = self.var(&name)?;
+                self.takes_record |= name == "NF";
                 if self.tok.tok == Tok::LBracket {
                     self.advance()?;
                     let list = self.expr_list(false)?;
@@ -1231,8 +1362,13 @@ impl Parser {
             }
             Tok::Builtin(b) => {
                 self.advance()?;
+                self.takes_record |= matches!(b, Builtin::Length | Builtin::Sub | Builtin::Gsub | Builtin::Gensub);
                 if self.tok.tok == Tok::LParen {
                     let args = self.args()?;
+                    if !b.takes(args.len()) {
+                        let message = format!("{} is invalid as number of arguments for {}", args.len(), self.name_at(at));
+                        return Err(ParseError::Syntax { at: self.last, message });
+                    }
                     return Ok(self.over(0, Expr::Builtin(b, args)));
                 }
                 if b == Builtin::Length {
@@ -1244,12 +1380,13 @@ impl Parser {
                 self.advance()?;
                 let Tok::Name { name, call: true } = self.tok.tok.clone() else { return self.error() };
                 self.advance()?;
-                let var = self.var(&name);
+                let var = self.var(&name)?;
                 let args = self.args()?;
                 Ok(self.over(0, Expr::Indirect(var, args)))
             }
             Tok::Getline => {
                 self.advance()?;
+                self.takes_record = true;
                 let target = self.getline_target()?;
                 if self.tok.tok == Tok::Lt {
                     let beside = self.height;

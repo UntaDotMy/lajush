@@ -136,7 +136,7 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
             && self.history.is_empty()
             && let Ok(Some(history)) = self.load_history()
         {
-            self.history = history;
+            self.history = history.into();
         }
 
         let prompts = Prompts::default();

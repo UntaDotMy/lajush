@@ -49,3 +49,4 @@ truncate -s 3; echo $?
 truncate -r; echo $?
 truncate -s 0 '' ; echo $?
 truncate --size 4 n3 n4; wc -c n3 n4; rm n3 n4
+truncate -r a:b x

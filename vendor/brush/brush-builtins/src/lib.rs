@@ -84,6 +84,7 @@ mod printf;
 mod pushd;
 #[cfg(feature = "builtin.pwd")]
 mod pwd;
+mod quick;
 #[cfg(feature = "builtin.read")]
 mod read;
 #[cfg(feature = "builtin.history")]
@@ -143,7 +144,7 @@ mod lookup;
 mod unimp;
 
 pub use builder::ShellBuilderExt;
-pub use factory::{BuiltinSet, default_builtins};
+pub use factory::{BuiltinSet, Builtins, default_builtins};
 
 /// Writes an alias definition as `name='value'`.
 ///

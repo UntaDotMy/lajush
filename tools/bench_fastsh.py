@@ -7,23 +7,26 @@ import json
 import os
 import platform
 import re
+import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 MARKER = "@@LAJUSH-BENCH-END@@"
 CALL_TIMEOUT_S = 30
+WARM_TIMEOUT_S = 90
 
 COMMANDS = [
     ("true", "$null", ""),
     ("echo hello-agent", "Write-Output hello-agent", "hello-agent"),
     ("head -5 f300.txt", "Get-Content f300.txt -TotalCount 5", "line 5"),
     ("grep -n 'line 29' f300.txt",
-     "Select-String 'line 29' f300.txt -NoEmphasis", "line 299"),
+     "Select-String 'line 29' f300.txt | ForEach-Object { \"$($_.LineNumber):$($_.Line)\" }", "line 299"),
 ]
 
 
@@ -98,7 +101,8 @@ def version_probe(argv):
         return f"unknown ({type(exc).__name__})"
 
 
-LANES = ("lajush", "lajush-relayoff", "fastsh", "gitbash", "pwsh")
+SHELLS = ("lajush-bash", "gitbash", "pwsh", "powershell")
+LANES = ("lajush", "lajush-relayoff", "fastsh", *SHELLS)
 
 
 def lane_env(lane, base):
@@ -152,10 +156,56 @@ def cold_mcp(exe, arg, work, env, cmd, factory=None):
             server.close()
 
 
+class Patience:
+    """Ends a server that has hung, so that its lane fails by name and the run goes on. One thread for all, as one a call would be measured too."""
+
+    waits = {}
+    starting = threading.Lock()
+    is_on = False
+
+    def __init__(self, child, seconds=WARM_TIMEOUT_S):
+        """@param child: the server. @param seconds: how long it may say nothing."""
+        self.child, self.seconds, self.is_over = child, seconds, False
+        with Patience.starting:
+            if not Patience.is_on:
+                Patience.is_on = True
+                threading.Thread(target=Patience.watch, daemon=True).start()
+
+    def __enter__(self):
+        """Starts to wait."""
+        Patience.waits[self] = time.monotonic() + self.seconds
+        return self
+
+    def __exit__(self, kind, fault, trace):
+        """The answer came, or the server ended. @param kind: a failure's type. @param fault: it. @param trace: where."""
+        Patience.waits.pop(self, None)
+        if self.is_over:
+            raise RuntimeError(f"no answer in {self.seconds} s, ended") from fault
+
+    @staticmethod
+    def watch():
+        """Looks once a second for a server that is late."""
+        while True:
+            time.sleep(1)
+            for wait, until in list(Patience.waits.items()):
+                if time.monotonic() > until and not wait.is_over:
+                    wait.is_over = True
+                    on_hang(wait.child)
+                    wait.child.kill()
+
+
+def on_hang(child):
+    """Runs the program that `LAJUSH_BENCH_ON_HANG` names, with the number of a server that has hung. @param child: the server."""
+    program = os.environ.get("LAJUSH_BENCH_ON_HANG")
+    if program:
+        subprocess.run([sys.executable, program, str(child.pid)], timeout=300, check=False)
+
+
 class Mcp:
     """One MCP stdio server (lajush arg 'command', fastsh arg 'cmd')."""
 
     def __init__(self, exe, arg, cwd, env_extra):
+        """Starts it. @param exe: the program. @param arg: what its tool calls the command. @param cwd: where it runs. @param env_extra: variables for it."""
         env = dict(os.environ, FASTSH_NO_METRICS="1", **env_extra)
         self.arg = arg
         self.child = subprocess.Popen(
@@ -163,6 +213,7 @@ class Mcp:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self.next_id = 1
+        self.patience = Patience(self.child)
         self.request("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "bench", "version": "0"}})
@@ -173,17 +224,19 @@ class Mcp:
         self.child.stdin.flush()
 
     def request(self, method, params):
+        """What it answers. @param method: what is asked for. @param params: with what."""
         rid = self.next_id
         self.next_id += 1
-        self.send({"jsonrpc": "2.0", "id": rid, "method": method,
-                   "params": params})
-        while True:
-            line = self.child.stdout.readline()
-            if not line:
-                raise RuntimeError("MCP server ended")
-            reply = json.loads(line)
-            if reply.get("id") == rid:
-                return reply
+        with self.patience:
+            self.send({"jsonrpc": "2.0", "id": rid, "method": method,
+                       "params": params})
+            while True:
+                line = self.child.stdout.readline()
+                if not line:
+                    raise RuntimeError("MCP server ended")
+                reply = json.loads(line)
+                if reply.get("id") == rid:
+                    return reply
 
     def call_tool(self, name, arguments):
         """@param name: tool name. @param arguments: tool arguments."""
@@ -239,14 +292,18 @@ class WarmShell:
     """
 
     def __init__(self, argv, cwd, kind):
+        """Starts it. @param argv: its command line. @param cwd: where it runs. @param kind: `bash` or `pwsh`, which on Linux writes a terminal's codes before each answer unless `TERM` is `dumb`."""
         self.kind = kind  # "bash" or "pwsh"
         self.seq = 0
         self.dead = False
+        env = {**os.environ, "TERM": "dumb"} if kind == "pwsh" else None
         self.child = subprocess.Popen(
             argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, bufsize=1)
+            stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
+        self.patience = Patience(self.child)
 
     def call(self, cmd):
+        """What a command gives, and how long that took. @param cmd: it."""
         if self.dead or self.child.poll() is not None:
             self.dead = True
             raise RuntimeError("warm shell is dead")
@@ -264,21 +321,22 @@ class WarmShell:
             self.dead = True
             raise
         text = []
-        while True:
-            line = self.child.stdout.readline()
-            if not line:
-                self.dead = True
-                raise RuntimeError("warm shell ended before marker")
-            stripped = line.strip()
-            if stripped.startswith(marker + ":"):
-                status = stripped[len(marker) + 1:]
-                joined = "".join(text)
-                detail = None
-                if status != "0":
-                    detail = (f"exit status {status}; "
-                              f"output={snippet(joined)}")
-                return joined, status != "0", detail
-            text.append(line)
+        with self.patience:
+            while True:
+                line = self.child.stdout.readline()
+                if not line:
+                    self.dead = True
+                    raise RuntimeError("warm shell ended before marker")
+                stripped = line.strip()
+                if stripped.startswith(marker + ":"):
+                    status = stripped[len(marker) + 1:]
+                    joined = "".join(text)
+                    detail = None
+                    if status != "0":
+                        detail = (f"exit status {status}; "
+                                  f"output={snippet(joined)}")
+                    return joined, status != "0", detail
+                text.append(line)
 
     def close(self):
         try:
@@ -337,9 +395,10 @@ def main():
     ap.add_argument("--fastsh")
     ap.add_argument("--git-bash", default=r"C:\Program Files\Git\bin\bash.exe")
     ap.add_argument("--pwsh", default="pwsh")
+    ap.add_argument("--powershell", default="powershell")
     ap.add_argument("--n", type=int, default=1000)
     ap.add_argument("--batch", type=int, default=50)
-    ap.add_argument("--lanes", default="lajush,fastsh,gitbash,pwsh")
+    ap.add_argument("--lanes", default="lajush,lajush-bash,fastsh,gitbash,pwsh,powershell")
     ap.add_argument("--out", default="bench-out")
     ap.add_argument("--lajush-sha", default=os.environ.get("GITHUB_SHA", "unknown"))
     args = ap.parse_args()
@@ -353,6 +412,13 @@ def main():
         "".join(f"line {i}\n" for i in range(1, 301)).encode())
 
     lajush_env = {"LAJUSH_CACHE": "off", "LAJUSH_SAME_MIN": "off"}
+    as_bash = work.with_name(work.name + "-named") / (
+        "bash.exe" if os.name == "nt" else "bash")
+    if "lajush-bash" in lanes:
+        as_bash.parent.mkdir()
+        shutil.copy2(args.lajush, as_bash)
+    programs = {"gitbash": args.git_bash, "lajush-bash": str(as_bash),
+                "pwsh": args.pwsh, "powershell": args.powershell}
 
     def warm_runner(lane):
         """@param lane: lane name."""
@@ -373,12 +439,12 @@ def main():
 
             return {"call": call, "close": m.close, "batch": batch,
                     "output": output}
-        if lane == "gitbash":
-            w = WarmShell([args.git_bash, "--noprofile", "--norc"], work,
+        if lane in ("gitbash", "lajush-bash"):
+            w = WarmShell([programs[lane], "--noprofile", "--norc"], work,
                           "bash")
             index, output_cmd = 0, "seq 1 100000"
         else:
-            w = WarmShell([args.pwsh, "-NoProfile", "-NonInteractive",
+            w = WarmShell([programs[lane], "-NoProfile", "-NonInteractive",
                            "-Command", "-"], work, "pwsh")
             index, output_cmd = 1, "1..100000"
 
@@ -389,7 +455,7 @@ def main():
         def batch():
             texts, failed, detail = [], False, None
             for i in range(1, 21):
-                command = (f"echo $((1000+{i}))" if lane == "gitbash"
+                command = (f"echo $((1000+{i}))" if w.kind == "bash"
                            else f"Write-Output (1000+{i})")
                 text, one_failed, one_detail = w.call(command)
                 texts.append(text)
@@ -410,10 +476,10 @@ def main():
                             lane_env(lane, lajush_env), cmd[0])
         if lane == "fastsh":
             return cold_mcp(args.fastsh, "cmd", work, {}, cmd[0])
-        if lane == "gitbash":
-            return fresh_native([args.git_bash, "-c"], cmd[0], work)
+        if lane in ("gitbash", "lajush-bash"):
+            return fresh_native([programs[lane], "-c"], cmd[0], work)
         return fresh_native(
-            [args.pwsh, "-NoProfile", "-NonInteractive", "-Command"],
+            [programs[lane], "-NoProfile", "-NonInteractive", "-Command"],
             cmd[1], work)
 
     out_dir = Path(args.out)
@@ -490,7 +556,7 @@ def main():
                             return check_batch(text, failed, detail)
                         return check_output(
                             text, failed, detail,
-                            lane in ("gitbash", "pwsh"))
+                            lane in SHELLS)
                     ok, error = validator(text, failed, detail)
                 except Exception as exc:
                     ok, error = False, f"{type(exc).__name__}: {exc}"[:500]
@@ -511,7 +577,7 @@ def main():
                             return check_batch(text, failed, detail)
                         return check_output(
                             text, failed, detail,
-                            lane in ("gitbash", "pwsh"))
+                            lane in SHELLS)
 
                     record(lane, temperature, cmd, extra_call, extra_check)
     finally:
@@ -575,13 +641,14 @@ def main():
             "lajush": version_probe([args.lajush, "--version"]),
             "fastsh": "v2.0.3 pinned release",
             "git_bash": version_probe([args.git_bash, "--version"]),
-            "pwsh": version_probe(
-                [args.pwsh, "-NoProfile", "-NonInteractive", "-Command",
-                 "$PSVersionTable.PSVersion.ToString()"]),
+            **{lane: version_probe(
+                [programs[lane], "-NoProfile", "-NonInteractive", "-Command",
+                 "$PSVersionTable.PSVersion.ToString()"])
+               for lane in ("pwsh", "powershell") if lane in lanes},
         },
         "scheduled_by_temperature": scheduled_by_temp,
         "extra_lanes": "batch: 20 unique echo results; lajush/fastsh "
-                       "one MCP run_batch call, gitbash/pwsh 20 "
+                       "one MCP run_batch call, the shells 20 "
                        "sequential warm-shell calls with marker each; "
                        "output: seq 1 100000 (pwsh 1..100000), MCP "
                        "returned text may be capped by each server, "
@@ -601,7 +668,9 @@ def main():
                            "native ends at process exit; not "
                            "filesystem/machine cold. lajush-relayoff is a "
                            "diagnostic lane (LAJUSH_RELAY=off, "
-                           "LAJUSH_SHARED=off), not the shipped default",
+                           "LAJUSH_SHARED=off), not the shipped default; "
+                           "lajush-bash is the same program under the name "
+                           "bash, left open as the other shells are",
         "output_size": "out_chars/out_bytes per raw row = size of text "
                        "returned to the caller (MCP tool-result text; "
                        "shell stdout without completion marker), sized "

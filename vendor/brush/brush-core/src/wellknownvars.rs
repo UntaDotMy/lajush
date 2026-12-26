@@ -1,11 +1,10 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rand::RngExt as _;
 
 use crate::shell::ShellState;
 use crate::variables::ShellValueUnsetType;
-use crate::{Shell, ShellValue, ShellVariable, error, extensions, sys, variables};
+use crate::{Shell, ShellValue, ShellVariable, error, extensions, namedoptions, sys, variables};
 
 pub(crate) const BASH_MAJOR: u32 = 5;
 pub(crate) const BASH_MINOR: u32 = 2;
@@ -27,6 +26,47 @@ const BASH_MACHINE: &str = if cfg!(windows) {
 
 const DEFAULT_LINENO: usize = 1;
 
+/// The variables that are what the environment says, where it says anything, and like any others
+/// then. Otherwise they're the shell's own.
+const GIVEN: [&str; 16] = [
+    "BASH_ALIASES",
+    "BASH_ARGC",
+    "BASH_ARGV",
+    "BASH_CMDS",
+    "BASH_LINENO",
+    "BASH_SOURCE",
+    "DIRSTACK",
+    "EUID",
+    "FUNCNAME",
+    "GROUPS",
+    "HOSTNAME",
+    "HOSTTYPE",
+    "MACHTYPE",
+    "OSTYPE",
+    "PIPESTATUS",
+    "UID",
+];
+
+/// The variables that programs get as the shell has them, if the environment had them.
+const HANDED_ON: [&str; 10] = [
+    "BASH",
+    "BASHOPTS",
+    "BASH_EXECUTION_STRING",
+    "BASH_VERSION",
+    "IFS",
+    "OPTERR",
+    "OPTIND",
+    "PS4",
+    "SECONDS",
+    "SHELLOPTS",
+];
+
+/// At least as many variables as a shell has of its own.
+const OWN_VARIABLES: usize = 64;
+
+/// The level that no shell reaches.
+const MOST_LEVELS: i32 = 1000;
+
 /// Inherit environment variables from the host process into the shell's environment.
 ///
 /// # Arguments
@@ -35,24 +75,34 @@ const DEFAULT_LINENO: usize = 1;
 pub(crate) fn inherit_env_vars(
     shell: &mut Shell<impl extensions::ShellExtensions>,
 ) -> Result<(), error::Error> {
-    for (k, v) in sys::env::get_host_env_vars() {
+    let is_interactive = shell.options().interactive;
+    let given = sys::env::get_host_env_vars();
+    shell
+        .env_mut()
+        .expect_globals(given.size_hint().0 + OWN_VARIABLES);
+    for (k, v) in given {
         // See if it's a function exported by an ancestor process.
         if let Some(func_name) = k.strip_prefix("BASH_FUNC_")
             && let Some(func_name) = func_name.strip_suffix("%%")
+            && v.starts_with("() {")
         {
-            // Intentionally best-effort; don't fail out of the shell if we can't
-            // parse an incoming function.
-            if shell.define_func_from_str(func_name, v.as_str()).is_ok()
-                && let Some(func) = shell.func_mut(func_name)
-            {
-                func.export();
+            if import_func(shell, func_name, &v)? {
+                continue;
             }
-
-            continue;
+            // As in bash, programs get it as it was.
+            say_at_start(
+                shell,
+                format_args!("error importing function definition for `{func_name}'"),
+            );
         }
 
-        // Special case OLDPWD for bash compatibility.
-        if k == "OLDPWD" {
+        // The folder before this one is one, and only who is there sees a prompt.
+        let is_dropped = match &*k {
+            "OLDPWD" => !shell.absolute_path(&v).is_dir(),
+            "PS1" | "PS2" => !is_interactive,
+            _ => false,
+        };
+        if is_dropped {
             continue;
         }
 
@@ -61,7 +111,217 @@ pub(crate) fn inherit_env_vars(
         shell.env_mut().set_global(k, var)?;
     }
 
+    let given = |name: &str| shell.env_str(name).map(std::borrow::Cow::into_owned);
+    let (set, shopt) = (given("SHELLOPTS"), given("BASHOPTS"));
+    let version = given("BASH_COMPAT");
+    if let Some(names) = set {
+        follow_given_options(shell, namedoptions::ShellOptionKind::SetO, &names);
+    }
+    if let Some(names) = shopt {
+        follow_given_options(shell, namedoptions::ShellOptionKind::Shopt, &names);
+    }
+    if let Some(version) = version {
+        follow_given_version(shell, &version);
+    }
+
     Ok(())
+}
+
+/// Takes a function from the environment, and returns whether it's one.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `name` - The function's name.
+/// * `text` - Its definition, from the parentheses on.
+fn import_func(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    name: &str,
+    text: &str,
+) -> Result<bool, error::Error> {
+    use brush_parser::ast;
+
+    let text = std::format!("{name} {text}");
+    shell.look_for_statuses(&text);
+    let command = brush_parser::ProgramReader::new(text.as_bytes())
+        .next_command(&shell.parser_options(), None);
+    let mut lists = match command {
+        Some(Ok(program)) => program.complete_commands,
+        Some(Err(error)) => {
+            for (line, text) in error.messages() {
+                let line = line.unwrap_or(1).saturating_sub(1);
+                say_at_start(shell, format_args!("{name}: line {line}: {text}"));
+            }
+            return Ok(false);
+        }
+        None => return Ok(false),
+    };
+    let first = lists.first_mut().map(|list| list.0.as_mut_slice());
+    if let Some([ast::CompoundListItem(list, ast::SeparatorOperator::Sequence)]) = first
+        && list.additional.is_empty()
+        && let [ast::Command::Function(function)] = list.first.seq.as_slice()
+        && !text.trim_end().ends_with(';')
+    {
+        let function = function.clone();
+        shell.define_func(name, function, &crate::SourceInfo::default())?;
+        if let Some(function) = shell.func_mut(name) {
+            function.export();
+            return Ok(true);
+        }
+    }
+    say_at_start(
+        shell,
+        format_args!("warning: {name}: ignoring function definition attempt"),
+    );
+    Ok(false)
+}
+
+/// Says something about the environment as the shell starts.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `message` - What to say.
+fn say_at_start(shell: &Shell<impl extensions::ShellExtensions>, message: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+
+    let name = shell.current_shell_name().unwrap_or_default();
+    let _ = shell
+        .stderr()
+        .write_all(std::format!("{name}: {message}\n").as_bytes());
+}
+
+/// Sets a variable of the shell's own as it starts, unless the environment has the last word on it.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `name` - The variable's name.
+/// * `var` - The variable.
+pub(crate) fn set_own(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    name: &str,
+    mut var: ShellVariable,
+) -> Result<(), error::Error> {
+    let given = shell.env().get(name).map(|(_, given)| given);
+    if let Some(given) = given.filter(|given| given.is_exported()) {
+        if GIVEN.contains(&name) {
+            return Ok(());
+        }
+        if name == "SECONDS" {
+            let start = given.text().and_then(|text| text.parse().ok());
+            shell.restart_stopwatch(start.unwrap_or_default());
+        }
+        if HANDED_ON.contains(&name) {
+            var.export();
+        }
+    }
+    shell.env_mut().set_global(name, var)
+}
+
+/// Returns the number that a text is, in 32 bits as bash counts levels, or 0 if it's none.
+///
+/// # Arguments
+///
+/// * `text` - The text, maybe with blanks around it.
+#[expect(clippy::cast_possible_truncation)]
+pub(crate) fn number(text: &str) -> i32 {
+    let text = text.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
+    text.parse::<i64>().unwrap_or_default() as i32
+}
+
+/// Returns the level (`SHLVL`) that a shell or a program is at.
+///
+/// # Arguments
+///
+/// * `shell` - The shell, which says so if that's one too many.
+/// * `text` - The level that it counts from. Anything else but a number is none.
+/// * `change` - How far it is from that one.
+pub(crate) fn level(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    text: &str,
+    change: i32,
+) -> i32 {
+    let level = number(text).wrapping_add(change).max(0);
+    if level < MOST_LEVELS {
+        return level;
+    }
+    say_at_start(
+        shell,
+        format_args!("warning: shell level ({level}) too high, resetting to 1"),
+    );
+    1
+}
+
+/// Has the working directory go by the name that the environment gives it, if that's one of its
+/// names: the path that led there may have symbolic links in it.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+pub(crate) fn keep_name_of_working_dir(shell: &mut Shell<impl extensions::ShellExtensions>) {
+    let Some(given) = shell.env_str("PWD") else {
+        return;
+    };
+    let given = PathBuf::from(crate::rawbytes::to_os(&given).into_owned());
+    if given != shell.working_dir()
+        && let Some(dir) = sys::fs::same_dir_by_name(&given, shell.working_dir())
+    {
+        *shell.working_dir_mut() = dir;
+    }
+}
+
+/// Turns on the options that the environment asks for.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `kind` - Whether they're those of `set -o` or of `shopt`.
+/// * `names` - Their names, with a `:` between them.
+fn follow_given_options(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    kind: namedoptions::ShellOptionKind,
+    names: &str,
+) {
+    let is_set = matches!(kind, namedoptions::ShellOptionKind::SetO);
+    let known = namedoptions::options(kind);
+    for name in names.split(':').filter(|name| !name.is_empty()) {
+        match known.get(name) {
+            // What these say is so or not, whatever anyone asks for.
+            Some(_) if matches!(name, "login_shell" | "restricted_shell") => (),
+            Some(option) => option.set(shell.options_mut(), true),
+            None if is_set => {
+                say_at_start(shell, format_args!("line 0: {name}: invalid option name"));
+            }
+            None => (),
+        }
+    }
+}
+
+/// Has the shell be like an older one in the ways that the environment asks for.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `version` - Which one, as `4.4` or `44`.
+fn follow_given_version(shell: &mut Shell<impl extensions::ShellExtensions>, version: &str) {
+    let digits: String = version.chars().filter(|c| *c != '.').collect();
+    let is_known = version.len() <= digits.len() + 1
+        && digits.len() == 2
+        && digits
+            .parse::<u32>()
+            .is_ok_and(|number| (31..=BASH_MAJOR * 10 + BASH_MINOR).contains(&number));
+    if is_known {
+        let known = namedoptions::options(namedoptions::ShellOptionKind::Shopt);
+        if let Some(option) = known.get(&std::format!("compat{digits}")) {
+            option.set(shell.options_mut(), true);
+        }
+    } else if !version.is_empty() {
+        say_at_start(
+            shell,
+            format_args!("BASH_COMPAT: {version}: compatibility value out of range"),
+        );
+    }
 }
 
 #[expect(clippy::too_many_lines)]
@@ -69,16 +329,15 @@ pub(crate) fn init_well_known_vars(
     shell: &mut Shell<impl extensions::ShellExtensions>,
 ) -> Result<(), error::Error> {
     let shell_version = shell.version().map(ToString::to_string);
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BRUSH_VERSION",
         ShellVariable::new(shell_version.unwrap_or_default()),
     )?;
 
     // BASH
     if let Some(shell_name) = shell.current_shell_name().map(|s| s.to_string()) {
-        shell
-            .env_mut()
-            .set_global("BASH", ShellVariable::new(shell_name.clone()))?;
+        set_own(shell, "BASH", ShellVariable::new(shell_name.clone()))?;
         // Initialize $_ to the shell name ($0), unless the shell inherited one: as
         // in bash, that one stays exported until $_ is next updated.
         if shell.env_str("_").is_none() {
@@ -93,7 +352,7 @@ pub(crate) fn init_well_known_vars(
         setter: |_, _, _| (),
     });
     bashopts_var.set_readonly();
-    shell.env_mut().set_global("BASHOPTS", bashopts_var)?;
+    set_own(shell, "BASHOPTS", bashopts_var)?;
 
     // BASHPID
     #[cfg(not(target_family = "wasm"))] // ast-grep-ignore: platform-cfg-outside-sys
@@ -104,11 +363,12 @@ pub(crate) fn init_well_known_vars(
             setter: |_, _, _| (),
         });
         bashpid_var.treat_as_integer();
-        shell.env_mut().set_global("BASHPID", bashpid_var)?;
+        set_own(shell, "BASHPID", bashpid_var)?;
     }
 
     // BASH_COMMAND
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_COMMAND",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
@@ -121,19 +381,12 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // BASH_ALIASES
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_ALIASES",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::AssociativeArray,
-            getter: |shell| {
-                let aliases = shell.aliases().iter();
-                let values = aliases
-                    .map(|(k, v)| (Some(k.to_owned()), v.to_owned()))
-                    .collect();
-
-                ShellValue::associative_array_from_literals(values)
-                    .unwrap_or_else(|_error| ShellValue::AssociativeArray(BTreeMap::new()))
-            },
+            getter: |shell| ShellValue::AssociativeArray(shell.aliases().to_elements()),
             setter: |shell, name, value| {
                 if let Some(name) = name {
                     shell
@@ -145,7 +398,8 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // BASH_ARGC
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_ARGC",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -155,7 +409,8 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // BASH_ARGV
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_ARGV",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -165,7 +420,11 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // BASH_ARGV0
-    shell.env_mut().set_global(
+    if let Some(name) = shell.env_str("BASH_ARGV0").map(|name| name.into_owned()) {
+        shell.set_current_shell_name(name);
+    }
+    set_own(
+        shell,
         "BASH_ARGV0",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
@@ -177,16 +436,14 @@ pub(crate) fn init_well_known_vars(
         }),
     )?;
 
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_CMDS",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::AssociativeArray,
             getter: |shell| {
-                shell
-                    .known_programs()
-                    .unwrap_or_default()
-                    .to_value()
-                    .unwrap_or_else(|_error| ShellValue::AssociativeArray(BTreeMap::new()))
+                let known = shell.known_programs().unwrap_or_default();
+                ShellValue::AssociativeArray(known.to_elements())
             },
             setter: |shell, name, value| {
                 if let Some(name) = name {
@@ -197,7 +454,8 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // BASH_LINENO
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_LINENO",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -207,7 +465,8 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // BASH_SOURCE
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_SOURCE",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -217,7 +476,8 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // BASH_SUBSHELL
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_SUBSHELL",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
@@ -239,13 +499,12 @@ pub(crate) fn init_well_known_vars(
         .as_slice(),
     ));
     bash_versinfo_var.set_readonly();
-    shell
-        .env_mut()
-        .set_global("BASH_VERSINFO", bash_versinfo_var)?;
+    set_own(shell, "BASH_VERSINFO", bash_versinfo_var)?;
 
     // BASH_VERSION
     // This is the Bash interface version. See BRUSH_VERSION for its implementation version.
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "BASH_VERSION",
         ShellVariable::new(std::format!(
             "{BASH_MAJOR}.{BASH_MINOR}.{BASH_PATCH}({BASH_BUILD})-{BASH_RELEASE}"
@@ -253,18 +512,22 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // COMP_WORDBREAKS
-    let mut default_comp_wordbreaks = String::from(" \t\n\"\'><=;|&(:");
-    if shell.options().enable_hostname_completion {
-        default_comp_wordbreaks.push('@');
-    }
+    let breaks_hosts = shell.options().enable_hostname_completion;
+    let default_comp_wordbreaks = if breaks_hosts {
+        " \t\n\"'@><=;|&(:"
+    } else {
+        " \t\n\"'><=;|&(:"
+    };
 
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "COMP_WORDBREAKS",
         ShellVariable::new(default_comp_wordbreaks),
     )?;
 
     // DIRSTACK
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "DIRSTACK",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -290,7 +553,8 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // EPOCHREALTIME
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "EPOCHREALTIME",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
@@ -314,7 +578,8 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // EPOCHSECONDS
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "EPOCHSECONDS",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
@@ -333,11 +598,12 @@ pub(crate) fn init_well_known_vars(
     if let Ok(euid) = sys::users::get_effective_uid() {
         let mut euid_var = ShellVariable::new(ShellValue::String(format!("{euid}")));
         euid_var.treat_as_integer().set_readonly();
-        shell.env_mut().set_global("EUID", euid_var)?;
+        set_own(shell, "EUID", euid_var)?;
     }
 
     // FUNCNAME
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "FUNCNAME",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -349,7 +615,8 @@ pub(crate) fn init_well_known_vars(
     // GROUPS
     // N.B. We could compute this up front, but we choose to make it dynamic so that we
     // don't have to make costly system calls if the user never accesses it.
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "GROUPS",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -377,7 +644,7 @@ pub(crate) fn init_well_known_vars(
         setter: |_, _, _| (),
     });
     histcmd_var.treat_as_integer();
-    shell.env_mut().set_global("HISTCMD", histcmd_var)?;
+    set_own(shell, "HISTCMD", histcmd_var)?;
 
     // HISTFILE (if not already set), which only an interactive shell has
     if shell.options().interactive
@@ -385,14 +652,16 @@ pub(crate) fn init_well_known_vars(
         && let Some(home_dir) = shell.home_dir()
     {
         let histfile = home_dir.join(".bash_history");
-        shell.env_mut().set_global(
+        set_own(
+            shell,
             "HISTFILE",
             ShellVariable::new(ShellValue::String(histfile.to_string_lossy().to_string())),
         )?;
     }
 
     // HOSTNAME
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "HOSTNAME",
         ShellVariable::new(
             sys::network::get_hostname()
@@ -403,18 +672,18 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // HOSTTYPE
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "HOSTTYPE",
         ShellVariable::new(std::env::consts::ARCH.to_string()),
     )?;
 
     // IFS
-    shell
-        .env_mut()
-        .set_global("IFS", ShellVariable::new(" \t\n"))?;
+    set_own(shell, "IFS", ShellVariable::new(" \t\n"))?;
 
     // LINENO
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "LINENO",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::Untyped,
@@ -424,27 +693,23 @@ pub(crate) fn init_well_known_vars(
     )?;
 
     // MACHTYPE
-    shell
-        .env_mut()
-        .set_global("MACHTYPE", ShellVariable::new(BASH_MACHINE))?;
+    set_own(shell, "MACHTYPE", ShellVariable::new(BASH_MACHINE))?;
 
     // OLDPWD (initialization)
     if !shell.env().is_set("OLDPWD") {
         let mut oldpwd_var =
             ShellVariable::new(ShellValue::Unset(variables::ShellValueUnsetType::Untyped));
         oldpwd_var.export();
-        shell.env_mut().set_global("OLDPWD", oldpwd_var)?;
+        set_own(shell, "OLDPWD", oldpwd_var)?;
     }
 
     // OPTERR
-    shell
-        .env_mut()
-        .set_global("OPTERR", ShellVariable::new("1"))?;
+    set_own(shell, "OPTERR", ShellVariable::new("1"))?;
 
     // OPTIND
     let mut optind_var = ShellVariable::new("1");
     optind_var.treat_as_integer();
-    shell.env_mut().set_global("OPTIND", optind_var)?;
+    set_own(shell, "OPTIND", optind_var)?;
 
     // OSTYPE
     // Match bash's conventional OSTYPE on each platform so that shell scripts
@@ -465,23 +730,20 @@ pub(crate) fn init_well_known_vars(
         "windows" => "msys",
         _ => "unknown",
     };
-    shell
-        .env_mut()
-        .set_global("OSTYPE", ShellVariable::new(os_type))?;
+    set_own(shell, "OSTYPE", ShellVariable::new(os_type))?;
 
     // PATH (if not already set)
     if !shell.env().is_set("PATH") {
         let default_path_str = std::env::join_paths(sys::fs::get_default_executable_search_paths())
             .unwrap_or_else(|_| PathBuf::from("").into());
-        shell
-            .env_mut()
-            .set_global("PATH", ShellVariable::new(default_path_str))?;
+        set_own(shell, "PATH", ShellVariable::new(default_path_str))?;
     }
 
     // PIPESTATUS
     // TODO(well-known-vars): Investigate what happens if this gets unset.
     // TODO(well-known-vars): Investigate if this needs to be saved/preserved across prompt display.
-    shell.env_mut().set_global(
+    set_own(
+        shell,
         "PIPESTATUS",
         ShellVariable::new(ShellValue::Dynamic {
             array_type: ShellValueUnsetType::IndexedArray,
@@ -498,7 +760,7 @@ pub(crate) fn init_well_known_vars(
     if let Some(ppid) = sys::terminal::get_parent_process_id() {
         let mut ppid_var = ShellVariable::new(ppid.to_string());
         ppid_var.treat_as_integer().set_readonly();
-        shell.env_mut().set_global("PPID", ppid_var)?;
+        set_own(shell, "PPID", ppid_var)?;
     }
 
     // RANDOM
@@ -513,7 +775,7 @@ pub(crate) fn init_well_known_vars(
         },
     });
     random_var.treat_as_integer();
-    shell.env_mut().set_global("RANDOM", random_var)?;
+    set_own(shell, "RANDOM", random_var)?;
 
     // SECONDS
     let mut seconds_var = ShellVariable::new(ShellValue::Dynamic {
@@ -530,13 +792,14 @@ pub(crate) fn init_well_known_vars(
         setter: |shell, _, value| shell.restart_stopwatch(value.parse().unwrap_or(0)),
     });
     seconds_var.treat_as_integer();
-    shell.env_mut().set_global("SECONDS", seconds_var)?;
+    set_own(shell, "SECONDS", seconds_var)?;
 
     // SHELL (if not already set)
     if !shell.env().is_set("SHELL") {
         // Per docs, this should be the user's default login shell -- not the current shell.
         if let Some(default_shell) = sys::users::get_current_user_default_shell() {
-            shell.env_mut().set_global(
+            set_own(
+                shell,
                 "SHELL",
                 ShellVariable::new(crate::rawbytes::path_text(&default_shell).into_owned()),
             )?;
@@ -550,14 +813,13 @@ pub(crate) fn init_well_known_vars(
         setter: |_, _, _| (),
     });
     shellopts_var.set_readonly();
-    shell.env_mut().set_global("SHELLOPTS", shellopts_var)?;
+    set_own(shell, "SHELLOPTS", shellopts_var)?;
 
     // SHLVL
-    let input_shlvl = shell.env_str("SHLVL").unwrap_or_else(|| "0".into());
-    let updated_shlvl = input_shlvl.as_ref().parse::<u32>().unwrap_or(0) + 1;
-    let mut shlvl_var = ShellVariable::new(updated_shlvl.to_string());
+    let given = shell.env_str("SHLVL").unwrap_or_default();
+    let mut shlvl_var = ShellVariable::new(level(shell, &given, 1).to_string());
     shlvl_var.export();
-    shell.env_mut().set_global("SHLVL", shlvl_var)?;
+    set_own(shell, "SHLVL", shlvl_var)?;
 
     // SRANDOM
     let mut random_var = ShellVariable::new(ShellValue::Dynamic {
@@ -566,28 +828,28 @@ pub(crate) fn init_well_known_vars(
         setter: |_, _, _| (),
     });
     random_var.treat_as_integer();
-    shell.env_mut().set_global("SRANDOM", random_var)?;
+    set_own(shell, "SRANDOM", random_var)?;
 
     // PS1 / PS2
     if shell.options().interactive {
         if !shell.env().is_set("PS1") {
-            shell
-                .env_mut()
-                .set_global("PS1", ShellVariable::new(r"\s-\v\$ "))?;
+            set_own(shell, "PS1", ShellVariable::new(r"\s-\v\$ "))?;
         }
 
         if !shell.env().is_set("PS2") {
-            shell
-                .env_mut()
-                .set_global("PS2", ShellVariable::new("> "))?;
+            set_own(shell, "PS2", ShellVariable::new("> "))?;
         }
     }
 
-    // PS4
-    if !shell.env().is_set("PS4") {
-        shell
-            .env_mut()
-            .set_global("PS4", ShellVariable::new("+ "))?;
+    // PS4, which could hold commands: a shell of the superuser's doesn't take it from others.
+    let is_superuser = sys::users::get_effective_uid().is_ok_and(|uid| uid == 0);
+    if is_superuser || !shell.env().is_set("PS4") {
+        set_own(shell, "PS4", ShellVariable::new("+ "))?;
+    }
+
+    // TERM (if not already set)
+    if !shell.env().is_set("TERM") {
+        set_own(shell, "TERM", ShellVariable::new("dumb"))?;
     }
 
     //
@@ -600,31 +862,26 @@ pub(crate) fn init_well_known_vars(
     let pwd = crate::rawbytes::path_text(shell.working_dir()).into_owned();
     let mut pwd_var = ShellVariable::new(pwd);
     pwd_var.export();
-    shell.env_mut().set_global("PWD", pwd_var)?;
+    set_own(shell, "PWD", pwd_var)?;
 
     // UID
     if let Ok(uid) = sys::users::get_current_uid() {
         let mut uid_var = ShellVariable::new(ShellValue::String(format!("{uid}")));
         uid_var.treat_as_integer().set_readonly();
-        shell.env_mut().set_global("UID", uid_var)?;
+        set_own(shell, "UID", uid_var)?;
     }
 
     Ok(())
 }
 
-/// Returns a list of the current user's group IDs, with the effective GID at the front.
+/// Returns a list of the current user's group IDs, with the user's own at the front.
 fn get_current_user_gids() -> Vec<u32> {
     let mut groups = sys::users::get_user_group_ids().unwrap_or_default();
 
-    // If the effective GID is present but not in the first position in the list, then move
-    // it there.
-    if let Ok(gid) = sys::users::get_effective_gid() {
-        if let Some(index) = groups.iter().position(|&g| g == gid) {
-            if index > 0 {
-                // Move it to the front.
-                groups.remove(index);
-                groups.insert(0, gid);
-            }
+    if let Ok(gid) = sys::users::get_current_gid() {
+        match groups.iter().position(|&group| group == gid) {
+            Some(index) => groups.swap(0, index),
+            None => groups.insert(0, gid),
         }
     }
 

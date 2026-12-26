@@ -1,10 +1,11 @@
 //! Filesystem utilities.
 
 use std::ffi::OsStr;
-use std::os::fd::AsRawFd as _;
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error;
 use crate::openfiles::OpenFile;
@@ -66,12 +67,12 @@ impl crate::sys::fs::PathExt for Path {
 
     fn exists_and_is_users(&self) -> bool {
         self.metadata()
-            .is_ok_and(|metadata| metadata.uid() == uzers::get_effective_uid())
+            .is_ok_and(|metadata| metadata.uid() == nix::unistd::geteuid().as_raw())
     }
 
     fn exists_and_is_groups(&self) -> bool {
         self.metadata()
-            .is_ok_and(|metadata| metadata.gid() == uzers::get_effective_gid())
+            .is_ok_and(|metadata| metadata.gid() == nix::unistd::getegid().as_raw())
     }
 
     fn get_device_and_inode(&self) -> Result<(u64, u64), crate::error::Error> {
@@ -394,6 +395,58 @@ pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
 /// Returns the path to ask the system for, which takes a `..` as the shell does.
 pub const fn with_real_parents(_dir: &Path, path: PathBuf) -> PathBuf {
     path
+}
+
+/// What a shell's directory is where its path doesn't lead to it any more, as once it has been
+/// removed: programs still start there.
+#[derive(Clone, Debug, Default)]
+pub enum Place {
+    /// Nothing but its path is known.
+    #[default]
+    Named,
+    /// It's the one of the shell's own process.
+    Own,
+    /// It's kept open.
+    Held(Arc<OwnedFd>),
+}
+
+impl Place {
+    /// Keeps hold of a directory.
+    ///
+    /// # Arguments
+    ///
+    /// * `dir` - Its path.
+    pub(crate) fn of(dir: &Path) -> Self {
+        use nix::fcntl::{OFlag, open};
+        let flags = OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+        open(dir, flags, nix::sys::stat::Mode::empty())
+            .map_or(Self::Named, |dir| Self::Held(Arc::new(dir)))
+    }
+
+    /// Returns that of the shell's own process.
+    pub(crate) const fn own() -> Self {
+        Self::Own
+    }
+}
+
+/// Returns the given path if it's one of the names of a directory: an absolute path that leads
+/// there, without its `.`, `..` and needless slashes.
+///
+/// # Arguments
+///
+/// * `given` - The path.
+/// * `dir` - The directory.
+pub(crate) fn same_dir_by_name(given: &Path, dir: &Path) -> Option<PathBuf> {
+    use normalize_path::NormalizePath as _;
+
+    if !given.is_absolute() {
+        return None;
+    }
+    let name = given.normalize();
+    let place = |path: &Path| path.metadata().map(|m| (m.dev(), m.ino())).ok();
+    let is_same =
+        place(dir).is_some_and(|dir| place(given) == Some(dir) && place(&name) == Some(dir));
+    is_same.then_some(name)
 }
 
 #[cfg(test)]

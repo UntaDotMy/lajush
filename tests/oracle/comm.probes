@@ -55,3 +55,4 @@ printf 'b\na\nc\n' > n1; comm n1 s1.txt; echo $?; comm --nocheck-order n1 s1.txt
 printf 'a\na\nb\n' > n1; printf 'a\nb\nb\n' > n2; comm n1 n2; comm --total n1 n2; rm n1 n2
 printf 'B\na\n' > n1; printf 'a\nB\n' > n2; comm n1 n2; echo $?; rm n1 n2
 comm sub s1.txt; echo $?
+comm a:b words.txt

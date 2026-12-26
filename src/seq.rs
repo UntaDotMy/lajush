@@ -254,9 +254,28 @@ fn default_format(first: Operand, step: Operand, last: Operand, equal_width: boo
     Format::plain(Conversion::default(), 'g')
 }
 
+/// The most digits of the numbers [`Even`] writes, and the most text between them.
+const SMALL: (usize, usize) = (17, 40);
+
+/// A sequence of numbers that are not negative, have few digits, and all as many after the point: counted in the last of these.
+#[derive(Debug, Clone, PartialEq)]
+struct Even {
+    first: u64,
+    last: u64,
+    step: u64,
+    is_down: bool,
+    /// How many digits each has at least.
+    width: usize,
+    /// How many of them are after the point.
+    decimals: usize,
+    /// What stands before each number, and behind it.
+    around: [Vec<u8>; 2],
+}
+
 /// What to print: a sequence, through the fast path or a format.
 #[derive(Debug)]
 enum Plan {
+    Even(Even),
     /// Whole numbers as decimal digits, `last` `None` for no end.
     Fast {
         first: Vec<u8>,
@@ -354,6 +373,9 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
     if simple && all_digits(operands[0]) && (n == 1 || all_digits(operands[1])) && (n < 3 || (fast_step_ok && all_digits(operands[2]))) {
         let step = if n == 3 { ldouble::parse(operands[1]).and_then(fast_step).unwrap_or(1) } else { 1 };
         let first = if n == 1 { "1" } else { operands[0] };
+        if let Some(even) = Even::new([first, &step.to_string(), operands[n - 1]], &whole_numbers(), &separator) {
+            return Ok(Run { plan: Plan::Even(even), separator });
+        }
         return Ok(Run { plan: Plan::Fast { first: first.into(), last: Some(operands[n - 1].into()), step }, separator });
     }
     let mut last = scan_arg(operands[0])?;
@@ -388,7 +410,33 @@ fn parse(args: &[&str]) -> Result<Run, Stop> {
         }
     }
     let format = format.unwrap_or_else(|| default_format(first, step, last, equal_width));
+    let given = match *operands {
+        [last] => ["1", "1", last],
+        [first, last] => [first, "1", last],
+        _ => [operands[0], operands[1], operands[2]],
+    };
+    if let Some(even) = Even::new(given, &format, &separator) {
+        return Ok(Run { plan: Plan::Even(even), separator });
+    }
     Ok(Run { plan: Plan::Numbers { format, first: first.value, step: step.value, last: last.value }, separator })
+}
+
+/// The format of whole numbers.
+fn whole_numbers() -> Format {
+    Format::plain(Conversion { precision: Some(0), ..Default::default() }, 'f')
+}
+
+/// A number written in plain digits, counted in the last of some decimals. @param text: it. @param decimals: how many. @returns whether it is negative, and what it is; nothing if it has more decimals, many digits, or is written another way.
+fn counted(text: &str, decimals: usize) -> Option<(bool, u64)> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, ""));
+    if !all_digits(whole) || part.len() > decimals || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let all = format!("{whole}{part:0<decimals$}");
+    let all = all.trim_start_matches('0');
+    let number = if all.is_empty() { 0 } else { all.parse().ok().filter(|_| all.len() <= SMALL.0)? };
+    Some((digits.len() < text.len(), number))
 }
 
 /// Digit strings compared as numbers (no leading zeros past the first).
@@ -413,7 +461,7 @@ fn add(digits: &mut Vec<u8>, step: u64) {
     }
 }
 
-/// seq's `seq_fast`: whole numbers from `first` by `step`.
+/// seq's `seq_fast`: whole numbers from `first` by `step`. @param out: where to. @param first: the first number, as text. @param last: the last, if there is one. @param step: how much each is more than the one before. @param separator: what stands between two.
 fn fast(out: &mut impl Write, first: &[u8], last: Option<&[u8]>, step: u64, separator: u8) -> io::Result<()> {
     let trim = |d: &[u8]| {
         let zeros = d.iter().take_while(|&&b| b == b'0').count().min(d.len() - 1);
@@ -434,12 +482,127 @@ fn fast(out: &mut impl Write, first: &[u8], last: Option<&[u8]>, step: u64, sepa
         buf.push(separator);
         buf.extend_from_slice(&p);
         if buf.len() >= CHUNK {
-            out.write_all(&buf)?;
-            buf.clear();
+            out.write_all(&buf[..CHUNK])?;
+            buf.drain(..CHUNK);
         }
     }
     buf.push(b'\n');
     out.write_all(&buf)
+}
+
+/// The digits of the numbers below 100, two for each.
+const PAIRS: [[u8; 2]; 100] = {
+    let mut pairs = [[0; 2]; 100];
+    let mut number = 0;
+    while number < 100 {
+        pairs[number as usize] = [b'0' + number / 10, b'0' + number % 10];
+        number += 1;
+    }
+    pairs
+};
+
+impl Even {
+    /// The sequence, if it is one. With six digits `%g` writes no larger number whole, and on the way down to 0 with decimals the last number may come out as a `-0`. @param given: the first number, the step and the last one, as they were written. @param format: how each is to be written. @param separator: what stands between two.
+    fn new(given: [&str; 3], format: &Format, separator: &str) -> Option<Self> {
+        let Conversion { width, precision, .. } = format.spec;
+        let is_plain = format.spec == Conversion { width, precision, zero: format.spec.zero, ..Default::default() };
+        let decimals = match (format.conv, precision) {
+            ('f', Some(decimals)) => decimals,
+            ('g', None) => 0,
+            _ => return None,
+        };
+        if !is_plain || !format.spec.zero && width > 1 || width > SMALL.0 || decimals >= SMALL.0 {
+            return None;
+        }
+        let [(is_negative, first), (is_down, step), (is_below, last)] = given.map(|text| counted(text, decimals).unwrap_or((true, 0)));
+        let is_large = format.conv == 'g' && first.max(last) >= 1_000_000;
+        if is_negative || is_below || step == 0 || is_large || is_down && last == 0 && decimals > 0 {
+            return None;
+        }
+        let around = [&format.prefix, &format.suffix].map(|text| rawbytes::encode(text).into_owned());
+        if around[0].len() + around[1].len() + rawbytes::encode(separator).len() > SMALL.1 {
+            return None;
+        }
+        let width = (width - usize::from(decimals > 0).min(width)).max(decimals + 1);
+        Some(Self { first, last, step, is_down, width, decimals, around })
+    }
+
+    /// How many numbers after one are written with the same digits before the last four. On the way down a number may get a digit less. @param number: that one. @param digits: how many it is written with.
+    fn more_like(&self, number: u64, digits: usize) -> u64 {
+        let low = number % 10_000;
+        if !self.is_down {
+            return (9_999 - low).min(self.last - number) / self.step;
+        }
+        let least = if digits > self.width { 10u64.pow(digits as u32 - 1) } else { 0 };
+        low.min(number - self.last.max(least)) / self.step
+    }
+
+    /// Writes the sequence: the digits before the last four stay the same for many numbers in a row.
+    /// @param out: where to; @param separator: what stands between two numbers.
+    fn write(&self, out: &mut impl Write, separator: &[u8]) -> io::Result<()> {
+        /// Room for a number, what stands around it and a separator.
+        const ROOM: usize = 64;
+        // @param number: a number.
+        let is_past = |number: u64| if self.is_down { number < self.last } else { number > self.last };
+        if is_past(self.first) {
+            return Ok(());
+        }
+        let [before, behind] = &self.around;
+        let between = [behind, separator, before].concat();
+        let mut buf = vec![0; CHUNK + 2 * ROOM];
+        let (mut start, mut at, mut number) = (behind.len() + separator.len(), 0, self.first);
+        let mut like = [0; ROOM];
+        like[..between.len()].copy_from_slice(&between);
+        loop {
+            let digits = (number.checked_ilog10().unwrap_or(0) as usize + 1).max(self.width);
+            let size = between.len() + digits + usize::from(self.decimals > 0);
+            // @param digit: which digit, counted from the last one.
+            let place = |digit: usize| size - 1 - digit - usize::from(self.decimals > 0 && digit >= self.decimals);
+            if self.decimals > 0 {
+                like[size - 1 - self.decimals] = b'.';
+            }
+            let mut left = number;
+            for digit in 0..digits {
+                like[place(digit)] = b'0' + (left % 10) as u8;
+                left /= 10;
+            }
+            let more = if digits < 4 { 0 } else { self.more_like(number, digits) };
+            let last_four = if digits < 4 { [0; 4] } else { [place(3), place(2), place(1), place(0)] };
+            let are_together = last_four[0] + 3 == last_four[3];
+            let mut low = (number % 10_000) as usize;
+            for _ in 0..=more {
+                let room: &mut [u8; ROOM] = buf[at..].first_chunk_mut().expect("there is room for one more");
+                *room = like;
+                if digits >= 4 {
+                    let (high, low) = (PAIRS[low / 100 % 100], PAIRS[low % 100]);
+                    let digits = [high[0], high[1], low[0], low[1]];
+                    if are_together {
+                        room[last_four[0]..last_four[0] + 4].copy_from_slice(&digits);
+                    } else {
+                        for (place, digit) in last_four.iter().zip(digits) {
+                            room[*place] = digit;
+                        }
+                    }
+                }
+                low = if self.is_down { low.wrapping_sub(self.step as usize) } else { low + self.step as usize };
+                at += size;
+                if at >= CHUNK {
+                    out.write_all(&buf[start..CHUNK])?;
+                    buf.copy_within(CHUNK..at, 0);
+                    (start, at) = (0, at - CHUNK);
+                }
+            }
+            let gone = (more + 1) * self.step;
+            let next = if self.is_down { number.checked_sub(gone) } else { Some(number + gone) };
+            match next.filter(|next| !is_past(*next)) {
+                Some(next) => number = next,
+                None => break,
+            }
+        }
+        let end = [behind.as_slice(), b"\n"].concat();
+        buf[at..at + end.len()].copy_from_slice(&end);
+        out.write_all(&buf[start..at + end.len()])
+    }
 }
 
 /// seq's `print_numbers`.
@@ -480,8 +643,8 @@ fn numbers(
         }
         buf.extend_from_slice(separator);
         if buf.len() >= CHUNK {
-            out.write_all(&buf)?;
-            buf.clear();
+            out.write_all(&buf[..CHUNK])?;
+            buf.drain(..CHUNK);
         }
     }
     buf.push(b'\n');
@@ -492,6 +655,7 @@ fn numbers(
 /// @param out: where to; @param run: what is asked for.
 fn print(out: &mut impl Write, run: &Run) -> io::Result<()> {
     match &run.plan {
+        Plan::Even(even) => even.write(out, &rawbytes::encode(&run.separator)),
         Plan::Fast { first, last, step } => fast(out, first, last.as_deref(), *step, run.separator.as_bytes()[0]),
         Plan::Numbers { format, first, step, last } => numbers(out, format, *first, *step, *last, &rawbytes::encode(&run.separator)),
     }?;
@@ -556,6 +720,45 @@ mod tests {
         let mut out = Vec::new();
         print(&mut out, &run).unwrap();
         Ok(String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn whole_numbers_as_one_by_one() {
+        let ends = [0, 1, 2, 7, 9, 10, 11, 99, 100, 101, 998, 1000, 9_990, 9_999, 10_000, 10_001, 12_345, 19_999, 20_003, 110_000];
+        for (first, last) in ends.iter().flat_map(|first| ends.iter().map(move |last| (*first, *last))) {
+            for (step, width, separator, decimals) in
+                [(1, 1, "\n", 0), (7, 5, ", ", 2), (3, 1, "", 0), (250, 4, "--", 3), (9_999, 3, " ", 1), (12_345, 9, "\n", 5)]
+            {
+                for is_down in [false, true] {
+                    let mut out = Vec::new();
+                    let around = [b"<".to_vec(), vec![b'>'; decimals]];
+                    let even = Even { first, last, step, is_down, width: width.max(decimals + 1), decimals, around };
+                    even.write(&mut out, separator.as_bytes()).unwrap();
+                    let mut numbers = vec![];
+                    let mut next = Some(first);
+                    while let Some(number) = next.filter(|number| if is_down { *number >= last } else { *number <= last }) {
+                        let mut text = format!("{number:0width$}", width = even.width);
+                        if decimals > 0 {
+                            text.insert(text.len() - decimals, '.');
+                        }
+                        numbers.push(format!("<{text}{}", ">".repeat(decimals)));
+                        next = if is_down { number.checked_sub(step) } else { Some(number + step) };
+                    }
+                    let end = if numbers.is_empty() { "" } else { "\n" };
+                    let shown = format!("{first} {step} {last} {width} {is_down} {decimals}");
+                    assert!(String::from_utf8(out).unwrap() == numbers.join(separator) + end, "{shown}");
+                }
+            }
+        }
+        assert_eq!(seq(&["-w", "8", "11"]).unwrap(), "08\n09\n10\n11\n");
+        assert_eq!(seq(&["-s", ", ", "3", "-1", "0"]).unwrap(), "3, 2, 1, 0\n");
+        assert_eq!(seq(&["-w", "3", "-1", "-1"]).unwrap(), "03\n02\n01\n00\n-1\n");
+        assert_eq!(seq(&["007", "9"]).unwrap(), "7\n8\n9\n");
+        assert_eq!(seq(&["-f", "a%03gb", "9", "11"]).unwrap(), "a009b\na010b\na011b\n");
+        assert_eq!(seq(&["-f", "%g", "999999", "1000001"]).unwrap(), "999999\n1e+06\n1e+06\n");
+        assert_eq!(seq(&["-f", "%.1f", "9.5", ".25", "10"]).unwrap(), "9.5\n9.8\n10.0\n");
+        assert_eq!(seq(&["-w", "9.95", "0.05", "10.1"]).unwrap(), "09.95\n10.00\n10.05\n10.10\n");
+        assert_eq!(seq(&["0.3", "-0.1", "0.1"]).unwrap(), "0.3\n0.2\n0.1\n");
     }
 
     #[test]

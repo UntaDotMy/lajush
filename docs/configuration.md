@@ -13,16 +13,16 @@ placed in command lines, repository files or logs.
 
 | Variable | Purpose |
 |---|---|
-| `LAJUSH_OUTPUT_CAP` | Most bytes of an output stream shown whole; default 30000 (4096 before v0.0.11). Of a longer stream at most 8000 bytes are shown: its first and last lines, a summary, and the command that prints the next part. One MCP or `run_batch` reply holds at most 48000 bytes of output, or 1.6 times this if that is more; its longest streams are cut first. See [MCP server](mcp.md#what-a-reply-shows). |
+| `LAJUSH_OUTPUT_CAP` | Most bytes of an output stream shown whole; default 30000 (4096 before v0.0.11). Of a longer stream at most 6000 bytes are shown: its first and last lines, a summary, and the command that prints the next part. One MCP or `run_batch` reply holds at most 48000 bytes of output, or 1.6 times this if that is more; its longest streams are cut first. See [MCP server](mcp.md#what-a-reply-shows). |
 | `LAJUSH_FOLD` | Set to `off` to show runs of routine lines (tests that passed, crates compiled, the same line again) in full. By default, in a stream past 4096 bytes, the first line of such a run stays and the others are counted. It also turns off the headings that search hits in one file and paths in one folder get in place of the name on every line. |
 | `LAJUSH_OUTPUT_DIR` | Directory for complete-output files named by cut replies. |
 | `LAJUSH_OUTPUT_FILE_CAP` | Maximum bytes in one complete-output file; default 16 MiB. |
 | `LAJUSH_OUTPUT_TOTAL_CAP` | Maximum total bytes retained for complete-output files; default 256 MiB, oldest removed first. |
 | `LAJUSH_MAX_CALLS` | Maximum concurrent MCP or batch calls; default four per logical processor, and no fewer than 16 (one per logical processor in v0.0.10). |
-| `LAJUSH_MAX_SHELL_TASKS` | Maximum admitted shell tasks per engine, from 1 to 32768; default 8192. Tasks past the limit are rejected. |
+| `LAJUSH_MAX_SHELL_TASKS` | Maximum admitted shell tasks per engine, from 1 to 32768; default 8192. Tasks past the limit are rejected; a command that `timeout` waits for is none of them. |
 | `LAJUSH_TIMEOUT_MS` | Default MCP command timeout in milliseconds; default 120000 (120 seconds), accepted range 1 to 86400000. A per-call `timeout_ms` overrides it. This differs from the one-day CLI default. |
 | `LAJUSH_FRAME_LIMIT` | Largest command frame in bytes; default 16 MiB, minimum 64 KiB. |
-| `LAJUSH_DRAIN_MS` | Time to wait for output pipes to close after a command ends; default 100 ms (200 in v0.0.10), maximum 60000 ms. A background process holding the pipes past the limit is reported rather than waited for; what the command itself wrote is always in its reply, whatever the limit. |
+| `LAJUSH_DRAIN_MS` | Longest time to wait for what a command left running to write or end; default 100 ms (200 in v0.0.10), maximum 60000 ms. The reply waits only while that goes on working: once it has used next to no processor time for 20 ms, as a server that waits for calls does, it is reported rather than waited for, and at once where it is a `sleep` with time left; what the command itself wrote is always in its reply, whatever the limit. |
 | `LAJUSH_READY_MS` | Time a new shell or relay core may take to become ready; default 10000 ms, accepted range 1 to 600000 ms. |
 | `LAJUSH_SAME_MIN` | Minimum repeated-output size for a same-output note; default 4096 bytes (1024 before v0.0.11). A command asked for once more after such a note gets its output. Set to `off` to disable same-output and changed-output notes. |
 | `LAJUSH_DELTA` | Set to `off` to disable changed-line output; the changed notice remains. |
@@ -33,7 +33,7 @@ placed in command lines, repository files or logs.
 
 | Variable | Purpose |
 |---|---|
-| `LAJUSH_FORCE_WORKER` | Set to `1` to use a worker process for `lajush run` where supported. |
+| `LAJUSH_FORCE_WORKER` | Set to `1` to have `lajush run` start a worker process for the command, in place of its own process on Windows and a copy of it on Linux. |
 | `LAJUSH_HTTP_TOKEN` | Bearer token for loopback MCP HTTP. When unset, a token is printed to standard error at startup. |
 | `LAJUSH_HTTP_IDLE_MS` | Idle lifetime of an HTTP MCP session in milliseconds; default 30 minutes. A session with a running request is not expired. |
 | `LAJUSH_SHARED` | Set to `on` to use one shared core for compatible MCP clients. |

@@ -96,6 +96,16 @@ impl<'de> serde::Deserialize<'de> for OpenFile {
     }
 }
 
+/// A pipe as the shell makes them for its pipelines.
+///
+/// # Errors
+///
+/// Those of the system.
+#[cfg(any(unix, windows))]
+pub fn pipe() -> std::io::Result<(std::io::PipeReader, std::io::PipeWriter)> {
+    sys::pipes::pipe()
+}
+
 /// Returns an open file that will discard all I/O.
 pub fn null() -> Result<OpenFile, error::Error> {
     let file = sys::fs::open_null_file()?;
@@ -133,6 +143,20 @@ impl std::fmt::Display for OpenFile {
 }
 
 impl OpenFile {
+    /// Returns a number that copies of the same open file share, and no other open file has for as
+    /// long as it's open.
+    pub(crate) fn address(&self) -> usize {
+        match self {
+            Self::Stdin(_) => 0,
+            Self::Stdout(_) => 1,
+            Self::Stderr(_) => 2,
+            Self::File(file) => Arc::as_ptr(file).addr(),
+            Self::PipeReader(reader) => Arc::as_ptr(reader).addr(),
+            Self::PipeWriter(writer) => Arc::as_ptr(writer).addr(),
+            Self::Stream(stream) => (&raw const **stream).addr(),
+        }
+    }
+
     /// Converts the open file into an `OwnedFd`. For shared file/pipe handles this materializes
     /// a real duplicate via `dup(2)` so the caller receives an independently owned descriptor.
     #[cfg(unix)] // ast-grep-ignore: platform-cfg-outside-sys
@@ -351,15 +375,24 @@ pub enum OpenFileEntry<'a> {
     NotSpecified,
 }
 
+/// The files by their descriptors.
+type FileMap = HashMap<ShellFd, Option<OpenFile>, foldhash::fast::RandomState>;
+
 /// Represents the open files in a shell context.
 #[derive(Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct OpenFiles {
-    /// Maps shell file descriptors to open files.
-    files: HashMap<ShellFd, Option<OpenFile>>,
+    /// Maps shell file descriptors to open files. Every command has some, and most have those of the
+    /// command around it: they share the map until one of them changes it.
+    files: Arc<FileMap>,
 }
 
 impl OpenFiles {
+    /// Returns the files, to be changed.
+    fn files_mut(&mut self) -> &mut FileMap {
+        Arc::make_mut(&mut self.files)
+    }
+
     /// File descriptor used for standard input.
     pub const STDIN_FD: ShellFd = 0;
     /// File descriptor used for standard output.
@@ -376,11 +409,11 @@ impl OpenFiles {
     /// from the host environment.
     pub(crate) fn new() -> Self {
         Self {
-            files: HashMap::from([
+            files: Arc::new(FileMap::from_iter([
                 (Self::STDIN_FD, Some(std::io::stdin().into())),
                 (Self::STDOUT_FD, Some(std::io::stdout().into())),
                 (Self::STDERR_FD, Some(std::io::stderr().into())),
-            ]),
+            ])),
         }
     }
 
@@ -392,7 +425,7 @@ impl OpenFiles {
     /// * `files`: An iterator of (fd number, `OpenFile`) pairs to update the open files with.
     pub fn update_from(&mut self, files: impl Iterator<Item = (ShellFd, OpenFile)>) {
         for (fd, file) in files {
-            let _ = self.files.insert(fd, Some(file));
+            let _ = self.files_mut().insert(fd, Some(file));
         }
     }
 
@@ -419,7 +452,7 @@ impl OpenFiles {
     ///
     /// * `fd`: The file descriptor to remove.
     pub fn remove_fd(&mut self, fd: ShellFd) -> Option<OpenFile> {
-        self.files.insert(fd, None).and_then(|f| f)
+        self.files_mut().insert(fd, None).and_then(|f| f)
     }
 
     /// Tries to lookup the `OpenFile` associated with a file descriptor.
@@ -461,7 +494,7 @@ impl OpenFiles {
     /// * `fd`: The file descriptor to associate with the file.
     /// * `file`: The file to associate with the file descriptor.
     pub fn set_fd(&mut self, fd: ShellFd, file: OpenFile) -> Option<OpenFile> {
-        self.files.insert(fd, Some(file)).and_then(|f| f)
+        self.files_mut().insert(fd, Some(file)).and_then(|f| f)
     }
 
     /// Iterates over all file descriptors.
@@ -487,7 +520,7 @@ impl OpenFiles {
             fd += 1;
         }
 
-        self.files.insert(fd, Some(file));
+        self.files_mut().insert(fd, Some(file));
         Ok(fd)
     }
 }
@@ -498,6 +531,8 @@ where
 {
     fn from(iter: I) -> Self {
         let files = iter.map(|(fd, file)| (fd, Some(file))).collect();
-        Self { files }
+        Self {
+            files: Arc::new(files),
+        }
     }
 }

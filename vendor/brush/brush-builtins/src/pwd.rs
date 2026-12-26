@@ -42,7 +42,17 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PwdCommand {
                 .do_not_resolve_symlinks_when_changing_dir;
 
         if should_canonicalize {
-            cwd = brush_core::sys::fs::real_path(&cwd)?.into();
+            cwd = match brush_core::sys::fs::real_path(&cwd) {
+                Ok(path) => path.into(),
+                Err(error) => {
+                    let reason = brush_core::scripts::system_text(&error);
+                    writeln!(
+                        context.stderr(),
+                        "pwd: error retrieving current directory: getcwd: cannot access parent directories: {reason}"
+                    )?;
+                    return Ok(ExecutionResult::general_error());
+                }
+            };
         }
 
         let text = brush_core::rawbytes::path_text(&cwd);

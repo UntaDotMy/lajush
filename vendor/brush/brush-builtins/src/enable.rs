@@ -49,7 +49,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EnableCommand {
         if (self.shared_object_path.is_some() || self.remove_loaded_builtin)
             && context.shell.options().restricted_shell
         {
-            writeln!(context.stderr(), "{}: restricted", context.command_name)?;
+            writeln!(context.complaint(), "{}: restricted", context.command_name)?;
             return Ok(ExecutionResult::general_error());
         }
 
@@ -60,7 +60,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EnableCommand {
                     Err(error) => brush_core::scripts::system_text(&error),
                 };
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{}: cannot open shared object {path}: {reason}",
                     context.command_name
                 )?;
@@ -74,7 +74,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EnableCommand {
                         "not a shell builtin"
                     };
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{}: {name}: {reason}",
                         context.command_name
                     )?;
@@ -85,7 +85,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EnableCommand {
                 if let Some(builtin) = context.shell.builtins_mut().get_mut(name) {
                     builtin.set_enabled(!self.disable);
                 } else {
-                    writeln!(context.stderr(), "{name}: not a shell builtin")?;
+                    let command = &context.command_name;
+                    writeln!(
+                        context.complaint(),
+                        "{command}: {name}: not a shell builtin"
+                    )?;
                     result = ExecutionResult::general_error();
                 }
             }

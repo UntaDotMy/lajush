@@ -3,7 +3,7 @@
     "version": "split (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/split",
     "locale": "C.UTF-8",
-    "commit": "035013526a87528009ab986b7f5a26ce667a8c93"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -683,6 +683,12 @@
       "stdout": "1\nxaa\n401\nxab\n801\nxac\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "split a:b",
+      "stdout": "",
+      "stderr": "split: cannot open 'a:b' for reading: No such file or directory\n",
+      "status": 1
     }
   ]
 }

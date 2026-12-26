@@ -1,0 +1,64 @@
+expr 1 + 2
+expr 7 - 9
+expr 3 \* 4
+expr 7 / 2
+expr -7 / 2
+expr 7 % 3
+expr -7 % 3
+expr 1 / 0
+expr 1 % 0
+expr 1 + a
+expr 1.5 + 1
+expr 99999999999999999999 + 1
+expr 99999999999999999999 \* 99999999999999999999
+expr 9223372036854775807 + 1
+expr -9223372036854775808 - 1
+expr -9223372036854775808 / -1
+expr 1 + 2 \* 3
+expr \( 1 + 2 \) \* 3
+expr 10 - 2 - 3
+expr 2 = 2; expr 2 = 3; expr 2 == 2; expr a = a
+expr 2 != 3; expr 2 != 2
+expr 10 \< 9; expr 10 \> 9; expr a \< b; expr 10 \< a
+expr 2 \<= 2; expr 2 \>= 3
+expr a \| b; expr "" \| b; expr 0 \| b; expr 0 \| 0; expr "" \| ""; expr 00 \| b; expr -0 \| b
+expr a \& b; expr a \& ""; expr 0 \& b; expr a \& 0
+expr abc : 'a\(.\)c'
+expr abc : ab
+expr abc : b
+expr abc : '\(x\)*'
+expr abc : '.*'
+expr match abc 'a\(b\)'
+expr /a/b/c : '.*/\(.*\)'
+expr aaa : 'a\{2\}'
+expr 'a+b' : 'a+b'; expr aab : 'a\+b'; expr ab : 'a\?b'
+expr abc : 'x\|a'
+expr abc : '^a'; expr '^a' : '^^a'; expr 'a$' : 'a$'; expr a : 'a$'
+expr abc : '['
+expr abc : '\('
+expr abc : 'a\)'
+expr abc : 'a\{1'
+expr abc : '*b'; expr '*b' : '*b'
+expr length abc; expr length ""; expr length é€
+expr index abc c; expr index abc xb; expr index abc z; expr index é€ €
+expr substr abcdef 2 3; expr substr abc 0 2; expr substr abc 2 99; expr substr abc x 1; expr substr abc 1 -1; expr substr é€x 2 1
+expr + length; expr + length : 'l.*'; expr length + +
+expr match
+expr length
+expr substr abc 1
+expr
+expr --
+expr -- 1 + 2
+expr 1 +
+expr 1 2
+expr \( 1 + 2
+expr 1 + 2 \)
+expr \( \)
+expr \)
+expr + 
+expr '' ; expr 0; expr 1; expr -5; expr ' 5'; expr ' 5' + 1; expr '5 ' + 1; expr +5 + 1; expr 05 + 1; expr -05; expr - + 1
+expr a : b : c; expr abc : 'a\(b\)c' = b
+expr 1 = 1 = 1; expr 3 \> 2 \> 1
+expr 1 \| 1 / 0; expr 0 \& 1 / 0
+expr --help | sed -n 1p; expr --foo; expr --help x; expr -x
+expr ab = AB; expr a \> B; expr é \> z

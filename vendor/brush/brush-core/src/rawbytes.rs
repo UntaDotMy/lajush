@@ -55,14 +55,19 @@ const fn stand_in_at(bytes: &[u8]) -> Option<u8> {
     }
 }
 
+/// The text that bytes are as they stand, if [`decode`] would change nothing.
+#[must_use]
+pub fn plain(bytes: &[u8]) -> Option<&str> {
+    let has_lead = memchr::memchr(LEAD[0], bytes).is_some();
+    std::str::from_utf8(bytes).ok().filter(|_| !has_lead)
+}
+
 /// Text read from outside the shell (a pipe, a file): valid UTF-8 stays as
 /// is, and every other byte, including each byte of a stand-in's encoding,
 /// becomes its stand-in, one per byte.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> String {
-    if !bytes.contains(&LEAD[0])
-        && let Ok(text) = std::str::from_utf8(bytes)
-    {
+    if let Some(text) = plain(bytes) {
         return text.to_owned();
     }
     let mut out = String::with_capacity(bytes.len());
@@ -293,12 +298,39 @@ pub fn os_text(text: &OsStr) -> Cow<'_, str> {
         use std::os::unix::ffi::OsStrExt as _;
         let bytes = text.as_bytes();
         match std::str::from_utf8(bytes) {
-            Ok(text) if !bytes.contains(&LEAD[0]) => Cow::Borrowed(text),
+            Ok(text) if bytes.is_ascii() || !bytes.contains(&LEAD[0]) => Cow::Borrowed(text),
             _ => Cow::Owned(decode(bytes)),
         }
     }
     #[cfg(not(unix))]
     text.to_string_lossy()
+}
+
+/// [`os_text`] of what is not needed any more, which mostly is the text already.
+///
+/// # Arguments
+///
+/// * `text` - What the system says.
+#[must_use]
+#[cfg_attr(
+    not(unix),
+    allow(
+        clippy::needless_pass_by_value,
+        reason = "only where it's bytes can the text itself be kept"
+    )
+)]
+pub fn from_os(text: OsString) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt as _;
+        match String::from_utf8(text.into_vec()) {
+            Ok(text) if !text.as_bytes().contains(&LEAD[0]) => text,
+            Ok(text) => decode(text.as_bytes()),
+            Err(e) => decode(e.as_bytes()),
+        }
+    }
+    #[cfg(not(unix))]
+    os_text(&text).into_owned()
 }
 
 /// [`os_text`] of a path.

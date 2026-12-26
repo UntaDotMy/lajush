@@ -1,0 +1,41 @@
+sha384sum words.txt
+sha384sum words.txt utf8.txt empty.txt all.bin
+sha384sum < words.txt
+sha384sum - < words.txt
+sha384sum -b words.txt
+sha384sum -t words.txt
+sha384sum --tag words.txt
+sha384sum --tag -b words.txt
+sha384sum --tag -t words.txt
+sha384sum -z words.txt | od -c | tail -n 2
+sha384sum nofile words.txt
+sha384sum sub words.txt
+sha384sum "a b.txt"
+cp words.txt 'x\y'; sha384sum 'x\y'; sha384sum --tag 'x\y'; sha384sum -z 'x\y' | od -c | tail -n 2; sha384sum 'x\y' | sha384sum -c
+cp words.txt "$(printf 'n\nl')"; sha384sum n*l; sha384sum n*l | sha384sum -c; sha384sum --tag n*l | sha384sum -c
+sha384sum words.txt utf8.txt > S; sha384sum -c S; sha384sum --check S; sha384sum -c < S; sha384sum -c --quiet S; sha384sum -c --status S; echo $?
+sha384sum --tag words.txt utf8.txt > T; sha384sum -c T; sha384sum -c -w T
+sha384sum -b words.txt | sha384sum -c
+sed 's/^./0/;s/^\(.\)./\11/' S > B; sha384sum -c B; sha384sum -c --quiet B; sha384sum -c --status B; echo $?; sha384sum -c -w B
+(cat S; echo nonsense; echo; echo '# note') > M; sha384sum -c M; sha384sum -c -w M; sha384sum -c --strict M; echo $?; sha384sum -c --status M; echo $?
+sed 's/words/nowhere/' S > N; sha384sum -c N; sha384sum -c --ignore-missing N; sha384sum -c --quiet N; sha384sum -c --status N; echo $?
+sed 's/words/nowhere/;s/utf8/neither/' S > O; sha384sum -c --ignore-missing O; sha384sum -c --ignore-missing --status O; echo $?
+echo nonsense > P; sha384sum -c P; sha384sum -c --status P; echo $?; sha384sum -c empty.txt
+sha384sum -c S B M; echo $?
+sha384sum -c nofile
+sha384sum -c sub
+sha384sum --quiet words.txt
+sha384sum --status words.txt
+sha384sum --strict words.txt
+sha384sum -w words.txt
+sha384sum --ignore-missing words.txt
+sha384sum -c --tag S
+sha384sum -c -b S
+sha384sum -c -t S
+sha384sum -c -z S
+sha384sum --foo
+sha384sum -x
+sed 's/$/\r/' S > R; sha384sum -c R
+tr a-f A-F < S > U; sha384sum -c U
+sed 's/  / /' S > V; sha384sum -c V
+sed 's/^/ /' S > X; sha384sum -c X

@@ -2,6 +2,7 @@
 
 pub mod basenc;
 pub mod comm;
+pub mod expr;
 pub mod fmt;
 pub mod fold;
 pub mod join;
@@ -11,6 +12,7 @@ pub mod paste;
 pub mod shuf;
 pub mod split;
 pub mod sum;
+pub mod sums;
 pub mod tabs;
 pub mod tac;
 pub mod tee;

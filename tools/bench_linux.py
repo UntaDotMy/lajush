@@ -54,8 +54,7 @@ def timed(argv, cwd, env=None, *, expected_stdout=None):
 
 AWK_ROWS = 2000
 AWK_COMMAND = "awk '{s += $1} END {print s}' awk-data.txt"
-TRACE_STAGES = ("main", "shim-done", "cli-session", "worker-ready",
-                "session-request-sent", "session-done-received", "session-release-done")
+TRACE_STAGES = ("main", "shim-done", "run-dispatch", "shell-ready", "guard-over", "cli-run-raw-done")
 
 
 def cold_lane(lajush, command, cwd, rounds, samples, *, expected_stdout):
@@ -115,11 +114,13 @@ class Mcp:
         return reply["result"]["content"][0]["text"]
 
     def rss_kib(self):
-        """@returns resident set size of the server process, KiB."""
-        for line in Path(f"/proc/{self.proc.pid}/status").read_text().splitlines():
-            if line.startswith("VmRSS:"):
-                return int(line.split()[1])
-        return 0
+        """@returns resident set size of the server, KiB: of the process that was started and of all below it."""
+        used, pids = 0, [self.proc.pid]
+        while pids:
+            process = Path(f"/proc/{pids.pop()}")
+            pids += map(int, (process / "task" / process.name / "children").read_text().split())
+            used += sum(int(line.split()[1]) for line in (process / "status").read_text().splitlines() if line.startswith("VmRSS:"))
+        return used
 
     def close(self):
         """Ends the server."""

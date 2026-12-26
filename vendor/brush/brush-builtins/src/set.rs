@@ -2,10 +2,14 @@ use std::io::Write;
 
 use itertools::Itertools;
 
+use brush_core::namedoptions::ShellOptionKind;
 use brush_core::{ExecutionResult, builtins, variables};
 
 /// How `set` is used, as its other wrong options have it.
-const USAGE: &str = "set [-abefhkmnprtuvxBCEHPT] [+abefhkmnprtuvxBCEHPT] [-o [opt]] [+o [opt]] [positional_args ...]";
+const USAGE: &str = "set [-abefhkmnptuvxBCEHPT] [-o option-name] [--] [-] [arg ...]";
+
+/// The letters of the options that can be set and unset, but for `o`.
+const LETTERS: &str = "abefhkmnprtuvxBCEHPT";
 
 /// Manage set-based shell options.
 #[derive(winnow_args::Args)]
@@ -15,18 +19,19 @@ const USAGE: &str = "set [-abefhkmnprtuvxBCEHPT] [+abefhkmnprtuvxBCEHPT] [-o [op
     disable_version_flag,
     disable_help_subcommand
 )]
-pub(crate) struct SetCommand {
+struct SetHelp {
     #[arg(sequence)]
     options: Vec<SetOption>,
 
-    #[arg(positional, double_dash = "preserve", stop_flags)]
+    #[arg(positional)]
     positional_args: Vec<String>,
 }
 
-brush_winnow_args_adapter::impl_parse_args!(SetCommand, keep_double_dash = positional_args);
+brush_winnow_args_adapter::impl_parse_args!(SetHelp);
 
-/// One option, `true` for its `-` spelling and `false` for its `+` one, in command-line order.
+/// One option, as `help` describes it.
 #[derive(winnow_args::Occurrence)]
+#[expect(dead_code, reason = "it only describes them for `help`")]
 enum SetOption {
     /// Export variables on modification.
     #[arg(short = 'a', plus = 'a')]
@@ -109,7 +114,6 @@ enum SetOption {
     Functrace(bool),
 
     /// Set (`-o`) or unset (`+o`) the named option; alone, list the options.
-    // A bare `-o` holds the empty name, which lists the options as `-o ''` does.
     #[arg(
         short = 'o',
         plus = 'o',
@@ -120,101 +124,226 @@ enum SetOption {
     Named(bool, String),
 }
 
+/// The `set` builtin.
+pub(crate) struct SetCommand {
+    words: Vec<String>,
+}
+
+impl builtins::ParseArgs for SetCommand {
+    fn content(
+        name: &str,
+        content_type: builtins::ContentType,
+        options: &builtins::ContentOptions,
+    ) -> Result<String, brush_core::Error> {
+        SetHelp::content(name, content_type, options)
+    }
+
+    fn parse(invocation: builtins::Invocation<'_>) -> Result<Self, builtins::UsageError> {
+        let args = invocation.into_args();
+        Ok(Self {
+            words: args.into_iter().map(String::from).collect(),
+        })
+    }
+}
+
+/// Why `set` does nothing.
+enum Refusal {
+    /// It's asked for its help.
+    Help,
+    /// There is no such option.
+    Unknown(char, char),
+}
+
+/// Whether a word is one of options.
+///
+/// # Arguments
+///
+/// * `word` - The word.
+fn has_options(word: &str) -> bool {
+    word.len() > 1 && word.starts_with(['-', '+'])
+}
+
+/// Checks the options before any of them is set, up to a word that has none, which a lone `+` is
+/// too.
+///
+/// # Arguments
+///
+/// * `words` - The arguments.
+fn check(words: &[String]) -> Result<(), Refusal> {
+    let mut words = words.iter().peekable();
+    while let Some(word) = words.next_if(|word| has_options(word) && *word != "--") {
+        if word == "--help" {
+            return Err(Refusal::Help);
+        }
+        let mut letters = word.chars();
+        let sign = letters.next().unwrap_or('-');
+        while let Some(letter) = letters.next() {
+            match letter {
+                'o' => {
+                    // What follows is the option's name, or not known to be anything else.
+                    if letters.as_str().is_empty() {
+                        words.next_if(|name| !has_options(name));
+                    }
+                    break;
+                }
+                _ if !LETTERS.contains(letter) => return Err(Refusal::Unknown(sign, letter)),
+                _ => (),
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for SetCommand {
     type Error = brush_core::Error;
 
     async fn execute(
         self,
-        context: brush_core::ExecutionContext<'_, SE>,
+        mut context: brush_core::ExecutionContext<'_, SE>,
     ) -> Result<ExecutionResult, Self::Error> {
-        let mut stdout = context.stdout();
-
-        for option in &self.options {
-            let options = context.shell.options_mut();
-            match option {
-                SetOption::Allexport(on) => options.export_variables_on_modification = *on,
-                SetOption::Notify(on) => options.notify_job_termination_immediately = *on,
-                SetOption::Errexit(on) => options.exit_on_nonzero_command_exit = *on,
-                SetOption::Noglob(on) => options.disable_filename_globbing = *on,
-                SetOption::Hashall(on) => options.remember_command_locations = *on,
-                SetOption::Keyword(on) => options.place_all_assignment_args_in_command_env = *on,
-                SetOption::Monitor(on) => options.enable_job_control = *on,
-                SetOption::Noexec(on) => options.do_not_execute_commands = *on,
-                SetOption::Privileged(on) => options.real_effective_uid_mismatch = *on,
-                SetOption::Restricted(true) => context.shell.restrict()?,
-                SetOption::Restricted(false) if options.restricted_shell => {
-                    let command = &context.command_name;
-                    writeln!(context.stderr(), "{command}: +r: invalid option")?;
-                    writeln!(context.stderr(), "{command}: usage: {USAGE}")?;
-                    return Ok(ExecutionResult::general_error());
+        if self.words.is_empty() {
+            context.stdout().write_all(&display_all(&context)?)?;
+            return Ok(ExecutionResult::success());
+        }
+        match check(&self.words) {
+            Ok(()) => (),
+            Err(Refusal::Help) => {
+                let help = <Self as builtins::ParseArgs>::content(
+                    &context.command_name,
+                    builtins::ContentType::DetailedHelp,
+                    &builtins::ContentOptions::default(),
+                )?;
+                writeln!(context.stdout(), "{}", help.trim_end())?;
+                return builtins::misused(&context);
+            }
+            Err(Refusal::Unknown(sign, letter)) => {
+                refuse(&context, sign, letter)?;
+                // As in bash, a question isn't wrong.
+                if letter == '?' {
+                    return Ok(ExecutionResult::success());
                 }
-                SetOption::Restricted(false) => (),
-                SetOption::Onecmd(on) => options.exit_after_one_command = *on,
-                SetOption::Nounset(on) => options.treat_unset_variables_as_error = *on,
-                SetOption::Verbose(on) => options.print_shell_input_lines = *on,
-                SetOption::Xtrace(on) => options.print_commands_and_arguments = *on,
-                SetOption::Braceexpand(on) => options.perform_brace_expansion = *on,
-                SetOption::Noclobber(on) => {
-                    options.disallow_overwriting_regular_files_via_output_redirection = *on;
-                }
-                SetOption::Errtrace(on) => options.shell_functions_inherit_err_trap = *on,
-                SetOption::Histexpand(on) => options.enable_bang_style_history_substitution = *on,
-                SetOption::Physical(on) => options.do_not_resolve_symlinks_when_changing_dir = *on,
-                SetOption::Functrace(on) => {
-                    options.shell_functions_inherit_debug_and_return_traps = *on;
-                }
-                SetOption::Named(on, name) if name.is_empty() => {
-                    list_named_options(&context, *on, &mut stdout)?;
-                }
-                SetOption::Named(on, name) => {
-                    let named = brush_core::namedoptions::options(
-                        brush_core::namedoptions::ShellOptionKind::SetO,
-                    );
-                    let Some(definition) = named.get(name.as_str()) else {
-                        // Like bash, stop at the bad name: what follows is not applied.
-                        writeln!(
-                            context.stderr(),
-                            "{}: {name}: invalid option name",
-                            context.command_name
-                        )?;
-                        return builtins::misused(&context);
-                    };
-                    definition.set(options, *on);
-                    let is_posix = options.posix_mode;
-                    context.shell.set_posix_mode(is_posix)?;
-                }
+                return builtins::misused(&context);
             }
         }
 
-        let words = self.positional_args.as_slice();
-        let parameters = match words {
-            [first, rest @ ..] if first == "--" => Some(rest),
-            // With nothing after it, this leaves the parameters as they are.
-            [first, rest @ ..] if first == "-" || first == "+" => {
-                (!rest.is_empty()).then_some(rest)
+        let mut words = self.words.as_slice();
+        while let [word, rest @ ..] = words {
+            match word.as_str() {
+                "--" => {
+                    context.shell.set_current_shell_args(rest.to_vec());
+                    return Ok(ExecutionResult::success());
+                }
+                // It ends the options, and turns off -x and -v.
+                "-" => {
+                    let options = context.shell.options_mut();
+                    options.print_commands_and_arguments = false;
+                    options.print_shell_input_lines = false;
+                    words = rest;
+                    break;
+                }
+                word if word.starts_with(['-', '+']) => words = rest,
+                _ => break,
             }
-            [] => None,
-            words => Some(words),
-        };
-        if let Some(parameters) = parameters {
-            context.shell.set_current_shell_args(parameters.to_vec());
+            if let Some(result) = apply(&mut context, word, &mut words)? {
+                return Ok(result);
+            }
         }
-
-        // A lone `-` ending the options also turns off -x and -v.
-        if self.positional_args.first().is_some_and(|x| x == "-") {
-            let options = context.shell.options_mut();
-            options.print_commands_and_arguments = false;
-            options.print_shell_input_lines = false;
+        // With nothing left, the parameters stay as they are.
+        if !words.is_empty() {
+            context.shell.set_current_shell_args(words.to_vec());
         }
-
-        if self.options.is_empty() && self.positional_args.is_empty() {
-            stdout.write_all(&display_all(&context)?)?;
-        }
-
-        stdout.flush()?;
-
         Ok(ExecutionResult::success())
     }
+}
+
+/// Sets or unsets the options that a word names. Returns what `set` ends with, if that's the end.
+///
+/// # Arguments
+///
+/// * `context` - The running command.
+/// * `word` - The word.
+/// * `rest` - Those behind it, of which each `o` takes one.
+fn apply<SE: brush_core::ShellExtensions>(
+    context: &mut brush_core::ExecutionContext<'_, SE>,
+    word: &str,
+    rest: &mut &[String],
+) -> Result<Option<ExecutionResult>, brush_core::Error> {
+    let by_letter = brush_core::namedoptions::options(ShellOptionKind::Set);
+    let by_name = brush_core::namedoptions::options(ShellOptionKind::SetO);
+    let mut letters = word.chars();
+    let sign = letters.next().unwrap_or('-');
+    let on = sign == '-';
+    for letter in letters {
+        if letter == 'r' && on {
+            context.shell.restrict()?;
+            continue;
+        }
+        if letter != 'o' {
+            let is_kept = letter == 'r' && context.shell.options().restricted_shell;
+            let known = LETTERS.contains(letter) && !is_kept;
+            let Some(option) = by_letter
+                .get(letter.encode_utf8(&mut [0; 4]))
+                .filter(|_| known)
+            else {
+                refuse(context, sign, letter)?;
+                return Ok(Some(ExecutionResult::general_error()));
+            };
+            option.set(context.shell.options_mut(), on);
+            continue;
+        }
+        let name = rest.first();
+        let Some(name) = name.filter(|name| !name.is_empty() && !name.starts_with(['-', '+']))
+        else {
+            list_named_options(context, on, &mut context.stdout())?;
+            continue;
+        };
+        *rest = rest.get(1..).unwrap_or_default();
+        let Some(option) = by_name.get(name) else {
+            // Like bash, stop at the bad name: what follows is not applied.
+            let command = &context.command_name;
+            writeln!(
+                context.complaint(),
+                "{command}: {name}: invalid option name"
+            )?;
+            return builtins::misused(context).map(Some);
+        };
+        option.set(context.shell.options_mut(), on);
+        let is_posix = context.shell.options().posix_mode;
+        context.shell.set_posix_mode(is_posix)?;
+    }
+    Ok(None)
+}
+
+/// Says that there is no such option.
+///
+/// # Arguments
+///
+/// * `context` - The running command.
+/// * `sign` - What stands before the option.
+/// * `letter` - The option.
+fn refuse(
+    context: &brush_core::ExecutionContext<'_, impl brush_core::ShellExtensions>,
+    sign: char,
+    letter: char,
+) -> Result<(), brush_core::Error> {
+    let command = &context.command_name;
+    writeln!(
+        context.complaint(),
+        "{command}: {sign}{letter}: invalid option"
+    )?;
+    say_usage(context)
+}
+
+/// Says how `set` is used.
+///
+/// # Arguments
+///
+/// * `context` - The running command.
+fn say_usage(
+    context: &brush_core::ExecutionContext<'_, impl brush_core::ShellExtensions>,
+) -> Result<(), brush_core::Error> {
+    writeln!(context.stderr(), "{}: usage: {USAGE}", context.command_name)?;
+    Ok(())
 }
 
 /// `set -o` (`on`) or `set +o`: every option, as a table or as the commands restoring it.
@@ -223,7 +352,7 @@ fn list_named_options(
     on: bool,
     output: &mut impl Write,
 ) -> Result<(), brush_core::Error> {
-    for option in brush_core::namedoptions::options(brush_core::namedoptions::ShellOptionKind::SetO)
+    for option in brush_core::namedoptions::options(ShellOptionKind::SetO)
         .iter()
         .sorted_by_key(|option| option.name)
     {

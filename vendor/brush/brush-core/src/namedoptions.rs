@@ -626,8 +626,11 @@ static SHOPT_OPTIONS: LazyLock<HashMap<&'static str, ShellOptionDef>> = LazyLock
         (
             "extglob",
             ShellOptionDef::new(
-                |options| options.extended_globbing,
-                |options, value| options.extended_globbing = value,
+                |options| options.is_extended_globbing_asked_for,
+                |options, value| {
+                    options.extended_globbing = value;
+                    options.is_extended_globbing_asked_for = value;
+                },
             ),
         ),
         (

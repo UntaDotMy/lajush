@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::PathBuf};
 pub use shell_builder::State as ShellBuilderState;
 
 use super::{IgnoredFiles, Shell};
+use crate::aliases::Aliases;
 use crate::{
     ProfileLoadBehavior, RcLoadBehavior, ShellFd, ShellVariable, builtins, callstack, completion,
     env, error, extensions, functions, jobs, openfiles, options, pathcache,
@@ -90,6 +91,16 @@ impl<SE: extensions::ShellExtensions, S: shell_builder::State> ShellBuilder<SE, 
     /// (see [`builtins::Registry::register`]).
     pub fn builtin(mut self, name: impl Into<String>, reg: builtins::Registration<SE>) -> Self {
         self.builtins.register(name, reg);
+        self
+    }
+
+    /// Has the shell start with the builtins of a table, instead of any registered so far.
+    ///
+    /// # Arguments
+    ///
+    /// * `table` - The table.
+    pub fn builtin_table(mut self, table: &'static builtins::Table<SE>) -> Self {
+        self.builtins = builtins::Registry::of(table);
         self
     }
 
@@ -257,33 +268,44 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             traps: traps::TrapHandlerConfig::default(),
             loop_depth: 0,
             command_text: String::new(),
+            scratch: crate::quick::Scratch::default(),
             outer_command_text: None,
             failed_at: None,
+            misread_elements: Vec::new(),
             status_before_return: 0,
             status_when_ended: None,
             has_logged_out: false,
             is_starting: false,
+            is_in_parentheses: false,
+            takes_errors: false,
+            leaving: crate::shell::Leaving::No,
+            timers: Vec::new(),
             status_before_trap: None,
             open_files: openfiles::OpenFiles::default(),
             working_dir: PathBuf::default(),
+            place: crate::sys::fs::Place::default(),
             limits: crate::limits::Limits::default(),
             env: env::ShellEnvironment::default(),
             funcs: functions::FunctionEnv::default(),
             options: options::RuntimeOptions::default(),
             jobs: jobs::JobManager::default(),
-            aliases: HashMap::default(),
+            aliases: Aliases::default().into(),
             last_exit_status: 0,
             last_exit_status_change_count: 0,
             last_pipeline_statuses: vec![],
+            may_ask_statuses: false,
+            is_read_briefly: false,
             depth: 0,
+            uncounted: 0,
+            is_level_due: false,
             command_number: 0,
             name: None,
-            args: vec![],
+            args: vec![].into(),
             version: None,
             product_display_str: None,
             call_stack: callstack::CallStack::new(),
-            directory_stack: vec![],
-            completion: completion::State::default(),
+            directory_stack: vec![].into(),
+            completion: completion::State::default().into(),
             builtins: builtins::Registry::default(),
             program_location_cache: pathcache::PathCache::default(),
             ignored_files: IgnoredFiles::default(),
@@ -292,7 +314,7 @@ impl<SE: extensions::ShellExtensions> Default for Shell<SE> {
             random: crate::random::Random::default(),
             parser_impl: crate::parser::ParserImpl::default(),
             key_bindings: None,
-            history: crate::history::History::default(),
+            history: crate::history::History::default().into(),
         }
     }
 }

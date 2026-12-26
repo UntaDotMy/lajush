@@ -7,6 +7,7 @@ use brush_core::rawbytes;
 use foldhash::{HashSet, HashSetExt};
 use jiff::tz::TimeZone;
 
+use crate::ahead::Desk;
 use crate::builtin_io::{gnu_quote, os_error_text};
 use crate::count::{Wrong, whole};
 use crate::getopt::{Item, Spec, argmatch, scan as options};
@@ -20,7 +21,7 @@ mod exclude;
 mod scan;
 
 use exclude::Excludes;
-use scan::{Ask, Clock, Closing, Desk, Entry, Folder, Id, Plan, Sum, What, below, look};
+use scan::{Ask, Clock, Entry, Folder, Id, Plan, Spot, Sum, What, below, look};
 
 tool!(Du, "du", "how much room files and folders take", du);
 
@@ -358,22 +359,13 @@ impl Line {
             status: 0,
             times: self.clock.map(|_| (format, io.time_zone())),
             path: String::new(),
-            work: 0,
             is_over: false,
         };
-        std::thread::scope(|scope| {
-            let _closing = Closing(&desk);
-            let mut helpers = 1..crate::walk::threads();
-            let mut start = || {
-                let is_started = helpers.all(|_| std::thread::Builder::new().spawn_scoped(scope, || desk.help(&here)).is_ok());
-                if !is_started {
-                    helpers = 0..0;
-                }
-            };
+        desk.run(&here, |start| {
             for file in &files {
                 match file {
                     _ if counter.is_over => break,
-                    Ok(file) => counter.operand(io, file, &mut start),
+                    Ok(file) => counter.operand(io, file, start),
                     Err(message) => counter.fail(io, message),
                 }
             }
@@ -404,17 +396,11 @@ fn named_in(io: &mut Io, from: &str) -> Result<Vec<Result<String, String>>, Stri
     Ok(files.chain(fault).collect())
 }
 
-/// After how much work the helpers start: about a millisecond of it, for they need part of one to start.
-const ALONE: usize = 1000;
-
-/// What a folder is worth in files, as work.
-const FOLDER: usize = 8;
-
 /// The one who counts.
 struct Counter<'a> {
     line: &'a Line,
     plan: &'a Plan,
-    desk: &'a Desk<'a>,
+    desk: &'a Desk<'a, Plan>,
     here: &'a Here,
     of_operands: Ask,
     /// Down to which level folders are shown.
@@ -431,8 +417,6 @@ struct Counter<'a> {
     times: Option<(&'a str, TimeZone)>,
     /// The folder that is counted, as it is shown.
     path: String,
-    /// How much there was to do so far.
-    work: usize,
 }
 
 /// A folder that is being counted.
@@ -473,7 +457,7 @@ impl Counter<'_> {
         }
         shown.clone_into(&mut self.path);
         let system = meta.id.0;
-        let folder = Folder::new(place, &meta, shown.to_owned(), system);
+        let folder = Folder::new(Spot::new(place, &meta, shown.to_owned(), system));
         self.folder(io, Arc::new(folder), start);
     }
 
@@ -525,7 +509,7 @@ impl Counter<'_> {
                         Some(frame) => frames.push(frame),
                         None => self.path.truncate(before),
                     }
-                    if self.work >= ALONE && !self.plan.ask.follows && self.desk.has_work() {
+                    if !self.plan.ask.follows && self.desk.wants_help() {
                         start();
                     }
                 }
@@ -538,7 +522,6 @@ impl Counter<'_> {
         let listing = self.desk.listing(&folder, self.here);
         check();
         let len = listing.entries.len();
-        self.work += FOLDER + len + usize::try_from(listing.rest.files).unwrap_or(0);
         if let Some(e) = listing.fault {
             if e.kind() == io::ErrorKind::NotFound && folder.level > 0 {
                 return None;
@@ -570,7 +553,7 @@ impl Counter<'_> {
             self.path = path;
         }
         self.path.truncate(frame.before);
-        self.desk.is_counted(frame.len);
+        self.desk.is_used(frame.len);
         sum
     }
 

@@ -358,7 +358,7 @@ impl CompleteCommand {
             Ok(true)
         } else {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "complete: {}: no completion specification",
                 name.as_str()
             )?;
@@ -431,7 +431,11 @@ impl CompleteCommand {
 
             if !result {
                 if context.shell.options().interactive {
-                    writeln!(context.stderr(), "complete: {}: not found", name.as_str())?;
+                    writeln!(
+                        context.complaint(),
+                        "complete: {}: not found",
+                        name.as_str()
+                    )?;
                 } else {
                     // For some reason, this is not supposed to be treated as a failure
                     // in non-interactive execution.
@@ -478,14 +482,17 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CompGenCommand {
             .filter(|(_, given)| given.is_some())
         {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "compgen: warning: -{letter} option may not work as you expect"
             )?;
         }
         if let Some(name) = &spec.function_name
             && context.shell.funcs().get(name).is_none()
         {
-            writeln!(context.stderr(), "completion: function `{name}' not found")?;
+            writeln!(
+                context.complaint(),
+                "completion: function `{name}' not found"
+            )?;
         }
         let word = self.word.as_deref().unwrap_or_default();
         let candidates = spec.generate(context.shell, word).await?;
@@ -588,7 +595,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CompOptCommand {
             && (self.update_default || self.update_empty || self.update_initial_word)
         {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "compopt: cannot specify names with -D, -E, or -I"
             )?;
             return Ok(ExecutionExitCode::InvalidUsage.into());
@@ -633,7 +640,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CompOptCommand {
                 };
                 if !found {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "compopt: {}: no completion specification",
                         name.as_str()
                     )?;
@@ -657,7 +664,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for CompOptCommand {
         }
 
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "compopt: not currently executing completion function"
         )?;
         Ok(ExecutionResult::general_error())
@@ -773,15 +780,12 @@ mod tests {
     }
 
     #[test]
-    fn invalid_names_list_the_accepted_ones() {
+    fn a_name_that_is_not_one_of_an_action_is_named() {
         let Err(err) = parse::<CompleteCommand>("complete", ["-A", "bogus"]) else {
             unreachable!("`bogus` is not an action name");
         };
         let message = err.to_string();
-        assert!(
-            message.contains("bogus") && message.contains("arrayvar"),
-            "{message}"
-        );
+        assert!(message.contains("bogus: invalid action name"), "{message}");
     }
 
     #[test]

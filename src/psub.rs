@@ -115,6 +115,14 @@ impl Containment {
         !pids.is_empty()
     }
 
+    /// The programs whose work shows whether the engine's command goes on: those in its job, or off Windows all that this process and what it started have running.
+    pub(crate) fn programs(&self) -> Vec<u32> {
+        #[cfg(windows)]
+        return self.job.as_ref().and_then(|job| job.process_ids().ok()).unwrap_or_default();
+        #[cfg(unix)]
+        crate::job::programs()
+    }
+
     /// Ends every program still running, with what each started and what is left of their groups, and refuses new ones. Safe to call again: a program registered after the first call ends itself through `register`.
     /// A recorded program counts only while it is still itself, for the pid of a dead one may have been used again.
     pub(crate) fn terminate(&self) {
@@ -164,12 +172,21 @@ pub struct Launcher {
     containment: Option<Arc<Containment>>,
     /// Whether `exec` may put a program in this process's place. Only where the shell is all there is to the process: elsewhere the program runs as a child, and the shell ends after it.
     replaces: bool,
+    /// Whether the last program may do so where `exec` may not: see [`crate::forked`].
+    #[cfg(target_os = "linux")]
+    is_copy: bool,
 }
 
 impl Launcher {
+    /// For the shell of a copy of this process.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn of_copy() -> Self {
+        Self { is_copy: true, ..Self::default() }
+    }
+
     /// For a shell that is all there is to its process.
     pub(crate) fn whole_process() -> Self {
-        Self { containment: None, replaces: true }
+        Self { replaces: true, ..Self::default() }
     }
 
     /// Sends a signal to every program that still runs. @param signal: the signal.
@@ -183,7 +200,7 @@ impl Launcher {
 
     /// A launcher that contains what it starts. @param containment: where to.
     pub(crate) fn with_containment(containment: Arc<Containment>) -> Self {
-        Self { containment: Some(containment), replaces: false }
+        Self { containment: Some(containment), ..Self::default() }
     }
 
     /// Starts a program as brush does, and takes it into the containment when there is one, in a group that is not the server's: that is also the group of the agent's client, and a script's `trap 'kill 0' EXIT` would end both.
@@ -197,6 +214,7 @@ impl Launcher {
         #[cfg(target_os = "linux")]
         let (place, request) = {
             let mut request = request;
+            crate::timeout::set_apart(&mut request);
             let place = match &self.containment {
                 Some(containment) if request.process_group == ProcessGroup::Inherit => Some(containment.group.enter()?),
                 _ => None,
@@ -208,6 +226,8 @@ impl Launcher {
         };
         let leads = matches!(request.process_group, ProcessGroup::New { .. });
         let joins = if let ProcessGroup::Join(group) = request.process_group { u32::try_from(group).ok() } else { None };
+        #[cfg(windows)]
+        let sleeps = crate::sleep::asked_of(&request);
         // @param child: the program, if it started.
         let id = |child: &std::io::Result<ChildProcess>| u32::try_from(child.as_ref().ok()?.pid()?).ok();
         let child = crate::orphans::started(|| DefaultProcessLauncher.spawn(request), id)?;
@@ -215,6 +235,10 @@ impl Launcher {
         drop(place);
         if let (Some(containment), Some(pid)) = (&self.containment, child.pid()) {
             containment.register(pid as u32);
+        }
+        #[cfg(windows)]
+        if let (Some(time), Some(pid)) = (sleeps, child.pid()) {
+            crate::sleep::note(pid as u32, time);
         }
         if let (Some(work), Some(pid)) = (work, child.pid())
             && let Some(signal) = background::started(work, pid as u32, if leads { u32::try_from(pid).ok() } else { joins })
@@ -277,9 +301,34 @@ impl ProcessLauncher for Launcher {
         self.replaces
     }
 
+    #[cfg(target_os = "linux")]
+    fn gives_way(&self) -> bool {
+        self.replaces || self.is_copy
+    }
+
+    /// @param request: the program. @param command: the command that runs it. @param is_asked: whether that is `exec`.
+    #[cfg(target_os = "linux")]
+    fn give_way(&self, request: LaunchRequest, command: &str, is_asked: bool) -> Result<ChildProcess, std::io::Error> {
+        if self.is_copy && !is_asked {
+            let child = self.spawn(request)?;
+            if let Some(pid) = child.pid() {
+                crate::forked::waits_for(pid, command);
+            }
+            return Ok(child);
+        }
+        if self.is_copy && !crate::forked::gives_way(command) {
+            return self.spawn(request);
+        }
+        let error = self.exec(request);
+        if self.is_copy {
+            crate::forked::stays();
+        }
+        Err(error)
+    }
+
     /// Whether work runs in this process that is not programs only.
     fn has_work(&self) -> bool {
-        background::is_any_inside()
+        background::is_any_inside(None)
     }
 
     /// This program, as `bash`.

@@ -1,0 +1,154 @@
+{
+  "oracle": {
+    "version": "b2sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/b2sum",
+    "locale": "C.UTF-8",
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
+  },
+  "cases": [
+    {
+      "cmd": "b2sum words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 128 words.txt",
+      "stdout": "9f66b47dfed845c834089cb974d3ada9  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 512 words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 8 words.txt empty.txt",
+      "stdout": "c3  words.txt\n2e  empty.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 0 words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 7 words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘7’\nb2sum: length is not a multiple of 8\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -l 520 words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘520’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -l x words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘x’\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -l 99999999999999999999 words.txt",
+      "stdout": "",
+      "stderr": "b2sum: invalid length: ‘99999999999999999999’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum --tag words.txt",
+      "stdout": "BLAKE2b (words.txt) = 06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum --tag -l 256 words.txt",
+      "stdout": "BLAKE2b-256 (words.txt) = 682002bb4a978589992e135e61ce08bfd01aae17fd48cc05c08bce89fa13b273\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum --tag -l 256 words.txt utf8.txt > S; b2sum -c S",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -l 256 words.txt utf8.txt > T; b2sum -c T; b2sum -c -l 256 T; b2sum -c -l 128 T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum words.txt | b2sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/256/512/' S | b2sum -c",
+      "stdout": "",
+      "stderr": "b2sum: 'standard input': no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/256/7/' S | b2sum -c -w",
+      "stdout": "",
+      "stderr": "b2sum: 'standard input': 1: improperly formatted BLAKE2b checksum line\nb2sum: 'standard input': 2: improperly formatted BLAKE2b checksum line\nb2sum: 'standard input': no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "b2sum -c --ignore-missing S",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum -b words.txt",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "b2sum --length",
+      "stdout": "",
+      "stderr": "b2sum: option '--length' requires an argument\nTry 'b2sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "cp words.txt 'x y'; cp words.txt \"it's\"; cp words.txt 'a:b'; cp words.txt 'a\"b'; cp words.txt '$x'; cp words.txt \"$(printf 't\\tb')\"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\\u00e9'; cp words.txt 'x[1]'; cp words.txt \"$(printf 'c\\rd')\"; cp words.txt 'b\\s'; b2sum x* it* a:* a\\\"* '$x' t*b '~u' '#x' a=* ./words.txt $'\\u00e9' c*d b\\\\s > S; cat S; b2sum -c S; b2sum --tag x* it* a:* t*b b\\\\s | b2sum -c",
+      "stdout": "06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  x y\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  x[1]\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  it's\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  a:b\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  a\"b\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  $x\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  t\tb\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  ~u\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  #x\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  a=b\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  ./words.txt\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  é\n\\06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  c\\rd\n\\06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  b\\\\s\n'x y': OK\n'x[1]': OK\n\"it's\": OK\n'a:b': OK\n'a\"b': OK\n'$x': OK\n't'$'\\t''b': OK\n'~u': OK\n'#x': OK\n'a=b': OK\n./words.txt: OK\né: OK\n'c'$'\\r''d': OK\n'b\\s': OK\n'x y': OK\n'x[1]': OK\n\"it's\": OK\n'a:b': OK\n't'$'\\t''b': OK\n'b\\s': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x y'; cp words.txt \"it's\"; cp words.txt 'a:b'; cp words.txt 'a\"b'; cp words.txt '$x'; cp words.txt \"$(printf 't\\tb')\"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\\u00e9'; cp words.txt 'x[1]'; cp words.txt \"$(printf 'c\\rd')\"; cp words.txt 'b\\s'; b2sum x* it* a:* a\\\"* '$x' t*b c*d b\\\\s > S; sed 's/^\\(\\\\*\\)../\\100/' S > B; b2sum -c B; b2sum -c --quiet B",
+      "stdout": "'x y': FAILED\n'x[1]': FAILED\n\"it's\": FAILED\n'a:b': FAILED\n'a\"b': FAILED\n'$x': FAILED\n't'$'\\t''b': FAILED\n'c'$'\\r''d': FAILED\n'b\\s': FAILED\n'x y': FAILED\n'x[1]': FAILED\n\"it's\": FAILED\n'a:b': FAILED\n'a\"b': FAILED\n'$x': FAILED\n't'$'\\t''b': FAILED\n'c'$'\\r''d': FAILED\n'b\\s': FAILED\n",
+      "stderr": "b2sum: WARNING: 9 computed checksums did NOT match\nb2sum: WARNING: 9 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "cp words.txt 'x y'; cp words.txt \"it's\"; cp words.txt 'a:b'; cp words.txt 'a\"b'; cp words.txt '$x'; cp words.txt \"$(printf 't\\tb')\"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\\u00e9'; cp words.txt 'x[1]'; cp words.txt \"$(printf 'c\\rd')\"; cp words.txt 'b\\s'; b2sum x* it* a:* a\\\"* '$x' t*b c*d b\\\\s | sed 's/  /  no/' > S; b2sum -c S; b2sum -c --ignore-missing S; b2sum -c --quiet S",
+      "stdout": "'nox y': FAILED open or read\n'nox[1]': FAILED open or read\n\"noit's\": FAILED open or read\n'noa:b': FAILED open or read\n'noa\"b': FAILED open or read\n'no$x': FAILED open or read\n'not'$'\\t''b': FAILED open or read\n'noc'$'\\r''d': FAILED open or read\n'nob\\s': FAILED open or read\n'nox y': FAILED open or read\n'nox[1]': FAILED open or read\n\"noit's\": FAILED open or read\n'noa:b': FAILED open or read\n'noa\"b': FAILED open or read\n'no$x': FAILED open or read\n'not'$'\\t''b': FAILED open or read\n'noc'$'\\r''d': FAILED open or read\n'nob\\s': FAILED open or read\n",
+      "stderr": "b2sum: 'nox y': No such file or directory\nb2sum: 'nox[1]': No such file or directory\nb2sum: \"noit's\": No such file or directory\nb2sum: 'noa:b': No such file or directory\nb2sum: 'noa\"b': No such file or directory\nb2sum: 'no$x': No such file or directory\nb2sum: 'not'$'\\t''b': No such file or directory\nb2sum: 'noc'$'\\r''d': No such file or directory\nb2sum: 'nob\\s': No such file or directory\nb2sum: WARNING: 9 listed files could not be read\nb2sum: S: no file was verified\nb2sum: 'nox y': No such file or directory\nb2sum: 'nox[1]': No such file or directory\nb2sum: \"noit's\": No such file or directory\nb2sum: 'noa:b': No such file or directory\nb2sum: 'noa\"b': No such file or directory\nb2sum: 'no$x': No such file or directory\nb2sum: 'not'$'\\t''b': No such file or directory\nb2sum: 'noc'$'\\r''d': No such file or directory\nb2sum: 'nob\\s': No such file or directory\nb2sum: WARNING: 9 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "mkdir 'd e'; (b2sum words.txt | sed 's/words.txt/d e/'; b2sum words.txt | sed 's/words.txt/sub/') > S; b2sum -c S; b2sum nofile 'no file' 'd e' \"$(printf 'n\\nl')\"; b2sum -c 'no file'",
+      "stdout": "'d e': FAILED open or read\nsub: FAILED open or read\n",
+      "stderr": "b2sum: 'd e': Is a directory\nb2sum: sub: Is a directory\nb2sum: WARNING: 2 listed files could not be read\nb2sum: nofile: No such file or directory\nb2sum: 'no file': No such file or directory\nb2sum: 'd e': Is a directory\nb2sum: 'n'$'\\n''l': No such file or directory\nb2sum: 'no file': No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "for l in 520 0 512 9 x -8 1K '' 18446744073709551616 18446744073709551608 1024; do echo \"$l\"; b2sum -l \"$l\" words.txt; done",
+      "stdout": "520\n0\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n512\n06d99f9463b42141cf652a6677a1678867451af992936f18cfbc70c0609361d94ce62a3af63e5f21449dc9d43feaa962a5da27feae074451b8516de5f3c8779e  words.txt\n9\nx\n-8\n1K\n\n18446744073709551616\n18446744073709551608\n1024\n",
+      "stderr": "b2sum: invalid length: ‘520’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\nb2sum: invalid length: ‘9’\nb2sum: length is not a multiple of 8\nb2sum: invalid length: ‘x’\nb2sum: invalid length: ‘-8’: Value too large for defined data type\nb2sum: invalid length: ‘1K’\nb2sum: invalid length: ‘’\nb2sum: invalid length: ‘18446744073709551616’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\nb2sum: invalid length: ‘18446744073709551608’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\nb2sum: invalid length: ‘1024’\nb2sum: maximum digest length for ‘BLAKE2b’ is 512 bits\n",
+      "status": 1
+    }
+  ]
+}

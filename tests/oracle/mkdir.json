@@ -3,7 +3,7 @@
     "version": "mkdir (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/mkdir",
     "locale": "C.UTF-8",
-    "commit": "c92fa0a6ffb0222fe031c83de5edf7db4db56c08"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -101,6 +101,12 @@
       "stdout": "[0]\n-p\na\n",
       "stderr": "",
       "status": 0
+    },
+    {
+      "cmd": "mkdir no:dir/x; mkdir -p words.txt/a:b",
+      "stdout": "",
+      "stderr": "mkdir: cannot create directory ‘no:dir/x’: No such file or directory\nmkdir: cannot create directory ‘words.txt’: Not a directory\n",
+      "status": 1
     }
   ]
 }

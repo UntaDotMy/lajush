@@ -9,10 +9,16 @@ use crate::ShellFd;
 use crate::error;
 use crate::limits::Limit;
 use crate::openfiles;
-use crate::sys;
+use crate::sys::{
+    self,
+    actions::{self, Action},
+};
 
 /// Whether the system starts what a script's `#!` line names.
 pub(crate) const RUNS_INTERPRETER_LINES: bool = true;
+
+/// Whether a program can take the place of this one in its process.
+pub(crate) const REPLACES_IN_PROCESS: bool = true;
 
 /// Returns whether the system refused to start a file because it's no program.
 pub(crate) fn is_no_program(error: &std::io::Error) -> bool {
@@ -96,9 +102,7 @@ impl CommandSignalsExt for std::process::Command {
 
         let ignore = move || {
             for signal in &signals {
-                // SAFETY:
-                // It may be called between `fork` and `exec`, and takes plain numbers.
-                unsafe { libc::signal(*signal, libc::SIG_IGN) };
+                actions::set(*signal, Action::Ignore);
             }
             Ok(())
         };

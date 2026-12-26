@@ -16,7 +16,7 @@ pub(crate) struct ShiftCommand {
 brush_winnow_args_adapter::impl_parse_args!(
     ShiftCommand,
     parse = |invocation| Ok(Self {
-        args: numeric::args(invocation)
+        args: numeric::args::<Self>(invocation)?
     })
 );
 
@@ -43,7 +43,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ShiftCommand {
         if number < 0 || is_verbose {
             let command = &context.command_name;
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{command}: {number}: shift count out of range"
             )?;
         }

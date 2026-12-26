@@ -23,7 +23,7 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,6 +47,7 @@ jobs:
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
           rustc --version
+      - uses: ./.github/actions/linux-target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -59,6 +60,8 @@ jobs:
             ${{ runner.os }}-rust-1.99.0-
       - name: Build release binary
         run: cargo build --release --locked
+      - name: Put the static program where a build for the machine itself goes
+        run: install -D "target/$CARGO_BUILD_TARGET/release/lajush" target/release/lajush
       - name: Download the native ripgrep 14.1.0 and jq 1.7.1 to compare with
         run: |
           cd "$RUNNER_TEMP"
@@ -74,9 +77,16 @@ jobs:
           python3 tools/differential_gnu.py --lajush target/release/lajush --stream-jq "$RUNNER_TEMP/jq-1.7.1"
       - name: Linux benchmark gate
         run: |
-          python3 tools/bench_linux.py --lajush target/release/lajush --out bench-linux-out
-          code=$?
+          code=0
+          python3 tools/bench_linux.py --lajush target/release/lajush --out bench-linux-out || code=$?
           cat bench-linux-out/bench-linux.md >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - name: Benchmark whole pieces of an agent's work against bash and PowerShell 7
+        if: ${{ !cancelled() }}
+        run: |
+          code=0
+          python3 tools/bench_rivals.py --lajush target/release/lajush --pwsh pwsh --rounds 7 --out bench-linux-out || code=$?
+          cat bench-linux-out/rivals.md >> "$GITHUB_STEP_SUMMARY"
           exit $code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}

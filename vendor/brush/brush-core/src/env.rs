@@ -3,11 +3,18 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map;
+use std::sync::Arc;
 
 use crate::Shell;
+use crate::elements::Elements;
 use crate::error;
 use crate::extensions;
+use crate::handed::{self, Handed, Kept};
+use crate::keyed::Keyed;
+use crate::shared::Shared;
 use crate::variables::{self, ShellValue, ShellValueUnsetType, ShellVariable};
+
+mod command;
 
 /// Represents the policy for looking up variables in a shell environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,8 +26,6 @@ pub enum EnvironmentLookup {
     /// Look only in the innermost scope of the given type (e.g. the current function's
     /// local scope, for [`EnvironmentScope::Local`]).
     OnlyInCurrent(EnvironmentScope),
-    /// Look only in local scopes.
-    OnlyInLocal,
 }
 
 /// Represents a shell environment scope.
@@ -107,7 +112,14 @@ pub struct ShellEnvironment {
     /// Whether this is what a program such as `env` hands on; see
     /// [`ShellEnvironment::of_program`].
     is_of_program: bool,
+    /// What programs get of it, as it was made last.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    kept: Kept,
 }
+
+/// The variable that a program gets its own path in, and that the shell keeps the last word of a
+/// command in.
+const LAST_WORD_VARIABLE: &str = "_";
 
 /// The variable a shell is in POSIX mode while it's set.
 const POSIX_VARIABLE: &str = "POSIXLY_CORRECT";
@@ -136,6 +148,7 @@ impl ShellEnvironment {
             had_nesting_variable: false,
             had_ignored_files_variable: false,
             is_of_program: false,
+            kept: Kept::default(),
         }
     }
 
@@ -209,9 +222,12 @@ impl ShellEnvironment {
         // Either way, don't pop a scope that isn't the one expected.
         match self.scopes.last() {
             Some((actual_scope_type, _)) if *actual_scope_type == expected_scope_type => {
-                self.scopes.pop();
-                self.filled.pop_if(|index| *index == self.scopes.len());
-                Ok(())
+                let left = self.scopes.pop();
+                let had_any = self.filled.pop_if(|index| *index == self.scopes.len());
+                match left.filter(|_| had_any.is_some()) {
+                    Some((_, left)) => self.keep_outlasting(left),
+                    None => Ok(()),
+                }
             }
             Some((actual_scope_type, _)) => Err(error::ErrorKind::UnexpectedScopeType {
                 expected: expected_scope_type,
@@ -238,7 +254,8 @@ impl ShellEnvironment {
         let Some((EnvironmentScope::Command, map)) = self.scopes.last_mut() else {
             return Ok(());
         };
-        for (name, var) in std::mem::take(&mut map.variables) {
+        for (name, var) in std::mem::take(map).variables.into_inner() {
+            let (name, var) = (name.to_string(), var.into_inner());
             let ShellValue::String(value) = var.value() else {
                 self.add(name, var, EnvironmentScope::Global)?;
                 continue;
@@ -295,18 +312,17 @@ impl ShellEnvironment {
         lookup_policy: EnvironmentLookup,
     ) -> impl Iterator<Item = usize> + '_ {
         let only = match lookup_policy {
-            EnvironmentLookup::Anywhere | EnvironmentLookup::OnlyInLocal => None,
+            EnvironmentLookup::Anywhere
+            | EnvironmentLookup::OnlyInCurrent(EnvironmentScope::Local) => None,
             EnvironmentLookup::OnlyInGlobal => Some(self.innermost(EnvironmentScope::Global)),
             EnvironmentLookup::OnlyInCurrent(scope) => Some(self.innermost(scope)),
         };
         let filled = if only.is_none() { &*self.filled } else { &[] };
-        let locals_only = lookup_policy == EnvironmentLookup::OnlyInLocal;
-        let in_all = filled.iter().rev().copied();
-        only.flatten().into_iter().chain(
-            in_all.filter(move |index| {
-                !locals_only || self.scopes[*index].0 == EnvironmentScope::Local
-            }),
-        )
+        let in_all = lookup_policy == EnvironmentLookup::Anywhere;
+        let several = filled.iter().rev().copied();
+        only.flatten()
+            .into_iter()
+            .chain(several.filter(move |index| in_all || self.is_of_function(*index)))
     }
 
     /// Returns the index of the scope in which a lookup policy finds a variable.
@@ -321,15 +337,104 @@ impl ShellEnvironment {
     }
 
     /// Returns an iterator over all exported variables defined in the variable.
-    pub fn iter_exported(&self) -> impl Iterator<Item = (&String, &ShellVariable)> {
+    pub fn iter_exported(&self) -> impl Iterator<Item = (&str, &ShellVariable)> {
+        self.exported_in(&self.filled)
+    }
+
+    /// Returns the environment of a program that the shell starts: its exported variables that
+    /// are texts. Arrays aren't handed on, though they keep the attribute, as in bash.
+    ///
+    /// # Arguments
+    ///
+    /// * `shell` - The shell, which some values come from.
+    /// * `program` - The program's path, to set `_` to, if it's to be set.
+    pub(crate) fn handed(
+        &self,
+        shell: &Shell<impl extensions::ShellExtensions>,
+        program: Option<&str>,
+    ) -> Handed {
+        // What is set for one command only is apart from what all programs get.
+        let is_command = |index: &&usize| self.scopes[**index].0 == EnvironmentScope::Command;
+        let of_command = self.filled.iter().rev().take_while(is_command).count();
+        let (common, own) = self.filled.split_at(self.filled.len() - of_command);
+
+        let changes = common
+            .iter()
+            .filter_map(|index| self.scopes[*index].1.last_change());
+        let changes = std::iter::once(handed::exports()).chain(changes);
+        let common = self.kept.get(changes, || self.common(common));
+        let mut handed = Handed::new(Arc::clone(&common));
+
+        for name in common.computed() {
+            if let Some((_, var)) = self.get_own(name)
+                && let ShellValue::String(value) = var.resolve_value(shell)
+            {
+                handed.set(name, &value);
+            }
+        }
+        for index in own {
+            for (name, var) in self.scopes[*index].1.iter() {
+                if !var.is_handed_on() || name == LAST_WORD_VARIABLE {
+                    continue;
+                }
+                match var.text() {
+                    Some(text) => handed.set(name, text),
+                    None => handed.remove(name),
+                }
+            }
+        }
+
+        let last_word = match program {
+            Some(program) if !self.is_of_program() => Some(program),
+            _ => self
+                .filled
+                .iter()
+                .rev()
+                .filter_map(|index| self.scopes[*index].1.get(LAST_WORD_VARIABLE))
+                .find(|var| var.is_exported())
+                .and_then(ShellVariable::text),
+        };
+        if let Some(last_word) = last_word {
+            handed.set(LAST_WORD_VARIABLE, last_word);
+        }
+        handed
+    }
+
+    /// Makes what all programs get.
+    ///
+    /// # Arguments
+    ///
+    /// * `scopes` - The scopes it's from, from the bottom of the stack up.
+    fn common(&self, scopes: &[usize]) -> handed::Common {
+        let (mut texts, mut computed) = (vec![], vec![]);
+        for (name, var) in self.exported_in(scopes) {
+            if name == LAST_WORD_VARIABLE {
+                continue;
+            }
+            match var.value() {
+                ShellValue::String(text) => texts.push((name, text.as_str())),
+                ShellValue::Dynamic { .. } => computed.push(name.to_owned()),
+                _ => (),
+            }
+        }
+        handed::Common::new(texts.into_iter(), computed)
+    }
+
+    /// Returns an iterator over the exported variables of some scopes, the innermost of each name.
+    /// One that isn't exported, or has no value, doesn't hide another.
+    ///
+    /// # Arguments
+    ///
+    /// * `scopes` - The scopes, from the bottom of the stack up.
+    fn exported_in(&self, scopes: &[usize]) -> impl Iterator<Item = (&str, &ShellVariable)> {
         // We won't actually need to store all entries, but we expect it should be
         // within the same order.
-        let mut visible_vars: HashMap<&String, &ShellVariable> =
+        let mut visible_vars: HashMap<&str, &ShellVariable> =
             HashMap::with_capacity(self.entry_count);
 
-        for index in self.filled.iter().rev() {
+        for index in scopes.iter().rev() {
             let var_map = &self.scopes[*index].1;
-            for (name, var) in var_map.iter().filter(|(_, v)| v.is_exported()) {
+            for (name, var) in var_map.iter().filter(|(_, v)| v.is_handed_on()) {
                 // Only insert the variable if it hasn't been seen yet.
                 if let hash_map::Entry::Vacant(entry) = visible_vars.entry(name) {
                     entry.insert(var);
@@ -341,7 +446,7 @@ impl ShellEnvironment {
     }
 
     /// Returns an iterator over all the variables defined in the environment.
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &ShellVariable)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &ShellVariable)> {
         self.iter_using_policy(EnvironmentLookup::Anywhere)
     }
 
@@ -354,10 +459,10 @@ impl ShellEnvironment {
     pub fn iter_using_policy(
         &self,
         lookup_policy: EnvironmentLookup,
-    ) -> impl Iterator<Item = (&String, &ShellVariable)> {
+    ) -> impl Iterator<Item = (&str, &ShellVariable)> {
         // We won't actually need to store all entries, but we expect it should be
         // within the same order.
-        let mut visible_vars: HashMap<&String, &ShellVariable> =
+        let mut visible_vars: HashMap<&str, &ShellVariable> =
             HashMap::with_capacity(self.entry_count);
 
         for index in self.filled_using_policy(lookup_policy) {
@@ -525,6 +630,78 @@ impl ShellEnvironment {
         map.get_mut(name).map(|var| (*scope_type, var))
     }
 
+    /// Whether [`Self::plain_or_new`] has a text for the name.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name.
+    pub(crate) fn is_plain_or_new(&self, name: &str) -> bool {
+        let var = self.get_own(name).map(|(_, var)| var);
+        !self.export_variables_on_modification && var.is_none_or(ShellVariable::is_only_a_text)
+    }
+
+    /// Returns the text of a variable, to be set. One that isn't there yet is made, as a global
+    /// one. Returns nothing for a variable that is more than a text: a reference, an array, or one
+    /// with an attribute that has a say in what it's set to.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The variable's name.
+    pub(crate) fn plain_or_new(&mut self, name: &str) -> Option<&mut String> {
+        if self.export_variables_on_modification {
+            return None;
+        }
+        if self.index_of(name, EnvironmentLookup::Anywhere).is_none() {
+            let var = ShellVariable::new(String::new());
+            self.add(name, var, EnvironmentScope::Global).ok()?;
+        }
+        self.get_own_mut(name)?.1.text_mut()
+    }
+
+    /// Returns the elements of an indexed array, to be changed. Returns nothing for any other
+    /// variable, and for an array with an attribute that has a say in that.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The array's name.
+    pub(crate) fn plain_elements(&mut self, name: &str) -> Option<&mut Elements> {
+        if self.export_variables_on_modification {
+            return None;
+        }
+        self.get_own_mut(name)?.1.elements_mut()
+    }
+
+    /// Returns the elements of a global indexed array that has no attributes, to be changed.
+    /// Returns nothing for any other variable.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The array's name.
+    pub(crate) fn bare_global_elements(&mut self, name: &str) -> Option<&mut Elements> {
+        if self.export_variables_on_modification {
+            return None;
+        }
+        let index = self.innermost(EnvironmentScope::Global)?;
+        let variable = self.scopes[index].1.get_mut(name)?;
+        if variable.is_exported() {
+            return None;
+        }
+        variable.elements_mut()
+    }
+
+    /// Returns the elements of an associative array, to be changed. Returns nothing for any other
+    /// variable, and for an array with an attribute that has a say in that.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The array's name.
+    pub(crate) fn plain_keyed_elements(&mut self, name: &str) -> Option<&mut Keyed> {
+        if self.export_variables_on_modification {
+            return None;
+        }
+        self.get_own_mut(name)?.1.keyed_elements_mut()
+    }
+
     /// Tries to retrieve the string value of the variable with the given name in the
     /// environment.
     ///
@@ -583,8 +760,11 @@ impl ShellEnvironment {
         let Some(index) = self.index_of(name, EnvironmentLookup::Anywhere) else {
             return Ok(None);
         };
-        let keeps_place = self.innermost(EnvironmentScope::Local) == Some(index)
-            || (keeps_places && matches!(self.scopes[index].0, EnvironmentScope::Local));
+        let is_local = |var: &ShellVariable| !var.is_given();
+        let map = &self.scopes[index].1;
+        let keeps_place = map.get(name).is_some_and(is_local)
+            && (self.innermost(EnvironmentScope::Local) == Some(index)
+                || (keeps_places && matches!(self.scopes[index].0, EnvironmentScope::Local)));
         let map = &mut self.scopes[index].1;
         let unset_result = Self::try_unset_in_map(map, name)?;
 
@@ -661,6 +841,24 @@ impl ShellEnvironment {
         self.scopes[index].1.get_mut(name.as_ref())
     }
 
+    /// Returns the elements of an indexed array that takes any text, to be changed.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The array's name.
+    /// * `lookup_policy` - Where to look for it.
+    pub(crate) fn elements_at(
+        &mut self,
+        name: &str,
+        lookup_policy: EnvironmentLookup,
+    ) -> Option<&mut Elements> {
+        if self.export_variables_on_modification {
+            return None;
+        }
+        self.get_mut_using_policy(name, lookup_policy)?
+            .elements_mut()
+    }
+
     /// Update a variable in the environment, or add it if it doesn't already exist. Name
     /// references are followed; one to an array's element is for the `places` module to assign to.
     ///
@@ -727,12 +925,8 @@ impl ShellEnvironment {
             updater(var)
         } else {
             let mut var = ShellVariable::new(ShellValue::Unset(ShellValueUnsetType::Untyped));
-            var.assign(
-                variables::ShellValueLiteral::Array(
-                    std::iter::once((Some(index), value)).collect(),
-                ),
-                false,
-            )?;
+            var.assign_at_index(index, value, false)
+                .map_err(|e| e.about(&name))?;
             updater(&mut var)?;
 
             self.add(name, var, scope_if_creating)
@@ -783,7 +977,7 @@ impl ShellEnvironment {
     /// * `name` - The name of the variable to add.
     /// * `var` - The variable to add.
     /// * `target_scope` - The scope to add the variable to.
-    pub fn add<N: Into<String>>(
+    pub fn add<N: Into<Arc<str>>>(
         &mut self,
         name: N,
         mut var: ShellVariable,
@@ -794,9 +988,9 @@ impl ShellEnvironment {
         }
 
         let name = name.into();
-        self.had_posix_variable |= name == POSIX_VARIABLE;
-        self.had_nesting_variable |= name == NESTING_VARIABLE;
-        self.had_ignored_files_variable |= name == IGNORED_FILES_VARIABLE;
+        self.had_posix_variable |= *name == *POSIX_VARIABLE;
+        self.had_nesting_variable |= *name == *NESTING_VARIABLE;
+        self.had_ignored_files_variable |= *name == *IGNORED_FILES_VARIABLE;
         let index = self
             .innermost(target_scope)
             .ok_or(error::ErrorKind::MissingScopeForNewVariable)?;
@@ -810,13 +1004,24 @@ impl ShellEnvironment {
         Ok(())
     }
 
+    /// Makes room for more global variables, so that they're added faster.
+    ///
+    /// # Arguments
+    ///
+    /// * `count` - How many there will be.
+    pub(crate) fn expect_globals(&mut self, count: usize) {
+        if let Some(index) = self.innermost(EnvironmentScope::Global) {
+            self.scopes[index].1.variables.reserve(count);
+        }
+    }
+
     /// Sets a global variable in the environment.
     ///
     /// # Arguments
     ///
     /// * `name` - The name of the variable to set.
     /// * `var` - The variable to set.
-    pub fn set_global<N: Into<String>>(
+    pub fn set_global<N: Into<Arc<str>>>(
         &mut self,
         name: N,
         var: ShellVariable,
@@ -825,14 +1030,20 @@ impl ShellEnvironment {
     }
 }
 
-/// What is kept by name and looked up for every command run, so with a quick hash.
-pub(crate) type NameMap<V> = HashMap<String, V, foldhash::fast::RandomState>;
+/// What is kept by name and looked up for every command run, so with a quick hash. A copy of it, as
+/// a subshell needs once it changes something, has the names in common with it.
+pub(crate) type NameMap<V> = HashMap<Arc<str>, V, foldhash::fast::RandomState>;
 
 /// Represents a map from names to shell variables.
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ShellVariableMap {
-    variables: NameMap<ShellVariable>,
+    variables: Shared<NameMap<Shared<ShellVariable>>>,
+    /// The number of the last change of an exported variable, 0 if there was none.
+    #[cfg_attr(feature = "serde", serde(skip, default = "handed::next_change"))]
+    change: u64,
+    /// Whether they were set for a command that runs others.
+    is_of_commands: bool,
 }
 
 impl ShellVariableMap {
@@ -840,9 +1051,24 @@ impl ShellVariableMap {
     // Iterators/Getters
     //
 
+    /// Returns the number of the last change of what programs get of it, if they get anything.
+    fn last_change(&self) -> Option<u64> {
+        // A variable can become exported after it's been handed out to be changed.
+        let is_handed = self.change > 0 || self.iter().any(|(_, var)| var.is_exported());
+        is_handed.then_some(self.change)
+    }
+
+    /// Notes that the variables were set for a command that runs others.
+    fn belong_to_commands(&mut self) {
+        self.is_of_commands = true;
+        for var in self.variables.values_mut() {
+            var.give();
+        }
+    }
+
     /// Returns an iterator over all the variables in the map.
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &ShellVariable)> {
-        self.variables.iter()
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &ShellVariable)> {
+        self.variables.iter().map(|(name, var)| (&**name, &**var))
     }
 
     /// Returns whether there is a variable with the given name.
@@ -860,7 +1086,7 @@ impl ShellVariableMap {
     ///
     /// * `name` - The name of the variable to retrieve.
     pub fn get(&self, name: &str) -> Option<&ShellVariable> {
-        self.variables.get(name)
+        self.variables.get(name).map(|var| &**var)
     }
 
     /// Tries to retrieve a mutable reference to the variable with the given name.
@@ -869,7 +1095,11 @@ impl ShellVariableMap {
     ///
     /// * `name` - The name of the variable to retrieve.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut ShellVariable> {
-        self.variables.get_mut(name)
+        let var = &mut **self.variables.get_mut(name)?;
+        if var.is_exported() && name != LAST_WORD_VARIABLE {
+            self.change = handed::next_change();
+        }
+        Some(var)
     }
 
     //
@@ -883,7 +1113,11 @@ impl ShellVariableMap {
     ///
     /// * `name` - The name of the variable to unset.
     pub fn unset(&mut self, name: &str) -> Option<ShellVariable> {
-        self.variables.remove(name)
+        let var = self.variables.remove(name).map(Shared::into_inner)?;
+        if var.is_exported() {
+            self.change = handed::next_change();
+        }
+        Some(var)
     }
 
     /// Sets a variable in the map.
@@ -892,8 +1126,14 @@ impl ShellVariableMap {
     ///
     /// * `name` - The name of the variable to set.
     /// * `var` - The variable to set.
-    pub fn set<N: Into<String>>(&mut self, name: N, var: ShellVariable) -> Option<ShellVariable> {
-        self.variables.insert(name.into(), var)
+    pub fn set<N: Into<Arc<str>>>(&mut self, name: N, var: ShellVariable) -> Option<ShellVariable> {
+        let is_exported = var.is_exported();
+        let before = self.variables.insert(name.into(), var.into());
+        let before = before.map(Shared::into_inner);
+        if is_exported || before.as_ref().is_some_and(ShellVariable::is_exported) {
+            self.change = handed::next_change();
+        }
+        before
     }
 }
 
@@ -911,6 +1151,83 @@ pub fn valid_variable_name(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Returns what a program gets of `shell`, but for `_`, as `NAME=value`, sorted.
+    fn given(shell: &Shell) -> Vec<String> {
+        let mut given: Vec<_> = shell
+            .env()
+            .handed(shell, Some("/bin/x"))
+            .iter()
+            .map(|(name, value)| format!("{}={}", name.display(), value.display()))
+            .filter(|text| !text.starts_with("_="))
+            .collect();
+        given.sort();
+        given
+    }
+
+    #[test]
+    fn programs_get_what_is_exported_at_the_time() {
+        let mut shell = Shell::default();
+        *shell.env_mut() = ShellEnvironment::new();
+        let exported = |text: &str| ShellVariable::new(text).exported();
+        let global = EnvironmentScope::Global;
+        shell.env_mut().add("A", exported("1"), global).unwrap();
+        let plain = ShellVariable::new("2");
+        shell.env_mut().add("B", plain, global).unwrap();
+        assert_eq!(given(&shell), ["A=1"]);
+
+        shell.env_mut().get_mut("B").unwrap().1.export();
+        assert_eq!(given(&shell), ["A=1", "B=2"]);
+        shell.env_mut().plain_or_new("A").unwrap().push('0');
+        assert_eq!(given(&shell), ["A=10", "B=2"]);
+
+        // What is set for one command comes before what is exported, and doesn't outlast it.
+        let command = EnvironmentScope::Command;
+        shell.env_mut().push_scope(command);
+        shell.env_mut().add("A", exported("3"), command).unwrap();
+        assert_eq!(given(&shell), ["A=3", "B=2"]);
+
+        // A function's own, exported only once it's there.
+        let local = EnvironmentScope::Local;
+        shell.env_mut().push_scope(local);
+        let plain = ShellVariable::new("4");
+        shell.env_mut().add("C", plain, local).unwrap();
+        assert_eq!(given(&shell), ["A=3", "B=2"]);
+        shell.env_mut().get_mut("C").unwrap().1.export();
+        assert_eq!(given(&shell), ["A=3", "B=2", "C=4"]);
+
+        // A subshell's changes are its own.
+        let mut subshell = shell.clone();
+        subshell.env_mut().unset("B").unwrap();
+        assert_eq!(given(&subshell), ["A=3", "C=4"]);
+        assert_eq!(given(&shell), ["A=3", "B=2", "C=4"]);
+
+        shell.env_mut().pop_scope(local).unwrap();
+        assert_eq!(given(&shell), ["A=3", "B=2"]);
+        shell.env_mut().pop_scope(command).unwrap();
+        assert_eq!(given(&shell), ["A=10", "B=2"]);
+        shell.env_mut().get_mut("B").unwrap().1.unexport();
+        assert_eq!(given(&shell), ["A=10"]);
+        shell.env_mut().unset("A").unwrap();
+        assert_eq!(given(&shell), [""; 0]);
+    }
+
+    #[test]
+    fn programs_get_no_arrays_and_computed_values_anew() {
+        let mut shell = Shell::default();
+        *shell.env_mut() = ShellEnvironment::new();
+        let elements = ShellValue::IndexedArray(Elements::default());
+        let array = ShellVariable::new(elements).exported();
+        shell.env_mut().set_global("A", array).unwrap();
+        let depth = ShellVariable::new(ShellValue::Dynamic {
+            array_type: ShellValueUnsetType::Untyped,
+            getter: |shell| shell.depth().to_string().into(),
+            setter: |_, _, _| {},
+        });
+        shell.env_mut().set_global("D", depth.exported()).unwrap();
+        assert_eq!(given(&shell), ["D=0"]);
+        assert_eq!(given(&shell.clone()), ["D=1"]);
+    }
 
     #[test]
     fn test_valid_variable_name() {

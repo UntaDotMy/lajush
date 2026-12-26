@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::{Core, ReadLine, Server};
+use super::{Client, Core, ReadLine, Said, Server};
 
 /// The most a request's headers and body may hold together.
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
@@ -126,6 +126,7 @@ struct Request {
 impl Service {
     /// @param stream: accepted connection, the one handle for reading and writing (a clone is inheritable on Windows).
     fn connection(&self, stream: TcpStream) -> io::Result<()> {
+        stream.set_nodelay(true)?;
         let mut stream = BufReader::new(stream);
         while let Some(request) = read_request(&mut stream)? {
             let (status, headers, body) = self.answer(&request);
@@ -303,18 +304,18 @@ impl Session {
         let core = Arc::new(Core::cold(config));
         let (tx, rx): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = channel();
         let rx = Mutex::new(rx);
-        // @param line: buffer the next message is appended to.
-        let read = move |line: &mut Vec<u8>| match rx.lock().unwrap_or_else(PoisonError::into_inner).recv() {
+        // @param said: gets the next message.
+        let read = move |said: &mut Said| match rx.lock().unwrap_or_else(PoisonError::into_inner).recv() {
             Ok(message) => {
-                line.extend_from_slice(&message);
-                line.push(b'\n');
+                said.line.extend_from_slice(&message);
+                said.line.push(b'\n');
                 Ok(message.len() + 1)
             }
             Err(_) => Ok(0),
         };
         let input: ReadLine = Box::new(read);
         let waiting: Arc<Mutex<HashMap<String, Sender<Vec<u8>>>>> = Arc::default();
-        let output = Box::new(Answers { waiting: waiting.clone(), line: Vec::new() });
+        let output = Box::new(Answers(waiting.clone()));
         let server = Arc::new(Server::new(core, input, output));
         std::thread::spawn(move || {
             server.spawn_follower(&mut server.state());
@@ -356,42 +357,17 @@ impl Session {
     }
 }
 
-/// The server's output: each whole line it writes is an answer, given to
-/// whoever waits for its id. Lines no one waits for (notifications) go.
-struct Answers {
-    waiting: Arc<Mutex<HashMap<String, Sender<Vec<u8>>>>>,
-    line: Vec<u8>,
-}
+/// The server's output: each answer goes to whoever waits for its id. What no one waits for (notifications) goes.
+struct Answers(Arc<Mutex<HashMap<String, Sender<Vec<u8>>>>>);
 
-impl Write for Answers {
-    /// @param bytes: server output bytes.
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.line.extend_from_slice(bytes);
-        loop {
-            let mut end = None;
-            for (i, b) in self.line.iter().enumerate() {
-                if *b == b'\n' {
-                    end = Some(i);
-                    break;
-                }
-            }
-            let Some(end) = end else { break };
-            let line: Vec<u8> = self.line.drain(..=end).collect();
-            let text = &line[..line.len() - 1];
-            let id = match serde_json::from_slice::<Value>(text) {
-                Ok(v) => v.get("id").map(Value::to_string),
-                Err(_) => None,
-            };
-            if let Some(id) = id
-                && let Some(waiter) = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&id)
-            {
-                let _ = waiter.send(text.to_vec());
-            }
+impl Client for Answers {
+    /// Gives a message to whoever waits for it. @param line: the message. @param id: what it answers.
+    fn take(&mut self, line: &[u8], id: Option<&Value>) -> io::Result<()> {
+        if let Some(id) = id
+            && let Some(waiter) = self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id.to_string())
+        {
+            let _ = waiter.send(line.trim_ascii_end().to_vec());
         }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
@@ -487,6 +463,7 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
     Ok(Some(Request { method: method.to_owned(), path, headers, body }))
 }
 
+/// Writes a response in one piece: of two, the second would wait until the client confirms the first, which it puts off for 40 ms.
 /// @param out: connection writer. @param status: HTTP status. @param headers: extra headers. @param body: response body.
 fn write_response(out: &mut impl Write, status: u16, headers: &[(String, String)], body: &[u8]) -> io::Result<()> {
     let reason = match status {
@@ -505,8 +482,9 @@ fn write_response(out: &mut impl Write, status: u16, headers: &[(String, String)
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
-    out.write_all(head.as_bytes())?;
-    out.write_all(body)?;
+    let mut response = head.into_bytes();
+    response.extend_from_slice(body);
+    out.write_all(&response)?;
     out.flush()
 }
 
@@ -527,6 +505,29 @@ mod tests {
         for origin in ["http://example.com", "http://localhost.evil.com", "http://192.168.1.2:80", "null"] {
             assert!(!local_origin(origin), "{origin}");
         }
+    }
+
+    /// What is written, each piece by itself.
+    #[derive(Default)]
+    struct Pieces(Vec<Vec<u8>>);
+
+    impl Write for Pieces {
+        /// @param piece: what is written.
+        fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+            self.0.push(piece.to_vec());
+            Ok(piece.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_response_is_written_in_one_piece() {
+        let mut out = Pieces::default();
+        write_response(&mut out, 200, &[("A".to_owned(), "b".to_owned())], b"body").unwrap();
+        assert_eq!(out.0, [b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nA: b\r\n\r\nbody".to_vec()]);
     }
 
     #[test]

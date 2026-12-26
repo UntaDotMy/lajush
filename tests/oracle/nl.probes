@@ -79,3 +79,4 @@ nl -nrz -w 3 -v -2 -ba words.txt
 nl -ba -s ' | ' utf8.txt
 printf 'a\0b\nc\n' | nl | od -c
 printf '\n\n\n\n\n' | nl -ba -l 2
+nl a:b

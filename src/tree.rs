@@ -7,11 +7,14 @@
 //! `--dirsfirst`, `--noreport`. Entries are sorted by name. Status: 0; 2
 //! when a folder cannot be opened (`[error opening dir]`, as tree).
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::builtin_io::{BROKEN_PIPE_STATUS, os_error_text};
 use crate::fnmatch::fnmatch;
+use crate::index::{Book, Kind as Listed, Shelf, View};
 use crate::tool::{Io, broken_pipe, tool};
 use brush_core::{rawbytes, stack};
 
@@ -77,6 +80,8 @@ struct Counts {
 struct Entry {
     name: String,
     dir: bool,
+    /// Where the index has it.
+    book: Option<Book>,
 }
 
 /// Whether `name` matches the shell glob `pattern`.
@@ -85,26 +90,34 @@ fn glob(pattern: &str, name: &str) -> bool {
 }
 
 /// The entries of a folder to show, sorted.
-/// @param o: what is asked for; @param dir: the folder.
-fn entries(o: &Options, dir: &Path) -> std::io::Result<Vec<Entry>> {
+/// @param o: what is asked for; @param dir: the folder; @param shelf: the same as the index has it.
+fn entries(o: &Options, dir: &Path, shelf: Option<Arc<Shelf>>) -> std::io::Result<Vec<Entry>> {
     let mut list = Vec::new();
-    for e in std::fs::read_dir(dir)? {
-        let e = e?;
-        let name = rawbytes::os_text(&e.file_name()).into_owned();
-        if !o.all && name.starts_with('.') {
-            continue;
+    // @param name: of something in the folder. @param is_dir: tells whether it is a folder or leads to one. @param book: where the index has it.
+    let mut add = |name: &OsStr, is_dir: &dyn Fn() -> bool, book: &dyn Fn() -> Option<Book>| {
+        let name = rawbytes::os_text(name).into_owned();
+        if (!o.all && name.starts_with('.')) || o.ignore.iter().any(|p| glob(p, &name)) {
+            return;
         }
-        let is_dir = e.path().is_dir();
-        if o.dirs_only && !is_dir {
-            continue;
+        let dir = is_dir();
+        if dir || (!o.dirs_only && (o.keep.is_empty() || o.keep.iter().any(|p| glob(p, &name)))) {
+            list.push(Entry { name, dir, book: book() });
         }
-        if o.ignore.iter().any(|p| glob(p, &name)) {
-            continue;
+    };
+    match shelf {
+        Some(shelf) => {
+            for (at, item) in shelf.items().iter().enumerate() {
+                let is_dir = || item.kind == Listed::Folder || (item.kind == Listed::Other && dir.join(&item.name).is_dir());
+                add(&item.name, &is_dir, &|| Some(shelf.book(at)));
+            }
         }
-        if !is_dir && !o.keep.is_empty() && !o.keep.iter().any(|p| glob(p, &name)) {
-            continue;
+        None => {
+            for e in std::fs::read_dir(dir)? {
+                let e = e?;
+                let is_dir = || e.file_type().is_ok_and(|kind| kind.is_dir() || (kind.is_symlink() && e.path().is_dir()));
+                add(&e.file_name(), &is_dir, &|| None);
+            }
         }
-        list.push(Entry { name, dir: is_dir });
     }
     list.sort_by(|a, b| {
         let first = if o.dirs_first { b.dir.cmp(&a.dir) } else { std::cmp::Ordering::Equal };
@@ -113,13 +126,23 @@ fn entries(o: &Options, dir: &Path) -> std::io::Result<Vec<Entry>> {
     Ok(list)
 }
 
-/// Writes a folder's entries. @param o: the options. @param out: where to. @param dir: the folder. @param shown: its name as shown. @param lead: the prefix of each line.
+/// A folder to list.
+struct Place<'a> {
+    dir: &'a Path,
+    /// How its name is shown before those in it.
+    shown: &'a str,
+    /// Gives the same folder as the index has it.
+    shelf: &'a dyn Fn() -> Option<Arc<Shelf>>,
+}
+
+/// Writes a folder's entries. @param o: the options. @param out: where to. @param place: the folder. @param lead: the prefix of each line.
 /// @param depth: how deep it is. @param counts: counts what is written.
-fn walk(o: &Options, out: &mut dyn Write, dir: &Path, shown: &str, lead: &str, depth: usize, counts: &mut Counts) -> std::io::Result<()> {
+fn walk(o: &Options, out: &mut dyn Write, place: &Place<'_>, lead: &str, depth: usize, counts: &mut Counts) -> std::io::Result<()> {
     if o.level.is_some_and(|l| depth > l) {
         return Ok(());
     }
-    let Ok(list) = entries(o, dir) else {
+    let Place { dir, shown, shelf } = place;
+    let Ok(list) = entries(o, dir, shelf()) else {
         return Ok(());
     };
     let last_index = list.len().saturating_sub(1);
@@ -140,7 +163,9 @@ fn walk(o: &Options, out: &mut dyn Write, dir: &Path, shown: &str, lead: &str, d
         if e.dir {
             counts.dirs += 1;
             let next = if o.no_indent { String::new() } else { format!("{lead}{}", if last { "    " } else { "│   " }) };
-            stack::with_room(|| walk(o, out, &dir.join(&e.name), &path, &next, depth + 1, counts))?;
+            let dir = dir.join(&e.name);
+            let place = Place { dir: &dir, shown: &path, shelf: &|| e.book.as_ref()?.open(&dir) };
+            stack::with_room(|| walk(o, out, &place, &next, depth + 1, counts))?;
         } else {
             counts.files += 1;
         }
@@ -171,7 +196,9 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
                 counts.dirs += 1;
                 let shown = if o.full { root.as_str() } else { "" };
                 let mark = if o.classify { "/" } else { "" };
-                writeln!(io.out, "{root}{mark}").and_then(|()| walk(&o, &mut io.out, &path, shown, "", 1, &mut counts))
+                let view = View::of(&path);
+                let place = Place { dir: &path, shown, shelf: &|| view.as_ref().and_then(|(view, id)| Shelf::first(view, *id, &path)) };
+                writeln!(io.out, "{root}{mark}").and_then(|()| walk(&o, &mut io.out, &place, "", 1, &mut counts))
             }
             Err(e) => {
                 status = 2;

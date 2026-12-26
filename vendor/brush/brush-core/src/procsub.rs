@@ -145,17 +145,21 @@ pub(crate) fn start<SE: extensions::ShellExtensions>(
     let parent_signals = Arc::clone(shell.signals());
     let task = async move {
         let stderr = child_params.try_stderr(&subshell);
-        let run = commands::run_substitution_command(&mut subshell, child_params, command);
+        let run = commands::run_substitution_command(
+            &mut subshell,
+            &mut child_params,
+            command,
+            crate::interp::InPlace::AtEndRedirected,
+        );
         let result = run.await.unwrap_or_else(|error| {
             subshell.report_error(stderr, &error);
             ExecutionExitCode::from(&error).into()
         });
-        // Whatever reads from it sees the end before the shell hears that it's over.
-        drop(subshell);
-        if let Some(signal) = result.ended_by {
-            its_signals.report_ended_by(signal);
-        }
+        // The shell hears that it's over before what reads from it can see the end and be over too:
+        // a trap for `CHLD` then runs right behind that command, as in bash.
+        its_signals.report_ended_by(&result);
         parent_signals.send(TrapSignal::Signal(sys::signal::Signal::SIGCHLD));
+        drop((child_params, subshell));
         Ok(result)
     };
     let mut handle =

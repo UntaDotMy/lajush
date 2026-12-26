@@ -1,0 +1,160 @@
+{
+  "oracle": {
+    "version": "dir (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/dir",
+    "locale": "C.UTF-8",
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
+  },
+  "cases": [
+    {
+      "cmd": "dir",
+      "stdout": "a\\ b.txt    bytes255.txt  euro.txt\t nonl.txt  u1.txt      ws.txt\nall.bin     csv.txt\t  fields.txt\t s1.txt    u2.txt      z.txt\nbad.txt     cut.txt\t  list0.txt\t s2.txt    uniq.txt    zt.txt\nbinary.dat  cutf.txt\t  list0dash.txt  seps.txt  utf8.txt\nblanks.txt  cutoff.txt\t  list0e.txt\t sub\t   widths.txt\nbytes.txt   empty.txt\t  mb.txt\t tabs.txt  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -1",
+      "stdout": "a\\ b.txt\nall.bin\nbad.txt\nbinary.dat\nblanks.txt\nbytes.txt\nbytes255.txt\ncsv.txt\ncut.txt\ncutf.txt\ncutoff.txt\nempty.txt\neuro.txt\nfields.txt\nlist0.txt\nlist0dash.txt\nlist0e.txt\nmb.txt\nnonl.txt\ns1.txt\ns2.txt\nseps.txt\nsub\ntabs.txt\nu1.txt\nu2.txt\nuniq.txt\nutf8.txt\nwidths.txt\nwords.txt\nws.txt\nz.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -a sub",
+      "stdout": ".  ..  x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -r sub",
+      "stdout": "x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -w 40",
+      "stdout": "a\\ b.txt      empty.txt      sub\nall.bin       euro.txt\t     tabs.txt\nbad.txt       fields.txt     u1.txt\nbinary.dat    list0.txt      u2.txt\nblanks.txt    list0dash.txt  uniq.txt\nbytes.txt     list0e.txt     utf8.txt\nbytes255.txt  mb.txt\t     widths.txt\ncsv.txt       nonl.txt\t     words.txt\ncut.txt       s1.txt\t     ws.txt\ncutf.txt      s2.txt\t     z.txt\ncutoff.txt    seps.txt\t     zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -w 0",
+      "stdout": "a\\ b.txt  all.bin  bad.txt  binary.dat  blanks.txt  bytes.txt  bytes255.txt  csv.txt  cut.txt  cutf.txt  cutoff.txt  empty.txt  euro.txt  fields.txt  list0.txt  list0dash.txt  list0e.txt  mb.txt  nonl.txt  s1.txt  s2.txt  seps.txt  sub  tabs.txt  u1.txt  u2.txt  uniq.txt  utf8.txt  widths.txt  words.txt  ws.txt  z.txt  zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -x -w 60",
+      "stdout": "a\\ b.txt    all.bin\tbad.txt       binary.dat\nblanks.txt  bytes.txt\tbytes255.txt  csv.txt\ncut.txt     cutf.txt\tcutoff.txt    empty.txt\neuro.txt    fields.txt\tlist0.txt     list0dash.txt\nlist0e.txt  mb.txt\tnonl.txt      s1.txt\ns2.txt\t    seps.txt\tsub\t      tabs.txt\nu1.txt\t    u2.txt\tuniq.txt      utf8.txt\nwidths.txt  words.txt\tws.txt\t      z.txt\nzt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -m",
+      "stdout": "a\\ b.txt, all.bin, bad.txt, binary.dat, blanks.txt, bytes.txt, bytes255.txt,\ncsv.txt, cut.txt, cutf.txt, cutoff.txt, empty.txt, euro.txt, fields.txt,\nlist0.txt, list0dash.txt, list0e.txt, mb.txt, nonl.txt, s1.txt, s2.txt,\nseps.txt, sub, tabs.txt, u1.txt, u2.txt, uniq.txt, utf8.txt, widths.txt,\nwords.txt, ws.txt, z.txt, zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -Q sub",
+      "stdout": "\"x.txt\"\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -N",
+      "stdout": "a b.txt     bytes255.txt  euro.txt\t nonl.txt  u1.txt      ws.txt\nall.bin     csv.txt\t  fields.txt\t s1.txt    u2.txt      z.txt\nbad.txt     cut.txt\t  list0.txt\t s2.txt    uniq.txt    zt.txt\nbinary.dat  cutf.txt\t  list0dash.txt  seps.txt  utf8.txt\nblanks.txt  cutoff.txt\t  list0e.txt\t sub\t   widths.txt\nbytes.txt   empty.txt\t  mb.txt\t tabs.txt  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -b \"a b.txt\"",
+      "stdout": "a\\ b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir --color=always sub",
+      "stdout": "x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir --quoting-style=shell-escape",
+      "stdout": "'a b.txt'     bytes255.txt   euro.txt\t     nonl.txt   u1.txt\t     ws.txt\n all.bin      csv.txt\t     fields.txt      s1.txt     u2.txt\t     z.txt\n bad.txt      cut.txt\t     list0.txt\t     s2.txt     uniq.txt     zt.txt\n binary.dat   cutf.txt\t     list0dash.txt   seps.txt   utf8.txt\n blanks.txt   cutoff.txt     list0e.txt      sub        widths.txt\n bytes.txt    empty.txt      mb.txt\t     tabs.txt   words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir nofile",
+      "stdout": "",
+      "stderr": "dir: cannot access 'nofile': No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "dir --foo",
+      "stdout": "",
+      "stderr": "dir: unrecognized option '--foo'\nTry 'dir --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "dir -w x",
+      "stdout": "",
+      "stderr": "dir: invalid line width: ‘x’\n",
+      "status": 2
+    },
+    {
+      "cmd": "dir --sort=foo",
+      "stdout": "",
+      "stderr": "dir: invalid argument ‘foo’ for ‘--sort’\nValid arguments are:\n  - ‘none’\n  - ‘size’\n  - ‘time’\n  - ‘version’\n  - ‘extension’\n  - ‘name’\n  - ‘width’\nTry 'dir --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "dir -d . sub",
+      "stdout": ".  sub\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -R sub",
+      "stdout": "sub:\nx.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir -F sub",
+      "stdout": "x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir e; cd e; touch \"$(printf 'a\\tb')\" \"$(printf 'c\\nd')\" 'x y' \"it's\"; dir; dir -N; dir -1; dir -C; dir -q; dir -Q; dir -m",
+      "stdout": "a\\tb  c\\nd  it's  x\\ y\na\tbc?d\tit's  x y\na\\tb\nc\\nd\nit's\nx\\ y\na\\tb  c\\nd  it's  x\\ y\na\\tb  c\\nd  it's  x\\ y\n\"a\\tb\"\t\"c\\nd\"\t\"it's\"\t\"x y\"\na\\tb, c\\nd, it's, x\\ y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "dir e nofile sub",
+      "stdout": "e:\na\\tb  c\\nd  it's  x\\ y\n\nsub:\nx.txt\n",
+      "stderr": "dir: cannot access 'nofile': No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "dir -l --time-style=+ -g -G sub",
+      "stdout": "total 4\n-rw-r--r-- 1 2  x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "mkdir u; cd u; touch \"$(printf 'a\\tb')\" \"$(printf 'c\\nd')\" \"$(printf 'e\\001f')\" \"$(printf 'g\\033h')\" \"$(printf 'i\\177j')\" \"$(printf 'k\\rl')\" 'm n' $'\\u00e9t\\u00e9' $'\\u4e2d\\u6587' $'z\\u200bz' \"$(printf 'q\\377r')\"; { dir -N -w 40; dir -w 40; dir -q -w 40; dir -N -x -w 60; dir --show-control-chars -N; } | cat -v",
+      "stdout": "a\tbe^Af\ti^?j    m n\tzM-bM-^@M-^Kz   M-dM-8M--M-fM-^VM-^G\nc?d  g^[h\tk^Ml    qM-^?r\tM-CM-)tM-CM-)\na\\tb  e\\001f  i\\177j  m\\ n    zM-bM-^@M-^Kz   M-dM-8M--M-fM-^VM-^G\nc\\nd  g\\033h  k\\rl    q\\377r  M-CM-)tM-CM-)\na\\tb  e\\001f  i\\177j  m\\ n    zM-bM-^@M-^Kz   M-dM-8M--M-fM-^VM-^G\nc\\nd  g\\033h  k\\rl    q\\377r  M-CM-)tM-CM-)\na\tbc?d\te^Af    g^[h    i^?j\t k^Ml    m n  qM-^?r    zM-bM-^@M-^Kz\tM-CM-)tM-CM-)  M-dM-8M--M-fM-^VM-^G\na\tbc\nd    e^Af\t g^[h    i^?j    k^Ml\t  m n  qM-^?r\t  zM-bM-^@M-^Kz  M-CM-)tM-CM-)  M-dM-8M--M-fM-^VM-^G\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cd sub; for q in lit literal foo shell; do echo \"$q\"; QUOTING_STYLE=$q dir -a; done",
+      "stdout": "lit\n.  ..  x.txt\nliteral\n.  ..  x.txt\nfoo\n.  ..  x.txt\nshell\n.  ..  x.txt\n",
+      "stderr": "dir: ignoring invalid value of environment variable QUOTING_STYLE: ‘foo’\n",
+      "status": 0
+    }
+  ]
+}

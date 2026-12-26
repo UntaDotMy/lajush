@@ -63,3 +63,4 @@ rm -rf k1 k2; mkdir k1 k2; mkfifo k1/p k2/p k1/q k1/r; mkdir k2/q; printf 1 > k2
 mkdir -p h1 h2; printf 1 > h1/f; printf 2 > h2/f; diff - h2/f < h1; echo $?; diff h1/f - < h2; echo $?; diff - h2 < h1; echo $?; diff h1 - < h1/f; echo $?; diff -r - h2 < h1; echo $?; diff -N - h2/f < h1; echo $?; diff -D X h1 h2; echo $?; diff -y h1 h2; echo $?; diff -e -r h1 h2; echo $?; rm -rf h1 h2
 mkdir p q; for f in 'c\302\205d' 'e\177f' 'g\302\240h' 'i\303\251 j' 'k\343\200\200l'; do printf 1 > "p/$(printf "$f")"; printf 2 > "q/$(printf "$f")"; printf 3 > "p/$(printf "z$f")"; done; diff -r p q | od -An -c; diff -rq p q | od -An -c; diff -ru p q | grep -a '^[-+][-+]' | cut -c1-12 | od -An -c; rm -rf p q
 mkdir p q; echo 1 > p/f; echo 2 > q/f; for o in -u -c -q -s '' -y; do diff -r $o --label 'a b' --label "$(printf 'c"d\te\\f')" p q; diff $o --label '' --label "$(printf 'g\177\302\205h')" p/f q/f | od -An -c; done; rm -rf p q
+diff a:b words.txt

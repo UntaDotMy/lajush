@@ -3,12 +3,12 @@
 use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 
 use foldhash::HashSet;
 
 use super::exclude::Excludes;
+use crate::ahead::{self, Reads};
 use crate::stop::Here;
 use crate::tool::Io;
 
@@ -16,9 +16,6 @@ use crate::tool::Io;
 pub(super) use linux::{Place, look};
 #[cfg(windows)]
 pub(super) use windows::{Place, look};
-
-/// How many entries may lie ready before the helpers wait for them to be counted.
-const MOST_AHEAD: usize = 1 << 18;
 
 /// A file's number, and that of its file system.
 pub(super) type Id = (u64, u64);
@@ -146,14 +143,7 @@ impl Listing {
     }
 
     /// Takes in what is found; a name is noted only where it may be shown. @param plan: how to look; @param folder: the folder; @param name: gives the entry's name; @param found: what it is; @param place: gives where a folder is.
-    fn take(
-        &mut self,
-        plan: &Plan,
-        folder: &Folder,
-        name: impl FnOnce() -> String,
-        found: io::Result<Meta>,
-        place: impl FnOnce() -> Place,
-    ) {
+    fn take(&mut self, plan: &Plan, folder: &Spot, name: impl FnOnce() -> String, found: io::Result<Meta>, place: impl FnOnce() -> Place) {
         let level = folder.level + 1;
         let is_shown = plan.shows_files.is_some_and(|most| level <= most);
         let mut text = String::new();
@@ -166,7 +156,7 @@ impl Listing {
             Ok(meta) if meta.is_folder => {
                 text = name();
                 let shown = if plan.excludes.is_empty() { String::new() } else { below(&folder.shown, &text) };
-                What::Folder(Arc::new(Folder { level, ..Folder::new(place(), &meta, shown, folder.system) }))
+                What::Folder(Arc::new(Folder::new(Spot { level, ..Spot::new(place(), &meta, shown, folder.system) })))
             }
             Ok(meta) => {
                 let id = plan.may_come_again(&meta).then_some(meta.id);
@@ -186,7 +176,10 @@ impl Listing {
 }
 
 /// A folder that is to be counted.
-pub(super) struct Folder {
+pub(super) type Folder = ahead::Folder<Spot, Listing>;
+
+/// What is to be known of a folder before it is read.
+pub(super) struct Spot {
     place: Place,
     pub(super) id: Id,
     pub(super) own: Sum,
@@ -196,139 +189,42 @@ pub(super) struct Folder {
     system: u64,
     /// As it is shown, if that matters for what is left out.
     shown: String,
-    /// Whether somebody looks at it.
-    is_taken: AtomicBool,
-    /// What a helper found in it.
-    listing: Mutex<Option<Listing>>,
-    is_listed: Condvar,
 }
 
-impl Folder {
+impl Spot {
     /// An operand. @param place: where it is; @param meta: what is known of it; @param shown: how it is shown; @param system: the file system to stay on.
-    pub(super) fn new(place: Place, meta: &Meta, shown: String, system: u64) -> Self {
-        let (is_taken, listing, is_listed) = (AtomicBool::new(false), Mutex::new(None), Condvar::new());
-        Self { place, id: meta.id, own: meta.sum, level: 0, system, shown, is_taken, listing, is_listed }
-    }
-
-    /// Whether whoever asks is the first to, and so is to look.
-    fn is_free(&self) -> bool {
-        !self.is_taken.swap(true, Ordering::Relaxed)
+    pub(super) const fn new(place: Place, meta: &Meta, shown: String, system: u64) -> Self {
+        Self { place, id: meta.id, own: meta.sum, level: 0, system, shown }
     }
 }
 
-/// What a helper owes to the one who counts, who gets it in any case.
-struct Owed<'a>(&'a Folder, Listing);
+impl Reads for Plan {
+    type Spot = Spot;
+    type Listing = Listing;
 
-impl Drop for Owed<'_> {
-    fn drop(&mut self) {
-        *held(&self.0.listing) = Some(std::mem::take(&mut self.1));
-        self.0.is_listed.notify_one();
-    }
-}
-
-/// @param lock: a lock; what it guards is right even if a holder of it failed.
-fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
-    lock.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The folders that wait to be looked at, the next on top.
-#[derive(Default)]
-struct Waiting {
-    folders: Vec<Weak<Folder>>,
-    is_over: bool,
-}
-
-/// What the threads share.
-pub(super) struct Desk<'a> {
-    plan: &'a Plan,
-    waiting: Mutex<Waiting>,
-    news: Condvar,
-    /// How many entries were found and not counted yet.
-    ahead: AtomicUsize,
-}
-
-impl<'a> Desk<'a> {
-    /// @param plan: how to look.
-    pub(super) fn new(plan: &'a Plan) -> Self {
-        Self { plan, waiting: Mutex::default(), news: Condvar::new(), ahead: AtomicUsize::new(0) }
+    /// @param spot: the folder. @param here: what the thread does.
+    fn read(&self, spot: &Spot, here: &Here) -> Listing {
+        spot.place.list(self, spot, here)
     }
 
-    /// Looks at a folder. What is in it is to be looked at next. @param folder: the folder; @param here: what the thread does.
-    fn look_at(&self, folder: &Folder, here: &Here) -> Listing {
-        let listing = folder.place.list(self.plan, folder, here);
-        self.ahead.fetch_add(listing.entries.len(), Ordering::Relaxed);
+    /// @param listing: what is in a folder.
+    fn len(listing: &Listing) -> usize {
+        listing.entries.len()
+    }
+
+    /// @param listing: what is in a folder.
+    fn work(listing: &Listing) -> usize {
+        listing.entries.len() + usize::try_from(listing.rest.files).unwrap_or(0)
+    }
+
+    /// @param listing: what is in a folder.
+    fn below(&self, listing: &Listing) -> Vec<Weak<Folder>> {
         // @param entry: what may be a folder.
         let folder_of = |entry: &Entry| match &entry.what {
             What::Folder(folder) if folder.place.is_near() => Some(Arc::downgrade(folder)),
             _ => None,
         };
-        let below: Vec<_> = listing.entries.iter().rev().filter_map(folder_of).collect();
-        if !below.is_empty() {
-            let is_one = below.len() == 1;
-            held(&self.waiting).folders.extend(below);
-            if is_one { self.news.notify_one() } else { self.news.notify_all() }
-        }
-        listing
-    }
-
-    /// What is in a folder, as soon as it is known. @param folder: the folder; @param here: what the thread does.
-    pub(super) fn listing(&self, folder: &Folder, here: &Here) -> Listing {
-        if folder.is_free() {
-            return self.look_at(folder, here);
-        }
-        let mut listing = held(&folder.listing);
-        loop {
-            if let Some(listing) = listing.take() {
-                return listing;
-            }
-            listing = folder.is_listed.wait(listing).unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    /// Lets the helpers go on once a folder was counted. @param entries: how many were in it.
-    pub(super) fn is_counted(&self, entries: usize) {
-        let before = self.ahead.fetch_sub(entries, Ordering::Relaxed);
-        if before > MOST_AHEAD && before - entries <= MOST_AHEAD {
-            drop(held(&self.waiting));
-            self.news.notify_all();
-        }
-    }
-
-    /// Whether any folder waits.
-    pub(super) fn has_work(&self) -> bool {
-        !held(&self.waiting).folders.is_empty()
-    }
-
-    /// Looks at folders ahead of the one who counts, until that is over. @param here: what the thread does.
-    pub(super) fn help(&self, here: &Here) {
-        while let Some(folder) = self.next(here) {
-            let mut owed = Owed(&folder, Listing::default());
-            owed.1 = self.look_at(&folder, here);
-        }
-    }
-
-    /// The next folder nobody looks at yet, or nothing if it is over. @param here: what the thread does.
-    fn next(&self, here: &Here) -> Option<Arc<Folder>> {
-        let mut waiting = held(&self.waiting);
-        while !waiting.is_over && !here.is_told() {
-            let next = if self.ahead.load(Ordering::Relaxed) > MOST_AHEAD { None } else { waiting.folders.pop() };
-            match next.map(|folder| folder.upgrade()) {
-                Some(Some(folder)) if folder.is_free() => return Some(folder),
-                Some(_) => {}
-                None => waiting = self.news.wait(waiting).unwrap_or_else(PoisonError::into_inner),
-            }
-        }
-        None
-    }
-}
-
-/// Sends the helpers home once the counting is over, however it ends.
-pub(super) struct Closing<'a>(pub(super) &'a Desk<'a>);
-
-impl Drop for Closing<'_> {
-    fn drop(&mut self) {
-        held(&self.0.waiting).is_over = true;
-        self.0.news.notify_all();
+        listing.entries.iter().rev().filter_map(folder_of).collect()
     }
 }
 
@@ -337,14 +233,15 @@ mod linux {
     use std::ffi::{CStr, CString, OsStr};
     use std::fs::File;
     use std::io;
-    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::fd::AsRawFd;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::path::PathBuf;
     use std::sync::Arc;
 
     use brush_core::rawbytes::os_text;
 
-    use super::{Ask, Clock, Folder, Listing, Meta, Plan, Sum};
+    use super::{Ask, Clock, Listing, Meta, Plan, Spot, Sum};
+    use crate::ahead::names;
     use crate::stop::Here;
 
     /// How long a path may be before the folder it leads to is kept open to go on from: the system takes 4,096 bytes, and goes through every folder of a path each time.
@@ -411,21 +308,13 @@ mod linux {
 
         /// Opens the folder.
         fn open(&self) -> io::Result<File> {
-            let how = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | if self.is_followed { 0 } else { libc::O_NOFOLLOW };
-            let from = self.from.as_ref().map_or(libc::AT_FDCWD, |from| from.as_raw_fd());
-            // SAFETY: only reads the path.
-            let fd = unsafe { libc::openat(from, self.path.as_ptr(), how) };
-            if fd < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: the descriptor is new and nobody else's.
-            Ok(unsafe { File::from_raw_fd(fd) })
+            names::open(self.from.as_ref().map_or(libc::AT_FDCWD, |from| from.as_raw_fd()), &self.path, self.is_followed)
         }
 
         /// What is in the folder. @param plan: how to look; @param folder: the folder; @param here: what the thread does.
-        pub(super) fn list(&self, plan: &Plan, folder: &Folder, here: &Here) -> Listing {
+        pub(super) fn list(&self, plan: &Plan, folder: &Spot, here: &Here) -> Listing {
             let mut listing = Listing::default();
-            let (file, names) = match self.open().and_then(|file| Ok((names(&file)?, file))) {
+            let (file, names) = match self.open().and_then(|file| Ok((names_in(&file)?, file))) {
                 Ok((names, file)) => (Arc::new(file), names),
                 Err(e) => return Listing::failed(e),
             };
@@ -483,32 +372,12 @@ mod linux {
     }
 
     /// @param folder: an open folder.
-    fn names(folder: &File) -> io::Result<Names> {
-        /// Where the parts of an entry stand: its number, its length, and its name.
-        const PARTS: [usize; 3] = [0, 16, 19];
-        let mut room = [0_u64; 4096];
+    fn names_in(folder: &File) -> io::Result<Names> {
         let (mut all, mut found) = (Vec::new(), Vec::new());
-        loop {
-            // SAFETY: the system writes at most the size it is told, and the buffer is aligned for its entries.
-            let read = unsafe { libc::syscall(libc::SYS_getdents64, folder.as_raw_fd(), room.as_mut_ptr(), size_of_val(&room)) };
-            let read = match usize::try_from(read) {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(_) => return Err(io::Error::last_os_error()),
-            };
-            // SAFETY: the system wrote this much, and every bit pattern is a byte.
-            let mut entries = unsafe { std::slice::from_raw_parts(room.as_ptr().cast::<u8>(), read) };
-            while let Some((number, rest)) = entries[PARTS[0]..].split_first_chunk::<8>() {
-                let length = usize::from(u16::from_ne_bytes([rest[PARTS[1] - 8], rest[PARTS[1] - 7]]));
-                let name = &entries[PARTS[2]..length];
-                let name = &name[..name.iter().position(|&byte| byte == 0).map_or(name.len(), |end| end + 1)];
-                if !matches!(name, b".\0" | b"..\0") {
-                    found.push((u64::from_ne_bytes(*number), all.len()));
-                    all.extend_from_slice(name);
-                }
-                entries = &entries[length..];
-            }
-        }
+        names::each(folder, |name| {
+            found.push((name.number, all.len()));
+            all.extend_from_slice(name.text.to_bytes_with_nul());
+        })?;
         for part in found.chunks_mut(PART) {
             if part.len() > MANY && has_order(folder) {
                 part.sort_unstable();
@@ -517,14 +386,14 @@ mod linux {
         Ok(Names { all, starts: found.into_iter().map(|(_, start)| start).collect() })
     }
 
-    /// Whether the order of the numbers means anything to the file system a folder is on. @param folder: an open folder.
+    /// Whether the order of the numbers means anything to the file system a folder is on: not to tmpfs, NFS and CIFS (their numbers, which each C library has in a type of its own). @param folder: an open folder.
     fn has_order(folder: &File) -> bool {
         // SAFETY: a zeroed `statfs` is a valid one, and the call only writes to it.
         let (done, system) = unsafe {
             let mut system: libc::statfs = std::mem::zeroed();
             (libc::fstatfs(folder.as_raw_fd(), &raw mut system), system)
         };
-        done < 0 || ![libc::TMPFS_MAGIC, libc::NFS_SUPER_MAGIC, 0xFF53_4D42].contains(&system.f_type)
+        done < 0 || !matches!(system.f_type, 0x0102_1994 | 0x6969 | 0xFF53_4D42)
     }
 }
 
@@ -545,7 +414,7 @@ mod windows {
         GetFileInformationByHandleEx,
     };
 
-    use super::{Ask, Clock, Folder, Listing, Meta, Moment, Plan, Sum};
+    use super::{Ask, Clock, Listing, Meta, Moment, Plan, Spot, Sum};
     use crate::clock::since_1970;
     use crate::ls::win::{Handle, open, stat};
     use crate::stop::Here;
@@ -648,7 +517,7 @@ mod windows {
         }
 
         /// What is in the folder, and the room it takes itself, which only an open folder tells. @param plan: how to look; @param folder: the folder; @param here: what the thread does.
-        pub(super) fn list(&self, plan: &Plan, folder: &Folder, here: &Here) -> Listing {
+        pub(super) fn list(&self, plan: &Plan, folder: &Spot, here: &Here) -> Listing {
             let mut listing = Listing::default();
             let read = open(&self.path, self.is_followed, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES).and_then(|handle| {
                 if !plan.ask.is_apparent {
@@ -664,7 +533,7 @@ mod windows {
         }
 
         /// Takes in an entry. How long a link is and where it leads is not in the folder: that is asked for. @param listing: what was found so far; @param plan: how to look; @param folder: the folder; @param id: the file's number; @param name: its name; @param entry: what is known of it.
-        fn take(&self, listing: &mut Listing, plan: &Plan, folder: &Folder, id: u64, name: OsString, entry: Entry<'_>) {
+        fn take(&self, listing: &mut Listing, plan: &Plan, folder: &Spot, id: u64, name: OsString, entry: Entry<'_>) {
             let text = name.to_string_lossy();
             if !plan.excludes.is_empty() && plan.excludes.holds(&super::below(&folder.shown, &text)) {
                 return;

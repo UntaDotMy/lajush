@@ -1,0 +1,76 @@
+{
+  "oracle": {
+    "version": "vdir (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/vdir",
+    "locale": "C.UTF-8",
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
+  },
+  "cases": [
+    {
+      "cmd": "vdir --time-style=+T -g -G sub",
+      "stdout": "total 4\n-rw-r--r-- 1 2 T x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir --time-style=+T -g -G \"a b.txt\" zt.txt",
+      "stdout": "-rw-r--r-- 1  4 T a\\ b.txt\n-rw-r--r-- 1 10 T zt.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir -1 sub",
+      "stdout": "x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir -C sub",
+      "stdout": "x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir -m sub",
+      "stdout": "x.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir -Q --time-style=+T -g -G sub",
+      "stdout": "total 4\n-rw-r--r-- 1 2 T \"x.txt\"\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir nofile",
+      "stdout": "",
+      "stderr": "vdir: cannot access 'nofile': No such file or directory\n",
+      "status": 2
+    },
+    {
+      "cmd": "vdir --foo",
+      "stdout": "",
+      "stderr": "vdir: unrecognized option '--foo'\nTry 'vdir --help' for more information.\n",
+      "status": 2
+    },
+    {
+      "cmd": "mkdir e; cd e; touch \"$(printf 'a\\tb')\" \"$(printf 'c\\nd')\" 'x y'; vdir --time-style=+T -g -G; vdir -N --time-style=+T -g -G",
+      "stdout": "total 0\n-rw-r--r-- 1 0 T a\\tb\n-rw-r--r-- 1 0 T c\\nd\n-rw-r--r-- 1 0 T x\\ y\ntotal 0\n-rw-r--r-- 1 0 T a\tb\n-rw-r--r-- 1 0 T c?d\n-rw-r--r-- 1 0 T x y\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir --time-style=+T -g -G -h bytes.txt",
+      "stdout": "-rw-r--r-- 1 28 T bytes.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "vdir --time-style=foo",
+      "stdout": "",
+      "stderr": "vdir: invalid argument ‘foo’ for ‘time style’\nValid arguments are:\n  - [posix-]full-iso\n  - [posix-]long-iso\n  - [posix-]iso\n  - [posix-]locale\n  - +FORMAT (e.g., +%H:%M) for a 'date'-style format\nTry 'vdir --help' for more information.\n",
+      "status": 2
+    }
+  ]
+}

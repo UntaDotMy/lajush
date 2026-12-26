@@ -27,7 +27,7 @@ use std::fs::File;
 use std::sync::{Arc, Mutex};
 
 use crate::config::Config;
-use crate::exec_core::{Call, Others, Prepared, Readers};
+use crate::exec_core::{Call, Others, Prepared, Readers, Reads};
 use crate::frame::{read_frame, write_frame};
 use crate::proto::{Reply, Request, chunk_capacity};
 use crate::session::Stream;
@@ -42,6 +42,7 @@ struct Replies {
 }
 
 impl Replies {
+    /// @param reply: what to send.
     fn send(&self, reply: Reply) {
         let sent = match self.frames.lock() {
             Ok(mut frames) => write_frame(&mut *frames, &reply.encode(), self.limit).is_ok(),
@@ -49,7 +50,7 @@ impl Replies {
         };
         if !sent {
             // The server is gone; nobody is left to report to.
-            std::process::exit(1);
+            crate::ending::end_now(1);
         }
     }
 }
@@ -132,7 +133,7 @@ pub fn main() -> u8 {
         };
         sink_replies.send(reply);
     });
-    let readers = Readers::new(sink, chunk_capacity(limit).min(64 * 1024), "worker-readers-ready");
+    let readers = Readers::new(sink, chunk_capacity(limit).min(64 * 1024), "worker-readers-ready", Reads::AtOnce);
     let mut template = Some(template);
     let mut next = prepare_next(&mut template, stdin.as_ref(), single);
     crate::startup_trace::mark("worker-prepared");

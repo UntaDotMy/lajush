@@ -8,10 +8,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::builtin_io::{About, is_separator, os_error_text, slashed};
 use crate::fnmatch::fnmatch;
-use crate::gzip::{BZIP2, Codec, GZIP, XZ};
+use crate::gzip::packer::Packer;
+use crate::gzip::{BZIP2, Codec, GZIP, XZ, blocks};
 use crate::stop::Watched;
 use crate::tool::{Io, tool};
+use crate::xz;
 use brush_core::{rawbytes, stack};
+
+mod line;
+#[cfg(target_os = "linux")]
+mod pack;
 
 tool!(Tar, "tar", "make, list and unpack archives", run);
 
@@ -643,7 +649,15 @@ fn safe(io: &mut Io, said: &mut Vec<String>, name: &str, what: &str) -> String {
 /// Runs `tar`; returns the status.
 /// @param io: the command's streams. @param args: the command line.
 fn run(io: &mut Io, args: &[&str]) -> u8 {
-    if io.leave_to_system() {
+    #[cfg(target_os = "linux")]
+    if let Some(status) = pack::packed(io, args) {
+        return status;
+    }
+    let is_left = match line::crewed(io, args) {
+        Some(args) => io.leave_to_system_with(args),
+        None => io.leave_to_system(),
+    };
+    if is_left {
         return 2;
     }
     let hint = "Try 'tar --help' or 'tar --usage' for more information.";
@@ -1002,7 +1016,7 @@ fn set_link_time(path: &Path, time: SystemTime) -> io::Result<()> {
     let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     // SAFETY: zeroed is a valid `timespec`.
     let mut at: libc::timespec = unsafe { std::mem::zeroed() };
-    at.tv_sec = libc::time_t::try_from(since.as_secs()).unwrap_or(0);
+    at.tv_sec = since.as_secs().try_into().unwrap_or(0);
     at.tv_nsec = since.subsec_nanos().into();
     // SAFETY: a NUL-terminated path and two times, all read only.
     let done = unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), [at, at].as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
@@ -1060,9 +1074,9 @@ fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
 /// Where an archive being made goes, compressed on its way.
 enum Sink<'a> {
     Plain(Box<dyn Write + 'a>),
-    Gzip(flate2::write::GzEncoder<Box<dyn Write + 'a>>),
-    Xz(Box<lzma_rust2::XzWriter<Box<dyn Write + 'a>>>),
-    Bzip2(bzip2::write::BzEncoder<Box<dyn Write + 'a>>),
+    Gzip(Box<Packer<Box<dyn Write + 'a>>>),
+    Xz(Box<xz::Packer<Box<dyn Write + 'a>>>),
+    Bzip2(Box<blocks::Packer<Box<dyn Write + 'a>>>),
 }
 
 impl<'a> Sink<'a> {
@@ -1071,9 +1085,9 @@ impl<'a> Sink<'a> {
     fn new(codec: Option<&Codec>, to: Box<dyn Write + 'a>) -> io::Result<Self> {
         Ok(match codec.map(|c| c.name) {
             None => Self::Plain(to),
-            Some("gzip") => Self::Gzip(flate2::GzBuilder::new().operating_system(3).write(to, flate2::Compression::new(6))),
-            Some("xz") => Self::Xz(Box::new(lzma_rust2::XzWriter::new(to, lzma_rust2::XzOptions::with_preset(6))?)),
-            Some(_) => Self::Bzip2(bzip2::write::BzEncoder::new(to, bzip2::Compression::new(9))),
+            Some("gzip") => Self::Gzip(Box::new(Packer::new(to, 6, None)?)),
+            Some("xz") => Self::Xz(Box::new(xz::Packer::new(to, (6, false), xz::Blocks::AsNeeded, None))),
+            Some(_) => Self::Bzip2(Box::new(blocks::Packer::new(to, 9))),
         })
     }
 

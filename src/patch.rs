@@ -214,7 +214,7 @@ struct Run<'a, 'b> {
 /// `name` for a message, quoted when a shell would need it so.
 /// @param name: a file name.
 fn shown(name: &str) -> String {
-    crate::ls::quotef(name)
+    crate::ls::shell_escaped(name)
 }
 
 /// Splits into lines that keep their ends.

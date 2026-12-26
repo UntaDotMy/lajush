@@ -68,8 +68,13 @@ impl<SE: ShellExtensions> Builtin<SE> for Which {
                 let path = context.shell.absolute_path(&name);
                 if path.is_file() { vec![path_text(&shell_path(path)).into_owned()] } else { Vec::new() }
             } else {
-                let paths = context.shell.find_executables_in_path(&name).map(|p| path_text(&shell_path(p)).into_owned());
-                if all { paths.collect() } else { paths.take(1).collect() }
+                // @param path: where one is. @returns that as it is shown.
+                let shown = |path| path_text(&shell_path(path)).into_owned();
+                if all {
+                    context.shell.find_executables_in_path(&name).map(shown).collect()
+                } else {
+                    context.shell.find_first_executable_in_path(&name).map(shown).into_iter().collect()
+                }
             };
             let builtin = !name.contains(is_separator) && context.shell.builtins().get(&name).is_some_and(|r| r.is_enabled());
             if builtin && (found.is_empty() || all) {

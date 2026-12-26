@@ -1,29 +1,5 @@
-//! In-process `tail`: GNU coreutils 9.12's `tail` with nothing started and
-//! no fallback.
-//!
-//! Options: `-c`/`--bytes` and `-n`/`--lines` (`N` or `-N` for the last N,
-//! `+N` from the Nth on; size suffixes; counts too large to hold mean
-//! everything), `-q`/`--quiet`/`--silent`, `-v`/`--verbose`,
-//! `-z`/`--zero-terminated`, and the obsolete `-N[bcl][f]`/`+N[bcl][f]` as
-//! the only option with at most one file.
-//!
-//! Following (`-f`, `--follow[=descriptor]`; `-F` is `--follow=name
-//! --retry`) works as GNU's polling loop (`tail_forever`, what GNU uses
-//! without inotify): every `-s` seconds (1 by default) each regular file is
-//! checked and what was added is printed, under a header when another file
-//! was printed last; a file that shrank is reported and read again from its
-//! start. By name, a file unchanged for `--max-unchanged-stats` checks (5)
-//! is opened again by name, to see whether it was replaced, removed or has
-//! appeared. It ends once the processes `--pid` names have all ended, or
-//! when no file is left to follow. A pipe or other file that is not regular is not
-//! followed (POSIX asks this for a piped standard input). `--debug` is
-//! accepted and does nothing.
-//!
-//! A regular file (also as standard input, from where it stands) is read
-//! backwards from its end, so the cost follows the output, not the file. A
-//! pipe keeps only the reads that could still hold the last part; `+N`
-//! streams. Several files get `==> name <==` headers, the name quoted when
-//! needed. A closed reader ends `tail` quietly, as the in-process `cat`.
+//! `tail` as GNU coreutils 9.12's, with its options, the obsolete `-N[bcl][f]` and `+N[bcl][f]` among them. A regular file is read backwards from its end, also as standard input from where it stands, so the cost follows the output and not the file; of a pipe only the reads are kept that could still hold the last part, and `+N` streams.
+//! Files are followed as GNU's do without inotify: every `-s` seconds each is looked at, and what was added is printed. By name, one unchanged for `--max-unchanged-stats` looks is opened again, to see whether it was replaced, removed or has appeared. It ends once the processes of `--pid` have, or no file is left to follow; `tail -f /dev/null` waits for good, as many scripts want it. A piped standard input is not followed, as POSIX asks.
 
 use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
@@ -44,6 +20,7 @@ use crate::builtin_io::{
 use crate::count;
 use crate::getopt::{Item, Spec, argmatch, scan};
 use crate::input::{Room, Source};
+use crate::patient::{BLOCK, Patient, is_left};
 use crate::text_out::{AtOnce, TextOut};
 
 /// `tail`'s options.
@@ -404,10 +381,11 @@ fn skip_lines_then_copy(from: &mut impl Read, to: &mut impl Write, n: u64, sep: 
     }
 }
 
-/// Prints the selected part of a stream (a pipe or terminal). @param from: the stream; @param o: the options; @param sep: what ends a line; @param to: where the part goes.
+/// Prints the selected part of a stream (a pipe or terminal); of one that is followed, all that is there by now is read, even if none of it is printed. @param from: the stream; @param o: the options; @param sep: what ends a line; @param to: where the part goes.
 fn stream_part(from: &mut impl Read, o: &Options, sep: u8, to: &mut impl Write) -> Result<(), Failure> {
     match (o.part, o.lines) {
-        (Part::Last(0), _) => Ok(()),
+        (Part::Last(0), _) if o.follow.is_none() => Ok(()),
+        (Part::Last(0), _) => copy(from, &mut io::sink(), u64::MAX),
         (Part::From(n), true) => skip_lines_then_copy(from, to, n, sep),
         (Part::From(n), false) => {
             let mut skip = n.saturating_sub(1);
@@ -561,7 +539,8 @@ fn run<SE: ShellExtensions>(
     }
     let headers = o.headers.unwrap_or(o.files.len() > 1);
     let sep = if o.zero { 0 } else { b'\n' };
-    let mut out = TextOut::with_capacity(CHUNK, context.stdout());
+    let block = if o.follow.is_some() { None } else { Some(BLOCK) };
+    let mut out = TextOut::with_capacity(CHUNK, Patient::new(context.stdout(), block));
     let mut status = 0;
     // @param out: what was printed so far, which comes first; @param message: what went wrong.
     let complain = |out: &mut dyn Write, message: &str| {
@@ -580,7 +559,6 @@ fn run<SE: ShellExtensions>(
             }
             Ok(())
         };
-        // What to follow: an open regular file, or a name to try again.
         let mut follow = Followed::new(index, shown, context.absolute_path(name));
         let result = if name == "-" {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
@@ -595,10 +573,14 @@ fn run<SE: ShellExtensions>(
                     }
                     Err(_) => stream_part(&mut file, o, sep, &mut out),
                 },
-                None => stream_part(&mut crate::stop::Watched(context.stdin()), o, sep, &mut AtOnce(&mut out)),
+                None => {
+                    follow.is_at_end = !is_pipe(context.try_fd(OpenFiles::STDIN_FD));
+                    stream_part(&mut crate::builtin_io::whole_stdin(context), o, sep, &mut AtOnce(&mut out))
+                }
             }
         } else if let Some(mut file) = named_stream(context, name) {
             header(&mut out).map_err(|e| write_failed(context, &e))?;
+            follow.is_at_end = true;
             stream_part(&mut file, o, sep, &mut AtOnce(&mut out))
         } else {
             match Source::open(&follow.path) {
@@ -625,7 +607,11 @@ fn run<SE: ShellExtensions>(
                         }
                         printed
                     } else {
-                        stream_part(&mut source, o, sep, &mut AtOnce(&mut out))
+                        let printed = stream_part(&mut source, o, sep, &mut AtOnce(&mut out));
+                        if o.follow.is_some() {
+                            follow.is_at_end = !follow.opened_stream(source.into_file());
+                        }
+                        printed
                     }
                 }
                 Err(e) => {
@@ -639,8 +625,7 @@ fn run<SE: ShellExtensions>(
         };
         match result {
             Ok(()) => {
-                // A pipe is not followed; a regular file from where it was read to.
-                if o.follow.is_some() && follow.file.is_some() {
+                if o.follow.is_some() && (follow.file.is_some() || follow.is_at_end) {
                     follow.read_to_here();
                     followed.push(follow);
                 }
@@ -657,7 +642,7 @@ fn run<SE: ShellExtensions>(
             }
         }
     }
-    match out.flush() {
+    match out.flush().and_then(|()| out.target().end()) {
         Ok(()) => Ok(status),
         Err(e) => Err(write_failed(context, &e)),
     }
@@ -671,6 +656,10 @@ struct Followed {
     path: PathBuf,
     /// Open, or `None` while its name gives no file that can be read.
     file: Option<File>,
+    /// Open for good, but with nothing more to come, as the null device.
+    is_at_end: bool,
+    /// Whether it is no regular file: it has no size, and is asked for more each time.
+    is_stream: bool,
     /// What has been read of it; when it was last seen changed.
     size: u64,
     mtime: Option<SystemTime>,
@@ -690,12 +679,15 @@ struct Followed {
 const UNTAILABLE: i32 = -1;
 
 impl Followed {
+    /// @param index: which operand it is. @param shown: how it is named. @param path: where it is.
     fn new(index: usize, shown: &str, path: PathBuf) -> Self {
         Followed {
             index,
             shown: shown.to_owned(),
             path,
             file: None,
+            is_at_end: false,
+            is_stream: false,
             size: 0,
             mtime: None,
             identity: None,
@@ -714,6 +706,30 @@ impl Followed {
         self.size = 0;
         self.error = None;
         self.unchanged = 0;
+    }
+
+    /// Now following a file that is not regular, if more can come of it: a named pipe, whose next writer may still come. @param file: the file. @returns whether more can.
+    #[cfg(unix)]
+    fn opened_stream(&mut self, file: File) -> bool {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::FileTypeExt;
+        if file.metadata().is_ok_and(|meta| meta.file_type().is_char_device()) && crate::builtin_io::is_null_device(&file) {
+            return false;
+        }
+        // SAFETY: plain numbers; the open file is nobody else's.
+        unsafe {
+            let flags = libc::fcntl(file.as_raw_fd(), libc::F_GETFL);
+            libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+        self.opened(file, None);
+        self.is_stream = true;
+        true
+    }
+
+    /// Now following a file that is not regular: what ends once gives no more here. @param _file: the file. @returns whether more can come.
+    #[cfg(windows)]
+    fn opened_stream(&mut self, _file: File) -> bool {
+        false
     }
 
     /// The file has been printed up to where it now stands.
@@ -761,7 +777,7 @@ impl Followed {
                 return;
             }
         };
-        if !meta.is_file() {
+        if !can_be_followed(&meta) {
             let giving_up = self.give_up_type(o);
             if was_tailable || before != Some(UNTAILABLE) {
                 complain(&format!("{} has been replaced with an untailable file{giving_up}", quote(&self.shown)));
@@ -789,6 +805,29 @@ impl Followed {
     }
 }
 
+/// Whether a file is of a type that `tail` follows: no folder, and no disk. @param meta: what the system says of it.
+fn can_be_followed(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    let is_disk = std::os::unix::fs::FileTypeExt::is_block_device(&meta.file_type());
+    #[cfg(windows)]
+    let is_disk = false;
+    !meta.is_dir() && !is_disk
+}
+
+/// Whether standard input is a pipe. @param input: it, if it is open.
+fn is_pipe(input: Option<brush_core::openfiles::OpenFile>) -> bool {
+    #[cfg(unix)]
+    {
+        use brush_core::openfiles::OpenFile;
+        use std::os::unix::fs::FileTypeExt;
+        // @param file: the input.
+        let is_fifo = |file: std::fs::File| file.metadata().is_ok_and(|meta| meta.file_type().is_fifo());
+        input.is_none_or(|input| matches!(input, OpenFile::PipeReader(_)) || crate::builtin_io::system_file(input).is_some_and(is_fifo))
+    }
+    #[cfg(windows)]
+    input.is_none_or(|input| !crate::builtin_io::is_null(input))
+}
+
 /// The volume and file id of the file at `path`, when following by name
 /// needs them to see it replaced.
 fn identity(o: &Options, path: &std::path::Path) -> Option<(u64, u64)> {
@@ -807,33 +846,6 @@ fn is_not_found(code: i32) -> bool {
 /// not fail with ESRCH).
 fn process_alive(pid: u32) -> bool {
     crate::job::process_alive(pid)
-}
-
-/// Whether standard output is a pipe whose reader has gone (GNU's
-/// `check_output_alive`), asked without writing to it.
-fn reader_gone<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> bool {
-    use brush_core::openfiles::OpenFile;
-    #[cfg(unix)]
-    use std::os::fd::AsRawFd;
-    #[cfg(windows)]
-    use std::os::windows::io::AsRawHandle;
-    #[cfg(unix)]
-    macro_rules! raw {
-        ($f:expr) => {
-            $f.as_raw_fd()
-        };
-    }
-    #[cfg(windows)]
-    macro_rules! raw {
-        ($f:expr) => {
-            $f.as_raw_handle()
-        };
-    }
-    match context.try_fd(OpenFiles::STDOUT_FD) {
-        Some(OpenFile::PipeWriter(pipe)) => crate::job::pipe_reader_gone(raw!(pipe)),
-        Some(OpenFile::Stdout(stdout)) => crate::job::pipe_reader_gone(raw!(stdout)),
-        _ => false,
-    }
 }
 
 /// Follows files (GNU `tail_forever`, as when polling) until the processes `--pid` names have ended or none is left. @param context: the running command. @param o: its options. @param files: the files.
@@ -860,7 +872,7 @@ async fn follow<SE: ShellExtensions>(
     loop {
         let mut any_input = false;
         for f in &mut files {
-            if f.ignore {
+            if f.ignore || f.is_at_end {
                 continue;
             }
             let Some(file) = &mut f.file else {
@@ -877,7 +889,7 @@ async fn follow<SE: ShellExtensions>(
                 }
             };
             let mtime = meta.modified().ok();
-            if meta.len() == f.size && mtime == f.mtime {
+            if !f.is_stream && meta.len() == f.size && mtime == f.mtime {
                 let checks = f.unchanged;
                 f.unchanged += 1;
                 if o.follow == Some(Follow::Name) && checks >= o.max_unchanged {
@@ -887,29 +899,28 @@ async fn follow<SE: ShellExtensions>(
                 continue;
             }
             (f.mtime, f.unchanged) = (mtime, 0);
-            if meta.len() < f.size {
+            if !f.is_stream && meta.len() < f.size {
                 complain(&format!("{}: file truncated", maybe_quote(&f.shown)));
                 if let Err(e) = file.seek(SeekFrom::Start(0)) {
                     complain(&format!("{}: cannot seek to offset 0: {}", maybe_quote(&f.shown), os_error_text(&e)));
                 }
                 f.size = 0;
             }
-            if f.index != last {
-                if headers {
-                    let shown = format!("{}==> {} <==\n", if first { "" } else { "\n" }, maybe_quote(&f.shown));
-                    if let Err(e) = out.write_all(&encode(&shown)) {
-                        return write_failed(context, &e);
-                    }
-                    first = false;
-                }
-                last = f.index;
-            }
-            // What was added, up to the end as it is now.
             loop {
                 crate::stop::check();
                 match file.read(&mut buf) {
                     Ok(0) => break,
                     Ok(got) => {
+                        if f.index != last {
+                            if headers {
+                                let shown = format!("{}==> {} <==\n", if first { "" } else { "\n" }, maybe_quote(&f.shown));
+                                if let Err(e) = out.write_all(&encode(&shown)) {
+                                    return write_failed(context, &e);
+                                }
+                                first = false;
+                            }
+                            last = f.index;
+                        }
                         if let Err(e) = out.write_all(&buf[..got]) {
                             return write_failed(context, &e);
                         }
@@ -917,6 +928,7 @@ async fn follow<SE: ShellExtensions>(
                         any_input = true;
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(e) => {
                         complain(&format!("error reading {}: {}", quote(&f.shown), os_error_text(&e)));
                         break;
@@ -925,7 +937,8 @@ async fn follow<SE: ShellExtensions>(
             }
         }
         // GNU `any_live_files`: by name with --retry, a name may come back.
-        let live = (o.retry && o.follow == Some(Follow::Name)) || files.iter().any(|f| f.file.is_some() || (!f.ignore && o.retry));
+        let live =
+            (o.retry && o.follow == Some(Follow::Name)) || files.iter().any(|f| f.file.is_some() || f.is_at_end || (!f.ignore && o.retry));
         if !live {
             complain("no files remaining");
             break;
@@ -937,10 +950,7 @@ async fn follow<SE: ShellExtensions>(
             if writer_ended {
                 break;
             }
-            // GNU checks that its reader is still there each time it would
-            // sleep, so an idle `tail -f | head -1` ends; quietly, as a failed
-            // write ends it.
-            if reader_gone(context) {
+            if context.try_fd(OpenFiles::STDOUT_FD).as_ref().is_some_and(is_left) {
                 return BROKEN_PIPE_STATUS;
             }
             writer_ended = !o.pids.is_empty() && !o.pids.iter().any(|&pid| process_alive(pid));

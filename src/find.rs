@@ -35,17 +35,21 @@
 //! accepted and do nothing.
 
 use std::borrow::Cow;
+#[cfg(unix)]
+use std::ffi::CString;
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::{self, File, FileType, Metadata};
 use std::future::Future;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::Arc;
+use std::pin::{Pin, pin};
+use std::sync::{Arc, Weak};
+use std::task::{Context, Poll, Waker};
 use std::time::SystemTime;
 
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
-use brush_core::commands::{self, CommandArg, ExecutionContext};
+use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::stack::{self, Branch};
 use brush_core::strftime::Moment;
@@ -53,15 +57,19 @@ use brush_core::{ExecutionResult, rawbytes};
 use regex_automata::meta;
 use regex_syntax::hir::{Hir, Look};
 
+#[cfg(unix)]
+use crate::ahead::names;
+use crate::ahead::{self, Desk, Reads};
 use crate::backtrack::Backtrack;
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, Places, gnu_quote, is_link_loop, is_separator, link_text, os_error_text};
 use crate::clock;
 use crate::fnmatch::Wild;
-use crate::gnu_regex::{self, Syntax};
+use crate::gnu_regex::{self, Dialect, Syntax};
+use crate::index::{self, Kind as Listed, View};
+use crate::launch::{self, Ended};
 use crate::ls::{self, Stat};
 use crate::mounts::Kinds;
-use crate::program::findable;
-use crate::stop::Watched;
+use crate::stop::{Here, Watched};
 use crate::text_out::TextOut;
 use crate::utf8::Chars;
 use crate::when;
@@ -120,18 +128,18 @@ In -newerXY, XY stands for the combination [aBcm][aBcmt]; see find(1).
 /// The regular expression syntaxes `-regextype` names, in GNU's order.
 const REGEX_TYPES: &[(&str, RegexType)] = &[
     ("findutils-default", RegexType::Emacs),
-    ("awk", RegexType::Extended),
-    ("ed", RegexType::Basic),
-    ("egrep", RegexType::Extended),
+    ("awk", RegexType::Extended(Dialect::OldAwk)),
+    ("ed", RegexType::Basic(Dialect::Sed)),
+    ("egrep", RegexType::Extended(Dialect::Egrep)),
     ("emacs", RegexType::Emacs),
-    ("gnu-awk", RegexType::Extended),
-    ("grep", RegexType::Basic),
-    ("posix-awk", RegexType::Extended),
-    ("posix-basic", RegexType::Basic),
-    ("posix-egrep", RegexType::Extended),
-    ("posix-extended", RegexType::Extended),
-    ("posix-minimal-basic", RegexType::Basic),
-    ("sed", RegexType::Basic),
+    ("gnu-awk", RegexType::Extended(Dialect::GnuAwk)),
+    ("grep", RegexType::Basic(Dialect::Grep)),
+    ("posix-awk", RegexType::Extended(Dialect::PosixAwk)),
+    ("posix-basic", RegexType::Basic(Dialect::Sed)),
+    ("posix-egrep", RegexType::Extended(Dialect::Egrep)),
+    ("posix-extended", RegexType::Extended(Dialect::Posix)),
+    ("posix-minimal-basic", RegexType::Basic(Dialect::Minimal)),
+    ("sed", RegexType::Basic(Dialect::Sed)),
 ];
 
 /// A failure that ends `find` before it walks: the whole text for standard
@@ -213,8 +221,8 @@ enum Follow {
 enum RegexType {
     /// GNU Emacs syntax, `find`'s default: BRE with `+` and `?` as operators.
     Emacs,
-    Basic,
-    Extended,
+    Basic(Dialect),
+    Extended(Dialect),
 }
 
 /// A compiled `-regex`: it must match the whole path.
@@ -226,9 +234,11 @@ enum PathRegex {
 impl PathRegex {
     /// @param pattern: it as written. @param syntax: how it is written. @param fold: whether it takes no notice of case. @param chars: what a character is.
     fn new(pattern: &str, syntax: RegexType, fold: bool, chars: Chars) -> Result<PathRegex, String> {
-        let text = if syntax == RegexType::Emacs { emacs_to_basic(pattern) } else { pattern.to_string() };
-        let kind = if syntax == RegexType::Extended { Syntax::Extended } else { Syntax::Basic };
-        let parsed = gnu_regex::parse_sed(&text, kind, fold, false, chars)?;
+        let parsed = match syntax {
+            RegexType::Emacs => gnu_regex::parse_as(&gnu_regex::from_emacs(pattern)?, Syntax::Basic, Dialect::Loose, fold, chars),
+            RegexType::Basic(dialect) => gnu_regex::parse_as(pattern, Syntax::Basic, dialect, fold, chars),
+            RegexType::Extended(dialect) => gnu_regex::parse_as(pattern, Syntax::Extended, dialect, fold, chars),
+        }?;
         let hir = Hir::concat(vec![Hir::look(Look::Start), parsed.hir, Hir::look(Look::End)]);
         if parsed.backrefs {
             return Ok(PathRegex::Backtrack(Backtrack::new(&hir, fold, chars)));
@@ -242,68 +252,6 @@ impl PathRegex {
             PathRegex::Backtrack(b) => b.search(hay, 0, hay.len()).is_some(),
         }
     }
-}
-
-/// An Emacs pattern in GNU BRE: the same but for `+` and `?`, operators
-/// bare in Emacs and escaped in BRE.
-fn emacs_to_basic(pattern: &str) -> String {
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut out = String::with_capacity(pattern.len() + 4);
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' => match chars.get(i + 1) {
-                Some(&c @ ('+' | '?')) => {
-                    out.push(c);
-                    i += 2;
-                }
-                Some(&c) => {
-                    out.push('\\');
-                    out.push(c);
-                    i += 2;
-                }
-                None => {
-                    out.push('\\');
-                    i += 1;
-                }
-            },
-            c @ ('+' | '?') => {
-                out.push('\\');
-                out.push(c);
-                i += 1;
-            }
-            '[' => {
-                // A bracket expression is copied as it is.
-                let start = i;
-                i += 1;
-                if chars.get(i) == Some(&'^') {
-                    i += 1;
-                }
-                if chars.get(i) == Some(&']') {
-                    i += 1;
-                }
-                while i < chars.len() && chars[i] != ']' {
-                    if chars[i] == '[' && matches!(chars.get(i + 1), Some(':' | '.' | '=')) {
-                        let close = chars[i + 1];
-                        let mut j = i + 2;
-                        while j + 1 < chars.len() && (chars[j] != close || chars[j + 1] != ']') {
-                            j += 1;
-                        }
-                        i = j + 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                i = (i + 1).min(chars.len());
-                out.extend(&chars[start..i]);
-            }
-            c => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    out
 }
 
 /// How `-perm` compares.
@@ -356,9 +304,18 @@ struct Exec {
     words: Vec<String>,
     /// Ended by `+`: file names are gathered into one command.
     multiple: bool,
-    batch: Vec<String>,
-    batch_len: usize,
-    batch_dir: Option<PathBuf>,
+    /// Which of the finder's batches holds those.
+    batch: usize,
+}
+
+/// The files that one run of a command takes together.
+#[derive(Default)]
+struct Batch {
+    files: Vec<String>,
+    /// How long they are, each with its end.
+    len: usize,
+    /// The folder the command runs in, if not this one.
+    dir: Option<PathBuf>,
 }
 
 impl Exec {
@@ -537,10 +494,10 @@ impl Joint {
 impl Expr {
     /// Every `-exec`-like action, left to right.
     /// @param all: gets them.
-    fn execs<'e>(&'e mut self, all: &mut Vec<&'e mut Exec>) {
+    fn execs<'e>(&'e self, all: &mut Vec<&'e Exec>) {
         match self {
             Expr::Test(t) => {
-                if let Test::Exec(x) = &mut **t {
+                if let Test::Exec(x) = &**t {
                     all.push(x);
                 }
             }
@@ -554,14 +511,14 @@ impl Expr {
 
     /// What it comes to for a file of which only the name and the kind are known, as far as that goes: with `-type f -size +1M` no folder's
     /// status is read. @param path: the file's path. @param kind: its kind.
-    fn early(&self, path: &str, kind: FileType) -> Early {
+    fn early(&self, path: &str, kind: Nature) -> Early {
         match self {
             Expr::Test(t) => match &**t {
                 t if t.reads_status() => Early::AsksStatus,
                 Test::False => Early::Known(false),
                 Test::Name(wild) => Early::Known(wild.fits(match_name(path))),
                 Test::Path(wild) => Early::Known(wild.fits(path)),
-                Test::Type { letters, xtype: false } => Early::Known(letters.contains(&type_letter(kind))),
+                Test::Type { letters, xtype: false } => Early::Known(letters.contains(&kind.letter())),
                 Test::LinkName(_) | Test::Regex(_) | Test::Type { .. } | Test::Delete | Test::Exec(_) => Early::AsksStatus,
                 _ => Early::Known(true),
             },
@@ -573,6 +530,18 @@ impl Expr {
                 Early::Known(first) if joint.goes_on(first) => stack::with_room(|| b.early(path, kind)),
                 known => known,
             },
+        }
+    }
+
+    /// Whether `-prune` may be reached for a file of which only the name and the kind are known. @param path: the file's path. @param kind: its kind.
+    fn may_prune(&self, path: &str, kind: Nature) -> bool {
+        match self {
+            Expr::Test(t) => matches!(**t, Test::Prune),
+            Expr::Not(a) => stack::with_room(|| a.may_prune(path, kind)),
+            Expr::Both(joint, a, b) => stack::with_room(|| {
+                let goes_on = !matches!(a.early(path, kind), Early::Known(first) if !joint.goes_on(first));
+                a.may_prune(path, kind) || goes_on && b.may_prune(path, kind)
+            }),
         }
     }
 
@@ -790,7 +759,8 @@ struct Program {
     expr: Expr,
     o: Options,
     files: Vec<BufWriter<File>>,
-    /// Whether some `-execdir ... +` gathers names.
+    /// How many commands may gather names, and whether some `-execdir ... +` does.
+    batches: usize,
     execdir_batches: bool,
 }
 
@@ -805,9 +775,11 @@ struct Parser<'a> {
     /// Warnings so far, each line `find: `-prefixed.
     messages: String,
     files: Vec<(PathBuf, BufWriter<File>)>,
+    /// How many commands may gather files.
+    batches: usize,
 }
 
-/// Reads `args`; returns the warnings to print, then the result.
+/// Reads `args`; returns the warnings to print, then the result. @param args: the command line. @param host: what it runs in.
 fn parse(args: &[String], host: &Host) -> (String, Result<Parsed, Fatal>) {
     let now = nanos(host.now);
     let mut p = Parser {
@@ -831,6 +803,7 @@ fn parse(args: &[String], host: &Host) -> (String, Result<Parsed, Fatal>) {
         first_nonoption: None,
         messages: String::new(),
         files: Vec::new(),
+        batches: 0,
     };
     let result = p.run();
     (p.messages, result)
@@ -1007,7 +980,7 @@ impl Parser<'_> {
             },
         );
         let files = std::mem::take(&mut self.files).into_iter().map(|(_, w)| w).collect();
-        Ok(Parsed::Run(Box::new(Program { starts, expr, o, files, execdir_batches })))
+        Ok(Parsed::Run(Box::new(Program { starts, expr, o, files, batches: self.batches, execdir_batches })))
     }
 
     /// Reads one primary after its name; `Some(Stop::Invalid)` when its argument is missing or bad (GNU then says which).
@@ -1318,7 +1291,7 @@ impl Parser<'_> {
         let meta = if follow { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.about(&path).map_err(missing)?;
         let time = match which {
             Which::Access => meta.accessed().ok(),
-            Which::Birth => meta.created().ok(),
+            Which::Birth => ls::win::born(&path, follow),
             Which::Modify => meta.modified().ok(),
             Which::Change => ls::win::stat(&path, follow, false).map_err(missing)?.ctime,
         };
@@ -1328,7 +1301,7 @@ impl Parser<'_> {
         }
     }
 
-    /// `-exec` and kin: the command up to `;`, or to `+` after a lone `{}`.
+    /// `-exec` and kin: the command up to `;`, or to `+` after a lone `{}`. @param kind: which of them it is.
     fn exec(&mut self, kind: ExecKind) -> Result<Option<Stop>, Fatal> {
         let start = self.at;
         let plus_ok = matches!(kind, ExecKind::Exec | ExecKind::ExecDir);
@@ -1368,7 +1341,8 @@ impl Parser<'_> {
         }
         let words = self.args[start..if multiple { end - 1 } else { end }].to_vec();
         self.at = end + 1;
-        self.primary(Test::Exec(Box::new(Exec { kind, words, multiple, batch: Vec::new(), batch_len: 0, batch_dir: None })))?;
+        self.batches += 1;
+        self.primary(Test::Exec(Box::new(Exec { kind, words, multiple, batch: self.batches - 1 })))?;
         Ok(None)
     }
 
@@ -1667,6 +1641,264 @@ fn join_path(parent: &str, name: &OsStr) -> String {
     path
 }
 
+/// What a file is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Nature {
+    File,
+    Folder,
+    Link,
+    #[cfg(unix)]
+    Pipe,
+    #[cfg(unix)]
+    Socket,
+    #[cfg(unix)]
+    Blocks,
+    #[cfg(unix)]
+    Characters,
+}
+
+impl Nature {
+    const fn is_symlink(self) -> bool {
+        matches!(self, Self::Link)
+    }
+
+    const fn is_dir(self) -> bool {
+        matches!(self, Self::Folder)
+    }
+
+    /// Its letter for `-type` and `%y`.
+    const fn letter(self) -> char {
+        match self {
+            Self::File => 'f',
+            Self::Folder => 'd',
+            Self::Link => 'l',
+            #[cfg(unix)]
+            Self::Pipe => 'p',
+            #[cfg(unix)]
+            Self::Socket => 's',
+            #[cfg(unix)]
+            Self::Blocks => 'b',
+            #[cfg(unix)]
+            Self::Characters => 'c',
+        }
+    }
+
+    /// What a folder says of something in it; nothing where the file system leaves that open. @param kind: one of `DT_…`.
+    #[cfg(unix)]
+    const fn told(kind: u8) -> Option<Self> {
+        Some(match kind {
+            libc::DT_REG => Self::File,
+            libc::DT_DIR => Self::Folder,
+            libc::DT_LNK => Self::Link,
+            libc::DT_FIFO => Self::Pipe,
+            libc::DT_SOCK => Self::Socket,
+            libc::DT_BLK => Self::Blocks,
+            libc::DT_CHR => Self::Characters,
+            _ => return None,
+        })
+    }
+}
+
+impl From<FileType> for Nature {
+    /// @param kind: as the standard library has it.
+    fn from(kind: FileType) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt;
+            if kind.is_fifo() {
+                return Self::Pipe;
+            } else if kind.is_socket() {
+                return Self::Socket;
+            } else if kind.is_block_device() {
+                return Self::Blocks;
+            } else if kind.is_char_device() {
+                return Self::Characters;
+            }
+        }
+        if kind.is_symlink() {
+            Self::Link
+        } else if kind.is_dir() {
+            Self::Folder
+        } else {
+            Self::File
+        }
+    }
+}
+
+/// A folder that is to be read, maybe before the walk gets there.
+struct Spot {
+    /// As it is written, and where it is.
+    path: String,
+    place: Arc<Path>,
+    depth: usize,
+    start_len: usize,
+}
+
+impl Spot {
+    /// @param folder: a folder.
+    fn of(folder: &Entry) -> Self {
+        Self { path: folder.path.clone(), place: folder.fs().into(), depth: folder.depth, start_len: folder.start_len }
+    }
+
+    /// Something in the folder. @param name: its name. @param kind: what it is. @param lmeta: its status if that is known. @param listed: its number in the index.
+    fn entry(&self, name: &OsStr, kind: Nature, lmeta: Option<Box<Metadata>>, listed: Option<Box<index::Id>>) -> Entry {
+        Entry {
+            path: join_path(&self.path, name),
+            above: Arc::clone(&self.place),
+            name_at: Some(self.path.len() + usize::from(!self.path.ends_with(is_separator))),
+            odd_name: name.to_str().is_none().then(|| Box::new(name.to_owned())),
+            depth: self.depth + 1,
+            start_len: self.start_len,
+            follow: false,
+            kind,
+            listed,
+            lmeta,
+            fmeta: None,
+            stat: None,
+            next: None,
+            listing: None,
+            is_empty: None,
+        }
+    }
+}
+
+/// What is in a folder.
+#[derive(Default)]
+struct Listing {
+    entries: Vec<Entry>,
+    /// What went wrong with some of them, each with its path.
+    faults: Vec<(String, io::Error)>,
+    /// Why the folder cannot be read.
+    fault: Option<io::Error>,
+}
+
+impl Listing {
+    /// Takes in something. @param spot: the folder. @param name: its name. @param known: what is known of it.
+    fn take(&mut self, spot: &Spot, name: &OsStr, known: io::Result<(Nature, Option<Box<Metadata>>)>) {
+        match known {
+            Ok((kind, lmeta)) => self.entries.push(spot.entry(name, kind, lmeta, None)),
+            Err(e) => self.faults.push((join_path(&spot.path, name), e)),
+        }
+    }
+}
+
+/// How the folders below a starting point are read.
+struct Reader<'a> {
+    expr: &'a Expr,
+    follows: bool,
+    /// Whether a file's status is read along with its name where the expression asks for it, and whether it does for every file.
+    #[cfg_attr(windows, expect(dead_code, reason = "a folder tells it there"))]
+    reads_status: bool,
+    #[cfg_attr(windows, expect(dead_code, reason = "a folder tells it there"))]
+    reads_each: bool,
+    /// Down to which depth folders are read before the walk gets there, if they may be at all.
+    ahead: Option<usize>,
+    /// Whether some folders may be left out by `-prune`.
+    prunes: bool,
+    /// The file system to stay on.
+    #[cfg_attr(windows, expect(dead_code, reason = "nothing is read ahead there"))]
+    dev: Option<u64>,
+}
+
+impl Reader<'_> {
+    /// Whether the expression asks for a file's status. @param path: the file. @param kind: what it is.
+    #[cfg(unix)]
+    fn asks_status(&self, path: &str, kind: Nature) -> bool {
+        self.reads_status && (self.reads_each || kind.is_symlink() || matches!(self.expr.early(path, kind), Early::AsksStatus))
+    }
+
+    /// Whether the walk will certainly go into a folder. @param entry: something. @param depth: how deep the walk goes.
+    fn goes_into(&self, entry: &Entry, depth: usize) -> bool {
+        #[cfg(unix)]
+        let stays = self.dev.is_none_or(|dev| entry.lmeta.as_ref().is_some_and(|meta| std::os::unix::fs::MetadataExt::dev(&**meta) == dev));
+        #[cfg(windows)]
+        let stays = true;
+        entry.kind.is_dir() && entry.depth < depth && stays && !(self.prunes && self.expr.may_prune(&entry.path, entry.kind))
+    }
+
+    /// What is known of something in a folder. @param spot: the folder. @param name: its name. @param kind: what it is, if the folder tells.
+    #[cfg(unix)]
+    fn known(&self, spot: &Spot, name: &OsStr, kind: Option<Nature>) -> io::Result<(Nature, Option<Box<Metadata>>)> {
+        match kind {
+            Some(kind)
+                if !(self.dev.is_some() && kind.is_dir())
+                    && !(self.reads_status && self.asks_status(&join_path(&spot.path, name), kind)) =>
+            {
+                Ok((kind, None))
+            }
+            _ => fs::symlink_metadata(spot.place.join(name)).map(|meta| (meta.file_type().into(), Some(Box::new(meta)))),
+        }
+    }
+
+    /// Goes through what is in a folder. @param spot: the folder. @param listing: gets it. @param here: what the thread does.
+    #[cfg(unix)]
+    fn list(&self, spot: &Spot, listing: &mut Listing, here: &Here) -> io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let folder = names::open(libc::AT_FDCWD, &CString::new(spot.place.as_os_str().as_bytes())?, true)?;
+        names::each(&folder, |name| {
+            if !here.is_told() {
+                let text = OsStr::from_bytes(name.text.to_bytes());
+                listing.take(spot, text, self.known(spot, text, Nature::told(name.kind)));
+            }
+        })
+    }
+
+    /// Goes through what is in a folder. @param spot: the folder. @param listing: gets it. @param here: what the thread does.
+    #[cfg(windows)]
+    fn list(&self, spot: &Spot, listing: &mut Listing, here: &Here) -> io::Result<()> {
+        for item in fs::read_dir(&spot.place)? {
+            if here.is_told() {
+                break;
+            }
+            match item {
+                Ok(item) => {
+                    let name = item.file_name();
+                    let meta = item.metadata().or_else(|_| fs::symlink_metadata(spot.place.join(&name)));
+                    listing.take(spot, &name, meta.map(|meta| (meta.file_type().into(), Some(Box::new(meta)))));
+                }
+                Err(e) => listing.faults.push((spot.path.clone(), e)),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Reads for Reader<'_> {
+    type Spot = Spot;
+    type Listing = Listing;
+
+    /// A folder's entries, in the order the system lists them; each with its status where the expression will ask for it. @param spot: the folder. @param here: what the thread does.
+    fn read(&self, spot: &Spot, here: &Here) -> Listing {
+        let mut listing = Listing::default();
+        listing.fault = self.list(spot, &mut listing, here).err();
+        for entry in &mut listing.entries {
+            entry.follow = self.follows;
+            if self.ahead.is_some_and(|depth| self.goes_into(entry, depth)) {
+                entry.next = Some(Arc::new(ahead::Folder::new(Spot::of(entry))));
+            }
+        }
+        listing
+    }
+
+    /// @param listing: what is in a folder.
+    fn len(listing: &Listing) -> usize {
+        listing.entries.len()
+    }
+
+    /// @param listing: what is in a folder.
+    fn below(&self, listing: &Listing) -> Vec<Weak<ahead::Folder<Spot, Listing>>> {
+        listing.entries.iter().rev().filter_map(|entry| entry.next.as_ref().map(Arc::downgrade)).collect()
+    }
+}
+
+/// Runs a future that never waits. @param work: it. @returns what it gives, or nothing if it did wait.
+fn at_once<T>(work: impl Future<Output = T>) -> Option<T> {
+    match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(done) => Some(done),
+        Poll::Pending => None,
+    }
+}
+
 /// A file being considered, its status read when first needed.
 struct Entry {
     path: String,
@@ -1682,11 +1914,18 @@ struct Entry {
     /// Whether a symbolic link here is followed.
     follow: bool,
     /// What it is itself, which its folder tells.
-    kind: FileType,
+    kind: Nature,
+    /// For a folder, its number in the index, if that knows it.
+    listed: Option<Box<index::Id>>,
     /// Its own status, there from the start when the expression asks for it.
     lmeta: Option<Box<Metadata>>,
     fmeta: Option<Option<Box<Metadata>>>,
     stat: Option<(bool, Option<Box<Stat>>)>,
+    /// What helpers find in it, for a folder that they may read before the walk gets there.
+    next: Option<Arc<ahead::Folder<Spot, Listing>>>,
+    /// What is in it, where that was asked for before the walk goes on to it, and whether that is nothing.
+    listing: Option<Listing>,
+    is_empty: Option<bool>,
 }
 
 impl Entry {
@@ -1736,9 +1975,9 @@ impl Entry {
     }
 
     /// What it is as `find` sees it: the link's target when followed.
-    fn seen_kind(&mut self) -> FileType {
+    fn seen_kind(&mut self) -> Nature {
         let own = self.kind;
-        if self.follow && own.is_symlink() { self.meta().map_or(own, Metadata::file_type) } else { own }
+        if self.follow && own.is_symlink() { self.meta().map_or(own, |meta| meta.file_type().into()) } else { own }
     }
 
     /// Its size in bytes.
@@ -1751,12 +1990,12 @@ impl Entry {
     }
 
     /// What `-xtype` reads: the other choice for a symbolic link. The link itself where its target is missing.
-    fn other_kind(&self) -> io::Result<FileType> {
+    fn other_kind(&self) -> io::Result<Nature> {
         if !self.kind.is_symlink() || self.follow {
             return Ok(self.kind);
         }
         match fs::metadata(self.fs()) {
-            Ok(target) => Ok(target.file_type()),
+            Ok(target) => Ok(target.file_type().into()),
             Err(e) if is_link_loop(&e) => Err(e),
             Err(_) => Ok(self.kind),
         }
@@ -1788,7 +2027,7 @@ impl Entry {
     fn time(&mut self, which: Which) -> i128 {
         let t = match which {
             Which::Access => self.meta().and_then(|m| m.accessed().ok()),
-            Which::Birth => self.meta().and_then(|m| m.created().ok()),
+            Which::Birth => ls::win::born(&self.fs(), self.follow),
             Which::Modify => self.meta().and_then(|m| m.modified().ok()),
             Which::Change => self.stat(false).and_then(|s| s.ctime),
         };
@@ -1815,30 +2054,6 @@ impl Entry {
         }
         #[cfg(windows)]
         mode_bits(&self.mode_string())
-    }
-}
-
-/// The letter of a file's kind for `-type` and `%y`. @param t: its kind.
-fn type_letter(t: FileType) -> char {
-    if t.is_symlink() {
-        'l'
-    } else if t.is_dir() {
-        'd'
-    } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileTypeExt;
-            if t.is_fifo() {
-                return 'p';
-            } else if t.is_socket() {
-                return 's';
-            } else if t.is_block_device() {
-                return 'b';
-            } else if t.is_char_device() {
-                return 'c';
-            }
-        }
-        'f'
     }
 }
 
@@ -1986,10 +2201,18 @@ struct Finder<'c, SE: ShellExtensions> {
     /// The depth of the last entry seen, for `-execdir ... +`.
     level: Option<usize>,
     execdir_batches: bool,
+    /// The files that commands gathered, for each.
+    batches: Vec<Batch>,
     /// Whether the expression starts commands.
     runs: bool,
     /// Whether it asks for more of a file than its folder tells.
     reads_status: bool,
+    /// Whether it asks for folders with nothing in them.
+    asks_empty: bool,
+    /// Whether it only looks, and at no more than names and kinds.
+    only_names: bool,
+    /// What is known of the volume of the starting point.
+    view: Option<Arc<View>>,
     fs_types: Kinds,
     start_dev: Option<u64>,
 }
@@ -1997,10 +2220,10 @@ struct Finder<'c, SE: ShellExtensions> {
 type Eval<'x> = Pin<Box<dyn Future<Output = bool> + Send + 'x>>;
 
 /// Evaluates an expression that starts commands, left to right with short circuits. @param f: the search. @param e: the expression. @param ent: the file.
-fn eval<'x, 'c: 'x, SE: ShellExtensions>(f: &'x mut Finder<'c, SE>, e: &'x mut Expr, ent: &'x mut Entry) -> Eval<'x> {
+fn eval<'x, 'c: 'x, SE: ShellExtensions>(f: &'x mut Finder<'c, SE>, e: &'x Expr, ent: &'x mut Entry) -> Eval<'x> {
     Box::pin(stack::roomy(Box::pin(async move {
         match e {
-            Expr::Test(t) => match &mut **t {
+            Expr::Test(t) => match &**t {
                 Test::Exec(x) => f.exec(x, ent).await,
                 t => f.test(t, ent),
             },
@@ -2016,12 +2239,13 @@ fn eval<'x, 'c: 'x, SE: ShellExtensions>(f: &'x mut Finder<'c, SE>, e: &'x mut E
 /// A step of the walk.
 enum Step {
     Enter(Entry),
-    Leave(Entry),
+    /// And how many entries it had.
+    Leave(Entry, usize),
 }
 
 impl<SE: ShellExtensions> Finder<'_, SE> {
     /// Evaluates the expression for a file. @param expr: the expression. @param e: the file.
-    async fn visit(&mut self, expr: &mut Expr, e: &mut Entry) {
+    async fn visit(&mut self, expr: &Expr, e: &mut Entry) {
         if self.runs {
             eval(self, expr, e).await;
         } else {
@@ -2030,7 +2254,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
     }
 
     /// [`eval`] for an expression that starts no command, as most do: nothing in it has to be waited for. @param e: the expression. @param ent: the file.
-    fn eval_now(&mut self, e: &mut Expr, ent: &mut Entry) -> bool {
+    fn eval_now(&mut self, e: &Expr, ent: &mut Entry) -> bool {
         match e {
             Expr::Test(t) => self.test(t, ent),
             Expr::Not(a) => !stack::with_room(|| self.eval_now(a, ent)),
@@ -2041,10 +2265,16 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         }
     }
 
+    /// Reports that something went wrong, after what was found before it, as GNU's does. @param text: what.
+    fn complain(&mut self, text: fmt::Arguments<'_>) {
+        let _ = self.out.flush();
+        let _ = writeln!(self.err, "find: {text}");
+        self.status = 1;
+    }
+
     /// Reports what went wrong with a file. @param path: the file; @param e: what the system said.
     fn error(&mut self, path: &str, e: &io::Error) {
-        let _ = writeln!(self.err, "find: {}: {}", quoted(path), os_error_text(e));
-        self.status = 1;
+        self.complain(format_args!("{}: {}", quoted(path), os_error_text(e)));
     }
 
     /// @param out: where to; @param bytes: what.
@@ -2067,7 +2297,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
 
     /// Walks one starting point.
     /// @param expr: evaluated for what is found; @param text: the starting point, as written.
-    async fn start(&mut self, expr: &mut Expr, text: &str) {
+    async fn start(&mut self, expr: &Expr, text: &str) {
         if text.is_empty() {
             self.error(text, &io::Error::from_raw_os_error(2));
             return;
@@ -2091,6 +2321,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 return;
             }
         };
+        let (view, listed) = if self.only_names { View::of(&fs_path) } else { None }.unzip();
+        self.view = view;
         let mut root = Entry {
             path: text.to_string(),
             above: fs_path.into(),
@@ -2099,17 +2331,38 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             depth: 0,
             start_len: text.len(),
             follow,
-            kind: lmeta.file_type(),
+            listed: listed.map(Box::new),
+            kind: lmeta.file_type().into(),
             lmeta: Some(Box::new(lmeta)),
             fmeta: None,
             stat: None,
+            next: None,
+            listing: None,
+            is_empty: None,
         };
         self.start_dev = if self.o.xdev { root.stat(false).map(|s| s.dev) } else { None };
-        self.walk(expr, root).await;
+        let is_looked_at = !self.runs && self.view.is_none() && !expr.any(|test| matches!(test, Test::Delete));
+        let goes_ahead = is_looked_at && self.o.follow != Follow::Always && (cfg!(unix) || self.start_dev.is_none());
+        let reader = Reader {
+            expr,
+            follows: self.o.follow == Follow::Always,
+            reads_status: self.reads_status,
+            reads_each: self.o.depth_first,
+            ahead: goes_ahead.then_some(self.o.maxdepth),
+            prunes: !self.o.depth_first && expr.any(|test| matches!(test, Test::Prune)),
+            dev: self.start_dev,
+        };
+        let (desk, here) = (Desk::new(&reader), Here::now());
+        if goes_ahead {
+            desk.run(&here, |start| at_once(self.walk(expr, root, &desk, &here, start)));
+        } else {
+            self.walk(expr, root, &desk, &here, &mut || {}).await;
+        }
+        self.view = None;
     }
 
-    /// Visits a starting point and what is below it. @param expr: evaluated for each. @param root: the starting point.
-    async fn walk(&mut self, expr: &mut Expr, root: Entry) {
+    /// Visits a starting point and what is below it. @param expr: evaluated for each. @param root: the starting point. @param desk: has the folders read. @param here: what the thread does. @param start: starts the helpers.
+    async fn walk(&mut self, expr: &Expr, root: Entry, desk: &Desk<'_, Reader<'_>>, here: &Here, start: &mut (dyn FnMut() + Send)) {
         let tracking = self.o.follow == Follow::Always;
         let mut ancestors: Vec<(PathBuf, String)> = Vec::new();
         let mut stack = vec![Step::Enter(root)];
@@ -2141,19 +2394,20 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                         && let Ok(c) = fs::canonicalize(e.fs())
                     {
                         if let Some((_, first)) = ancestors.iter().find(|(a, _)| *a == c) {
-                            let _ = writeln!(
-                                self.err,
-                                "find: File system loop detected; {} is part of the same file system loop as {}.",
+                            self.complain(format_args!(
+                                "File system loop detected; {} is part of the same file system loop as {}.",
                                 quoted(&e.path),
                                 quoted(first)
-                            );
-                            self.status = 1;
+                            ));
                             continue;
                         }
                         canonical = Some(c);
                     }
                     if !self.o.depth_first {
                         if e.depth >= self.o.mindepth {
+                            if descend && self.asks_empty && e.next.is_some() {
+                                Self::look_into(desk, here, &mut e);
+                            }
                             self.pruned = false;
                             self.visit(expr, &mut e).await;
                             if self.pruned {
@@ -2165,13 +2419,16 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                         }
                     }
                     if descend {
-                        match self.children(expr, &e) {
+                        match self.children(desk, here, &mut e) {
                             Ok(kids) => {
                                 if tracking {
                                     ancestors.push((canonical.unwrap_or_default(), e.path.clone()));
                                 }
-                                stack.push(Step::Leave(e));
+                                stack.push(Step::Leave(e, kids.len()));
                                 stack.extend(kids.into_iter().rev().map(Step::Enter));
+                                if desk.wants_help() {
+                                    start();
+                                }
                             }
                             Err(err) => {
                                 self.error(&e.path, &err);
@@ -2184,7 +2441,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                         self.visit(expr, &mut e).await;
                     }
                 }
-                Step::Leave(mut e) => {
+                Step::Leave(mut e, entries) => {
+                    desk.is_used(entries);
                     if tracking {
                         ancestors.pop();
                     }
@@ -2197,58 +2455,65 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         }
     }
 
-    /// A directory's entries, in the order the system lists them; each with its status where the expression will ask for it, which is read
-    /// quickest here. @param expr: the expression. @param dir: the folder.
-    fn children(&mut self, expr: &Expr, dir: &Entry) -> io::Result<Vec<Entry>> {
-        let mut kids = Vec::new();
-        let above: Arc<Path> = dir.fs().into();
-        let name_at = dir.path.len() + usize::from(!dir.path.ends_with(is_separator));
-        for item in fs::read_dir(&above)? {
-            let item = match item {
-                Ok(item) => item,
-                Err(e) => {
-                    self.error(&dir.path, &e);
-                    continue;
-                }
-            };
-            let name = item.file_name();
-            let path = join_path(&dir.path, &name);
-            // @param kind: what the entry is.
-            let asks_status = |kind: FileType| {
-                self.reads_status && (kind.is_symlink() || self.o.depth_first || matches!(expr.early(&path, kind), Early::AsksStatus))
-            };
-            let known = if cfg!(windows) || item.file_type().is_ok_and(asks_status) {
-                item.metadata().or_else(|_| fs::symlink_metadata(above.join(&name))).map(|m| (m.file_type(), Some(Box::new(m))))
-            } else {
-                item.file_type().map(|kind| (kind, None))
-            };
-            let (kind, lmeta) = match known {
-                Ok(known) => known,
-                Err(e) => {
-                    self.error(&path, &e);
-                    continue;
-                }
-            };
-            kids.push(Entry {
-                path,
-                above: above.clone(),
-                name_at: Some(name_at),
-                odd_name: name.to_str().is_none().then(|| Box::new(name)),
-                depth: dir.depth + 1,
-                start_len: dir.start_len,
-                follow: self.o.follow == Follow::Always,
-                kind,
-                lmeta,
-                fmeta: None,
-                stat: None,
-            });
+    /// What is in a folder, in the order the system lists it. @param desk: has the folders read. @param here: what the thread does. @param dir: the folder.
+    fn children(&mut self, desk: &Desk<'_, Reader<'_>>, here: &Here, dir: &mut Entry) -> io::Result<Vec<Entry>> {
+        if let Some(known) = self.view.as_ref().zip(dir.listed.as_ref())
+            && let spot = Spot::of(dir)
+            && let Some(folder) = known.0.folder(**known.1, index::Spot::At(&spot.place))
+        {
+            return Ok(self.listed(&spot, &folder.items));
         }
-        Ok(kids)
+        if dir.listing.is_none() {
+            Self::look_into(desk, here, dir);
+        }
+        let Listing { entries, faults, fault } = dir.listing.take().unwrap_or_default();
+        crate::stop::check();
+        for (path, e) in &faults {
+            self.error(path, e);
+        }
+        match fault {
+            None => Ok(entries),
+            Some(e) if entries.is_empty() => Err(e),
+            Some(e) => {
+                self.error(&dir.path, &e);
+                Ok(entries)
+            }
+        }
     }
 
-    /// GNU runs pending `-execdir ... +` commands whenever the depth of the
-    /// entries it reads changes.
-    async fn level(&mut self, expr: &mut Expr, depth: usize) {
+    /// Reads a folder, or takes what a helper found there. @param desk: has the folders read. @param here: what the thread does. @param dir: the folder.
+    fn look_into(desk: &Desk<'_, Reader<'_>>, here: &Here, dir: &mut Entry) {
+        let folder = dir.next.take().unwrap_or_else(|| Arc::new(ahead::Folder::new(Spot::of(dir))));
+        let listing = desk.listing(&folder, here);
+        dir.is_empty = listing.fault.is_none().then_some(listing.entries.is_empty() && listing.faults.is_empty());
+        dir.listing = Some(listing);
+    }
+
+    /// What the index knows to be in a folder. @param spot: the folder. @param folder: what is known of it.
+    fn listed(&mut self, spot: &Spot, folder: &index::Folder) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        for item in folder.iter() {
+            let known = match item.kind {
+                Listed::File => Ok((Nature::File, None)),
+                Listed::Folder => Ok((Nature::Folder, None)),
+                Listed::Other => {
+                    fs::symlink_metadata(spot.place.join(&item.name)).map(|meta| (meta.file_type().into(), Some(Box::new(meta))))
+                }
+            };
+            match known {
+                Ok((kind, lmeta)) => {
+                    let listed = (item.kind == Listed::Folder).then(|| Box::new(item.id));
+                    entries.push(Entry { follow: self.o.follow == Follow::Always, ..spot.entry(&item.name, kind, lmeta, listed) });
+                }
+                Err(e) => self.error(&join_path(&spot.path, &item.name), &e),
+            }
+        }
+        entries
+    }
+
+    /// GNU runs pending `-execdir ... +` commands whenever the depth of the entries it reads changes.
+    /// @param expr: the expression. @param depth: that of the next entry.
+    async fn level(&mut self, expr: &Expr, depth: usize) {
         if self.level == Some(depth) {
             return;
         }
@@ -2258,8 +2523,8 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         }
     }
 
-    /// Runs the gathered `+` commands (only `-execdir`'s when `dirs_only`).
-    async fn flush_batches(&mut self, expr: &mut Expr, dirs_only: bool) {
+    /// Runs the gathered `+` commands. @param expr: the expression. @param dirs_only: whether only those of `-execdir`.
+    async fn flush_batches(&mut self, expr: &Expr, dirs_only: bool) {
         let mut all = Vec::new();
         expr.execs(&mut all);
         for x in all {
@@ -2269,22 +2534,21 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         }
     }
 
-    async fn run_batch(&mut self, x: &mut Exec) {
-        if x.batch.is_empty() {
+    /// Runs a command on the files gathered for it. @param x: the command.
+    async fn run_batch(&mut self, x: &Exec) {
+        let batch = std::mem::take(&mut self.batches[x.batch]);
+        if batch.files.is_empty() {
             return;
         }
-        let mut words = x.words.clone();
-        words.append(&mut x.batch);
-        x.batch_len = 0;
-        let dir = x.batch_dir.take();
-        if self.run(&words, dir, false).await != 0 {
+        let words = [&x.words[..], &batch.files].concat();
+        if self.run(words, batch.dir, false).await != 0 {
             self.status = 1;
         }
     }
 
     /// Runs an `-exec`-like action on a file, or puts the file with those that one run takes together. True if the action is.
     /// @param x: the action; @param e: the file.
-    async fn exec(&mut self, x: &mut Exec, e: &mut Entry) -> bool {
+    async fn exec(&mut self, x: &Exec, e: &mut Entry) -> bool {
         let (name, dir) = if x.in_dir() {
             let base = match_name(&e.path);
             (format!("./{base}"), e.folder())
@@ -2292,12 +2556,14 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             (e.path.clone(), None)
         };
         if x.multiple {
-            if !x.batch.is_empty() && (x.batch_dir != dir || x.batch_len + name.len() + 1 > MAX_BATCH) {
+            let batch = &self.batches[x.batch];
+            if !batch.files.is_empty() && (batch.dir != dir || batch.len + name.len() + 1 > MAX_BATCH) {
                 self.run_batch(x).await;
             }
-            x.batch_len += name.len() + 1;
-            x.batch.push(name);
-            x.batch_dir = dir;
+            let batch = &mut self.batches[x.batch];
+            batch.len += name.len() + 1;
+            batch.files.push(name);
+            batch.dir = dir;
             return true;
         }
         let words: Vec<String> = x.words.iter().map(|w| w.replace("{}", &name)).collect();
@@ -2305,11 +2571,12 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         if ask && !self.confirm(&words[0], &e.path) {
             return false;
         }
-        self.run(&words, dir, ask).await == 0
+        self.run(words, dir, ask).await == 0
     }
 
-    /// `-ok`'s question; true for an answer starting with `y` or `Y`.
+    /// `-ok`'s question; true for an answer starting with `y` or `Y`. @param command: the command. @param path: what it is asked about.
     fn confirm(&mut self, command: &str, path: &str) -> bool {
+        let _ = self.out.flush();
         let _ = self.out.flush();
         let _ = write!(self.err, "< {command} ... {path} > ? ");
         let _ = self.err.flush();
@@ -2327,60 +2594,40 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
 
     /// Runs a command as `execvp` would find it; returns its status. @param words: its name and arguments.
     /// @param dir: the folder it runs in, if not this one. @param null_stdin: whether it reads the null device, not `find`'s input.
-    async fn run(&mut self, words: &[String], dir: Option<PathBuf>, null_stdin: bool) -> u8 {
+    async fn run(&mut self, words: Vec<String>, dir: Option<PathBuf>, null_stdin: bool) -> u8 {
         let _ = self.out.flush();
-        if let Err((_, why)) = findable(self.ctx.shell, &words[0]) {
-            let _ = writeln!(self.err, "find: {}: {why}", quoted(&words[0]));
-            return 1;
-        }
         let mut params = self.ctx.params.clone();
         if null_stdin && let Ok(null) = brush_core::openfiles::null() {
             params.set_fd(0, null);
         }
-        let args: Vec<CommandArg> = words.iter().cloned().map(CommandArg::String).collect();
-        let name = words[0].clone();
-        let result = match dir {
-            None => {
-                let mut cmd =
-                    commands::SimpleCommand::new(commands::ShellForCommand::ParentShell(&mut *self.ctx.shell), params, name, args);
-                cmd.use_functions = false;
-                cmd.execute().await
-            }
+        let name = quoted(&words[0]);
+        let ended = match dir {
+            None => launch::run(&mut *self.ctx.shell, params, words).await,
             Some(dir) => {
                 let mut sub = self.ctx.shell.to_subshell();
                 if let Err(e) = sub.set_working_dir(dir) {
                     let _ = writeln!(self.err, "find: {e}");
                     return 1;
                 }
-                let mut cmd = commands::SimpleCommand::new(
-                    commands::ShellForCommand::OwnedShell { target: sub, parent: &mut *self.ctx.shell },
-                    params,
-                    name,
-                    args,
-                );
-                cmd.use_functions = false;
-                cmd.execute().await
+                launch::run(&mut sub, params, words).await
             }
         };
-        match result {
-            Ok(spawned) => match spawned.wait().await {
-                Ok(done) => ExecutionResult::from(done).exit_code.into(),
-                Err(e) => {
-                    let _ = writeln!(self.err, "find: {e}");
-                    1
-                }
-            },
-            Err(e) => {
-                let name = if matches!(e.kind(), brush_core::ErrorKind::BuiltinError(..)) { "" } else { "find: " };
-                let _ = writeln!(self.err, "{name}{e}");
-                1
-            }
-        }
+        let why = match ended {
+            Ended::Exited(status) => return status,
+            Ended::Killed(_) if self.ctx.shell.signals().root().ends_by().is_some() => return 1,
+            Ended::Killed(signal) => format!("find: {name} terminated by signal {signal}"),
+            Ended::Failed(why) => why,
+            Ended::NotRun(_, why) => format!("find: {name}: {why}"),
+            Ended::TooLong => format!("find: {name}: Argument list too long"),
+            Ended::Busy(why) => format!("find: cannot fork: {why}"),
+        };
+        let _ = writeln!(self.err, "{why}");
+        1
     }
 
     /// Evaluates a test on an entry.
     /// @param t: the test. @param e: the entry.
-    fn test(&mut self, t: &mut Test, e: &mut Entry) -> bool {
+    fn test(&mut self, t: &Test, e: &mut Entry) -> bool {
         match t {
             Test::True => true,
             Test::False => false,
@@ -2391,7 +2638,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
             Test::Type { letters, xtype } => {
                 let kind = if *xtype { e.other_kind() } else { Ok(e.seen_kind()) };
                 match kind {
-                    Ok(kind) => letters.contains(&type_letter(kind)),
+                    Ok(kind) => letters.contains(&kind.letter()),
                     Err(trouble) => {
                         self.error(&e.path, &trouble);
                         false
@@ -2412,7 +2659,9 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 window_holds(*cmp, delta, *reference, DAY * NANOS)
             }
             Test::Empty => {
-                if e.is_dir() {
+                if let Some(is_empty) = e.is_empty {
+                    is_empty
+                } else if e.is_dir() {
                     match fs::read_dir(e.fs()) {
                         Ok(mut items) => items.next().is_none(),
                         Err(err) => {
@@ -2422,7 +2671,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                         }
                     }
                 } else {
-                    e.seen_kind().is_file() && e.size() == 0
+                    e.seen_kind() == Nature::File && e.size() == 0
                 }
             }
             #[cfg(unix)]
@@ -2510,8 +2759,7 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
         match if e.kind.is_dir() { crate::builtin_io::remove_folder(&e.fs()) } else { crate::builtin_io::remove(&e.fs()) } {
             Ok(()) => true,
             Err(err) => {
-                let _ = writeln!(self.err, "find: cannot delete {}: {}", quoted(&e.path), os_error_text(&err));
-                self.status = 1;
+                self.complain(format_args!("cannot delete {}: {}", quoted(&e.path), os_error_text(&err)));
                 false
             }
         }
@@ -2599,17 +2847,17 @@ impl<SE: ShellExtensions> Finder<'_, SE> {
                 let v = if size == 0 { if blocks == 0 { 1.0 } else { f64::INFINITY } } else { (blocks as f64 * 512.0) / size as f64 };
                 spec.general(v)
             }
-            'y' => text(&type_letter(e.seen_kind()).to_string()),
+            'y' => text(&e.seen_kind().letter().to_string()),
             'Y' => {
                 let letter = if e.kind.is_symlink() {
                     match fs::metadata(e.fs()) {
-                        Ok(m) => type_letter(m.file_type()),
+                        Ok(m) => Nature::from(m.file_type()).letter(),
                         Err(trouble) if is_link_loop(&trouble) => 'L',
                         Err(trouble) if matches!(trouble.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => 'N',
                         Err(_) => '?',
                     }
                 } else {
-                    type_letter(e.seen_kind())
+                    e.seen_kind().letter()
                 };
                 text(&letter.to_string())
             }
@@ -2726,7 +2974,7 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
                 return Ok(ExecutionResult::new(1));
             }
         };
-        let Program { mut starts, mut expr, o, files, execdir_batches } = *program;
+        let Program { mut starts, expr, o, files, batches, execdir_batches } = *program;
         if let Some(from) = &o.files0_from {
             if !starts.is_empty() {
                 let _ = writeln!(err, "find: extra operand {}", quoted(&starts[0]));
@@ -2765,8 +3013,12 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             pruned: false,
             level: None,
             execdir_batches,
+            batches: std::iter::repeat_with(Batch::default).take(batches).collect(),
             runs: expr.any(|test| matches!(test, Test::Exec(_))),
             reads_status: expr.any(Test::reads_status),
+            asks_empty: expr.any(|test| matches!(test, Test::Empty)),
+            only_names: !expr.any(|test| test.reads_status() || matches!(test, Test::Exec(_) | Test::Delete)),
+            view: None,
             fs_types: Kinds::default(),
             start_dev: None,
         };
@@ -2776,14 +3028,13 @@ impl<SE: ShellExtensions> Builtin<SE> for Find {
             }
             if finder.o.files0_from.is_some() && start.is_empty() {
                 let from = finder.o.files0_from.clone().unwrap_or_default();
-                let _ = writeln!(finder.err, "find: {}:{}: invalid zero-length file name", quoted(&from), n + 1);
-                finder.status = 1;
+                finder.complain(format_args!("{}:{}: invalid zero-length file name", quoted(&from), n + 1));
                 continue;
             }
             finder.level = None;
-            finder.start(&mut expr, start).await;
+            finder.start(&expr, start).await;
         }
-        finder.flush_batches(&mut expr, false).await;
+        finder.flush_batches(&expr, false).await;
         if let Err(e) = finder.out.flush() {
             if e.kind() == io::ErrorKind::BrokenPipe {
                 finder.status = BROKEN_PIPE_STATUS;
@@ -2805,10 +3056,10 @@ mod tests {
 
     #[test]
     fn emacs_patterns_become_gnu_bre() {
-        assert_eq!(emacs_to_basic(".*/b/.+"), ".*/b/.\\+");
-        assert_eq!(emacs_to_basic("a\\+b?"), "a+b\\?");
-        assert_eq!(emacs_to_basic("[+?]x"), "[+?]x");
-        assert_eq!(emacs_to_basic(".*/\\(one\\|deep\\)\\.txt"), ".*/\\(one\\|deep\\)\\.txt");
+        assert_eq!(gnu_regex::from_emacs(".*/b/.+").unwrap(), ".*/b/.\\+");
+        assert_eq!(gnu_regex::from_emacs("a\\+b?").unwrap(), "a+b\\?");
+        assert_eq!(gnu_regex::from_emacs("[+?]x").unwrap(), "[+?]x");
+        assert_eq!(gnu_regex::from_emacs(".*/\\(one\\|deep\\)\\.txt").unwrap(), ".*/\\(one\\|deep\\)\\.txt");
     }
 
     #[test]

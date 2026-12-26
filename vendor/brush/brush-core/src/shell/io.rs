@@ -2,7 +2,10 @@
 
 use std::io::Write;
 
-use crate::{error, extensions, ioutils, openfiles::OpenFile};
+use crate::{arithmetic::Misread, error, extensions, ioutils, openfiles::OpenFile, rawbytes};
+
+/// How often the first character of `$PS4` is shown more than once at most.
+const MOST_NESTING_SHOWN: usize = 98;
 
 impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     /// Returns a value that can be used to write to the shell's currently configured
@@ -44,12 +47,10 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
             .await
             .unwrap_or_default();
 
-        // Add additional depth-based prefixes using the first character of PS4.
-        let additional_depth = self.call_stack.script_source_depth() + self.depth;
-        if let Some(c) = prefix.chars().next() {
-            for _ in 0..additional_depth {
-                prefix.insert(0, c);
-            }
+        // Its first character is there once more for each text that the command is in.
+        if let Some(first) = prefix.chars().next() {
+            let nesting = self.call_stack.nesting().min(MOST_NESTING_SHOWN);
+            prefix.insert_str(0, &first.to_string().repeat(nesting));
         }
 
         // Resolve which file descriptor to use for tracing. We default to stderr,
@@ -68,7 +69,31 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
 
         // If we have a valid trace file, write to it.
         if let Some(mut trace_file) = trace_file {
-            let _ = writeln!(trace_file, "{prefix}{}", command.as_ref());
+            let line = std::format!("{prefix}{}\n", command.as_ref());
+            let _ = trace_file.write_all(&rawbytes::encode(&line));
+        }
+    }
+
+    /// Shows an assignment that a built-in makes, if the shell shows what it runs.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - The parameters of the command.
+    /// * `name` - The variable.
+    /// * `value` - What it's given.
+    /// * `append` - Whether that's added to its value.
+    pub async fn trace_assignment(
+        &mut self,
+        params: &crate::interp::ExecutionParameters,
+        name: &str,
+        value: &str,
+        append: bool,
+    ) {
+        if self.options.print_commands_and_arguments {
+            let op = if append { "+=" } else { "=" };
+            let value = crate::escape::quote_for_tracing(value);
+            self.trace_command(params, std::format!("{name}{op}{value}"))
+                .await;
         }
     }
 
@@ -94,10 +119,86 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         Ok(())
     }
 
+    /// Returns what stands before a message; see [`crate::extensions::ErrorFormatter::place`].
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line of what the shell runs, if that isn't the one of what runs now.
+    pub fn place(&self, line: Option<usize>) -> String {
+        use crate::extensions::ErrorFormatter as _;
+        self.error_formatter.place(self, line)
+    }
+
+    /// Writes a message to the standard error, with where it's about before it.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - The parameters of what the message is from.
+    /// * `line` - The line of what the shell runs, if that isn't the one of what runs now.
+    /// * `message` - The message.
+    pub fn complain(
+        &self,
+        params: &crate::ExecutionParameters,
+        line: Option<usize>,
+        message: std::fmt::Arguments<'_>,
+    ) {
+        if let Some(mut file) = params.try_stderr(self) {
+            let text = std::format!("{}{message}\n", self.place(line));
+            let _ = file.write_all(text.as_bytes());
+        }
+    }
+
+    /// Says that a signal ended a command or a job.
+    ///
+    /// # Arguments
+    ///
+    /// * `job` - What it ended.
+    /// * `params` - The parameters of what comes next, or of the command.
+    pub(crate) fn tell_of_ending(
+        &self,
+        job: &crate::endings::EndedJob,
+        params: &crate::ExecutionParameters,
+    ) {
+        use crate::extensions::ErrorFormatter as _;
+        if let Some(mut file) = params.try_stderr(self) {
+            let _ = file.write_all(self.error_formatter.ending(self, job).as_bytes());
+        }
+    }
+
     /// Reports an error where the standard error goes, if anywhere.
     pub(crate) fn report_error(&self, file: Option<OpenFile>, err: &error::Error) {
         if let Some(mut file) = file {
             let _ = self.display_error(&mut file, err);
+        }
+    }
+
+    /// Tells of the elements that an expression has just read or assigned to though there are no
+    /// such ones.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - The parameters of the command that it's of.
+    /// * `command` - That command's name, if it's one for expressions.
+    pub(crate) fn tell_of_misread_elements(
+        &mut self,
+        params: &crate::ExecutionParameters,
+        command: Option<&str>,
+    ) {
+        if self.misread_elements.is_empty() {
+            return;
+        }
+        let (command, colon) = command.map_or(("", ""), |command| (command, ": "));
+        for misread in std::mem::take(&mut self.misread_elements) {
+            match misread {
+                Misread::Subscript(element) => {
+                    self.complain(params, None, format_args!("{element}: bad array subscript"));
+                }
+                Misread::Name(name) => self.complain(
+                    params,
+                    None,
+                    format_args!("{command}{colon}`{name}': not a valid identifier"),
+                ),
+            }
         }
     }
 
@@ -115,6 +216,25 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     ) -> error::Error {
         self.report_error(params.try_stderr(self), &err);
         err.reported()
+    }
+
+    /// Reports the error that a simple command ended with, and returns what comes of it: a result,
+    /// or that error again if it ends more than the command.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - The command's standard error, if it's open.
+    /// * `err` - The error.
+    pub(crate) fn failed_command(
+        &self,
+        file: Option<OpenFile>,
+        err: error::Error,
+    ) -> Result<crate::ExecutionResult, error::Error> {
+        self.report_error(file, &err);
+        if err.abandons_command() {
+            return Err(err.reported());
+        }
+        Ok(err.into_result(self))
     }
 
     /// Leaves the loops the parent of a new subshell is in: `break` and `continue` in it can't
@@ -143,28 +263,32 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         result: Result<crate::ExecutionResult, error::Error>,
         params: &crate::ExecutionParameters,
     ) -> crate::ExecutionResult {
-        let mut ended_by = None;
+        let mut ended = crate::ExecutionResult::default();
         let mut exit_code = match result {
             Ok(result) => {
-                ended_by = result.ended_by;
-                result.exit_code
+                let exit_code = result.exit_code;
+                ended = result;
+                exit_code
             }
             Err(error) => {
                 if let Some(mut stderr) = params.try_stderr(self) {
                     let _ = self.display_error(&mut stderr, &error);
                 }
-                crate::ExecutionExitCode::from(&error)
+                error.exit_code_in(self)
             }
         };
         if self.signals().has_pending() || self.traps.handles(crate::traps::TrapSignal::Exit) {
             exit_code = self.run_last_traps(exit_code, params).await;
         }
         if let Some(signal) = self.signals().ended_by() {
-            ended_by = i32::try_from(signal).ok();
+            ended.ended_by = i32::try_from(signal).ok();
+            ended.pid = self.signals().known_id();
+            ended.has_dumped_core = false;
         }
         crate::ExecutionResult {
-            ended_by,
-            ..crate::ExecutionResult::from(exit_code)
+            exit_code,
+            next_control_flow: crate::ExecutionControlFlow::Normal,
+            ..ended
         }
     }
 }

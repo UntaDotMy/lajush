@@ -1,10 +1,16 @@
+//! The regular expressions of `[[ … =~ … ]]`, and those that patterns are made into.
+
 #![allow(clippy::needless_pass_by_value)]
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::sync::OnceLock;
 
-use crate::error;
 use cached::Cached;
+
+use crate::elements::Elements;
+use crate::variables::{ShellValue, ShellVariable};
+use crate::{Shell, error, extensions};
 
 /// Cache mapping a (pattern, case-insensitive, multiline) key to a compiled regex.
 type RegexCache = cached::LruCache<(String, bool, bool), fancy_regex::Regex>;
@@ -15,6 +21,29 @@ thread_local! {
     // positive `max_size` this always succeeds, but `build()` is fallible.)
     static REGEX_CACHE: RefCell<Option<RegexCache>> =
         RefCell::new(cached::LruCache::builder().max_size(64).build().ok());
+}
+
+/// What a regular expression and each of its groups match in a text, if it matches.
+pub type Found = Option<Vec<String>>;
+
+/// Looks for a POSIX extended regular expression, the first argument, in a text, the last.
+///
+/// The others are whether both cases of a letter are the same, and whether every byte is a
+/// character. Fails with what is wrong with the expression.
+pub type Finder = fn(&str, bool, bool, &str) -> Result<Found, String>;
+
+/// What looks for the regular expressions of `[[ … =~ … ]]`.
+static FINDER: OnceLock<Finder> = OnceLock::new();
+
+/// Has every shell's `[[ … =~ … ]]` use this, unless something was given already. Without it they
+/// aren't matched just as POSIX says: of several matches at a place the first is taken, not the
+/// longest.
+///
+/// # Arguments
+///
+/// * `finder` - It.
+pub fn find_with(finder: Finder) {
+    let _ = FINDER.set(finder);
 }
 
 /// Represents a piece of a regular expression.
@@ -61,6 +90,7 @@ impl Regex {
     /// # Arguments
     ///
     /// * `value` - The new case sensitivity value.
+    #[must_use]
     pub const fn set_case_insensitive(mut self, value: bool) -> Self {
         self.case_insensitive = value;
         self
@@ -73,6 +103,7 @@ impl Regex {
     /// # Arguments
     ///
     /// * `value` - The new multiline value.
+    #[must_use]
     pub const fn set_multiline(mut self, value: bool) -> Self {
         self.multiline = value;
         self
@@ -94,27 +125,126 @@ impl Regex {
         self
     }
 
+    /// Returns the regular expression as `set -x` shows it: with a backslash before each quoted
+    /// character that would mean something else without.
+    pub(crate) fn shown(&self) -> String {
+        let mut shown = String::new();
+        for piece in &self.pieces {
+            match piece {
+                RegexPiece::Pattern(text) => shown.push_str(text),
+                RegexPiece::Literal(text) => {
+                    for c in text.chars() {
+                        if regex_char_is_special(c) && !matches!(c, ']' | '}') {
+                            shown.push('\\');
+                        }
+                        shown.push(c);
+                    }
+                }
+            }
+        }
+        shown
+    }
+
     /// Computes if the regular expression matches the given string.
     ///
     /// # Arguments
     ///
     /// * `value` - The string to check for a match.
-    pub fn matches(&self, value: &str) -> Result<Option<Vec<Option<String>>>, error::Error> {
+    /// * `counts_bytes` - Whether every byte is a character.
+    pub fn matches(&self, value: &str, counts_bytes: bool) -> Result<Found, error::Error> {
         let regex_pattern: String = self
             .pieces
             .iter()
             .map(|piece| piece.to_regex_str())
             .collect();
-
-        let re = compile_regex(regex_pattern, self.case_insensitive, self.multiline)?;
-
-        Ok(re.captures(value)?.map(|captures| {
-            captures
-                .iter()
-                .map(|c| c.map(|m| m.as_str().to_owned()))
-                .collect()
-        }))
+        found_in(
+            regex_pattern,
+            (self.case_insensitive, counts_bytes),
+            self.multiline,
+            value,
+        )
     }
+}
+
+/// Keeps what a regular expression and its groups matched last. As in bash that's a new global
+/// variable each time, whatever stood in its place.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `found` - What they matched, if the expression did.
+pub(crate) fn keep(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    found: Option<Vec<String>>,
+) -> Result<(), error::Error> {
+    /// The variable.
+    const NAME: &str = "BASH_REMATCH";
+
+    let found = (0..).zip(found.unwrap_or_default());
+    if let Some(elements) = shell.env_mut().bare_global_elements(NAME) {
+        elements.clear();
+        elements.extend(found);
+        return Ok(());
+    }
+    let mut elements = Elements::new();
+    elements.extend(found);
+    let variable = ShellVariable::new(ShellValue::IndexedArray(elements));
+    shell.env_mut().set_global(NAME, variable)
+}
+
+/// Puts a regular expression together. Returns nothing if it isn't all ASCII.
+///
+/// # Arguments
+///
+/// * `parts` - Its parts, and whether each stands for itself.
+pub(crate) fn pattern_of<'a>(
+    parts: impl Iterator<Item = Option<(Cow<'a, str>, bool)>>,
+) -> Option<String> {
+    let mut pattern = String::new();
+    for part in parts {
+        let (part, is_literal) = part?;
+        if is_literal {
+            pattern.push_str(&escape_literal_regex_piece(&part));
+        } else {
+            pattern.push_str(&part);
+        }
+    }
+    pattern.is_ascii().then_some(pattern)
+}
+
+/// Returns what a regular expression and each of its groups match in a text, or nothing if it
+/// doesn't match.
+///
+/// # Arguments
+///
+/// * `pattern` - The regular expression.
+/// * `case_insensitive` - Whether both cases of a letter are the same.
+/// * `counts_bytes` - Whether every byte is a character.
+/// * `multiline` - Whether `.` matches the end of a line too.
+/// * `text` - The text.
+pub(crate) fn found_in(
+    pattern: String,
+    (case_insensitive, counts_bytes): (bool, bool),
+    multiline: bool,
+    text: &str,
+) -> Result<Found, error::Error> {
+    if let Some(find) = FINDER.get() {
+        return find(&pattern, case_insensitive, counts_bytes, text).map_err(|reason| {
+            error::ErrorKind::InvalidRegexError(reason, beginning(&pattern)).into()
+        });
+    }
+    let regex = compile_regex(pattern, case_insensitive, multiline)?;
+    if regex.captures_len() == 1 {
+        let found = regex.find(text)?;
+        return Ok(found.map(|found| vec![found.as_str().to_owned()]));
+    }
+    let captures = regex.captures(text)?;
+    Ok(captures.map(|captures| {
+        let groups = captures.iter();
+        let texts =
+            groups.map(|group| group.map_or_else(String::new, |group| group.as_str().to_owned()));
+        texts.collect()
+    }))
 }
 
 pub(crate) fn compile_regex(
@@ -154,7 +284,8 @@ pub(crate) fn compile_regex(
     let re = match builder.build() {
         Ok(re) => re,
         Err(e) => {
-            return Err(error::ErrorKind::InvalidRegexError(e, beginning(&regex_str)).into());
+            let kind = error::ErrorKind::InvalidRegexError(e.to_string(), beginning(&regex_str));
+            return Err(kind.into());
         }
     };
 

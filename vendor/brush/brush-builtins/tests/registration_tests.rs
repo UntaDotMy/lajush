@@ -19,7 +19,7 @@ async fn new_shell() -> Result<brush_core::Shell> {
 #[tokio::test]
 async fn a_builtin_runs_in_a_context_made_by_hand() -> Result<()> {
     let mut shell = new_shell().await?;
-    let echo = shell.builtins().get("echo").context("no echo")?.clone();
+    let echo = *shell.builtins().get("echo").context("no echo")?;
 
     let (mut reader, writer) = std::io::pipe()?;
     let mut params = shell.default_exec_params();

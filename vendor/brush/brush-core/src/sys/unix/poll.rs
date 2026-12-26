@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
 use crate::openfiles::OpenFile;
+use crate::reading::InputKind;
 
 /// Polls an open file for input readability with a timeout.
 ///
@@ -44,6 +45,18 @@ pub fn poll_for_input(file: &OpenFile, timeout: Duration) -> std::io::Result<boo
     poll_fd_for_input(fd, deadline)
 }
 
+/// Has this thread wait until a descriptor can be read, a signal comes, or the time is up.
+///
+/// # Arguments
+///
+/// * `fd` - The descriptor.
+/// * `timeout` - The longest to wait.
+#[cfg(target_os = "linux")]
+pub(crate) fn wait_for_descriptor(fd: impl std::os::fd::AsFd, timeout: Duration) {
+    let timeout = PollTimeout::try_from(timeout).unwrap_or(PollTimeout::ZERO);
+    let _ = poll(&mut [PollFd::new(fd.as_fd(), PollFlags::POLLIN)], timeout);
+}
+
 /// Returns whether reading from a file may have to wait for what's read.
 ///
 /// # Arguments
@@ -53,26 +66,158 @@ pub fn may_wait(file: &OpenFile) -> bool {
     file.try_borrow_as_fd().is_ok_and(|fd| !is_regular_file(fd))
 }
 
-/// Returns how many bytes can be read from a file that [`may_wait`] at once, as far as the
-/// system says.
+/// Reads what is there. Says that it would have to wait if there's nothing yet.
+///
+/// # Arguments
+///
+/// * `file` - What to read from.
+/// * `into` - Gets the bytes.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[expect(unsafe_code)]
+pub fn read_at_once(file: &OpenFile, into: &mut [u8]) -> std::io::Result<usize> {
+    let from = file.try_borrow_as_fd().map_err(std::io::Error::other)?;
+    let place = libc::iovec {
+        iov_base: into.as_mut_ptr().cast(),
+        iov_len: into.len(),
+    };
+    // SAFETY: the descriptor is open for as long as it's borrowed, and the system writes no more to
+    // the place than there's room for.
+    let count =
+        unsafe { libc::preadv2(from.as_raw_fd(), &raw const place, 1, -1, libc::RWF_NOWAIT) };
+    if let Ok(count) = usize::try_from(count) {
+        return Ok(count);
+    }
+    let err = std::io::Error::last_os_error();
+    match err.raw_os_error() {
+        // Neither every kind of file can be read so, nor every kernel do it.
+        Some(libc::EOPNOTSUPP | libc::ENOSYS | libc::EINVAL | libc::ESPIPE) => {
+            read_if_ready(file, into)
+        }
+        _ => Err(err),
+    }
+}
+
+/// Reads what is there. Says that it would have to wait if there's nothing yet.
+///
+/// # Arguments
+///
+/// * `file` - What to read from.
+/// * `into` - Gets the bytes.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub fn read_at_once(file: &OpenFile, into: &mut [u8]) -> std::io::Result<usize> {
+    read_if_ready(file, into)
+}
+
+/// Reads from a file that the system says has something, be it the end.
+///
+/// # Arguments
+///
+/// * `file` - What to read from.
+/// * `into` - Gets the bytes.
+fn read_if_ready(file: &OpenFile, into: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::Read as _;
+
+    if poll_for_input(file, Duration::ZERO)? {
+        file.clone().read(into)
+    } else {
+        Err(std::io::ErrorKind::WouldBlock.into())
+    }
+}
+
+/// A pipe of this program's own, for [`peek`].
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[derive(Default)]
+pub struct Peeker(Option<(std::io::PipeReader, std::io::PipeWriter)>);
+
+/// Where there is no way to look at what is in a pipe.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[derive(Default)]
+pub struct Peeker(());
+
+/// Copies what is in a pipe, as far as there's room, and leaves it there. Returns how much that is,
+/// or nothing if there is no looking at it.
+///
+/// # Arguments
+///
+/// * `peeker` - What helps with it.
+/// * `file` - The pipe.
+/// * `into` - Gets the copy.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[expect(unsafe_code)]
+pub fn peek(peeker: &mut Peeker, file: &OpenFile, into: &mut [u8]) -> Option<usize> {
+    use std::io::Read as _;
+
+    let from = file.try_borrow_as_fd().ok()?.as_raw_fd();
+    let (mut reader, writer) = match peeker.0.take() {
+        Some(pipe) => pipe,
+        None => std::io::pipe().ok()?,
+    };
+    // SAFETY: both descriptors are open for the length of the call, which touches no memory of this
+    // program.
+    let count = unsafe {
+        libc::tee(
+            from,
+            writer.as_raw_fd(),
+            into.len(),
+            libc::SPLICE_F_NONBLOCK,
+        )
+    };
+    let count = usize::try_from(count).ok();
+    if let Some(count) = count {
+        reader.read_exact(into.get_mut(..count)?).ok()?;
+    }
+    peeker.0 = Some((reader, writer));
+    count
+}
+
+/// Copies what is in a pipe and leaves it there: this system has no way to.
+///
+/// # Arguments
+///
+/// * `_peeker` - What would help with it.
+/// * `_file` - The pipe.
+/// * `_into` - Would get the copy.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub const fn peek(_peeker: &mut Peeker, _file: &OpenFile, _into: &mut [u8]) -> Option<usize> {
+    None
+}
+
+/// What a file is, for reading it a line at a time.
 ///
 /// # Arguments
 ///
 /// * `file` - The file.
-#[expect(unsafe_code)]
-pub fn bytes_ready(file: &OpenFile) -> usize {
-    let mut count: libc::c_int = 0;
-    let Ok(fd) = file.try_borrow_as_fd() else {
-        return 0;
-    };
-    // SAFETY: the descriptor is open for as long as it's borrowed, and the system writes a
-    // number of that type to the place.
-    let result = unsafe { libc::ioctl(fd.as_raw_fd(), libc::FIONREAD, &raw mut count) };
-    if result == 0 {
-        usize::try_from(count).unwrap_or(0)
-    } else {
-        0
+pub fn kind_of(file: &OpenFile) -> InputKind {
+    use nix::sys::stat::{SFlag, mode_t};
+
+    if matches!(file, OpenFile::PipeReader(_)) {
+        return InputKind::Pipe;
     }
+    let status = file.try_borrow_as_fd().ok().map(nix::sys::stat::fstat);
+    let Some(Ok(status)) = status else {
+        return InputKind::Other;
+    };
+    let mode = mode_t::try_from(status.st_mode).unwrap_or(0);
+    match SFlag::from_bits_truncate(mode) & SFlag::S_IFMT {
+        SFlag::S_IFREG => InputKind::Regular,
+        SFlag::S_IFIFO => InputKind::Pipe,
+        _ => InputKind::Other,
+    }
+}
+
+/// Sets the position of a regular file back.
+///
+/// # Arguments
+///
+/// * `file` - The file.
+/// * `count` - By how many bytes.
+pub fn step_back(file: &OpenFile, count: usize) -> std::io::Result<()> {
+    if count > 0 {
+        let fd = file.try_borrow_as_fd().map_err(std::io::Error::other)?;
+        let count = nix::libc::off_t::try_from(count).map_err(std::io::Error::other)?;
+        nix::unistd::lseek(fd, -count, nix::unistd::Whence::SeekCur)?;
+    }
+    Ok(())
 }
 
 /// Polls a file descriptor for input readability with a deadline.

@@ -39,10 +39,12 @@ inside the shell peer range and far above single-purpose tools;
 that gap is the cost of the bundled command set, not overhead
 that trimming alone removes.
 
-Known limitation found while measuring: the Linux CI artifact
-requires `GLIBC_2.43` (built on `ubuntu-latest`) and does not run
-on glibc 2.39 systems. Peak-RSS measurement of the smoke command
-therefore happens in CI, not on older developer machines.
+Version 0.0.11 has 26,310,808 bytes on Linux for x64 (25.09 MiB; 11,835,812
+with `gzip -9`), and `lajush run true` takes 15,928 KiB of memory at most. The
+Linux programs are static since then (musl), and run on every
+distribution, so nothing of the breakdown above that has to do with
+linking at the start is there any more. The measuring ran in CI, as the
+artifact of that time needed the C library of `ubuntu-latest`.
 
 ## Approved budget (owner decision, 20 December 2026)
 

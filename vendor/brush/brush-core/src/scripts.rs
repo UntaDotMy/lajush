@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::extensions::{ProcessLauncher as _, ShellExtensions};
 use crate::processes::LaunchRequest;
+use crate::sys::fs::PathExt as _;
 use crate::{Shell, error, sys};
 
 /// How much of a file is looked at to tell what it is: as much as Linux reads of a `#!` line.
@@ -30,6 +31,8 @@ pub struct Refusal {
     /// Whether the program, or something it needs, is missing (status 127), rather than
     /// there and not to be run (status 126).
     pub is_missing: bool,
+    /// The program that a script names to run it, if that's what can't be run.
+    pub interpreter: Option<String>,
 }
 
 impl Refusal {
@@ -38,14 +41,31 @@ impl Refusal {
         Self {
             error: std::io::Error::new(std::io::ErrorKind::NotFound, reason),
             is_missing: true,
+            interpreter: None,
         }
     }
 
     /// The program is there and is not to be run.
-    const fn not_to_be_run(error: std::io::Error) -> Self {
+    pub const fn not_to_be_run(error: std::io::Error) -> Self {
         Self {
             error,
             is_missing: false,
+            interpreter: None,
+        }
+    }
+
+    /// Returns the shell's error for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - What the program is called there.
+    pub fn into_error(self, name: String) -> error::Error {
+        if self.is_missing {
+            return error::ErrorKind::ProgramNotFound(name, system_text(&self.error)).into();
+        }
+        match self.interpreter {
+            Some(program) => error::ErrorKind::BadInterpreter(name, program, self.error).into(),
+            None => error::ErrorKind::FailedToExecuteCommand(name, self.error).into(),
         }
     }
 }
@@ -127,6 +147,17 @@ pub(crate) fn to_run(
     Ok(path)
 }
 
+/// Whether an error of [`to_run`] is about what a file is or holds. As in bash the shell speaks of
+/// that in the script's name, and of a file that it can't open in its own.
+///
+/// # Arguments
+///
+/// * `error` - The error.
+pub(crate) fn is_of_content(error: &error::Error) -> bool {
+    use std::io::ErrorKind::{IsADirectory, Other};
+    matches!(error.kind(), error::ErrorKind::FailedToExecuteCommand(_, e) if matches!(e.kind(), IsADirectory | Other))
+}
+
 /// Returns the start of a file.
 fn sample(file: &Path) -> std::io::Result<Vec<u8>> {
     let mut sample = Vec::with_capacity(SAMPLE);
@@ -158,7 +189,19 @@ fn interpreter(
         return Err(Refusal::not_to_be_run(error));
     }
     if !sys::commands::is_no_program(&error) {
-        return Err(Refusal::not_to_be_run(error));
+        let is_about_file = !file.executable()
+            || matches!(
+                error.kind(),
+                std::io::ErrorKind::ArgumentListTooLong | std::io::ErrorKind::OutOfMemory
+            );
+        let interpreter = sample(&file)
+            .ok()
+            .filter(|_| !is_about_file)
+            .and_then(|sample| named_first(&sample));
+        return Err(Refusal {
+            interpreter,
+            ..Refusal::not_to_be_run(error)
+        });
     }
 
     let sample = sample(&file).map_err(Refusal::not_to_be_run)?;
@@ -179,6 +222,13 @@ fn interpreter(
         .process_launcher()
         .script_shell()
         .ok_or_else(|| Refusal::not_to_be_run(error))
+}
+
+/// Returns the first word of a file's `#!` line, if it has one.
+fn named_first(sample: &[u8]) -> Option<String> {
+    let line = sample.strip_prefix(b"#!")?.trim_ascii_start();
+    let word = line.split(u8::is_ascii_whitespace).next()?;
+    Some(crate::rawbytes::decode(word))
 }
 
 /// Returns what runs the scripts whose `#!` line names `program` and its `args`. A shell is
@@ -238,9 +288,12 @@ fn interpreter_line(sample: &[u8]) -> Option<(String, Vec<String>)> {
     Some((program.to_owned(), args))
 }
 
-/// Returns whether a file that starts with `sample` is no text, as bash tells: by a NUL byte
-/// in its first line, or anywhere in the sample after a `#!`.
+/// Returns whether a file that starts with `sample` is no text, as bash tells: by the start of a
+/// program, by a NUL byte in its first line, or by one anywhere in the sample after a `#!`.
 fn is_binary(sample: &[u8]) -> bool {
+    if sample.starts_with(b"\x7fELF") {
+        return true;
+    }
     let sample = &sample[..sample.len().min(TEXT_SAMPLE)];
     let end = if sample.starts_with(b"#!") {
         None
@@ -305,7 +358,9 @@ pub fn system_text(error: &std::io::Error) -> String {
         _ => "",
     };
     // Unix has the same words for these, but for `EPERM`.
-    let is_usual = cfg!(not(unix)) || error.raw_os_error().is_none();
+    let is_usual = error
+        .raw_os_error()
+        .map_or_else(|| error.get_ref().is_none(), |_| cfg!(not(unix)));
     if is_usual && !usual.is_empty() {
         return usual.to_owned();
     }

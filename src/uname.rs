@@ -3,6 +3,8 @@
 
 use std::io::Write;
 
+use brush_core::commands::CommandArg;
+
 use crate::builtin_io::{gnu_quote, os_error_text};
 use crate::getopt::{Item, Spec, scan};
 use crate::tool::{Io, tool};
@@ -170,7 +172,16 @@ fn uname(io: &mut Io, args: &[&str]) -> u8 {
     let _ = writeln!(io.out, "{}", shown.join(" "));
     0
 }
-tool!(Uname, "uname", "print what the system is", uname);
+tool!(Uname, "uname", "print what the system is", uname, asks_the_distribution);
+
+/// Whether an answer has the kind of processor or of hardware, for which each distribution has built its `uname` to say what it likes. @param args: the arguments.
+fn asks_the_distribution(args: &[CommandArg]) -> bool {
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    scan(&args, &UNAME)
+        .iter()
+        .any(|item| matches!(item, Ok(Item::Short('a' | 'p' | 'i', _) | Item::Long("all" | "processor" | "hardware-platform", _))))
+}
 
 /// Runs `arch`; returns its status. @param io: the command's streams. @param args: its arguments.
 fn arch(io: &mut Io, args: &[&str]) -> u8 {
@@ -227,12 +238,25 @@ fn nproc(io: &mut Io, args: &[&str]) -> u8 {
 }
 tool!(Nproc, "nproc", "print how many processors there are", nproc);
 
-/// How many processors the machine has.
+/// How many processors the machine has, whether this process may use them or not.
 #[cfg(unix)]
 fn installed() -> usize {
-    // SAFETY: sysconf only reads a number.
-    let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) };
-    usize::try_from(count).unwrap_or(1).max(1)
+    let listed = std::fs::read_to_string("/sys/devices/system/cpu/possible").ok().and_then(|text| in_ranges(&text));
+    listed.unwrap_or_else(|| {
+        // SAFETY: sysconf only reads a number.
+        let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) };
+        usize::try_from(count).unwrap_or(1).max(1)
+    })
+}
+
+/// How many numbers a list such as `0-3,8` has, or none if it is no such list. @param text: the list.
+#[cfg(unix)]
+fn in_ranges(text: &str) -> Option<usize> {
+    text.trim().split(',').try_fold(0_usize, |count, range| {
+        let (first, last) = range.split_once('-').unwrap_or((range, range));
+        let (first, last) = (first.parse::<usize>().ok()?, last.parse::<usize>().ok()?);
+        count.checked_add(last.checked_sub(first)?.checked_add(1)?)
+    })
 }
 
 /// How many processors the machine has.
@@ -247,6 +271,15 @@ fn installed() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn processors_are_counted_from_the_systems_list() {
+        let lists = [("0-3\n", Some(4)), ("0", Some(1)), ("0-3,8,10-11\n", Some(7)), ("", None), ("3-1", None), ("a", None)];
+        for (list, count) in lists {
+            assert_eq!(in_ranges(list), count, "{list:?}");
+        }
+    }
 
     #[test]
     fn openmp_counts_are_read_as_gnu_does() {

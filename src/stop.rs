@@ -121,6 +121,21 @@ pub(crate) fn turn() {
     }
 }
 
+/// The turns of one loop, for one so short that even [`turn`] is much of it.
+#[derive(Default)]
+pub(crate) struct Turns(u32);
+
+impl Turns {
+    /// Does as [`turn`] does.
+    #[inline]
+    pub(crate) fn next(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+        if self.0.is_multiple_of(TURNS) {
+            check();
+        }
+    }
+}
+
 /// Runs work that [`check`] may leave. @param work: the work. @returns nothing where it did.
 pub(crate) fn caught<T>(work: impl FnOnce() -> T) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
@@ -128,6 +143,23 @@ pub(crate) fn caught<T>(work: impl FnOnce() -> T) -> Option<T> {
         Err(told) if told.is::<Told>() => None,
         Err(panic) => resume_unwind(panic),
     }
+}
+
+/// Does two things at the same time, both of them part of this command. @param first: done by a thread of its own. @param second: done by this one. @returns what each gives.
+pub(crate) fn both<T: Send, U>(first: impl FnOnce() -> T + Send, second: impl FnOnce() -> U) -> (T, U) {
+    let here = Here::now();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(move || {
+            let _before = here.enter();
+            caught(first)
+        });
+        let second = second();
+        match first.join() {
+            Ok(Some(first)) => (first, second),
+            Ok(None) => resume_unwind(Box::new(Told)),
+            Err(panic) => resume_unwind(panic),
+        }
+    })
 }
 
 /// A file that [`check`]s whenever it is read or written, and at its end: a pipe also ends because its writer was told to stop, and what was read is not whole then.

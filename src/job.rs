@@ -28,10 +28,11 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetProcessTimes, INFINITE, OpenProcess, OpenThread, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-    SetThreadPriority, THREAD_PRIORITY_IDLE, THREAD_SET_INFORMATION, TerminateProcess, WaitForSingleObject,
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, GetProcessTimes, INFINITE, OpenProcess, OpenThread,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, SetThreadPriority, THREAD_PRIORITY_IDLE, THREAD_SET_INFORMATION, TerminateProcess, WaitForSingleObject,
 };
+use windows_sys::Win32::System::WindowsProgramming::{QueryProcessCycleTime, QueryThreadCycleTime};
 
 /// `AllocConsoleWithOptions` (Windows 11 24H2 and later): the options are a mode and two values about showing a window.
 type AllocConsoleWithOptions = unsafe extern "system" fn(*const [i32; 3], *mut i32) -> i32;
@@ -212,6 +213,14 @@ pub fn join_named(name: &str) -> io::Result<()> {
     check(unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) })
 }
 
+/// Ends this process at once, as [`crate::ending::end_now`] does. @param status: its status.
+pub(crate) fn terminate_self(status: i32) {
+    // SAFETY: plain arguments; the handle is that of this process.
+    unsafe {
+        TerminateProcess(GetCurrentProcess(), status.cast_unsigned());
+    }
+}
+
 /// Ends a process and waits until it is gone. One that is ending already refuses a second end with "access denied", even to who may end it: that is no failure.
 /// @param pid: the process, whose number the caller keeps from being used anew, as who has not yet waited for a child does. @param exit_code: its status.
 pub fn terminate_process(pid: u32, exit_code: u32) -> io::Result<()> {
@@ -271,6 +280,39 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
     (ok != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
 }
 
+/// The processor time that a process has used, in turns of the processor. @param pid: the process.
+pub(crate) fn time_used(pid: u32) -> Option<u64> {
+    // SAFETY: plain arguments; the handle is checked, then closed once.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut used = 0;
+    // SAFETY: `process` is open and `used` writable.
+    let ok = unsafe { QueryProcessCycleTime(process, &mut used) };
+    // SAFETY: `process` is open until it is closed here, once.
+    unsafe { CloseHandle(process) };
+    (ok != 0).then_some(used)
+}
+
+/// The processor time that the other threads of this process have used, as [`time_used`] counts it.
+pub(crate) fn time_used_beside() -> u64 {
+    let (mut own, mut all) = (0, 0);
+    // SAFETY: the pseudo-handles are always valid, and both numbers writable.
+    unsafe {
+        QueryThreadCycleTime(GetCurrentThread(), &mut own);
+        QueryProcessCycleTime(GetCurrentProcess(), &mut all);
+    }
+    all.wrapping_sub(own)
+}
+
+/// The programs in this process's own job besides itself.
+pub(crate) fn programs() -> Vec<u32> {
+    let mut ids = own_job_process_ids().unwrap_or_default();
+    ids.retain(|&id| id != std::process::id());
+    ids
+}
+
 /// This thread's id, for naming a thread whose priority may later be
 /// lowered (see [`lower_thread_priority`]).
 pub fn current_thread_id() -> u64 {
@@ -304,6 +346,24 @@ const NAMED_PIPE_STATE: usize = 8;
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtQueryInformationFile(file: HANDLE, status: *mut [usize; 2], info: *mut core::ffi::c_void, length: u32, class: i32) -> i32;
+    /// Tells of the volume that a file is on. @param file: a handle. @param status: gets how it went. @param info: gets what is asked for. @param length: how much room that has. @param class: what is asked for.
+    fn NtQueryVolumeInformationFile(file: HANDLE, status: *mut [usize; 2], info: *mut core::ffi::c_void, length: u32, class: i32) -> i32;
+}
+
+/// `FileFsDeviceInformation` in `FS_INFORMATION_CLASS`: two `ULONG`s, of which the first is the kind of device.
+const FILE_FS_DEVICE_INFORMATION: i32 = 4;
+/// The kind of device that `NUL` is.
+const FILE_DEVICE_NULL: u32 = 0x15;
+
+/// Whether a handle is one on `NUL`. @param handle: any handle.
+pub(crate) fn is_null_device(handle: std::os::windows::io::RawHandle) -> bool {
+    let mut info = [0u32; 2];
+    let mut status = [0usize; 2];
+    // SAFETY: `status` and `info` are writable and as large as the call is told; a handle that is not open makes it fail.
+    let result = unsafe {
+        NtQueryVolumeInformationFile(handle, &mut status, (&raw mut info).cast(), size_of_val(&info) as u32, FILE_FS_DEVICE_INFORMATION)
+    };
+    result >= 0 && info[0] == FILE_DEVICE_NULL
 }
 
 /// Whether the reading end of the pipe `handle` writes into has been closed,

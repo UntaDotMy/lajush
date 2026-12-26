@@ -51,10 +51,12 @@ pub(crate) fn leave(
 
     let depth = context.shell.loop_depth();
     if depth == 0 {
-        writeln!(
-            context.stderr(),
-            "{name}: only meaningful in a `for', `while', or `until' loop"
-        )?;
+        if !context.shell.options().posix_mode {
+            writeln!(
+                context.complaint(),
+                "{name}: only meaningful in a `for', `while', or `until' loop"
+            )?;
+        }
         return Ok(ExecutionResult::success());
     }
 
@@ -63,13 +65,13 @@ pub(crate) fn leave(
         Some(count) => {
             let Some(number) = numeric::whole(count) else {
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{name}: {count}: numeric argument required"
                 )?;
                 return Ok(ends_the_shell(ExecutionExitCode::Custom(128)));
             };
             if args.len() > 1 {
-                writeln!(context.stderr(), "{name}: too many arguments")?;
+                writeln!(context.complaint(), "{name}: too many arguments")?;
                 return Ok(ends_the_shell(ExecutionExitCode::GeneralError));
             }
             number
@@ -79,7 +81,7 @@ pub(crate) fn leave(
     let mut result = ExecutionResult::success();
     result.next_control_flow = if count <= 0 {
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "{name}: {}: loop count out of range",
             args[0]
         )?;

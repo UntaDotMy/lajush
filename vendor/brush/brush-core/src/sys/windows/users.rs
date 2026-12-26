@@ -58,10 +58,6 @@ pub(crate) fn get_effective_uid() -> Result<u32, error::Error> {
     Ok(if is_elevated() { 0 } else { NON_ELEVATED_UID })
 }
 
-pub(crate) fn get_effective_gid() -> Result<u32, error::Error> {
-    Ok(if is_elevated() { 0 } else { NON_ELEVATED_GID })
-}
-
 pub(crate) fn get_current_username() -> Result<String, error::Error> {
     let username = whoami::username().map_err(std::io::Error::from)?;
     Ok(username)

@@ -39,3 +39,4 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d e; echo 1 > f; ec
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; r mv; r mv f; r mv --foo; r mv -r f g; r mv --no; r mv --s f g; r mv -t; r mv --suffix; r mv -S; r mv -T f; r mv -p f g; r mv -bt no f; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; r mv f -v g; r mv -- g -v; ls; r mv ./-v x; r mv --verb x y; r mv --forc y z; r mv --inter z w; r mv --exch w w; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; mkdir d; POSIXLY_CORRECT=1 mv f -v d; echo "[$?]"; POSIXLY_CORRECT=1 mv f g d; echo "[$?]"; ls . d; cd ../..; rm -rf t
+mv a:b x; mv words.txt no:dir/x

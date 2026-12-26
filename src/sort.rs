@@ -2,6 +2,7 @@
 //! All input is held in memory, so `-S`, `-T`, `--batch-size` and `--compress-program` are checked and then change nothing. `-g` reads numbers as `f64`, GNU as `long double`.
 
 mod rank;
+mod ranked;
 
 use brush_core::ExecutionResult;
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, UsageError};
@@ -11,6 +12,7 @@ use brush_core::openfiles::OpenFile;
 use brush_core::rawbytes;
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
@@ -18,7 +20,8 @@ use std::io::{self, BufWriter, Read, Write};
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, CHUNK, describe, gnu_quote, maybe_quote, named_stream, os_error_text, quote};
 use crate::getopt::{Item, Spec, argmatch, is_in_order, scan};
 use crate::input::Source;
-use crate::stop::{Here, Watched, caught, check as check_stop, turn};
+use crate::stop::{Here, Watched, check as check_stop, turn};
+use ranked::Ranked;
 
 const SPEC: Spec = Spec {
     flags: "bcCdfghimMnrRsuVz",
@@ -61,6 +64,8 @@ const SPEC: Spec = Spec {
 /// The least lines worth a thread of their own, and the most threads that GNU's uses by itself.
 const SHARE: usize = 1 << 13;
 const THREADS: usize = 8;
+/// How many lines on the way out are fetched ahead: they lie all over the input.
+const AHEAD: usize = 16;
 
 /// The status for a failure; a check that finds disorder gives 1.
 const FAILURE: u8 = 2;
@@ -1378,14 +1383,14 @@ fn altered<'a>(text: &'a [u8], key: &Key) -> Cow<'a, [u8]> {
     if key.alters() { key.kept(text).collect::<Vec<u8>>().into() } else { text.into() }
 }
 
-/// @param text: a key's text. @param key: the key. @param seed: for `-R`. @returns its rank, in the order of [`compare_key`].
-fn rank_of(text: &[u8], key: &Key, seed: &[u8; 16]) -> u128 {
+/// @param text: a key's text. @param key: the key. @param seed: for `-R`. @param skip: how much of what a key that is text compares is known to be the same. @returns its rank, in the order of [`compare_key`].
+fn rank_of(text: &[u8], key: &Key, seed: &[u8; 16], skip: usize) -> u128 {
     if key.is_text() {
         if !key.alters() {
-            return rank::text(text);
+            return rank::text(text.get(skip..).unwrap_or_default());
         }
         let mut head = [0; 16];
-        let len = key.kept(text).zip(&mut head).map(|(from, to)| *to = from).count();
+        let len = key.kept(text).skip(skip).zip(&mut head).map(|(from, to)| *to = from).count();
         return rank::text(&head[..len]);
     }
     let text = altered(text, key);
@@ -1410,13 +1415,6 @@ fn rank_of(text: &[u8], key: &Key, seed: &[u8; 16]) -> u128 {
         };
         rank::version(class, &text[..file_prefixlen(&text)], ver_order)
     }
-}
-
-/// A line with what its first key compares.
-struct Ranked<'a> {
-    rank: u128,
-    key: &'a [u8],
-    line: &'a [u8],
 }
 
 impl Order {
@@ -1444,66 +1442,6 @@ impl Order {
         }
         if self.reverse { b.cmp(a) } else { a.cmp(b) }
     }
-
-    /// @param line: a line. @returns it with its first key, or itself where there is none.
-    fn ranked<'a>(&self, line: &'a [u8]) -> Ranked<'a> {
-        let Some(key) = self.keys.first() else { return Ranked { rank: rank::text(line), key: line, line } };
-        let text = key_text(line, key, self.tab);
-        Ranked { rank: rank_of(text, key, &self.seed), key: text, line }
-    }
-
-    /// [`Order::compare`] by rank first. @param a: a line. @param b: another.
-    fn compare_ranked(&self, a: &Ranked, b: &Ranked) -> Ordering {
-        turn();
-        let by_rank = a.rank.cmp(&b.rank);
-        let open = a.rank & 1 == 1;
-        let Some((key, others)) = self.keys.split_first() else {
-            let diff = by_rank.then_with(|| if open { a.line.cmp(b.line) } else { Ordering::Equal });
-            return if self.reverse { diff.reverse() } else { diff };
-        };
-        let diff = by_rank.then_with(|| if open { compare_key(a.key, b.key, key, &self.seed) } else { Ordering::Equal });
-        let diff = if key.reverse { diff.reverse() } else { diff };
-        self.last_resort(diff.then_with(|| self.keycompare(others, a.line, b.line)), a.line, b.line)
-    }
-
-    /// Ranks and sorts lines. Those in order, or in the opposite order, are seen to be before they are shared out: halves cannot tell.
-    /// @param lines: the lines, not ranked yet. @param threads: how many to use. @param here: what this thread does.
-    fn sort(&self, lines: &mut [Ranked], threads: usize, here: &Here) {
-        share_out(lines, threads, here, &|lines: &mut [Ranked]| lines.iter_mut().for_each(|line| *line = self.ranked(line.line)), &|_| ());
-        if lines.is_sorted_by(|a, b| self.compare_ranked(a, b) != Ordering::Greater) {
-            return;
-        }
-        if lines.is_sorted_by(|a, b| self.compare_ranked(a, b) == Ordering::Greater) {
-            return lines.reverse();
-        }
-        // @param lines: ranked lines.
-        let sort = |lines: &mut [Ranked]| lines.sort_by(|a, b| self.compare_ranked(a, b));
-        share_out(lines, threads, here, &sort, &sort);
-    }
-}
-
-/// Works on lines in as many parts at the same time as there are threads. @param lines: the lines. @param threads: how many to use.
-/// @param here: what this thread does. @param part: the work on each part. @param join: the work on two parts that are done, together.
-fn share_out<'a>(
-    lines: &mut [Ranked<'a>],
-    threads: usize,
-    here: &Here,
-    part: &(impl Fn(&mut [Ranked<'a>]) + Sync),
-    join: &(impl Fn(&mut [Ranked<'a>]) + Sync),
-) {
-    if threads < 2 {
-        return part(lines);
-    }
-    let (left, right) = lines.split_at_mut(lines.len() / threads * (threads / 2));
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let _before = here.clone().enter();
-            caught(|| share_out(left, threads / 2, here, part, join))
-        });
-        share_out(right, threads - threads / 2, here, part, join);
-    });
-    check_stop();
-    join(lines);
 }
 
 /// GNU's `key_warnings`, for `--debug`.
@@ -1746,7 +1684,9 @@ impl<SE: ShellExtensions> Io<'_, '_, SE> {
         let mut data = Vec::new();
         let failed = |e: io::Error| Fatal(format!("{what}: {}: {}", maybe_quote(name), os_error_text(&e)));
         if name == "-" {
-            Watched(self.context.stdin()).read_to_end(&mut data).map_err(|e| Fatal(format!("read failed: -: {}", os_error_text(&e))))?;
+            crate::builtin_io::whole_stdin(self.context)
+                .read_to_end(&mut data)
+                .map_err(|e| Fatal(format!("read failed: -: {}", os_error_text(&e))))?;
             return Ok(data);
         }
         if let Some(file) = named_stream(self.context, name) {
@@ -1878,7 +1818,7 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
         write_to(output, context, (o.eol, o.debug), &order, merge(inputs, &order).into_iter())
     } else {
         let mut all = Vec::with_capacity(read.iter().map(|data| memchr::memchr_iter(o.eol, data).count() + 1).sum());
-        all.extend(read.iter().flat_map(|data| lines(data, o.eol)).map(|line| Ranked { rank: 0, key: line, line }));
+        all.extend(read.iter().flat_map(|data| lines(data, o.eol)).map(Ranked::new));
         let threads = o.threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from).min(THREADS));
         let threads = threads.min(all.len() / SHARE);
         order.sort(&mut all, threads, &Here::now());
@@ -1919,10 +1859,17 @@ fn write_to<'a, SE: ShellExtensions>(
 /// @param out: where to. @param order: how lines compare, for `debug`. @param eol: ends each line. @param debug: whether to mark the keys. @param lines: the lines.
 fn write_all<'a, W: Write>(out: W, order: &Order, eol: u8, debug: bool, lines: impl Iterator<Item = &'a [u8]>) -> io::Result<()> {
     let mut w = Writer { out, order, eol, debug };
-    for line in lines {
+    let (mut coming, mut lines) = (VecDeque::with_capacity(AHEAD), lines);
+    loop {
+        while coming.len() < AHEAD
+            && let Some(line) = lines.next()
+        {
+            ranked::fetch(line);
+            coming.push_back(line);
+        }
+        let Some(line) = coming.pop_front() else { return w.out.flush() };
         w.line(line)?;
     }
-    w.out.flush()
 }
 
 /// GNU's `mergefps`: repeatedly the least of each input's next line, the earlier input first on a tie; with `-u`, the first of each equal run. Inputs are merged by twos, then what came of that, for the least of all is the lesser of two that are each the least of a half.
@@ -2221,7 +2168,7 @@ mod tests {
         }
         for options in ["", "f", "d", "i", "df", "b", "n", "g", "h", "hf", "gf", "M", "V", "Vf", "R", "Rf"] {
             let key = parse_key(&format!("1{options}")).unwrap();
-            let ranks: Vec<u128> = texts.iter().map(|text| rank_of(text, &key, &[7; 16])).collect();
+            let ranks: Vec<u128> = texts.iter().map(|text| rank_of(text, &key, &[7; 16], 0)).collect();
             for (a, rank_a) in texts.iter().zip(&ranks) {
                 for (b, rank_b) in texts.iter().zip(&ranks) {
                     let (by_key, by_rank) = (compare_key(a, b, &key, &[7; 16]), rank_a.cmp(rank_b));
@@ -2252,7 +2199,7 @@ mod tests {
                 let mut want = input.clone();
                 want.sort_by(|a, b| order.compare(a, b));
                 for threads in [0, 1, 2, 3, 7, 8] {
-                    let mut got: Vec<_> = input.iter().map(|&line| Ranked { rank: 0, key: line, line }).collect();
+                    let mut got: Vec<_> = input.iter().map(|&line| Ranked::new(line)).collect();
                     order.sort(&mut got, threads, &Here::now());
                     assert!(got.iter().map(|line| line.line).eq(want.iter().copied()), "{keys:?} {threads} {form}");
                 }

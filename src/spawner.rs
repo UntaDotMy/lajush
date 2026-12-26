@@ -155,16 +155,17 @@ impl ShellTaskSpawner {
         self.inner.active.load(Ordering::Acquire)
     }
 
-    /// Takes a permit if one is free; never waits.
-    fn try_acquire(&self) -> Option<Permit> {
-        self.inner.active.try_update(Ordering::AcqRel, Ordering::Acquire, |active| (active < self.inner.cap).then_some(active + 1)).ok()?;
+    /// Takes a permit if one is free; never waits. @param is_waited_for: whether a command that runs already waits for the task, which so adds no work of its own and gets one in any case.
+    fn try_acquire(&self, is_waited_for: bool) -> Option<Permit> {
+        // @param active: how many there are.
+        let one_more = |active| (is_waited_for || active < self.inner.cap).then_some(active + 1);
+        self.inner.active.try_update(Ordering::AcqRel, Ordering::Acquire, one_more).ok()?;
         Some(Permit { admission: Arc::clone(&self.inner) })
     }
 
-    /// Runs `work` on the blocking pool if admitted. On rejection the
-    /// work is dropped here, at once, and the cap is returned for the
-    /// error message.
-    fn dispatch<T>(&self, work: impl FnOnce() -> T + Send + 'static) -> Result<tokio::task::JoinHandle<T>, usize>
+    /// Runs `work` on the blocking pool if admitted. On rejection the work is dropped here, at once, and the cap is returned for the error message.
+    /// @param work: it. @param is_waited_for: as for [`Self::try_acquire`].
+    fn dispatch<T>(&self, work: impl FnOnce() -> T + Send + 'static, is_waited_for: bool) -> Result<tokio::task::JoinHandle<T>, usize>
     where
         T: Send + 'static,
     {
@@ -172,10 +173,11 @@ impl ShellTaskSpawner {
             drop(work);
             return Err(self.inner.cap);
         }
-        let Some(permit) = self.try_acquire() else {
+        let Some(permit) = self.try_acquire(is_waited_for) else {
             drop(work);
             return Err(self.inner.cap);
         };
+        crate::driver::start();
         let threads = self.inner.threads.clone();
         Ok(tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -208,13 +210,14 @@ impl ShellTaskSpawner {
         let runtime = tokio::runtime::Handle::current();
         let within = if whole { Within::default() } else { Within::now() };
         let here = Here { work: work.clone(), gate: self.inner.stop.clone(), within };
+        let is_waited_for = !whole && work.as_ref().is_some_and(|work| work.is_timed());
         let (job, part) = if whole { (work.clone(), None) } else { (None, Some(here.clone())) };
         let ends = job.clone().map(Ends);
         let run = move || {
             let _ends = ends;
             here.run(future, |whole| runtime.block_on(whole))
         };
-        let handle = match self.dispatch(run) {
+        let handle = match self.dispatch(run, is_waited_for) {
             Ok(join) => TaskHandle::from_future(async move {
                 let mut join = std::pin::pin!(join);
                 let mut silent = false;
@@ -460,28 +463,30 @@ mod tests {
     fn cloned_spawners_share_admission() {
         let first = ShellTaskSpawner::new(1);
         let second = first.clone();
-        let permit = first.try_acquire().unwrap();
+        let permit = first.try_acquire(false).unwrap();
         assert_eq!(second.active_count(), 1);
-        assert!(second.try_acquire().is_none());
+        assert!(second.try_acquire(false).is_none());
+        drop(second.try_acquire(true).expect("what a command waits for is no more work"));
+        assert_eq!(second.active_count(), 1);
         drop(permit);
         assert_eq!(second.active_count(), 0);
-        assert!(second.try_acquire().is_some());
+        assert!(second.try_acquire(false).is_some());
     }
 
     #[test]
     fn separate_spawners_admit_independently() {
         let first = ShellTaskSpawner::new(1);
         let second = ShellTaskSpawner::new(1);
-        let _permit = first.try_acquire().unwrap();
-        assert!(second.try_acquire().is_some(), "no process-global admission state");
+        let _permit = first.try_acquire(false).unwrap();
+        assert!(second.try_acquire(false).is_some(), "no process-global admission state");
     }
 
     #[test]
     fn rejection_drops_the_work_at_once() {
         let spawner = ShellTaskSpawner::new(1);
-        let _permit = spawner.try_acquire().unwrap();
+        let _permit = spawner.try_acquire(false).unwrap();
         let (tx, rx) = std::sync::mpsc::channel::<()>();
-        let result = spawner.dispatch(move || drop(tx));
+        let result = spawner.dispatch(move || drop(tx), false);
         assert_eq!(result.err(), Some(1));
         assert!(
             matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)),
@@ -493,11 +498,11 @@ mod tests {
     fn a_panicking_task_releases_its_permit() {
         let spawner = ShellTaskSpawner::new(1);
         runtime().block_on(async {
-            let join = spawner.dispatch(|| -> () { panic!("intentional task panic") }).unwrap();
+            let join = spawner.dispatch(|| -> () { panic!("intentional task panic") }, false).unwrap();
             assert!(join.await.unwrap_err().is_panic());
         });
         assert_eq!(spawner.active_count(), 0);
-        assert!(spawner.try_acquire().is_some());
+        assert!(spawner.try_acquire(false).is_some());
     }
 
     #[test]
@@ -511,7 +516,7 @@ mod tests {
             });
             drop(handle);
             assert_eq!(spawner.active_count(), 1, "dropping the handle does not free the permit");
-            assert!(spawner.try_acquire().is_none());
+            assert!(spawner.try_acquire(false).is_none());
             release.send(()).unwrap();
             for _ in 0..200 {
                 if spawner.active_count() == 0 {
@@ -570,7 +575,7 @@ mod tests {
     #[test]
     fn a_rejected_future_errors_when_awaited() {
         let spawner = ShellTaskSpawner::new(1);
-        let _permit = spawner.try_acquire().unwrap();
+        let _permit = spawner.try_acquire(false).unwrap();
         runtime().block_on(async {
             let handle = spawner.spawn(async { 42 });
             let err = handle.await.unwrap_err();

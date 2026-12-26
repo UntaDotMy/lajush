@@ -4,7 +4,7 @@
 use std::fmt::Display;
 
 use crate::stack::{self, Branch};
-use crate::{SourceSpan, tokenizer};
+use crate::{Kept, SourceSpan, tokenizer};
 
 /// Trait implemented by all AST nodes. Used to aggregate traits expected
 /// to be implemented.
@@ -336,6 +336,9 @@ pub struct Pipeline {
     pub bang: bool,
     /// The sequence of commands in the pipeline.
     pub seq: Vec<Command>,
+    /// What an interpreter works out about it.
+    #[cfg_attr(any(test, feature = "serde"), serde(skip))]
+    pub kept: Kept,
 }
 
 impl Node for Pipeline {}
@@ -618,6 +621,9 @@ pub struct ArithmeticForClauseCommand {
     pub body: DoGroupCommand,
     /// Location of the clause
     pub loc: SourceSpan,
+    /// What an interpreter works out about it.
+    #[cfg_attr(any(test, feature = "serde"), serde(skip))]
+    pub kept: Kept,
 }
 
 impl Node for ArithmeticForClauseCommand {}
@@ -643,6 +649,9 @@ pub struct CaseClauseCommand {
     pub cases: Vec<CaseItem>,
     /// Location of the case command.
     pub loc: SourceSpan,
+    /// What an interpreter works out about it.
+    #[cfg_attr(any(test, feature = "serde"), serde(skip))]
+    pub kept: Kept,
 }
 
 impl Node for CaseClauseCommand {}
@@ -1347,6 +1356,29 @@ pub enum IoRedirect {
 impl Node for IoRedirect {}
 
 impl IoRedirect {
+    /// Returns whether expanding it may change something of the shell that does: a variable, or
+    /// what `$!` stands for.
+    pub fn changes_shell(&self) -> bool {
+        self.assigns()
+            || self
+                .target()
+                .is_some_and(|word| word.value.contains("<(") || word.value.contains(">("))
+    }
+
+    /// Returns whether expanding it may set a variable, as `${x:=…}` and `$((x++))` do.
+    pub fn assigns(&self) -> bool {
+        let word = match self {
+            Self::HereDocument(_, document) if document.requires_expansion => Some(&document.doc),
+            Self::HereDocument(..) => None,
+            Self::Assigned(_, redirect) => return redirect.assigns(),
+            _ => self.target(),
+        };
+        word.is_some_and(|word| {
+            let text = word.value.as_str();
+            text.contains('$') && ["=", "++", "--"].iter().any(|sign| text.contains(sign))
+        })
+    }
+
     /// The word it names a file, a descriptor, a text or the end of one with, if it's a word.
     fn target(&self) -> Option<&Word> {
         match self {
@@ -1621,6 +1653,8 @@ impl Display for ExtendedTestExprCommand {
 pub enum UnaryPredicate {
     /// Computes if the operand is a path to an existing file.
     FileExists,
+    /// The same, written `-a`.
+    FileExistsWrittenA,
     /// Computes if the operand is a path to an existing block device file.
     FileExistsAndIsBlockSpecialFile,
     /// Computes if the operand is a path to an existing character device file.
@@ -1633,6 +1667,8 @@ pub enum UnaryPredicate {
     FileExistsAndIsSetgid,
     /// Computes if the operand is a path to an existing symbolic link.
     FileExistsAndIsSymlink,
+    /// The same, written `-L`.
+    FileExistsAndIsSymlinkWrittenL,
     /// Computes if the operand is a path to an existing file with the sticky bit set.
     FileExistsAndHasStickyBit,
     /// Computes if the operand is a path to an existing FIFO file.
@@ -1676,12 +1712,14 @@ impl Display for UnaryPredicate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::FileExists => write!(f, "-e"),
+            Self::FileExistsWrittenA => write!(f, "-a"),
             Self::FileExistsAndIsBlockSpecialFile => write!(f, "-b"),
             Self::FileExistsAndIsCharSpecialFile => write!(f, "-c"),
             Self::FileExistsAndIsDir => write!(f, "-d"),
             Self::FileExistsAndIsRegularFile => write!(f, "-f"),
             Self::FileExistsAndIsSetgid => write!(f, "-g"),
             Self::FileExistsAndIsSymlink => write!(f, "-h"),
+            Self::FileExistsAndIsSymlinkWrittenL => write!(f, "-L"),
             Self::FileExistsAndHasStickyBit => write!(f, "-k"),
             Self::FileExistsAndIsFifo => write!(f, "-p"),
             Self::FileExistsAndIsReadable => write!(f, "-r"),
@@ -1719,6 +1757,8 @@ pub enum BinaryPredicate {
     LeftFileIsOlderOrDoesNotExistWhenRightDoes,
     /// Computes if a string exactly matches a pattern.
     StringExactlyMatchesPattern,
+    /// The same, written `=`.
+    StringExactlyMatchesPatternWrittenShort,
     /// Computes if a string does not exactly match a pattern.
     StringDoesNotExactlyMatchPattern,
     /// Computes if a string matches a regular expression.
@@ -1727,8 +1767,6 @@ pub enum BinaryPredicate {
     StringExactlyMatchesString,
     /// Computes if a string does not exactly match another string.
     StringDoesNotExactlyMatchString,
-    /// Computes if a string contains a substring.
-    StringContainsSubstring,
     /// Computes if the left value sorts before the right.
     LeftSortsBeforeRight,
     /// Computes if the left value sorts after the right.
@@ -1754,9 +1792,9 @@ impl Display for BinaryPredicate {
             Self::LeftFileIsNewerOrExistsWhenRightDoesNot => write!(f, "-nt"),
             Self::LeftFileIsOlderOrDoesNotExistWhenRightDoes => write!(f, "-ot"),
             Self::StringExactlyMatchesPattern => write!(f, "=="),
+            Self::StringExactlyMatchesPatternWrittenShort => write!(f, "="),
             Self::StringDoesNotExactlyMatchPattern => write!(f, "!="),
             Self::StringMatchesRegex => write!(f, "=~"),
-            Self::StringContainsSubstring => write!(f, "=~"),
             Self::StringExactlyMatchesString => write!(f, "=="),
             Self::StringDoesNotExactlyMatchString => write!(f, "!="),
             Self::LeftSortsBeforeRight => write!(f, "<"),

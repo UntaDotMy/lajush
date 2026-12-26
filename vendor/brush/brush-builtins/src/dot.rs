@@ -27,7 +27,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for DotCommand {
     ) -> Result<brush_core::ExecutionResult, Self::Error> {
         let Some(name) = self.script_path else {
             let command = &context.command_name;
-            writeln!(context.stderr(), "{command}: filename argument required")?;
+            writeln!(context.complaint(), "{command}: filename argument required")?;
             writeln!(
                 context.stderr(),
                 "{command}: usage: {command} filename [arguments]"
@@ -40,7 +40,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for DotCommand {
         let is_name = !name.is_empty() && !name.contains(std::path::is_separator);
         if options.restricted_shell && name.contains(std::path::is_separator) {
             let command = &context.command_name;
-            writeln!(context.stderr(), "{command}: {name}: restricted")?;
+            writeln!(context.complaint(), "{command}: {name}: restricted")?;
             return Ok(brush_core::ExecutionResult::general_error());
         }
         let found = if is_name && searches_path {
@@ -56,6 +56,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for DotCommand {
             None => name.into(),
         };
 
+        context.shell.env_mut().give_to_commands();
         context
             .shell
             .source_script(path, self.script_args.iter(), &context.params)

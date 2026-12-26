@@ -16,8 +16,8 @@ use super::text::{Text, lower, without_returns};
 use crate::builtin_io::{About, fill, os_error_text};
 use crate::clock;
 use crate::fnmatch::fnmatch;
-use crate::ls::{quotearg, quotef};
-use crate::stop::Watched;
+use crate::ls::{quotearg, shell_escaped};
+use crate::stop::{self, Watched};
 use crate::tool::Io;
 use crate::utf8::step;
 
@@ -26,6 +26,39 @@ const HEAD: usize = 4096;
 
 /// How much of two files is compared at once where their lines do not matter.
 const BLOCK: usize = 128 << 10;
+
+/// Two files with as many bytes together are read at the same time.
+const LARGE: usize = 1 << 20;
+
+/// A file being read.
+enum Source {
+    /// Read by its name.
+    Named(Watched<File>),
+    Other(Box<dyn Read>),
+}
+
+impl Read for Source {
+    /// @param buf: gets the bytes.
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Named(file) => file.read(buf),
+            Self::Other(file) => file.read(buf),
+        }
+    }
+
+    /// @param buf: gets the bytes.
+    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
+        match self {
+            Self::Named(file) => file.read_to_end(buf),
+            Self::Other(file) => file.read_to_end(buf),
+        }
+    }
+}
+
+/// Works on the two files, at the same time if that is worth it. @param is_large: whether it is. @param first: the work on the first. @param second: on the second.
+fn on_both<T: Send, U>(is_large: bool, first: impl FnOnce() -> T + Send, second: impl FnOnce() -> U) -> (T, U) {
+    if is_large { stop::both(first, second) } else { (first(), second()) }
+}
 
 /// What a name stands for.
 enum State {
@@ -65,7 +98,7 @@ struct Trail<'t> {
 
 /// A name for a message, quoted where the shell would need it. @param name: the name.
 fn shown(name: &str) -> String {
-    quotef(name)
+    shell_escaped(name)
 }
 
 /// A name inside a folder. @param folder: the folder. @param name: the name.
@@ -435,13 +468,13 @@ impl Run<'_, '_> {
     }
 
     /// Opens a file. @param place: the file; one that is missing is empty.
-    fn open(&mut self, place: &mut Place) -> io::Result<Box<dyn Read>> {
-        Ok(match &mut place.state {
+    fn open(&mut self, place: &mut Place) -> io::Result<Source> {
+        Ok(Source::Other(match &mut place.state {
             State::Missing | State::Failed(_) => Box::new(io::empty()),
             State::Input(_) => self.io.take_stdin(),
             State::Device(device) => std::mem::replace(device, Box::new(io::empty())),
-            State::Found(_) => Box::new(Watched(File::open(&place.path)?)),
-        })
+            State::Found(_) => return Ok(Source::Named(Watched(File::open(&place.path)?))),
+        }))
     }
 
     /// Compares two files; returns the status. @param a: the first. @param b: the second. @param named: whether to say which files the output is about.
@@ -455,12 +488,12 @@ impl Run<'_, '_> {
         }
         let is_input_twice = matches!((&a.state, &b.state), (State::Input(_), State::Input(_)));
         let mut data = [Vec::new(), Vec::new()];
-        let mut files: [Box<dyn Read>; 2] = [Box::new(io::empty()), Box::new(io::empty())];
+        let mut files = [Source::Other(Box::new(io::empty())), Source::Other(Box::new(io::empty()))];
         for (at, place) in [&mut *a, &mut *b].into_iter().enumerate().take(if is_input_twice { 1 } else { 2 }) {
             let head = self.open(place).and_then(|file| {
                 files[at] = file;
                 data[at].resize(HEAD, 0);
-                fill(&mut *files[at], &mut data[at])
+                fill(&mut files[at], &mut data[at])
             });
             match head {
                 Ok(length) => data[at].truncate(length),
@@ -486,20 +519,33 @@ impl Run<'_, '_> {
             if let State::Found(meta) = &place.state {
                 data[at].reserve_exact(usize::try_from(meta.len()).unwrap_or(0).saturating_sub(data[at].len()).saturating_add(1));
             }
-            if let Err(e) = files[at].read_to_end(&mut data[at]) {
+        }
+        // @param data: what was read of the files.
+        let are_large = |data: &[Vec<u8>; 2]| data[0].capacity() + data[1].capacity() >= LARGE;
+        let (is_large, [x, y]) = (are_large(&data), &mut data);
+        let read = match &mut files {
+            [Source::Named(first), Source::Named(second)] => {
+                let (first, second) = on_both(is_large, || first.read_to_end(x), || second.read_to_end(y));
+                [first, second]
+            }
+            [first, second] => [first.read_to_end(x), second.read_to_end(y)],
+        };
+        for (place, read) in [&*a, &*b].into_iter().zip(read) {
+            if let Err(e) = read {
                 return self.trouble(&place.name, &e);
             }
         }
         if is_input_twice {
             data[1] = data[0].clone();
         }
+        let is_large = are_large(&data);
         let [x, y] = data;
         let is_same = x == y;
         let ends = [&x, &y].map(|bytes| bytes.last().is_some_and(|&last| last != b'\n'));
         let mut status = 0;
         if !is_same || !o.quiet_when_same() {
             let (x, y) = if o.strip { (without_returns(x), without_returns(y)) } else { (x, y) };
-            let (x, y) = (Text::new(Cow::Owned(x)), Text::new(Cow::Owned(y)));
+            let (x, y) = on_both(is_large, || Text::new(Cow::Owned(x)), || Text::new(Cow::Owned(y)));
             let found = changes(&x, &y, &o.search);
             let head = if o.brief { Vec::new() } else { self.head(a, b, named) };
             let mut page = Page::new(&mut self.io.out, &o.look, head, &x, &y);
@@ -559,12 +605,12 @@ impl Run<'_, '_> {
 }
 
 /// Whether two files have the same bytes from where they stand; else which could not be read, and why. @param files: the files.
-fn same_rest(files: &mut [Box<dyn Read>; 2]) -> Result<bool, (usize, io::Error)> {
+fn same_rest(files: &mut [Source; 2]) -> Result<bool, (usize, io::Error)> {
     let mut blocks = [vec![0; BLOCK], vec![0; BLOCK]];
     loop {
         let mut had = [0; 2];
         for (at, file) in files.iter_mut().enumerate() {
-            had[at] = fill(&mut **file, &mut blocks[at]).map_err(|e| (at, e))?;
+            had[at] = fill(file, &mut blocks[at]).map_err(|e| (at, e))?;
         }
         if blocks[0][..had[0]] != blocks[1][..had[1]] {
             return Ok(false);

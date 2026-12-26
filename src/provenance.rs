@@ -127,6 +127,7 @@ enum Curve {
 #[cfg(unix)]
 fn signed(curve: Curve, key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, ECDSA_P384_SHA384_ASN1, UnparsedPublicKey};
+    aws_lc_rs::init();
     let algorithm = match curve {
         Curve::P256 => &ECDSA_P256_SHA256_ASN1,
         Curve::P384 => &ECDSA_P384_SHA384_ASN1,

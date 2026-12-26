@@ -148,8 +148,9 @@ def run_cmd(argv, env, timeout=120):
     return proc
 
 
-def worker_exes():
-    """Exe paths of running `lajush worker` processes (Linux only)."""
+def batch_exes():
+    """Exe paths of running `lajush run_batch` processes (Linux only):
+    the first one and the copies of it that run the commands."""
     exes = []
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
@@ -157,7 +158,7 @@ def worker_exes():
         try:
             with open("/proc/%s/cmdline" % pid, "rb") as f:
                 parts = f.read().split(b"\0")
-            if len(parts) >= 2 and parts[1] == b"worker" and b"lajush" in parts[0]:
+            if len(parts) >= 2 and parts[1] == b"run_batch" and b"lajush" in parts[0]:
                 exes.append(os.readlink("/proc/%s/exe" % pid))
         except Exception:
             continue
@@ -172,22 +173,14 @@ def has_tag(exe, tag):
 
 
 def core_exes(pid):
-    """Exe paths proving the versions relay `pid` is serving from:
-    the relay's own exe (its first core and shell run in the relay
-    process when it runs the pointer's binary, as after migration on
-    Linux, where the launcher execs that binary) plus its
-    `lajush core` children (cores moved to, and a first core that is
-    a different file than the relay). There is no worker process.
-
-    `pid` is the launcher's pid (the driver starts relays as
-    `Server([launcher, "mcp"])`). That pid IS the relay on both
-    platforms: `mcp` is a supervisor command, so it runs the relay
-    in-process instead of shimming (on Linux `run_as` would `exec`
-    anyway). A core started after a swap is spawned from the
-    versioned binary directly, so it is a direct child; after a swap
-    the old core stays idle by design (in the relay process itself
-    when it started there), so no "exactly one" holds here."""
+    """The programs that a relay serves from: its own, for its first core and shell run in it when it is the pointer's binary (on Linux the launcher becomes that), and those of the `lajush core` processes it started: cores it moved to, and a first core of another file. A core that it moved away from stays, idle. There is no worker process.
+    @param pid: the process that was started as `Server([launcher, "mcp"])`: the relay itself on Windows and in releases before 0.0.11; on Linux the relay is its only child. @returns the paths."""
     if IS_LINUX:
+        with open("/proc/%s/task/%s/children" % (pid, pid)) as f:
+            for child in f.read().split():
+                with open("/proc/%s/cmdline" % child, "rb") as line:
+                    if line.read().split(b"\0")[1:2] == [b"mcp"]:
+                        pid = int(child)
         exes = [os.readlink("/proc/%s/exe" % pid)]
         for p in os.listdir("/proc"):
             if not p.isdigit():
@@ -254,10 +247,11 @@ def core_exes(pid):
     return exes
 
 
-def wait_for_worker(tag, timeout=15):
+def wait_for_batch(tag, timeout=15):
+    """Waits for a program of a batch. @param tag: the end of its name. @param timeout: for how many seconds."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        for exe in worker_exes():
+        for exe in batch_exes():
             if ("/%s/" % tag) in exe or exe.endswith("/%s" % tag):
                 return exe
         time.sleep(0.2)
@@ -458,10 +452,10 @@ def main():
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     env=env)
                 try:
-                    exe = wait_for_worker(args.new_tag)
+                    exe = wait_for_batch(args.new_tag)
                     check(exe is not None,
-                          "a worker spawned after the swap runs from the NEW version")
-                    check(("/%s/" % args.new_tag) in exe, "worker exe is the NEW version: %s" % exe)
+                          "a batch started after the swap runs from the NEW version")
+                    check(("/%s/" % args.new_tag) in exe, "batch exe is the NEW version: %s" % exe)
                 finally:
                     sleeper.terminate()
                     try:

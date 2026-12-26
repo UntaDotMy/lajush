@@ -2,10 +2,10 @@
 //! reached through name references.
 
 use std::borrow::Cow;
-use std::io::Write;
 
 use brush_parser::ast;
 
+use crate::elements::Elements;
 use crate::env::{
     EnvironmentLookup, EnvironmentScope, Reached, split_element, valid_reference_target,
     valid_variable_name,
@@ -57,9 +57,10 @@ pub(crate) fn warn_circular(
     params: &ExecutionParameters,
     name: &str,
 ) {
-    let _ = writeln!(
-        params.stderr(shell),
-        "warning: {name}: circular name reference"
+    shell.complain(
+        params,
+        None,
+        format_args!("warning: {name}: circular name reference"),
     );
 }
 
@@ -199,7 +200,7 @@ pub(crate) async fn find_expanded_key(
 ) -> Result<String, error::Error> {
     match array_type(shell, array) {
         array_type @ ShellValueUnsetType::AssociativeArray => {
-            key_of(shell, array, array_type, subscript)
+            key_of(shell, params, array, array_type, subscript)
         }
         array_type => find_key_in(shell, params, array, array_type, subscript).await,
     }
@@ -222,12 +223,14 @@ pub async fn find_key_in(
     array_type: ShellValueUnsetType,
     subscript: &str,
 ) -> Result<String, error::Error> {
-    let expanded = if subscript.contains(['$', '`', '\\', '\'', '"']) {
+    let expanded = if !subscript.contains(['$', '`', '\\', '\'', '"']) {
+        Cow::Borrowed(subscript)
+    } else if matches!(array_type, ShellValueUnsetType::AssociativeArray) {
         Cow::Owned(expansion::basic_expand_word(shell, params, subscript).await?)
     } else {
-        Cow::Borrowed(subscript)
+        Cow::Owned(arithmetic::expand(shell, params, subscript).await?)
     };
-    key_of(shell, array, array_type, &expanded).map_err(|err| match err.kind() {
+    key_of(shell, params, array, array_type, &expanded).map_err(|err| match err.kind() {
         error::ErrorKind::BadArraySubscript(_) | error::ErrorKind::ArrayIndexOutOfRange(_) => {
             error::ErrorKind::BadArraySubscript(std::format!("{array}[{subscript}]")).into()
         }
@@ -255,11 +258,13 @@ fn array_type(shell: &Shell<impl extensions::ShellExtensions>, name: &str) -> Sh
 /// # Arguments
 ///
 /// * `shell` - The shell.
+/// * `params` - The parameters of the command that asks.
 /// * `array` - The array's name; it needn't exist.
 /// * `array_type` - Which kind of array it is or will be.
 /// * `subscript` - The subscript, expanded.
 pub fn key_of(
     shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
     array: &str,
     array_type: ShellValueUnsetType,
     subscript: &str,
@@ -272,7 +277,57 @@ pub fn key_of(
     if is_associative {
         return Ok(subscript.to_owned());
     }
-    evaluate_text(shell, subscript.to_owned())
+    evaluate_text(shell, params, subscript.to_owned()).map_err(arithmetic::in_subscript)
+}
+
+/// Returns whether a list assigned to a name is one for an associative array.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `name` - The name.
+pub(crate) fn is_keyed(shell: &Shell<impl extensions::ShellExtensions>, name: &str) -> bool {
+    match shell.env().follow(name) {
+        Reached::Variable(target) => matches!(
+            array_type(shell, target),
+            ShellValueUnsetType::AssociativeArray
+        ),
+        _ => false,
+    }
+}
+
+/// Expands the elements of a compound assignment to an associative array. As in bash, a word is
+/// one text there: it isn't split, and names no files.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that assigns.
+/// * `elements` - The elements.
+pub async fn expand_keyed_elements(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    elements: &[ast::ArrayElement<ast::Word>],
+) -> Result<ArrayLiteral, error::Error> {
+    let have_keys = elements.first().is_some_and(|first| first.key.is_some());
+    let mut expanded = Vec::with_capacity(elements.len());
+    for element in elements {
+        let key = match &element.key {
+            Some(key) => Some(expansion::basic_expand_assignment_word(shell, params, key).await?),
+            None => None,
+        };
+        let value = if have_keys && key.is_some() {
+            expansion::basic_expand_assignment_word(shell, params, &element.value).await?
+        } else {
+            expansion::expand_keyed_element(shell, params, &element.value).await?
+        };
+        expanded.push(ast::ArrayElement {
+            key,
+            append: element.append,
+            value,
+        });
+    }
+    Ok(ArrayLiteral(expanded))
 }
 
 /// Expands the elements of a compound assignment (`(a [k]=b)`).
@@ -308,6 +363,16 @@ pub async fn expand_elements(
     Ok(ArrayLiteral(expanded))
 }
 
+/// What a value becomes in a variable: see [`settle`].
+#[derive(Debug)]
+pub struct Settled {
+    /// What's assigned.
+    pub value: ShellValueLiteral,
+    /// What's wrong with the first element of a list that isn't assigned, if one is wrong: those
+    /// before it are assigned all the same.
+    pub failure: Option<error::Error>,
+}
+
 /// Settles what a value becomes in the variable it's assigned to: elements get the keys they go
 /// to, and an integer variable's values are evaluated.
 ///
@@ -324,26 +389,46 @@ pub fn settle(
     target: &Target<'_>,
     value: ShellValueLiteral,
     append: bool,
-) -> Result<ShellValueLiteral, error::Error> {
+) -> Result<Settled, error::Error> {
+    let mut failure = None;
     let value = match value {
         ShellValueLiteral::Array(literal)
             if matches!(target.array_type, ShellValueUnsetType::AssociativeArray) =>
         {
-            ShellValueLiteral::Array(pair_up(shell, params, target.name, literal))
+            let has_key = |element: &ast::ArrayElement<String>| {
+                element.key.as_ref().is_some_and(|key| !key.is_empty())
+            };
+            let is_paired = literal.0.iter().all(has_key);
+            ShellValueLiteral::Array(if is_paired {
+                literal
+            } else {
+                pair_up(shell, params, target.name, literal, None)
+            })
         }
         ShellValueLiteral::Array(literal)
             if literal.0.iter().any(|element| element.key.is_some()) =>
         {
             let last = if append { target.last_index } else { None };
-            ShellValueLiteral::Array(number(shell, params, literal, last)?)
+            let numbered;
+            (numbered, failure) = number(shell, params, literal, last);
+            ShellValueLiteral::Array(numbered)
         }
         value => value,
     };
-    if target.is_integer {
-        evaluate(shell, value)
-    } else {
-        Ok(value)
-    }
+    Ok(match value {
+        ShellValueLiteral::Scalar(text) if target.is_integer => Settled {
+            value: ShellValueLiteral::Scalar(evaluate_text(shell, params, text)?),
+            failure,
+        },
+        ShellValueLiteral::Array(literal) if target.is_integer => {
+            let (literal, wrong) = evaluate_elements(shell, params, literal);
+            Settled {
+                value: ShellValueLiteral::Array(literal),
+                failure: wrong.or(failure),
+            }
+        }
+        value => Settled { value, failure },
+    })
 }
 
 /// What [`settle`] has to know about the variable a value is assigned to.
@@ -372,9 +457,7 @@ impl<'a> Target<'a> {
             array_type: var.map_or(ShellValueUnsetType::Untyped, |var| var.value().array_type()),
             is_integer: var.is_some_and(ShellVariable::is_treated_as_integer),
             last_index: var.and_then(|var| match var.value() {
-                ShellValue::IndexedArray(elements) => {
-                    elements.last_key_value().map(|(index, _)| *index)
-                }
+                ShellValue::IndexedArray(elements) => elements.last().map(|(index, _)| index),
                 _ => None,
             }),
         }
@@ -391,43 +474,56 @@ impl<'a> Target<'a> {
 /// * `params` - The parameters of the command that assigns.
 /// * `name` - The array's name.
 /// * `literal` - The elements.
-fn pair_up(
+/// * `written` - The words that they were written as, which messages show if they're given.
+pub fn pair_up(
     shell: &Shell<impl extensions::ShellExtensions>,
     params: &ExecutionParameters,
     name: &str,
     literal: ArrayLiteral,
+    written: Option<&[ast::ArrayElement<ast::Word>]>,
 ) -> ArrayLiteral {
-    let mut stderr = params.stderr(shell);
+    let written = |index: usize| {
+        let word = written.and_then(|written| written.get(index));
+        word.map(ToString::to_string)
+    };
+    let refuse = |word: &str| {
+        shell.complain(params, None, format_args!("{word}: bad array subscript"));
+    };
     let has_keys = literal
         .0
         .first()
         .is_some_and(|element| element.key.is_some());
     let mut elements = Vec::with_capacity(literal.0.len());
     if has_keys {
-        for element in literal.0 {
+        for (index, element) in literal.0.into_iter().enumerate() {
             let value = &element.value;
-            let _ = match &element.key {
-                None => writeln!(
-                    stderr,
-                    "{name}: {value}: must use subscript when assigning associative array"
-                ),
+            match &element.key {
+                None => {
+                    let word = written(index).unwrap_or_else(|| std::format!("'{value}'"));
+                    shell.complain(
+                        params,
+                        None,
+                        format_args!(
+                            "{name}: {word}: must use subscript when assigning associative array"
+                        ),
+                    );
+                }
                 Some(key) if key.is_empty() => {
-                    writeln!(stderr, "['']='{value}': bad array subscript")
+                    let word = written(index).unwrap_or_else(|| std::format!("['']='{value}'"));
+                    refuse(&word);
                 }
-                Some(_) => {
-                    elements.push(element);
-                    Ok(())
-                }
-            };
+                Some(_) => elements.push(element),
+            }
         }
         return ArrayLiteral(elements);
     }
 
-    let mut texts = literal.0.into_iter().map(|element| element.to_string());
-    while let Some(key) = texts.next() {
-        let value = texts.next().unwrap_or_default();
+    let texts = literal.0.into_iter().map(|element| element.to_string());
+    let mut texts = texts.enumerate();
+    while let Some((index, key)) = texts.next() {
+        let value = texts.next().map(|(_, value)| value).unwrap_or_default();
         if key.is_empty() {
-            let _ = writeln!(stderr, "'': bad array subscript");
+            refuse(&written(index).unwrap_or_else(|| "''".to_owned()));
         } else {
             elements.push(ast::ArrayElement::new(Some(key), value));
         }
@@ -436,7 +532,8 @@ fn pair_up(
 }
 
 /// Evaluates the keys of the elements assigned to an indexed array. One that counts from the end
-/// counts from that of what's been assigned so far.
+/// counts from that of what's been assigned so far. Returns the elements before the first whose key
+/// can't be evaluated, and what's wrong with that one.
 ///
 /// # Arguments
 ///
@@ -449,7 +546,7 @@ fn number(
     params: &ExecutionParameters,
     literal: ArrayLiteral,
     last: Option<u64>,
-) -> Result<ArrayLiteral, error::Error> {
+) -> (ArrayLiteral, Option<error::Error>) {
     let end_of = |index: Option<u64>| index.map_or(0, |index| index.wrapping_add(1).cast_signed());
     let mut end = end_of(last);
     let mut next = end;
@@ -459,11 +556,17 @@ fn number(
             let index = if key.is_empty() || matches!(key.as_str(), "@" | "*") {
                 -1 - end
             } else {
-                evaluate_text(shell, key.clone())?.parse().unwrap_or(0)
+                match evaluate_text(shell, params, key.clone()) {
+                    Ok(index) => index.parse().unwrap_or(0),
+                    Err(error) => {
+                        let error = arithmetic::in_subscript(error);
+                        return (ArrayLiteral(elements), Some(error));
+                    }
+                }
             };
             next = if index < 0 { index + end } else { index };
             if next < 0 {
-                writeln!(params.stderr(shell), "{element}: bad array subscript")?;
+                shell.complain(params, None, format_args!("{element}: bad array subscript"));
                 next = end;
                 continue;
             }
@@ -475,40 +578,46 @@ fn number(
         next = next.wrapping_add(1);
         end = end.max(next);
     }
-    Ok(ArrayLiteral(elements))
+    (ArrayLiteral(elements), None)
 }
 
-/// Evaluates what's assigned to an integer variable, as bash does: any arithmetic expression.
+/// Evaluates the elements assigned to an array of integers. Returns those before the first that
+/// can't be, and what's wrong with that one.
 ///
 /// # Arguments
 ///
 /// * `shell` - The shell.
-/// * `value` - The value to assign.
-fn evaluate(
+/// * `params` - The parameters of the command that assigns.
+/// * `literal` - The elements.
+fn evaluate_elements(
     shell: &mut Shell<impl extensions::ShellExtensions>,
-    value: ShellValueLiteral,
-) -> Result<ShellValueLiteral, error::Error> {
-    Ok(match value {
-        ShellValueLiteral::Scalar(text) => ShellValueLiteral::Scalar(evaluate_text(shell, text)?),
-        ShellValueLiteral::Array(literal) => {
-            let mut elements = Vec::with_capacity(literal.0.len());
-            for element in literal.0 {
-                let value = evaluate_text(shell, element.value)?;
-                elements.push(ast::ArrayElement { value, ..element });
-            }
-            ShellValueLiteral::Array(ArrayLiteral(elements))
+    params: &ExecutionParameters,
+    literal: ArrayLiteral,
+) -> (ArrayLiteral, Option<error::Error>) {
+    let mut elements = Vec::with_capacity(literal.0.len());
+    for element in literal.0 {
+        match evaluate_text(shell, params, element.value) {
+            Ok(value) => elements.push(ast::ArrayElement {
+                key: element.key,
+                append: element.append,
+                value,
+            }),
+            Err(error) => return (ArrayLiteral(elements), Some(error)),
         }
-    })
+    }
+    (ArrayLiteral(elements), None)
 }
 
-/// Evaluates one value assigned to an integer variable.
+/// Evaluates one value assigned to an integer variable, as bash does: any arithmetic expression.
 ///
 /// # Arguments
 ///
 /// * `shell` - The shell.
+/// * `params` - The parameters of the command that assigns.
 /// * `text` - The value's text.
 fn evaluate_text(
     shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
     text: String,
 ) -> Result<String, error::Error> {
     let digits = text.strip_prefix('-').unwrap_or(&text);
@@ -522,8 +631,9 @@ fn evaluate_text(
 
     let expr = brush_parser::arithmetic::parse(&text)
         .map_err(|_err| arithmetic::EvalError::ParseError(text.clone()))?;
-    let value = arithmetic::Evaluatable::eval(&expr, shell).map_err(|err| err.within(&text))?;
-    Ok(value.to_string())
+    let value = arithmetic::Evaluatable::eval(&expr, shell);
+    shell.tell_of_misread_elements(params, None);
+    Ok(value.map_err(|err| err.within(&text))?.to_string())
 }
 
 /// Assigns a value to what a name stands for.
@@ -543,7 +653,7 @@ pub async fn assign(
     value: ShellValueLiteral,
 ) -> Result<(), error::Error> {
     let place = find(shell, params, name, subscript).await?;
-    assign_at(shell, params, place, value)
+    assign_at(shell, params, place, value).map_err(|error| error.about_element(name, subscript))
 }
 
 /// Assigns a value to what a word names (`x`, `a[1]`), as `read` and `getopts` are given one.
@@ -598,11 +708,11 @@ pub fn assign_at(
         }
 
         // An array can't be what it refers to: the variable becomes the array instead.
-        writeln!(
-            params.stderr(shell),
-            "warning: {}: removing nameref attribute",
-            place.name
-        )?;
+        shell.complain(
+            params,
+            None,
+            format_args!("warning: {}: removing nameref attribute", place.name),
+        );
         if let Some((_, var)) = shell.env_mut().get_own_mut(&place.name) {
             var.unset_treat_as_nameref();
         }
@@ -612,12 +722,13 @@ pub fn assign_at(
         &place.name,
         shell.env().get_using_policy(&place.name, place.lookup),
     );
-    let value = settle(shell, params, &target, value, false)?;
+    let Settled { value, failure } = settle(shell, params, &target, value, false)?;
+    let ending = failure.map_or(Ok(()), Err);
     if shell.assign_dynamic(&place, &value, false)? {
-        return Ok(());
+        return ending;
     }
 
-    match (place.key, value) {
+    let assigned = match (place.key, value) {
         (None, value) => shell.env_mut().update_or_add(
             place.name,
             value,
@@ -635,10 +746,61 @@ pub fn assign_at(
                 EnvironmentScope::Global,
             )
         }
-        (Some(_), ShellValueLiteral::Array(_)) => {
-            Err(error::ErrorKind::AssigningListToArrayMember.into())
-        }
+        (Some(key), ShellValueLiteral::Array(_)) => Err(list_to_member(&place.name, &key)),
+    };
+    assigned.and(ending)
+}
+
+/// Returns the error of a list that's assigned to an element of an array.
+///
+/// # Arguments
+///
+/// * `array` - The array's name.
+/// * `subscript` - The element's subscript.
+pub fn list_to_member(array: &str, subscript: &str) -> error::Error {
+    let element = std::format!("{array}[{subscript}]");
+    error::Error::from(error::ErrorKind::AssigningListToArrayMember(element)).abandoning_command()
+}
+
+/// Returns the elements of an indexed array, if whoever has many to assign can do so at once.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `place` - The place of the array, from [`find`].
+pub fn elements<'a>(
+    shell: &'a mut Shell<impl extensions::ShellExtensions>,
+    place: &Place,
+) -> Option<&'a mut Elements> {
+    if place.is_unbound {
+        return None;
     }
+    shell.env_mut().elements_at(&place.name, place.lookup)
+}
+
+/// Assigns a text to an element of an indexed array.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The parameters of the command that assigns.
+/// * `place` - The place of the array, from [`find`].
+/// * `index` - The index of the element.
+/// * `text` - The text.
+pub fn assign_element(
+    shell: &mut Shell<impl extensions::ShellExtensions>,
+    params: &ExecutionParameters,
+    place: &Place,
+    index: u64,
+    text: String,
+) -> Result<(), error::Error> {
+    if let Some(array) = elements(shell, place) {
+        array.insert(index, text);
+        return Ok(());
+    }
+    let mut place = place.clone();
+    place.key = Some(index.to_string());
+    assign_at(shell, params, place, ShellValueLiteral::Scalar(text))
 }
 
 impl<SE: extensions::ShellExtensions> Shell<SE> {
@@ -679,14 +841,16 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
                 if append {
                     let key = place.key.as_deref();
                     var.replace_value(getter(self));
-                    var.assign_at_index(key.unwrap_or("0").to_owned(), value, true)?;
+                    var.assign_at_index(key.unwrap_or("0").to_owned(), value, true)
+                        .map_err(|e| e.about(&place.name))?;
                     let appended = var.value().get_at(key.unwrap_or("0"), self)?;
                     value = appended.unwrap_or_default().into_owned();
                 }
                 setter(self, place.key.as_deref(), &value);
             }
             ShellValueLiteral::Array(_) if place.key.is_some() => {
-                return Err(error::ErrorKind::AssigningListToArrayMember.into());
+                let key = place.key.as_deref().unwrap_or_default();
+                return Err(list_to_member(&place.name, key));
             }
             ShellValueLiteral::Array(elements) => {
                 // Which elements get which keys is up to the kind of array it is.

@@ -3,7 +3,7 @@
     "version": "date (GNU coreutils) 9.12",
     "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/date",
     "locale": "C.UTF-8",
-    "commit": "54769513aaa1045b59e75d341dd6f36c5bf91d70"
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
   },
   "cases": [
     {
@@ -3346,6 +3346,12 @@
       "cmd": "export POSIXLY_CORRECT=1; date -u -d @0 +%Y -R",
       "stdout": "",
       "stderr": "date: extra operand ‘-R’\nTry 'date --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "date -r a:b",
+      "stdout": "",
+      "stderr": "date: 'a:b': No such file or directory\n",
       "status": 1
     }
   ]

@@ -31,7 +31,7 @@ pub(crate) async fn expand_prompt(
                     | PromptPiece::AsciiCharacter(_)
             );
 
-        let formatted_piece = format_prompt_piece(shell, piece)?;
+        let formatted_piece = format_prompt_piece(shell, piece);
 
         if apply_quoting {
             formatted_prompt.push_str(
@@ -68,8 +68,8 @@ fn parse_prompt(
 fn format_prompt_piece(
     shell: &Shell<impl extensions::ShellExtensions>,
     piece: brush_parser::prompt::PromptPiece,
-) -> Result<String, error::Error> {
-    let formatted = match piece {
+) -> String {
+    match piece {
         brush_parser::prompt::PromptPiece::EscapedSequence(s) => s,
         brush_parser::prompt::PromptPiece::Literal(l) => l,
         brush_parser::prompt::PromptPiece::AsciiCharacter(c) => {
@@ -85,7 +85,10 @@ fn format_prompt_piece(
             // It's of the command that is yet to come.
             (shell.history().count() + 1).to_string()
         }
-        brush_parser::prompt::PromptPiece::CurrentUser => users::get_current_username()?,
+        brush_parser::prompt::PromptPiece::CurrentUser => {
+            // As bash says it where the system has no name for the user, as in many containers.
+            users::get_current_username().unwrap_or_else(|_| "I have no name!".to_owned())
+        }
         brush_parser::prompt::PromptPiece::CurrentWorkingDirectory {
             tilde_replaced,
             basename,
@@ -123,7 +126,7 @@ fn format_prompt_piece(
                 .to_string_lossy()
                 .to_string();
             if only_up_to_first_dot && let Some((first, _)) = hn.split_once('.') {
-                return Ok(first.to_owned());
+                return first.to_owned();
             }
             hn
         }
@@ -165,9 +168,7 @@ fn format_prompt_piece(
             &shell.time_zone(),
             &time_fmt,
         ),
-    };
-
-    Ok(formatted)
+    }
 }
 
 fn format_current_working_directory(

@@ -176,6 +176,10 @@ pub struct Frame {
     /// The line that the shell says the currently executing command is on, which need not be the
     /// one it starts on; see [`brush_parser::ast::SourceLocation::line`].
     pub line: Option<usize>,
+    /// The line that the shell goes by between simple commands: that of the loop or `case` around
+    /// them, or of the function's body, or else the last one read. Bash tells it of what a signal
+    /// ended.
+    pub line_around: Option<usize>,
     /// Positional arguments (not including $0). May not be present for all frames.
     pub args: Vec<String>,
     /// Optionally, indicates an additional line offset within the current source context.
@@ -258,6 +262,11 @@ impl Frame {
         self.line.map(|line| self.line_in_source(line))
     }
 
+    /// Returns the number of the line that the shell goes by between simple commands.
+    pub fn line_around(&self) -> Option<usize> {
+        self.line_around.map(|line| self.line_in_source(line))
+    }
+
     /// Returns the number that a line of what the frame runs has in its source.
     ///
     /// # Arguments
@@ -329,6 +338,7 @@ impl std::fmt::Display for FormatCallStack<'_> {
 pub(crate) struct OuterText {
     current: Option<Arc<crate::SourcePosition>>,
     line: Option<usize>,
+    line_around: Option<usize>,
     line_offset: usize,
 }
 
@@ -342,6 +352,13 @@ pub struct CallStack {
     script_source_depth: usize,
     /// How many texts of commands (e.g., what `eval` is given) are being run in one another.
     text_depth: usize,
+    /// How many traps' handlers are being run in one another, also by the shells that this one is a
+    /// subshell of.
+    handler_depth: usize,
+    /// What [`Self::nesting`] was where the shell became a subshell of another.
+    parent_nesting: Option<usize>,
+    /// What the depths came to when the `EXIT` trap began, and what is to be shown for that.
+    at_exit: Option<(usize, usize)>,
     active_trap_signals: HashSet<traps::TrapSignal>,
     trap_delivery_suppress_count: usize,
 }
@@ -455,6 +472,10 @@ impl CallStack {
 
         if let FrameType::TrapHandler(signal) = &frame.frame_type {
             self.active_trap_signals.remove(signal);
+            self.handler_depth = self.handler_depth.saturating_sub(1);
+            if *signal == traps::TrapSignal::Exit {
+                self.at_exit = None;
+            }
         }
 
         Some(Arc::unwrap_or_clone(frame))
@@ -512,6 +533,7 @@ impl CallStack {
         let outer = OuterText {
             current: frame.current.clone(),
             line: frame.line,
+            line_around: frame.line_around,
             line_offset: frame.current_line_offset,
         };
         let start = frame.current.as_ref().map(|position| position.line);
@@ -532,6 +554,7 @@ impl CallStack {
         {
             frame.current = outer.current;
             frame.line = outer.line;
+            frame.line_around = outer.line_around;
             frame.current_line_offset = outer.line_offset;
         }
     }
@@ -563,6 +586,16 @@ impl CallStack {
             frame.current = position;
             frame.line = line;
         }
+    }
+
+    /// Has the current frame go by a line between simple commands, and returns the one it went by.
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line's number in what the frame runs.
+    pub(crate) fn go_by_line(&mut self, line: Option<usize>) -> Option<usize> {
+        let frame = self.current_frame_mut()?;
+        std::mem::replace(&mut frame.line_around, line)
     }
 
     /// Iterates through the functions and scripts being run, the innermost first. What a command
@@ -602,13 +635,23 @@ impl CallStack {
         self.place_of_line(self.current_frame()?.line?)
     }
 
+    /// Returns the number that a line of what runs has in the file or text that it comes from.
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line's number in what runs.
+    pub fn line_in_source(&self, line: usize) -> usize {
+        self.current_frame()
+            .map_or(line, |frame| frame.line_in_source(line))
+    }
+
     /// Returns the script file whose text runs, as [`Self::place_in_file`] does, and the number
     /// that a line of what runs has in it.
     ///
     /// # Arguments
     ///
     /// * `line` - The line's number in what runs.
-    pub(crate) fn place_of_line(&self, line: usize) -> Option<(&str, usize)> {
+    pub fn place_of_line(&self, line: usize) -> Option<(&str, usize)> {
         let line = self.current_frame()?.line_in_source(line);
         let source = self.iter().find_map(|frame| match &frame.frame_type {
             FrameType::Function(call) => Some(&*call.function.source().source)
@@ -653,6 +696,7 @@ impl CallStack {
             },
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
 
@@ -695,10 +739,27 @@ impl CallStack {
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
 
         self.active_trap_signals.insert(signal);
+        self.handler_depth += 1;
+        if signal == traps::TrapSignal::Exit {
+            // The shell has left all that it was in.
+            let shown = self.parent_nesting.map_or(0, |nesting| nesting + 1);
+            self.at_exit = Some((self.depths(), shown));
+        }
+    }
+
+    /// Notes that the shell is no subshell of another.
+    pub(crate) const fn stand_alone(&mut self) {
+        self.parent_nesting = None;
+    }
+
+    /// Notes that the shell is a subshell from here on.
+    pub(crate) fn go_apart(&mut self) {
+        self.parent_nesting = Some(self.nesting());
     }
 
     /// Pushes a new eval frame onto the stack.
@@ -712,6 +773,7 @@ impl CallStack {
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
     }
@@ -727,6 +789,7 @@ impl CallStack {
             parameters: Parameters::Outer,
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
     }
@@ -742,6 +805,7 @@ impl CallStack {
             source_info: crate::SourceInfo::from(STANDARD_INPUT),
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: None,
             entry: None, // TODO(source-info): fill this out
         }));
     }
@@ -775,6 +839,11 @@ impl CallStack {
             entry: function.definition().location().map(|span| span.start),
             current: None, // TODO(source-info): fill this out
             line: None,
+            line_around: function
+                .definition()
+                .body
+                .location()
+                .map(|span| span.start.line),
             current_line_offset: 0,
             outer_options: None,
             parameters: Parameters::Own,
@@ -825,6 +894,26 @@ impl CallStack {
     /// Returns how many texts of commands are being run in one another.
     pub(crate) const fn text_depth(&self) -> usize {
         self.text_depth
+    }
+
+    /// Returns how many texts of any kind are being run in one another: those of commands and
+    /// substitutions, sourced files and traps' handlers. `set -x` shows it.
+    pub(crate) fn nesting(&self) -> usize {
+        self.at_exit.map_or_else(
+            || self.depths(),
+            |(depths, shown)| shown + self.depths().saturating_sub(depths),
+        )
+    }
+
+    /// Returns how many texts, sourced files and handlers the shell is in, in one another.
+    const fn depths(&self) -> usize {
+        self.text_depth + self.script_source_depth + self.handler_depth
+    }
+
+    /// Returns whether what runs is a text within another, as what `eval` runs, a sourced file or a
+    /// trap's handler is.
+    pub(crate) fn is_in_text(&self) -> bool {
+        self.text_depth > 0 || self.in_sourced_script() || self.is_in_trap_handler()
     }
 
     /// Returns whether the given trap signal is currently being handled

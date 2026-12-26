@@ -16,7 +16,7 @@ pub(crate) struct ReturnCommand {
 brush_winnow_args_adapter::impl_parse_args!(
     ReturnCommand,
     parse = |invocation| Ok(Self {
-        args: numeric::args(invocation)
+        args: numeric::args::<Self>(invocation)?
     })
 );
 
@@ -36,7 +36,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ReturnCommand {
 
         let command = &context.command_name;
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "{command}: can only `return' from a function or sourced script"
         )?;
         builtins::misused(&context)

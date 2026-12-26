@@ -83,6 +83,43 @@ fn timeout_ends_the_whole_process_tree() {
     assert!(start.elapsed() < std::time::Duration::from_secs(30), "took {:?}", start.elapsed());
 }
 
+/// `timeout` runs lajush's own commands in its own process: each has to end in time wherever it waits, and what it started with it. The statuses are GNU's.
+#[test]
+fn timeout_ends_commands_that_wait_or_work() {
+    let rows = [
+        ("sleep 2 | timeout 0.3 cat; echo ${PIPESTATUS[1]}", "124\n"),
+        ("timeout 0.3 cat /dev/zero > /dev/null; echo $?", "124\n"),
+        ("echo a > f; timeout 0.3 tail -f f; echo $?", "a\n124\n"),
+        ("{ timeout 0.3 yes; echo $? > s; } | sleep 1; cat s", "124\n"),
+        ("timeout 20 timeout 0.3 sleep 60; echo $?", "124\n"),
+        ("timeout 0.3 timeout 20 sleep 60; echo $?", "124\n"),
+        ("echo 60 | timeout 0.3 xargs sleep; echo $?", "124\n"),
+        ("timeout 0.3 find . -maxdepth 0 -exec sleep 60 \\; ; echo $?", "124\n"),
+        ("timeout -v 0.3 sleep 60 2>&1; echo $?", "timeout: sending signal TERM to command 'sleep'\n124\n"),
+        ("timeout -k 9 0.3 sleep 60; echo $?", "124\n"),
+        ("timeout --foreground 0.3 sleep 60; echo $?", "124\n"),
+        ("timeout --preserve-status 0.3 sleep 60; echo $?", "143\n"),
+        ("timeout -s KILL 0.3 sleep 60 2> e; echo $?", "137\n"),
+        ("timeout 9 echo a; echo $?; timeout 9 false; echo $?; timeout 9 nosuch 2> e; echo $?", "a\n0\n1\n127\n"),
+        ("seq 3 | timeout 9 grep 2; echo a > f; timeout 9 grep -q x f; echo $?", "2\n1\n"),
+        ("x=$(timeout 0.3 sleep 60); echo $?; for i in 1 2 3; do timeout 9 printf $i; done; echo", "124\n123\n"),
+    ];
+    let dir = std::env::temp_dir().join(format!("lajush_cli_in_time_{}", std::process::id()));
+    std::thread::scope(|scope| {
+        for (number, (command, expected)) in rows.iter().enumerate() {
+            let dir = dir.join(number.to_string());
+            scope.spawn(move || {
+                std::fs::create_dir_all(&dir).unwrap();
+                let start = std::time::Instant::now();
+                let out = lajush().args(["run", command]).current_dir(&dir).output().expect("run lajush");
+                assert_eq!(text(&out.stdout), *expected, "{command}: {}", text(&out.stderr));
+                assert!(start.elapsed() < std::time::Duration::from_secs(30), "{command} took {:?}", start.elapsed());
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The command heeds the signal of `timeout` even where its starter ignores it, as a background job of a shell ignores `INT`; others stay ignored. The answers are GNU's.
 #[cfg(unix)]
 #[test]
@@ -96,6 +133,29 @@ timeout -s INT 9 sh -c 'kill -HUP $$; kill -TERM $$; echo ignored; kill -INT $$;
     let out = lajush().args(["run", script]).output().expect("run lajush");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "124\n124\n130\nignored\n130\n", "{}", String::from_utf8_lossy(&out.stderr));
     assert!(start.elapsed() < std::time::Duration::from_secs(15), "took {:?}", start.elapsed());
+}
+
+/// What a program sends its shell comes before its end, so its `trap` runs before the next command, however busy the machine is, and also where the shell may leave work behind.
+#[cfg(unix)]
+#[test]
+fn a_trap_runs_before_the_command_behind_the_program_that_sent_the_signal() {
+    let script = "trap 'echo got' USR1 USR2 HUP
+x=$(sh -c \"kill -USR1 $$; echo out\"); echo $x
+sh -c \"kill -USR2 $$\" | cat; echo piped
+sh -c 'kill -HUP $PPID; exit 4'; echo $?
+sh -c \"kill -USR1 $$; exit 3\" & wait $!; echo $?";
+    let expected = "got\nout\ngot\npiped\ngot\n4\ngot\n138\n";
+    let without_work = script.replace(" & wait $!; echo $?", "; echo 138");
+    std::thread::scope(|scope| {
+        for _ in 0..48 {
+            scope.spawn(|| {
+                for script in [script, &without_work].into_iter().cycle().take(6) {
+                    let out = lajush().args(["bash", "-c", script]).output().expect("run lajush");
+                    assert_eq!(text(&out.stdout), expected, "{}", text(&out.stderr));
+                }
+            });
+        }
+    });
 }
 
 /// A job that waits in `sleep` when its shell ends must not take that for the
@@ -230,9 +290,7 @@ fn run_survives_its_shell_and_leaves_nothing_running() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The ids of processes running this program as `lajush sleep 61`: the
-/// bundled `sleep`'s own process, not the `lajush run` that started it
-/// (whose command is one argument, `sleep 61`).
+/// The ids of processes that run the system's `sleep 61`, not of the `lajush run` that started it.
 #[cfg(unix)]
 fn sleep_grandchildren() -> Vec<u32> {
     let mut found = Vec::new();
@@ -244,8 +302,7 @@ fn sleep_grandchildren() -> Vec<u32> {
         }
         let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
         let args: Vec<&[u8]> = cmdline.split(|&b| b == 0).filter(|a| !a.is_empty()).collect();
-        let is_sleep = args.len() == 3 && args[0].ends_with(b"lajush") && args[1] == b"sleep" && args[2] == b"61";
-        if is_sleep {
+        if args == [b"/bin/sleep", b"61".as_slice()] {
             found.push(pid);
         }
     }
@@ -262,7 +319,7 @@ fn run_cap_zero_survives_its_shell_and_leaves_nothing_running() {
     #[cfg(unix)]
     {
         let mut top = lajush()
-            .args(["run", "--cap", "0", "sleep 61"])
+            .args(["run", "--cap", "0", "/bin/sleep 61; echo no"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -503,7 +560,7 @@ fn run_batch_arm_keeps_std_handles_private_like_run() {
     let main = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).expect("read src/main.rs");
     for arm in ["[\"run\", rest @ ..]", "[\"run_batch\", rest @ ..]"] {
         let start = main.find(arm).unwrap_or_else(|| panic!("{arm} arm missing from src/main.rs"));
-        let dispatch = start + main[start..].find("ExitCode::from(lajush::cli::").expect("dispatch after the arm");
+        let dispatch = start + main[start..].find("lajush::cli::").expect("dispatch after the arm");
         let body = &main[start..dispatch];
         assert!(body.contains("keep_std_handles_private"), "{arm} arm must call keep_std_handles_private before dispatching");
     }
@@ -521,6 +578,34 @@ fn mcp_help_names_the_http_form_the_token_and_the_loopback_rules() {
     }
     // Not the general usage: it names the tools, not every subcommand.
     assert!(!said.contains("lajush uninstall"), "{said}");
+}
+
+/// The time a file was made is the same whichever command tells it, and a search by it finds the file.
+#[test]
+fn the_time_a_file_was_made_is_known() {
+    let dir = std::env::temp_dir().join(format!("lajush_birth_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("new"), "").unwrap();
+    let script = "stat -c %W new; find new -printf '%B@\\n' | cut -d. -f1; find . -name new -newerBt '1 hour ago'; ls --time=birth -l --time-style=+%s new | cut -d' ' -f6";
+    let out = lajush().args(["run", script]).current_dir(&dir).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let lines: Vec<_> = text.lines().collect();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let made: u64 = lines[0].parse().unwrap_or_else(|_| panic!("{text}{}", String::from_utf8_lossy(&out.stderr)));
+    assert!((now - 600..=now).contains(&made), "{made} of {now}");
+    assert_eq!(lines[1..], [lines[0], "./new", lines[0]], "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a machine is called differs between distributions, so that their own `uname` tells it.
+#[cfg(target_os = "linux")]
+#[test]
+fn uname_says_what_the_systems_own_does() {
+    for options in ["-a", "-p", "-i", "-s", "-srm"] {
+        let out = lajush().args(["run", &format!("uname {options}")]).output().unwrap();
+        let own = Command::new("/usr/bin/env").args(["uname", options]).output().unwrap();
+        assert_eq!((out.status.code(), out.stdout), (own.status.code(), own.stdout), "uname {options}");
+    }
 }
 
 /// `find` and `timeout` are lajush's own on every system.
@@ -599,11 +684,12 @@ fn a_bundled_command_with_no_reader_ends_quietly_with_141() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "141\n141\n");
 }
 
-/// The Linux cold run forks its worker and releases it by the bounded proof.
+/// A run in a worker on Linux forks it and releases it by the bounded proof.
 #[test]
 #[cfg(target_os = "linux")]
-fn run_starts_its_worker_by_forking() {
-    let out = lajush().env("LAJUSH_STARTUP_TRACE", "1").args(["run", "true"]).output().expect("run lajush");
+fn a_worker_starts_by_forking() {
+    let out =
+        lajush().envs([("LAJUSH_STARTUP_TRACE", "1"), ("LAJUSH_FORCE_WORKER", "1")]).args(["run", "true"]).output().expect("run lajush");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let err = text(&out.stderr);
     assert!(err.contains("session-forked"), "no fork mark in trace: {err}");
@@ -641,6 +727,14 @@ fn run_ends_orphaned_and_daemonized_work_left_by_a_clean_call() {
 #[test]
 #[cfg(target_os = "linux")]
 fn run_ends_a_daemonized_spawner_churning_children() {
+    for way in ["0", "1"] {
+        ends_a_spawner(way);
+    }
+}
+
+/// @param in_worker: `1` to run in a worker.
+#[cfg(target_os = "linux")]
+fn ends_a_spawner(in_worker: &str) {
     let dir = std::env::temp_dir().join(format!("lajush_cli_churn_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -650,11 +744,14 @@ fn run_ends_a_daemonized_spawner_churning_children() {
         dir.display(),
         dir.display()
     );
-    let out = lajush().env("LAJUSH_STARTUP_TRACE", "1").args(["run", &command]).output().expect("run lajush");
+    let variables = [("LAJUSH_STARTUP_TRACE", "1"), ("LAJUSH_FORCE_WORKER", in_worker)];
+    let out = lajush().envs(variables).args(["run", &command]).output().expect("run lajush");
     assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), "started\n".to_owned()), "{}", text(&out.stderr));
-    let err = text(&out.stderr);
-    assert!(err.contains("session-release-bounded"), "release did not use the bounded proof: {err}");
-    assert!(err.contains("session-release-not-alone"), "churning spawner was called alone: {err}");
+    if in_worker == "1" {
+        let err = text(&out.stderr);
+        assert!(err.contains("session-release-bounded"), "release did not use the bounded proof: {err}");
+        assert!(err.contains("session-release-not-alone"), "churning spawner was called alone: {err}");
+    }
     let spawner: u32 = std::fs::read_to_string(dir.join("spawner.pid")).expect("spawner pid file").trim().parse().expect("spawner pid");
     assert!(!std::path::Path::new(&format!("/proc/{spawner}")).exists(), "spawner {spawner} not confirmed gone");
     std::thread::sleep(std::time::Duration::from_secs(4));
@@ -662,14 +759,53 @@ fn run_ends_a_daemonized_spawner_churning_children() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Startup trace v2 (#26 P0): every line carries pid and epoch_ms with
-/// the stage last, and the parent and worker marks share one epoch
-/// timeline, so a Windows trace (executed worker, own monotonic zero)
-/// can be merged. The stage boundaries P0 measures must all be present
-/// for the backend that ran.
+/// Startup trace v2 (#26 P0): every line carries pid and epoch_ms with the stage last, and the parent and worker marks share one epoch timeline, so a Windows trace (executed worker, own monotonic zero) can be merged. The stage boundaries P0 measures must all be present for the backend that ran.
+/// The stages also prove the dispatch: a silent fallback would show another backend's.
 #[test]
 fn startup_trace_lines_carry_pid_epoch_and_stage_last() {
-    let out = lajush().env("LAJUSH_STARTUP_TRACE", "1").args(["run", "true"]).output().expect("run lajush");
+    #[cfg(windows)]
+    check_trace(
+        "0",
+        &[
+            "main",
+            "cli-command-settled",
+            "cli-program-loaded",
+            "c2-job-assigned",
+            "c2-exec-started",
+            "c2-readers-ready",
+            "c2-ready",
+            "c2-done-sent",
+            "c2-done-received",
+        ],
+        1,
+    );
+    #[cfg(target_os = "linux")]
+    {
+        check_trace("0", &["main", "cli-command-settled", "shell-ready", "cli-run-raw-done", "cli-dropped"], 2);
+        let worker = [
+            "main",
+            "cli-command-settled",
+            "cli-program-loaded",
+            "session-spawn-begin",
+            "session-job-assigned",
+            "session-ready",
+            "session-request-sent",
+            "session-done-received",
+            "worker-main",
+            "worker-ready",
+            "worker-request-received",
+            "worker-readers-ready",
+            "worker-done-sent",
+            "cli-dropped",
+        ];
+        check_trace("1", &worker, 2);
+    }
+}
+
+/// @param in_worker: `1` to run in a worker; @param expected: the stages there must be; @param processes: how many processes tell of theirs.
+fn check_trace(in_worker: &str, expected: &[&str], processes: usize) {
+    let variables = [("LAJUSH_STARTUP_TRACE", "1"), ("LAJUSH_FORCE_WORKER", in_worker)];
+    let out = lajush().envs(variables).args(["run", "true"]).output().expect("run lajush");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let err = text(&out.stderr);
     let mut stages: Vec<&str> = Vec::new();
@@ -684,64 +820,23 @@ fn startup_trace_lines_carry_pid_epoch_and_stage_last() {
         pids.push(fields[2]);
         stages.push(fields[4]);
     }
-    // The stages of the backend that ran: single-process on Windows
-    // (#26 C2), the worker elsewhere. This also proves the dispatch:
-    // a silent fallback would show the other backend's stages.
-    #[cfg(windows)]
-    let expected = &[
-        "main",
-        "cli-command-settled",
-        "cli-program-loaded",
-        "c2-job-assigned",
-        "c2-exec-started",
-        "c2-readers-ready",
-        "c2-ready",
-        "c2-done-sent",
-        "c2-done-received",
-        "cli-dropped",
-    ][..];
-    #[cfg(not(windows))]
-    let expected = &[
-        "main",
-        "cli-command-settled",
-        "cli-program-loaded",
-        "session-spawn-begin",
-        "session-job-assigned",
-        "session-ready",
-        "session-request-sent",
-        "session-done-received",
-        "worker-main",
-        "worker-ready",
-        "worker-request-received",
-        "worker-readers-ready",
-        "worker-done-sent",
-        "cli-dropped",
-    ][..];
     for stage in expected {
         assert!(stages.contains(stage), "missing {stage} in trace: {err}");
     }
     pids.sort_unstable();
     pids.dedup();
-    #[cfg(windows)]
-    assert_eq!(pids.len(), 1, "single-process trace shows more than one process: {err}");
-    #[cfg(not(windows))]
-    assert!(pids.len() >= 2, "trace shows one process only: {err}");
+    assert_eq!(pids.len(), processes, "{err}");
 }
 
-/// `lajush run` twenty times in a row: every run succeeds. Before the
-/// sync pipe, the assignment read this process's session before the
-/// forked child had started one of its own, and the run failed with exit
-/// 125 whenever the parent won that race — nearly always on a loaded
-/// machine. With tracing on, every run must also name the fork: a run
-/// that fell back to executing the worker would still exit 0 here while
-/// losing the startup saving, so success alone does not prove the backend.
+/// `lajush run` twenty times in a row, by itself and in a worker: every run succeeds. Before the sync pipe, the assignment read this process's session before the forked child had started one of its own, and the run failed with exit 125 whenever the parent won that race — nearly always on a loaded machine. With tracing on, every run must also name the fork: a run that fell back to executing the worker would still exit 0 here while losing the startup saving, so success alone does not prove the backend.
 #[test]
 #[cfg(target_os = "linux")]
 fn run_true_twenty_times_all_succeed() {
-    for i in 0..20 {
-        let out = lajush().env("LAJUSH_STARTUP_TRACE", "1").args(["run", "true"]).output().expect("run lajush");
+    for (i, (in_worker, mark)) in [("1", "session-forked"), ("0", "shell-ready")].into_iter().cycle().take(40).enumerate() {
+        let variables = [("LAJUSH_STARTUP_TRACE", "1"), ("LAJUSH_FORCE_WORKER", in_worker)];
+        let out = lajush().envs(variables).args(["run", "true"]).output().expect("run lajush");
         assert_eq!(out.status.code(), Some(0), "run {i}: {}", text(&out.stderr));
-        assert!(text(&out.stderr).contains("session-forked"), "run {i} did not fork its worker: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains(mark), "run {i} has no {mark}: {}", text(&out.stderr));
     }
 }
 

@@ -36,7 +36,7 @@ pub(crate) fn main(config: &Config) -> u8 {
     let mut client = Client {
         name,
         ready: config.ready,
-        hello: serde_json::json!({"lajush": "hello", "cwd": cwd, "max_calls": config.max_calls}).to_string(),
+        hello: serde_json::json!({"lajush": "hello", "cwd": cwd, "max_calls": config.max_calls()}).to_string(),
         said: Start::default(),
         shared: Shared::default(),
         input: None,
@@ -80,15 +80,16 @@ impl Client {
 
     /// Passes one of the client's lines on, to a new core if the last one has ended. @param line: the line.
     fn pass(&mut self, line: &[u8]) {
-        let (method, id) = self.said.hear(line, &self.shared);
+        let message: Option<serde_json::Value> = serde_json::from_slice(line).ok();
+        let (method, id) = self.said.hear(line, message.as_ref(), &self.shared);
         if lock(&self.shared).current.is_none()
-            && let Err(e) = self.connect(method.as_deref() == Some("initialize"))
+            && let Err(e) = self.connect(method == Some("initialize"))
         {
             eprintln!("lajush: cannot reach the shared core at {}: {e}", self.name);
         }
         let mut state = lock(&self.shared);
         if let Some(id) = id {
-            state.pending.insert(id, method.as_deref() == Some("tools/call"));
+            state.pending.insert(id, method == Some("tools/call"));
         }
         if state.current.is_none() {
             state.answer_all(super::NO_CORE);

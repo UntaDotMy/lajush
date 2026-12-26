@@ -49,7 +49,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UnsetCommand {
     ) -> Result<brush_core::ExecutionResult, Self::Error> {
         if self.name_interpretation.shell_functions && self.name_interpretation.shell_variables {
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{}: cannot simultaneously unset a function and a variable",
                 context.command_name
             )?;
@@ -65,9 +65,16 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UnsetCommand {
             if is_variable && !env::valid_reference_target(name) {
                 let command = &context.command_name;
                 writeln!(
-                    context.stderr(),
+                    context.complaint(),
                     "{command}: `{name}': not a valid identifier"
                 )?;
+                result = ExecutionResult::general_error();
+                continue;
+            }
+
+            if (unspecified || is_variable) && OF_THE_CALL_STACK.contains(&name.as_str()) {
+                let command = &context.command_name;
+                writeln!(context.complaint(), "{command}: {name}: cannot unset")?;
                 result = ExecutionResult::general_error();
                 continue;
             }
@@ -97,6 +104,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UnsetCommand {
                     match unset {
                         Ok(true) => continue,
                         Ok(false) => (),
+                        Err(error) if error.abandons_command() => return Err(error),
                         // One that can't be unset (a readonly one, say) doesn't stop the rest.
                         Err(error) => {
                             refuse(&context, &error)?;
@@ -121,6 +129,9 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UnsetCommand {
     }
 }
 
+/// The variables that show the calls the shell is in, and can't be unset.
+const OF_THE_CALL_STACK: [&str; 4] = ["BASH_SOURCE", "BASH_LINENO", "BASH_ARGV", "BASH_ARGC"];
+
 /// Says why something can't be unset.
 ///
 /// # Arguments
@@ -132,7 +143,7 @@ fn refuse(
     error: &brush_core::Error,
 ) -> Result<(), brush_core::Error> {
     let command = &context.command_name;
-    let mut stderr = context.stderr();
+    let mut stderr = context.complaint();
     match error.kind() {
         ErrorKind::ReadonlyVariable(name) => {
             writeln!(stderr, "{command}: {name}: cannot unset: readonly variable")?;
@@ -256,5 +267,10 @@ async fn unset_element(
     shell
         .env_mut()
         .unset_index(&name, &key)
-        .map_err(|err| err.about(&name))
+        .map_err(|error| match error.kind() {
+            ErrorKind::ArrayIndexOutOfRange(_) => {
+                ErrorKind::Declaration(format!("[{subscript}]: bad array subscript")).into()
+            }
+            _ => error,
+        })
 }

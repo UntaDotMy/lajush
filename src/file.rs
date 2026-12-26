@@ -1,23 +1,22 @@
-//! `file`: names what each operand holds, in the words `file` (libmagic 5)
-//! uses for the kinds agents meet: folders, empty files, text (ASCII, UTF-8,
-//! UTF-16, with its line ends), scripts, and common binary formats (PNG,
-//! JPEG, GIF, PDF, ZIP, gzip, PE and ELF programs). Anything else is
-//! `data`. `-b` leaves the name out, `-i` gives a MIME type, `-L` follows
-//! links.
+//! `file`: names what each operand holds. Folders, links, devices, empty files and ELF programs are told here in the words of `file` 5.45; for what the
+//! content of any other file tells, the system's `file` with its thousands of patterns is asked, and where there is none, this has its words for the kinds most often met.
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::builtin_io::{About, BROKEN_PIPE_STATUS, os_error_text};
 use crate::tool::{Io, broken_pipe, tool, unknown_option};
 
-tool!(File, "file", "determine file type", run);
+mod elf;
+mod others;
+mod packed;
+mod text;
+
+tool!(FileKind, "file", "determine file type", run);
 
 /// The most a type check reads.
 const SAMPLE: usize = 1024 * 1024;
-
-/// A line longer than this makes text "with very long lines".
-const LONG_LINE: usize = 300;
 
 /// Runs `file`; returns the status.
 /// @param io: the command's streams. @param args: the command line.
@@ -42,11 +41,17 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
                 follow |= a.contains('L');
             }
             _ => {
+                if io.leave_to_system() {
+                    return 1;
+                }
                 return io.refuse(1, &format!("file: {}", unknown_option(a, "biLh")));
             }
         }
     }
     if names.is_empty() {
+        if io.leave_to_system() {
+            return 1;
+        }
         let _ = writeln!(
             io.err,
             "Usage: file [-bchikLlNnprsSvzZ0] [--apple] [--extension] [--mime-encoding]\n            [--mime-type] [-e <testname>] [-F <separator>]  [-f <namefile>]\n            [-m <magicfiles>] [-P <parameter=value>] [--exclude-quiet]\n            <file> ..."
@@ -54,13 +59,28 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
         return 1;
     }
     let widest = names.iter().map(|n| width(n)).max().unwrap_or(0);
-    for name in names {
-        let mut kind = if name == "-" {
+    // @param io: the command's streams. @param name: a file. @returns where it is.
+    let path = |io: &Io, name: &str| if follow { io.followed(name) } else { io.path(name) };
+    let mut known: Vec<Option<String>> =
+        names.iter().map(|name| if *name == "-" { None } else { classify(&path(io, name), name, follow, mime, false) }).collect();
+    if known.contains(&None)
+        && let Some(program) = io.system_program()
+    {
+        let options = [("-i", mime), ("-L", follow)].into_iter().filter_map(|(option, is_given)| is_given.then_some(option));
+        let is_shared = !names.contains(&"-") && known.iter().flatten().count() > 0;
+        if !(is_shared && others::ask(io, &program, options.collect(), &names, &mut known)) && io.leave_to_system() {
+            return 1;
+        }
+    }
+    for (name, known) in names.into_iter().zip(known) {
+        let mut kind = if let Some(kind) = known {
+            kind
+        } else if name == "-" {
             let mut bytes = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(io.stdin(), SAMPLE as u64), &mut bytes);
-            describe(&bytes, mime)
+            let _ = io.stdin().take(SAMPLE as u64).read_to_end(&mut bytes);
+            describe(&bytes, None, mime)
         } else {
-            classify(&if follow { io.followed(name) } else { io.path(name) }, name, follow, mime)
+            classify(&path(io, name), name, follow, mime, true).unwrap_or_default()
         };
         if type_only && let Some(at) = kind.find("; charset=") {
             kind.truncate(at);
@@ -84,40 +104,53 @@ fn width(name: &str) -> usize {
     unicode_width::UnicodeWidthStr::width(name)
 }
 
-/// What `file` says of a file.
-/// @param path: where it is. @param name: as it was given. @param follow: whether to look through a link. @param mime: whether to give the MIME type.
-fn classify(path: &Path, name: &str, follow: bool, mime: bool) -> String {
+/// What `file` says of a file. @param path: where it is. @param name: as it was given. @param follow: whether to look through a link. @param mime: whether to give the MIME type. @param is_told: whether to go by the content of any file. @returns nothing where that would be needed.
+fn classify(path: &Path, name: &str, follow: bool, mime: bool, is_told: bool) -> Option<String> {
     let meta = if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) };
     let meta = match meta.about(path) {
         Ok(m) => m,
-        Err(e) => return format!("cannot open `{name}' ({})", os_error_text(&e)),
+        Err(e) => return Some(format!("cannot open `{name}' ({})", os_error_text(&e))),
     };
     if meta.file_type().is_symlink() {
         let target = crate::builtin_io::link_text(path).unwrap_or_default();
-        return match (path.exists(), mime) {
+        return Some(match (path.exists(), mime) {
             (true, true) => "inode/symlink; charset=binary".into(),
             (true, false) => format!("symbolic link to {target}"),
             (false, true) => "inode/symlink".into(),
             (false, false) => format!("broken symbolic link to {target}"),
-        };
+        });
     }
     let bits = if mime { String::new() } else { mode_words(&meta) };
     if meta.is_dir() {
-        return if mime { "inode/directory; charset=binary".into() } else { format!("{bits}directory") };
+        return Some(if mime { "inode/directory; charset=binary".into() } else { format!("{bits}directory") });
     }
     if let Some((words, mime_type)) = special(&meta) {
-        return if mime { format!("inode/{mime_type}; charset=binary") } else { format!("{bits}{words}") };
+        return Some(if mime { format!("inode/{mime_type}; charset=binary") } else { format!("{bits}{words}") });
+    }
+    let bits = bits.strip_suffix(", ").map(|bits| format!("{bits} ")).unwrap_or_default();
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(_) if !is_told => return None,
+        Err(e) => return Some(format!("cannot open `{name}' ({})", os_error_text(&e))),
+    };
+    if meta.len() > 0
+        && let Some((words, mime_type)) = elf::kind(&mut file)
+    {
+        return Some(if mime { format!("{mime_type}; charset=binary") } else { bits + &words });
+    }
+    if !is_told && (meta.len() > 0 || ["/proc", "/sys"].iter().any(|kernel| path.starts_with(kernel))) {
+        return None;
     }
     let mut bytes = Vec::new();
-    let read = std::fs::File::open(path).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, SAMPLE as u64), &mut bytes));
+    let mut last = [0; 4];
+    let read = file
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| (&mut file).take(SAMPLE as u64).read_to_end(&mut bytes))
+        .and_then(|_| if bytes.len() < 4 { Ok(()) } else { file.seek(SeekFrom::End(-4)).and_then(|_| file.read_exact(&mut last)) });
     if let Err(e) = read {
-        return format!("cannot open `{name}' ({})", os_error_text(&e));
+        return Some(format!("cannot open `{name}' ({})", os_error_text(&e)));
     }
-    let kind = describe(&bytes, mime);
-    match bits.strip_suffix(", ") {
-        Some(words) if !bytes.is_empty() => format!("{words} , {kind}"),
-        _ => bits + &kind,
-    }
+    Some(bits + &describe(&bytes, Some(last), mime))
 }
 
 /// The set-ID and sticky bits in words, each followed by a comma.
@@ -166,15 +199,19 @@ fn special(_meta: &std::fs::Metadata) -> Option<(String, &'static str)> {
     None
 }
 
-/// What `bytes` (the start of a file) hold.
-fn describe(bytes: &[u8], mime: bool) -> String {
+/// What bytes hold. @param bytes: the start of a file. @param last: its last four, if they are known. @param mime: whether its MIME type is wanted.
+fn describe(bytes: &[u8], last: Option<[u8; 4]>, mime: bool) -> String {
     if bytes.is_empty() {
         return if mime { "inode/x-empty; charset=binary".into() } else { "empty".into() };
     }
-    if let Some((words, mime_type)) = binary(bytes) {
+    let last = last.or_else(|| bytes.last_chunk().copied()).unwrap_or_default();
+    if let Some((words, mime_type)) = binary(bytes).or_else(|| packed::kind(bytes, last)) {
         return if mime { format!("{mime_type}; charset=binary") } else { words };
     }
-    if let Some(text) = text(bytes, mime) {
+    if bytes.len() == 1 {
+        return if mime { "application/octet-stream; charset=binary".into() } else { "very short file (no magic)".into() };
+    }
+    if let Some(text) = text::kind(bytes, mime, bytes.len() >= SAMPLE) {
         return text;
     }
     if mime { "application/octet-stream; charset=binary".into() } else { "data".into() }
@@ -192,7 +229,7 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// Binary formats known by their first bytes: words and MIME type.
+/// Binary formats known by their first bytes: words and MIME type. @param b: what the file begins with.
 fn binary(b: &[u8]) -> Option<(String, &'static str)> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         let mut words = "PNG image data".to_owned();
@@ -225,11 +262,14 @@ fn binary(b: &[u8]) -> Option<(String, &'static str)> {
         let version: String = b[5..].iter().take_while(|c| c.is_ascii_digit() || **c == b'.').map(|&c| c as char).collect();
         return Some((format!("PDF document, version {version}"), "application/pdf"));
     }
-    if b.starts_with(b"PK\x03\x04") || b.starts_with(b"PK\x05\x06") {
-        return Some(("Zip archive data".into(), "application/zip"));
+    if b.starts_with(b"\0asm\x01\0\0\0") {
+        return Some(("WebAssembly (wasm) binary module version 0x1 (MVP)".into(), "application/wasm"));
     }
-    if b.starts_with(b"\x1f\x8b") {
-        return Some(("gzip compressed data".into(), "application/gzip"));
+    if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
+        return Some(("RIFF (little-endian) data, Web/P image".into(), "image/webp"));
+    }
+    if b.starts_with(b"SQLite format 3\0") {
+        return Some(("SQLite 3.x database".into(), "application/vnd.sqlite3"));
     }
     if b.starts_with(b"\x7fELF") {
         let bits = if b.get(4) == Some(&2) { "64-bit" } else { "32-bit" };
@@ -268,93 +308,14 @@ fn pe(b: &[u8]) -> Option<String> {
     Some(format!("{pe} {kind} {subsystem} {machine}, for MS Windows, {sections} sections"))
 }
 
-/// Text in the words `file` uses, or `None` for bytes that are not text.
-fn text(b: &[u8], mime: bool) -> Option<String> {
-    if let Some(rest) = b.strip_prefix(b"\xff\xfe").or_else(|| b.strip_prefix(b"\xfe\xff")) {
-        let little = b[0] == 0xff;
-        let _ = rest;
-        let order = if little { "little-endian" } else { "big-endian" };
-        return Some(if mime {
-            format!("text/plain; charset=utf-16{}", if little { "le" } else { "be" })
-        } else {
-            format!("Unicode text, UTF-16, {order} text")
-        });
-    }
-    let (body, bom) = match b.strip_prefix(b"\xef\xbb\xbf") {
-        Some(rest) => (rest, true),
-        None => (b, false),
-    };
-    // A sample cut mid-character is still text.
-    let valid = match std::str::from_utf8(body) {
-        Ok(_) => true,
-        Err(e) => e.error_len().is_none() && b.len() >= SAMPLE,
-    };
-    let controls = body.iter().any(|&c| c < 0x20 && !matches!(c, b'\n' | b'\r' | b'\t' | 0x0c | 0x1b | 0x08));
-    if !valid || controls {
-        return None;
-    }
-    let ascii = !bom && body.is_ascii();
-    if mime {
-        return Some(format!("text/plain; charset={}", if ascii { "us-ascii" } else { "utf-8" }));
-    }
-    let encoding = if ascii {
-        "ASCII text".to_owned()
-    } else if bom {
-        "Unicode text, UTF-8 (with BOM) text".to_owned()
-    } else {
-        "Unicode text, UTF-8 text".to_owned()
-    };
-    let script = script(body);
-    let mut words = match script {
-        Some(s) => format!("{s}, {}", encoding.replace(" text", " text executable")),
-        None => encoding,
-    };
-    let crlf = body.windows(2).filter(|w| w == b"\r\n").count();
-    let lf = body.iter().filter(|&&c| c == b'\n').count();
-    let cr = body.iter().filter(|&&c| c == b'\r').count();
-    let longest = body.split(|&c| c == b'\n').map(<[u8]>::len).max().unwrap_or(0);
-    let mut extras = Vec::new();
-    if longest > LONG_LINE {
-        extras.push(format!("with very long lines ({longest})"));
-    }
-    if lf == 0 && cr == 0 {
-        extras.push("with no line terminators".to_owned());
-    } else if crlf > 0 && crlf == lf {
-        extras.push("with CRLF line terminators".to_owned());
-    } else if crlf > 0 {
-        extras.push("with CRLF, LF line terminators".to_owned());
-    } else if lf == 0 {
-        extras.push("with CR line terminators".to_owned());
-    }
-    if !extras.is_empty() {
-        words.push_str(", ");
-        words.push_str(&extras.join(", "));
-    }
-    Some(words)
-}
-
-/// The kind of script a `#!` line names.
-fn script(body: &[u8]) -> Option<String> {
-    let first = body.strip_prefix(b"#!")?.split(|&c| c == b'\n').next()?;
-    let line = String::from_utf8_lossy(first);
-    let mut words = line.split_whitespace();
-    let mut program = words.next()?.rsplit('/').next()?.to_owned();
-    if program == "env" {
-        program = words.next()?.to_owned();
-    }
-    Some(match program.as_str() {
-        "sh" => "POSIX shell script".to_owned(),
-        "bash" => "Bourne-Again shell script".to_owned(),
-        "python" | "python3" => "Python script".to_owned(),
-        "node" => "Node.js script".to_owned(),
-        "perl" => "Perl script".to_owned(),
-        other => format!("a {other} script"),
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::describe as told;
+
+    /// What a file with these bytes is. @param bytes: them. @param mime: whether its MIME type is wanted.
+    fn describe(bytes: &[u8], mime: bool) -> String {
+        told(bytes, None, mime)
+    }
 
     #[test]
     fn kinds_use_libmagic_words() {

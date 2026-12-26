@@ -29,3 +29,4 @@ yes | head -c 300000 | tee n1 | cksum; cksum < n1; rm n1
 printf 'a\0b' | tee n1 | od -c; od -c n1; rm n1
 tee n1 < /dev/null; wc -c n1; rm n1
 echo hi | tee > n1 n2; cat n1 n2; rm n1 n2
+echo x | tee no:dir/x

@@ -20,7 +20,7 @@ mod registry;
 mod state;
 
 pub use args::{Invocation, ParseArgs, UsageError};
-pub use registry::Registry;
+pub use registry::{Named, Registry, Table};
 pub(crate) use state::BuiltinStates;
 
 /// Type of help content, typically associated with a built-in command.
@@ -136,10 +136,16 @@ async fn invoke<SE: extensions::ShellExtensions, B: Builtin<SE>>(
     let builtin = match B::parse(Invocation::new(&name, args)) {
         Ok(builtin) => builtin,
         Err(usage) => {
+            let text = usage.to_string();
+            let is_usage_alone = text
+                .strip_prefix(name.as_str())
+                .is_some_and(|text| text.starts_with(": usage: "));
             let _ = if usage.is_help() {
-                writeln!(context.stdout(), "{usage}")
+                writeln!(context.stdout(), "{text}")
+            } else if is_usage_alone {
+                writeln!(context.stderr(), "{text}")
             } else {
-                writeln!(context.stderr(), "{usage}")
+                writeln!(context.complaint(), "{text}")
             };
             return misused(&context);
         }
@@ -171,7 +177,6 @@ pub fn misused<SE: extensions::ShellExtensions>(
 }
 
 /// Encapsulates a registration for a built-in command.
-#[derive(Clone)]
 pub struct Registration<SE: extensions::ShellExtensions> {
     /// Runs the builtin.
     execute: ExecuteFn<SE>,
@@ -194,7 +199,20 @@ pub struct Registration<SE: extensions::ShellExtensions> {
 
     /// Finds what runs in the command's place; see [`Registration::making_way`].
     successor: Option<SuccessorFunc<SE>>,
+
+    /// Runs the plain uses of the command; see [`Registration::quickly`].
+    quick: Option<QuickFunc<SE>>,
 }
+
+/// Runs a builtin for uses of it that are plain enough to be done at once.
+///
+/// It's given the shell, the command's parameters and its words, its name first. It returns
+/// nothing, with nothing done, for any other use: the builtin itself runs then.
+pub type QuickFunc<SE> = fn(
+    &mut crate::Shell<SE>,
+    &crate::ExecutionParameters,
+    &[String],
+) -> Option<Result<results::ExecutionResult, error::Error>>;
 
 /// A command line that takes the place of a builtin's own, as `env` becomes the program that it
 /// runs: what is waited for, stopped and told of as a job is that program.
@@ -212,6 +230,18 @@ pub struct Successor<SE: extensions::ShellExtensions> {
 pub type SuccessorFunc<SE> =
     fn(&mut crate::Shell<SE>, &[commands::CommandArg]) -> Option<Successor<SE>>;
 
+impl<SE: extensions::ShellExtensions> Copy for Registration<SE> {}
+
+#[expect(
+    clippy::expl_impl_clone_on_copy,
+    reason = "a derived one would ask for extensions that can be copied"
+)]
+impl<SE: extensions::ShellExtensions> Clone for Registration<SE> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
 impl<SE: extensions::ShellExtensions> Registration<SE> {
     /// Returns an enabled registration for the [`Builtin`] `B`.
     #[doc(alias = "new")]
@@ -224,7 +254,26 @@ impl<SE: extensions::ShellExtensions> Registration<SE> {
             declaration_role: B::DECLARATION_ROLE,
             is_program: false,
             successor: None,
+            quick: None,
         }
+    }
+
+    /// Updates the given registration to have plain uses of the command done at once.
+    ///
+    /// # Arguments
+    ///
+    /// * `quick` - Does them.
+    #[must_use]
+    pub const fn quickly(self, quick: QuickFunc<SE>) -> Self {
+        Self {
+            quick: Some(quick),
+            ..self
+        }
+    }
+
+    /// Returns the function that does the plain uses of the command at once, if there is one.
+    pub(crate) const fn quick(&self) -> Option<QuickFunc<SE>> {
+        self.quick
     }
 
     /// Updates the given registration to mark it for a command that becomes the one it runs.

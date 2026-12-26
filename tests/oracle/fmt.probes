@@ -74,3 +74,4 @@ seq 3000 | tr '\n' ' ' | fmt | cksum
 yes abcdefghij | head -n 700 | tr -d '\n' | fmt | wc -L
 yes 'ab cde fghi, jk. Lm' | head -n 500 | fmt -w 44 | cksum
 yes 'ab cde fghi, jk. Lm' | head -n 500 | fmt -u -w 77 -g 50 | cksum
+fmt a:b

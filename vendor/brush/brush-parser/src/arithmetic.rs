@@ -4,6 +4,9 @@ use crate::ast;
 use crate::error;
 use crate::stack::{self, Branch};
 
+pub mod fault;
+mod number;
+
 use peg::error::ParseError;
 use peg::str::LineCol;
 
@@ -223,7 +226,7 @@ peg::parser! {
             "--" { ast::UnaryAssignmentOperator::PostfixDecrement }
 
         rule lvalue() -> LValue<'input> =
-            name:variable_name() "[" subscript:$(subscript_piece()+) "]" {
+            name:variable_name() "[" subscript:$(subscript_piece()*) "]" {
                 LValue { name, subscript: Some(subscript) }
             } /
             name:variable_name() {
@@ -241,70 +244,8 @@ peg::parser! {
         rule _() -> () = quiet!{[' ' | '\t' | '\n' | '\r']*} {}
 
         rule literal_number() -> i64 =
-            // Literal with explicit radix (format: <base>#<literal>)
-            radix:decimal_literal() "#" s:$(['0'..='9' | 'a'..='z' | 'A'..='Z' | '@' | '_']+) {?
-                parse_shell_literal_number(s, radix.cast_unsigned())
-            } /
-            // Hex literal
-            "0" ['x' | 'X'] s:$(['0'..='9' | 'a'..='f' | 'A'..='F']*) {?
-                i64::from_str_radix(s, 16).or(Err("i64"))
-            } /
-            // Octal literal
-            s:$("0" ['0'..='8']*) {?
-                i64::from_str_radix(s, 8).or(Err("i64"))
-            } /
-            // Decimal literal
-            decimal_literal()
-
-        rule decimal_literal() -> i64 =
-            s:$(['1'..='9'] ['0'..='9']*) {?
-                // Parse as u64 first, then cast to i64. This handles values like
-                // 9223372036854775808 (i64::MAX + 1) which is needed for INT64_MIN
-                // when preceded by unary minus: -(9223372036854775808) wraps to i64::MIN.
-                s.parse::<u64>().map(|v| v.cast_signed()).or(Err("i64"))
-            }
+            digits:$(['0'..='9'] [c if number::has(c)]*) {? number::read(digits) }
     }
-}
-
-fn parse_shell_literal_number(s: &str, radix: u64) -> Result<i64, &'static str> {
-    if !(2..=64).contains(&radix) {
-        return Err("invalid base");
-    }
-
-    // For bases <= 36: case-insensitive (a-z and A-Z both map to 10-35)
-    // For bases > 36 (bash extension):
-    //   0-9 = 0-9, a-z = 10-35, A-Z = 36-61, @ = 62, _ = 63
-    let mut result: i64 = 0;
-
-    for ch in s.chars() {
-        let digit_val = if radix <= 36 {
-            match ch {
-                '0'..='9' => (ch as u64) - ('0' as u64),
-                'a'..='z' => (ch as u64) - ('a' as u64) + 10,
-                'A'..='Z' => (ch as u64) - ('A' as u64) + 10,
-                _ => return Err("invalid digit"),
-            }
-        } else {
-            match ch {
-                '0'..='9' => (ch as u64) - ('0' as u64),
-                'a'..='z' => (ch as u64) - ('a' as u64) + 10,
-                'A'..='Z' => (ch as u64) - ('A' as u64) + 36,
-                '@' => 62,
-                '_' => 63,
-                _ => return Err("invalid digit"),
-            }
-        };
-
-        if digit_val >= radix {
-            return Err("value too great for base");
-        }
-
-        result = result
-            .wrapping_mul(radix.cast_signed())
-            .wrapping_add(digit_val.cast_signed());
-    }
-
-    Ok(result)
 }
 
 #[cfg(test)]

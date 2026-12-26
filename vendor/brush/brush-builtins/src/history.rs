@@ -91,7 +91,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HistoryCommand {
         });
 
         let stdout = context.stdout();
-        let mut stderr = context.stderr();
+        let mut stderr = context.complaint();
         let name = context.command_name.clone();
         let mut refused =
             |reason: std::fmt::Arguments<'_>| -> Result<ExecutionResult, Self::Error> {

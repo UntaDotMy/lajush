@@ -116,13 +116,42 @@ impl Server {
         refused
     }
 
-    /// @returns the thread count while each of the 4 places has a shell at work and one retired with a job that goes on: the most the server may
-    /// hold for good. The mixed load reaches it only when chance gives every place such a job, so growth is not measured from what it happened to reach.
-    fn all_places_full(&mut self) -> usize {
-        for command in ["sleep 5 >/dev/null 2>&1 & sleep 0.5; echo held", "sleep 0.5; echo next"] {
-            self.batch(&vec![(command.to_owned(), None); 4]);
-        }
-        sample(self.child.id()).1
+    /// The process that serves: on Linux the only child of the one that was started, which stands in front of it.
+    fn server(&self) -> u32 {
+        let started = self.child.id();
+        let children = std::fs::read_to_string(format!("/proc/{started}/task/{started}/children")).unwrap_or_default();
+        children.trim().parse().unwrap_or(started)
+    }
+
+    /// @returns the memory and the threads once every job that the load left running has ended and nothing new is asked: what the server holds for good. While the load runs, how many such jobs there are at once is up to its speed.
+    fn at_rest(&mut self) -> (u64, usize) {
+        std::thread::sleep(LEFT_FOR + Duration::from_secs(1));
+        self.batch(&vec![("sleep 0.3; echo rest".to_owned(), None); 4]);
+        std::thread::sleep(Duration::from_secs(1));
+        let mut samples: Vec<_> = (0..3)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(250));
+                sample(self.server())
+            })
+            .collect();
+        samples.sort_unstable();
+        samples[1]
+    }
+}
+
+/// How long a job that the load leaves running goes on.
+const LEFT_FOR: Duration = Duration::from_secs(5);
+
+/// How many commands the server has run before what it holds is measured for the first time.
+const WARM_UP: usize = 12_000;
+
+/// One command of the load: mostly `echo`, with background work and timeouts mixed in, so that shells whose work goes on, the queue and the idle pool all turn over.
+/// @param i: which one. @param says: what it prints.
+fn load(i: usize, says: &str) -> (String, Option<u64>) {
+    match i % 1000 {
+        999 => ("sleep 2; echo late".to_owned(), Some(50)),
+        500 => (format!("sleep {} >/dev/null 2>&1 & echo bg", LEFT_FOR.as_secs()), None),
+        _ => (format!("echo {says}-{i}"), None),
     }
 }
 
@@ -213,7 +242,7 @@ fn thread_names(pid: u32) -> String {
 fn mixed_operations_do_not_leak() {
     let ops: usize = std::env::var("LAJUSH_SOAK_OPS").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000);
     let mut server = Server::start();
-    let pid = server.child.id();
+    let pid = server.server();
     let start = Instant::now();
     let mut refused = 0usize;
     let mut samples: Vec<(usize, u64, usize)> = Vec::new();
@@ -229,54 +258,16 @@ fn mixed_operations_do_not_leak() {
         }
     }
     let _ = server.batch(&saturation);
-    let mut warm_counts: Vec<usize> = Vec::new();
-    let mut warm_max = 0usize;
-    let mut since_max = 0usize;
-    let mut warmed = 0usize;
-    let warm_rss = loop {
-        let mut commands: Vec<(String, Option<u64>)> = Vec::new();
-        for i in 0..batch_size {
-            let command = match (warmed + i) % 1000 {
-                999 => ("sleep 2; echo late".to_owned(), Some(50)),
-                500 => ("sleep 5 >/dev/null 2>&1 & echo bg".to_owned(), None),
-                _ => (format!("echo warm-{}", warmed + i), None),
-            };
-            commands.push(command);
-        }
+    for first in (0..WARM_UP).step_by(batch_size) {
+        let commands: Vec<_> = (first..first + batch_size).map(|i| load(i, "warm")).collect();
         let _ = server.batch(&commands);
-        warmed += batch_size;
-        if warmed.is_multiple_of(1_000) {
-            let (rss, threads) = sample(pid);
-            warm_counts.push(threads);
-            println!("soak warm-up: {warmed} ops, {threads} threads{}", thread_names(pid));
-            if threads > warm_max {
-                warm_max = threads;
-                since_max = 0;
-            } else {
-                since_max += 1;
-            }
-            if since_max >= 10 {
-                break rss;
-            }
-            assert!(warmed < 30_000, "threads never plateaued in warm-up: {warm_counts:?}");
-        }
-    };
-    let warm_threads = warm_max.max(server.all_places_full());
-    println!("soak warm-up: {warm_max} threads at most, {warm_threads} with every place full");
+    }
+    let (warm_rss, warm_threads) = server.at_rest();
+    println!("soak warm-up: {WARM_UP} ops, {warm_threads} threads{}", thread_names(pid));
     samples.push((0, warm_rss, warm_threads));
     let mut done = 0usize;
     while done < ops {
-        let mut commands = Vec::new();
-        for i in done..(done + batch_size).min(ops) {
-            // Mostly echo; background work and timeouts mixed in, so
-            // retired workers, the queue and the idle pool all turn over.
-            let command = match i % 1000 {
-                999 => ("sleep 2; echo late".to_owned(), Some(50)),
-                500 => ("sleep 5 >/dev/null 2>&1 & echo bg".to_owned(), None),
-                _ => (format!("echo soak-{i}"), None),
-            };
-            commands.push(command);
-        }
+        let commands: Vec<_> = (done..(done + batch_size).min(ops)).map(|i| load(i, "soak")).collect();
         refused += server.batch(&commands);
         done += commands.len();
         if done % 5_000 < batch_size || done == ops {
@@ -317,20 +308,8 @@ fn mixed_operations_do_not_leak() {
     assert!(zombie_list.is_empty(), "zombie children of the server: {zombie_list:?}");
     if samples.len() >= 2 {
         let (warm_at, warm_rss, warm_threads) = samples[0];
-        let mut end_samples: Vec<(u64, usize)> = Vec::new();
-        for _ in 0..3 {
-            end_samples.push(sample(pid));
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        let mut end_rss_values: Vec<u64> = Vec::new();
-        let mut end_thread_values: Vec<usize> = Vec::new();
-        for (rss, threads) in &end_samples {
-            end_rss_values.push(*rss);
-            end_thread_values.push(*threads);
-        }
-        end_rss_values.sort_unstable();
-        end_thread_values.sort_unstable();
-        let (end_rss, end_threads) = (end_rss_values[1], end_thread_values[1]);
+        let (end_rss, end_threads) = server.at_rest();
+        println!("soak at rest:{}", thread_names(pid));
         let end_at = ops;
         let growth = end_rss.saturating_sub(warm_rss);
         let per_10k = growth.saturating_mul(10_000) / (end_at - warm_at).max(1) as u64;

@@ -1,11 +1,15 @@
 //! Perl's patterns for `grep -P`, run by PCRE2 itself with the settings GNU grep 3.12 gives it. (`rg -P` uses ripgrep's own `grep-pcre2`.)
 
+use crate::line_search;
 use crate::utf8::Chars;
 use std::cell::{Cell, RefCell};
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
 use pcre2_sys as sys;
+use regex_syntax::ast::{self, AssertionKind, Ast, ClassPerlKind, ClassSet, ClassSetItem, GroupKind, Literal, LiteralKind};
+use regex_syntax::hir::translate::TranslatorBuilder;
+use regex_syntax::hir::{Hir, Look};
 
 /// The stack a search starts with, PCRE2's own size; one that needs more gets twice as much each time, up to [`MOST`].
 const STACK: usize = 32 << 10;
@@ -204,5 +208,57 @@ mod tests {
             }
             assert_eq!(pcre.find(b"", 0), Ok(pattern.is_empty().then_some((0, 0))));
         }
+    }
+}
+
+/// A pattern as one for whole lines, where it is made of nothing but what means the same in every kind of regular expression, and only for text that is all ASCII.
+/// How PCRE reads a missing least number, as in `a{,3}`, depends on its version. @param pattern: the pattern. @param icase: whether it takes no notice of case. @param line: whether it is to match whole lines.
+pub(crate) fn of_lines(pattern: &str, icase: bool, line: bool) -> Option<Hir> {
+    if !pattern.is_ascii() || pattern.contains("{,") {
+        return None;
+    }
+    let ast = ast::parse::Parser::new().parse(pattern).ok().filter(is_common)?;
+    let mut translator = TranslatorBuilder::new().unicode(false).utf8(false).multi_line(true).case_insensitive(icase).build();
+    let hir = translator.translate(pattern, &ast).ok()?;
+    let hir = if line { Hir::concat(vec![Hir::look(Look::StartLF), hir, Hir::look(Look::EndLF)]) } else { hir };
+    line_search::of_lines(&hir)
+}
+
+/// Whether a pattern is made of nothing but what means the same in every kind of regular expression. One repetition right behind another is a kind of its own in PCRE. @param ast: the pattern, or a part of it.
+fn is_common(ast: &Ast) -> bool {
+    match ast {
+        Ast::Empty(_) | Ast::Dot(_) => true,
+        Ast::Literal(it) => is_plain(it),
+        Ast::Assertion(it) => matches!(it.kind, AssertionKind::StartLine | AssertionKind::EndLine),
+        Ast::ClassPerl(it) => it.kind != ClassPerlKind::Space,
+        Ast::ClassBracketed(it) => match &it.kind {
+            ClassSet::Item(item) => is_common_item(item),
+            ClassSet::BinaryOp(_) => false,
+        },
+        Ast::Repetition(it) => !matches!(*it.ast, Ast::Repetition(_) | Ast::Assertion(_)) && is_common(&it.ast),
+        Ast::Group(it) => match &it.kind {
+            GroupKind::CaptureIndex(_) => is_common(&it.ast),
+            GroupKind::NonCapturing(flags) => flags.items.is_empty() && is_common(&it.ast),
+            GroupKind::CaptureName { .. } => false,
+        },
+        Ast::Alternation(it) => it.asts.iter().all(is_common),
+        Ast::Concat(it) => it.asts.iter().all(is_common),
+        Ast::Flags(_) | Ast::ClassUnicode(_) => false,
+    }
+}
+
+/// @param literal: a character of a pattern.
+fn is_plain(literal: &Literal) -> bool {
+    matches!(literal.kind, LiteralKind::Verbatim | LiteralKind::Meta | LiteralKind::Superfluous) && literal.c != '\n'
+}
+
+/// As [`is_common`], for what is between brackets. @param item: a part of it.
+fn is_common_item(item: &ClassSetItem) -> bool {
+    match item {
+        ClassSetItem::Literal(it) => is_plain(it) && it.c != '[',
+        ClassSetItem::Range(it) => is_plain(&it.start) && is_plain(&it.end),
+        ClassSetItem::Perl(it) => it.kind != ClassPerlKind::Space,
+        ClassSetItem::Union(it) => it.items.iter().all(is_common_item),
+        ClassSetItem::Empty(_) | ClassSetItem::Ascii(_) | ClassSetItem::Unicode(_) | ClassSetItem::Bracketed(_) => false,
     }
 }

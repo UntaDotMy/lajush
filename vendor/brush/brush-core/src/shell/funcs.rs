@@ -1,9 +1,6 @@
 //! Function support for shells.
 
-use crate::{
-    ExecutionParameters, ExecutionResult, commands, error, extensions, functions,
-    results::ExecutionWaitResult,
-};
+use crate::{ExecutionParameters, ExecutionResult, commands, error, extensions, functions};
 
 impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     /// Returns the function definition environment for this shell.
@@ -145,11 +142,6 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         let context = commands::ExecutionContext::new(self, command_name, params);
 
         let args = args.into_iter().map(|s| s.as_ref().to_owned());
-        let result = commands::invoke_shell_function(func_registration, context, args).await?;
-
-        match result.wait().await? {
-            ExecutionWaitResult::Completed(result) => Ok(result),
-            ExecutionWaitResult::Stopped(_, signal) => Ok(ExecutionResult::stopped(signal)),
-        }
+        commands::invoke_shell_function(func_registration, context, args).await
     }
 }

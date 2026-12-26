@@ -17,6 +17,7 @@ use brush_core::{
         DefaultErrorFormatter, DefaultProcessLauncher, DefaultTaskSpawner, ShellExtensions,
         ShellExtensionsImpl, TaskSpawner,
     },
+    jobs::InheritedWork,
     signals::Signals,
     tasks::{JobInfo, TaskHandle},
 };
@@ -238,7 +239,10 @@ async fn a_subshell_lists_the_jobs_of_its_parent() -> Result<()> {
     let subshell = shell.clone().clone();
     let mut listed = Vec::new();
     for job in subshell.jobs().inherited() {
-        let id = job.info.process_id().await;
+        let InheritedWork::Known(info) = &job.work else {
+            continue;
+        };
+        let id = info.process_id().await;
         listed.push((job.id, job.command_line.as_ref(), job.is_current, id));
     }
 

@@ -32,7 +32,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for UnaliasCommand {
             for alias in &self.aliases {
                 if context.shell.aliases_mut().remove(alias).is_none() {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{}: {}: not found",
                         context.command_name,
                         alias

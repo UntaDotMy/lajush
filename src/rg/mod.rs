@@ -7,6 +7,7 @@ mod search;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use brush_core::ExecutionResult;
@@ -14,14 +15,19 @@ use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, Par
 use brush_core::commands::{CommandArg, ExecutionContext};
 use brush_core::extensions::ShellExtensions;
 use brush_core::openfiles::{OpenFile, OpenFiles};
+use ignore::Error;
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::types::{Types, TypesBuilder};
-use ignore::{DirEntry, Error, WalkBuilder};
 
 use self::flags::{Asked, By, Input, Mode, Options, Source, Type};
 use crate::builtin_io::{About, named_stream, regular_file};
+use crate::desk::Outlet;
+use crate::index::{self, Book};
 use crate::stop::Watched;
-use crate::walk::{Plan, Root, Want, error_text};
+use crate::walk::{Entry, How, Plan, Root, Want, error_text};
+
+/// So much does ripgrep put together before it writes into a pipe.
+const BLOCK: u64 = 8 << 10;
 
 /// The `rg` builtin.
 pub struct Rg {
@@ -115,8 +121,8 @@ enum Item {
     Open(String, Mutex<Option<OpenFile>>),
     /// A file the command line names.
     Named(String, PathBuf),
-    /// One below a folder, by the number of that.
-    Below(usize, PathBuf),
+    /// One below a folder, by the number of that, and where the index has it.
+    Below(usize, PathBuf, Option<Book>),
 }
 
 /// What a command line comes to: what to search, and what to say.
@@ -128,6 +134,8 @@ struct Found {
     unnamed: bool,
     single: bool,
     errored: bool,
+    /// Whether files were left out that are known to hold nothing of what is looked for.
+    is_passed_over: bool,
 }
 
 /// What a command reads and where it stands.
@@ -297,46 +305,55 @@ fn globs(o: &Options, cwd: &Path) -> Result<Override, Error> {
     globs.build()
 }
 
-/// How to walk a folder. @param o: what is asked for. @param root: the folder. @param cwd: the shell's. @param filters: the file types, and what `-g` chooses.
-fn walk(o: &Options, root: &Path, cwd: &Path, filters: &(Types, Override)) -> WalkBuilder {
-    let mut walk = WalkBuilder::new(root);
-    walk.max_depth(o.max_depth)
-        .follow_links(o.follow)
-        .max_filesize(o.max_filesize)
-        .same_file_system(o.one_file_system)
-        .overrides(filters.1.clone())
-        .types(filters.0.clone())
-        .hidden(!o.hidden)
-        .parents(!o.unheeded.parent)
-        .ignore(!o.unheeded.dot)
-        .git_global(!o.unheeded.vcs && !o.unheeded.global)
-        .git_ignore(!o.unheeded.vcs)
-        .git_exclude(!o.unheeded.vcs && !o.unheeded.exclude)
-        .require_git(!o.no_require_git)
-        .ignore_case_insensitive(o.ignore_files_ignore_case)
-        .current_dir(cwd);
-    if !o.unheeded.dot {
-        walk.add_custom_ignore_filename(".rgignore");
+/// How to walk. @param o: what is asked for. @param cwd: the shell's folder. @param filters: the file types, and what `-g` chooses.
+fn walk(o: &Options, cwd: &Path, filters: &(Types, Override)) -> How {
+    How {
+        hidden: !o.hidden,
+        dot: !o.unheeded.dot,
+        parents: !o.unheeded.parent,
+        git: !o.unheeded.vcs,
+        exclude: !o.unheeded.vcs && !o.unheeded.exclude,
+        global: !o.unheeded.vcs && !o.unheeded.global,
+        named: (!o.unheeded.dot).then_some(".rgignore"),
+        ignore_case: o.ignore_files_ignore_case,
+        require_git: !o.no_require_git,
+        globs: filters.1.clone(),
+        types: filters.0.clone(),
+        follow: o.follow,
+        one_file_system: o.one_file_system,
+        max_depth: o.max_depth,
+        max_size: o.max_filesize,
+        ..How::new(cwd)
     }
-    walk
 }
 
 /// Whether an entry is the file that standard output goes to, which is not searched. @param entry: the entry. @param output: that file.
-fn is_output(entry: &DirEntry, output: &same_file::Handle) -> bool {
+fn is_output(entry: &Entry, output: &Output) -> bool {
+    if let (Some(number), Some(book)) = (output.number, entry.book()) {
+        return book.is(number);
+    }
     #[cfg(unix)]
-    if entry.ino() != Some(output.ino()) {
+    if entry.number() != output.handle.ino() {
         return false;
     }
-    same_file::Handle::from_path(entry.path()).is_ok_and(|file| file == *output)
+    same_file::Handle::from_path(entry.path()).is_ok_and(|file| file == output.handle)
+}
+
+/// The file that standard output goes to.
+struct Output {
+    handle: same_file::Handle,
+    /// What the index knows it by.
+    number: Option<(u64, index::Id)>,
 }
 
 /// Finds what to search. @param o: what is asked for. @param place: where. @param threads: how many may look. @param say: prints a message.
-/// @param filters: the file types, and what `-g` chooses.
+/// @param filters: the file types, and what `-g` chooses. @param needed: strings of which a file must hold one, where others need not be looked at.
 fn find<SE: ShellExtensions>(
     o: &mut Options,
     place: &mut Place<'_, '_, SE>,
     filters: &(Types, Override),
     threads: usize,
+    needed: Option<&[Vec<u8>]>,
     say: impl Fn(&str),
 ) -> Result<Found, String> {
     let shell = &place.context.shell;
@@ -348,12 +365,16 @@ fn find<SE: ShellExtensions>(
         let input = o.mode != Mode::Files && !place.consumed && place.has_input();
         paths.push(input.then(|| "-".to_owned()));
     }
-    let output = regular_file(place.context.try_fd(OpenFiles::STDOUT_FD)).and_then(|file| same_file::Handle::from_file(file).ok());
+    let output = regular_file(place.context.try_fd(OpenFiles::STDOUT_FD)).and_then(|file| {
+        let number = index::number(&file);
+        same_file::Handle::from_file(file).ok().map(|handle| Output { handle, number })
+    });
     let mut extra = Vec::new();
     for name in o.ignore_files.iter().filter(|_| !o.unheeded.files) {
         extra.push(Root { shown: Some(name.clone()), path: place.context.absolute_path(name) });
     }
     found.single = paths.len() == 1;
+    let passed_over = AtomicBool::new(false);
     for (number, shown) in paths.into_iter().enumerate() {
         let given = shown.as_deref().unwrap_or(".");
         if given == "-" {
@@ -366,8 +387,8 @@ fn find<SE: ShellExtensions>(
             continue;
         }
         let root = Root { path: place.context.absolute_path(given).components().collect(), shown };
-        match std::fs::metadata(&root.path).about(&root.path) {
-            Ok(data) if data.is_dir() => {}
+        let data = match std::fs::metadata(&root.path).about(&root.path) {
+            Ok(data) if data.is_dir() => data,
             Ok(data) => {
                 found.single &= data.is_file();
                 found.items.push(Item::Named(root.shown.unwrap_or_default(), root.path));
@@ -380,11 +401,11 @@ fn find<SE: ShellExtensions>(
                 }
                 continue;
             }
-        }
+        };
         found.single = false;
-        let mut walk = walk(o, &root.path, &cwd, filters);
+        let mut how = walk(o, &cwd, filters);
         for file in &extra {
-            if let Some(e) = walk.add_ignore(&file.path)
+            if let Some(e) = how.heed(&file.path)
                 && number == 0
                 && !o.no_messages
                 && !o.no_ignore_messages
@@ -393,10 +414,20 @@ fn find<SE: ShellExtensions>(
             }
         }
         // @param entry: one below the folder.
-        let wanted = |entry: &DirEntry| {
-            entry.file_type().is_some_and(|kind| kind.is_file()) && !output.as_ref().is_some_and(|output| is_output(entry, output))
+        let wanted = |entry: &Entry| {
+            if !entry.kind().is_file() || output.as_ref().is_some_and(|output| is_output(entry, output)) {
+                return false;
+            }
+            let is_out = needed.zip(entry.book()).is_some_and(|(needed, book)| book.lacks(needed));
+            if is_out && !passed_over.load(Ordering::Relaxed) {
+                passed_over.store(true, Ordering::Relaxed);
+            }
+            !is_out
         };
-        let below = crate::walk::below(&root.path, &walk, Plan { threads, want: Want::All, prune: false }, wanted);
+        // @param book: a file. @returns whether it holds nothing of what is looked for, once it is known that any was passed over for that: rules need not be asked of such a file then.
+        let is_out = |book: &Book| needed.is_some_and(|needed| passed_over.load(Ordering::Relaxed) && book.lacks(needed));
+        let plan = Plan { threads, want: Want::All, prune: false };
+        let below = crate::walk::below_but(&root.path, Some(data), &how, plan, wanted, is_out);
         for (minor, e) in &below.errors {
             found.errored |= !minor;
             if !o.no_messages && !(*minor && o.no_ignore_messages) {
@@ -404,18 +435,28 @@ fn find<SE: ShellExtensions>(
             }
         }
         let number = found.roots.len();
-        found.items.extend(below.entries.into_iter().map(|entry| Item::Below(number, entry.into_path())));
+        found.items.extend(below.entries.into_iter().map(Entry::into_parts).map(|(path, book)| Item::Below(number, path, book)));
         found.roots.push(root);
     }
+    found.is_passed_over = passed_over.into_inner();
     Ok(found)
 }
 
 impl Found {
+    /// Writes how an item is shown behind a text. @param item: something to search. @param to: the text.
+    fn show(&self, item: &Item, to: &mut Vec<u8>) {
+        match item {
+            Item::Below(root, path, _) if self.roots[*root].show(path, to) => {}
+            _ if cfg!(windows) => to.extend_from_slice(self.shown(item).to_string_lossy().as_bytes()),
+            _ => to.extend_from_slice(self.shown(item).as_os_str().as_encoded_bytes()),
+        }
+    }
+
     /// @param item: something to search. @returns how it is shown.
     fn shown(&self, item: &Item) -> PathBuf {
         match item {
             Item::Open(shown, _) | Item::Named(shown, _) => PathBuf::from(shown),
-            Item::Below(root, path) => self.roots[*root].shown(path),
+            Item::Below(root, path, _) => self.roots[*root].shown(path),
         }
     }
 
@@ -431,14 +472,12 @@ impl Found {
         }
         // @param item: something to search. @returns when it was used so, or nothing where that is not known.
         let time = |item: &Item| -> Option<SystemTime> {
-            let (Item::Named(_, path) | Item::Below(_, path)) = item else { return None };
-            let data = path.metadata().ok()?;
+            let (Item::Named(_, path) | Item::Below(_, path, _)) = item else { return None };
             match by {
-                By::Modified => data.modified(),
-                By::Accessed => data.accessed(),
-                _ => data.created(),
+                By::Modified => path.metadata().ok()?.modified().ok(),
+                By::Accessed => path.metadata().ok()?.accessed().ok(),
+                _ => crate::ls::win::born(path, true),
             }
-            .ok()
         };
         let mut items: Vec<_> = std::mem::take(&mut self.items).into_iter().map(|item| (time(&item), item)).collect();
         items.sort_by(|(a, _), (b, _)| {
@@ -466,20 +505,24 @@ fn run<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, mut o: Options) 
     let threads = o.threads.unwrap_or_else(crate::walk::threads);
     let mut place = Place { context, consumed: false };
     let patterns = if o.mode == Mode::Files { Vec::new() } else { patterns(&mut o, &mut place)? };
-    let filters = (types(&o)?, globs(&o, context.shell.working_dir()).map_err(|e| e.to_string())?);
+    let types = if o.types.is_empty() { Types::empty() } else { types(&o)? };
+    let filters = (types, globs(&o, context.shell.working_dir()).map_err(|e| e.to_string())?);
     if o.mode != Mode::Files && ((patterns.is_empty() && !o.invert) || o.max_count == Some(0)) {
         return Ok(1);
     }
     let finder = (o.mode != Mode::Files).then(|| search::Finder::new(&o, &patterns)).transpose()?;
-    let mut found = find(&mut o, &mut place, &filters, threads, say)?;
+    let needed = finder.as_ref().filter(|_| index::keeps()).and_then(|finder| search::needed(&o, finder, &patterns));
+    let mut found = find(&mut o, &mut place, &filters, threads, needed.as_deref(), say)?;
     if let Some((by, backwards)) = o.sort {
         found.sort(by, backwards);
     }
+    let is_input = !o.at_once && found.items.iter().any(|item| matches!(item, Item::Open(..)));
+    let block = is_input.then_some(BLOCK);
     let matched = match &finder {
-        None => search::list(&o, &found, context.stdout()).map_err(|e| error_text(&e))?,
-        Some(finder) => search::search(&o, finder, &mut found, threads, Watched(context.stdout()), context.stderr())?,
+        None => search::list(&o, &found, Outlet::of(context, None)).map_err(|e| error_text(&e))?,
+        Some(finder) => search::search(&o, finder, &mut found, threads, Outlet::of(context, block), context.stderr())?,
     };
-    if found.unnamed && found.items.is_empty() && o.mode != Mode::Files && !o.no_messages {
+    if found.unnamed && found.items.is_empty() && !found.is_passed_over && o.mode != Mode::Files && !o.no_messages {
         found.errored = true;
         say(
             "No files were searched, which means ripgrep probably applied a filter you didn't expect.\nIgnore files and hidden names are left out unless -uu is given; -g, -t and sizes count too.",

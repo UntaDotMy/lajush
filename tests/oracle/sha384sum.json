@@ -1,0 +1,256 @@
+{
+  "oracle": {
+    "version": "sha384sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sha384sum",
+    "locale": "C.UTF-8",
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
+  },
+  "cases": [
+    {
+      "cmd": "sha384sum words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum words.txt utf8.txt empty.txt all.bin",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  words.txt\nff3786bc6f341697f63c99641cb210b253e0f4aa3113cec48279e3397917eacbd9feceec21fc7d12e1e4b59a39343011  utf8.txt\n38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b  empty.txt\nffdaebff65ed05cf400f0221c4ccfb4b2104fb6a51f87e40be6c4309386bfdec2892e9179b34632331a59592737db5c5  all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum < words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum - < words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum -b words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191 *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum -t words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum --tag words.txt",
+      "stdout": "SHA384 (words.txt) = 6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum --tag -b words.txt",
+      "stdout": "SHA384 (words.txt) = 6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum --tag -t words.txt",
+      "stdout": "",
+      "stderr": "sha384sum: --tag does not support --text mode\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -z words.txt | od -c | tail -n 2",
+      "stdout": "0000140           w   o   r   d   s   .   t   x   t  \\0\n0000154\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum nofile words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  words.txt\n",
+      "stderr": "sha384sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum sub words.txt",
+      "stdout": "6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  words.txt\n",
+      "stderr": "sha384sum: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum \"a b.txt\"",
+      "stdout": "803032746c9e126abd468c07a256f68814d3eda1dec6cfaa483a60168acb7057ba1c6cf27db410af08e63947cb29b500  a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x\\y'; sha384sum 'x\\y'; sha384sum --tag 'x\\y'; sha384sum -z 'x\\y' | od -c | tail -n 2; sha384sum 'x\\y' | sha384sum -c",
+      "stdout": "\\6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  x\\\\y\n\\SHA384 (x\\\\y) = 6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191\n0000140           x   \\   y  \\0\n0000146\n'x\\y': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt \"$(printf 'n\\nl')\"; sha384sum n*l; sha384sum n*l | sha384sum -c; sha384sum --tag n*l | sha384sum -c",
+      "stdout": "\\6cc0901a9d89ed6c0db9ac1916b62c16210dc85e926149f28510f0568974144b0074ab8764abf985699aa6f02cdff191  n\\nl\n'n'$'\\n''l': OK\n'n'$'\\n''l': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum words.txt utf8.txt > S; sha384sum -c S; sha384sum --check S; sha384sum -c < S; sha384sum -c --quiet S; sha384sum -c --status S; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum --tag words.txt utf8.txt > T; sha384sum -c T; sha384sum -c -w T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum -b words.txt | sha384sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^./0/;s/^\\(.\\)./\\11/' S > B; sha384sum -c B; sha384sum -c --quiet B; sha384sum -c --status B; echo $?; sha384sum -c -w B",
+      "stdout": "words.txt: FAILED\nutf8.txt: FAILED\nwords.txt: FAILED\nutf8.txt: FAILED\n1\nwords.txt: FAILED\nutf8.txt: FAILED\n",
+      "stderr": "sha384sum: WARNING: 2 computed checksums did NOT match\nsha384sum: WARNING: 2 computed checksums did NOT match\nsha384sum: WARNING: 2 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "(cat S; echo nonsense; echo; echo '# note') > M; sha384sum -c M; sha384sum -c -w M; sha384sum -c --strict M; echo $?; sha384sum -c --status M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n1\n0\n",
+      "stderr": "sha384sum: WARNING: 1 line is improperly formatted\nsha384sum: M: 3: improperly formatted SHA384 checksum line\nsha384sum: WARNING: 1 line is improperly formatted\nsha384sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/' S > N; sha384sum -c N; sha384sum -c --ignore-missing N; sha384sum -c --quiet N; sha384sum -c --status N; echo $?",
+      "stdout": "nowhere.txt: FAILED open or read\nutf8.txt: OK\nutf8.txt: OK\nnowhere.txt: FAILED open or read\n1\n",
+      "stderr": "sha384sum: nowhere.txt: No such file or directory\nsha384sum: WARNING: 1 listed file could not be read\nsha384sum: nowhere.txt: No such file or directory\nsha384sum: WARNING: 1 listed file could not be read\nsha384sum: nowhere.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/;s/utf8/neither/' S > O; sha384sum -c --ignore-missing O; sha384sum -c --ignore-missing --status O; echo $?",
+      "stdout": "1\n",
+      "stderr": "sha384sum: O: no file was verified\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo nonsense > P; sha384sum -c P; sha384sum -c --status P; echo $?; sha384sum -c empty.txt",
+      "stdout": "1\n",
+      "stderr": "sha384sum: P: no properly formatted checksum lines found\nsha384sum: P: no properly formatted checksum lines found\nsha384sum: empty.txt: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -c S B M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: FAILED\nutf8.txt: FAILED\nwords.txt: OK\nutf8.txt: OK\n1\n",
+      "stderr": "sha384sum: WARNING: 2 computed checksums did NOT match\nsha384sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sha384sum -c nofile",
+      "stdout": "",
+      "stderr": "sha384sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -c sub",
+      "stdout": "",
+      "stderr": "sha384sum: sub: read error\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum --quiet words.txt",
+      "stdout": "",
+      "stderr": "sha384sum: the --quiet option is meaningful only when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum --status words.txt",
+      "stdout": "",
+      "stderr": "sha384sum: the --status option is meaningful only when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum --strict words.txt",
+      "stdout": "",
+      "stderr": "sha384sum: the --strict option is meaningful only when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -w words.txt",
+      "stdout": "",
+      "stderr": "sha384sum: the --warn option is meaningful only when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum --ignore-missing words.txt",
+      "stdout": "",
+      "stderr": "sha384sum: the --ignore-missing option is meaningful only when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -c --tag S",
+      "stdout": "",
+      "stderr": "sha384sum: the --tag option is meaningless when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -c -b S",
+      "stdout": "",
+      "stderr": "sha384sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -c -t S",
+      "stdout": "",
+      "stderr": "sha384sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -c -z S",
+      "stdout": "",
+      "stderr": "sha384sum: the --zero option is not supported when verifying checksums\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum --foo",
+      "stdout": "",
+      "stderr": "sha384sum: unrecognized option '--foo'\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha384sum -x",
+      "stdout": "",
+      "stderr": "sha384sum: invalid option -- 'x'\nTry 'sha384sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/$/\\r/' S > R; sha384sum -c R",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr a-f A-F < S > U; sha384sum -c U",
+      "stdout": "worDs.txt: FAILED open or read\nutF8.txt: FAILED open or read\n",
+      "stderr": "sha384sum: worDs.txt: No such file or directory\nsha384sum: utF8.txt: No such file or directory\nsha384sum: WARNING: 2 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/  / /' S > V; sha384sum -c V",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^/ /' S > X; sha384sum -c X",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

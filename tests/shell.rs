@@ -13,16 +13,23 @@ use std::time::{Duration, Instant};
 /// The process groups of the scripts that run, and when each is killed if it has not ended.
 static RUNNING: Mutex<Vec<(libc::pid_t, Instant)>> = Mutex::new(Vec::new());
 
-/// What a shell answered: standard output, the status as a shell gives it, and whether it wrote to standard error.
+/// What a shell answered: standard output, the status as a shell gives it, whether it wrote to standard error, and what, if that is recorded.
 #[derive(Debug, PartialEq)]
 struct Answer {
     out: String,
     status: i64,
     err: bool,
+    said: Option<String>,
 }
 
+/// The type of a limit's number, which is another one in each C library.
+#[cfg(target_env = "gnu")]
+type Resource = libc::__rlimit_resource_t;
+#[cfg(not(target_env = "gnu"))]
+type Resource = libc::c_int;
+
 /// The limits that `ulimit` prints in the answers, as `tools/record_shell.py` sets them: a machine's own depend on its memory and settings.
-const LIMITS: [(libc::__rlimit_resource_t, libc::rlim_t, Option<libc::rlim_t>); 6] = [
+const LIMITS: [(Resource, libc::rlim_t, Option<libc::rlim_t>); 6] = [
     (libc::RLIMIT_CORE, 0, None),
     (libc::RLIMIT_STACK, 8 << 20, None),
     (libc::RLIMIT_NOFILE, 4096, Some(4096)),
@@ -49,18 +56,27 @@ fn set_limits() -> std::io::Result<()> {
 }
 
 /// Run one script as `bash` would be started, in a folder and a session of its own.
-/// @param shell: lajush under the name `bash`; @param case: the script and how it is given; @param folder: a new, empty folder; @param limit: how long it may take.
+/// Messages begin with the name that it is started by. @param shell: lajush under the name `bash`; @param case: the script and how it is given; @param folder: a new, empty folder; @param limit: how long it may take.
 fn answer(shell: &Path, case: &Value, folder: &Path, limit: Duration) -> Answer {
     std::fs::create_dir_all(folder).unwrap();
     let script = case["run"].as_str().unwrap();
-    let by_stdin = case["stdin"].as_bool().unwrap_or(false);
+    let [by_stdin, by_file] = ["stdin", "file"].map(|way| case[way].as_bool().unwrap_or(false));
+    let is_heard = case["said"].is_string();
     let mut command = Command::new(shell);
+    if is_heard {
+        command.arg0("bash");
+    }
     if by_stdin {
         command.args(["--norc", "--noprofile"]);
+    } else if by_file {
+        std::fs::write(folder.join("s"), script).unwrap();
+        command.arg("s");
     } else {
         command.args(["-c", script]);
     }
     command.env_clear().envs([("PATH", "/usr/bin:/bin"), ("LC_ALL", "C.UTF-8"), ("TZ", "UTC")]).env("HOME", folder).current_dir(folder);
+    let given = case["env"].as_object().into_iter().flatten();
+    command.envs(given.map(|(name, value)| (name, value.as_str().unwrap())));
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // SAFETY: between fork and exec only async-signal-safe calls are made. Descriptors that this process was given are no part of the answers.
     unsafe {
@@ -68,7 +84,7 @@ fn answer(shell: &Path, case: &Value, folder: &Path, limit: Duration) -> Answer 
             libc::setsid();
             libc::signal(libc::SIGINT, libc::SIG_DFL);
             libc::signal(libc::SIGQUIT, libc::SIG_DFL);
-            if libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int) != 0 {
+            if libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             set_limits()
@@ -94,8 +110,9 @@ fn answer(shell: &Path, case: &Value, folder: &Path, limit: Duration) -> Answer 
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner).retain(|(pid, _)| *pid != group);
     std::fs::remove_dir_all(folder).unwrap();
     let status = status.code().unwrap_or_else(|| -status.signal().unwrap());
-    let out = String::from_utf8_lossy(&out).replace(folder.to_str().unwrap(), "<D>");
-    Answer { out, status: status.into(), err: !err.is_empty() }
+    // @param bytes: what the shell wrote.
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace(folder.to_str().unwrap(), "<D>");
+    Answer { out: text(&out), status: status.into(), err: !err.is_empty(), said: is_heard.then(|| text(&err)) }
 }
 
 /// Kill every script that runs past its limit, until all are answered. @param done: how many are answered; @param all: how many there are.
@@ -145,7 +162,12 @@ fn answered(list: &str, same: bool, limit: Duration) -> Vec<String> {
 
 /// What bash answered to a case. @param case: the case as recorded.
 fn bash_says(case: &Value) -> Answer {
-    Answer { out: case["out"].as_str().unwrap().to_owned(), status: case["status"].as_i64().unwrap(), err: case["err"].as_bool().unwrap() }
+    Answer {
+        out: case["out"].as_str().unwrap().to_owned(),
+        status: case["status"].as_i64().unwrap(),
+        err: case["err"].as_bool().unwrap(),
+        said: case["said"].as_str().map(str::to_owned),
+    }
 }
 
 #[test]

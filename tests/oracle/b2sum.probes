@@ -1,0 +1,24 @@
+b2sum words.txt
+b2sum -l 128 words.txt
+b2sum -l 512 words.txt
+b2sum -l 8 words.txt empty.txt
+b2sum -l 0 words.txt
+b2sum -l 7 words.txt
+b2sum -l 520 words.txt
+b2sum -l x words.txt
+b2sum -l 99999999999999999999 words.txt
+b2sum --tag words.txt
+b2sum --tag -l 256 words.txt
+b2sum --tag -l 256 words.txt utf8.txt > S; b2sum -c S
+b2sum -l 256 words.txt utf8.txt > T; b2sum -c T; b2sum -c -l 256 T; b2sum -c -l 128 T
+b2sum words.txt | b2sum -c
+sed 's/256/512/' S | b2sum -c
+sed 's/256/7/' S | b2sum -c -w
+b2sum -c --ignore-missing S
+b2sum -b words.txt
+b2sum --length
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; b2sum x* it* a:* a\"* '$x' t*b '~u' '#x' a=* ./words.txt $'\u00e9' c*d b\\s > S; cat S; b2sum -c S; b2sum --tag x* it* a:* t*b b\\s | b2sum -c
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; b2sum x* it* a:* a\"* '$x' t*b c*d b\\s > S; sed 's/^\(\\*\)../\100/' S > B; b2sum -c B; b2sum -c --quiet B
+cp words.txt 'x y'; cp words.txt "it's"; cp words.txt 'a:b'; cp words.txt 'a"b'; cp words.txt '$x'; cp words.txt "$(printf 't\tb')"; cp words.txt '~u'; cp words.txt '#x'; cp words.txt 'a=b'; cp words.txt $'\u00e9'; cp words.txt 'x[1]'; cp words.txt "$(printf 'c\rd')"; cp words.txt 'b\s'; b2sum x* it* a:* a\"* '$x' t*b c*d b\\s | sed 's/  /  no/' > S; b2sum -c S; b2sum -c --ignore-missing S; b2sum -c --quiet S
+mkdir 'd e'; (b2sum words.txt | sed 's/words.txt/d e/'; b2sum words.txt | sed 's/words.txt/sub/') > S; b2sum -c S; b2sum nofile 'no file' 'd e' "$(printf 'n\nl')"; b2sum -c 'no file'
+for l in 520 0 512 9 x -8 1K '' 18446744073709551616 18446744073709551608 1024; do echo "$l"; b2sum -l "$l" words.txt; done

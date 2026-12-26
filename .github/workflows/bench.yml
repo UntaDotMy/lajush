@@ -46,6 +46,7 @@ jobs:
           (Get-CimInstance Win32_OperatingSystem).Caption | Add-Content $env:GITHUB_STEP_SUMMARY
           & "C:\Program Files\Git\bin\bash.exe" --version | Select-Object -First 1 | Add-Content $env:GITHUB_STEP_SUMMARY
           "pwsh $($PSVersionTable.PSVersion)" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "Windows PowerShell $(powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')" | Add-Content $env:GITHUB_STEP_SUMMARY
           "" | Add-Content $env:GITHUB_STEP_SUMMARY
       - name: Install Rust 1.99.0
         run: |
@@ -98,7 +99,7 @@ jobs:
         env:
           ROUNDS: ${{ github.event_name == 'pull_request' && '5' || '15' }}
         run: |
-          python tools/bench_rivals.py --lajush target/release/lajush.exe --fastsh fastsh/fastsh-windows-x86_64.exe --rounds $env:ROUNDS --out bench-out
+          python tools/bench_rivals.py --lajush target/release/lajush.exe --fastsh fastsh/fastsh-windows-x86_64.exe --pwsh pwsh --powershell powershell --rounds $env:ROUNDS --out bench-out
           $code = $LASTEXITCODE
           Get-Content bench-out/rivals.md | Add-Content $env:GITHUB_STEP_SUMMARY
           exit $code

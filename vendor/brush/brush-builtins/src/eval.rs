@@ -27,6 +27,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for EvalCommand {
             // pass through the result and honor its requested control flow. eval
             // executes in the current environment, so all control flow (return,
             // exit, break, continue) should propagate.
+            context.shell.env_mut().give_to_commands();
             context
                 .shell
                 .run_text(args_concatenated, &context.params)

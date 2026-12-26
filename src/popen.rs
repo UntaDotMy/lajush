@@ -114,7 +114,7 @@ impl Inherited {
     fn of<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>) -> Self {
         let shell = &*context.shell;
         let vars = shell.env().iter_exported().filter_map(|(name, var)| match var.resolve_value(shell) {
-            ShellValue::String(value) => Some((name.clone(), value)),
+            ShellValue::String(value) => Some((name.to_owned(), value)),
             _ => None,
         });
         Self {
@@ -129,7 +129,7 @@ impl Inherited {
     /// A new shell that has all this, as `sh` runs. @param spawner: admits its tasks.
     async fn into_shell(self, spawner: crate::spawner::ShellTaskSpawner) -> Result<crate::engine::Shell, brush_core::Error> {
         let mut shell = crate::engine::new_named_shell_with_spawner(Some("sh".into()), Vec::new(), spawner).await?;
-        let others: Vec<String> = shell.env().iter_exported().map(|(name, _)| name.clone()).collect();
+        let others: Vec<String> = shell.env().iter_exported().map(|(name, _)| name.to_owned()).collect();
         for name in others {
             shell.env_mut().unset(&name)?;
         }

@@ -370,6 +370,7 @@ dependencies = [
  "itertools",
  "jiff",
  "libc",
+ "memchr",
  "nix 0.31.4",
  "normalize-path",
  "pretty_assertions",

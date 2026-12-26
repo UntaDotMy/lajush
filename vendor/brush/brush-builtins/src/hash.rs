@@ -49,14 +49,14 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
         if (self.remove || self.display_paths) && self.names.is_empty() {
             let option = if self.remove { "-d" } else { "-t" };
             writeln!(
-                context.stderr(),
+                context.complaint(),
                 "{cmd}: {option}: option requires an argument"
             )?;
             return Ok(ExecutionResult::general_error());
         }
 
         if !context.shell.options().remember_command_locations {
-            writeln!(context.stderr(), "{cmd}: hashing disabled")?;
+            writeln!(context.complaint(), "{cmd}: hashing disabled")?;
             return Ok(ExecutionResult::general_error());
         }
 
@@ -64,8 +64,11 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
             context.shell.program_location_cache_mut().reset();
         } else if self.remove {
             for name in &self.names {
-                if !context.shell.program_location_cache_mut().unset(name) {
-                    writeln!(context.stderr(), "{cmd}: {name}: not found")?;
+                // As in bash, there's nothing to say before there is a table.
+                let is_missing = context.shell.program_location_cache().is_used()
+                    && !context.shell.program_location_cache_mut().unset(name);
+                if is_missing {
+                    writeln!(context.complaint(), "{cmd}: {name}: not found")?;
                     result = ExecutionResult::general_error();
                 }
             }
@@ -85,7 +88,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
                         writeln!(context.stdout(), "{prefix}{}", shown(&path))?;
                     }
                 } else {
-                    writeln!(context.stderr(), "{cmd}: {name}: not found")?;
+                    writeln!(context.complaint(), "{cmd}: {name}: not found")?;
                     result = ExecutionResult::general_error();
                 }
             }
@@ -95,7 +98,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
             if context.shell.options().restricted_shell
                 && path.to_string_lossy().contains(std::path::is_separator)
             {
-                writeln!(context.stderr(), "{cmd}: {}: restricted", path.display())?;
+                writeln!(context.complaint(), "{cmd}: {}: restricted", path.display())?;
                 return Ok(ExecutionResult::general_error());
             }
             // The shell's working directory is its own state, not the process's, so a
@@ -105,7 +108,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
             for name in &self.names {
                 if is_dir {
                     writeln!(
-                        context.stderr(),
+                        context.complaint(),
                         "{cmd}: {}: Is a directory",
                         path.display()
                     )?;
@@ -138,7 +141,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HashCommand {
                     .find_first_executable_in_path_using_cache(name)
                     .is_none()
                 {
-                    writeln!(context.stderr(), "{cmd}: {name}: not found")?;
+                    writeln!(context.complaint(), "{cmd}: {name}: not found")?;
                     result = ExecutionResult::general_error();
                 }
             }

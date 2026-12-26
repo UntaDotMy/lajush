@@ -1,40 +1,8 @@
-//! `fetch URL`: reads a web page with lajush's own client (on Windows WinHTTP, which
-//! Windows has built in: TLS, proxies and compressed answers come with it;
-//! elsewhere ureq, see `get`)
-//! and shows HTML as markdown ([`crate::html`]), other text as it is. No
-//! outside service is asked anything.
-//!
-//! It follows up to 10 redirects itself, so each address is checked:
-//! private and link-local addresses (10/8, 172.16/12, 192.168/16,
-//! 169.254/16, 100.64/10, fc00::/7, fe80::/10) are refused; this machine's
-//! own (127/8, ::1) is allowed, for servers it runs. A name is checked as
-//! it resolves when asked; the client resolves it again when it connects.
-//!
-//! A page's markdown up to 3 KiB is shown whole; a longer one as a map of
-//! its headings with their line numbers ([`crate::outline`]), so that only
-//! the part needed is read: `--section TEXT` (the part under the first
-//! heading holding TEXT), `--find TEXT` (the lines holding it), `--query
-//! WORDS` (the parts most about those words, best first), `--lines
-//! A-B`, or `--full` (all of it). Other text is shown whole unless one of
-//! these is given.
-//!
-//! A page answered 200 is kept an hour (see [`KEEP`]), so reading its
-//! parts one after another asks its server once; `--fresh` asks again, and
-//! a page its server says is unchanged (by its `ETag`) is read from the
-//! copy kept.
-//!
-//! Of an HTML page only its content is shown: its main element when it has
-//! one, its menus, banners and side bars left out ([`crate::html::to_markdown`]);
-//! `--whole-page` shows all of it.
-//!
-//! Options: `-o FILE` (save the answer as it came), `--raw` (no markdown),
-//! `-H 'Name: value'`, `--max-bytes N` (default 10 MiB), `--timeout S`
-//! (default 30). Status: 0; 22 for an HTTP error (as `curl -f`), its body
-//! still shown; 1 when it cannot be read or the part asked for is not
-//! there; 2 for a bad command line.
+//! `fetch URL`: reads a web page with lajush's own client (on Windows WinHTTP, which Windows has built in: TLS, proxies and compressed answers come with it; elsewhere ureq, see `get`) and shows HTML as markdown ([`crate::html`]), other text as it is. No outside service is asked anything.
+//! It follows up to 10 redirects itself, so each address is checked: private and link-local addresses (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) are refused; this machine's own (127/8, ::1) is allowed, for servers it runs. A name is checked as it resolves when asked. Off Windows the client then connects to the addresses checked; WinHTTP resolves the name again. A page's markdown up to 3 KiB is shown whole; a longer one as a map of its headings with their line numbers ([`crate::outline`]), so that only the part needed is read: `--section TEXT` (the part under the first heading holding TEXT), `--find TEXT` (the lines holding it), `--query WORDS` (the parts most about those words, best first), `--lines A-B`, or `--full` (all of it). Other text is shown whole unless one of these is given. A page answered 200 is kept an hour (see [`KEEP`]), so reading its parts one after another asks its server once; `--fresh` asks again, and a page its server says is unchanged (by its `ETag`) is read from the copy kept. Of an HTML page only its content is shown: its main element when it has one, its menus, banners and side bars left out ([`crate::html::to_markdown`]); `--whole-page` shows all of it. Options: `-o FILE` (save the answer as it came), `--raw` (no markdown), `-H 'Name: value'`, `--max-bytes N` (default 10 MiB), `--timeout S` (default 30). Status: 0; 22 for an HTTP error (as `curl -f`), its body still shown; 1 when it cannot be read or the part asked for is not there; 2 for a bad command line.
 
 use std::io::Write;
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr};
 
 use crate::tool::{Io, tool};
 
@@ -126,16 +94,7 @@ pub(crate) fn private(ip: IpAddr) -> bool {
     }
 }
 
-/// The private address `url`'s host is or resolves to, if any.
-fn private_address(url: &Url) -> Option<IpAddr> {
-    let addrs: Vec<IpAddr> = match url.host.parse::<IpAddr>() {
-        Ok(ip) => vec![ip],
-        Err(_) => (url.host.as_str(), url.port).to_socket_addrs().map(|a| a.map(|s| s.ip()).collect()).unwrap_or_default(),
-    };
-    addrs.into_iter().find(|ip| private(*ip))
-}
-
-/// `location` (from a redirect) made absolute against `current`.
+/// Where a redirect leads, as a whole address. @param current: the page that redirects. @param location: where to, as it says.
 fn redirect_target(current: &str, location: &str) -> String {
     crate::html::resolve(current, location).unwrap_or_else(|| location.to_owned())
 }
@@ -197,6 +156,7 @@ fn parse(args: &[&str]) -> Result<Options, String> {
     Ok(o)
 }
 
+/// Runs `fetch`. @param io: its streams. @param args: its arguments. @returns its status.
 fn run(io: &mut Io, args: &[&str]) -> u8 {
     let o = match parse(args) {
         Ok(o) => o,
@@ -229,11 +189,12 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
                 return 2;
             }
         };
-        if let Some(ip) = private_address(&parsed) {
+        let addresses = crate::hosts::addresses(&parsed.host, parsed.port);
+        if let Some(ip) = addresses.iter().map(SocketAddr::ip).find(|ip| private(*ip)) {
             io.complain("fetch", &format!("{url}: refusing a private address ({ip})"));
             return 1;
         }
-        let response = match get(&parsed, &headers, o.max_bytes, o.timeout_ms) {
+        let response = match get(&parsed, &addresses, &headers, o.max_bytes, o.timeout_ms) {
             Ok(r) => r,
             Err(message) => {
                 io.complain("fetch", &format!("{url}: {message}"));
@@ -358,27 +319,57 @@ fn is_text(kind: &str, body: &[u8]) -> bool {
         || (kind.is_empty() && !body[..body.len().min(4096)].contains(&0))
 }
 
+/// Asks a server for a page. @param url: the page. @param _addresses: where its host is, which WinHTTP finds out itself. @param headers: what to send besides the usual. @param max_bytes: the longest answer to take. @param timeout_ms: how long to wait.
 #[cfg(windows)]
-pub(crate) fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
+pub(crate) fn get(url: &Url, _addresses: &[SocketAddr], headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
     winhttp::get(url, headers, max_bytes, timeout_ms)
 }
 
-/// Off Windows, the request goes through ureq (rustls, with Mozilla's root
-/// certificates from webpki-roots, and gzip): Linux has no HTTP client
-/// built in that every machine is sure to hold. As with WinHTTP, it follows
-/// no redirect itself (each is checked here) and an HTTP error status is an
-/// answer, not a failure.
+/// The most addresses that the client takes for a host.
 #[cfg(not(windows))]
-pub(crate) fn get(url: &Url, headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
+const ADDRESSES: usize = 16;
+
+/// Tells the client where hosts are: the one asked for is where it was found and checked, and a proxy is looked up.
+#[cfg(not(windows))]
+#[derive(Debug)]
+struct Whereabouts {
+    host: String,
+    addresses: Vec<SocketAddr>,
+}
+
+#[cfg(not(windows))]
+impl ureq::unversioned::resolver::Resolver for Whereabouts {
+    /// The addresses that were checked. @param uri: the address asked for. @param config: the client's settings. @param _timeout: how long it may take.
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        _timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let host = uri.host().unwrap_or_default();
+        let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
+        let found = if host == self.host { self.addresses.clone() } else { crate::hosts::addresses(host, port) };
+        let mut wanted = self.empty();
+        config.ip_family().keep_wanted(found.into_iter()).take(ADDRESSES).for_each(|address| wanted.push(address));
+        if wanted.is_empty() { Err(ureq::Error::HostNotFound) } else { Ok(wanted) }
+    }
+}
+
+/// Off Windows, the request goes through ureq (rustls, with Mozilla's root certificates from webpki-roots, and gzip): Linux has no HTTP client built in that every machine is sure to hold. As with WinHTTP, it follows no redirect itself (each is checked here) and an HTTP error status is an answer, not a failure. The library that enciphers is told to look at the processor first, for its build leaves that to whoever uses it (`.cargo/config.toml`).
+/// @param url: the page. @param addresses: where its host is. @param headers: what to send besides the usual. @param max_bytes: the longest answer to take. @param timeout_ms: how long to wait.
+#[cfg(not(windows))]
+pub(crate) fn get(url: &Url, addresses: &[SocketAddr], headers: &[String], max_bytes: usize, timeout_ms: i32) -> Result<Response, String> {
+    aws_lc_rs::init();
     let host = if url.host.contains(':') { format!("[{}]", url.host) } else { url.host.clone() };
     let address = format!("{}://{host}:{}{}", if url.https { "https" } else { "http" }, url.port, url.path);
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(30_000))))
         .user_agent(concat!("lajush-fetch/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
+        .build();
+    let whereabouts = Whereabouts { host: host.clone(), addresses: addresses.to_vec() };
+    let agent = ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), whereabouts);
     let mut request = agent.get(&address);
     for header in headers {
         let (name, value) = header.split_once(':').ok_or_else(|| format!("a header is 'Name: value', not '{header}'"))?;

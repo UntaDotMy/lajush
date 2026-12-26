@@ -1,12 +1,17 @@
 //! Execution support for shell.
 
+use brush_parser::ast::SourceLocation as _;
 use std::io::Write as _;
 use std::path::Path;
 
 use super::session::Prompts;
 use crate::{
     ExecutionControlFlow, ExecutionParameters, ExecutionResult, ProcessGroupPolicy, SourceInfo,
-    arithmetic::Evaluatable as _, callstack, error, interp::Execute as _, openfiles::OpenFile,
+    arithmetic::Evaluatable as _,
+    callstack, error,
+    interp::{Execute as _, InPlace},
+    openfiles::OpenFile,
+    reading::Lines,
 };
 
 /// How much of a script file is read at once.
@@ -50,10 +55,121 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `params` - The parameters so far.
     pub(crate) fn next_params(&self, params: &ExecutionParameters) -> ExecutionParameters {
         let mut params = params.clone();
+        params.ends_shell = false;
+        params.in_place = InPlace::No;
         if params.follows_job_control {
             params.process_group_policy = self.process_group_policy();
         }
         params
+    }
+
+    /// Has the program that the command about to run starts be at the level (`SHLVL`) that the
+    /// shell was started at, as one that takes the shell's place in bash is.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - The parameters of the command.
+    /// * `counts_own` - Whether a level set for the command alone is the shell's here.
+    pub fn count_no_level(
+        &mut self,
+        params: &crate::ExecutionParameters,
+        counts_own: bool,
+    ) -> Result<(), error::Error> {
+        let policy = if counts_own {
+            crate::env::EnvironmentLookup::Anywhere
+        } else {
+            crate::env::EnvironmentLookup::OnlyInGlobal
+        };
+        let level = self.env.get_using_policy("SHLVL", policy);
+        if level.is_some_and(crate::ShellVariable::is_readonly) {
+            let refused = error::ErrorKind::ReadonlyVariable("SHLVL".to_owned());
+            self.report_error(params.try_stderr(self), &refused.into());
+            return Ok(());
+        }
+        let text = level.and_then(crate::ShellVariable::text);
+        let level = crate::wellknownvars::level(self, text.unwrap_or_default(), -1);
+        let mut level = crate::ShellVariable::new(level.to_string());
+        level.export();
+        let scope = crate::env::EnvironmentScope::Command;
+        self.env.add("SHLVL", level, scope)
+    }
+
+    /// Returns whether `PIPESTATUS` may be read: a text that the shell ran names it, or one that it
+    /// reads as it goes may do so further on.
+    pub const fn may_ask_statuses(&self) -> bool {
+        self.may_ask_statuses
+    }
+
+    /// Returns whether who reads what the shell writes is likely to want its beginning only: what
+    /// is found first is worth more then than to be done with all sooner.
+    pub const fn is_read_briefly(&self) -> bool {
+        self.is_read_briefly
+    }
+
+    /// Notes which stage of a pipeline reads what the shell writes.
+    ///
+    /// # Arguments
+    ///
+    /// * `next` - The stage.
+    pub(crate) fn note_reader(&mut self, next: &brush_parser::ast::Command) {
+        use brush_parser::ast::Command;
+        self.is_read_briefly = matches!(next, Command::Simple(simple)
+            if simple.word_or_name.as_ref().is_some_and(|word| word.value == "head"));
+    }
+
+    /// Notes whether a text that the shell is to run names `PIPESTATUS`.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text.
+    pub(crate) fn look_for_statuses(&mut self, text: &str) {
+        self.may_ask_statuses |= text.contains("PIPESTATUS");
+    }
+
+    /// Whether the shell runs a `( … )`, or a coprocess.
+    pub const fn is_in_parentheses(&self) -> bool {
+        self.is_in_parentheses
+    }
+
+    /// Sets the shell's limit on a resource. A shell that's all there is to its process is ended by
+    /// the system where bash would be: once it has used up its time, or written too large a file.
+    ///
+    /// # Arguments
+    ///
+    /// * `resource` - The system's number of the resource (`RLIMIT_…`).
+    /// * `limit` - The limit.
+    pub fn limit_resource(
+        &mut self,
+        resource: i32,
+        limit: crate::limits::Limit,
+    ) -> std::io::Result<()> {
+        use crate::extensions::ProcessLauncher as _;
+
+        self.limits_mut().set_resource(resource, limit)?;
+        if !self.is_subshell()
+            && self.process_launcher().replaces_process()
+            && crate::sys::limits::is_enforced_by_signal(resource)
+        {
+            crate::sys::limits::set_process_limit(resource, limit)?;
+        }
+        Ok(())
+    }
+
+    /// Returns whether a program may take the place of the shell in its process if the shell has no
+    /// command left to run: nobody waits for more from the shell, and nothing else runs in there.
+    pub(crate) fn may_be_replaced(&self) -> bool {
+        use crate::extensions::ProcessLauncher as _;
+
+        let launcher = self.process_launcher();
+        crate::sys::commands::REPLACES_IN_PROCESS
+            && !self.is_subshell()
+            && !self.options.interactive
+            && !self.options.enable_job_control
+            && !self.traps.has_commands()
+            && !self.signals().has_pending()
+            && self.jobs.jobs.is_empty()
+            && launcher.gives_way()
+            && !launcher.has_work()
     }
 
     /// Returns where programs run: in groups of their own under job control.
@@ -166,10 +282,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
 
         // What a script gets through a pipe is read no further than its commands go: the rest
         // may be for them to read, as with `bash /dev/stdin`.
-        let buffer = if opened_file.is_regular_file() {
-            SCRIPT_BUFFER
+        let opened_file: Box<dyn std::io::Read + Send> = if opened_file.is_regular_file() {
+            Box::new(opened_file)
         } else {
-            1
+            Box::new(Lines::new(opened_file))
         };
         let source_info = crate::SourceInfo::from(path.to_owned());
         let mut decoder = crate::rawbytes::Decoder::new(opened_file);
@@ -178,9 +294,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             // each other deeply don't keep one open each.
             let mut text = vec![];
             std::io::Read::read_to_end(&mut decoder, &mut text)?;
+            self.look_for_statuses(&String::from_utf8_lossy(&text));
             Box::new(std::io::Cursor::new(text))
         } else {
-            Box::new(std::io::BufReader::with_capacity(buffer, decoder))
+            Box::new(std::io::BufReader::with_capacity(SCRIPT_BUFFER, decoder))
         };
         let script = Script::Text(Box::new(brush_parser::ProgramReader::new(text)));
 
@@ -273,8 +390,14 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         source_info: &crate::SourceInfo,
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
-        let command = command.into();
+        let command = super::parsing::program_text(command.into());
         let options = self.parser_options();
+        self.look_for_statuses(&command);
+
+        // Only the last command is one that the shell may end with.
+        let is_apart = params.ends_shell || params.in_place != InPlace::No;
+        let before = is_apart.then(|| self.next_params(params));
+        let before = before.as_ref().unwrap_or(params);
 
         // Mostly, all of it can be parsed at once, and is the next time too.
         let mut count = 0;
@@ -288,11 +411,15 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 let Some(command) = program.complete_commands.get(count) else {
                     return Ok(result);
                 };
-                result = self.run_complete_command(command, params).await;
+                count += 1;
+                let is_last = count == program.complete_commands.len();
+                let params = if is_last { params } else { before };
+                let end = command.location().map(|span| span.end.line);
+                self.call_stack.go_by_line(end);
+                result = self.run_complete_command(command, params).await?;
                 if !result.is_normal_flow() {
                     return Ok(result);
                 }
-                count += 1;
                 if self.substituted_aliases().is_some()
                     || self.options.print_shell_input_lines
                     || self.parser_options() != options
@@ -309,7 +436,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         for _ in 0..count {
             let _ = commands.next_command(&options, None);
         }
-        self.run_commands(&mut commands, source_info, params, Origin::Text)
+        self.run_commands(&mut commands, source_info, before, Origin::Text)
             .await
     }
 
@@ -326,7 +453,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         self.check_text_nesting()?;
-        let source_info = self.call_stack.current_pos_as_source_info();
+        let source_info = SourceInfo {
+            source: "eval".to_owned(),
+            ..self.call_stack.current_pos_as_source_info()
+        };
         let mut shell = self.enter_text(false);
         shell.run_string(commands, &source_info, params).await
     }
@@ -378,6 +508,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     ) -> Result<ExecutionResult, error::Error> {
         let is_recorded = !matches!(origin, Origin::Text);
         let is_typed = matches!(origin, Origin::Typed(_));
+        // What comes after a command isn't read before that is run.
+        self.may_ask_statuses |= is_recorded;
         let mut result = ExecutionResult::success();
         loop {
             if let Origin::Typed(prompts) = origin
@@ -394,6 +526,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             let Some(command) = command else {
                 break;
             };
+            self.call_stack.go_by_line(Some(commands.last_line()));
             if is_recorded {
                 self.count_command();
             }
@@ -413,6 +546,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 self.report_unended_here_docs(&commands.take_unended_here_docs(), params);
             }
             let is_error = command.is_err();
+            let is_in_array = matches!(command, Err(brush_parser::ParseError::InArray(_)));
+            let ends_shell =
+                matches!(command, Err(brush_parser::ParseError::InSubstitution(_))) || is_in_array;
             if is_typed {
                 let signals = std::sync::Arc::clone(self.signals());
                 let run = Box::pin(self.run_parsed_result(command, source_info, params));
@@ -425,12 +561,42 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                 }
             } else {
                 result = self.run_parsed_result(command, source_info, params).await?;
+                if is_in_array && !self.is_subshell() && !self.options.posix_mode {
+                    // As in bash, only the rest of the line isn't run.
+                    commands.go_on();
+                    result = ExecutionResult::general_error();
+                    self.set_last_exit_status(result.exit_code.into());
+                } else if ends_shell && !self.options.interactive {
+                    result = self.end_at_misread_text(origin, is_in_array);
+                }
             }
             if !result.is_normal_flow() {
                 break;
             }
         }
         Ok(result)
+    }
+
+    /// Ends the shell at an error in a `$(…)` or an array of the text that it runs, with bash's
+    /// statuses.
+    ///
+    /// # Arguments
+    ///
+    /// * `origin` - What the text is to the shell.
+    /// * `is_in_array` - Whether the error is in an array.
+    fn end_at_misread_text(&mut self, origin: Origin<'_>, is_in_array: bool) -> ExecutionResult {
+        let status = if self.runs_command_string() {
+            127
+        } else if matches!(origin, Origin::Program) && !self.is_subshell() && !is_in_array {
+            2
+        } else {
+            1
+        };
+        self.set_last_exit_status(status);
+        ExecutionResult {
+            next_control_flow: ExecutionControlFlow::ExitShell,
+            ..ExecutionResult::new(status)
+        }
     }
 
     /// The aliases to substitute in what the shell reads, if there are any.
@@ -450,17 +616,14 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &ExecutionParameters,
     ) {
         for doc in docs {
-            let Some((file, last_line)) = self.call_stack.place_of_line(doc.last_line) else {
-                let _ = writeln!(params.stderr(self), "warning: {doc}");
-                continue;
-            };
-            let doc = brush_parser::ast::UnendedHereDocument {
-                line: doc.line + last_line - doc.last_line,
+            let shown = brush_parser::ast::UnendedHereDocument {
+                line: self.call_stack.line_in_source(doc.line),
                 ..doc.clone()
             };
-            let _ = writeln!(
-                params.stderr(self),
-                "{file}: line {last_line}: warning: {doc}"
+            self.complain(
+                params,
+                Some(doc.last_line),
+                format_args!("warning: {shown}"),
             );
         }
     }
@@ -506,13 +669,16 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         params: &ExecutionParameters,
     ) -> Result<ExecutionResult, error::Error> {
         let text = crate::ShellVariable::new(command.clone());
-        self.env.set_global("BASH_EXECUTION_STRING", text)?;
+        crate::wellknownvars::set_own(self, "BASH_EXECUTION_STRING", text)?;
         if let Some(result) = Box::pin(self.run_env_file(params)).await? {
             return Ok(result);
         }
         self.start_command_string_mode();
         let source_info = SourceInfo::from("-c");
-        let result = self.run_string(command, &source_info, params).await?;
+        let mut params = params.clone();
+        params.ends_shell = true;
+        params.in_place = InPlace::AtEnd;
+        let result = self.run_string(command, &source_info, &params).await?;
         self.end_command_string_mode()?;
         Ok(result)
     }
@@ -531,7 +697,8 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         self.options.read_commands_from_stdin = true;
         self.call_stack.push_interactive_session();
         if let Some(input) = params.try_fd(self, crate::openfiles::OpenFiles::STDIN_FD) {
-            let text = std::io::BufReader::with_capacity(1, crate::rawbytes::Decoder::new(input));
+            let text = crate::rawbytes::Decoder::new(Lines::new(input));
+            let text = std::io::BufReader::with_capacity(SCRIPT_BUFFER, text);
             if self.options.interactive {
                 return self.run_session(text, &params).await;
             }
@@ -572,15 +739,17 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let script_path = { script_path }.as_ref().to_path_buf();
         let params = self.default_exec_params();
         let signals = std::sync::Arc::clone(self.signals());
-        self.name = Some(script_path.to_string_lossy().into_owned());
-        self.args = args.map(Into::into).collect();
+        let name = script_path.to_string_lossy().into_owned();
+        let own_name = self.name.replace(name);
+        self.args = args.map(Into::into).collect::<Vec<_>>().into();
         let env_file = async {
             let left = Box::pin(self.run_env_file(&params)).await?;
             Ok(left.unwrap_or_else(ExecutionResult::success))
         };
         let mut result = signals.run(env_file).await?;
         if !result.is_exit() && signals.ending().is_none() {
-            let args = self.args.clone().into_iter();
+            let args = self.args.clone();
+            let args = args.iter().cloned();
             result = match crate::scripts::to_run(self, &script_path) {
                 Ok(path) => {
                     let call_type = callstack::ScriptCallType::Run;
@@ -588,6 +757,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
                         .await?
                 }
                 Err(err) => {
+                    if !crate::scripts::is_of_content(&err) {
+                        self.name = own_name;
+                    }
                     let _ = self.display_error(&mut params.stderr(self), &err);
                     err.into_result(self)
                 }
@@ -603,7 +775,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     }
 
     /// Runs a complete command of a program; an error is reported, and doesn't end the program
-    /// unless it ends the shell.
+    /// unless it ends the shell, or the text that the program is.
     ///
     /// # Arguments
     ///
@@ -613,20 +785,24 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         &mut self,
         command: &brush_parser::ast::CompleteCommand,
         params: &ExecutionParameters,
-    ) -> ExecutionResult {
+    ) -> Result<ExecutionResult, error::Error> {
         let result = match command.execute(self, params).await {
             Ok(result) => result,
             Err(err) => {
                 let _ = self.display_error(&mut params.stderr(self), &err);
+                if err.leaves_texts() && self.call_stack.is_in_text() {
+                    return Err(err.reported());
+                }
                 // What only drops a line otherwise, as an error in an assignment does, ends a
-                // shell in POSIX mode.
-                let ends_shell = self.options.posix_mode;
+                // shell in POSIX mode. As in bash, one in a subscript also ends one with `-c`.
+                let ends_shell = (self.options.posix_mode && !err.spares_shell())
+                    || (err.leaves_texts() && self.runs_command_string());
                 let err = if ends_shell { err.into_fatal() } else { err };
                 err.into_result(self)
             }
         };
         self.set_last_exit_status(result.exit_code.into());
-        result
+        Ok(result)
     }
 
     pub(crate) async fn run_parsed_result<P: std::borrow::Borrow<brush_parser::ast::Program>>(
@@ -659,6 +835,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             Ok(result) => Ok(result),
             Err(err) => {
                 let _ = self.display_error(&mut params.stderr(self), &err);
+                if err.leaves_texts() && self.call_stack.is_in_text() {
+                    return Err(err.reported());
+                }
 
                 let result = err.into_result(self);
                 self.set_last_exit_status(result.exit_code.into());

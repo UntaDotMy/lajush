@@ -26,8 +26,7 @@ const ENDPOINT: &str = "https://api2.marginalia-search.com/search";
 const MAX_BYTES: usize = 4 << 20;
 const TIMEOUT_MS: i32 = 30_000;
 
-/// Status 2 for a bad command line, 1 for a search that failed or found
-/// nothing.
+/// Status 2 for a bad command line, 1 for a search that failed or found nothing. @param io: its streams. @param args: its arguments.
 fn run(io: &mut Io, args: &[&str]) -> u8 {
     let (count, words) = match parse(args) {
         Ok(parsed) => parsed,
@@ -43,8 +42,10 @@ fn run(io: &mut Io, args: &[&str]) -> u8 {
     let endpoint = io.env("LAJUSH_WEBSEARCH_URL").filter(|u| !u.is_empty()).unwrap_or_else(|| ENDPOINT.to_owned());
     let key = io.env("MARGINALIA_API_KEY").filter(|k| !k.is_empty()).unwrap_or_else(|| "public".to_owned());
     let address = format!("{endpoint}?query={}&count={count}", encode(&query));
-    let answer =
-        crate::fetch::parse_url(&address).and_then(|url| crate::fetch::get(&url, &[format!("API-Key: {key}")], MAX_BYTES, TIMEOUT_MS));
+    let answer = crate::fetch::parse_url(&address).and_then(|url| {
+        let addresses = crate::hosts::addresses(&url.host, url.port);
+        crate::fetch::get(&url, &addresses, &[format!("API-Key: {key}")], MAX_BYTES, TIMEOUT_MS)
+    });
     let response = match answer {
         Ok(r) => r,
         Err(message) => {

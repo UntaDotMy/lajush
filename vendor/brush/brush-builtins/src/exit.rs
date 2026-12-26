@@ -14,7 +14,7 @@ pub(crate) struct ExitCommand {
 brush_winnow_args_adapter::impl_parse_args!(
     ExitCommand,
     parse = |invocation| Ok(Self {
-        args: numeric::args(invocation)
+        args: numeric::args::<Self>(invocation)?
     })
 );
 

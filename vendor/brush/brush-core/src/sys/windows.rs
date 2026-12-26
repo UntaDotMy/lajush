@@ -3,6 +3,7 @@ pub(crate) use crate::sys::stubs::commands;
 pub(crate) mod env;
 pub use crate::sys::stubs::fd;
 pub(crate) mod fs;
+pub(crate) mod git;
 pub(crate) use crate::sys::os_pipes as pipes;
 pub use crate::sys::stubs::input;
 pub(crate) use crate::sys::stubs::limits;

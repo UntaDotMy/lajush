@@ -7,7 +7,7 @@ use memchr::memchr;
 use crate::builtin_io::gnu_quote;
 use crate::count::{Wrong, decimal};
 use crate::getopt::{Item, Spec, scan};
-use crate::gnu_regex::{Syntax, parse_sed};
+use crate::gnu_regex::{Dialect, Syntax, parse_as};
 use crate::posix_match::Regex;
 use crate::text::{Filter, Piece, feed};
 use crate::tool::{Io, tool};
@@ -189,7 +189,7 @@ impl Numbered {
                     Some(b't') => Style::Filled,
                     Some(b'n') => Style::None,
                     Some(b'p') => {
-                        let parsed = parse_sed(&value[1..], Syntax::Basic, false, false, chars).map_err(ends)?;
+                        let parsed = parse_as(&value[1..], Syntax::Basic, Dialect::Loose, false, chars).map_err(ends)?;
                         Style::Matching(Box::new(
                             Regex::new(parsed, brush_core::rawbytes::encode(&value[1..]).into_owned(), false, false).map_err(ends)?,
                         ))

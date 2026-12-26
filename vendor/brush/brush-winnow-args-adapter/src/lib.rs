@@ -14,6 +14,7 @@
 //! are winnow-args' own (`name: error: …`), followed by the usage line.
 
 mod adapter;
+mod usage;
 
 pub use adapter::{HELP_PALETTE, to_usage_error};
 
@@ -38,6 +39,7 @@ pub mod __private {
 /// | `impl_parse_args!(Type)` | Every argument is flattened to a word and parsed. |
 /// | `impl_parse_args!(Type, keep_double_dash = field)` | The first `--` and every word after it are appended to `field` (a `Vec<String>`) verbatim. |
 /// | `impl_parse_args!(Type, declarations = field)` | A declaration utility: the options up to the first operand or `--` are parsed, and the operands are kept in `field` (a `Vec<CommandArg>`, marked `#[arg(skip)]`) as they arrived. |
+/// | `impl_parse_args!(Type, operands = field)` | As with `declarations`, but for a command that is no declaration utility: its assignment-shaped arguments are words. |
 /// | `impl_parse_args!(Type, parse = parser)` | `parser` (a function or closure from an [`Invocation`](brush_core::builtins::Invocation) to `Result<Type, UsageError>`) parses the arguments by hand; only the help comes from winnow-args. |
 ///
 /// # Examples
@@ -74,6 +76,14 @@ macro_rules! impl_parse_args {
         $crate::__impl_parse_args!($t, role = Utility, invocation => {
             let (mut this, declarations) = $crate::__private::parse_declarations::<Self>(invocation)?;
             this.$field = declarations;
+            ::std::result::Result::Ok(this)
+        });
+    };
+
+    ($t:ty, operands = $field:ident $(,)?) => {
+        $crate::__impl_parse_args!($t, role = None, invocation => {
+            let (mut this, operands) = $crate::__private::parse_declarations::<Self>(invocation)?;
+            this.$field = operands;
             ::std::result::Result::Ok(this)
         });
     };

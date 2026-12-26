@@ -52,9 +52,20 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
 
     /// Returns whether the shell runs what it was given with `-c`, and isn't a subshell.
     pub(crate) fn runs_command_string(&self) -> bool {
+        !self.is_subshell() && self.is_in_command_string()
+    }
+
+    /// Returns whether an error that ends the shell leads bash back to where it runs what it was
+    /// given with `-c`: nothing that a subshell runs takes the error before.
+    pub(crate) fn fails_as_command_string(&self) -> bool {
+        !self.takes_errors && self.is_in_command_string()
+    }
+
+    /// Returns whether what the shell was given with `-c` runs, in a subshell too.
+    fn is_in_command_string(&self) -> bool {
         let is_command_string =
             |frame: &crate::callstack::Frame| frame.frame_type.is_command_string();
-        !self.is_subshell() && self.call_stack.iter().any(is_command_string)
+        self.call_stack.iter().any(is_command_string)
     }
 
     /// Updates the shell's internal tracking state to reflect that command
@@ -194,10 +205,32 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
 
     /// Enters a loop on the shell, which `break` and `continue` then reach, until the returned
     /// guard is dropped.
-    pub(crate) const fn enter_loop(&mut self) -> ShellGuard<'_, SE> {
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line that the shell goes by in the loop, if that isn't the one it went by.
+    pub(crate) fn enter_loop(&mut self, line: Option<usize>) -> ShellGuard<'_, SE> {
         let depth = self.loop_depth;
         self.loop_depth += 1;
-        ShellGuard::new(self, Leave::Loop { depth })
+        let line_around = self.line_around();
+        self.call_stack.go_by_line(line.or(line_around));
+        ShellGuard::new(self, Leave::Loop { depth, line_around })
+    }
+
+    /// Has the shell go by a line between simple commands until the returned guard is dropped.
+    ///
+    /// # Arguments
+    ///
+    /// * `line` - The line.
+    pub(crate) fn enter_line(&mut self, line: Option<usize>) -> ShellGuard<'_, SE> {
+        let around = self.line_around();
+        self.call_stack.go_by_line(line.or(around));
+        ShellGuard::new(self, Leave::Line { around })
+    }
+
+    /// Returns the line that the shell goes by, in what the current frame runs.
+    fn line_around(&self) -> Option<usize> {
+        self.call_stack.current_frame()?.line_around
     }
 
     /// Enters a call to the shell function `name` on the shell, with its own scope for local
@@ -241,7 +274,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         };
         let suspended = self.traps.suspend(inherited, &self.options);
         self.call_stack.push_function(name, function, args);
-        self.env.push_scope(env::EnvironmentScope::Local);
+        self.env.push_function_scope();
         let leave = Leave::Function {
             frames: self.call_stack.depth(),
             scopes: self.env.scope_depth(),
@@ -349,6 +382,11 @@ enum Leave {
     ScriptTraps(Vec<(traps::TrapSignal, traps::TrapHandler)>),
     Loop {
         depth: usize,
+        line_around: Option<usize>,
+    },
+    /// What has a line of its own that the shell went by.
+    Line {
+        around: Option<usize>,
     },
     TrapHandler {
         frames: usize,
@@ -523,8 +561,13 @@ impl<SE: crate::extensions::ShellExtensions> Drop for ShellGuard<'_, SE> {
                 self.shell.traps.restore(suspended);
                 true
             }
-            Leave::Loop { depth } => {
+            Leave::Loop { depth, line_around } => {
                 self.shell.loop_depth = depth;
+                self.shell.call_stack.go_by_line(line_around);
+                true
+            }
+            Leave::Line { around } => {
+                self.shell.call_stack.go_by_line(around);
                 true
             }
             Leave::TrapHandler {

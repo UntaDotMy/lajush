@@ -32,7 +32,7 @@ the rest from a file. Output given before may come as a
 (`[stdout changed since ...]`), each naming a file with all of it; a
 `· cached` mark means the answer came from memory. Calls sent together run
 side by side. Work left in the background (`cmd &`) keeps running until the
-server exits; its later output is dropped, but all that was written before
+server exits, however many calls come after it; its later output is dropped, but all that was written before
 the command ended is in the reply.
 
 ### `run_batch`
@@ -55,26 +55,26 @@ default, as command output is; `LAJUSH_REDACT_SECRETS=off` restores the
 exact header. The call is an
 error only when no command exited 0. The summary carries the batch elapsed time; a part's exit status omits that command's own elapsed time.
 
-## Linux: the warm MCP path is the fast path
+## Linux: the server is the fast path
 
-On Linux, agents should run commands through the MCP `run` and
-`run_batch` tools, not by starting `lajush run` for each command. The
-MCP server stays resident, so a call pays no process start; each
-`lajush run` CLI call starts a fresh process and worker.
+Agents should run commands through the MCP `run` and `run_batch` tools, not by
+starting `lajush run` for each: the server stays, so a call starts no process and
+no shell.
 
-Measured on one Linux virtual machine with lajush 0.0.10 (n=50 per
-case, interleaved with native bash, machine under load, so treat the
-absolute values as indicative, not a guarantee): MCP warm `true`
-median 0.15 ms and `echo hello` median 0.10 ms, against `lajush run`
-cold medians of about 6.3 ms and 6.0 ms and `bash -c` medians of about
-3.1 ms. The cold CLI therefore costs roughly 3 ms more per command
-than a new native bash, while the warm MCP path is roughly an order
-of magnitude faster than either cold path for small commands. Large
-commands are dominated by their own work and the difference matters
-less. The Linux benchmark gate in CI (`bench-linux.yml`, see
-[Benchmark](benchmark.md)) re-measures cold CLI, MCP warm, `run_batch`,
-resident memory and reply bytes against native bash on every change
-to `dev`, so these numbers are checked rather than assumed.
+Measured with 0.0.11 on a virtual machine with four processors, in milliseconds
+(the median of 200 calls in the server, and of 15 starts for the others):
+
+| Command | MCP `run` | over HTTP | `lajush run` | lajush as `bash -c` | bash 5.2 `-c` |
+|---|---:|---:|---:|---:|---:|
+| `echo hello` | 0.10 | 0.27 | 1.1 | 0.85 | 1.7 |
+| `grep -c word3 t.txt` | 0.12 | 0.42 | 1.4 | 1.1 | 2.8 |
+| `sort … \| uniq -c \| head` | 0.92 | – | 2.6 | 2.2 | 4.6 |
+| a loop of 20,000 steps | 8.7 | 9.1 | 11.3 | 11.3 | 41.6 |
+| `/bin/echo x`, a program | 1.6 | 1.9 | 2.1 | 1.6 | 2.5 |
+
+The first call after a pause of a second takes 0.4 ms. The Linux gate in CI
+(`bench-linux.yml`, see [Benchmark](benchmark.md)) measures starts, warm calls,
+`run_batch`, memory and the bytes of replies against bash on every change to `dev`.
 
 ## Concurrency and output
 
@@ -85,7 +85,7 @@ Concurrent calls are bounded by `LAJUSH_MAX_CALLS`, defaulting to four per logic
 An agent that gets half an answer asks again, and every further turn costs more than the bytes the cut saved. So a reply is meant to be enough (before v0.0.11 every stream past 4096 bytes was cut to that size):
 
 - **A stream of up to 30,000 bytes comes back whole.** That is as much as Claude Code's own shell tool shows. `LAJUSH_OUTPUT_CAP` sets another size.
-- **A longer one comes back as at most 8000 bytes**: its first and last lines, a `[summary: …]` of the files its lines name and of its error and warning lines, and one line that says what was cut and how to read on:
+- **A longer one comes back as at most 6000 bytes**: its first and last lines, a `[summary: …]` of the files its lines name and of its error and warning lines, and one line that says what was cut and how to read on:
 
   ```text
   [... lines 104-2816 of 2931 cut, 104-798 next: sed -n '104,798p' "/tmp/lajush-output/lajush-output-7-0.txt" ...]
@@ -100,7 +100,7 @@ An agent that gets half an answer asks again, and every further turn costs more 
   [... 471 more lines like it; all output in "/tmp/lajush-output/lajush-output-7-1.txt" ...]
   test result: ok. 472 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.05s
   ```
-- **A name that lines in a row share is said once.** In a stream past 4096 bytes, three or more hits of a search in one file (`src/fold.rs:12:…`, with their lines of context) stand under that file's name, and so do four or more paths in one folder, as `find` and `git ls-files` print them. Nothing is left out: the heading is just what was taken off, and one line says so. It is done only where it saves 400 bytes or more, and `LAJUSH_FOLD=off` turns it off too. What a command writes to a pipe or a file is never touched.
+- **A name that lines in a row share is said once.** In a stream past 4096 bytes, three or more hits of a search in one file (`src/fold.rs:12:…`, with their lines of context) stand under that file's name, and so do four or more lines that start with a path in one folder: names, as `find` and `git ls-files` print them, or a hit or two in each of several files. Nothing is left out: the heading is just what was taken off, and one line says so. It is done only where it saves 400 bytes or more, and `LAJUSH_FOLD=off` turns it off too. What a command writes to a pipe or a file is never touched.
 
   ```text
   [each line under a heading was printed with that heading in front of it, up to the next blank line]
@@ -144,7 +144,7 @@ When the server ends it writes one line to standard error that counts its calls,
 
 ## When the core dies
 
-Commands run inside the core process, which is what makes a small one take less than a millisecond. The client talks to a relay in front of it. A program that kills the core (`/bin/kill -9 $$`) ends the calls that are running: each is answered with an error that says what became of it, and every program that they had started ends. The next call starts a new core, in the folder the client began in and without the variables and background work of the old one. With `LAJUSH_SHARED=on` this holds for every client of the core. A lajush that runs from a single program file outside the installed layout has its first core in the relay, and ends with it.
+Commands run inside the core process, which is what makes a small one take less than a millisecond. The client talks to a relay in front of it. A program that kills the core (`/bin/kill -9 $$`) ends the calls that are running: each is answered with an error that says what became of it, and every program that they had started ends. The next call starts a new core, in the folder the client began in and without the variables and background work of the old one. With `LAJUSH_SHARED=on` this holds for every client of the core. A lajush that runs from a single program file outside the installed layout has its first core in the relay, and ends with it, as does what its commands started.
 
 ## Relay and shared core
 

@@ -5,6 +5,7 @@ pub(crate) mod shared;
 
 use crate::config::Config;
 use crate::job::Job;
+use crate::mcp::{Client, Said};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Write};
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 #[cfg(windows)]
@@ -27,10 +28,11 @@ const COPY: &str = ".core-";
 /// Old cores kept beside the current one; past this the oldest is ended.
 const OLD_CORES_CAP: usize = 2;
 
-/// How long housekeeping (stale copies, the kept-output sweep, the
-/// baseline hash) waits after start, so it cannot compete with
-/// `initialize` and the first call for the machine.
+/// How long housekeeping (stale copies, the kept-output sweep, the baseline hash) waits after start, so it cannot compete with `initialize` and the first call for the machine.
 const HOUSEKEEPING_DELAY: Duration = Duration::from_millis(250);
+
+/// How long after a program was read it is read again, though it looks the same.
+const REREAD_AFTER: Duration = Duration::from_secs(60);
 
 /// One core: a child `lajush core`.
 struct Core {
@@ -46,12 +48,10 @@ struct Core {
     beside: Vec<u32>,
 }
 
-/// The first core in this process: the MCP server on threads of its
-/// own, fed lines by the relay and answering through [`LocalOutput`].
-/// Its shell engines run in this process; the programs they start
-/// are contained per engine and end with this process.
+/// The first core in this process: the MCP server on threads of its own, which has the relay read the client's lines for it ([`Listener`]) and answers through [`LocalOutput`]. Its shell engines run in this process; the programs they start are contained per engine and end with this process.
 struct LocalCore {
-    input: Option<Sender<Vec<u8>>>,
+    /// Dropped when this core's input is to end.
+    open: Option<Sender<()>>,
     core: Arc<crate::mcp::Core>,
     /// Sent by the monitor thread once the serving threads have ended.
     done: Receiver<()>,
@@ -61,19 +61,21 @@ struct LocalCore {
 }
 
 impl LocalCore {
-    /// Starts the first core on threads of this process. @param config: the settings. @param shared: what the relay's threads share.
-    fn start(config: Config, shared: &Shared) -> Self {
-        let (tx, rx) = channel::<Vec<u8>>();
-        let input: crate::mcp::ReadLine = Box::new(move |line: &mut Vec<u8>| match rx.recv() {
-            Ok(message) => {
-                line.extend_from_slice(&message);
-                Ok(message.len())
-            }
-            // The relay closed the input: the server's input has ended.
-            Err(_) => Ok(0),
-        });
+    /// Starts the first core on threads of this process. @param config: the settings. @param shared: what the relay's threads share. @param relay: gives the relay, which this core is part of. @param back: takes it when this core gets no more lines, or is dropped where the relay panics, so that its thread does not wait for it.
+    fn start(config: Config, shared: &Shared, relay: Receiver<Relay>, back: Sender<Back>) -> Self {
+        let (open, closed) = channel();
+        let mut listener = Listener { relay: None, given: Some(relay), back: Some(back), closed };
+        // @param said: gets the client's next message for this core.
+        let input: crate::mcp::ReadLine =
+            Box::new(move |said: &mut Said| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener.next(said))) {
+                Ok(length) => Ok(length),
+                Err(panic) => {
+                    listener.back = None;
+                    std::panic::resume_unwind(panic)
+                }
+            });
         let core = Arc::new(crate::mcp::Core::new(config));
-        let output = Box::new(LocalOutput { shared: shared.clone(), line: Vec::new() });
+        let output = Box::new(LocalOutput(shared.clone()));
         let server = Arc::new(crate::mcp::Server::new(core.clone(), input, output));
         let serving = server.serve_in_thread();
         let ending = Arc::new(AtomicBool::new(false));
@@ -86,7 +88,7 @@ impl LocalCore {
             }
             let _ = done_tx.send(());
         });
-        Self { input: Some(tx), core, done, ending }
+        Self { open: Some(open), core, done, ending }
     }
 
     /// Ends this core: its input closes (running calls are cancelled,
@@ -96,41 +98,102 @@ impl LocalCore {
     /// process writes it when it ends.
     fn end(mut self) {
         self.ending.store(true, Ordering::Release);
-        drop(self.input.take());
+        drop(self.open.take());
         let _ = self.done.recv();
         self.core.shutdown_idle();
         let _ = writeln!(io::stderr(), "lajush: {}", self.core.stats_line());
     }
 }
 
-/// Where an in-process core's replies go: whole lines to the client,
-/// each leaving `pending` in the same step, as a child core's output
-/// thread passes its lines on.
-struct LocalOutput {
-    shared: Shared,
-    line: Vec<u8>,
+/// What a relay's thread gets back from the core in its process.
+struct Back {
+    relay: Relay,
+    /// Whether the client's input has ended; else its next lines go to another core.
+    ended: bool,
 }
 
-impl Write for LocalOutput {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.line.extend_from_slice(bytes);
-        while let Some(at) = self.line.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.line.drain(..=at).collect();
-            let message: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
-            let reply = message.get("id").filter(|_| message.get("method").is_none()).map(Value::to_string);
-            let mut state = lock(&self.shared);
-            if let Some(id) = reply {
-                state.pending.remove(&id);
-            }
-            let mut stdout = io::stdout().lock();
-            let _ = stdout.write_all(&line).and_then(|()| stdout.flush());
-            drop(state);
+/// Reads the client's lines on the thread of the core in this process that serves the next one, so that no line is handed from thread to thread. The relay looks at each one there; once it moves to another core, or the input ends, it goes back to its own thread.
+struct Listener {
+    relay: Option<Relay>,
+    /// Gives the relay once this core is part of it.
+    given: Option<Receiver<Relay>>,
+    back: Option<Sender<Back>>,
+    /// Ends when the relay ends this core.
+    closed: Receiver<()>,
+}
+
+impl Listener {
+    /// The client's next message for this core. @param said: gets it. @returns how long its line is; 0 when this core's input has ended.
+    fn next(&mut self, said: &mut Said) -> usize {
+        if let Some(given) = self.given.take() {
+            self.relay = given.recv().ok();
         }
-        Ok(bytes.len())
+        while let Some(mut relay) = self.relay.take() {
+            let ended = !next_line(&mut said.line);
+            if !ended && let Went::Here(message) = relay.pass(&said.line) {
+                self.relay = Some(relay);
+                said.message = message;
+                return said.line.len();
+            }
+            if !ended && relay.is_here() {
+                self.relay = Some(relay);
+            } else {
+                self.give_back(relay, ended);
+            }
+        }
+        let _ = self.closed.recv();
+        0
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+    /// Gives the relay back to its own thread. @param relay: it. @param ended: whether the client's input has ended.
+    fn give_back(&mut self, relay: Relay, ended: bool) {
+        if let Some(back) = self.back.take() {
+            let _ = back.send(Back { relay, ended });
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Some(relay) = self.relay.take() {
+            self.give_back(relay, false);
+        }
+    }
+}
+
+/// Reads the client's next line. @param line: gets it, with a newline. @returns false when the input has ended.
+fn next_line(line: &mut Vec<u8>) -> bool {
+    line.clear();
+    if !matches!(io::stdin().lock().read_until(b'\n', line), Ok(n) if n > 0) {
+        return false;
+    }
+    if !line.ends_with(b"\n") {
+        line.push(b'\n');
+    }
+    true
+}
+
+/// Where a line of the client's went.
+enum Went {
+    /// To the core in this process, which has yet to be given it: the message in it, if there is one.
+    Here(Option<Value>),
+    /// To another core, or it is answered.
+    Away,
+}
+
+/// Where an in-process core's replies go: whole lines to the client, each leaving `pending` in the same step, as a child core's output thread passes its lines on.
+struct LocalOutput(Shared);
+
+impl Client for LocalOutput {
+    /// Passes a message on. @param line: the message. @param id: what it answers.
+    fn take(&mut self, line: &[u8], id: Option<&Value>) -> io::Result<()> {
+        let mut state = lock(&self.0);
+        if let Some(id) = id {
+            state.pending.remove(&id.to_string());
+        }
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(line)?;
+        stdout.flush()
     }
 }
 
@@ -190,9 +253,9 @@ struct Start {
 }
 
 impl Start {
-    /// Takes in a line of the client's: what it says when it starts is kept, and a request that it cancels may get no reply. @param line: the line. @param shared: what the relay's threads share. @returns its method, and its id if it is a request.
-    fn hear(&mut self, line: &[u8], shared: &Shared) -> (Option<String>, Option<String>) {
-        let message: Value = serde_json::from_slice(line).unwrap_or(Value::Null);
+    /// Takes in a line of the client's: what it says when it starts is kept, and a request that it cancels may get no reply. @param line: the line. @param message: what is in it, if it can be read. @param shared: what the relay's threads share. @returns its method, and its id if it is a request.
+    fn hear<'a>(&mut self, line: &[u8], message: Option<&'a Value>, shared: &Shared) -> (Option<&'a str>, Option<String>) {
+        let message = message.unwrap_or(&Value::Null);
         let method = message.get("method").and_then(Value::as_str);
         let id = message.get("id").filter(|_| method.is_some()).map(Value::to_string);
         match (method, &id) {
@@ -205,9 +268,12 @@ impl Start {
             }
             _ => {}
         }
-        (method.map(str::to_owned), id)
+        (method, id)
     }
 }
+
+/// How long a look for an update counts: requests that follow each other at once share one.
+const LOOK_EVERY: Duration = Duration::from_millis(20);
 
 /// The relay: its cores and what it knows of the client and the updates.
 struct Relay {
@@ -228,12 +294,13 @@ struct Relay {
     next_core: usize,
     /// The updates looked at already.
     known: Known,
+    /// When it last looked for one.
+    looked: Option<Instant>,
     /// How many copies this relay has made; the next copy's number.
     made: usize,
     said: Start,
-    /// The baseline hash of `program`, from the housekeeping thread
-    /// when it lands; taken once.
-    baseline: Option<Receiver<Option<String>>>,
+    /// The baseline hash of `program`, from the housekeeping thread when it lands; taken once.
+    baseline: Option<Content>,
 }
 
 /// Relays this process's stdin and stdout to a core of its own until stdin ends; returns the status to end with. @param config: the settings.
@@ -263,13 +330,22 @@ pub fn main(config: &Config) -> i32 {
         cores: Vec::new(),
         next_core: 1,
         known: Known::default(),
+        looked: None,
         made: 0,
         said: Start::default(),
         baseline: Some(baseline),
     };
     if own_file {
-        relay.local = Some(LocalCore::start(config.clone(), &relay.shared));
+        let (give, given) = channel();
+        let (back, came_back) = channel();
+        relay.local = Some(LocalCore::start(config.clone(), &relay.shared, given, back));
         lock(&relay.shared).current = Some(0);
+        let _ = give.send(relay);
+        let Ok(Back { relay: again, ended }) = came_back.recv() else { return 101 };
+        if ended {
+            return again.end();
+        }
+        relay = again;
     } else {
         if let Err(e) = relay.ensure_job() {
             eprintln!("lajush: cannot make a job for the core: {e}");
@@ -287,44 +363,49 @@ pub fn main(config: &Config) -> i32 {
             }
         }
     }
-    let mut stdin = io::stdin().lock();
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if !matches!(stdin.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-            break;
-        }
-        if !line.ends_with(b"\n") {
-            line.push(b'\n');
-        }
+    while next_line(&mut line) {
         relay.pass(&line);
     }
     relay.end()
 }
 
-/// The delayed housekeeping thread: stale copies beside `program`, the kept-output sweep, and the baseline hash of `program` (sent back for [`Known::baseline`]). Detached on purpose: a relay that ends before the delay leaves all three to the next relay, and ending never waits on them.
+/// The delayed housekeeping thread: stale copies beside `program`, the kept-output sweep, and the baseline hash of `program` (for [`Known::baseline`]), for which it gives way to every command. Detached on purpose: a relay that ends before the delay leaves all three to the next relay, and ending never waits on them.
 /// @param program: the program this process runs. @param config: where kept output is.
-fn housekeeping(program: &Path, config: &Config) -> Receiver<Option<String>> {
-    let (tx, rx) = channel();
+fn housekeeping(program: &Path, config: &Config) -> Content {
+    let content = Content::default();
+    let told = Arc::clone(&content);
     let program = program.to_path_buf();
     let files = config.output_files.clone();
     std::thread::spawn(move || {
         std::thread::sleep(HOUSEKEEPING_DELAY);
         remove_stale_copies(&program);
         crate::output::sweep(&files);
-        let hash = crate::update::sha256_file(&program).ok();
-        let _ = tx.send(hash);
+        crate::helpers::step_back();
+        let _ = told.set(crate::update::sha256_file(&program).ok());
     });
-    rx
+    content
+}
+
+/// Reads a program while others go on: it takes some 20 ms, which nobody is to wait for. @param program: its file. @returns where its hash will be.
+fn read_aside(program: PathBuf) -> Content {
+    let content = Content::default();
+    let told = Arc::clone(&content);
+    let read = move || {
+        crate::helpers::step_back();
+        let _ = told.set(crate::update::sha256_file(&program).ok());
+    };
+    if std::thread::Builder::new().name("lajush-look".into()).spawn(read).is_err() {
+        let _ = content.set(None);
+    }
+    content
 }
 
 impl Relay {
     /// Takes the baseline hash if the housekeeping thread has sent it.
     fn check_baseline(&mut self) {
-        if let Some(rx) = &self.baseline
-            && let Ok(hash) = rx.try_recv()
-        {
-            self.known.baseline = hash;
+        if let Some(hash) = self.baseline.as_ref().and_then(|content| content.get()) {
+            self.known.baseline.clone_from(hash);
             self.baseline = None;
         }
     }
@@ -337,11 +418,16 @@ impl Relay {
         Ok(())
     }
 
+    /// Whether the client's lines go to the core in this process.
+    fn is_here(&self) -> bool {
+        self.local.is_some() && lock(&self.shared).current == Some(0)
+    }
+
     /// Passes one line of the client's to the current core, after moving to a new update if the line is a request and no request waits. @param line: the line.
-    fn pass(&mut self, line: &[u8]) {
+    fn pass(&mut self, line: &[u8]) -> Went {
         self.reap_dead_old_cores();
-        let (method, id) = self.said.hear(line, &self.shared);
-        let method = method.as_deref();
+        let message = serde_json::from_slice(line).ok();
+        let (method, id) = self.said.hear(line, message.as_ref(), &self.shared);
         if lock(&self.shared).current.is_none() {
             self.start_again(method == Some("initialize"));
         }
@@ -355,7 +441,7 @@ impl Relay {
             let _state = lock(&self.shared);
             let mut stdout = io::stdout().lock();
             let _ = writeln!(stdout, "{greeting}").and_then(|()| stdout.flush());
-            return;
+            return Went::Away;
         }
         let mut state = lock(&self.shared);
         if let Some(id) = id {
@@ -363,21 +449,17 @@ impl Relay {
         }
         let Some(current) = state.current else {
             state.answer_all(NO_CORE);
-            return;
+            return Went::Away;
         };
         drop(state);
-        if current == 0
-            && let Some(local) = &self.local
-        {
-            if let Some(input) = &local.input {
-                let _ = input.send(line.to_vec());
-            }
-            return;
+        if current == 0 && self.local.is_some() {
+            return Went::Here(message);
         }
-        let Some(core) = self.cores.iter_mut().find(|core| core.id == current) else { return };
-        let input = &mut core.input;
-        // A core that has gone is seen to by its output's thread.
-        let _ = input.write_all(line).and_then(|()| input.flush());
+        if let Some(core) = self.cores.iter_mut().find(|core| core.id == current) {
+            let input = &mut core.input;
+            let _ = input.write_all(line).and_then(|()| input.flush());
+        }
+        Went::Away
     }
 
     /// Moves to the update waiting beside the program, if there is one not
@@ -386,6 +468,10 @@ impl Relay {
     /// answer is left, with the update, and the running core stays.
     fn move_to_update(&mut self) -> Option<Value> {
         self.said.initialize.as_ref()?;
+        if self.looked.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
+            return None;
+        }
+        self.looked = Some(Instant::now());
         // `new_update` records the move in `known` before the new core
         // has started; if the move then fails, the versioned-layout part
         // of that record is rolled back, or the relay would keep serving
@@ -635,6 +721,9 @@ impl Relay {
     }
 }
 
+/// The hash of a program's content, once it is read; nothing within where it could not be.
+type Content = Arc<OnceLock<Option<String>>>;
+
 /// The updates a relay has looked at.
 #[derive(Clone, Default)]
 struct Known {
@@ -658,13 +747,11 @@ struct Known {
     /// to a different tag with identical bytes.
     core_tag: Option<String>,
     core_content: Option<String>,
-    /// Versioned layout: the current core version's binary stat
-    /// (write time and length) when its content was last read, and
-    /// when that read happened. Bytes changed under an unchanged
-    /// tag (#25) are caught by the stat changing, and by a forced
-    /// re-read at most once a minute when the stat was preserved.
+    /// Versioned layout: the current core version's binary stat (write time and length) when its content was last read, and when that read happened. Bytes changed under an unchanged tag (#25) are caught by the stat changing, and by another read at most once a minute when the stat was preserved.
+    /// That read goes on beside the calls, and the first look after its end takes what it found.
     core_stat: Option<(SystemTime, u64)>,
     core_checked: Option<Instant>,
+    core_read: Option<Content>,
     /// Versioned layout: the tag last reported as not installed yet, so
     /// a version the pointer names before its binary appears is logged
     /// once, not on every idle request while it stays missing.
@@ -678,23 +765,17 @@ struct Known {
 }
 
 impl Known {
-    /// Folds the baseline hash in where it belongs: the starting
-    /// core's content in the versioned layout (only while that core
-    /// is still the one served, so a late baseline never overwrites
-    /// a moved-to core's hash), the program's own content beside a
-    /// single-file install.
+    /// Folds the baseline hash in where it belongs: the starting core's content in the versioned layout (only while that core is still the one served, so a late baseline never overwrites a moved-to core's hash), the program's own content beside a single-file install.
+    /// The first look learns which version the core runs; until then the hash waits. @param program: the program this process runs.
     fn apply_baseline(&mut self, program: &Path) {
-        let Some(hash) = self.baseline.clone() else { return };
+        let Some(hash) = self.baseline.take() else { return };
         if let Some(root) = crate::layout::root_for(program) {
-            if self.core_content.is_none() {
-                let own = program
-                    .parent()
-                    .and_then(|dir| dir.file_name())
-                    .and_then(|name| name.to_str())
-                    .filter(|name| program == crate::layout::version_exe(&root, name));
-                if own.is_some() && self.core_tag.as_deref() == own {
-                    self.core_content = Some(hash);
-                }
+            let Some(tag) = self.core_tag.as_deref() else {
+                self.baseline = Some(hash);
+                return;
+            };
+            if self.core_content.is_none() && program == crate::layout::version_exe(&root, tag) {
+                self.core_content = Some(hash);
             }
         } else if !self.program_read {
             self.program_read = true;
@@ -743,28 +824,26 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
             }
             known.apply_baseline(program);
         }
-        // The pointer names the version the core already runs,
-        // including after a rollback to the relay's starting version.
-        // The tag alone is not the whole story (#25): bytes changed
-        // under it are a move too. A stat on every look (cheap)
-        // catches the usual rewrite; a forced re-read at most once
-        // a minute catches a same-size change with a preserved
-        // write time. The binary is ~26 MB, so it is never re-read
-        // on every idle request.
         if known.core_tag.as_deref() == Some(tag.as_str()) {
             let exe = crate::layout::version_exe(&root, &tag);
             let stat = stat_of(&exe);
-            let revalidate = known.core_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
-            if stat.is_some() && stat == known.core_stat && !revalidate {
-                known.pointer_tag = Some(tag);
-                return None;
-            }
-            let hash = match crate::update::sha256_file(&exe) {
-                Ok(hash) => {
+            let stat_changed = stat.is_none() || stat != known.core_stat;
+            let read = known.core_read.take_if(|read| stat_changed || read.get().is_some());
+            let hash = if stat_changed {
+                crate::update::sha256_file(&exe).ok()
+            } else {
+                known.pointer_tag = Some(tag.clone());
+                if known.core_read.is_none() && read.is_none() && known.core_checked.is_none_or(|at| at.elapsed() >= REREAD_AFTER) {
+                    known.core_read = Some(read_aside(exe.clone()));
+                }
+                read?.get().cloned().flatten()
+            };
+            let hash = match hash {
+                Some(hash) => {
                     known.missing_logged = None;
                     hash
                 }
-                Err(_) => {
+                None => {
                     if known.missing_logged.as_deref() != Some(tag.as_str()) {
                         known.missing_logged = Some(tag.clone());
                         eprintln!("lajush: {tag} is not installed yet; waiting for its binary to appear");
@@ -773,7 +852,6 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
                 }
             };
             known.pointer_tag = Some(tag);
-            let stat_changed = stat != known.core_stat;
             known.core_stat = stat;
             known.core_checked = Some(Instant::now());
             if known.core_content.as_deref() == Some(hash.as_str()) {
@@ -821,6 +899,7 @@ fn new_update(program: &Path, known: &mut Known) -> Option<PathBuf> {
         known.pointer_tag = Some(tag.clone());
         // Identical bytes under a new tag: the core already serves
         // them, so a move would change nothing.
+        known.core_read = None;
         known.core_stat = stat_of(&update);
         known.core_checked = Some(Instant::now());
         if known.core_content.as_deref() == Some(hash.as_str()) {
@@ -985,6 +1064,15 @@ fn remove_stale_copies(program: &Path) {
 mod tests {
     use super::*;
 
+    /// What the first look after the read beside it says. @param program: the program that runs. @param known: what is known, with such a read under way.
+    fn after_the_read(program: &Path, known: &mut Known) -> Option<PathBuf> {
+        let read = Arc::clone(known.core_read.as_ref().expect("a read is under way"));
+        while read.get().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        new_update(program, known)
+    }
+
     /// An update is moved to once per content: written again with the same
     /// bytes (a new write time) or with the program's own, it is passed over.
     #[test]
@@ -1056,8 +1144,14 @@ mod tests {
         file.set_modified(stamp).unwrap();
         drop(file);
         assert_eq!(new_update(&program, &mut known), None, "inside the revalidation minute the stat latch stands");
-        known.core_checked = Some(Instant::now() - Duration::from_secs(61));
-        assert_eq!(new_update(&program, &mut known), Some(exe9), "forced revalidation catches preserved-stat bytes");
+        known.core_checked = Some(Instant::now() - REREAD_AFTER);
+        assert_eq!(new_update(&program, &mut known), None, "nobody waits for the read");
+        assert_eq!(after_the_read(&program, &mut known), Some(exe9), "it catches preserved-stat bytes");
+        assert_eq!(new_update(&program, &mut known), None, "and is over then");
+        known.core_checked = Some(Instant::now() - REREAD_AFTER);
+        assert_eq!(new_update(&program, &mut known), None, "nobody waits for the next one");
+        assert_eq!(after_the_read(&program, &mut known), None, "the same bytes are none");
+        assert!(known.core_checked.is_some_and(|at| at.elapsed() < REREAD_AFTER), "that counts as looked at");
         // A rollback moves back, and a second move goes forward again.
         std::fs::write(crate::layout::pointer_path(&root), "v0.0.8").unwrap();
         assert_eq!(new_update(&program, &mut known), Some(crate::layout::version_exe(&root, "v0.0.8")));
@@ -1187,6 +1281,7 @@ mod tests {
             cores: Vec::new(),
             next_core: 1,
             known: Known::default(),
+            looked: None,
             made: 0,
             said: Start {
                 initialize: Some((b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}".to_vec(), "1".to_owned())),
@@ -1198,6 +1293,7 @@ mod tests {
         assert_eq!(relay.move_to_update(), None, "the new core cannot start");
         assert_eq!(relay.known.pointer_tag, None, "the failed move latched no pointer tag");
         assert_eq!(relay.known.core_tag, None, "the failed move latched no core tag");
+        assert!(relay.looked.take().is_some(), "requests that follow at once share this look");
         assert_eq!(relay.move_to_update(), None, "the move is retried, not latched away");
         assert_eq!(relay.known.pointer_tag, None, "the retried move latched nothing either");
         let _ = std::fs::remove_dir_all(dir);

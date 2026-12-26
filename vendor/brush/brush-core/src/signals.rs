@@ -4,15 +4,18 @@
 //! What's sent to one by its [`Signals::id`] goes through here instead, as does what a shell
 //! sends itself.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
+use crate::endings::{EndedJob, Ending};
 use crate::{ExecutionControlFlow, ExecutionResult, error, sys::signal::Signal, traps::TrapSignal};
 
 /// What brings a shell the signals that the system sends its process.
@@ -37,6 +40,21 @@ pub trait Source: Send + Sync {
     ///
     /// * `ended_by` - The signal that ended the program, if one did.
     fn wait_ends(&self, ended_by: Option<i32>) -> bool;
+
+    /// Is told that a program has ended, in the foreground or not. What the program sent the
+    /// shell's process came before that, so it's to be under way to the shell now.
+    fn program_ended(&self) {}
+
+    /// Waits until the shell has got the signals that its process was sent so far. It's asked
+    /// after each command, so it has to be quick where none is under way.
+    fn settle(&self) {}
+}
+
+/// What stands for a shell that is no process where others look for one: it has the shell's
+/// number until it's dropped.
+pub trait StandIn: Send + Sync {
+    /// Waits until the shell has got the signals that it was sent so far.
+    fn settle(&self);
 }
 
 const INT: TrapSignal = TrapSignal::Signal(Signal::SIGINT);
@@ -79,6 +97,8 @@ pub(crate) struct Waiting {
     root: Option<Arc<Signals>>,
     /// The signal that ended the child.
     ended_by: Option<i32>,
+    /// Whether the child is a program.
+    is_program: bool,
 }
 
 impl Waiting {
@@ -95,6 +115,11 @@ impl Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        if self.is_program
+            && let Some(source) = self.signals.root().source.get()
+        {
+            source.program_ended();
+        }
         let is_interrupted = locked(&self.signals.children).end();
         if is_interrupted && self.ended_by == Some(Signal::SIGINT as i32) {
             self.signals.end_by(INT);
@@ -104,6 +129,13 @@ impl Drop for Waiting {
             && source.wait_ends(self.ended_by)
         {
             root.end_by(INT);
+        }
+        // What was sent to the shell and to its program may have ended the program first.
+        let stand_in = self
+            .ended_by
+            .and_then(|_| locked(&self.signals.stand_in).get());
+        if let Some(stand_in) = stand_in {
+            stand_in.settle();
         }
     }
 }
@@ -129,11 +161,52 @@ struct Waits {
     last: Option<Wait>,
 }
 
+/// What stands for a shell.
+#[derive(Default)]
+enum Beside {
+    #[default]
+    Nothing,
+    Own(Arc<dyn StandIn>),
+    /// That of a shell that it's part of.
+    Outer(Weak<dyn StandIn>),
+}
+
+impl Beside {
+    /// Returns what a subshell of the shell has.
+    fn of_subshell(&self) -> Self {
+        match self {
+            Self::Nothing => Self::Nothing,
+            Self::Own(own) => Self::Outer(Arc::downgrade(own)),
+            Self::Outer(outer) => Self::Outer(Weak::clone(outer)),
+        }
+    }
+
+    /// Returns it, if it's there.
+    fn get(&self) -> Option<Arc<dyn StandIn>> {
+        match self {
+            Self::Nothing => None,
+            Self::Own(own) => Some(Arc::clone(own)),
+            Self::Outer(outer) => outer.upgrade(),
+        }
+    }
+}
+
+/// What a shell that is a job knows of itself.
+struct JobOf {
+    /// The signals of the shell that started it.
+    parent: Arc<Signals>,
+    command_line: Arc<str>,
+    /// Where it was started.
+    folder: PathBuf,
+}
+
 /// The signals sent to one shell.
 #[derive(Default)]
 pub struct Signals {
     /// The number the shell is known by.
     id: OnceLock<i64>,
+    /// What stands for the shell, or for the nearest that it's part of.
+    stand_in: Mutex<Beside>,
     /// Those of the shell this one is a subshell of, however many levels up.
     root: Option<Arc<Self>>,
     /// What arrived and hasn't been acted on.
@@ -151,9 +224,11 @@ pub struct Signals {
     /// How many signals have ended what the shell was running.
     endings: AtomicU32,
     /// What there is to say about jobs that signals ended.
-    reports: Mutex<Vec<(Instant, String)>>,
-    /// For a job: its parent's signals and its command line, to say which signal ended it.
-    job: Mutex<Option<(Arc<Self>, Arc<str>)>>,
+    reports: Mutex<Vec<(Instant, EndedJob)>>,
+    /// For a job: what's needed to say which signal ended it.
+    job: Mutex<Option<JobOf>>,
+    /// For a job that's one pipeline: how its commands ended.
+    commands: Mutex<Vec<(Ending, Arc<str>)>>,
     arrived: Notify,
     /// Whether the shell, a job, is stopped.
     is_held: AtomicBool,
@@ -316,6 +391,7 @@ impl Signals {
             root: Some(Arc::clone(self.root())),
             is_apart: AtomicBool::new(self.is_apart.load(Ordering::Acquire)),
             waits: Mutex::new(*locked(&self.waits)),
+            stand_in: Mutex::new(locked(&self.stand_in).of_subshell()),
             ..Self::default()
         })
     }
@@ -332,6 +408,26 @@ impl Signals {
     /// * `make` - Returns the number to use.
     pub fn id(&self, make: impl FnOnce() -> i64) -> i64 {
         *self.id.get_or_init(make)
+    }
+
+    /// Returns the number the shell is known by, if anyone has asked for it.
+    pub(crate) fn known_id(&self) -> Option<i64> {
+        self.id.get().copied()
+    }
+
+    /// Has something stand for the shell until [`Self::is_over`].
+    ///
+    /// # Arguments
+    ///
+    /// * `what` - What stands for it.
+    pub fn stand_in(&self, what: Arc<dyn StandIn>) {
+        *locked(&self.stand_in) = Beside::Own(what);
+    }
+
+    /// Notes that the shell is over: nothing stands for it any more.
+    pub fn is_over(&self) {
+        let stand_in = std::mem::take(&mut *locked(&self.stand_in));
+        drop(stand_in);
     }
 
     /// Notes that the shell learns of the end of something bash runs as a process of its own:
@@ -395,12 +491,14 @@ impl Signals {
             signals: Arc::clone(self),
             root: None,
             ended_by: None,
+            is_program: false,
         }
     }
 
     /// Notes that the shell waits for a program, with a process that the system signals.
     pub(crate) fn wait_for_program(self: &Arc<Self>) -> Waiting {
         let mut waiting = self.wait_for_children();
+        waiting.is_program = true;
         if !self.is_apart.load(Ordering::Acquire)
             && let Some(source) = self.root().source.get()
         {
@@ -527,7 +625,15 @@ impl Signals {
 
     /// Returns whether a signal has arrived that the shell hasn't acted on.
     pub fn has_pending(&self) -> bool {
+        self.let_arrive();
         self.any.load(Ordering::Acquire)
+    }
+
+    /// Has the signals arrive that the system has given the shell's process.
+    fn let_arrive(&self) {
+        if let Some(source) = self.source.get() {
+            source.settle();
+        }
     }
 
     /// Waits until a signal arrives that bash's `wait` stops for, and returns the first: any
@@ -536,9 +642,15 @@ impl Signals {
         self.until(|| self.first_arrived()).await
     }
 
+    /// Waits until there's something that the shell hasn't acted on: see [`Self::has_pending`].
+    pub(crate) async fn tells_something(&self) {
+        self.until(|| self.has_pending().then_some(())).await;
+    }
+
     /// Returns the signal that [`Self::arrived`] would, if it has arrived.
     pub fn first_arrived(&self) -> Option<TrapSignal> {
         const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
+        self.let_arrive();
         let ending = *locked(&self.ending);
         let first = || locked(&self.pending).iter().copied().find(|s| *s != CHLD);
         ending.or_else(first)
@@ -553,6 +665,18 @@ impl Signals {
     /// Returns the signal that ended the shell, if one did.
     pub fn ended_by(&self) -> Option<TrapSignal> {
         *locked(&self.ended_by)
+    }
+
+    /// Returns the signal that is ending the shell or has ended it. Another thread may begin to
+    /// leave the shell at any time.
+    pub fn ends_by(&self) -> Option<TrapSignal> {
+        let ending = locked(&self.ending);
+        ending.or_else(|| self.ended_by())
+    }
+
+    /// Returns whether a signal ends or has ended the shell, and not only its command.
+    pub(crate) fn is_left(&self) -> bool {
+        self.ends_by().is_some() && !self.is_session.load(Ordering::Acquire)
     }
 
     /// Returns whether the shell has a trap for the signal, or ignores it. `EXIT` stands for
@@ -629,9 +753,23 @@ impl Signals {
     ///
     /// * `parent` - The signals of the shell that started it.
     /// * `command_line` - Its command line.
-    pub(crate) fn is_job_of(&self, parent: Arc<Self>, command_line: Arc<str>) {
-        *locked(&self.job) = Some((parent, command_line));
+    /// * `folder` - The folder it starts in.
+    pub(crate) fn is_job_of(&self, parent: Arc<Self>, command_line: Arc<str>, folder: PathBuf) {
+        *locked(&self.job) = Some(JobOf {
+            parent,
+            command_line,
+            folder,
+        });
         self.stands_apart();
+    }
+
+    /// Notes how the commands of the pipeline ended that is all of the shell, a job.
+    ///
+    /// # Arguments
+    ///
+    /// * `commands` - The commands.
+    pub(crate) fn note_commands(&self, commands: Vec<(Ending, Arc<str>)>) {
+        *locked(&self.commands) = commands;
     }
 
     /// Notes that no other shell waits for this one: it runs in the background, or another
@@ -645,25 +783,41 @@ impl Signals {
         locked(&self.job).take();
     }
 
-    /// Has the parent of the shell, a job, say that a signal ended it once the command the
-    /// parent is running is done. It says so once, and as bash not of `TERM`, `INT` and `PIPE`.
+    /// Has the parent of the shell, a job, say that a signal ended it, if one did, once the
+    /// command the parent is running is done. It says so once, and as bash not of `TERM`, `INT`
+    /// and `PIPE`, nor of a signal that it has a trap for.
     ///
     /// # Arguments
     ///
-    /// * `signal` - The signal's number.
-    pub fn report_ended_by(&self, signal: i32) {
-        let Some((parent, command_line)) = locked(&self.job).take() else {
+    /// * `result` - The job's result.
+    pub fn report_ended_by(&self, result: &ExecutionResult) {
+        let Some(signal) = result.ended_by else {
             return;
         };
-        if signal != Signal::SIGTERM as i32
-            && !parent.is_silent()
-            && let Some(description) = describe(signal)
+        let Some(job) = locked(&self.job).take() else {
+            return;
+        };
+        let parent = job.parent;
+        let is_handled = TrapSignal::try_from(signal).is_ok_and(|signal| parent.handles(signal));
+        if signal == Signal::SIGTERM as i32 || is_handled || parent.is_silent() || !is_told(signal)
         {
-            let _pending = locked(&parent.pending);
-            let line = format!("{description}: {command_line}");
-            locked(&parent.reports).push((Instant::now(), line));
-            parent.any.store(true, Ordering::Release);
+            return;
         }
+        let mut ending = Ending::of(result);
+        ending.pid = ending.pid.or_else(|| self.known_id());
+        let mut commands = std::mem::take(&mut *locked(&self.commands));
+        if commands.is_empty() {
+            commands.push((ending, Arc::clone(&job.command_line)));
+        }
+        let ended = EndedJob {
+            commands,
+            ending,
+            command_line: Some(job.command_line),
+            folder: Some(job.folder),
+        };
+        let _pending = locked(&parent.pending);
+        locked(&parent.reports).push((Instant::now(), ended));
+        parent.any.store(true, Ordering::Release);
     }
 
     /// Has the shell, a command or process substitution, say nothing of what signals end.
@@ -677,14 +831,14 @@ impl Signals {
     }
 
     /// Takes what there is to say of jobs whose ends the shell has learned of by now.
-    pub(crate) fn take_reports(&self) -> Vec<String> {
+    pub(crate) fn take_reports(&self) -> Vec<EndedJob> {
         let paused = self.last_pause();
         let mut reports = locked(&self.reports);
-        let is_known = |(at, _): &&(Instant, String)| {
+        let is_known = |(at, _): &&(Instant, EndedJob)| {
             paused.is_some_and(|paused| paused > *at) || at.elapsed() >= LEARNS
         };
         let known = reports.iter().take_while(is_known).count();
-        reports.drain(..known).map(|(_, line)| line).collect()
+        reports.drain(..known).map(|(_, job)| job).collect()
     }
 
     /// Takes the next signal to act on: one that ends the shell first, then by number.
@@ -694,9 +848,14 @@ impl Signals {
     /// * `leaves_children` - Whether to leave the ends of children for later.
     pub(crate) fn take(&self, leaves_children: bool) -> Option<Taken> {
         const CHLD: TrapSignal = TrapSignal::Signal(Signal::SIGCHLD);
-        let ending = locked(&self.ending).take();
+        let ending = {
+            let mut ending = locked(&self.ending);
+            if ending.is_some() {
+                *locked(&self.ended_by) = *ending;
+            }
+            ending.take()
+        };
         if let Some(signal) = ending {
-            *locked(&self.ended_by) = Some(signal);
             self.endings.fetch_add(1, Ordering::AcqRel);
             return Some(Taken::Ends(signal));
         }
@@ -721,7 +880,11 @@ impl Signals {
     /// # Arguments
     ///
     /// * `body` - Runs the body.
-    pub(crate) async fn run<F>(self: &Arc<Self>, body: F) -> Result<ExecutionResult, error::Error>
+    ///
+    /// # Errors
+    ///
+    /// Returns the body's error.
+    pub async fn run<F>(self: &Arc<Self>, body: F) -> Result<ExecutionResult, error::Error>
     where
         F: Future<Output = Result<ExecutionResult, error::Error>>,
     {
@@ -817,23 +980,31 @@ pub(crate) fn ended(signal: TrapSignal) -> ExecutionResult {
     result
 }
 
-/// Returns what bash says of a program or subshell that the signal ended, if it says anything.
+/// Returns whether bash says of a program or subshell that the signal ended it.
 ///
 /// # Arguments
 ///
 /// * `signal` - The signal's number.
-pub(crate) fn describe(signal: i32) -> Option<&'static str> {
-    let is_told = signal != Signal::SIGINT as i32 && signal != Signal::SIGPIPE as i32;
-    text_of(signal).filter(|_| is_told)
+pub(crate) const fn is_told(signal: i32) -> bool {
+    signal != Signal::SIGINT as i32 && signal != Signal::SIGPIPE as i32
 }
 
-/// Returns what `jobs` says of a job that the signal ended, if it's one that has a name.
+/// Returns what `jobs` says of a job that the signal ended.
 ///
 /// # Arguments
 ///
 /// * `signal` - The signal's number.
-pub fn text_of(signal: i32) -> Option<&'static str> {
-    Some(match Signal::try_from(signal).ok()? {
+pub fn text_of(signal: i32) -> Cow<'static, str> {
+    /// The first of the real-time signals that programs may use.
+    const REAL_TIME: i32 = 34;
+    let Ok(known) = Signal::try_from(signal) else {
+        return if signal < REAL_TIME {
+            std::format!("Signal {signal}").into()
+        } else {
+            std::format!("Real-time signal {}", signal - REAL_TIME).into()
+        };
+    };
+    Cow::Borrowed(match known {
         Signal::SIGINT => "Interrupt",
         Signal::SIGPIPE => "Broken pipe",
         Signal::SIGHUP => "Hangup",

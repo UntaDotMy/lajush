@@ -92,6 +92,8 @@ pub struct Parser<R: std::io::BufRead> {
     reader: R,
     /// Parsing options
     options: ParserOptions,
+    /// Whether what is in a `$(…)` must be right too. If not, that shows when it's run.
+    checks_substitutions: bool,
 }
 
 #[bon]
@@ -105,6 +107,7 @@ impl<R: std::io::BufRead> Parser<R> {
         Self {
             reader,
             options: options.clone(),
+            checks_substitutions: true,
         }
     }
 
@@ -148,7 +151,11 @@ impl<R: std::io::BufRead> Parser<R> {
             is_all_input: false,
             parser_impl,
         };
-        Self { reader, options }
+        Self {
+            reader,
+            options,
+            checks_substitutions: true,
+        }
     }
 
     /// Parses the input into an abstract syntax tree (AST) of a shell program.
@@ -182,7 +189,10 @@ impl<R: std::io::BufRead> Parser<R> {
                     .map_err(|_e| {
                         // Convert winnow error to ParseError
                         // TODO: Extract position information from winnow error
-                        crate::error::ParseError::ParsingAtEndOfInput
+                        crate::error::ParseError::UnexpectedEnd {
+                            line: 0,
+                            in_test: None,
+                        }
                     })
             }
         }
@@ -210,19 +220,95 @@ impl<R: std::io::BufRead> Parser<R> {
     ) -> Result<(Vec<Token>, Vec<ast::UnendedHereDocument>), crate::error::ParseError> {
         // First we tokenize the input, according to the policy implied by provided options.
         let mut tokenizer = Tokenizer::new(&mut self.reader, &self.options.tokenizer_options());
+        if self.checks_substitutions {
+            tokenizer.check_substitutions(&self.options);
+        }
 
         tracing::debug!(target: "tokenize", "Tokenizing...");
 
         let tokens = read_tokens(&mut tokenizer, names).map_err(|inner| {
-            crate::error::ParseError::Tokenizing {
-                inner,
-                position: tokenizer.current_location(),
-            }
+            crate::error::ParseError::of_tokenizer(inner, tokenizer.current_location())
         })?;
 
         tracing::debug!(target: "tokenize", "  => {} token(s)", tokens.len());
 
         Ok((tokens, tokenizer.take_unended_here_docs()))
+    }
+}
+
+/// Returns what's wrong with the command of a `$(…)`, if anything. What is in a `$(…)` of its own
+/// isn't looked at again.
+///
+/// # Arguments
+///
+/// * `command` - The command.
+/// * `options` - The options to use when parsing.
+/// * `start` - Where it starts.
+/// * `end` - The parenthesis that ends it.
+pub(crate) fn check_substitution(
+    command: &str,
+    options: &ParserOptions,
+    start: &crate::SourcePosition,
+    end: &Token,
+) -> Result<(), crate::error::ParseError> {
+    if is_plain_command(command) {
+        return Ok(());
+    }
+    let mut parser = Parser::new(command.as_bytes(), options);
+    parser.checks_substitutions = false;
+    let Err(error) = parser.parse_program() else {
+        return Ok(());
+    };
+    Err(match error.moved(start) {
+        error @ crate::error::ParseError::InArray(_) => error,
+        crate::error::ParseError::UnexpectedEnd { .. } => {
+            crate::error::ParseError::InSubstitution(Box::new(crate::error::unexpected(end)))
+        }
+        error => crate::error::ParseError::InSubstitution(Box::new(error)),
+    })
+}
+
+/// Whether a text is surely a command, or a pipeline or list of some: words, quoted or not, and
+/// nothing between them but `|`, `;` and `&&`.
+fn is_plain_command(text: &str) -> bool {
+    const RESERVED: [&str; 22] = [
+        "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
+        "in", "select", "function", "time", "coproc", "{", "}", "!", "[[", "]]",
+    ];
+    let mut rest = text.trim_matches([' ', '\t', '\n']);
+    if rest.is_empty() {
+        return true;
+    }
+    loop {
+        let name = rest.split([' ', '\t', '|', ';', '&']).next().unwrap_or("");
+        if name.is_empty() || RESERVED.contains(&name) {
+            return false;
+        }
+        let mut quote = None;
+        let end = rest.bytes().position(|byte| match (quote, byte) {
+            (_, b'\\' | b'`' | b'\n' | b'(' | b')' | b'{' | b'<' | b'>' | b'#') => true,
+            (None, b'\'' | b'"') => {
+                quote = Some(byte);
+                false
+            }
+            (Some(open), _) => {
+                if open == byte {
+                    quote = None;
+                }
+                false
+            }
+            (None, _) => matches!(byte, b'|' | b';' | b'&'),
+        });
+        let Some(end) = end else {
+            return quote.is_none();
+        };
+        let Some(next) = ["&&", "||", "|", ";"]
+            .iter()
+            .find_map(|operator| rest.get(end..)?.strip_prefix(operator))
+        else {
+            return false;
+        };
+        rest = next.trim_start_matches([' ', '\t']);
     }
 }
 

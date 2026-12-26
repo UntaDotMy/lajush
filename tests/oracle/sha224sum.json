@@ -1,0 +1,256 @@
+{
+  "oracle": {
+    "version": "sha224sum (GNU coreutils) 9.12",
+    "path": "/home/runner/work/_temp/gnu/coreutils-9.12/src/sha224sum",
+    "locale": "C.UTF-8",
+    "commit": "84a60772780620a287bf7b62af79ad662c998eb0"
+  },
+  "cases": [
+    {
+      "cmd": "sha224sum words.txt",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum words.txt utf8.txt empty.txt all.bin",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  words.txt\n076d21c7424b42cb9b6b13c624f3e31269e4999aeb528eb48e463ca4  utf8.txt\nd14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f  empty.txt\n88702e63237824c4eb0d0fcfe41469a462493e8beb2a75bbe5981734  all.bin\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum < words.txt",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum - < words.txt",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  -\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum -b words.txt",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5 *words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum -t words.txt",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  words.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum --tag words.txt",
+      "stdout": "SHA224 (words.txt) = 2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum --tag -b words.txt",
+      "stdout": "SHA224 (words.txt) = 2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum --tag -t words.txt",
+      "stdout": "",
+      "stderr": "sha224sum: --tag does not support --text mode\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -z words.txt | od -c | tail -n 2",
+      "stdout": "0000100   t   x   t  \\0\n0000104\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum nofile words.txt",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  words.txt\n",
+      "stderr": "sha224sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum sub words.txt",
+      "stdout": "2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  words.txt\n",
+      "stderr": "sha224sum: sub: Is a directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum \"a b.txt\"",
+      "stdout": "ef0f74e720749e67319eb3ea9ce3f2e00c83db2a18a931e031c36ec6  a b.txt\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt 'x\\y'; sha224sum 'x\\y'; sha224sum --tag 'x\\y'; sha224sum -z 'x\\y' | od -c | tail -n 2; sha224sum 'x\\y' | sha224sum -c",
+      "stdout": "\\2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  x\\\\y\n\\SHA224 (x\\\\y) = 2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5\n0000060   b   9   6   4   3   2   a   5           x   \\   y  \\0\n0000076\n'x\\y': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "cp words.txt \"$(printf 'n\\nl')\"; sha224sum n*l; sha224sum n*l | sha224sum -c; sha224sum --tag n*l | sha224sum -c",
+      "stdout": "\\2b501ea15a38e2824f85f7ed1a5d7d74964c33bb667cf1e6b96432a5  n\\nl\n'n'$'\\n''l': OK\n'n'$'\\n''l': OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum words.txt utf8.txt > S; sha224sum -c S; sha224sum --check S; sha224sum -c < S; sha224sum -c --quiet S; sha224sum -c --status S; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n0\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum --tag words.txt utf8.txt > T; sha224sum -c T; sha224sum -c -w T",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum -b words.txt | sha224sum -c",
+      "stdout": "words.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^./0/;s/^\\(.\\)./\\11/' S > B; sha224sum -c B; sha224sum -c --quiet B; sha224sum -c --status B; echo $?; sha224sum -c -w B",
+      "stdout": "words.txt: FAILED\nutf8.txt: FAILED\nwords.txt: FAILED\nutf8.txt: FAILED\n1\nwords.txt: FAILED\nutf8.txt: FAILED\n",
+      "stderr": "sha224sum: WARNING: 2 computed checksums did NOT match\nsha224sum: WARNING: 2 computed checksums did NOT match\nsha224sum: WARNING: 2 computed checksums did NOT match\n",
+      "status": 1
+    },
+    {
+      "cmd": "(cat S; echo nonsense; echo; echo '# note') > M; sha224sum -c M; sha224sum -c -w M; sha224sum -c --strict M; echo $?; sha224sum -c --status M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\nwords.txt: OK\nutf8.txt: OK\n1\n0\n",
+      "stderr": "sha224sum: WARNING: 1 line is improperly formatted\nsha224sum: M: 3: improperly formatted SHA224 checksum line\nsha224sum: WARNING: 1 line is improperly formatted\nsha224sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/' S > N; sha224sum -c N; sha224sum -c --ignore-missing N; sha224sum -c --quiet N; sha224sum -c --status N; echo $?",
+      "stdout": "nowhere.txt: FAILED open or read\nutf8.txt: OK\nutf8.txt: OK\nnowhere.txt: FAILED open or read\n1\n",
+      "stderr": "sha224sum: nowhere.txt: No such file or directory\nsha224sum: WARNING: 1 listed file could not be read\nsha224sum: nowhere.txt: No such file or directory\nsha224sum: WARNING: 1 listed file could not be read\nsha224sum: nowhere.txt: No such file or directory\n",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/words/nowhere/;s/utf8/neither/' S > O; sha224sum -c --ignore-missing O; sha224sum -c --ignore-missing --status O; echo $?",
+      "stdout": "1\n",
+      "stderr": "sha224sum: O: no file was verified\n",
+      "status": 0
+    },
+    {
+      "cmd": "echo nonsense > P; sha224sum -c P; sha224sum -c --status P; echo $?; sha224sum -c empty.txt",
+      "stdout": "1\n",
+      "stderr": "sha224sum: P: no properly formatted checksum lines found\nsha224sum: P: no properly formatted checksum lines found\nsha224sum: empty.txt: no properly formatted checksum lines found\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -c S B M; echo $?",
+      "stdout": "words.txt: OK\nutf8.txt: OK\nwords.txt: FAILED\nutf8.txt: FAILED\nwords.txt: OK\nutf8.txt: OK\n1\n",
+      "stderr": "sha224sum: WARNING: 2 computed checksums did NOT match\nsha224sum: WARNING: 1 line is improperly formatted\n",
+      "status": 0
+    },
+    {
+      "cmd": "sha224sum -c nofile",
+      "stdout": "",
+      "stderr": "sha224sum: nofile: No such file or directory\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -c sub",
+      "stdout": "",
+      "stderr": "sha224sum: sub: read error\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum --quiet words.txt",
+      "stdout": "",
+      "stderr": "sha224sum: the --quiet option is meaningful only when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum --status words.txt",
+      "stdout": "",
+      "stderr": "sha224sum: the --status option is meaningful only when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum --strict words.txt",
+      "stdout": "",
+      "stderr": "sha224sum: the --strict option is meaningful only when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -w words.txt",
+      "stdout": "",
+      "stderr": "sha224sum: the --warn option is meaningful only when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum --ignore-missing words.txt",
+      "stdout": "",
+      "stderr": "sha224sum: the --ignore-missing option is meaningful only when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -c --tag S",
+      "stdout": "",
+      "stderr": "sha224sum: the --tag option is meaningless when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -c -b S",
+      "stdout": "",
+      "stderr": "sha224sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -c -t S",
+      "stdout": "",
+      "stderr": "sha224sum: the --binary and --text options are meaningless when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -c -z S",
+      "stdout": "",
+      "stderr": "sha224sum: the --zero option is not supported when verifying checksums\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum --foo",
+      "stdout": "",
+      "stderr": "sha224sum: unrecognized option '--foo'\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sha224sum -x",
+      "stdout": "",
+      "stderr": "sha224sum: invalid option -- 'x'\nTry 'sha224sum --help' for more information.\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/$/\\r/' S > R; sha224sum -c R",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "tr a-f A-F < S > U; sha224sum -c U",
+      "stdout": "worDs.txt: FAILED open or read\nutF8.txt: FAILED open or read\n",
+      "stderr": "sha224sum: worDs.txt: No such file or directory\nsha224sum: utF8.txt: No such file or directory\nsha224sum: WARNING: 2 listed files could not be read\n",
+      "status": 1
+    },
+    {
+      "cmd": "sed 's/  / /' S > V; sha224sum -c V",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "cmd": "sed 's/^/ /' S > X; sha224sum -c X",
+      "stdout": "words.txt: OK\nutf8.txt: OK\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

@@ -363,6 +363,8 @@ struct Pool<'s, SE: ShellExtensions> {
     processes: bool,
     /// Copies of the shell that no command uses.
     idle: Vec<Shell<SE>>,
+    /// How the last command ended that was not waited for: GNU's learns that before it starts the next, or at the end.
+    unseen: Option<Ended>,
     /// What runs, each with its number for `--process-slot-var`.
     running: Vec<(usize, Work<Done<SE>>)>,
     err: Box<dyn Write + Send>,
@@ -383,6 +385,7 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
             most: if o.procs == 0 { usize::MAX } else { o.procs },
             processes: is_process(context.shell, name),
             idle: Vec::new(),
+            unseen: None,
             running: Vec::new(),
             err: Box::new(context.stderr()),
             warned_of_nul: false,
@@ -424,6 +427,7 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
             self.say("failed to open /dev/tty for reading: No such device or address");
             self.end_with(FAILED);
         }
+        self.look();
         while self.stopped.is_none() && self.running.len() >= self.most {
             self.wait_for_one().await;
         }
@@ -462,7 +466,7 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
             }
             let mut value = ShellVariable::new(ShellValue::String(slot.to_string()));
             value.export();
-            let _ = shell.env_mut().set_global(name, value);
+            let _ = shell.env_mut().set_global(name.as_str(), value);
         }
         let mut work =
             if self.processes || self.most == 1 { here(shell, self.params.clone(), words) } else { self.on_a_thread(shell, words) };
@@ -472,7 +476,11 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
                 self.idle.extend(shell);
                 return Some(why);
             }
-            Poll::Ready((shell, ended)) => self.note(shell, ended),
+            Poll::Ready((shell, ended)) => {
+                self.look();
+                self.idle.extend(shell);
+                self.unseen = Some(ended);
+            }
         }
         None
     }
@@ -486,12 +494,19 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
     /// Waits until one of the commands is done.
     async fn wait_for_one(&mut self) {
         let (_, (shell, ended)) = first_done(&mut self.running).await;
-        self.note(shell, ended);
+        self.idle.extend(shell);
+        self.note(ended);
     }
 
-    /// Takes note of how a command ended. @param shell: the shell it had. @param ended: how.
-    fn note(&mut self, shell: Option<Shell<SE>>, ended: Ended) {
-        self.idle.extend(shell);
+    /// Learns how the last command ended, unless that is known.
+    fn look(&mut self) {
+        if let Some(ended) = self.unseen.take() {
+            self.note(ended);
+        }
+    }
+
+    /// Takes note of how a command ended. @param ended: how.
+    fn note(&mut self, ended: Ended) {
         let name = &self.name;
         let (status, message) = match ended {
             Ended::Exited(0) => return,
@@ -505,7 +520,7 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
                 self.status = COMMAND_FAILED;
                 return;
             }
-            Ended::Killed(_) if self.shell.signals().root().ending().is_some() => return self.end_with(COMMAND_KILLED),
+            Ended::Killed(_) if self.shell.signals().root().ends_by().is_some() => return self.end_with(COMMAND_KILLED),
             Ended::Killed(signal) => (COMMAND_KILLED, format!("{name}: terminated by signal {signal}")),
             Ended::NotRun(status, why) => (status, format!("failed to run command {}: {why}", gnu_quote(name))),
             Ended::TooLong => (FAILED, "can't call exec() due to argument size restrictions".to_owned()),
@@ -517,6 +532,7 @@ impl<'s, SE: ShellExtensions> Pool<'s, SE> {
 
     /// Waits for every command that still runs; returns the status of `xargs`.
     async fn finish(mut self) -> u8 {
+        self.look();
         while !self.running.is_empty() {
             self.wait_for_one().await;
         }

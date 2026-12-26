@@ -5,6 +5,7 @@
 //! names the variable, never a silent fallback.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::output::{OutputFiles, Room};
@@ -61,9 +62,8 @@ pub struct Config {
     /// core to answer `initialize`,
     /// (`LAJUSH_READY_MS`) before it is given up on.
     pub ready: Duration,
-    /// Most commands the MCP server runs at once (`LAJUSH_MAX_CALLS`);
-    /// by default [`calls_at_once`].
-    pub max_calls: usize,
+    /// Most commands the MCP server runs at once (`LAJUSH_MAX_CALLS`), if set; see [`Config::max_calls`].
+    pub max_calls: Option<usize>,
     /// Most shell tasks (background jobs, pipeline stages, substitutions)
     /// admitted at once in one shell (`LAJUSH_MAX_SHELL_TASKS`); a task
     /// past this is rejected, not queued. See [`crate::spawner`].
@@ -194,7 +194,7 @@ impl Default for Config {
             core_idle: Duration::from_secs(10 * 60),
             drain: DEFAULT_DRAIN,
             ready: Duration::from_secs(10),
-            max_calls: calls_at_once(),
+            max_calls: None,
             max_shell_tasks: DEFAULT_SHELL_TASKS,
         }
     }
@@ -206,9 +206,14 @@ impl Config {
         Room { fold: self.fold, ..Room::new(self.output_cap) }
     }
 
+    /// Most commands that run at once: as many as set, or as fit this machine. That is looked up here and not with the settings, for the system has it in files and a single command has no use for it.
+    pub fn max_calls(&self) -> usize {
+        self.max_calls.unwrap_or_else(calls_at_once)
+    }
+
     /// Reads the settings from the process environment.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|name| std::env::var(name).ok())
+        Self::from_lookup(env_var)
     }
 
     /// The frame limit from the environment alone (`LAJUSH_FRAME_LIMIT`),
@@ -216,16 +221,12 @@ impl Config {
     /// run` forks its worker first, and the frame limit is the one setting
     /// the spawn needs. Same validation as [`Config::from_env`].
     pub fn frame_limit_from_env() -> Result<u32, ConfigError> {
-        Self::frame_limit_from_lookup(|name| std::env::var(name).ok())
+        Self::frame_limit_from_lookup(env_var)
     }
 
-    /// [`Config::frame_limit_from_env`] through `lookup`, for tests.
-    /// The shell task cap from the environment alone
-    /// (`LAJUSH_MAX_SHELL_TASKS`), for a caller that builds a shell
-    /// without the whole config: `lajush bash` and the standalone engine.
-    /// Same validation as [`Config::from_env`].
+    /// The shell task cap from the environment alone (`LAJUSH_MAX_SHELL_TASKS`), for a caller that builds a shell without the whole config: `lajush bash` and the standalone engine. Same validation as [`Config::from_env`].
     pub fn max_shell_tasks_from_env() -> Result<usize, ConfigError> {
-        Self::max_shell_tasks_from_lookup(|name| std::env::var(name).ok())
+        Self::max_shell_tasks_from_lookup(env_var)
     }
 
     /// [`Config::max_shell_tasks_from_env`] through `lookup`, for tests.
@@ -298,16 +299,48 @@ impl Config {
             core_idle: Duration::from_millis(number(&lookup, "LAJUSH_CORE_IDLE_MS", ms(d.core_idle), 1, ms(MAX_TIMEOUT))?),
             drain: Self::drain_from_lookup(&lookup)?,
             ready: Duration::from_millis(number(&lookup, "LAJUSH_READY_MS", ms(d.ready), 1, ms(MAX_READY))?),
-            max_calls: number(&lookup, "LAJUSH_MAX_CALLS", d.max_calls as u64, 1, MAX_CALLS as u64)? as usize,
+            max_calls: match lookup("LAJUSH_MAX_CALLS") {
+                None => None,
+                Some(_) => Some(number(&lookup, "LAJUSH_MAX_CALLS", 1, 1, MAX_CALLS as u64)? as usize),
+            },
             max_shell_tasks: Self::max_shell_tasks_from_lookup(&lookup)?,
         })
     }
 }
 
-/// Environment variable `name`, when set and Unicode.
+/// What the names of lajush's own variables begin with.
+const OWN: &str = "LAJUSH_";
+
+/// The environment variable `name`, when set and Unicode. Those of lajush are read once and all together, as a search for each takes longer than most small commands; what changes them later is not seen.
 /// @param name: variable name.
-fn env_var(name: &str) -> Option<String> {
-    std::env::var(name).ok()
+pub(crate) fn env_var(name: &str) -> Option<String> {
+    static GIVEN: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    if !name.starts_with(OWN) {
+        return std::env::var(name).ok();
+    }
+    let given = GIVEN.get_or_init(own_vars);
+    given.iter().find(|(own, _)| own == name).map(|(_, value)| value.clone())
+}
+
+/// The variables of lajush in the environment, but for those that are not Unicode.
+#[cfg(unix)]
+fn own_vars() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    brush_core::sys::for_each_env_var(|name, value| {
+        if name.starts_with(OWN.as_bytes())
+            && let (Ok(name), Ok(value)) = (str::from_utf8(name), str::from_utf8(value))
+        {
+            found.push((name.to_owned(), value.to_owned()));
+        }
+    });
+    found
+}
+
+/// The variables of lajush in the environment, but for those that are not Unicode.
+#[cfg(not(unix))]
+fn own_vars() -> Vec<(String, String)> {
+    let all = std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+    all.filter(|(name, _)| name.starts_with(OWN)).collect()
 }
 
 /// @param lookup: variable reader; @param name: variable; @param default: value when unset.
@@ -369,7 +402,7 @@ mod tests {
     #[test]
     fn defaults_when_nothing_is_set() {
         assert_eq!(with(&[]), Ok(Config::default()));
-        assert!((16..=MAX_CALLS).contains(&Config::default().max_calls));
+        assert!((16..=MAX_CALLS).contains(&Config::default().max_calls()));
     }
 
     #[test]
@@ -426,7 +459,7 @@ mod tests {
                 core_idle: Duration::from_millis(5),
                 drain: Duration::ZERO,
                 ready: Duration::from_millis(1),
-                max_calls: 3,
+                max_calls: Some(3),
                 max_shell_tasks: 4,
             }
         );
@@ -475,7 +508,7 @@ mod tests {
             ("LAJUSH_MAX_SHELL_TASKS", "32768"),
         ])
         .unwrap();
-        assert_eq!((c.timeout.get(), c.drain, c.ready, c.max_calls), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY, MAX_CALLS));
+        assert_eq!((c.timeout.get(), c.drain, c.ready, c.max_calls), (MAX_TIMEOUT, MAX_DRAIN, MAX_READY, Some(MAX_CALLS)));
         assert_eq!(c.max_shell_tasks, MAX_SHELL_TASKS);
         assert!(std::time::Instant::now().checked_add(MAX_TIMEOUT).is_some());
     }

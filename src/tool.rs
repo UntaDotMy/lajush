@@ -15,6 +15,9 @@ use crate::input::Source;
 use crate::stop::Watched;
 use crate::text_out::TextOut;
 
+/// So much of an input is read in one step.
+const PIECE: usize = 1 << 16;
+
 /// What opens but cannot be read: the reason, told once.
 struct Refuses(Option<io::Error>);
 
@@ -39,6 +42,12 @@ pub(crate) type Opener = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 /// Starts a command for its input to be written; it is given the variables beside those of the shell.
 type StartWriter<'a> = dyn Fn(&str, &[(&str, &str)]) -> Result<(io::PipeWriter, crate::popen::Running), String> + 'a;
 
+/// Starts a command whose output is read.
+type StartReader<'a> = dyn Fn(&str) -> Result<(io::PipeReader, crate::popen::Running), String> + 'a;
+
+/// The system's program that a command line is left to, and its arguments where they are others than the built-in got.
+type Left = (PathBuf, Option<Vec<String>>);
+
 /// What a command reads and writes.
 pub(crate) struct Io<'a> {
     pub out: TextOut<Box<dyn Write>>,
@@ -57,8 +66,9 @@ pub(crate) struct Io<'a> {
     pub followed: &'a dyn Fn(&str) -> PathBuf,
     env: &'a dyn Fn(&str) -> Option<String>,
     system: &'a dyn Fn() -> Option<PathBuf>,
-    /// The system's program the command line was left to.
-    left_to: Option<PathBuf>,
+    /// The system's program the command line was left to, and its arguments where they are others than the built-in got.
+    left_to: Option<Left>,
+    left_with: Option<Vec<String>>,
     /// The status when standard output cannot be written to.
     pub write_failed: u8,
     /// Whether every byte is a character, as in the `C` locale.
@@ -67,6 +77,8 @@ pub(crate) struct Io<'a> {
     pub environment: &'a dyn Fn() -> Vec<(String, String)>,
     /// Starts a shell command to write to, with more variables: see [`crate::popen::write_to`].
     pub write_to: &'a StartWriter<'a>,
+    /// Starts a shell command to read from: see [`crate::popen::read_from`].
+    pub read_from: &'a StartReader<'a>,
 }
 
 impl Io<'_> {
@@ -102,11 +114,22 @@ impl Io<'_> {
         crate::ls::time_zone(self.env("TZ").as_deref())
     }
 
+    /// The system's own program of this name, if there is one.
+    pub fn system_program(&self) -> Option<PathBuf> {
+        (self.system)()
+    }
+
     /// Leaves the command line to the system's own program of this name, before anything is read or written.
     /// @returns whether there is one: the built-in then returns at once, its status unused.
     pub fn leave_to_system(&mut self) -> bool {
-        self.left_to = (self.system)();
+        self.left_to = (self.system)().map(|program| (program, self.left_with.take()));
         self.left_to.is_some()
+    }
+
+    /// Leaves the rest of the work to the system's own program of this name. @param args: what it is to be started with. @returns as [`Io::leave_to_system`].
+    pub fn leave_to_system_with(&mut self, args: Vec<String>) -> bool {
+        self.left_with = Some(args);
+        self.leave_to_system()
     }
 
     /// Ends a command line the built-in cannot take: left to the system's program, or refused with `status` after `message` and a newline.
@@ -183,6 +206,42 @@ impl Io<'_> {
         Ok(bytes)
     }
 
+    /// Goes through an input operand piece by piece, so that what needs only its start is not kept waiting for its end. @param name: the operand.
+    /// @param take: gets the bytes that it has left over and new ones behind them, where the new ones start, and whether that is all; it says how many it is done with. @returns why it cannot be read, with what `take` failed with within.
+    pub fn in_pieces(
+        &mut self,
+        name: &str,
+        mut take: impl FnMut(&mut dyn Write, &[u8], usize, bool) -> io::Result<usize>,
+    ) -> io::Result<io::Result<()>> {
+        let opened;
+        let from: &mut dyn Read = if name == "-" {
+            &mut self.stdin
+        } else {
+            opened = self.opener(name)()?;
+            &mut { opened }
+        };
+        let (mut room, mut held) = (vec![0; PIECE], 0);
+        loop {
+            if held == room.len() {
+                room.resize(2 * held, 0);
+            }
+            let read = match from.read(&mut room[held..]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
+            let fresh = held;
+            held += read;
+            match take(&mut self.out, &room[..held], fresh, read == 0) {
+                Ok(_) if read == 0 => return Ok(Ok(())),
+                Ok(done) => {
+                    room.copy_within(done..held, 0);
+                    held -= done;
+                }
+                Err(e) => return Ok(Err(e)),
+            }
+        }
+    }
+
     /// Standard input.
     pub fn stdin(&mut self) -> &mut dyn Read {
         &mut self.stdin
@@ -241,17 +300,16 @@ pub(crate) async fn run_builtin<SE: ShellExtensions>(
     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
     match run_tool(&context, &texts, run) {
         Ok(status) => Ok(ExecutionResult::new(status)),
-        Err(program) => crate::system::run(context, program, args).await,
+        Err((program, others)) => {
+            let args = others.map_or(args, |others| others.into_iter().map(CommandArg::String).collect());
+            crate::system::run(context, program, args).await
+        }
     }
 }
 
 /// The status of `run`, or the system's program it left the command line to.
 /// @param context: execution context; @param args: command arguments; @param run: command function; a closed pipe gives [`BROKEN_PIPE_STATUS`].
-fn run_tool<SE: ShellExtensions>(
-    context: &ExecutionContext<'_, SE>,
-    args: &[&str],
-    run: fn(&mut Io, &[&str]) -> u8,
-) -> Result<u8, PathBuf> {
+fn run_tool<SE: ShellExtensions>(context: &ExecutionContext<'_, SE>, args: &[&str], run: fn(&mut Io, &[&str]) -> u8) -> Result<u8, Left> {
     // @param name: the device.
     let open_device = |name: &str| named_stream(context, name);
     // @param name: a file.
@@ -288,15 +346,17 @@ fn run_tool<SE: ShellExtensions>(
         env: &env,
         system: &system,
         left_to: None,
+        left_with: None,
         write_failed: 1,
         counts_bytes: context.shell.programs_count_bytes(),
         environment: &environment,
         write_to: &write_to,
+        read_from: &|command| crate::popen::read_from(context, command),
     };
     let is_strict = io.env("POSIXLY_CORRECT").is_some();
     let status = crate::getopt::in_order(is_strict, || run(&mut io, args));
-    if let Some(program) = io.left_to.take() {
-        return Err(program);
+    if let Some(left) = io.left_to.take() {
+        return Err(left);
     }
     Ok(match io.out.flush() {
         Ok(()) => status,
@@ -326,6 +386,9 @@ pub(crate) fn broken_pipe(e: &io::Error) -> bool {
 /// around `$run: fn(&mut Io, &[&str]) -> u8`.
 macro_rules! tool {
     ($name:ident, $cmd:literal, $what:literal, $run:path) => {
+        crate::tool::tool!($name, $cmd, $what, $run, |_| false);
+    };
+    ($name:ident, $cmd:literal, $what:literal, $run:path, $leaves:expr) => {
         #[doc = concat!("The `", $cmd, "` builtin: ", $what, ".")]
         pub struct $name {
             args: Vec<brush_core::commands::CommandArg>,
@@ -351,12 +414,18 @@ macro_rules! tool {
         impl<SE: brush_core::extensions::ShellExtensions> brush_core::builtins::Builtin<SE> for $name {
             type Error = brush_core::Error;
 
-            /// Runs the tool.
+            /// Runs the tool, or the system's program of this name where that one answers the arguments.
             /// @param context: the running command.
             async fn execute(
                 self,
                 context: brush_core::commands::ExecutionContext<'_, SE>,
             ) -> Result<brush_core::ExecutionResult, Self::Error> {
+                let leaves: fn(&[brush_core::commands::CommandArg]) -> bool = $leaves;
+                if leaves(&self.args)
+                    && let Some(program) = crate::system::program(&context)
+                {
+                    return crate::system::run(context, program, self.args).await;
+                }
                 crate::tool::run_builtin(context, self.args, $run).await
             }
         }

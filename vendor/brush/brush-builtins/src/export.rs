@@ -80,6 +80,11 @@ impl ExportCommand {
     ) -> Result<ExecutionResult, brush_core::Error> {
         match decl {
             brush_core::CommandArg::String(s) => {
+                // What was set for this command alone (`x=1 export x`) is then the shell's.
+                if !self.unexport && !self.names_are_functions {
+                    context.shell.env_mut().keep_given(s)?;
+                }
+
                 // See if this is supposed to be a function name.
                 if self.names_are_functions {
                     // Try to find the function already present; if we find it, then mark it
@@ -92,7 +97,7 @@ impl ExportCommand {
                         }
                     } else {
                         let command = &context.command_name;
-                        writeln!(context.stderr(), "{command}: {s}: not a function")?;
+                        writeln!(context.complaint(), "{command}: {s}: not a function")?;
                         return Ok(ExecutionResult::general_error());
                     }
                 }
@@ -103,7 +108,11 @@ impl ExportCommand {
                         .strip_suffix('+')
                         .map_or((name, false), |name| (name, true));
                     if !env::valid_variable_name(name) {
-                        return Self::invalid_identifier(context, s);
+                        let is_element = env::split_element(name).is_some();
+                        return Self::invalid_identifier(
+                            context,
+                            if is_element { name } else { s },
+                        );
                     }
 
                     let value = variables::ShellValueLiteral::Scalar(value.to_owned());
@@ -128,6 +137,7 @@ impl ExportCommand {
                         variable.unexport();
                     } else {
                         variable.export();
+                        context.shell.env_mut().outlast_command(s, false);
                     }
                 } else if !self.unexport {
                     // A bare name records the export attribute, not an array type,
@@ -139,7 +149,7 @@ impl ExportCommand {
                     context
                         .shell
                         .env_mut()
-                        .add(s, variable, EnvironmentScope::Global)?;
+                        .add(s.as_str(), variable, EnvironmentScope::Global)?;
                 }
             }
             brush_core::CommandArg::Assignment(assignment) => {
@@ -189,7 +199,7 @@ impl ExportCommand {
     ) -> Result<(), brush_core::Error> {
         let command = &context.command_name;
         writeln!(
-            context.stderr(),
+            context.complaint(),
             "{command}: `{word}': not a valid identifier"
         )?;
         Ok(())
@@ -205,6 +215,16 @@ impl ExportCommand {
         value: variables::ShellValueLiteral,
         append: bool,
     ) -> Result<ExecutionResult, brush_core::Error> {
+        if let variables::ShellValueLiteral::Scalar(text) = &value {
+            let params = &context.params;
+            context
+                .shell
+                .trace_assignment(params, name, text, append)
+                .await;
+        }
+        if !self.unexport {
+            context.shell.env_mut().keep_given(name)?;
+        }
         let place = places::find(context.shell, &context.params, name, None).await?;
         if place.is_unbound {
             places::assign_at(context.shell, &context.params, place, value)?;
@@ -221,8 +241,9 @@ impl ExportCommand {
             name,
             context.shell.env().get_using_policy(name, place.lookup),
         );
-        let value = places::settle(context.shell, &context.params, &target, value, append)
-            .map_err(brush_core::Error::abandoning_command)?;
+        let places::Settled { value, failure } =
+            places::settle(context.shell, &context.params, &target, value, append)
+                .map_err(brush_core::Error::abandoning_command)?;
         let mut fresh = variables::ShellVariable::new(variables::ShellValue::Unset(
             variables::ShellValueUnsetType::Untyped,
         ));
@@ -242,13 +263,16 @@ impl ExportCommand {
         } else {
             Ok(())
         };
-        let result = converted.and_then(|()| var.assign(value, append));
+        let assigned = converted.and_then(|()| var.assign(value, append));
+        let result = assigned.and(failure.map_or(Ok(()), |error| Err(error.abandoning_command())));
 
         if is_new {
             context
                 .shell
                 .env_mut()
                 .add(name, fresh, EnvironmentScope::Global)?;
+        } else if !self.unexport {
+            context.shell.env_mut().outlast_command(name, false);
         }
 
         let Err(error) = result else {
@@ -262,10 +286,12 @@ impl ExportCommand {
             _ => return Err(error),
         };
         // Bash names the builtin only when the `-a` conversion is what failed.
-        if self.make_indexed_array {
-            write!(context.stderr(), "{}: ", context.command_name)?;
-        }
-        writeln!(context.stderr(), "{name}: {message}")?;
+        let builtin = if self.make_indexed_array {
+            format!("{}: ", context.command_name)
+        } else {
+            String::new()
+        };
+        writeln!(context.complaint(), "{builtin}{name}: {message}")?;
         if context.shell.options().posix_mode {
             return Err(error.reported());
         }
@@ -287,17 +313,9 @@ fn display_all_exported_vars(
         if indexed_arrays_only && !value.is_indexed_array() {
             continue;
         }
-        let flags = variable.attribute_flags_for_value(&value);
-        let separator = if matches!(value, variables::ShellValue::Unset(_)) {
-            ""
-        } else {
-            "="
-        };
-        writeln!(
-            context.stdout(),
-            "declare -{flags} {name}{separator}{}",
-            value.format(variables::FormatStyle::DeclarePrint, context.shell)?
-        )?;
+        let declaration =
+            crate::declare::declared_as("export", name, variable, &value, context.shell)?;
+        writeln!(context.stdout(), "{declaration}")?;
     }
 
     Ok(())

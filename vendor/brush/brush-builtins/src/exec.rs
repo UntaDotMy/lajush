@@ -6,6 +6,7 @@ use brush_core::{
     extensions::ProcessLauncher as _,
     processes::LaunchRequest,
     scripts::{self, Refusal},
+    sys::fs::PathExt as _,
     traps::TrapSignal,
 };
 
@@ -95,8 +96,8 @@ enum Ran {
     Done(ExecutionResult),
     /// There's no program with the name.
     NotFound,
-    /// It couldn't be started, for the reason given.
-    Failed(ExecutionExitCode, String),
+    /// It couldn't be started, which has been told.
+    Failed(ExecutionExitCode),
 }
 
 impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
@@ -110,10 +111,8 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             // When no arguments are present, then there's nothing for us to execute -- but we need
             // to ensure that any redirections setup for this builtin get applied to the calling
             // shell instance.
-            #[allow(clippy::needless_collect)]
-            let fds: Vec<_> = context.params.iter_lasting_fds(context.shell).collect();
-
-            context.shell.replace_open_files(fds.into_iter());
+            let files = context.params.iter_lasting_fds(context.shell);
+            context.shell.replace_open_files(files);
             return Ok(ExecutionResult::success());
         }
         if context.shell.options().restricted_shell {
@@ -128,14 +127,14 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             Ran::Done(result) => {
                 // The program took the shell's place, so nothing is left to run its trap.
                 context.shell.traps_mut().remove_handlers(TrapSignal::Exit);
+                context.shell.left_for_program();
                 result
             }
             failed => {
-                let (was_tried, exit_code, reason) = match failed {
-                    Ran::Failed(exit_code, reason) => (true, exit_code, reason),
-                    _ => (false, ExecutionExitCode::NotFound, "not found".to_owned()),
+                let (was_tried, exit_code) = match failed {
+                    Ran::Failed(exit_code) => (true, exit_code),
+                    _ => (false, self.say_not_found(&context)?),
                 };
-                writeln!(context.stderr(), "exec: {}: {reason}", self.args[0])?;
                 let options = context.shell.options();
                 if !context.shell.is_subshell()
                     && (options.interactive || options.continue_on_exec_fail)
@@ -144,6 +143,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
                 }
                 // Bash gives its traps up only for a program that it tries to start.
                 if was_tried {
+                    context.shell.left_for_program();
                     context.shell.traps_mut().remove_handlers(TrapSignal::Exit);
                 }
                 exit_code.into()
@@ -155,6 +155,45 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
 }
 
 impl ExecCommand {
+    /// Says that there's no program with the name, and returns the status for that.
+    fn say_not_found(
+        &self,
+        context: &brush_core::ExecutionContext<'_, impl brush_core::ShellExtensions>,
+    ) -> Result<ExecutionExitCode, brush_core::Error> {
+        let name = self.args[0].as_str();
+        let (reason, status) = if !name.is_empty() && context.shell.absolute_path(name).is_dir() {
+            (
+                "cannot execute: Is a directory",
+                ExecutionExitCode::CannotExecute,
+            )
+        } else {
+            ("not found", ExecutionExitCode::NotFound)
+        };
+        writeln!(context.complaint(), "exec: {name}: {reason}")?;
+        Ok(status)
+    }
+
+    /// Says why the program couldn't be started, and returns the status for that. As in bash,
+    /// `exec` adds to it for a file that isn't to be run.
+    fn say_refused(
+        context: &brush_core::ExecutionContext<'_, impl brush_core::ShellExtensions>,
+        program: &std::path::Path,
+        refusal: Refusal,
+    ) -> Result<ExecutionExitCode, brush_core::Error> {
+        let name = brush_core::rawbytes::path_text(program).into_owned();
+        let is_to_be_run = refusal.is_missing || program.executable() && !program.is_dir();
+        let reason = scripts::system_text(&refusal.error);
+        let error = refusal.into_error(name.clone());
+        context.shell.display_error(&mut context.stderr(), &error)?;
+        if !is_to_be_run {
+            writeln!(
+                context.complaint(),
+                "exec: {name}: cannot execute: {reason}"
+            )?;
+        }
+        Ok(ExecutionExitCode::from(&error))
+    }
+
     /// Runs the program in the shell's place. It replaces the shell's process where that has
     /// nothing else to do, not even for the shell; a subshell shares it with its parent, so its
     /// program runs as a child, and the subshell ends after it.
@@ -163,17 +202,12 @@ impl ExecCommand {
         context: &mut brush_core::ExecutionContext<'_, impl brush_core::ShellExtensions>,
     ) -> Result<Ran, brush_core::Error> {
         let name = self.args[0].as_str();
-        let no_such_file = || {
-            Ran::Failed(
-                ExecutionExitCode::NotFound,
-                "No such file or directory".to_owned(),
-            )
-        };
         let has_options =
             self.empty_environment || self.exec_as_login || self.name_for_argv0.is_some();
         let launcher = context.shell.process_launcher();
-        let replaces =
-            !context.shell.is_subshell() && launcher.replaces_process() && !launcher.has_work();
+        let gives_way =
+            !context.shell.is_subshell() && launcher.gives_way() && !launcher.has_work();
+        let replaces = gives_way && launcher.replaces_process();
         let is_builtin = !SHELL_ONLY.contains(&name)
             && context
                 .shell
@@ -185,40 +219,41 @@ impl ExecCommand {
         let program = context.shell.resolve_external_command(name);
         let Some(program) = program.filter(|_| !is_builtin || replaces || has_options) else {
             if is_builtin {
+                if !context.shell.is_in_parentheses() {
+                    context.shell.count_no_level(&context.params, true)?;
+                }
                 return self.run_builtin(context).await.map(Ran::Done);
             }
-            return Ok(if name.contains('/') {
-                no_such_file()
-            } else {
-                Ran::NotFound
-            });
+            return Ok(Ran::NotFound);
         };
+        let program = whole_path(context.shell, program);
 
         let mut argv0 = Cow::Borrowed(self.name_for_argv0.as_deref().unwrap_or(name));
         if self.exec_as_login {
             argv0 = Cow::Owned(std::format!("-{argv0}"));
         }
 
+        if !self.empty_environment && !context.shell.is_in_parentheses() {
+            context.shell.count_no_level(&context.params, true)?;
+        }
         let mut request = self.request(context, &program, &argv0);
         let mut is_script = false;
         let refusal = loop {
             let launcher = context.shell.process_launcher();
-            let error = if replaces {
-                launcher.exec(request)
+            let started = if gives_way {
+                launcher.give_way(request, context.shell.command_text(), true)
             } else {
-                match launcher.spawn(request) {
-                    Ok(child) => {
-                        let started = brush_core::ExecutionSpawnResult::StartedProcess(child);
-                        return Ok(Ran::Done(started.wait().await?.into()));
-                    }
-                    Err(error) => error,
+                launcher.spawn(request)
+            };
+            let error = match started {
+                Ok(child) => {
+                    let started = brush_core::ExecutionSpawnResult::StartedProcess(child);
+                    return Ok(Ran::Done(started.wait().await?.into()));
                 }
+                Err(error) => error,
             };
             if is_script {
-                break Refusal {
-                    error,
-                    is_missing: false,
-                };
+                break Refusal::not_to_be_run(error);
             }
             // The file may be a script for the shell to run.
             let again = self.request(context, &program, &argv0);
@@ -229,15 +264,7 @@ impl ExecCommand {
             is_script = true;
         };
 
-        let reason = scripts::system_text(&refusal.error);
-        Ok(if refusal.is_missing {
-            Ran::Failed(ExecutionExitCode::NotFound, reason)
-        } else if reason.starts_with("cannot execute") {
-            Ran::Failed(ExecutionExitCode::CannotExecute, reason)
-        } else {
-            let reason = std::format!("cannot execute: {reason}");
-            Ran::Failed(ExecutionExitCode::CannotExecute, reason)
-        })
+        Self::say_refused(context, &program, refusal).map(Ran::Failed)
     }
 
     /// Composes the request that starts `program` in the shell's place.
@@ -268,4 +295,22 @@ impl ExecCommand {
         command.use_functions = false;
         Ok(command.execute().await?.wait().await?.into())
     }
+}
+
+/// Returns the path of a program from the root on, as `exec` gives it to the system and tells of
+/// it: a script finds that in `$0`.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `program` - The program, as it was found.
+fn whole_path(
+    shell: &brush_core::Shell<impl brush_core::ShellExtensions>,
+    program: std::path::PathBuf,
+) -> std::path::PathBuf {
+    if cfg!(windows) || program.is_absolute() {
+        return program;
+    }
+    let below = program.strip_prefix(".").unwrap_or(&program);
+    shell.working_dir().join(below)
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The work agents give a shell, timed and checked in lajush and its rivals: whole pieces of it, on a made-up repository of 2,000 files, a log of 200,000 lines and a JSON file. Every answer is compared with the right one, which this script works out itself, so a fast wrong answer counts as wrong and not as fast.
-Contenders: lajush with its answer cache off, so that each call does the work; the rival's MCP server as it comes; bash, a process a call; and lajush as an agent gets it, which the verdict leaves out. Method and results: docs/benchmark.md. What a small call costs is timed by bench_fastsh.py."""
+Contenders: lajush with its answer cache off, so that each call does the work; the rival's MCP server as it comes; bash, a process a call; PowerShell 7 and Windows PowerShell 5.1, each kept open, so that their start counts in the last row only; and lajush as an agent gets it, which the verdict leaves out. Method and results: docs/benchmark.md. What a small call costs is timed by bench_fastsh.py."""
 
 import argparse
+import functools
 import json
 import os
 import random
@@ -17,11 +18,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bench_fastsh import Mcp, snippet, version_probe
+from bench_fastsh import Mcp, WarmShell, snippet, version_probe
 
 FOLDERS, FILES, LOG_LINES, RECORDS = 40, 50, 200_000, 20_000
 WORDS = ("parse", "render", "index", "token", "buffer", "route", "event", "cache", "store", "layout", "signal", "worker")
-VERDICT_LANES = ("lajush", "fastsh", "bash")
+VERDICT_LANES = ("lajush", "fastsh", "bash", "PowerShell 7", "PowerShell 5.1")
 
 
 def make_repository(root):
@@ -109,6 +110,29 @@ def rows(facts):
 
 
 BATCH = [f"sleep 0.2; echo $((1000 + {n}))" for n in range(10)]
+QUESTIONS = ("search a repository, few hits", "search a repository, count hits", "files that hold a word", "find files by name", "list a folder",
+             "read part of a long file", "read the end of a log", "count errors in a log", "compare two files", "a loop in the shell")
+SEARCH = "Get-ChildItem src -Recurse -File | Select-String -CaseSensitive -SimpleMatch"
+POWERSHELL = {
+    "search a repository, few hits": SEARCH + " needle_in_the_haystack | ForEach-Object { \"$($_.Path):$($_.LineNumber):$($_.Line)\" }",
+    "search a repository, count hits": f"({SEARCH} TODO | Measure-Object).Count",
+    "files that hold a word": SEARCH + " -List needle_in_the_haystack | ForEach-Object Path | Sort-Object",
+    "find files by name": "(Get-ChildItem src -Recurse -File -Filter *.rs | Measure-Object).Count",
+    "list a folder": "(Get-ChildItem src | Measure-Object).Count",
+    "read part of a long file": "Get-Content long2.rs -TotalCount 2520 | Select-Object -Skip 2489",
+    "read the end of a log": "Get-Content access.log -Tail 20",
+    "count errors in a log": "(Select-String -CaseSensitive -SimpleMatch '\" 500 ' access.log | Measure-Object).Count",
+    "most frequent path in a log": "$c = @{}; foreach ($l in [IO.File]::ReadLines(\"$PWD/access.log\")) { $c[$l.Split(' ')[6]]++ }; "
+    "$c.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1 | ForEach-Object { \"$($_.Value) $($_.Key)\" }",
+    "sum a column of a log": "$s = 0; foreach ($l in [IO.File]::ReadLines(\"$PWD/access.log\")) { $s += [int]$l.Split(' ')[9] }; $s",
+    "sort and count a log": "[IO.File]::ReadLines(\"$PWD/access.log\") | ForEach-Object { $_.Split(' ')[6] } | Group-Object -NoElement | "
+    "Sort-Object Count -Descending | Select-Object -First 1 | ForEach-Object { \"$($_.Count) $($_.Name)\" }",
+    "compare two files": "if (Compare-Object (Get-Content long2.rs) (Get-Content long.rs)) { 'differ' } else { 'same' }",
+    "a loop in the shell": "$s = 0; foreach ($i in 1..1000) { $s += $i }; $s",
+    "a job left in the background": "$null = Start-Job { Start-Sleep 5 }; 'done'",
+    "long output": "1..200000",
+    **{command: f"Start-Sleep -Milliseconds 200; {1000 + n}" for n, command in enumerate(BATCH)},
+}
 
 
 class Bash:
@@ -129,6 +153,27 @@ class Bash:
 
     def close(self):
         """Nothing is left open."""
+
+
+class PowerShell:
+    """PowerShell, kept open: the work is timed and not its start."""
+
+    def __init__(self, exe, cwd, asked):
+        """@param exe: the program. @param cwd: the repository. @param asked: the command for each bash command; one that is not there is the same in both."""
+        self.asked = asked
+        self.shell = WarmShell([exe, "-NoProfile", "-NonInteractive", "-Command", "-"], cwd, "pwsh")
+
+    def call(self, command):
+        """@param command: the command line that bash gets."""
+        return self.shell.call(self.asked.get(command, command))
+
+    def batch(self, commands):
+        """@param commands: command lines, run one after another as there is no batch."""
+        return "".join(self.call(command)[0] for command in commands), False, None
+
+    def close(self):
+        """Ends it."""
+        self.shell.close()
 
 
 class Changes:
@@ -200,6 +245,12 @@ def ask_after_changes(root, servers, order, rounds):
     """Asks each lane for two words before and at once after each change, as an agent does that has just edited a file.
     @param root: the repository. @param servers: a lane's server, by name. @param order: the lanes. @param rounds: how often. @returns: a list of (name, right answers by lane, a wrong one by lane)."""
     changes, results, number = Changes(root), [], 0
+
+    def ask(lane, command):
+        """The answer, or what went wrong instead of it. @param lane: whose. @param command: the command line."""
+        text, _, _, fault = timed(servers[lane].call, command)
+        return fault or text
+
     for name, change, stays in changes.steps():
         right, wrong = dict.fromkeys(order, 0), {}
         for _ in range(rounds):
@@ -209,9 +260,9 @@ def ask_after_changes(root, servers, order, rounds):
                 changes.begin(old)
                 command = f"grep -rhoE '(was|now)_{number:06}' src"
                 for _ in range(3):
-                    servers[lane].call(command)
+                    ask(lane, command)
                 change(new)
-                text = servers[lane].call(command)[0]
+                text = ask(lane, command)
                 is_new = (new in text) == (name != "a file is deleted")
                 if is_new and (old in text) == stays:
                     right[lane] += 1
@@ -228,22 +279,32 @@ def is_right(text, failed, patterns):
     return not failed and all(re.search(pattern, text, re.M) for pattern in patterns)
 
 
-def memory(exe):
-    """The memory in use by all processes of a program, in MB, and their number. Another program of the same name is none of them.
+def running(exe):
+    """The processes of a program: their numbers, those that started them, and the memory they use, in KB. Another program of the same name is none of them.
     @param exe: the program's full path."""
     if os.name == "nt":
-        wanted = "Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:BENCH_EXE | ForEach-Object WorkingSetSize"
+        wanted = "Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:BENCH_EXE | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.WorkingSetSize }"
         listed = subprocess.run(["powershell", "-NoProfile", "-Command", wanted], capture_output=True, text=True, env={**os.environ, "BENCH_EXE": exe}, check=True).stdout
-        sizes = [int(size) / 1024 for size in listed.split()]
-        return sum(sizes) / 1024, len(sizes)
-    sizes = []
+        return {int(own): (int(parent), int(size) / 1024) for own, parent, size in map(str.split, listed.splitlines())}
+    found = {}
     for status in Path("/proc").glob("[0-9]*/status"):
         try:
             if os.readlink(status.with_name("exe")) == exe:
-                sizes.append(int(re.search(r"VmRSS:\s+(\d+)", status.read_text())[1]))
+                text = status.read_text()
+                found[int(status.parent.name)] = int(re.search(r"PPid:\s+(\d+)", text)[1]), int(re.search(r"VmRSS:\s+(\d+)", text)[1])
         except (OSError, TypeError):
             continue
-    return sum(sizes) / 1024, len(sizes)
+    return found
+
+
+def memory(exe, server):
+    """The memory in use by one server, in MB, and how many processes that is: it and those of the same program that it started. Another server of that program is not counted.
+    @param exe: the program's full path. @param server: the number of the server's process."""
+    found = running(exe)
+    own = {server} & found.keys()
+    while more := {number for number, (parent, _) in found.items() if parent in own} - own:
+        own |= more
+    return sum(found[number][1] for number in own) / 1024, len(own)
 
 
 def timed(work, lane):
@@ -277,6 +338,8 @@ def main():
     ap.add_argument("--lajush", required=True)
     ap.add_argument("--fastsh")
     ap.add_argument("--bash", default=r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else "/bin/bash")
+    ap.add_argument("--pwsh", help="PowerShell 7")
+    ap.add_argument("--powershell", help="Windows PowerShell 5.1")
     ap.add_argument("--rounds", type=int, default=7)
     ap.add_argument("--out", default="bench-out")
     args = ap.parse_args()
@@ -293,14 +356,19 @@ def main():
     }
     if fastsh:
         makers["fastsh"] = lambda: Mcp(fastsh, "cmd", root, {})
-    order = [lane for lane in ("lajush", "fastsh", "bash", "lajush, cache on") if lane in makers]
+    asked = {command: POWERSHELL.get(name, command) for name, command, _ in rows(facts)} | {command: POWERSHELL[command] for command in BATCH}
+    for lane, exe in (("PowerShell 7", args.pwsh), ("PowerShell 5.1", args.powershell)):
+        if exe:
+            makers[lane] = functools.partial(PowerShell, exe, root, asked)
+    order = [lane for lane in (*VERDICT_LANES, "lajush, cache on") if lane in makers]
     results = []
 
-    def compare(name, command, work, patterns):
-        """Times one row in every lane, in turns, and adds it to the results. @param name: the row. @param command: shown. @param work: runs it in a lane. @param patterns: what the answer must hold."""
+    def compare(name, command, work, patterns, tidy=lambda: None):
+        """Times one row in every lane, in turns, and adds it to the results. @param name: the row. @param command: shown. @param work: runs it in a lane. @param patterns: what the answer must hold. @param tidy: is done after each answer, and not timed."""
         cells, notes, sizes = {}, {}, {}
         for lane in order:
             text, failed, _, fault = timed(work, lane)
+            tidy()
             cells[lane] = [] if is_right(text, failed, patterns) else None
             sizes[lane] = len(text.encode("utf-8", "replace"))
             if cells[lane] is None:
@@ -310,6 +378,7 @@ def main():
                 if cells[lane] is None:
                     continue
                 text, failed, ms, fault = timed(work, lane)
+                tidy()
                 if is_right(text, failed, patterns) or lane == "lajush, cache on" and not failed:
                     cells[lane].append(ms)
                 else:
@@ -326,31 +395,42 @@ def main():
 
         compare(name, command, call, patterns)
 
-    def batch(lane):
-        """Ten commands. @param lane: whose server runs them."""
-        return servers[lane].batch(BATCH)
+    def batch(lane, commands=BATCH):
+        """Ten commands. @param lane: whose server runs them. @param commands: the command lines."""
+        return servers[lane].batch(commands)
 
+    questions = [(command, patterns) for name, command, patterns in rows(facts) if name in QUESTIONS]
+    compare("ten questions at once", "run_batch of ten rows above: searches, a list, parts of files, counts, a loop",
+            functools.partial(batch, commands=[command for command, _ in questions]), [pattern for _, patterns in questions for pattern in patterns])
     compare("ten commands at once", "run_batch of 10 × `sleep 0.2`", batch, [rf"\b{1000 + n}\b" for n in range(10)])
-    after = ask_after_changes(root, servers, order, args.rounds)
-    used = {lane: memory(exe) for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
+    asked_again = [lane for lane in order if not lane.startswith("PowerShell")]
+    after = ask_after_changes(root, servers, asked_again, args.rounds)
+    used = {lane: memory(exe, servers[lane].child.pid) for lane, exe in (("lajush", lajush), ("lajush, cache on", lajush), ("fastsh", fastsh)) if exe}
     for server in servers.values():
         server.close()
 
-    def first_call(lane):
-        """A new server's first answer. @param lane: whose."""
-        server = makers[lane]()
-        try:
-            return server.call(rows(facts)[0][1])
-        finally:
-            server.close()
+    started = []
 
-    compare("a new server's first search", rows(facts)[0][1], first_call, rows(facts)[0][2])
+    def first_call(lane):
+        """A new server's start and first answer. @param lane: whose."""
+        started.append(makers[lane]())
+        return started[-1].call(rows(facts)[0][1])
+
+    def close_started():
+        """Ends the server that gave the last answer: nobody waits for that."""
+        while started:
+            started.pop().close()
+
+    compare("a new server's first search", rows(facts)[0][1], first_call, rows(facts)[0][2], close_started)
     time.sleep(7)
-    left = {lane: memory(exe)[1] for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
+    left = {lane: len(running(exe)) for lane, exe in (("lajush", lajush), ("fastsh", fastsh)) if exe}
 
     versions = {"lajush": version_probe([lajush, "--version"]), "bash": version_probe([args.bash, "--version"])}
     if fastsh:
         versions["fastsh"] = version_probe([fastsh, "--version"])
+    for lane, exe in (("PowerShell 7", args.pwsh), ("PowerShell 5.1", args.powershell)):
+        if exe:
+            versions[lane] = version_probe([exe, "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"])
     shown = ["| work | command | " + " | ".join(order) + " | verdict |", "|---|---|" + "---:|" * len(order) + "---|"]
     for row in results:
         cells = []
@@ -363,8 +443,8 @@ def main():
               "Memory after the work: " + ", ".join(f"{lane} {size:.1f} MB in {number} process(es)" for lane, (size, number) in used.items()) + ".",
               "Processes left 7 s after the servers were closed: " + ", ".join(f"{lane} {number}" for lane, number in left.items()) + ".",
               "", "Right answers to a search made at once after another program's change:", "",
-              "| change | " + " | ".join(order) + " |", "|---|" + "---:|" * len(order),
-              *(f"| {name} | " + " | ".join(f"{right[lane]} of {args.rounds}" for lane in order) + " |" for name, right, _ in after), "",
+              "| change | " + " | ".join(asked_again) + " |", "|---|" + "---:|" * len(asked_again),
+              *(f"| {name} | " + " | ".join(f"{right[lane]} of {args.rounds}" for lane in asked_again) + " |" for name, right, _ in after), "",
               f"Versions: {versions}. Repository: {FOLDERS * FILES:,} files, {facts['bytes']:,} bytes. Median (fastest–slowest) of {args.rounds} rounds in ms, and the bytes of the answer."]
     table = "\n".join(shown) + "\n"
     (out / "rivals.md").write_text(table, encoding="utf-8")

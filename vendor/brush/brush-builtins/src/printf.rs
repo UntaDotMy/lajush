@@ -1,7 +1,8 @@
 use std::io::Write;
 
 use brush_core::{
-    ExecutionResult, builtins, escape, places, rawbytes, variables::ShellValueLiteral,
+    ExecutionParameters, ExecutionResult, Shell, builtins, escape, places, rawbytes,
+    variables::ShellValueLiteral,
 };
 use number::{Float, Read, Written};
 
@@ -68,39 +69,83 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PrintfCommand {
         };
 
         let mut printer = Printer {
-            context,
+            shell: &*context.shell,
+            params: &context.params,
+            command: &context.command_name,
             arguments,
             out: Vec::new(),
             is_kept: !self.output_variables.is_empty(),
             count: 0,
+            counts: Vec::new(),
             has_failed: false,
         };
-        let stop = printer.print(&rawbytes::encode(format)).await.err();
-        if let Some(Stop::Error(error)) = stop {
-            return Err(error);
+        let result = printer.run(format)?;
+        let (value, counts) = (printer.value(), printer.counts);
+        for (name, count) in counts {
+            let count = ShellValueLiteral::Scalar(count.to_string());
+            places::assign_to_word(context.shell, &context.params, name, count).await?;
         }
-        let has_failed = printer.has_failed || matches!(stop, Some(Stop::Failed));
         if let Some(name) = self.output_variables.last() {
-            // A value ends at the first NUL, as in bash.
-            let end = printer
-                .out
-                .iter()
-                .position(|b| *b == 0)
-                .unwrap_or(printer.out.len());
-            let value = rawbytes::decode(&printer.out[..end]);
-            let context = printer.context;
             let value = ShellValueLiteral::Scalar(value);
             places::assign_to_word(context.shell, &context.params, name, value).await?;
-        } else {
-            printer.write_out()?;
-            printer.context.stdout().flush()?;
         }
-        Ok(if has_failed {
-            ExecutionResult::general_error()
-        } else {
-            ExecutionResult::success()
-        })
+        Ok(result)
     }
+}
+
+/// Prints at once, unless that needs more of the shell than this.
+///
+/// # Arguments
+///
+/// * `shell` - The shell.
+/// * `params` - The command's parameters.
+/// * `command` - Its name.
+/// * `variable` - The variable that gets what is printed, if one does: one that takes any text.
+/// * `format` - The format.
+/// * `arguments` - The arguments to print.
+pub(crate) fn print_quickly<SE: brush_core::ShellExtensions>(
+    shell: &mut Shell<SE>,
+    params: &ExecutionParameters,
+    command: &str,
+    variable: Option<&String>,
+    format: &str,
+    arguments: &[String],
+) -> Option<Result<ExecutionResult, brush_core::Error>> {
+    // That would set a variable, which may be any.
+    if format.contains('n') && format.contains('%') && !is_without_counts(format) {
+        return None;
+    }
+    let mut printer = Printer {
+        shell: &*shell,
+        params,
+        command,
+        arguments,
+        out: Vec::new(),
+        is_kept: variable.is_some(),
+        count: 0,
+        counts: Vec::new(),
+        has_failed: false,
+    };
+    let result = printer.run(format);
+    if let (Ok(_), Some(name)) = (&result, variable) {
+        let value = printer.value();
+        shell.set_text(name, &value);
+    }
+    Some(result)
+}
+
+/// Whether there can't be a `%n` in a format: no `%` with an `n` behind it, but for flags and
+/// numbers between them.
+///
+/// # Arguments
+///
+/// * `format` - The format.
+fn is_without_counts(format: &str) -> bool {
+    let mut conversions = format.split('%').skip(1);
+    conversions.all(|rest| {
+        let is_before_letter = |c: char| c.is_ascii_digit() || " -+#'.*hljLtz".contains(c);
+        !rest.trim_start_matches(is_before_letter).starts_with('n')
+    })
 }
 
 /// Whether `name` is a variable name, or one followed by a non-empty `[subscript]`,
@@ -126,7 +171,7 @@ fn invalid_identifier(
 ) -> Result<(), std::io::Error> {
     let command = &context.command_name;
     writeln!(
-        context.stderr(),
+        context.complaint(),
         "{command}: `{word}': not a valid identifier"
     )
 }
@@ -146,8 +191,13 @@ struct Spec {
 }
 
 /// Runs a format over its arguments.
-struct Printer<'a, 'c, SE: brush_core::ShellExtensions> {
-    context: brush_core::ExecutionContext<'c, SE>,
+struct Printer<'s, 'a, SE: brush_core::ShellExtensions> {
+    /// The shell.
+    shell: &'s Shell<SE>,
+    /// The parameters of the command.
+    params: &'s ExecutionParameters,
+    /// Its name.
+    command: &'s str,
     /// The arguments left.
     arguments: &'a [String],
     /// What isn't written out yet.
@@ -156,19 +206,47 @@ struct Printer<'a, 'c, SE: brush_core::ShellExtensions> {
     is_kept: bool,
     /// The bytes of the output so far.
     count: usize,
+    /// The variables that get a count, once all has been printed.
+    counts: Vec<(&'a str, usize)>,
     has_failed: bool,
 }
 
-impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
+impl<'a, SE: brush_core::ShellExtensions> Printer<'_, 'a, SE> {
+    /// Prints all there is, unless it's kept.
+    ///
+    /// # Arguments
+    ///
+    /// * `format` - The format.
+    fn run(&mut self, format: &str) -> Result<ExecutionResult, brush_core::Error> {
+        let stop = self.print(&rawbytes::encode(format)).err();
+        if let Some(Stop::Error(error)) = stop {
+            return Err(error);
+        }
+        if !self.is_kept {
+            self.write_out()?;
+            if let Some(mut stdout) = self.params.try_stdout(self.shell) {
+                stdout.flush()?;
+            }
+        }
+        let has_failed = self.has_failed || matches!(stop, Some(Stop::Failed));
+        Ok(ExecutionResult::new(has_failed.into()))
+    }
+
+    /// Returns what was printed and kept, for a variable: it ends at the first NUL, as in bash.
+    fn value(&self) -> String {
+        let end = self.out.iter().position(|b| *b == 0);
+        rawbytes::decode(&self.out[..end.unwrap_or(self.out.len())])
+    }
+
     /// Prints the arguments, the format taken again until none is left.
     ///
     /// # Arguments
     ///
     /// * `format` - The format.
-    async fn print(&mut self, format: &[u8]) -> Result<(), Stop> {
+    fn print(&mut self, format: &[u8]) -> Result<(), Stop> {
         loop {
             let before = self.arguments.len();
-            self.print_once(format).await?;
+            self.print_once(format)?;
             if self.arguments.is_empty() || self.arguments.len() == before {
                 return Ok(());
             }
@@ -180,7 +258,7 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
     /// # Arguments
     ///
     /// * `format` - The format.
-    async fn print_once(&mut self, format: &[u8]) -> Result<(), Stop> {
+    fn print_once(&mut self, format: &[u8]) -> Result<(), Stop> {
         let mut rest = format;
         while let Some(at) = rest.iter().position(|b| matches!(b, b'%' | b'\\')) {
             self.put(&rest[..at])?;
@@ -192,7 +270,7 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
                 self.put(b"%")?;
                 rest = &rest[2..];
             } else {
-                rest = self.convert(rest).await?;
+                rest = self.convert(rest)?;
             }
         }
         self.put(rest)
@@ -200,7 +278,7 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
 
     /// Writes out what is kept back.
     fn write_out(&mut self) -> Result<(), std::io::Error> {
-        let result = self.context.stdout().write_all(&self.out);
+        let result = self.params.stdout(self.shell).write_all(&self.out);
         self.out.clear();
         result
     }
@@ -247,8 +325,9 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
         if !self.is_kept {
             self.write_out()?;
         }
-        let command = &self.context.command_name;
-        writeln!(self.context.stderr(), "{command}: {message}")?;
+        let command = self.command;
+        self.shell
+            .complain(self.params, None, format_args!("{command}: {message}"));
         Ok(())
     }
 
@@ -350,7 +429,7 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
         };
         if let Some(quoted) = text.strip_prefix(['\'', '"']) {
             let code = |c| rawbytes::byte_for(c).map_or_else(|| u32::from(c), u32::from);
-            let quoted = self.context.shell.characters(quoted);
+            let quoted = self.shell.characters(quoted);
             return Ok(of_code(quoted.chars().next().map_or(0, code)));
         }
         let number = read(text);
@@ -398,7 +477,7 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
     /// # Arguments
     ///
     /// * `format` - The format from the conversion's `%` on.
-    async fn convert<'f>(&mut self, format: &'f [u8]) -> Result<&'f [u8], Stop> {
+    fn convert<'f>(&mut self, format: &'f [u8]) -> Result<&'f [u8], Stop> {
         let (mut spec, mut rest) = Spec::of_flags(&format[1..]);
         // More than a C `int` holds makes C's `printf` fail, and nothing is printed.
         let limit = i64::from(i32::MAX);
@@ -483,7 +562,7 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
             }
             b'n' => {
                 if let Some(name) = self.next() {
-                    self.store_count(name).await?;
+                    self.store_count(name)?;
                 }
             }
             b'(' => return self.put_time(&spec, after),
@@ -511,15 +590,13 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
     /// # Arguments
     ///
     /// * `name` - The variable.
-    async fn store_count(&mut self, name: &str) -> Result<(), Stop> {
-        let options = self.context.shell.parser_options();
+    fn store_count(&mut self, name: &'a str) -> Result<(), Stop> {
+        let options = self.shell.parser_options();
         if name.contains('[') || !is_output_variable(name, &options) {
-            invalid_identifier(&self.context, name)?;
+            self.say(format_args!("`{name}': not a valid identifier"))?;
             return Err(Stop::Failed);
         }
-        let count = ShellValueLiteral::Scalar(self.count.to_string());
-        let params = self.context.params.clone();
-        places::assign_to_word(self.context.shell, &params, name, count).await?;
+        self.counts.push((name, self.count));
         Ok(())
     }
 
@@ -683,10 +760,10 @@ impl<'a, SE: brush_core::ShellExtensions> Printer<'a, '_, SE> {
         };
         let time = match asked {
             -1 => seconds(std::time::SystemTime::now()),
-            -2 => seconds(self.context.shell.last_stopwatch_time()),
+            -2 => seconds(self.shell.last_stopwatch_time()),
             time => time,
         };
-        let zone = self.context.shell.time_zone();
+        let zone = self.shell.time_zone();
         let text = brush_core::strftime::strftime(format, time, &zone);
         self.put_text(spec, &rawbytes::encode(&text))?;
         Ok(after)

@@ -100,3 +100,4 @@ rm -f n1 n2; echo n1 n2 | xargs touch; ls n1 n2
 : > f; find f -exec touch -d @9 {} +; stat -c '%X %Y' f
 # POSIXLY_CORRECT, and variables that are not exported
 mkdir p; cd p; POSIXLY_CORRECT=1 touch a -c; echo "[$?]"; ls -1; cd ..; rm -r p
+touch no:dir/x
