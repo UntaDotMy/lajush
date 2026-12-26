@@ -251,16 +251,8 @@ fn same_location(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The versioned binary a process started from `exe` should run as
-/// instead, and whether the shell's name must go first: the version
-/// directory's copy with the name `exe` was invoked under, when there is
-/// one (`bash` starts the current version's `bash`, so a process invoked
-/// as a shell keeps its meaning exactly); else the program binary. `shell`
-/// goes first when this process was invoked as a shell and the file to run
-/// does not say so, as when a symbolic link `bash` led here. `None` when
-/// `exe` already is the current version under its own name, the pointer is
-/// missing or bad, or this is no versioned install at all (then the
-/// process runs as itself).
+/// The versioned binary a process should run as instead: the version directory's file of the same name (`bash` starts the current version's `bash`), else the program itself. With it comes the shell's name if that has to go first, as the file does not say it, such as when a symbolic link `bash` led here. `None` when the process already is the current version under its own name, the pointer is missing or bad, or this is no versioned install (then the process runs as itself).
+/// @param exe: the file it was started from. @param shell: the shell's name, if it was started under one.
 pub fn shim_target(exe: &Path, shell: Option<&str>) -> Option<(PathBuf, Option<String>)> {
     let root = root_for(exe)?;
     let tag = read_pointer(&root)?;
@@ -1036,11 +1028,8 @@ pub fn launcher_for(exe: &Path) -> PathBuf {
     root_for(exe).and_then(|root| launcher_path_for_root(&root)).unwrap_or_else(|| exe.to_path_buf())
 }
 
-/// A hard link from `src` to `dst` when the volume allows it, else a copy.
-/// `dst` must not already exist: the copy is made with `create_new`,
-/// so a file that appears there in the meantime is never truncated,
-/// and it takes `src`'s permissions (a program copy stays executable).
-/// A copy that fails part-way leaves nothing at `dst`.
+/// A hard link when the volume allows it, else a copy with the same permissions. There must be no file at the new place yet: one that comes there in the meantime is never truncated. A copy that fails part-way leaves nothing.
+/// @param src: the file. @param dst: the new place.
 pub fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(src, dst) {
         Ok(()) => Ok(()),
