@@ -111,10 +111,12 @@ download so a mirror stays self-consistent.
 
 Release procedure for the pin: publish the new release first, then bump
 the pinned tag in the README one-liners and this section in a follow-up
-change. Each one-liner names it twice: in the address of the installer and as
-the `LAJUSH_VERSION` of the program; `e2e-sandbox/installer_test.py` refuses
-two different ones. Then verify the new one-liners against the
-published assets. Until that bump lands, the pin keeps installing the
+change, in the same hour. Each one-liner names it twice: in the address of the
+installer and as the `LAJUSH_VERSION` of the program;
+`e2e-sandbox/installer_test.py` takes the tag from this section and refuses any
+other in them. Such a change touches the documentation alone, so it is
+[checked in a minute](../CONTRIBUTING.md#changes-to-the-documentation-alone).
+Then verify the new one-liners against the published assets. Until that bump lands, the pin keeps installing the
 previous published release, which is the intended fail-safe state. The
 pin must never point at an unpublished tag or a mutable branch.
 
