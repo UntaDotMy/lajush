@@ -768,6 +768,9 @@ the numbers.
 - An `EXIT` trap of a background shell that `kill` ended always sees the `$?` from
   before the command that ran just then, as in bash. On a busy machine it saw 143
   in 1 to 8 of 100 cases, when the command had ended first.
+- `run_batch` no longer says `background work still running` of a command that left
+  nothing. On a busy machine it did in 2 to 4 of 100 batches where a part of a
+  command asked for its `$BASHPID`.
 - `lajush run` and `lajush run_batch` stop a command that writes on when nobody
   reads the output any more, as in `lajush run yes | head -1`. Until now one that
   had written more than is shown at once ran on until its time limit.
