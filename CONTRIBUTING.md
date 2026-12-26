@@ -50,6 +50,10 @@ with `cargo fmt --check` before opening a pull request. Platform-specific
 behaviour must be verified in continuous integration on the supported
 operating systems; a local pass on one platform does not prove the other.
 
+A test on Linux that starts a program and looks at its name or its arguments
+starts it with `job::started`: `spawn` returns a moment before the process has
+them, up to 11 ms on a busy machine.
+
 What the GNU tools, jq, ripgrep and fd answer is recorded in `tests/oracle/`: a
 question per line in `TOOL.probes`, the answers in `TOOL.json`. The `oracle`
 workflow, started by hand on the branch, builds the tools and records; copy only

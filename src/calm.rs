@@ -93,25 +93,16 @@ mod tests {
         // @param program: the program. @param args: its arguments.
         let start = |program: &str, args: &[&str]| {
             let piped = std::process::Stdio::piped;
-            std::process::Command::new(program)
-                .args(args)
-                .stdin(piped())
-                .stdout(piped())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap()
+            let mut command = std::process::Command::new(program);
+            crate::job::started(command.args(args).stdin(piped()).stdout(piped()).stderr(std::process::Stdio::null()))
         };
         let mut long = [start("sleep", &["60"]), start("/bin/sleep", &["1m", "0.5"]), start("sleep", &["infinity"])];
         let mut short = [start("sleep", &["0.01"]), start("cat", &[]), start("sh", &["-c", "read x; exit 1", "sleep", "60"])];
         let long_ids: Vec<u32> = long.iter().map(std::process::Child::id).collect();
         let is_known = super::are_asleep(&long_ids);
         let at_first_sight = [false, true].map(|is_inside| Calm::default().look(&long_ids, is_inside));
-        let mut silent = std::process::Command::new("sleep")
-            .arg("60")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let nothing = std::process::Stdio::null;
+        let mut silent = crate::job::started(std::process::Command::new("sleep").arg("60").stdout(nothing()).stderr(nothing()));
         let is_silent_in_the_way = !Calm::default().look(&[silent.id()], false);
         silent.kill().unwrap();
         silent.wait().unwrap();
