@@ -163,8 +163,8 @@
       "status": 0
     },
     {
-      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d x/d; echo 1 > d/a; echo 2 > d/b; echo 3 > x/d/a; echo n | r cp -ri d x; cat x/d/a x/d/b; r cp -rn d x; cat x/d/a; echo y | r cp -riv d x | sort; cat x/d/a; cd ../..; rm -rf t",
-      "stdout": "cp: overwrite 'x/d/a'? [1]\n3\n2\n[0]\n3\n[1]\ncp: overwrite 'x/d/a'? cp: overwrite 'x/d/b'? 'd/a' -> 'x/d/a'\n1\n",
+      "cmd": "mkdir -p t/u; cd t/u; r() { \"$@\" 2>&1; echo \"[$?]\"; }; mkdir -p d x/d; echo 1 > d/a; echo 2 > d/b; echo 3 > x/d/a; echo n | r cp -ri d x; cat x/d/a x/d/b; r cp -rn d x; cat x/d/a; mv d/b .; echo y | r cp -riv d x | sort; cat x/d/a; cd ../..; rm -rf t",
+      "stdout": "cp: overwrite 'x/d/a'? [1]\n3\n2\n[0]\n3\n[1]\ncp: overwrite 'x/d/a'? 'd/a' -> 'x/d/a'\n1\n",
       "stderr": "",
       "status": 0
     },
