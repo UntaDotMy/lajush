@@ -1,6 +1,7 @@
 //! `lajush mcp`: an MCP server on stdin and stdout with two tools, `run` and `run_batch`, backed by shell engines in this process ([`crate::core_shell`]). Messages are JSON-RPC 2.0, one per line.
 //! `docs/architecture.md` says how calls run side by side and wait, who reads stdin, which sessions stay warm, and what ends a call or the server.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -8,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use brush_core::rawbytes;
 use serde_json::{Map, Value, json};
 
 use crate::cache::Cache;
@@ -428,12 +430,20 @@ impl Core {
         let wait = timeout.unwrap_or(self.config.timeout).get();
         self.cache.answer(command, cwd, room, wait, cancel, || {
             let mut lent = self.session(patience);
-            let outcome = lent.shell.run_capped(command, cwd, timeout, cancel, room);
+            let outcome = lent.shell.run_capped(&shell_text(command), cwd, timeout, cancel, room);
             if let Some(mut further) = lent.give_back() {
                 further.shutdown();
             }
             outcome
         })
+    }
+}
+
+/// A command line as the shell holds text, where some characters stand for bytes that are no UTF-8: those that the client itself wrote are none. @param command: the line, as the client wrote it.
+fn shell_text(command: &str) -> Cow<'_, str> {
+    match rawbytes::plain(command.as_bytes()) {
+        Some(_) => command.into(),
+        None => rawbytes::decode(command.as_bytes()).into(),
     }
 }
 

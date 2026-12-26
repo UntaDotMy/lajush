@@ -1,6 +1,6 @@
 # Benchmark
 
-Status: current for v0.0.12
+Status: current for v0.0.13
 Owner role: Documentation
 Review date: 25 December 2026
 
@@ -81,6 +81,48 @@ Review date: 25 December 2026
 | a file is deleted | 7 of 7 | 7 of 7 | 7 of 7 |
 | a file is renamed and another takes its name | 7 of 7 | 7 of 7 | 7 of 7 |
 | a program writes to the log that it has open | 7 of 7 | 7 of 7 | 7 of 7 |
+
+## v0.0.13 against v0.0.12 and the native programs
+
+As in the next section, in two runs of 9 rounds with the versions changing places, on 4 cores of a Xeon at 2.3 GHz with Ubuntu 24.04, a faster machine than there: compare the columns of one table, not two tables. v0.0.13 is as fast as v0.0.12 in these commands.
+
+| | lajush 0.0.13 | lajush 0.0.12 | native |
+|---|---:|---:|---:|
+| `grep -rn needle src` | **3.5** | 3.6 | 12 |
+| `grep -rn TODO src` | **3.9** | 3.8 | 11 |
+| `find /usr/share -name '*.txt'` | **7.7** | 7.8 | 23 |
+| `du -sh /usr/lib` | **5.5** | 5.6 | 17 |
+| `ls -lR src` | **3.5** | 3.6 | 7.1 |
+| `wc -l src/*/*` | **8.1** | 8.1 | 18 |
+| `sort -n`, 400,000 lines | **19** | 19 | 59 |
+| `sort`, a log of 13 MB | **25** | 25 | 54 |
+| `awk '{c[$7]++}'`, 200,000 lines | **23** | 23 | 38 |
+| `sed 's/GET/PUT/'`, 200,000 lines | **12** | 13 | 84 |
+| `cut -d' ' -f7 \| sort \| uniq -c` | **27** | 27 | 65 |
+| `jq -c .`, 1.2 MB | **12** | 12 | 42 |
+| `sha256sum`, 20 MB | **12** | 12 | 15 |
+| `gzip -c`, 16 MB | **67** | 69 | 240 |
+| `tar czf`, 2,000 files | **143** | 142 | 504 |
+| `xz -1 -c`, 13 MB | **136** | 139 | 395 |
+| a loop of 200,000 steps | **72** | 72 | 330 |
+| `while read`, 20,000 lines | **62** | 62 | 269 |
+| `xargs -n1 basename`, 1,000 names | **5.7** | 5.6 | 1,005 |
+| 200 `$(expr …)` | **13** | 13 | 253 |
+| 300 programs started one by one | **278** | 274 | 284 |
+| 500 jobs with `&` and `wait` | **26** | 27 | 48 |
+
+What v0.0.13 mends, asked of a running server, in milliseconds:
+
+| Command | v0.0.12 | v0.0.13 |
+|---|---:|---:|
+| `sort <(/bin/echo b) <(/bin/echo a)` | timed out | 3.1 |
+| `grep -c a <(/bin/echo a)` | timed out | 1.4 |
+| `. <(/bin/echo echo hi)` | timed out | 1.8 |
+| `coproc C { /bin/echo a; }; cat <&${C[0]}` | timed out | 1.7 |
+| `seq 300000 > >(/bin/true)` | timed out | 1.6 |
+| `mapfile a < <(/bin/echo a)` | 20.4 | 1.4 |
+
+A second thread that sees programs end costs a command with programs as jobs 0.03 to 0.06 ms: eight of them and `wait` took 3.06 ms in place of 3.00 (medians of 400, the second of three runs).
 
 ## v0.0.12 against v0.0.11 and the native programs
 

@@ -624,6 +624,14 @@ fn a_command_may_read_what_a_program_beside_it_writes() {
     }
 }
 
+/// The characters that stand for bytes inside the shell are characters like others in a command.
+#[test]
+fn every_character_of_a_command_is_itself() {
+    let mut c = Client::start();
+    let (text, _) = c.call(json!({"command": "printf '\u{10fe80}é\u{10feff}' | od -An -tx1"}));
+    assert!(text.starts_with(" f4 8f ba 80 c3 a9 f4 8f bb bf\n"), "{text}");
+}
+
 /// The same for a named pipe that a job writes to; and a command that writes to a program hears that it has ended.
 #[cfg(unix)]
 #[test]
