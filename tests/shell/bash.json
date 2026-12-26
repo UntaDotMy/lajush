@@ -9339,7 +9339,14 @@
 {"run": "eval '! { :; } <&77'; echo 44 $?", "out": "44 1\n", "status": 0, "err": true, "said": "bash: line 1: 77: Bad file descriptor\n"},
 {"run": "until ! { :; } <&77; do echo loop; break; done; echo 45 $?", "out": "loop\n45 0\n", "status": 0, "err": true, "said": "bash: line 1: 77: Bad file descriptor\n"},
 {"run": "while ! ( : ) <&77; do echo loop; break; done; echo 46 $?", "out": "46 0\n", "status": 0, "err": true, "said": "bash: line 1: 77: Bad file descriptor\n"},
-{"run": "! { :; } <&77 || echo or; ! ( : ) <&77 && echo and", "out": "or\n", "status": 1, "err": true, "said": "bash: line 1: 77: Bad file descriptor\nbash: line 1: 77: Bad file descriptor\n"}
+{"run": "! { :; } <&77 || echo or; ! ( : ) <&77 && echo and", "out": "or\n", "status": 1, "err": true, "said": "bash: line 1: 77: Bad file descriptor\nbash: line 1: 77: Bad file descriptor\n"},
+{"run": "(trap 'echo $?' EXIT; false; sleep 1; echo no) & sleep .2; kill $!; wait $!; echo $?", "out": "1\n143\n", "status": 0, "err": false},
+{"run": "(trap 'echo $?' EXIT; while :; do /bin/true; done) & sleep .2; kill $!; wait $!; echo $?", "out": "0\n143\n", "status": 0, "err": false},
+{"run": "(trap 'echo $?' EXIT; (exit 3); x=$(/bin/sleep 1); echo no) & sleep .2; kill $!; wait $!; echo $?", "out": "3\n143\n", "status": 0, "err": false},
+{"run": "(trap 'echo $?' EXIT; (exit 3); /bin/sleep 1 | cat; echo no) & sleep .2; kill $!; wait $!; echo $?", "out": "3\n143\n", "status": 0, "err": false},
+{"run": "(trap 'echo $?' EXIT; f() { (exit 3); /bin/sleep 1; }; f; echo no) & sleep .2; kill $!; wait $!; echo $?", "out": "3\n143\n", "status": 0, "err": false},
+{"run": "(trap 'echo $?' EXIT; (exit 3); { /bin/sleep 1; }; echo no) & sleep .2; kill $!; wait $!; echo $?", "out": "3\n143\n", "status": 0, "err": false},
+{"run": "(trap 'echo $?' EXIT; (exit 3); if /bin/sleep 1; then echo no; fi) & sleep .2; kill $!; wait $!; echo $?", "out": "3\n143\n", "status": 0, "err": false}
 ], "differing": [
 {"run": "grep SigIgn /proc/self/status | cat; /bin/grep -E \"Sig(Ign|Blk)\" /proc/self/status", "out": "SigIgn:\t0000000000000000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000000000\n", "status": 0, "err": false},
 {"run": "exec 2>&1; bash -v -c 'eval \"echo a'$'\\n''echo b\"; x=$(echo hi'$'\\n''echo ho); echo \"$x\"; echo `echo bq`'", "out": "eval \"echo a\necho b\"; x=$(echo hi\necho a\na\necho b\nb\nhi\nho\nbq\n", "status": 0, "err": false},

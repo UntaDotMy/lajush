@@ -7,12 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use brush_core::openfiles::OpenFile;
+
 use crate::builtin_io::{BROKEN_PIPE_STATUS, describe};
 use crate::config::{CallTimeout, Config};
 use crate::mcp::{BatchArgs, Slot, beside, check_after, exited_zero, fit_reply, next_slot, render_batch, room_for};
 use crate::output;
 use crate::output::{OutputFiles, Redactor, Room, Summary};
-use crate::session::{Outcome, Session, Status, Stream, WorkerProgram};
+use crate::session::{Outcome, Session, Status, Stream, Taken, WorkerProgram};
 
 /// `lajush run --help`.
 pub const RUN_HELP: &str = "usage: lajush run [option]... [--] <command>
@@ -346,15 +348,19 @@ fn show(mut backend: RunBackend, args: &Args, command: &str, shown: Shown) -> u8
     let room = Room::new(shown.cap);
     let mut out = RawCap::new(std::io::stdout().lock(), room, shown.files.clone(), shown.redact);
     let mut err = RawCap::new(std::io::stderr().lock(), room, shown.files, shown.redact);
-    // As on the `--cap=0` path: a closed pipe stops the command early,
-    // and the first write failure per stream decides the status at the end.
     let cancel = AtomicBool::new(false);
     let (status, start) = backend.run_raw(command, args.cwd.as_deref(), timeout, Some(&cancel), &mut |stream, bytes| {
-        match stream {
-            Stream::Stdout => out.push(bytes),
-            Stream::Stderr => err.push(bytes),
-        }
-        if out.broken_pipe() || err.broken_pipe() {
+        let is_unread = match stream {
+            Stream::Stdout => {
+                out.push(bytes);
+                out.is_unread(|| std::io::stdout().into())
+            }
+            Stream::Stderr => {
+                err.push(bytes);
+                err.is_unread(|| std::io::stderr().into())
+            }
+        };
+        if is_unread {
             cancel.store(true, Ordering::Release);
         }
     });
@@ -544,10 +550,10 @@ impl<W: Write> RawCap<W> {
         }
     }
 
-    /// Whether writing to the stream met a closed pipe, so the caller can
-    /// stop the worker early.
-    fn broken_pipe(&self) -> bool {
-        self.first_error.as_ref().is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+    /// Whether the stream's reader has left, so that the command is to end: a write found that, or part of what the command wrote is only held, where bash's own would have found it. @param out: where the stream goes.
+    fn is_unread(&self, out: impl FnOnce() -> OpenFile) -> bool {
+        let is_broken = self.first_error.as_ref().is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe);
+        is_broken || self.first_error.is_none() && self.total > self.head.len() as u64 && crate::patient::is_left(&out())
     }
 
     /// Writes `bytes` unless an earlier write already failed, keeping the
@@ -740,7 +746,15 @@ pub fn run_batch(args: &[&str]) -> u8 {
     beside(count.min(config.max_calls()), PATIENCE, &slots, &changed, || {
         let mut session = Session::cold(config.clone(), program.clone());
         while let Some(i) = next_slot(&slots, &changed, &batch, &cancel) {
-            let outcome = session.run_capped(&commands[i], args.cwd.as_deref(), timeout, None, room);
+            let mut taken = Taken::new(&config, room);
+            let is_unread = AtomicBool::new(false);
+            let (status, start) = session.run_raw(&commands[i], args.cwd.as_deref(), timeout, Some(&is_unread), &mut |stream, bytes| {
+                taken.push(stream, bytes);
+                if crate::patient::is_unread() {
+                    is_unread.store(true, Ordering::Release);
+                }
+            });
+            let outcome = taken.outcome(status, start.elapsed());
             let done = if exited_zero(&outcome.status) { Slot::Ok } else { Slot::Failed };
             outcomes.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(outcome);
             slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = done;
@@ -958,7 +972,7 @@ mod tests {
         let files = files_in("cli_write_error");
         let mut cap = RawCap::new(Failing { kind: io::ErrorKind::BrokenPipe, attempts: 0 }, Room::new(200), files.clone(), true);
         cap.push(b"hello\n");
-        assert!(cap.broken_pipe());
+        assert!(cap.is_unread(|| std::io::stdout().into()));
         cap.push(&[b'x'; 500]);
         let (out, error) = cap.finish();
         assert_eq!(out.attempts, 1, "a failed stream must not be written to again");

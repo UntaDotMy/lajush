@@ -77,13 +77,22 @@ pub(crate) fn is_left(output: &OpenFile) -> bool {
         OpenFile::PipeWriter(pipe) => pipe.as_raw_fd(),
         #[cfg(unix)]
         OpenFile::Stdout(stdout) => stdout.as_raw_fd(),
+        #[cfg(unix)]
+        OpenFile::Stderr(stderr) => stderr.as_raw_fd(),
         #[cfg(windows)]
         OpenFile::PipeWriter(pipe) => pipe.as_raw_handle(),
         #[cfg(windows)]
         OpenFile::Stdout(stdout) => stdout.as_raw_handle(),
+        #[cfg(windows)]
+        OpenFile::Stderr(stderr) => stderr.as_raw_handle(),
         _ => return false,
     };
     crate::job::pipe_reader_gone(raw)
+}
+
+/// Whether nobody reads any more what this process writes. What the commands of a batch write is only kept until all of them are over; bash's own would end with their next write then, and so do these.
+pub(crate) fn is_unread() -> bool {
+    is_left(&std::io::stdout().into())
 }
 
 #[cfg(test)]

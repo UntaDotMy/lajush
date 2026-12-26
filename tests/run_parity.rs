@@ -742,11 +742,12 @@ fn a_batch_answers_alike_in_workers_and_in_copies() {
     let dir_name = dir.to_str().unwrap();
     let many: Vec<String> = (0..60).map(|i| format!("echo {i}; exit $(({i} % 3))")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let two: &[(&str, &str)] = &[("LAJUSH_MAX_CALLS", "2")];
     let cases: &[&[&str]] = &[
         &["echo a", "echo b >&2; exit 4", "nosuchcommand", "echo 'unclosed"],
         &["--after", "", "--after", "1", "--after", "2", "echo x > made", "cat made", "exit 3"],
         &["--after", "", "--after", "1", "--after", "2", "false", "echo never", "echo nor this"],
-        &["--fail-fast", "false", "sleep 0.2", "sleep 0.2", "sleep 0.2", "sleep 0.2", "echo never"],
+        &["--fail-fast", "false", "sleep 2", "echo never", "echo nor this"],
         &["--timeout-ms", "700", "echo begun; sleep 30", "(sleep 30 &); echo left", "echo quick"],
         &["kill -9 $$", "exec sh -c 'echo other; exit 7'", "echo $BASHPID $$ | { read a b; [ $a != $b ] && echo own; }", "echo next"],
         &["(sleep 0.3; echo late > late) & echo begun", "sleep 0.9; cat late"],
@@ -764,7 +765,7 @@ fn a_batch_answers_alike_in_workers_and_in_copies() {
             for made in ["made", "late"] {
                 let _ = std::fs::remove_file(dir.join(made));
             }
-            ask(way, "run_batch", &args, None, &[])
+            ask(way, "run_batch", &args, None, if case[0] == "--fail-fast" { two } else { &[] })
         };
         let (worker, forked) = (ran(Way::Worker), ran(Way::Forked));
         assert_eq!(worker.code, forked.code, "{case:?}");

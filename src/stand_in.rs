@@ -137,6 +137,28 @@ impl StandIn {
     }
 }
 
+/// Has a process that stands for a part of this one end, one that a signal stopped too. @param facts: what it shares.
+fn end(facts: &Facts) {
+    facts.is_over.store(true, Ordering::Release);
+    let pid = facts.pid.load(Ordering::Acquire);
+    for signal in [LOOK, libc::SIGCONT] {
+        // SAFETY: plain numbers, and the process is this one's child until this one takes its end.
+        unsafe { libc::kill(pid, signal) };
+    }
+}
+
+/// Has all of them end, and returns once they are gone, so that none comes to this process's own parent, which would take it for work that goes on. This process is to do nothing any more.
+pub(crate) fn end_all() {
+    locked(&TAKEN).iter().for_each(|room| end(&room.facts));
+    if locked(&FREE).is_empty() && locked(&TAKEN).is_empty() {
+        return;
+    }
+    // SAFETY: the status is not asked for. Only children whose end is told by another signal than that of a program are meant.
+    while unsafe { libc::waitpid(-1, null_mut(), libc::__WCLONE) } > 0
+        || std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+    {}
+}
+
 impl brush_core::signals::StandIn for StandIn {
     fn settle(&self) {
         let facts = &self.0.facts;
@@ -152,8 +174,7 @@ impl brush_core::signals::StandIn for StandIn {
 
 impl Drop for StandIn {
     fn drop(&mut self) {
-        self.0.facts.is_over.store(true, Ordering::Release);
-        self.wake();
+        end(&self.0.facts);
         locked(&TAKEN).retain(|room| !std::ptr::eq(*room, self.0));
         locked(&FREE).push_back(self.0);
     }

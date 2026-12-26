@@ -1210,6 +1210,9 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     })?;
 
     // Store the status.
+    if !cmd_result.is_success() {
+        shell.keep_status_when_ended(shell.last_exit_status(), cmd_result.exit_code);
+    }
     shell.set_last_exit_status(cmd_result.exit_code.into());
     shell.signals().substitution_ended();
 

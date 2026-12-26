@@ -306,6 +306,19 @@ pub(crate) fn time_used_beside() -> u64 {
     all.wrapping_sub(own)
 }
 
+/// The processor time that this thread has used: how long its work takes, however busy the machine is.
+#[cfg(test)]
+pub(crate) fn own_time_used() -> std::time::Duration {
+    let mut times = [windows_sys::Win32::Foundation::FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: the pseudo-handle is always valid, and the four times are writable.
+    let ok = unsafe { windows_sys::Win32::System::Threading::GetThreadTimes(GetCurrentThread(), created, exited, kernel, user) };
+    assert_ne!(ok, 0);
+    // @param time: in tenths of a microsecond, as two halves.
+    let whole = |time: &windows_sys::Win32::Foundation::FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    std::time::Duration::from_nanos((whole(&times[2]) + whole(&times[3])) * 100)
+}
+
 /// The programs in this process's own job besides itself.
 pub(crate) fn programs() -> Vec<u32> {
     let mut ids = own_job_process_ids().unwrap_or_default();

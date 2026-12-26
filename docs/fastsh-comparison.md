@@ -11,7 +11,7 @@ Review date: 25 December 2026
 | | lajush | fastsh 2.0.3 |
 |---|---|---|
 | systems | Windows and Linux, x64 and arm64 | Windows, x64 and arm64 |
-| language | bash, held against 9,569 recorded answers of bash 5.2 | commands that look like bash's or PowerShell's |
+| language | bash, held against 9,576 recorded answers of bash 5.2 | commands that look like bash's or PowerShell's |
 | whole pieces of work, best time | 20 of 20 | 0 of 20 |
 | a new server and its first `echo` | 5.8 ms | 12 ms |
 | `echo` of a server that runs | 0.17 ms | 0.73 ms |

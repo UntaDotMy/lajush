@@ -1256,6 +1256,12 @@ pub(crate) fn time_used_beside() -> u64 {
     time_on(libc::CLOCK_PROCESS_CPUTIME_ID).wrapping_sub(own)
 }
 
+/// The processor time that this thread has used: how long its work takes, however busy the machine is.
+#[cfg(test)]
+pub(crate) fn own_time_used() -> std::time::Duration {
+    std::time::Duration::from_nanos(time_on(libc::CLOCK_THREAD_CPUTIME_ID))
+}
+
 /// The time on a clock, in nanoseconds, or 0 if there is no such clock. @param clock: which.
 fn time_on(clock: libc::clockid_t) -> u64 {
     let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };

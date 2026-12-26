@@ -11,7 +11,7 @@ published version.
 In short, against v0.0.10. [The release notes](release-notes/v0.0.11.md) have
 the numbers.
 
-- **Right answers.** The shell is held against 9,569 recorded answers of bash, and
+- **Right answers.** The shell is held against 9,576 recorded answers of bash, and
   72 tools against 6,924 of GNU's and others' own. `awk`, `cp`, `date`, `df`,
   `diff`, `du`, `fd`, `jq`, `mv`, `patch`, `rg`, `xargs` and 19 tools for text and
   bytes are lajush's own now, in place of bundled copies.
@@ -765,6 +765,15 @@ the numbers.
 - A signal that a program sends its shell runs the shell's `trap` before the next
   command. On a busy machine the shell could go on first, or end without having run
   the trap at all.
+- An `EXIT` trap of a background shell that `kill` ended always sees the `$?` from
+  before the command that ran just then, as in bash. On a busy machine it saw 143
+  in 1 to 8 of 100 cases, when the command had ended first.
+- `run_batch` no longer says `background work still running` of a command that left
+  nothing. On a busy machine it did in 2 to 4 of 100 batches where a part of a
+  command asked for its `$BASHPID`.
+- `lajush run` and `lajush run_batch` stop a command that writes on when nobody
+  reads the output any more, as in `lajush run yes | head -1`. Until now one that
+  had written more than is shown at once ran on until its time limit.
 - `! { …; } >file` where the file cannot be opened has the status 1 and runs no `ERR`
   trap, as in bash, and the same before `&` the status 0.
 - An interrupt to a whole group (`kill -INT 0`, Ctrl-C) that ended a program ends the
@@ -1039,8 +1048,8 @@ the numbers.
 - `lajush mcp` no longer refuses a call with "too many calls waiting for a
   place" when a client sends as many as it takes right after a reply: the
   call that had just ended still held its place for a moment.
-- **The shell engine stands in this repository** (`vendor/brush`), and 9,569
-  scripts with bash 5.2.21's own answers are replayed through it in CI; 9,341
+- **The shell engine stands in this repository** (`vendor/brush`), and 9,576
+  scripts with bash 5.2.21's own answers are replayed through it in CI; 9,348
   are answered as by bash, the other 228 are listed. `docs/engine.md` says
   how, and what differs. What was wrong before:
   - **The server.** `umask` and `ulimit`, in a subshell or in one call,

@@ -804,11 +804,12 @@ fn run_shell(task: &Task<'_>, config: &Config, parent: libc::pid_t, pipes: (Pipe
         }
     };
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::driver::run(work)));
-    // SAFETY: nothing of this process is to run any more, not what it would do at its end either. That the pipes close first lets the other process go on while the system takes this one down.
+    // SAFETY: nothing of this process is to run any more, not what it would do at its end either. That the pipes close first lets the other process go on while the system takes this one down. Processes that stood for parts of it go before it does.
     unsafe {
         for fd in held {
             libc::close(fd);
         }
+        crate::stand_in::end_all();
         libc::_exit(0)
     }
 }

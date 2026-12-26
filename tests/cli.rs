@@ -1000,12 +1000,11 @@ fn host_write_failures_to_dev_full_are_reported_with_status_2() {
     assert_eq!(out.status.code(), Some(2));
 }
 
-/// #21: a closed stdout pipe ends `run`/`run_batch`/help with 141
-/// (128+SIGPIPE), quietly, and stops the worker early instead of letting
-/// a huge producer run to completion behind a reader that is gone.
+/// A closed output pipe ends `run`, `run_batch` and the help with 141, quietly, and stops the command early (#21), also where the reader took the first of the output or a stream is held and not written.
 #[test]
 fn host_broken_pipe_ends_with_141_and_stops_the_worker_early() {
-    fn closed_stdout(args: &[&str]) -> (Option<i32>, String, std::time::Duration) {
+    /// Runs lajush for a reader that leaves. @param args: what to run. @param taken: how much of the output is read first. @returns the status, what is on standard error, and how long it took.
+    fn left_after(args: &[&str], taken: usize) -> (Option<i32>, String, std::time::Duration) {
         let start = std::time::Instant::now();
         let mut child = lajush()
             .args(args)
@@ -1014,10 +1013,14 @@ fn host_broken_pipe_ends_with_141_and_stops_the_worker_early() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("run lajush");
-        drop(child.stdout.take());
+        let mut stdout = child.stdout.take().expect("a pipe");
+        std::io::Read::read_exact(&mut stdout, &mut vec![0; taken]).expect("the first of the output");
+        drop(stdout);
         let out = child.wait_with_output().expect("wait lajush");
         (out.status.code(), text(&out.stderr), start.elapsed())
     }
+    // @param args: what to run.
+    let closed_stdout = |args: &[&str]| left_after(args, 0);
     // Output far past any pipe buffer, so the write meets the closed pipe
     // however the startup races the drop.
     let (code, err, _) = closed_stdout(&["run", "--cap", "0", "seq 1 100000"]);
@@ -1039,6 +1042,11 @@ fn host_broken_pipe_ends_with_141_and_stops_the_worker_early() {
         assert_eq!(code, Some(141), "{args:?}: {err}");
         assert!(elapsed < std::time::Duration::from_secs(10), "{args:?} took {elapsed:?}: worker not stopped early");
     }
+    let many = "while :; do echo a line; done";
+    for args in [&["run", "yes"][..], &["run", many], &["run", "yes | cat"], &["run", "--cap", "0", "yes"]] {
+        assert_eq!(left_after(args, 2).0, Some(141), "{args:?}");
+    }
+    assert_eq!(left_after(&["run_batch", "yes", many], 0).0, Some(141));
 }
 
 /// On Windows a child exit code over 255 is reported as itself, not
