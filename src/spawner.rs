@@ -215,14 +215,18 @@ impl ShellTaskSpawner {
         let within = if whole { Within::default() } else { Within::now() };
         let here = Here { work: work.clone(), gate: self.inner.stop.clone(), within };
         if whole && let Some(helper) = &self.inner.helper {
-            helper.start();
+            helper.goes_apart();
         }
+        let helper = self.inner.helper.clone();
         let is_waited_for = !whole && work.as_ref().is_some_and(|work| work.is_timed());
         let (job, part) = if whole { (work.clone(), None) } else { (None, Some(here.clone())) };
         let ends = job.clone().map(Ends);
         let run = move || {
             let _ends = ends;
-            here.run(future, |whole| runtime.block_on(whole))
+            here.run(future, |whole| match helper {
+                Some(helper) => runtime.block_on(helper.watch(whole)),
+                None => runtime.block_on(whole),
+            })
         };
         let handle = match self.dispatch(run, is_waited_for) {
             Ok(join) => TaskHandle::from_future(async move {
@@ -363,14 +367,15 @@ impl TaskSpawner for ShellTaskSpawner {
         self.dispatch_future(future, Some(Work::start(background::Shape::default(), Arc::default(), None)), true)
     }
 
-    /// Leaves the shell here if it was told to stop, before the command so much as makes a file: a program that the stop ended may just have woken it. With `lastpipe` the shell's own thread runs a command that reads what tasks write, and cannot see to their programs meanwhile.
+    /// Leaves the shell here if it was told to stop, before the command so much as makes a file: a program that the stop ended may just have woken it.
     fn command_begins(&self) {
         crate::stop::check();
-        if self.active_count() > 0
-            && let Some(helper) = &self.inner.helper
-            && helper.is_shells_thread()
-        {
-            helper.start();
+    }
+
+    /// What the shell runs now may read what the other parts write, and their programs are to be seen ending meanwhile.
+    fn runs_beside_others(&self) {
+        if let Some(helper) = &self.inner.helper {
+            helper.goes_apart();
         }
     }
 

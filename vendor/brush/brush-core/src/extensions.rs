@@ -299,6 +299,11 @@ pub trait TaskSpawner: Clone + Default + Send + Sync + 'static {
     /// shell go on to the next command.
     fn command_begins(&self) {}
 
+    /// Called before a shell itself runs a command while other parts of a pipeline may still run
+    /// beside it: the last part under `lastpipe`, and a `DEBUG` trap between two parts. A host whose
+    /// tasks need the shell's thread to go on has to see to them some other way until it waits.
+    fn runs_beside_others(&self) {}
+
     /// Called when a shell with job control has waited for a pipeline, for the host to tell of
     /// the jobs that have ended.
     ///

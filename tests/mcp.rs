@@ -611,13 +611,16 @@ fn a_command_may_read_what_a_program_beside_it_writes() {
         (". <(p echo read)", "read\n"),
         ("coproc C { p a; }; cat <&${C[0]}", "a\n"),
         ("shopt -s lastpipe; { p a; sleep 0.05; p b; } | cat", "a\nb\n"),
+        ("shopt -s lastpipe; cat <({ p a; p b; } | cat)", "a\nb\n"),
+        ("trap 'cat <(p t) >&2' DEBUG; p a | cat | cat", "a\n"),
+        ("cat <(sleep 0.05; p a) $(p)", "a\n"),
         ("cat <(sleep 0.05; echo late)", "late\n"),
         ("cat <(cat <(p a); p b)", "a\nb\n"),
         ("awk 'BEGIN { system(\"cat <(\\\"$P\\\" run \\\"echo a\\\")\") }'", "a\n"),
     ] {
         let command = format!("export P='{program}'; p() {{ \"$P\" run \"echo $*\"; }}; {command}");
         let (text, _) = c.call(json!({"command": command, "timeout_ms": 20_000}));
-        assert!(text.starts_with(&format!("{said}[exit 0")), "{command}: {text}");
+        assert!(text.starts_with(said) && text.contains("[exit 0"), "{command}: {text}");
     }
 }
 

@@ -1386,6 +1386,12 @@ async fn spawn_pipeline_processes(
                 && shell.options().run_last_pipeline_cmd_in_current_shell
                 && !shell.options().enable_job_control);
 
+        if current_pipeline_index > 0
+            && (run_in_current_shell || shell.traps().handles(TrapSignal::Debug))
+        {
+            shell.task_spawner().runs_beside_others();
+        }
+
         // Set up parameters appropriate for this command.
         let mut cmd_params = params.clone();
         let is_in_job = std::mem::take(&mut cmd_params.is_in_job);

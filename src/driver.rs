@@ -2,10 +2,10 @@
 
 use std::future::{pending, poll_fn};
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::task::{Context, Poll, Wake, Waker};
-use std::thread::{JoinHandle, ThreadId};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tokio::runtime::{Builder, Runtime};
@@ -116,15 +116,17 @@ pub(crate) fn start() {
     }
 }
 
-/// The runtime of a shell that shares its process with others. The shell's thread sees to input, output, times and the ends of programs while it waits; a built-in command that reads a pipe there does not let it, so a [`Helper`] does from when other work of the shell runs.
+/// The runtime of a shell that shares its process with others. The shell's thread sees to input, output, times and the ends of programs while it waits; a built-in command that reads a pipe there does not let it, so a [`Helper`] does.
 pub(crate) struct Own {
     runtime: Arc<Runtime>,
     helper: Arc<Helper>,
 }
 
-/// The thread that sees to a runtime beside the shell's own.
+/// The thread that sees to a runtime beside the shell's own. It starts once something goes on beside the shell, a part of its work waits, and the shell's own thread is busy: whichever of the three comes last starts it.
 pub(crate) struct Helper {
-    shell: ThreadId,
+    is_apart: AtomicBool,
+    waiting: AtomicUsize,
+    is_busy: AtomicBool,
     is_there: AtomicBool,
     seat: Mutex<Seat>,
 }
@@ -154,13 +156,45 @@ impl Helper {
         self.seat.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether this is the thread of the shell itself.
-    pub(crate) fn is_shells_thread(&self) -> bool {
-        std::thread::current().id() == self.shell
+    /// Notes that work goes on beside what the shell does next: a job, or the other parts of a pipeline.
+    pub(crate) fn goes_apart(&self) {
+        self.is_apart.store(true, Ordering::SeqCst);
+        self.start_if_needed();
+    }
+
+    /// Runs a part of the shell's work, and notes when that waits. @param part: it.
+    pub(crate) async fn watch<T>(&self, part: impl Future<Output = T>) -> T {
+        let mut part = pin!(part);
+        let mut is_waiting = false;
+        poll_fn(|context| {
+            if std::mem::take(&mut is_waiting) {
+                self.waiting.fetch_sub(1, Ordering::SeqCst);
+            }
+            let polled = part.as_mut().poll(context);
+            if polled.is_pending() {
+                is_waiting = true;
+                self.waiting.fetch_add(1, Ordering::SeqCst);
+                self.start_if_needed();
+            }
+            polled
+        })
+        .await
+    }
+
+    /// Notes whether the shell's own thread does something. @param is_busy: whether it does.
+    fn note_busy(&self, is_busy: bool) {
+        self.is_busy.store(is_busy, Ordering::SeqCst);
+        self.start_if_needed();
+    }
+
+    fn start_if_needed(&self) {
+        if self.is_busy.load(Ordering::SeqCst) && self.is_apart.load(Ordering::SeqCst) && self.waiting.load(Ordering::SeqCst) > 0 {
+            self.start();
+        }
     }
 
     /// Has the thread there, until [`Own::rest`]. It waits for its turn as long as the shell's own thread sees to the runtime.
-    pub(crate) fn start(&self) {
+    fn start(&self) {
         if self.is_there.load(Ordering::Acquire) {
             return;
         }
@@ -195,7 +229,13 @@ impl Own {
     pub(crate) fn new(runtime: Runtime) -> Self {
         let runtime = Arc::new(runtime);
         let seat = Seat { runtime: Arc::downgrade(&runtime), thread: None };
-        let helper = Helper { shell: std::thread::current().id(), is_there: AtomicBool::new(false), seat: Mutex::new(seat) };
+        let helper = Helper {
+            is_apart: AtomicBool::new(false),
+            waiting: AtomicUsize::new(0),
+            is_busy: AtomicBool::new(true),
+            is_there: AtomicBool::new(false),
+            seat: Mutex::new(seat),
+        };
         Self { runtime, helper: Arc::new(helper) }
     }
 
@@ -204,7 +244,7 @@ impl Own {
         &self.runtime
     }
 
-    /// What starts the second thread.
+    /// What has the second thread there when it is needed.
     pub(crate) fn helper(&self) -> Arc<Helper> {
         Arc::clone(&self.helper)
     }
@@ -220,12 +260,15 @@ impl Own {
                 return done;
             }
             drop(inside);
+            self.helper.note_busy(false);
             self.runtime.block_on(call.0.notified());
+            self.helper.note_busy(true);
         }
     }
 
     /// Lets the second thread go: between two commands there is nothing to see to.
     pub(crate) fn rest(&self) {
+        self.helper.is_apart.store(false, Ordering::SeqCst);
         if self.helper.is_there.load(Ordering::Acquire) {
             self.helper.end(&mut self.helper.seat());
         }
@@ -249,32 +292,54 @@ mod tests {
         Own::new(Builder::new_current_thread().enable_all().build().unwrap())
     }
 
-    /// The shell's own thread blocks until a task has slept, which takes the second thread to notice.
+    /// The shell's own thread blocks until another part of its work has slept, which takes the second thread to notice.
     #[test]
     fn a_second_thread_sees_to_the_runtime_while_the_shell_is_busy() {
         let own = own();
         let helper = own.helper();
-        assert!(helper.is_shells_thread());
-        for _ in 0..50 {
+        let has_thread = || helper.is_there.load(Ordering::Acquire);
+        // @param is_early: whether the part waits before it is known to go on beside the shell.
+        let part = |is_early: bool| {
+            let (runtime, helper) = (tokio::runtime::Handle::current(), own.helper());
+            let (tell, told) = std::sync::mpsc::channel();
+            let work = async move {
+                let _ = tell.send(is_early);
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                let _ = tell.send(!is_early);
+            };
+            tokio::task::spawn_blocking(move || runtime.block_on(helper.watch(work)));
+            told
+        };
+        for turn in 0..60 {
             own.run(async {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-                let (tell, told) = std::sync::mpsc::channel();
-                tokio::spawn(async move {
+                let told = part(true);
+                if turn % 3 == 0 {
+                    helper.goes_apart();
+                }
+                assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(true));
+                if turn % 3 == 1 {
+                    std::thread::sleep(Duration::from_millis(1));
+                    helper.goes_apart();
+                }
+                if turn % 3 == 2 {
                     tokio::time::sleep(Duration::from_millis(1)).await;
-                    tell.send(7).unwrap();
-                });
-                helper.start();
-                assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(7));
-                tokio::time::sleep(Duration::from_millis(1)).await;
+                    helper.goes_apart();
+                }
+                assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(false));
             });
-            assert!(helper.is_there.load(Ordering::Acquire));
             own.rest();
-            assert!(!helper.is_there.load(Ordering::Acquire));
+            assert!(!has_thread());
         }
-        helper.start();
+        own.run(async {
+            let told = part(true);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(told.recv(), Ok(true));
+            assert_eq!(told.recv(), Ok(false));
+        });
+        assert!(!has_thread(), "nothing went on beside the shell");
         own.into_runtime().shutdown_background();
         helper.start();
-        assert!(!helper.is_there.load(Ordering::Acquire), "the runtime is over");
+        assert!(!has_thread(), "the runtime is over");
     }
 
     #[test]

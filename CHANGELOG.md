@@ -12,9 +12,10 @@ published version.
   pipeline under `lastpipe` waited until the call timed out, where the writer was a
   program or slept and the reader one of lajush's own commands. The shell's thread
   read the pipe and could not see that the program had ended, which closes it. A
-  second thread now sees to that while the shell has work beside it. Reads that did
-  end took up to 20 ms too long: `mapfile < <(…)`, `while read … < <(…)`. The same
-  is mended in the shells that `awk` and `sed` start. `lajush run` was not affected.
+  second thread now sees to that while the shell is busy and work beside it waits.
+  Reads that did end took up to 20 ms too long: `mapfile < <(…)`,
+  `while read … < <(…)`. The same is mended in the shells that `awk` and `sed`
+  start. `lajush run` was not affected.
 
 ## 0.0.12 — 2026-12-26
 
