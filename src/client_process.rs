@@ -123,7 +123,7 @@ pub fn without_tools(name: &str, profile: &Path, is_ours: impl Fn(u32) -> bool) 
                     || image.is_some_and(named)
                     || runs_script && job::first_argument(p.pid).is_some_and(|script| named(&script)))
         })
-        .filter(|p| is_ours(p.pid))
+        .filter(|p| job::process_alive(p.pid) && is_ours(p.pid))
         .filter_map(|p| Some((p.pid, job::process_start_time(p.pid)?)))
         .collect();
     open.sort_unstable();

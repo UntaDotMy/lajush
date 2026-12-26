@@ -31,7 +31,7 @@ mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > d/f; ln
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo o > o; echo n > n; touch -d 2001-01-01 o; touch -d 2002-02-02 n; r cp -uv o n; cat n; r cp -uv n o; cat o; r cp -u o x; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; r cp -n f g; cat g; r cp --update=none -v f g; r cp --update=none-fail f g; r cp --update=bad f g; r cp --update=none f x; cat g; r cp --update=all f g; cat g; r cp -n --update=all f x; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; echo n | r cp -i f g; cat g; echo y | r cp -iv f g; cat g; r cp -i f g < /dev/null; echo n | r cp -fi f g; echo y | r cp -in f g; echo y | r cp -ni f g; r cp -i f x < /dev/null; ls; cd ../..; rm -rf t
-mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d x/d; echo 1 > d/a; echo 2 > d/b; echo 3 > x/d/a; echo n | r cp -ri d x; cat x/d/a x/d/b; r cp -rn d x; cat x/d/a; echo y | r cp -riv d x | sort; cat x/d/a; cd ../..; rm -rf t
+mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir -p d x/d; echo 1 > d/a; echo 2 > d/b; echo 3 > x/d/a; echo n | r cp -ri d x; cat x/d/a x/d/b; r cp -rn d x; cat x/d/a; mv d/b .; echo y | r cp -riv d x | sort; cat x/d/a; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; echo 1 > f; echo 2 > g; r cp --remove-destination -v f g; cat g; r cp --remove-destination f f; r cp --remove-destination -v f x; ls; cd ../..; rm -rf t
 mkdir -p t/u; cd t/u; r() { "$@" 2>&1; echo "[$?]"; }; mkdir d; echo 1 > f; r cp --strip-trailing-slashes -r d/ x; r cp --strip-trailing-slashes f/ d; ls d; r cp f/ d; ls; cd ../..; rm -rf t
 # Copies of the others

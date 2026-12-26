@@ -1443,7 +1443,7 @@ fn hook(
         // The hook last: its edit settles that copy, once the denials are out.
         Action::Uninstall => {
             if !dry {
-                let _ = std::fs::remove_file(beside(&file, WAITING));
+                let _ = crate::busy::remove_file(&beside(&file, WAITING));
             }
             let mut denials = told(String::new());
             for denied in hook.deny {
@@ -1498,7 +1498,7 @@ fn deny_all(hook: &Hook, file: &Path, places: &Places, dry: bool) -> Result<Done
         join(&mut done, deny_edit(file, denied, places, Action::Install, dry));
     }
     if done.is_ok() && !dry {
-        let _ = std::fs::remove_file(waiting);
+        let _ = crate::busy::remove_file(&waiting);
     }
     done
 }
@@ -1530,7 +1530,7 @@ pub fn settle() {
         // @param line: a process and when it started.
         let runs = |line: &str| {
             let (pid, start) = line.split_once(' ')?;
-            Some(crate::job::process_start_time(pid.parse().ok()?)? == start.parse::<u64>().ok()?)
+            Some(crate::psub::live(pid.parse().ok()?, Some(start.parse().ok()?)))
         };
         if lines.lines().any(|line| runs(line) == Some(true)) {
             continue;
@@ -1543,7 +1543,7 @@ pub fn settle() {
                 }
             }
         }
-        let _ = std::fs::remove_file(waiting);
+        let _ = crate::busy::remove_file(&waiting);
     }
 }
 
