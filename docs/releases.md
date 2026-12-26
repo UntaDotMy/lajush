@@ -78,13 +78,13 @@ v0.0.10 and older need glibc 2.35 or newer.
 ## Pinned installer bootstrap
 
 The documented one-liners in the README are pinned to the published
-v0.0.11 release assets. The bootstrap downloads `install.sh` or
+v0.0.12 release assets. The bootstrap downloads `install.sh` or
 `install.ps1` together with `SHA256SUMS` from
-`releases/download/v0.0.11`, requires exactly one checksum entry for the
+`releases/download/v0.0.12`, requires exactly one checksum entry for the
 script, compares the SHA-256 digest, and executes the script only on a
 match. A missing, duplicated or mismatching entry, a non-HTTPS download
 base, or a failed download aborts before the script runs. Install mode
-pins the program to v0.0.11 unless `LAJUSH_VERSION`
+pins the program to v0.0.12 unless `LAJUSH_VERSION`
 is already set; update mode uses `lajush update` with a
 checksum-verified download as fallback, and
 `LAJUSH_FORCE_DOWNLOAD=1` skips that delegation and downloads the
