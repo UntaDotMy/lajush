@@ -485,11 +485,6 @@ fn apply_staged(exe: &Path) -> Result<bool, String> {
         for tag in staged_tags_newest_first(&root, exe) {
             match crate::layout::swap_to(&root, &tag) {
                 Ok((changed, _)) => {
-                    if changed {
-                        for problem in update_copies_layout(exe) {
-                            eprintln!("lajush: {problem}");
-                        }
-                    }
                     return Ok(changed);
                 }
                 // The swap classified its own failure, so the
@@ -560,12 +555,9 @@ const COPIES: [&str; 2] = ["bash.exe", "sh.exe"];
 #[cfg(unix)]
 const COPIES: [&str; 2] = ["bash", "sh"];
 
-/// After `exe` was updated, with its previous program now at `old`: each copy of the previous program beside it, named as in [`COPIES`], becomes a copy of the new one. The copy is moved aside first (to `<copy>.old`), so one that runs goes on running. Returns what could not be done. In the versioned layout the copies beside the launcher are copies of the launcher, which dispatches through the pointer, so they are made sure to exist rather than replaced (see [`update_copies_layout`]).
+/// After `exe` was updated, with its previous program now at `old`: each copy of the previous program beside it, named as in [`COPIES`], becomes a copy of the new one. The copy is moved aside first (to `<copy>.old`), so one that runs goes on running. Returns what could not be done. A versioned install needs none of this: a copy beside its launcher starts the current version, as the launcher does.
 /// @param exe: the new program. @param old: the previous one.
 fn update_copies(exe: &Path, old: &Path) -> Vec<String> {
-    if crate::layout::root_for(exe).is_some() {
-        return update_copies_layout(exe);
-    }
     let mut problems = Vec::new();
     let (Some(dir), Ok(previous)) = (exe.parent(), std::fs::read(old)) else { return problems };
     for name in COPIES {
@@ -582,26 +574,6 @@ fn update_copies(exe: &Path, old: &Path) -> Vec<String> {
         if let Err(e) = std::fs::copy(exe, &copy) {
             let _ = rename_own(&aside, &copy);
             problems.push(format!("cannot update {}: {e}", copy.display()));
-        }
-    }
-    problems
-}
-
-/// In the versioned layout: the `bash`/`sh` copies beside the launcher
-/// are copies of the launcher, so after a swap they already run the new
-/// version through the pointer and are never replaced — only made sure to
-/// exist. Returns what could not be done.
-fn update_copies_layout(exe: &Path) -> Vec<String> {
-    let mut problems = Vec::new();
-    let Some(root) = crate::layout::root_for(exe) else { return problems };
-    let Some(launcher) = crate::layout::launcher_path_for_root(&root) else { return problems };
-    if !launcher.is_file() {
-        return problems;
-    }
-    let Some(dir) = launcher.parent() else { return problems };
-    for name in COPIES {
-        if let Err(e) = crate::layout::ensure_proxy(&dir.join(name), &launcher) {
-            problems.push(e);
         }
     }
     problems
@@ -664,10 +636,6 @@ pub fn ensure_layout(exe: &Path) -> Result<Option<PathBuf>, String> {
         if let Err(e) = crate::layout::link_or_copy(&versioned, &dir.join(name)) {
             eprintln!("lajush: cannot put the {name} copy beside the versioned binary: {e}");
         }
-    }
-    // The bash/sh proxies beside the launcher.
-    for problem in update_copies(&versioned, exe) {
-        eprintln!("lajush: {problem}");
     }
     Ok(Some(versioned))
 }
@@ -1395,25 +1363,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&_dir);
     }
 
-    /// In the versioned layout the bash/sh copies beside the launcher are
-    /// made sure to exist as launcher copies; a foreign file of that name
-    /// is left alone.
+    /// A versioned install puts no `bash` or `sh` beside its launcher, which is on PATH: the user's own shells stay what they are. One that the user put there is left alone.
+    #[cfg(unix)]
     #[test]
-    fn copies_beside_the_launcher_are_made_sure_to_exist() {
-        let (dir, root) = layout_prefix("copies_layout");
-        let launcher = dir.join("bin").join(crate::layout::program_name());
-        std::fs::write(&launcher, b"launcher").unwrap();
-        std::fs::write(crate::layout::pointer_path(&root), "v0.0.8").unwrap();
-        let exe = crate::layout::version_exe(&root, "v0.0.8");
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::write(&exe, b"v8").unwrap();
-        assert_eq!(update_copies(&exe, &exe), Vec::<String>::new());
-        for name in COPIES {
-            assert_eq!(std::fs::read(dir.join("bin").join(name)).unwrap(), b"launcher");
+    fn an_update_puts_no_shell_beside_the_launcher() {
+        let (dir, root) = layout_prefix("no_shells");
+        let bin = dir.join("bin");
+        for tag in ["v0.0.8", "v0.0.9"] {
+            stand_in(&crate::layout::version_dir(&root, tag));
         }
-        std::fs::write(dir.join("bin").join(COPIES[0]), b"someone else's").unwrap();
-        assert_eq!(update_copies(&exe, &exe), Vec::<String>::new());
-        assert_eq!(std::fs::read(dir.join("bin").join(COPIES[0])).unwrap(), b"someone else's");
+        std::fs::write(bin.join(crate::layout::program_name()), b"launcher").unwrap();
+        std::fs::write(crate::layout::pointer_path(&root), "v0.0.8").unwrap();
+        std::fs::write(bin.join(COPIES[1]), b"the user's").unwrap();
+        assert_eq!(apply_staged(&crate::layout::version_exe(&root, "v0.0.8")), Ok(true));
+        assert!(!bin.join(COPIES[0]).exists());
+        assert_eq!(std::fs::read(bin.join(COPIES[1])).unwrap(), b"the user's");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -255,8 +255,9 @@ fn same_location(a: &Path, b: &Path) -> bool {
 /// instead, and whether the shell's name must go first: the version
 /// directory's copy with the name `exe` was invoked under, when there is
 /// one (`bash` starts the current version's `bash`, so a process invoked
-/// as a shell keeps its meaning exactly); else the program binary, with
-/// `shell` first when this process was invoked as a shell. `None` when
+/// as a shell keeps its meaning exactly); else the program binary. `shell`
+/// goes first when this process was invoked as a shell and the file to run
+/// does not say so, as when a symbolic link `bash` led here. `None` when
 /// `exe` already is the current version under its own name, the pointer is
 /// missing or bad, or this is no versioned install at all (then the
 /// process runs as itself).
@@ -269,7 +270,7 @@ pub fn shim_target(exe: &Path, shell: Option<&str>) -> Option<(PathBuf, Option<S
         if same_location(&same_named, exe) {
             return None;
         }
-        return Some((same_named, None));
+        return Some((same_named, shell.filter(|_| crate::bash_cli::shell_name(exe).is_none()).map(str::to_owned)));
     }
     let program = version_exe(&root, &tag);
     if !program.is_file() || same_location(&program, exe) {
@@ -1035,41 +1036,11 @@ pub fn launcher_for(exe: &Path) -> PathBuf {
     root_for(exe).and_then(|root| launcher_path_for_root(&root)).unwrap_or_else(|| exe.to_path_buf())
 }
 
-/// Puts a copy of the launcher in place as `dst` (a `bash` or `sh` proxy
-/// beside it): a hard link when the volume allows it, else a copy.
-/// Returns whether it wrote one. A file already there with the launcher's
-/// bytes is already a proxy and is left alone; a file with other bytes is
-/// someone else's and is left alone too. An error says why it could not
-/// be written.
-pub fn ensure_proxy(dst: &Path, launcher: &Path) -> Result<bool, String> {
-    let launcher_bytes = std::fs::read(launcher).map_err(|e| format!("cannot read {}: {e}", launcher.display()))?;
-    match std::fs::read(dst) {
-        Ok(bytes) if bytes == launcher_bytes => Ok(false),
-        Ok(_) => Ok(false),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match link_or_copy(launcher, dst) {
-            Ok(()) => Ok(true),
-            // Another process put a file there in the meantime (the
-            // read-then-link race): whatever it is — the launcher's
-            // bytes or someone else's — it is left alone.
-            Err(link_err) => match std::fs::read(dst) {
-                Ok(_) => Ok(false),
-                Err(_) => Err(format!("cannot put a launcher copy at {}: {link_err}", dst.display())),
-            },
-        },
-        // An unreadable file is left alone and reported, not deleted:
-        // the old catch-all unlinked it and put a launcher copy in its
-        // place, although the doc promises a foreign file is left alone.
-        Err(e) => Err(format!("cannot read {}: {e}; leaving it alone", dst.display())),
-    }
-}
-
 /// A hard link from `src` to `dst` when the volume allows it, else a copy.
 /// `dst` must not already exist: the copy is made with `create_new`,
 /// so a file that appears there in the meantime is never truncated,
 /// and it takes `src`'s permissions (a program copy stays executable).
-/// A copy that fails part-way leaves nothing at `dst`: a partial file
-/// there would read as a foreign file to [`ensure_proxy`], which would
-/// accept it silently and never repair it.
+/// A copy that fails part-way leaves nothing at `dst`.
 pub fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(src, dst) {
         Ok(()) => Ok(()),
@@ -1268,6 +1239,11 @@ mod tests {
         std::fs::write(&bash, b"bash").unwrap();
         assert_eq!(shim_target(&bash, Some("bash")), Some((version_exe(&root, "v0.0.10"), Some("bash".to_owned()))));
         assert_eq!(shim_target(&bash, None), Some((version_exe(&root, "v0.0.10"), None)));
+        assert_eq!(
+            shim_target(&launcher, Some("bash")),
+            Some((version_exe(&root, "v0.0.10"), Some("bash".to_owned()))),
+            "a symbolic link `bash` to the launcher is a shell too"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1739,21 +1715,6 @@ mod tests {
         assert_eq!(launcher_for(&launcher), launcher);
         let plain = std::env::temp_dir().join("lajush");
         assert_eq!(launcher_for(&plain), plain);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_proxy_copy_is_made_once_and_a_foreign_file_is_left_alone() {
-        let dir = prefix("proxy");
-        let launcher = dir.join("bin").join(program_name());
-        std::fs::write(&launcher, b"launcher").unwrap();
-        let bash = dir.join("bin").join("bash");
-        assert_eq!(ensure_proxy(&bash, &launcher), Ok(true));
-        assert_eq!(std::fs::read(&bash).unwrap(), b"launcher");
-        assert_eq!(ensure_proxy(&bash, &launcher), Ok(false), "already a proxy");
-        std::fs::write(&bash, b"someone else's bash").unwrap();
-        assert_eq!(ensure_proxy(&bash, &launcher), Ok(false), "a foreign file is left alone");
-        assert_eq!(std::fs::read(&bash).unwrap(), b"someone else's bash");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

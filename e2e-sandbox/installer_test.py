@@ -1017,6 +1017,10 @@ def main():
                                  capture_output=True, text=True)
         check("installed --version", version.returncode == 0
               and version.stdout.startswith("lajush "), version.stdout + version.stderr)
+        shells = [program.with_name(name + program.suffix)
+                  for name in ("bash", "sh")]
+        check("no bash or sh put on PATH",
+              not any(shell.exists() for shell in shells))
         if windows:
             check("user PATH segment added",
                   str(prefix / "bin") in user_path_segments(env))
@@ -1105,9 +1109,8 @@ def main():
 
         if not windows:
             result = run_bootstrap("install", good)
-            shells = [program.with_name(name) for name in ("sh", "bash")]
-            for shell in shells:
-                shutil.copy(program, shell)
+            shutil.copy(program, program.with_name("sh"))
+            program.with_name("bash").symlink_to(program.name)
             own = {"PATH": str(program.parent) + os.pathsep + env["PATH"]}
             result = run_bootstrap("update", good, {**own, "LAJUSH_FORCE_DOWNLOAD": "1"})
             check("update run by lajush's own sh",
@@ -1116,7 +1119,8 @@ def main():
             result = run_bootstrap("uninstall", good, own)
             check("uninstall run by lajush's own sh",
                   result.returncode == 0 and "lajush uninstalled." in result.stdout
-                  and not any(path.exists() for path in (program, *shells)),
+                  and not any(path.is_symlink() or path.exists()
+                              for path in (program, *shells)),
                   result.stdout + result.stderr)
 
     print("FAILURES", FAILURES)
