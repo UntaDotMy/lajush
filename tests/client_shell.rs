@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -101,6 +102,16 @@ fn open_session(home: &Path) -> Server {
     Server::start(&program, home)
 }
 
+/// Starts servers until one has nothing to wait for any more: what a session started, its worker, may end a moment after it. @param home: the home folder.
+fn settle(home: &Path) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while waiting_file(home).exists() {
+        assert!(Instant::now() < until, "still waiting for {:?}", std::fs::read_to_string(waiting_file(home)));
+        Server::start(Path::new(EXE), home).end();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_client_is_denied_its_shell_only_while_it_has_the_tools() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -139,9 +150,8 @@ fn denials_wait_for_the_sessions_open_at_install_to_end() {
     Server::start(Path::new(EXE), &home).end();
     assert!(waiting_file(&home).exists() && denied(&home).is_null(), "another session starts, and the first still runs");
     session.end();
-    Server::start(Path::new(EXE), &home).end();
+    settle(&home);
     assert_eq!(denied(&home), json!(["Bash", "PowerShell"]));
-    assert!(!waiting_file(&home).exists());
 
     let session = open_session(&home);
     let said = lajush(&home, &["install", "claude-code"]);
@@ -166,7 +176,21 @@ fn uninstall_and_a_hook_taken_out_by_hand_end_the_wait() {
     lajush(&home, &["install", "claude-code"]);
     std::fs::write(settings_file(&home), mine).unwrap();
     session.end();
-    Server::start(Path::new(EXE), &home).end();
+    settle(&home);
     assert_eq!(std::fs::read_to_string(settings_file(&home)).unwrap(), mine, "nothing is put back");
-    assert!(!waiting_file(&home).exists());
+}
+
+/// On Windows its handle keeps an ended process known, on Linux one that no one has asked about it: neither runs.
+#[test]
+fn a_session_that_has_ended_is_not_waited_for_while_its_starter_holds_it() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let home = home("held", "{}\n");
+    let mut session = open_session(&home);
+    lajush(&home, &["install", "claude-code"]);
+    assert!(waiting_file(&home).exists());
+    drop(session.0.stdin.take());
+    std::io::copy(session.0.stdout.as_mut().unwrap(), &mut std::io::sink()).unwrap();
+    settle(&home);
+    assert_eq!(denied(&home), json!(["Bash", "PowerShell"]));
+    session.0.wait().unwrap();
 }
