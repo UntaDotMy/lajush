@@ -11,6 +11,7 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT = re.compile(r"(README|CHANGELOG|CONTRIBUTING|CONTRIBUTORS|SECURITY)\.md|(docs|release-notes|site)/.+")
 FENCE = re.compile(r"^ {0,3}(```+|~~~+).*?^ {0,3}\1[`~]*\s*?$", re.M | re.S)
+CODE = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.S)
 LINK = re.compile(r"\]\(\s*<?([^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)?)>?(?:\s+\"[^\"]*\")?\s*\)|^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)", re.M)
 ATTRIBUTE = re.compile(r"""\b(?:href|src|poster)\s*=\s*["']([^"']+)["']""")
 OWN = re.compile(r"https://github\.com/UntaDotMy/lajush/(?:blob|tree|raw)/(?:dev|HEAD)/(.+)")
@@ -41,7 +42,7 @@ def links(text, is_page):
     """@param text: a document. @param is_page: whether it is HTML. @returns what it links to."""
     if is_page:
         return ATTRIBUTE.findall(text)
-    text = re.sub(r"(`+)(?!`).+?(?<!`)\1(?!`)", "", FENCE.sub("", text))
+    text = CODE.sub("", FENCE.sub("", text))
     return [one or other for one, other in LINK.findall(text)] + ATTRIBUTE.findall(text)
 
 
