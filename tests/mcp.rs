@@ -596,6 +596,44 @@ fn endless_nesting_does_not_end_the_server() {
     assert_eq!((mask(&text).as_str(), error), ("next\n[exit 0 · N ms]", false));
 }
 
+/// A built-in command that waits for what a program writes, at the server's own thread, does not keep the server from seeing the program end.
+#[test]
+fn a_command_may_read_what_a_program_beside_it_writes() {
+    let mut c = Client::start();
+    let program = env!("CARGO_BIN_EXE_lajush").replace('\\', "/");
+    for (command, said) in [
+        ("cat <(p a)", "a\n"),
+        ("cat <(p a | cat); echo end", "a\nend\n"),
+        ("sort <(p b) <(p a)", "a\nb\n"),
+        ("diff <(p a) <(p a) && echo same", "same\n"),
+        ("(cat <(p a))", "a\n"),
+        ("exec 3< <(p a); cat <&3", "a\n"),
+        (". <(p echo read)", "read\n"),
+        ("coproc C { p a; }; cat <&${C[0]}", "a\n"),
+        ("shopt -s lastpipe; { p a; sleep 0.05; p b; } | cat", "a\nb\n"),
+        ("cat <(sleep 0.05; echo late)", "late\n"),
+        ("cat <(cat <(p a); p b)", "a\nb\n"),
+        ("awk 'BEGIN { system(\"cat <(\\\"$P\\\" run \\\"echo a\\\")\") }'", "a\n"),
+    ] {
+        let command = format!("export P='{program}'; p() {{ \"$P\" run \"echo $*\"; }}; {command}");
+        let (text, _) = c.call(json!({"command": command, "timeout_ms": 20_000}));
+        assert!(text.starts_with(&format!("{said}[exit 0")), "{command}: {text}");
+    }
+}
+
+/// The same for a named pipe that a job writes to.
+#[cfg(unix)]
+#[test]
+fn a_command_may_read_the_named_pipe_of_a_job() {
+    let mut c = Client::start();
+    let dir = scratch("job-pipe");
+    for command in ["/bin/echo a > p & cat p", "(sleep 0.05; /bin/echo a) > p & cat p", "cat p & /bin/echo a > p; wait"] {
+        let (text, _) =
+            c.call(json!({"command": format!("rm -f p; mkfifo p; {command}"), "cwd": dir.to_str().unwrap(), "timeout_ms": 20_000}));
+        assert!(text.starts_with("a\n[exit 0"), "{command}: {text}");
+    }
+}
+
 /// Programs whose parent ends first come to the server, which leaves none of them a zombie.
 #[cfg(target_os = "linux")]
 #[test]

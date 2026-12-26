@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn a_stopped_shell_makes_no_file_for_its_next_command() {
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let shell_own = crate::driver::Own::new(tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap());
         let dir = std::env::temp_dir().join(format!("lajush-stopped-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (i, script) in [
@@ -269,7 +269,7 @@ mod tests {
             let own = dir.join(i.to_string());
             std::fs::create_dir_all(&own).unwrap();
             let gate = Arc::new(StopGate::new());
-            let spawner = crate::spawner::ShellTaskSpawner::with_stop(8, Arc::clone(&gate), Arc::default());
+            let spawner = crate::spawner::ShellTaskSpawner::with_stop(8, Arc::clone(&gate), Arc::default(), shell_own.helper());
             let work = async {
                 let mut shell = crate::engine::new_shell_with_spawner(spawner).await.unwrap();
                 shell.builtins_mut().register("halt", brush_core::builtins::Registration::of::<Halt>());
@@ -277,7 +277,7 @@ mod tests {
                 let params = shell.default_exec_params();
                 shell.run_string(script, &brush_core::SourceInfo::from("test"), &params).await.unwrap()
             };
-            let done = Here { gate: Some(gate), ..Here::default() }.run(work, |whole| runtime.block_on(whole));
+            let done = Here { gate: Some(gate), ..Here::default() }.run(work, |whole| shell_own.run(whole));
             assert!(done.is_none(), "{script}: went on to its end");
             assert!(!own.join("late").exists(), "{script}: went on");
         }

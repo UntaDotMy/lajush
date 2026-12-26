@@ -6,6 +6,16 @@ published version.
 
 ## Unreleased
 
+- **A command that reads what a program beside it writes no longer hangs in the
+  server.** `cat <(git log)`, `diff <(…) <(…)`, `sort <(…)`, `source <(…)`, `cat` on
+  a coprocess or on a named pipe that a job writes to, and the last part of a
+  pipeline under `lastpipe` waited until the call timed out, where the writer was a
+  program or slept and the reader one of lajush's own commands. The shell's thread
+  read the pipe and could not see that the program had ended, which closes it. A
+  second thread now sees to that while the shell has work beside it. Reads that did
+  end took up to 20 ms too long: `mapfile < <(…)`, `while read … < <(…)`. The same
+  is mended in the shells that `awk` and `sed` start. `lajush run` was not affected.
+
 ## 0.0.12 — 2026-12-26
 
 [The release notes](release-notes/v0.0.12.md) have more on each.
