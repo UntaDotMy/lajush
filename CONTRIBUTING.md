@@ -53,7 +53,9 @@ operating systems; a local pass on one platform does not prove the other.
 A test on Linux that starts a program and looks at its name or its arguments
 starts it with `job::started`: `spawn` returns a moment before the process has
 them, up to 11 ms on a busy machine. A process that the shell is about to turn
-into a program has the shell's name for as long. What other tests start holds
+into a program has the shell's name for as long. So has a job that a command
+starts with `&` when the reply comes, in bash too: `tests/mcp.rs` waits for it
+with `all_there`. What other tests start holds
 copies of this one's pipes for a moment, so a pipe may stay open a little after
 its last writer has closed it.
 
