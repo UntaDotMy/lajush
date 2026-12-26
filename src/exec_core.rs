@@ -509,13 +509,14 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    /// Runs a command, and returns what it wrote and how it ended. @param reads: when the readers get its pipes. @param told: when they are told, if they have to be; before the command begins if that is no time. @param lag: how long a reader takes for each chunk, of `chunk` bytes. @param chunk: that. @param command: the command. @param after: called once the command is over.
+    /// Runs a command, and returns what it wrote and how it ended. @param reads: when the readers get its pipes. @param told: when they are told, if they have to be; before the command begins if that is no time. @param lag: how long a reader takes for each chunk, of `chunk` bytes. @param chunk: that. @param command: the command. @param leaves_work: whether it leaves something that goes on; what other tests start holds copies of its pipes for a moment, and is not its own. @param after: called once the command is over.
     fn run(
         reads: Reads,
         told: Option<Duration>,
         lag: Duration,
         chunk: usize,
         command: &str,
+        leaves_work: bool,
         after: impl FnOnce(),
     ) -> (Vec<u8>, CoreOutcome) {
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
@@ -529,7 +530,7 @@ mod tests {
             sink_got.lock().unwrap().extend_from_slice(bytes);
         });
         let readers = Readers::new(sink, chunk, "test", reads);
-        let call = Call { id: 1, cwd: None, command, others: Others::Check { is_any: &|| true, programs: &Vec::new } };
+        let call = Call { id: 1, cwd: None, command, others: Others::Check { is_any: &|| leaves_work, programs: &Vec::new } };
         let outcome = std::thread::scope(|scope| {
             if let Some(told) = told {
                 let readers = &readers;
@@ -557,7 +558,7 @@ mod tests {
             let _ = std::fs::remove_file(&done);
             let command = format!("until [ -e '{}' ]; do :; done & echo 0123456789; echo oops >&2", done.display());
             let end = || std::fs::write(&done, "").unwrap();
-            let (mut text, outcome) = run(reads, None, Duration::from_millis(200), 4, &command, end);
+            let (mut text, outcome) = run(reads, None, Duration::from_millis(200), 4, &command, true, end);
             text.sort_unstable();
             assert_eq!(String::from_utf8(text).unwrap(), "\n\n0123456789oops");
             assert!((outcome.exit, outcome.pipes_closed) == (0, false) && outcome.background > 0);
@@ -567,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_command_over_soon_is_read_without_readers() {
-        let (text, outcome) = run(Reads::WhenTold, None, Duration::ZERO, 7, "printf '%s' {1..500}; exit 3", || ());
+        let (text, outcome) = run(Reads::WhenTold, None, Duration::ZERO, 7, "printf '%s' {1..500}; exit 3", false, || ());
         assert_eq!(String::from_utf8(text).unwrap(), (1..=500).map(|n| n.to_string()).collect::<String>());
         assert_eq!((outcome.exit, outcome.pipes_closed, outcome.background), (3, true, 0));
     }
@@ -575,7 +576,7 @@ mod tests {
     #[test]
     fn a_command_that_fills_a_pipe_goes_on_once_the_readers_are_told() {
         for told in [Duration::from_millis(50), Duration::ZERO] {
-            let (text, outcome) = run(Reads::WhenTold, Some(told), Duration::ZERO, 4096, "printf '%0300000d' 5; echo end", || ());
+            let (text, outcome) = run(Reads::WhenTold, Some(told), Duration::ZERO, 4096, "printf '%0300000d' 5; echo end", false, || ());
             assert_eq!((text.len(), &text[text.len() - 6..]), (300_004, &b"05end\n"[..]), "{told:?}");
             assert_eq!((outcome.exit, outcome.pipes_closed), (0, true));
         }

@@ -52,7 +52,14 @@ operating systems; a local pass on one platform does not prove the other.
 
 A test on Linux that starts a program and looks at its name or its arguments
 starts it with `job::started`: `spawn` returns a moment before the process has
-them, up to 11 ms on a busy machine.
+them, up to 11 ms on a busy machine. A process that the shell is about to turn
+into a program has the shell's name for as long. What other tests start holds
+copies of this one's pipes for a moment, so a pipe may stay open a little after
+its last writer has closed it.
+
+A test that limits how long some work takes measures the processor time of its
+own thread with `job::own_time_used`, not the time on the clock, which passes
+for others too.
 
 What the GNU tools, jq, ripgrep and fd answer is recorded in `tests/oracle/`: a
 question per line in `TOOL.probes`, the answers in `TOOL.json`. The `oracle`

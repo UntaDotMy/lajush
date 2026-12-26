@@ -529,6 +529,7 @@ async fn run_lone_compound(
     shell.task_spawner().command_begins();
     shell.follow_variables();
     shell.set_current_cmd(command);
+    let before = shell.last_exit_status();
     let end = End {
         checks_failure: !is_condition && !is_checked_by_its_commands(compound),
         had_err_trap: shell.traps().handles(TrapSignal::Err),
@@ -545,6 +546,9 @@ async fn run_lone_compound(
         Ok(result) => result,
         Err(error) => return Err(shell.reported_to(&params, error)),
     };
+    if !result.is_success() {
+        shell.keep_status_when_ended(before, result.exit_code);
+    }
     shell.set_only_pipeline_status(result.exit_code.into());
     if result.ended_by.is_some() {
         report_ended_by(
@@ -1492,6 +1496,7 @@ async fn wait_for_pipeline_processes_and_update_status(
     let mut result = ExecutionResult::success();
     let mut stopped_children = vec![];
     let mut last_failure: Option<(ExecutionExitCode, Ending)> = None;
+    let before = shell.last_exit_status();
 
     // Clear our the pipeline status so we can start filling it out.
     shell.last_pipeline_statuses_mut().clear();
@@ -1535,6 +1540,7 @@ async fn wait_for_pipeline_processes_and_update_status(
                 // Track the last failure for pipefail option
                 let ending = Ending::of(&result);
                 if !result.is_success() {
+                    shell.keep_status_when_ended(before, result.exit_code);
                     last_failure = Some((result.exit_code, ending));
                 }
                 if !is_single {

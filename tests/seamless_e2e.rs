@@ -230,12 +230,8 @@ fn children_named(pid: u32, want: &str) -> Vec<(u32, String, Vec<String>)> {
         .collect()
 }
 
-/// `parent_of` reads the real parent: a child started here reports this
-/// process as its parent, and `children_named` finds it. Regression test:
-/// `parent_of` used to read the state letter (the first field after the
-/// comm), which never parses as a pid, so it returned `None` for every
-/// process and `children_named` found nothing — the relay and HTTP tests
-/// then failed with "no core process" while the cores were running.
+/// `parent_of` reads the real parent: a child started here reports this process as its parent, and `children_named` finds it by its argument, once it has one.
+/// It used to read the state letter, so that every process was without a parent and the tests found no core.
 #[test]
 fn parent_of_reports_the_real_parent() {
     let mut child = {
@@ -244,8 +240,11 @@ fn parent_of_reports_the_real_parent() {
     };
     let pid = child.id();
     assert_eq!(parent_of(pid), Some(std::process::id()), "parent_of({pid}) did not report this process");
-    // `sleep 30` has argv[1] "30", so `children_named` looks for "30".
-    assert!(children_named(std::process::id(), "30").iter().any(|(p, _, _)| *p == pid), "children_named missed a live child");
+    let until = Instant::now() + Duration::from_secs(20);
+    while !children_named(std::process::id(), "30").iter().any(|(p, _, _)| *p == pid) {
+        assert!(Instant::now() < until, "children_named missed a live child");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let _ = child.kill();
     let _ = child.wait();
 }

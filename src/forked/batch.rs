@@ -19,6 +19,8 @@ struct Running {
     taken: Taken,
     /// Whether its shell is gone without a word.
     is_gone: bool,
+    /// Whether it wrote something when nobody read the reply any more.
+    is_unread: bool,
 }
 
 /// A batch while it runs.
@@ -81,7 +83,7 @@ impl Batch<'_> {
             match self.start(place) {
                 Ok(forked) => {
                     self.parent.know(&forked);
-                    self.running.push(Running { place, forked, taken, is_gone: false });
+                    self.running.push(Running { place, forked, taken, is_gone: false, is_unread: false });
                 }
                 Err(None) => {
                     self.slots[place] = Slot::Waiting;
@@ -117,8 +119,11 @@ impl Batch<'_> {
             Ok(true) => {
                 let (running, lingering) = asked.split_at(self.running.len() * super::PIPES);
                 for (one, answers) in self.running.iter_mut().zip(running.as_chunks::<{ super::PIPES }>().0) {
-                    let taken = &mut one.taken;
-                    let news = one.forked.hear(&mut self.parent, answers, chunk, &mut |stream, bytes| taken.push(stream, bytes));
+                    let Running { taken, is_unread, .. } = one;
+                    let news = one.forked.hear(&mut self.parent, answers, chunk, &mut |stream, bytes| {
+                        taken.push(stream, bytes);
+                        *is_unread |= crate::patient::is_unread();
+                    });
                     one.is_gone = !matches!(news, Ok(News::Some));
                 }
                 for (forked, answers) in self.lingering.iter_mut().zip(lingering.as_chunks::<{ super::PIPES }>().0) {
@@ -160,6 +165,8 @@ impl Batch<'_> {
         for mut one in running {
             let status = if one.is_gone {
                 Some(death_status_at(Instant::now(), one.forked.deadline, false))
+            } else if one.is_unread {
+                Some(Status::Cancelled)
             } else {
                 one.forked.ended(&self.parent.others, |forked| {
                     forked.has_company(&self.parent, |pid| pid != forked.shell && shells.contains(&pid))

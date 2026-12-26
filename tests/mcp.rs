@@ -1668,6 +1668,7 @@ fn shared_clients_reach_one_core() {
 }
 
 /// A shared core that dies takes no client along: each is told what became of its calls, and its next one starts a new core for all.
+/// Until the command's program has begun, a copy of the core is still named as the core is.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_shared_core_that_dies_is_replaced() {
@@ -1685,11 +1686,21 @@ fn a_shared_core_that_dies_is_replaced() {
     while !dir.join("started").exists() {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let folders = std::fs::read_dir("/proc").unwrap().flatten();
-    let cores: Vec<u32> = folders
-        .filter(|f| std::fs::read_to_string(f.path().join("cmdline")).is_ok_and(|line| line.split('\0').skip(1).eq(["core", &pipe, ""])))
-        .map(|f| f.file_name().to_string_lossy().parse().unwrap())
-        .collect();
+    let listed = || -> Vec<u32> {
+        let folders = std::fs::read_dir("/proc").unwrap().flatten();
+        folders
+            .filter(|f| {
+                std::fs::read_to_string(f.path().join("cmdline")).is_ok_and(|line| line.split('\0').skip(1).eq(["core", &pipe, ""]))
+            })
+            .map(|f| f.file_name().to_string_lossy().parse().unwrap())
+            .collect()
+    };
+    let mut cores = listed();
+    let until = Instant::now() + Duration::from_secs(20);
+    while cores.len() != 2 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        cores = listed();
+    }
     let front = *cores.iter().min().unwrap();
     let core = server_of(front);
     assert_eq!((cores.len(), cores.contains(&core)), (2, true), "not one core with its front: {cores:?}");

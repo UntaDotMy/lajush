@@ -57,6 +57,23 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         }
     }
 
+    /// Keeps the status that the shell had before a command for its `EXIT` trap, if the signal that
+    /// is ending the shell ended the command too: bash ends without waiting for the command.
+    ///
+    /// # Arguments
+    ///
+    /// * `before` - The status that the shell had before the command.
+    /// * `status` - The status that the command came to.
+    pub(crate) fn keep_status_when_ended(&mut self, before: u8, status: ExecutionExitCode) {
+        let ending = self.signals().ending();
+        if ending.is_some_and(|signal| {
+            signal != TrapSignal::Signal(Signal::SIGINT)
+                && u8::from(status) == signals::status_of(signal)
+        }) {
+            self.status_when_ended.get_or_insert(before);
+        }
+    }
+
     /// Notes that a program has taken the shell's place.
     pub const fn left_for_program(&mut self) {
         self.leaving = super::Leaving::ForProgram;
@@ -196,7 +213,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             while let Some(taken) = self.signals().take(leaves_children) {
                 match taken {
                     Taken::Ends(signal) => {
-                        self.status_when_ended = Some(self.last_exit_status);
+                        self.status_when_ended.get_or_insert(self.last_exit_status);
                         return Ok(Some(signals::ended(signal)));
                     }
                     Taken::Runs(signal, times) => {
