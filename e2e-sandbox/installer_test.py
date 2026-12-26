@@ -15,7 +15,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PINNED_RELEASE = "v0.0.12"
+PINNED_RELEASE = re.search(
+    r"releases/download/(v\d+\.\d+\.\d+)",
+    (ROOT / "docs" / "releases.md").read_text(encoding="utf-8")).group(1)
 FAILURES = []
 
 
@@ -422,11 +424,12 @@ def check_pinned_route():
           curl_downloads_pinned(workflow_curls), str(workflow_curls))
     expected_timeouts = {
         "bench.yml": {"bench": 180},
-        "bench-linux.yml": {"linux": 40},
-        "ci.yml": {"test-matrix": 45, "bash-answers": 15, "test": 5,
+        "bench-linux.yml": {"changes": 5, "linux": 40},
+        "ci.yml": {"changes": 5, "docs": 20, "docs-only": 5,
+                   "test-matrix": 45, "bash-answers": 15, "test": 5,
                    "shim": 15, "installer": 30},
         "code-comment-gate.yml": {"code-comments": 10},
-        "f20-2.yml": {"windows-startup": 30},
+        "f20-2.yml": {"changes": 5, "windows-startup": 30},
         "format.yml": {"format": 15},
         "macos-refusal.yml": {"refusal": 15},
         "oracle.yml": {"goldens": 30},
@@ -514,8 +517,8 @@ def check_pinned_route():
         check(f"{name} triggers do not duplicate push and pull request",
               got == want, str(got))
     bench_text = (ROOT / ".github" / "workflows" / "bench.yml").read_text()
-    for needle in ('"tools/bench_fastsh.py"', '"site/index.html"',
-                   '"src/**"', "'100'", "'1000'", "--batch 25",
+    for needle in ('"tools/bench_fastsh.py"', '"src/**"',
+                   "'100'", "'1000'", "--batch 25",
                    "cancel-in-progress: ${{ github.event_name == "
                    "'pull_request' }}"):
         check(f"bench workflow pins {needle}", needle in bench_text)
@@ -599,7 +602,8 @@ def check_pinned_route():
           "lajush-linux-x86_64 lajush-linux-aarch64 install.sh "
           "install.ps1 > SHA256SUMS" in release_text)
     check("ci aggregator carries the required test check name",
-          "\n  test:\n    name: test\n    needs: [test-matrix, bash-answers]\n"
+          "\n  test:\n    name: test\n    needs: "
+          "[changes, docs, test-matrix, bash-answers]\n"
           in ci_text
           and "if: ${{ !cancelled() }}" in ci_text
           and 'test "$RESULT $ANSWERS" = "success success"' in ci_text)

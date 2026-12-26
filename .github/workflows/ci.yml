@@ -23,7 +23,58 @@ env:
   CARGO_BUILD_WARNINGS: deny
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only_docs: ${{ steps.look.outputs.only_docs }}
+      lists: ${{ steps.look.outputs.lists }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: See whether documentation alone is changed
+        id: look
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD | tee changed.txt
+          echo "only_docs=$(python3 tools/check_docs.py --only < changed.txt)" >> "$GITHUB_OUTPUT"
+          echo "lists=$(grep -cE '^docs/(commands|cli|clients)[.]md$' changed.txt)" >> "$GITHUB_OUTPUT"
+  docs:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Links and anchors lead somewhere
+        run: |
+          python3 tools/test_check_docs.py
+          python3 tools/check_docs.py
+      - name: The install lines name the pinned release and refuse macOS
+        run: python3 e2e-sandbox/installer_test.py --expect-refusal-stubbed
+      - name: The lists of commands and clients are lajush's own
+        if: needs.changes.outputs.only_docs == 'true' && needs.changes.outputs.lists != '0'
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+          cargo test --locked --test engine --test install the_documentation_names
+  docs-only:
+    name: ${{ matrix.check }}
+    needs: [changes, docs]
+    if: needs.changes.outputs.only_docs == 'true'
+    strategy:
+      matrix:
+        check: ["shim (ubuntu-latest)", "shim (windows-latest)", "installer (ubuntu-latest)", "installer (windows-latest)"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Documentation alone is changed, and the docs job has checked it."
   test-matrix:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.only_docs != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -166,6 +217,8 @@ jobs:
           path: ${{ matrix.built }}
           if-no-files-found: error
   bash-answers:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.only_docs != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -179,19 +232,24 @@ jobs:
           git ls-tree -r -l HEAD | awk '$4 > 4000000 { print "::error::too large to keep: " $5 " (" $4 " bytes)"; bad = 1 } END { exit bad }'
   test:
     name: test
-    needs: [test-matrix, bash-answers]
+    needs: [changes, docs, test-matrix, bash-answers]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check every test matrix leg passed
+      - name: Check that the documentation and every test matrix leg passed
         env:
+          ONLY_DOCS: ${{ needs.changes.outputs.only_docs }}
+          DOCS: ${{ needs.docs.result }}
           RESULT: ${{ needs.test-matrix.result }}
           ANSWERS: ${{ needs.bash-answers.result }}
         run: |
-          echo "test matrix result: $RESULT, bash's answers: $ANSWERS"
-          test "$RESULT $ANSWERS" = "success success"
+          echo "documentation: $DOCS, alone: $ONLY_DOCS, test matrix result: $RESULT, bash's answers: $ANSWERS"
+          test "$DOCS" = success
+          [ "$ONLY_DOCS" = true ] || test "$RESULT $ANSWERS" = "success success"
   shim:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.only_docs != 'true' }}
     strategy:
       matrix:
         os: [windows-latest, windows-11-arm, ubuntu-latest, ubuntu-24.04-arm]
@@ -276,6 +334,8 @@ jobs:
   # separate macos-refusal workflow runs the native leg when a macOS
   # runner can be acquired (arm64 capacity cancellations 15 Dec 2026).
   installer:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.only_docs != 'true' }}
     strategy:
       fail-fast: false
       matrix:

@@ -10,7 +10,6 @@ on:
       - "tools/bench_rivals.py"
       - "tools/test_bench_rivals.py"
       - ".github/workflows/bench.yml"
-      - "site/index.html"
       - "src/**"
       - "Cargo.toml"
       - "Cargo.lock"
