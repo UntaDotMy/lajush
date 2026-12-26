@@ -4324,7 +4324,7 @@ mod tests {
 
     #[test]
     fn repeated_prefixed_patterns_stay_linear() {
-        let started = std::time::Instant::now();
+        let before = crate::job::own_time_used();
         let xml = "<namespace:note>hello</namespace:note>".repeat(10_000);
         assert_eq!(redacted(&[xml.as_bytes()]), xml);
         let flag = "--db-note hello ".repeat(20_000);
@@ -4334,12 +4334,13 @@ mod tests {
         let word = "a".repeat(50_000);
         let pieces: Vec<&[u8]> = word.as_bytes().chunks(1).collect();
         assert_eq!(redacted(&pieces), word);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        let taken = crate::job::own_time_used() - before;
+        assert!(taken < std::time::Duration::from_secs(5), "took {taken:?}");
     }
 
     #[test]
     fn repeated_url_patterns_stay_linear() {
-        let started = std::time::Instant::now();
+        let before = crate::job::own_time_used();
         let short_scheme = "ab://u:".repeat(100_000);
         assert_eq!(redacted(&[short_scheme.as_bytes()]), short_scheme);
         let long_scheme = "https://user:".repeat(50_000);
@@ -4348,12 +4349,13 @@ mod tests {
         assert_eq!(redacted(&[bad_host.as_bytes()]), bad_host);
         let long_bad_host = format!("{}pa/{}{}:b\n", "ab://u:".repeat(200), "@".repeat(100), "a".repeat(4000));
         assert_eq!(redacted(&[long_bad_host.as_bytes()]), long_bad_host);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        let taken = crate::job::own_time_used() - before;
+        assert!(taken < std::time::Duration::from_secs(5), "took {taken:?}");
     }
 
     #[test]
     fn repeated_assignment_patterns_stay_linear() {
-        let started = std::time::Instant::now();
+        let before = crate::job::own_time_used();
         let password = "password=".repeat(30_000);
         assert_eq!(redacted(&[password.as_bytes()]), "password=[redacted]");
         let token = "token=".repeat(30_000);
@@ -4364,7 +4366,8 @@ mod tests {
         let marker = "-----BEGIN ".repeat(20_000);
         let out = redacted(&[marker.as_bytes()]);
         assert_eq!(out.len(), marker.len());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        let taken = crate::job::own_time_used() - before;
+        assert!(taken < std::time::Duration::from_secs(5), "took {taken:?}");
     }
 
     #[test]

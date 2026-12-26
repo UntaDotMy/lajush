@@ -39,8 +39,8 @@ inside the shell peer range and far above single-purpose tools;
 that gap is the cost of the bundled command set, not overhead
 that trimming alone removes.
 
-Version 0.0.11 has 26,310,392 bytes on Linux for x64 (25.09 MiB; 11,835,055
-with `gzip -9`), and `lajush run true` takes 15,916 KiB of memory at most. The
+Version 0.0.11 has 26,310,808 bytes on Linux for x64 (25.09 MiB; 11,835,812
+with `gzip -9`), and `lajush run true` takes 15,928 KiB of memory at most. The
 Linux programs are static since then (musl), and run on every
 distribution, so nothing of the breakdown above that has to do with
 linking at the start is there any more. The measuring ran in CI, as the

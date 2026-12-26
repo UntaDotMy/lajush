@@ -58,9 +58,9 @@ gh attestation verify <file> -R UntaDotMy/lajush --signer-workflow UntaDotMy/laj
 `SHA256SUMS` alone proves integrity, not origin: it is unsigned and
 comes from the same release as the assets. The attestation is the
 origin proof — it binds the asset digest to this repository's release
-workflow identity. The pinned v0.0.10 release predates attestation
-and has none; verification of its assets fails by design of history,
-not because they were tampered with. The installer scripts check
+workflow identity. v0.0.11 is the first release with one: the check fails for the
+assets of an earlier release because they have none, not because they
+were tampered with. The installer scripts check
 `SHA256SUMS` only: they run where nothing is installed yet that could
 read an attestation, and an installation must not need the GitHub CLI or
 an account. Do not describe checksum verification as provenance
@@ -78,13 +78,13 @@ v0.0.10 and older need glibc 2.35 or newer.
 ## Pinned installer bootstrap
 
 The documented one-liners in the README are pinned to the published
-v0.0.10 release assets. The bootstrap downloads `install.sh` or
+v0.0.11 release assets. The bootstrap downloads `install.sh` or
 `install.ps1` together with `SHA256SUMS` from
-`releases/download/v0.0.10`, requires exactly one checksum entry for the
+`releases/download/v0.0.11`, requires exactly one checksum entry for the
 script, compares the SHA-256 digest, and executes the script only on a
 match. A missing, duplicated or mismatching entry, a non-HTTPS download
 base, or a failed download aborts before the script runs. Install mode
-pins the program to v0.0.10 unless `LAJUSH_VERSION`
+pins the program to v0.0.11 unless `LAJUSH_VERSION`
 is already set; update mode uses `lajush update` with a
 checksum-verified download as fallback, and
 `LAJUSH_FORCE_DOWNLOAD=1` skips that delegation and downloads the
@@ -94,12 +94,9 @@ the install prefix (default `~/.local` on Linux,
 for update and uninstall to address a non-default install.
 Rollback uses `lajush update --rollback`, and uninstall mode
 removes the launcher, version tree, PATH entry and temporary
-output as before. The pinned v0.0.10 bootstrap remains Windows x64 and
-Linux x86_64 only: on arm64/aarch64 it must not be used (the v0.0.10
-Linux installer refuses aarch64; its Windows installer would fetch the
-x64 program under emulation). Arm64/aarch64 installs start when the pin
-moves to the first release carrying those assets, by the pin procedure
-below. macOS refusal is preserved.
+output as before. The pinned release has programs for Windows and Linux,
+each for x64 and arm64, and the installer picks the machine's own. macOS
+is refused.
 
 The trust boundary is exact: verification proves the script matches the
 `SHA256SUMS` published in the same pinned release. `SHA256SUMS` is

@@ -17,7 +17,7 @@ lajush is one native program that runs bash command lines for Claude Code, Codex
 
 ![lajush run and run_batch in a terminal](docs/demo.svg)
 
-- **Instant.** A small command comes back in under a millisecond. On Windows the usual work of an agent is done 1.4 to 71 times as fast as in Git Bash.
+- **Instant.** A small command comes back in a fifth of a millisecond. On Windows the usual work of an agent is done 2.1 to 360 times as fast as in Git Bash, and faster than in PowerShell or fastsh.
 - **Exact.** Every change is checked against 16,000 recorded answers of bash and the GNU tools themselves, on four systems.
 - **Light on tokens.** Useful output comes back whole, so the agent does not ask twice. Routine lines are counted, and what the agent has already seen is not sent again.
 - **Safe.** Secrets are redacted, updates are checked against signed provenance, and no process is left behind when a command, a session or the server itself ends.
@@ -32,13 +32,13 @@ One line installs lajush and sets up every agent it finds. For Windows (x64, arm
 Linux:
 
 ```
-sh -c 'set -eu; b=${LAJUSH_BOOTSTRAP_BASE_URL:-https://github.com/UntaDotMy/lajush/releases/download/v0.0.10}; case "$b" in https://*|file://*) ;; *) echo "lajush installer: refusing non-HTTPS bootstrap URL: $b" >&2; exit 1;; esac; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; dl(){ dl_t=$(date +%s); dl_s=0; dl_n=0; while [ "$dl_n" -lt 100 ]; do dl_n=$((dl_n+1)); dl_r=$((1800-($(date +%s)-dl_t))); [ "$dl_r" -le 0 ] && return 1; dl_b=0; [ -f "$2" ] && dl_b=$(wc -c < "$2"); if curl -fsSL --proto "=https,file" --proto-redir "=https" --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time "$dl_r" --continue-at - -o "$2" "$1"; then return 0; fi; dl_a=0; [ -f "$2" ] && dl_a=$(wc -c < "$2"); if [ "$dl_a" -gt "$dl_b" ]; then dl_s=0; else dl_s=$((dl_s+1)); [ "$dl_s" -ge 6 ] && return 1; fi; sleep 1; done; return 1; }; dl "$b/install.sh" "$d/install.sh"; dl "$b/SHA256SUMS" "$d/SHA256SUMS"; e=$(awk "\$2==\"install.sh\"||\$2==\"*install.sh\"{print tolower(\$1);c++} END{if(c!=1)exit 1}" "$d/SHA256SUMS") || { echo "lajush installer: SHA256SUMS does not list install.sh exactly once; nothing run" >&2; exit 1; }; a=$({ sha256sum "$d/install.sh" 2>/dev/null || shasum -a 256 "$d/install.sh"; } | awk "{print \$1}"); [ -n "$a" ] && [ "$a" = "$e" ] || { echo "lajush installer: SHA-256 mismatch for install.sh; nothing run" >&2; exit 1; }; m=${LAJUSH_MODE:-install}; if [ -n "${LAJUSH_BOOTSTRAP_BASE_URL:-}" ] && [ -z "${LAJUSH_RELEASE_BASE_URL:-}" ]; then LAJUSH_RELEASE_BASE_URL=$b; export LAJUSH_RELEASE_BASE_URL; fi; if [ "$m" = install ] && [ -z "${LAJUSH_VERSION:-}" ]; then LAJUSH_VERSION=v0.0.10; export LAJUSH_VERSION; fi; sh "$d/install.sh" "$m"'
+sh -c 'set -eu; b=${LAJUSH_BOOTSTRAP_BASE_URL:-https://github.com/UntaDotMy/lajush/releases/download/v0.0.11}; case "$b" in https://*|file://*) ;; *) echo "lajush installer: refusing non-HTTPS bootstrap URL: $b" >&2; exit 1;; esac; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; dl(){ dl_t=$(date +%s); dl_s=0; dl_n=0; while [ "$dl_n" -lt 100 ]; do dl_n=$((dl_n+1)); dl_r=$((1800-($(date +%s)-dl_t))); [ "$dl_r" -le 0 ] && return 1; dl_b=0; [ -f "$2" ] && dl_b=$(wc -c < "$2"); if curl -fsSL --proto "=https,file" --proto-redir "=https" --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time "$dl_r" --continue-at - -o "$2" "$1"; then return 0; fi; dl_a=0; [ -f "$2" ] && dl_a=$(wc -c < "$2"); if [ "$dl_a" -gt "$dl_b" ]; then dl_s=0; else dl_s=$((dl_s+1)); [ "$dl_s" -ge 6 ] && return 1; fi; sleep 1; done; return 1; }; dl "$b/install.sh" "$d/install.sh"; dl "$b/SHA256SUMS" "$d/SHA256SUMS"; e=$(awk "\$2==\"install.sh\"||\$2==\"*install.sh\"{print tolower(\$1);c++} END{if(c!=1)exit 1}" "$d/SHA256SUMS") || { echo "lajush installer: SHA256SUMS does not list install.sh exactly once; nothing run" >&2; exit 1; }; a=$({ sha256sum "$d/install.sh" 2>/dev/null || shasum -a 256 "$d/install.sh"; } | awk "{print \$1}"); [ -n "$a" ] && [ "$a" = "$e" ] || { echo "lajush installer: SHA-256 mismatch for install.sh; nothing run" >&2; exit 1; }; m=${LAJUSH_MODE:-install}; if [ -n "${LAJUSH_BOOTSTRAP_BASE_URL:-}" ] && [ -z "${LAJUSH_RELEASE_BASE_URL:-}" ]; then LAJUSH_RELEASE_BASE_URL=$b; export LAJUSH_RELEASE_BASE_URL; fi; if [ "$m" = install ] && [ -z "${LAJUSH_VERSION:-}" ]; then LAJUSH_VERSION=v0.0.11; export LAJUSH_VERSION; fi; sh "$d/install.sh" "$m"'
 ```
 
 Windows (PowerShell):
 
 ```
-& { $ErrorActionPreference='Stop'; $b=if($env:LAJUSH_BOOTSTRAP_BASE_URL){$env:LAJUSH_BOOTSTRAP_BASE_URL.TrimEnd('/')}else{'https://github.com/UntaDotMy/lajush/releases/download/v0.0.10'}; if($b -notmatch '^(https|file)://'){throw "lajush installer: refusing non-HTTPS bootstrap URL: $b"}; $m=if($env:LAJUSH_MODE){$env:LAJUSH_MODE}else{'install'}; $oldVersion=$env:LAJUSH_VERSION; $oldBase=$env:LAJUSH_RELEASE_BASE_URL; $d=Join-Path ([IO.Path]::GetTempPath()) ('lajush-bootstrap-'+[Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d|Out-Null; try{ function dl($f){ $dst=Join-Path $d $f; if($b -like 'file://*'){Copy-Item -LiteralPath (Join-Path ([Uri]$b).LocalPath $f) -Destination $dst; return}; $curl=Join-Path $env:SystemRoot 'System32\curl.exe'; if(-not (Test-Path -LiteralPath $curl -PathType Leaf)){throw "lajush installer: curl.exe is required (expected at $curl)"}; $t=Get-Date; $s=0; for($n=1; $n -le 100; $n++){ $r=1800-[int]((Get-Date)-$t).TotalSeconds; if($r -le 0){break}; $before=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; & $curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time $r --continue-at - -o $dst "$b/$f"; if($LASTEXITCODE -eq 0){return}; $after=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; if($after -gt $before){$s=0}else{$s++; if($s -ge 6){break}}; Start-Sleep -Seconds 1 }; throw "lajush installer: could not download $f (curl exit $LASTEXITCODE)" }; dl 'install.ps1'; dl 'SHA256SUMS'; $entries=@(Get-Content -LiteralPath (Join-Path $d 'SHA256SUMS')|Where-Object{$_ -match '^([0-9a-fA-F]{64})\s+\*?install\.ps1\s*$'}); if($entries.Count -ne 1){throw 'lajush installer: SHA256SUMS does not list install.ps1 exactly once; nothing run'}; $expected=($entries[0]-split '\s+')[0]; $actual=(Get-FileHash -LiteralPath (Join-Path $d 'install.ps1') -Algorithm SHA256).Hash; if($actual -ine $expected){throw 'lajush installer: SHA-256 mismatch for install.ps1; nothing run'}; if($env:LAJUSH_BOOTSTRAP_BASE_URL -and -not $env:LAJUSH_RELEASE_BASE_URL){$env:LAJUSH_RELEASE_BASE_URL=$b}; if($m -eq 'install' -and -not $env:LAJUSH_VERSION){$env:LAJUSH_VERSION='v0.0.10'}; & ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $d 'install.ps1')))) $m } finally{ $env:LAJUSH_VERSION=$oldVersion; $env:LAJUSH_RELEASE_BASE_URL=$oldBase; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+& { $ErrorActionPreference='Stop'; $b=if($env:LAJUSH_BOOTSTRAP_BASE_URL){$env:LAJUSH_BOOTSTRAP_BASE_URL.TrimEnd('/')}else{'https://github.com/UntaDotMy/lajush/releases/download/v0.0.11'}; if($b -notmatch '^(https|file)://'){throw "lajush installer: refusing non-HTTPS bootstrap URL: $b"}; $m=if($env:LAJUSH_MODE){$env:LAJUSH_MODE}else{'install'}; $oldVersion=$env:LAJUSH_VERSION; $oldBase=$env:LAJUSH_RELEASE_BASE_URL; $d=Join-Path ([IO.Path]::GetTempPath()) ('lajush-bootstrap-'+[Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d|Out-Null; try{ function dl($f){ $dst=Join-Path $d $f; if($b -like 'file://*'){Copy-Item -LiteralPath (Join-Path ([Uri]$b).LocalPath $f) -Destination $dst; return}; $curl=Join-Path $env:SystemRoot 'System32\curl.exe'; if(-not (Test-Path -LiteralPath $curl -PathType Leaf)){throw "lajush installer: curl.exe is required (expected at $curl)"}; $t=Get-Date; $s=0; for($n=1; $n -le 100; $n++){ $r=1800-[int]((Get-Date)-$t).TotalSeconds; if($r -le 0){break}; $before=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; & $curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 30 --speed-limit 102400 --speed-time 10 --max-time $r --continue-at - -o $dst "$b/$f"; if($LASTEXITCODE -eq 0){return}; $after=if(Test-Path -LiteralPath $dst){(Get-Item -LiteralPath $dst).Length}else{0}; if($after -gt $before){$s=0}else{$s++; if($s -ge 6){break}}; Start-Sleep -Seconds 1 }; throw "lajush installer: could not download $f (curl exit $LASTEXITCODE)" }; dl 'install.ps1'; dl 'SHA256SUMS'; $entries=@(Get-Content -LiteralPath (Join-Path $d 'SHA256SUMS')|Where-Object{$_ -match '^([0-9a-fA-F]{64})\s+\*?install\.ps1\s*$'}); if($entries.Count -ne 1){throw 'lajush installer: SHA256SUMS does not list install.ps1 exactly once; nothing run'}; $expected=($entries[0]-split '\s+')[0]; $actual=(Get-FileHash -LiteralPath (Join-Path $d 'install.ps1') -Algorithm SHA256).Hash; if($actual -ine $expected){throw 'lajush installer: SHA-256 mismatch for install.ps1; nothing run'}; if($env:LAJUSH_BOOTSTRAP_BASE_URL -and -not $env:LAJUSH_RELEASE_BASE_URL){$env:LAJUSH_RELEASE_BASE_URL=$b}; if($m -eq 'install' -and -not $env:LAJUSH_VERSION){$env:LAJUSH_VERSION='v0.0.11'}; & ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $d 'install.ps1')))) $m } finally{ $env:LAJUSH_VERSION=$oldVersion; $env:LAJUSH_RELEASE_BASE_URL=$oldBase; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
 ```
 
 Each line fetches the installer and `SHA256SUMS` of one published release, checks the one against the other and runs nothing if they do not match. The installer checks the program in the same way, puts it in `~/.local/bin` or `%LOCALAPPDATA%\lajush\bin`, and adds lajush to the agent clients it finds. Restart them afterwards.
@@ -50,8 +50,6 @@ Each line fetches the installer and `SHA256SUMS` of one published release, check
 | go back to the version before | `lajush update --rollback` |
 | take it out of the clients | `lajush uninstall` |
 | remove it altogether | the line above with `LAJUSH_MODE=uninstall` before it (PowerShell: `$env:LAJUSH_MODE='uninstall'` first) |
-
-Both lines name v0.0.10, the newest published release when this was written. It has programs for x64 only; `lajush update` then brings the newest version.
 
 [Releases and updates](docs/releases.md) has the variables of the installer (another version, another folder, no changes to clients) and what is checked at each step.
 
@@ -147,41 +145,52 @@ The program is a `bash` too: under that name it takes `-c`, a script or standard
 
 Nothing has to be started for a call, so small ones cost next to nothing, and the tools themselves are built for large repositories and long logs.
 
-**On Windows**, the same work given to lajush and to Git Bash on GitHub's own runner, in milliseconds (median):
+**On Windows**, the same work given to lajush, fastsh, Git Bash and both PowerShells on GitHub's own runner, in milliseconds (median of 15 rounds). lajush has the best time in all 20:
 
-| Work | lajush | Git Bash | |
-|---|---:|---:|---:|
-| search a repository, few hits | **36** | 275 | 7.6× |
-| search a repository, count hits | **37** | 290 | 7.8× |
-| files that hold a word | **35** | 280 | 8.0× |
-| find files by name | **21** | 128 | 6.1× |
-| list a folder | **1.1** | 65 | 59× |
-| read part of a long file | **0.8** | 44 | 55× |
-| read the end of a log | **0.6** | 42 | 70× |
-| count errors in a log | **3.7** | 70 | 19× |
-| most frequent path in a log | **36** | 148 | 4.1× |
-| sum a column of a log | **35** | 135 | 3.9× |
-| sort and count a log | **46** | 424 | 9.2× |
-| compare two files | **0.9** | 64 | 71× |
-| a loop in the shell | **5.0** | 59 | 12× |
-| git status | **45** | 69 | 1.5× |
-| git log | **42** | 60 | 1.4× |
-| a job left in the background | **103** | 5,053 | 49× |
-| long output | **8.7** | 52 | 6.0× |
-| ten commands at once | **236** | 2,584 | 11× |
-| a new server's first search | **46** | 272 | 5.9× |
+| Work | lajush | fastsh 2.0.3 | Git Bash | PowerShell 7 | PowerShell 5.1 |
+|---|---:|---:|---:|---:|---:|
+| search a repository, few hits | **0.95** | 1.5 | 179 | 109 | 269 |
+| search a repository, count hits | **4.3** | 5.4 | 193 | 114 | 267 |
+| files that hold a word | **1.2** | 2.1 | 182 | 105 | 263 |
+| find files by name | **2.0** | 12 | 89 | 11 | 26 |
+| list a folder | **0.67** | 1.9 | 51 | 2.1 | 3.0 |
+| read part of a long file | **0.49** | 1.9 | 35 | 9.7 | 16 |
+| read the end of a log | **0.45** | 1.3 | 34 | 2.3 | 3.2 |
+| count errors in a log | **3.8** | 7.5 | 57 | 45 | 121 |
+| most frequent path in a log | **31** | 91 | 114 | 204 | 397 |
+| sum a column of a log | **30** | 113 | 105 | 275 | 390 |
+| sort and count a log | **29** | 258 | 361 | 1,329 | 1,161 |
+| compare two files | **0.64** | 1.8 | 50 | 35 | 42 |
+| a loop in the shell | **1.2** | 3.5 | 45 | 2.1 | 3.2 |
+| git status | **25** | 42 | 54 | 35 | 36 |
+| git log | **19** | 36 | 47 | 29 | 30 |
+| a job left in the background | **14** | 155 | 5,042 | 143 | 96 |
+| long output | **4.3** | 128 | 41 | 9,394 | 9,679 |
+| ten questions at once | **8.3** | 19 | 918 | 444 | 1,063 |
+| ten commands at once | **221** | 604 | 2,459 | 2,057 | 2,060 |
+| a new server's first search | **34** | 83 | 194 | 529 | 570 |
 
-**On Linux**, over 2,000 files, against the native programs and the version before (best time, milliseconds):
+**On Linux**, commands given to a running lajush server, against the version before and `bash -c` with the native programs, in milliseconds (median):
 
 | | lajush 0.0.11 | lajush 0.0.10 | native |
 |---|---:|---:|---:|
-| `grep -rn needle src` | **10** | 20 | 32 |
-| `grep -rn TODO src` (3,463 hits) | **12** | 37 | 19 |
-| `wc -l src/*/*` | **21** | 50 | 32 |
-| `du -sh /usr/lib` | **17** | 51 | 29 |
-| `sort -n`, 400,000 lines | **93** | 547 | 155 |
-| `awk '{c[$2]++}'`, 10 MB | **40** | 101 | 48 (mawk) |
-| `find /usr/share -name '*.txt'` | **27** | 66 | 33 |
+| `grep -rn needle src` | **5.9** | 14 | 19 |
+| `grep -rn TODO src` | **6.4** | 30 | 17 |
+| `find /usr/share -name '*.txt'` | **13** | 74 | 32 |
+| `du -sh /usr/lib` | **12** | 56 | 33 |
+| `wc -l src/*/*` | **16** | 48 | 33 |
+| `sort -n`, 400,000 lines | **27** | 201 | 77 |
+| `awk '{c[$7]++}'`, 200,000 lines | **28** | 55 | 46 |
+| `sed 's/GET/PUT/'`, 200,000 lines | **15** | 32 | 96 |
+| `cut -d' ' -f7 \| sort \| uniq -c` | **34** | 42 | 79 |
+| `jq -c .`, 1.2 MB | **16** | 49 | 48 |
+| `gzip -c`, 16 MB | **76** | 404 | 285 |
+| `tar czf`, 2,000 files | **169** | 722 | 596 |
+| a loop of 200,000 steps | **85** | 576 | 407 |
+| `while read`, 20,000 lines | **76** | 452 | 320 |
+| `xargs -n1 basename`, 1,000 names | **6.8** | 58 | 1,181 |
+| 200 `$(expr …)` | **16** | 1,148 | 295 |
+| 500 jobs with `&` and `wait` | **33** | 124 | 62 |
 
 [The benchmark](docs/benchmark.md) has the method and every row, and [`tools/bench_rivals.py`](tools/bench_rivals.py) repeats the run on your machine; CI does so for every pull request.
 
@@ -189,7 +198,7 @@ Nothing has to be started for a call, so small ones cost next to nothing, and th
 
 An agent acts on what it reads, so every change is held against the originals:
 
-- **bash.** 9,569 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways: 97.6 % come back to the letter, and none that does may be lost again.
+- **bash.** 9,576 scripts with what bash 5.2.21 prints and returns, picked for the corners of the language where shells part ways: 97.6 % come back to the letter, and none that does may be lost again.
 - **The GNU tools and their friends.** 6,924 questions to 72 tools, with the answers of coreutils 9.12, grep 3.12, sed 4.10, gawk 5.4.2, findutils 4.11.0, diffutils 3.12, patch 2.8.1, jq 1.7.1, ripgrep 16.0.0 and fd 10.5.2.
 - **Four systems.** Windows and Linux, x64 and arm64, with warnings refused, a soak of 20,000 commands, and gates for speed, program size and memory.
 

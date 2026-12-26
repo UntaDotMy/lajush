@@ -1256,6 +1256,12 @@ pub(crate) fn time_used_beside() -> u64 {
     time_on(libc::CLOCK_PROCESS_CPUTIME_ID).wrapping_sub(own)
 }
 
+/// The processor time that this thread has used: how long its work takes, however busy the machine is.
+#[cfg(test)]
+pub(crate) fn own_time_used() -> std::time::Duration {
+    std::time::Duration::from_nanos(time_on(libc::CLOCK_THREAD_CPUTIME_ID))
+}
+
 /// The time on a clock, in nanoseconds, or 0 if there is no such clock. @param clock: which.
 fn time_on(clock: libc::clockid_t) -> u64 {
     let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -1369,6 +1375,20 @@ pub fn take_std_streams() -> io::Result<(File, File)> {
     Ok((input, output))
 }
 
+/// Starts a program and waits until Linux says that it is that one: a start returns a moment before the process has its new name and arguments. @param command: the program.
+#[cfg(test)]
+pub(crate) fn started(command: &mut Command) -> std::process::Child {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut child = command.spawn().unwrap();
+    let line = format!("/proc/{}/cmdline", child.id());
+    while std::fs::read(&line).unwrap().split(|&byte| byte == 0).next() != Some(command.get_program().as_bytes())
+        && child.try_wait().unwrap().is_none()
+    {
+        std::thread::yield_now();
+    }
+    child
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1448,7 +1468,7 @@ mod tests {
 
     #[test]
     fn processes_are_found_by_their_program() {
-        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let mut child = started(Command::new("sleep").arg("30"));
         let image = std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
         assert!(others_running(&image).unwrap());
         assert!(processes().unwrap().iter().any(|p| p.pid == child.id() && p.name == "sleep"));
