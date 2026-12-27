@@ -15,9 +15,10 @@ Fast, faithful to bash, and economical with tokens, on Windows and Linux.
   <a href="https://github.com/UntaDotMy/lajush/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/UntaDotMy/lajush/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/UntaDotMy/lajush"></a>
   <a href="CONTRIBUTORS.md"><img alt="3 contributors" src="https://img.shields.io/badge/contributors-3-blue"></a>
+  <a href="https://ko-fi.com/untadotmy"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-Support-ff5e5b?logo=ko-fi&logoColor=white"></a>
 </p>
 
-[Install](#install) · [Usage](#usage) · [Performance](#performance) · [Compatibility](#compatibility) · [Security](#security) · [Documentation](#documentation) · [Changelog](CHANGELOG.md)
+[Install](#install) · [Usage](#usage) · [Performance](#performance) · [Compatibility](#compatibility) · [Security](#security) · [Documentation](#documentation) · [Changelog](CHANGELOG.md) · [Support](https://ko-fi.com/untadotmy)
 
 </div>
 
